@@ -12,7 +12,6 @@ use super::{RSpace, RSpaceStore};
 use crate::rspace::errors::{HistoryRepositoryError, RSpaceError};
 use crate::rspace::gc_roots::GcRootRegistry;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use crate::rspace::history::cold_gc::{ColdGc, NoopColdGc};
 use crate::rspace::history::history_reader::HistoryReader;
 use crate::rspace::history::history_repository::{HistoryRepository, HistoryRepositoryInstances};
 use crate::rspace::hot_store::{HotStore, HotStoreInstances};
@@ -78,34 +77,7 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        Self::create_with_cold_gc(store, matcher, Arc::new(NoopColdGc), false)
-    }
-
-    /// Variant of [`create`][Self::create] that wires an explicit
-    /// [`ColdGc`] and the issue #1225 `strict_missing_leaf` flag.
-    pub fn create_with_cold_gc(
-        store: RSpaceStore,
-        matcher: Arc<Box<dyn Match<P, A, K>>>,
-        cold_gc: Arc<dyn ColdGc>,
-        strict_missing_leaf: bool,
-    ) -> Result<RSpace<C, P, A, K>, HistoryRepositoryError>
-    where
-        C: Clone
-            + Debug
-            + Default
-            + Send
-            + Sync
-            + Serialize
-            + Ord
-            + Hash
-            + for<'a> Deserialize<'a>
-            + 'static,
-        P: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-        A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-        K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-    {
-        let setup = Self::create_history_repo_with_cold_gc(store, cold_gc, strict_missing_leaf)?;
-        let (history_reader, store) = setup;
+        let (history_reader, store) = Self::create_history_repo(store)?;
         let space = Self::apply(Arc::new(history_reader), store, matcher);
         Ok(space)
     }
@@ -129,16 +101,14 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        Self::create_with_replay_and_cold_gc(store, matcher, Arc::new(NoopColdGc), false)
+        Self::create_with_replay_and_strict_missing_leaf(store, matcher, false)
     }
 
     /// Variant of [`create_with_replay`][Self::create_with_replay] that
-    /// wires an explicit [`ColdGc`] and the issue #1225
-    /// `strict_missing_leaf` flag.
-    pub fn create_with_replay_and_cold_gc(
+    /// wires the issue #1225 `strict_missing_leaf` flag.
+    pub fn create_with_replay_and_strict_missing_leaf(
         store: RSpaceStore,
         matcher: Arc<Box<dyn Match<P, A, K>>>,
-        cold_gc: Arc<dyn ColdGc>,
         strict_missing_leaf: bool,
     ) -> Result<(RSpace<C, P, A, K>, ReplayRSpace<C, P, A, K>), HistoryRepositoryError>
     where
@@ -156,8 +126,8 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        let setup = Self::create_history_repo_with_cold_gc(store, cold_gc, strict_missing_leaf)?;
-        let (history_repo, store) = setup;
+        let (history_repo, store) =
+            Self::create_history_repo_with_strict_missing_leaf(store, strict_missing_leaf)?;
         let history_repo_arc = Arc::new(history_repo);
 
         // Play
@@ -202,19 +172,14 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        Self::create_history_repo_with_cold_gc(store, Arc::new(NoopColdGc), false)
+        Self::create_history_repo_with_strict_missing_leaf(store, false)
     }
 
-    /// Variant of [`create_history_repo`][Self::create_history_repo]
-    /// that wires an explicit [`ColdGc`] into the repository. Used by
-    /// the cold-store GC bookkeeping path (issue #1181).
-    ///
     /// `strict_missing_leaf` (issue #1225): when true, readers error
     /// on a missing cold-store leaf rather than silently returning
     /// empty data. Wired from `casper.enable-strict-missing-leaf`.
-    pub fn create_history_repo_with_cold_gc(
+    pub fn create_history_repo_with_strict_missing_leaf(
         store: RSpaceStore,
-        cold_gc: Arc<dyn ColdGc>,
         strict_missing_leaf: bool,
     ) -> Result<
         (
@@ -238,11 +203,10 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        let history_repo = HistoryRepositoryInstances::lmdb_repository_with_cold_gc(
+        let history_repo = HistoryRepositoryInstances::lmdb_repository_with_strict_missing_leaf(
             store.history,
             store.roots,
             store.cold,
-            cold_gc,
             strict_missing_leaf,
         )?;
 

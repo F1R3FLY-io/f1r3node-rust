@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -14,7 +15,7 @@ use super::cold_store_codec::ColdStoreCodec;
 use super::history_action::{DeleteAction, HistoryAction, InsertAction};
 use super::history_reader::HistoryReader;
 use super::history_repository::{
-    HistoryPruneResult, PREFIX_DATUM, PREFIX_JOINS, PREFIX_KONT, PrunePass,
+    ColdSweep, HistoryPruneResult, PREFIX_DATUM, PREFIX_JOINS, PREFIX_KONT, PrunePass,
 };
 use super::instances::rspace_history_reader_impl::RSpaceHistoryReaderImpl;
 use super::radix_tree::{Item, decode};
@@ -22,12 +23,11 @@ use crate::rspace::errors::{HistoryError, RadixTreeError};
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::hashing::stable_hash_provider::{hash, hash_from_vec};
 use crate::rspace::history::checkpoint_writer::CheckpointWriter;
-use crate::rspace::history::cold_gc::ColdGc;
 use crate::rspace::history::cold_store::PersistedData;
 use crate::rspace::history::history::History;
 use crate::rspace::history::history_repository::HistoryRepository;
 use crate::rspace::history::instances::radix_history::RadixHistory;
-use crate::rspace::history::prune_guard::PruneGuard;
+use crate::rspace::history::prune_guard::{PassStart, PruneGuard};
 use crate::rspace::history::root_repository::RootRepository;
 use crate::rspace::hot_store_action::DeleteAction::{DeleteContinuations, DeleteData, DeleteJoins};
 use crate::rspace::hot_store_action::HotStoreAction;
@@ -73,12 +73,6 @@ pub struct HistoryRepositoryImpl<C, P, A, K> {
     /// trie store; `do_checkpoint` and `reset` return a fresh repository
     /// instance but keep the same `prune_guard`.
     pub prune_guard: Arc<PruneGuard>,
-    /// Hook invoked after every checkpoint commit and by the casper
-    /// retention-window driver on expiry (issue #1181). Shared by Arc
-    /// across every derived `HistoryRepositoryImpl`. Defaults to
-    /// `NoopColdGc`; a real refcount-tracking implementation is wired
-    /// via `HistoryRepositoryImpl::with_cold_gc`.
-    pub cold_gc: Arc<dyn ColdGc>,
     /// Issue #1225: when true, readers constructed from this
     /// repository error on a missing cold-store leaf instead of
     /// silently returning empty data. Flag-gated because joiner /
@@ -203,7 +197,6 @@ where
             rspace_exporter: self.rspace_exporter.clone(),
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
-            cold_gc: self.cold_gc.clone(),
             strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         })
@@ -557,10 +550,9 @@ where
         //   content-addressed `contains` check and `write`'s `put`, it could delete a
         //   hash `stage` decided to skip, leaving the new state with a dangling
         //   pointer.
-        // * **Cold** (issue #1181, Phase 4): without the fence, the cold-GC sweep
-        //   (`enter_sweep`) could run between `leaf_store.put_if_absent` and
-        //   `cold_gc.on_checkpoint`, observe the fresh cold entry as refcount-zero, and
-        //   delete it before the subsequent refcount write lands.
+        // * **Cold**: `put_if_absent` skips a leaf the cold store already holds.
+        //   Without the fence, the cold sweep could delete that leaf, or a fresh one,
+        //   before the pin below makes the new root's leaves part of the sweep's mark.
         //
         // Both pruners take the exclusive side in short bursts, so
         // holding the shared side across cold + history writes only
@@ -610,23 +602,6 @@ where
         metrics::histogram!(HISTORY_CHECKPOINT_ROOT_COMMIT_TIME_METRIC, "source" => HISTORY_RSPACE_METRICS_SOURCE)
             .record(commit_start.elapsed().as_secs_f64());
 
-        // Cold-store GC bookkeeping (issue #1181). Invoked under the
-        // prune-guard shared side held above, so the implementation's
-        // tree walk does not race the history pruner's delete batches.
-        // Default `NoopColdGc` is a cheap call; a refcount-tracking
-        // implementation can walk `new_root`'s tree here.
-        if let Err(e) = self
-            .cold_gc
-            .on_checkpoint(&new_root, self.history_kv_store.as_ref())
-        {
-            tracing::warn!(
-                target: "f1r3.trace.cold_gc",
-                error = %e,
-                new_root = %new_root,
-                "cold_gc.on_checkpoint failed — refcount bookkeeping may drift"
-            );
-        }
-
         let next = Box::new(HistoryRepositoryImpl {
             current_history: Arc::new(Mutex::new(new_history)),
             roots_repository: self.roots_repository.clone(),
@@ -636,7 +611,6 @@ where
             rspace_exporter: self.rspace_exporter.clone(),
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
-            cold_gc: self.cold_gc.clone(),
             strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         });
@@ -683,7 +657,6 @@ where
             rspace_exporter: self.rspace_exporter.clone(),
             rspace_importer: self.rspace_importer.clone(),
             prune_guard: self.prune_guard.clone(),
-            cold_gc: self.cold_gc.clone(),
             strict_missing_leaf: self.strict_missing_leaf,
             _marker: PhantomData,
         }))
@@ -751,53 +724,11 @@ where
 
     fn history_store(&self) -> Arc<dyn KeyValueStore> { self.history_kv_store.clone() }
 
-    fn cold_gc_advance_retention(
-        &self,
-        new_retention_set: &[Blake2b256Hash],
-        pass: &PrunePass,
-    ) -> Result<Vec<Blake2b256Hash>, HistoryError> {
-        // Issue #1225 + #1319: use the caller-captured pin snapshot
-        // (post-eviction, taken under a brief writer quiesce). The
-        // history sweep in `prune_history_atomic_in_pass` receives
-        // the same `PrunePass` so it unions the same pins into its
-        // mark set. A root whose pin ages out this pass therefore
-        // retires here AND has its trie still readable — the sweep
-        // walks the retiring tree before deleting it, so leaf
-        // refcounts reach zero and the cold sweep can reclaim them.
-        self.cold_gc.advance_retention(
-            new_retention_set,
-            &pass.pinned,
-            self.history_kv_store.as_ref(),
-        )
-    }
-
-    fn cold_gc_audit(&self) -> Result<crate::rspace::history::cold_gc::AuditReport, HistoryError> {
-        self.cold_gc.audit(self.history_kv_store.as_ref())
-    }
-
-    fn cold_gc_sweep(&self) -> Result<crate::rspace::history::cold_gc::SweepReport, HistoryError> {
-        if let Some(codec) = self.leaf_store.as_any().downcast_ref::<ColdStoreCodec>() {
-            return codec.sweep_unreferenced(self.cold_gc.as_ref());
-        }
-        self.cold_gc.sweep(self.leaf_store.as_ref())
-    }
-    // (Trait returns `AuditReport` and `SweepReport`; full paths
-    // here avoid adding another import in a file that otherwise
-    // pulls types from this neighborhood via `super::cold_gc`.)
-
     fn begin_prune_pass(&self) -> PrunePass {
         // Issue #1098 age-based pin eviction + observability. `begin_pass`
         // bumps the generation and drops pins older than the retention
         // window; `pins_evicted` feeds the structured log on the casper
         // side so operators can see the mark set contracting with pin age.
-        //
-        // Issue #1319: moved here so `cold_gc_advance_retention` sees the
-        // same post-eviction pin set the history sweep will use. Before
-        // that change, this call lived inside `prune_history_atomic` and
-        // ran AFTER the cold-GC advance, so a root whose pin expired this
-        // pass stayed in the retention set during the advance and then
-        // had its trie swept — leaves were orphaned with their refcounts
-        // still at 1+ and the cold sweep could never reclaim them.
         let pass = self.prune_guard.begin_pass(PIN_RETENTION_PASSES);
 
         // Take the sweep's exclusive side briefly to force any in-flight
@@ -822,25 +753,24 @@ where
         &self,
         retained_roots: &[Blake2b256Hash],
     ) -> Result<HistoryPruneResult, HistoryError> {
-        // Single-phase convenience form. The casper driver uses
-        // `begin_prune_pass` + `prune_history_atomic_in_pass` so the
-        // cold-GC advance and the sweep share one pin snapshot (issue
-        // #1319); tests that only exercise the sweep call here.
         let pass = self.begin_prune_pass();
-        self.prune_history_atomic_in_pass(retained_roots, &pass)
+        self.prune_history_atomic_in_pass(retained_roots, &pass, ColdSweep::Count)
     }
 
     fn prune_history_atomic_in_pass(
         &self,
         retained_roots: &[Blake2b256Hash],
         pass: &PrunePass,
+        cold: ColdSweep,
     ) -> Result<HistoryPruneResult, HistoryError> {
         atomic_prune_via_store_batched(
             self.history_kv_store.as_ref(),
+            self.leaf_store.as_ref(),
             self.prune_guard.as_ref(),
             retained_roots,
             &pass.pinned,
             pass.pass,
+            cold,
         )
     }
 }
@@ -887,76 +817,138 @@ const PIN_RETENTION_PASSES: u64 = 2;
 /// window; writers that completed earlier have pinned their new root,
 /// and the batch's re-snapshot picks up every such pin before computing
 /// the delete list.
+///
+/// # Cold leaves
+///
+/// The mark walk also records the leaf values of every live node; a leaf
+/// value is the key of its datum in the cold store. After the history
+/// sweep, the cold store is swept page by page under the same contract:
+/// a cold entry no live node references is unreferenced. `cold` decides
+/// whether those entries are deleted or only counted. `do_checkpoint`
+/// writes its cold entries inside the shared side before it pins the new
+/// root, so a batch's re-snapshot marks every leaf a completed writer
+/// relies on, including leaves its `put_if_absent` skipped.
 fn atomic_prune_via_store_batched(
-    store: &dyn KeyValueStore,
-    guard: &crate::rspace::history::prune_guard::PruneGuard,
+    history: &dyn KeyValueStore,
+    leaves: &dyn KeyValueStore,
+    guard: &PruneGuard,
     caller_roots: &[Blake2b256Hash],
     initial_pins: &[Blake2b256Hash],
-    pass: crate::rspace::history::prune_guard::PassStart,
+    pass: PassStart,
+    cold: ColdSweep,
 ) -> Result<HistoryPruneResult, HistoryError> {
-    use std::collections::HashSet;
-
-    // Phase 1: initial mark walk. DFS from each caller root AND each
-    // pinned root in the initial snapshot. No lock held. A pin from the
-    // initial snapshot is guaranteed-landed because the caller took
-    // exclusive to force writer quiescence before snapshotting.
-    let mut mark: HashSet<Blake2b256Hash> = HashSet::new();
-    let mut pins_seen: HashSet<Blake2b256Hash> = HashSet::new();
-    for p in initial_pins {
-        pins_seen.insert(p.clone());
-    }
-
+    // Initial mark walk, lock-free. A pin from the initial snapshot is
+    // guaranteed-landed because the caller took exclusive to force writer
+    // quiescence before snapshotting.
+    let mut mark = Mark::default();
+    let mut pins = PinsSeen {
+        seen: initial_pins.iter().cloned().collect(),
+        added: 0,
+    };
     let mut seed: Vec<Blake2b256Hash> = Vec::with_capacity(caller_roots.len() + initial_pins.len());
     seed.extend_from_slice(caller_roots);
     seed.extend(initial_pins.iter().cloned());
-    walk_and_mark(store, &seed, &mut mark)?;
-    let marked_from_pins = marked_reachable_from(&mark, store, initial_pins)?;
+    walk_and_mark(history, &seed, &mut mark)?;
+    let marked_from_pins = marked_reachable_from(&mark.nodes, history, initial_pins)?;
 
-    // Phase 2: batched sweep. Scan a page without any lock, then acquire
-    // exclusive for the batch: re-snapshot pins (any writer that pinned
-    // between the last batch and now is now visible AND has committed its
-    // write, because we just waited for all shared holders to drain), DFS
-    // the new pins into the mark set, compute the delete list, delete.
-    const SWEEP_PAGE: usize = 1024;
+    let nodes =
+        sweep_unmarked(history, history, guard, &mut mark, &mut pins, true, |mark, key| {
+            mark.nodes.contains(key)
+        })?;
+    let cold_leaves = sweep_unmarked(
+        leaves,
+        history,
+        guard,
+        &mut mark,
+        &mut pins,
+        cold == ColdSweep::Delete,
+        |mark, key| mark.leaves.contains(key),
+    )?;
+
+    Ok(HistoryPruneResult {
+        marked: mark.nodes.len(),
+        swept: nodes.deleted,
+        pins_initial: initial_pins.len(),
+        pins_evicted: pass.pins_evicted,
+        pins_mid_pass_added: pins.added,
+        marked_from_pins,
+        batches: nodes.batches,
+        missing_nodes: mark.missing_nodes,
+        cold_scanned: cold_leaves.scanned,
+        cold_unreferenced: cold_leaves.unreferenced,
+        cold_deleted: cold_leaves.deleted,
+        cold_batches: cold_leaves.batches,
+    })
+}
+
+#[derive(Default)]
+struct Mark {
+    nodes: HashSet<Blake2b256Hash>,
+    leaves: HashSet<Blake2b256Hash>,
+    missing_nodes: usize,
+}
+
+struct PinsSeen {
+    seen: HashSet<Blake2b256Hash>,
+    added: usize,
+}
+
+#[derive(Default)]
+struct SweepCounts {
+    scanned: usize,
+    unreferenced: usize,
+    deleted: usize,
+    batches: usize,
+}
+
+const SWEEP_PAGE: usize = 1024;
+
+/// Scan `store` a page at a time without a lock; for each page take the
+/// exclusive side, DFS any pin that appeared since the last page into
+/// `mark`, and delete (or, without `delete`, only count) the page's keys
+/// `live` rejects.
+fn sweep_unmarked(
+    store: &dyn KeyValueStore,
+    history: &dyn KeyValueStore,
+    guard: &PruneGuard,
+    mark: &mut Mark,
+    pins: &mut PinsSeen,
+    delete: bool,
+    live: impl Fn(&Mark, &Blake2b256Hash) -> bool,
+) -> Result<SweepCounts, HistoryError> {
+    let mut counts = SweepCounts::default();
     let mut cursor: Option<Vec<u8>> = None;
-    let mut swept = 0usize;
-    let mut pins_mid_pass_added = 0usize;
-    let mut batches = 0usize;
     loop {
         let page = store
-            .scan_page(cursor.as_deref(), SWEEP_PAGE)
+            .scan_key_page(cursor.as_deref(), SWEEP_PAGE)
             .map_err(|e| HistoryError::RadixTreeError(RadixTreeError::KvStoreError(e)))?;
-        if page.rows.is_empty() {
+        if page.keys.is_empty() {
             break;
         }
 
         let _sweep_lock = guard.enter_sweep();
-        batches += 1;
+        counts.batches += 1;
 
-        let fresh_pins = guard.pinned_snapshot();
-        let mut new_pins: Vec<Blake2b256Hash> = Vec::new();
-        for p in fresh_pins {
-            if pins_seen.insert(p.clone()) {
-                new_pins.push(p);
-            }
-        }
-        if !new_pins.is_empty() {
-            pins_mid_pass_added += new_pins.len();
-            // Under exclusive — every writer-committed node is readable.
-            walk_and_mark(store, &new_pins, &mut mark)?;
-        }
-
-        let to_delete: Vec<Vec<u8>> = page
-            .rows
-            .iter()
-            .filter_map(|(key, _)| {
-                let hash = Blake2b256Hash::from_bytes(key.clone());
-                (!mark.contains(&hash)).then(|| key.clone())
-            })
+        let new_pins: Vec<Blake2b256Hash> = guard
+            .pinned_snapshot()
+            .into_iter()
+            .filter(|p| pins.seen.insert(p.clone()))
             .collect();
-        if !to_delete.is_empty() {
-            swept += store
-                .delete(to_delete)
+        if !new_pins.is_empty() {
+            pins.added += new_pins.len();
+            walk_and_mark(history, &new_pins, mark)?;
+        }
+
+        counts.scanned += page.keys.len();
+        let unreferenced: Vec<Vec<u8>> = page
+            .keys
+            .into_iter()
+            .filter(|key| !live(mark, &Blake2b256Hash::from_bytes(key.clone())))
+            .collect();
+        counts.unreferenced += unreferenced.len();
+        if delete && !unreferenced.is_empty() {
+            counts.deleted += store
+                .delete(unreferenced)
                 .map_err(|e| HistoryError::RadixTreeError(RadixTreeError::KvStoreError(e)))?;
         }
         drop(_sweep_lock);
@@ -966,44 +958,40 @@ fn atomic_prune_via_store_batched(
             None => break,
         }
     }
-
-    Ok(HistoryPruneResult {
-        marked: mark.len(),
-        swept,
-        pins_initial: initial_pins.len(),
-        pins_evicted: pass.pins_evicted,
-        pins_mid_pass_added,
-        marked_from_pins,
-        batches,
-    })
+    Ok(counts)
 }
 
-/// DFS from each root, adding every reachable node to `mark`. Stops at a
-/// missing node (joiner / LFS-bootstrap case) — a hash we cannot read is
-/// still marked (we will not sweep it) but its descendants are left
-/// unexplored. Shared subtrees across roots are marked once because the
-/// `HashSet::insert` short-circuits.
+/// DFS from each root, adding every reachable node to `mark.nodes` and the
+/// leaf values it holds to `mark.leaves`. A hash the store does not hold is
+/// still marked (it will not be swept) and counted in `mark.missing_nodes`,
+/// unless it is the empty root, which the store need not hold; its
+/// descendants are left unexplored. Shared subtrees across roots are walked
+/// once because the `HashSet::insert` short-circuits.
 fn walk_and_mark(
     store: &dyn KeyValueStore,
     roots: &[Blake2b256Hash],
-    mark: &mut std::collections::HashSet<Blake2b256Hash>,
+    mark: &mut Mark,
 ) -> Result<(), HistoryError> {
     let mut frontier: Vec<Blake2b256Hash> = roots.to_vec();
     while let Some(hash) = frontier.pop() {
-        if !mark.insert(hash.clone()) {
+        if !mark.nodes.insert(hash.clone()) {
             continue;
         }
         let bytes = store.get_one(&hash.bytes()).map_err(HistoryError::from)?;
         let Some(serialized) = bytes else {
+            if hash != RadixHistory::empty_root_node_hash() {
+                mark.missing_nodes += 1;
+            }
             continue;
         };
-        let node = decode(serialized);
-        for item in node {
-            if let Item::NodePtr { ptr, .. } = item {
-                frontier.push(Blake2b256Hash::from_bytes(ptr));
+        for item in decode(serialized) {
+            match item {
+                Item::NodePtr { ptr, .. } => frontier.push(Blake2b256Hash::from_bytes(ptr)),
+                Item::Leaf { value, .. } => {
+                    mark.leaves.insert(Blake2b256Hash::from_bytes(value));
+                }
+                Item::EmptyItem => {}
             }
-            // `Item::Leaf` values point into the cold store, not into
-            // history. Never follow them from here.
         }
     }
     Ok(())
@@ -1016,11 +1004,10 @@ fn walk_and_mark(
 /// counter through `walk_and_mark`'s short-circuit; it runs in O(subtree)
 /// against bytes that are already warm from the first walk.
 fn marked_reachable_from(
-    mark: &std::collections::HashSet<Blake2b256Hash>,
+    mark: &HashSet<Blake2b256Hash>,
     store: &dyn KeyValueStore,
     roots: &[Blake2b256Hash],
 ) -> Result<usize, HistoryError> {
-    use std::collections::HashSet;
     if roots.is_empty() {
         return Ok(0);
     }

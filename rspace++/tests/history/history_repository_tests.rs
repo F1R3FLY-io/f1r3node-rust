@@ -10,11 +10,9 @@ use rspace_plus_plus::rspace::errors::{HistoryError, RadixTreeError, RootError};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::{hash, hash_from_vec};
 use rspace_plus_plus::rspace::history::checkpoint_writer::{CheckpointWriter, KvCheckpointWriter};
-use rspace_plus_plus::rspace::history::cold_gc::{ColdGc, NoopColdGc, leaves_from_roots};
-use rspace_plus_plus::rspace::history::cold_gc_lmdb::LmdbColdGc;
 use rspace_plus_plus::rspace::history::history::HistoryInstances;
 use rspace_plus_plus::rspace::history::history_reader::HistoryReader;
-use rspace_plus_plus::rspace::history::history_repository::HistoryRepository;
+use rspace_plus_plus::rspace::history::history_repository::{ColdSweep, HistoryRepository};
 use rspace_plus_plus::rspace::history::history_repository_impl::HistoryRepositoryImpl;
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::history::prune_guard::PruneGuard;
@@ -40,7 +38,9 @@ use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
 use shared::rust::ByteVector;
-use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError, SCAN_PAGE_LIMIT_MAX};
+use shared::rust::store::key_value_store::{
+    KeyPage, KeyValueStore, KvStoreError, SCAN_PAGE_LIMIT_MAX,
+};
 
 use crate::history::history_action_tests::{random_blake, zeros_blake};
 
@@ -804,39 +804,15 @@ async fn exporting_a_checkpointed_state_costs_one_leaf_store_lookup_per_data_ite
     );
 }
 
-/// Issue #1319. The cold-store GC sweep deletes nothing because a root
-/// whose pin expires between the cold-GC retention advance and the
-/// history sweep gets its trie swept BEFORE its refcounts are
-/// decremented.
-///
-/// `do_checkpoint` pins every root it commits. The casper driver's
-/// retention set covers only the pre/post states of blocks above the
-/// state floor; intermediate roots (e.g., the checkpoint after a
-/// block's user deploys and before its `closeBlock` system deploy) are
-/// protected only by their pin. In the pass where such a pin expires,
-/// the pre-fix code called `cold_gc_advance_retention` first (seeing
-/// the pin, so the root does not retire) and then `prune_history_atomic`
-/// (which evicted the pin and swept the root's trie). The next pass
-/// retires the root but `leaves_from_roots` finds no leaves because the
-/// trie is gone — refcounts never reach zero and the sweep deletes
-/// nothing.
-///
-/// The fix evicts expired pins once per pass BEFORE the cold-GC advance,
-/// and passes the same post-eviction pin set to both the advance and
-/// the history sweep. That lets the retiring-root walk still read the
-/// trie, decrement leaves to zero, and the sweep delete them.
+/// `do_checkpoint` pins every root it commits; an intermediate root (the
+/// state between a block's user deploys and its `closeBlock`) is retained
+/// only by its pin. Once the pin ages out, the leaf only that root
+/// referenced must be swept, and the block's state must stay readable.
 #[tokio::test]
 async fn cold_gc_sweeps_a_leaf_only_an_expired_intermediate_root_referenced() {
     let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
-    let cold_gc = Arc::new(LmdbColdGc::new(
-        Arc::new(InMemoryKeyValueStore::new()),
-        Arc::new(InMemoryKeyValueStore::new()),
-    ));
     let mut repo = create_empty_repository();
     repo.leaf_store = leaf_store.clone();
-    repo.prune_guard = cold_gc.prune_guard().unwrap();
-    repo.cold_gc = cold_gc.clone();
-    let history = repo.history_kv_store.clone();
     let channel = "intermediate-channel".to_string();
     let replace = |d: Datum<String>| {
         HotStoreAction::Insert(InsertAction::InsertData(InsertData {
@@ -847,44 +823,30 @@ async fn cold_gc_sweeps_a_leaf_only_an_expired_intermediate_root_referenced() {
 
     let current = datum(2);
     let intermediate = repo.checkpoint(vec![replace(datum(1))]);
-    let block = intermediate.checkpoint(vec![replace(current.clone())]);
-    let intermediate_root = intermediate.root();
-    let block_root = block.root();
-    let intermediate_leaves =
-        leaves_from_roots(history.as_ref(), std::slice::from_ref(&intermediate_root)).unwrap();
-    let block_leaves =
-        leaves_from_roots(history.as_ref(), std::slice::from_ref(&block_root)).unwrap();
-    let only_intermediate: Vec<Blake2b256Hash> = intermediate_leaves
-        .difference(&block_leaves)
-        .cloned()
-        .collect();
+    let only_intermediate: Vec<ByteVector> = leaf_store.to_map().unwrap().into_keys().collect();
     assert_eq!(only_intermediate.len(), 1);
     let leaf = only_intermediate[0].clone();
+    let block = intermediate.checkpoint(vec![replace(current.clone())]);
+    let block_root = block.root();
 
-    let mut retired = 0;
     let mut deleted = 0;
     for _ in 0..6 {
         let pass = block.begin_prune_pass();
-        retired += block
-            .cold_gc_advance_retention(std::slice::from_ref(&block_root), &pass)
+        deleted += block
+            .prune_history_atomic_in_pass(
+                std::slice::from_ref(&block_root),
+                &pass,
+                ColdSweep::Delete,
+            )
             .unwrap()
-            .len();
-        block
-            .prune_history_atomic_in_pass(std::slice::from_ref(&block_root), &pass)
-            .unwrap();
-        deleted += block.cold_gc_sweep().unwrap().deleted;
+            .cold_deleted;
     }
 
-    assert_eq!(retired, 1, "the intermediate root must leave the retention set");
     assert_eq!(
-        (
-            cold_gc.refcount(&leaf).unwrap(),
-            deleted,
-            leaf_store.get_one(&leaf.bytes()).unwrap().is_some()
-        ),
-        (0, 1, false),
-        "the leaf only the expired intermediate root referenced must be swept: (refcount, \
-         deleted, still in cold store)"
+        (deleted, leaf_store.get_one(&leaf).unwrap().is_some()),
+        (1, false),
+        "the leaf only the expired intermediate root referenced must be swept: (deleted, still in \
+         cold store)"
     );
     assert_eq!(
         block
@@ -899,29 +861,103 @@ async fn cold_gc_sweeps_a_leaf_only_an_expired_intermediate_root_referenced() {
 #[tokio::test]
 async fn cold_gc_sweep_keeps_every_leaf_a_checkpoint_wrote() {
     let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
-    let cold_gc = Arc::new(LmdbColdGc::new(
-        Arc::new(InMemoryKeyValueStore::new()),
-        Arc::new(InMemoryKeyValueStore::new()),
-    ));
     let mut repo = create_empty_repository();
     repo.leaf_store = leaf_store.clone();
-    repo.prune_guard = cold_gc.prune_guard().unwrap();
-    repo.cold_gc = cold_gc;
     let inserts: Vec<_> = (0..20).map(insert_datum).collect();
     let next = repo.checkpoint(inserts.iter().map(|(action, _)| action.clone()).collect());
     let orphan = Blake2b256Hash::from_bytes(vec![0x44; 32]);
     leaf_store.put_one(orphan.bytes(), vec![0x99]).unwrap();
 
-    let report = next.cold_gc_sweep().unwrap();
+    let pass = next.begin_prune_pass();
+    let report = next
+        .prune_history_atomic_in_pass(&[next.root()], &pass, ColdSweep::Delete)
+        .unwrap();
 
-    assert!(!report.skipped_preconditions_not_met);
-    assert_eq!(report.scanned, 21);
-    assert_eq!(report.deleted, 1, "only the unreferenced leaf may be swept");
+    assert_eq!(report.cold_scanned, 21);
+    assert_eq!(report.cold_deleted, 1, "only the unreferenced leaf may be swept");
     assert!(leaf_store.get_one(&orphan.bytes()).unwrap().is_none());
     let reader = next.get_history_reader(&next.root()).unwrap().base();
     for (_, insert) in inserts {
         assert_eq!(reader.get_data(&insert.channel), insert.data);
     }
+}
+
+#[tokio::test]
+async fn a_cold_sweep_without_delete_counts_what_it_would_remove() {
+    let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaf_store.clone();
+    let next = repo.checkpoint((0..5).map(|i| insert_datum(i).0).collect());
+    let orphan = Blake2b256Hash::from_bytes(vec![0x45; 32]);
+    leaf_store.put_one(orphan.bytes(), vec![0x99]).unwrap();
+
+    let pass = next.begin_prune_pass();
+    let report = next
+        .prune_history_atomic_in_pass(&[next.root()], &pass, ColdSweep::Count)
+        .unwrap();
+
+    assert_eq!((report.cold_scanned, report.cold_unreferenced, report.cold_deleted), (6, 1, 0));
+    assert!(leaf_store.get_one(&orphan.bytes()).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_pass_counts_a_trie_node_it_cannot_read_and_its_leaves_as_unreferenced() {
+    let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaf_store.clone();
+    let history = repo.history_kv_store.clone();
+    let next = repo.checkpoint(vec![insert_datum(1).0]);
+    let root = next.root();
+    history.delete(vec![root.bytes()]).unwrap();
+
+    let pass = next.begin_prune_pass();
+    let report = next
+        .prune_history_atomic_in_pass(std::slice::from_ref(&root), &pass, ColdSweep::Count)
+        .unwrap();
+
+    assert_eq!(
+        (report.missing_nodes, report.cold_unreferenced),
+        (1, 1),
+        "the unreadable root must be counted, and the leaf only it referenced is unreferenced"
+    );
+}
+
+#[tokio::test]
+async fn a_root_committed_while_the_cold_sweep_scans_keeps_its_leaves() {
+    let leaves = Arc::new(CountingStore::new());
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaves.clone();
+    let base: Repository = repo.checkpoint(vec![insert_datum(1).0]);
+    let pass = base.begin_prune_pass();
+    let (late_action, late) = insert_datum(2);
+    let writer = base.reset(&base.root()).unwrap();
+    let committed: Arc<Mutex<Option<Repository>>> = Arc::new(Mutex::new(None));
+    *leaves.before_scan.lock().unwrap() = Some(Box::new({
+        let committed = committed.clone();
+        move || {
+            *committed.lock().unwrap() = Some(writer.checkpoint(vec![late_action]));
+        }
+    }));
+
+    let report = base
+        .prune_history_atomic_in_pass(&[base.root()], &pass, ColdSweep::Delete)
+        .unwrap();
+
+    let late_repo = committed
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the writer ran mid-sweep");
+    assert_eq!(report.pins_mid_pass_added, 1);
+    assert_eq!(report.cold_deleted, 0);
+    assert_eq!(
+        late_repo
+            .get_history_reader(&late_repo.root())
+            .unwrap()
+            .base()
+            .get_data(&late.channel),
+        late.data
+    );
 }
 
 type Repository = Box<dyn HistoryRepository<String, String, String, String> + Send + Sync>;
@@ -930,18 +966,16 @@ struct ColdGcStores {
     repo: HistoryRepositoryImpl<String, String, String, String>,
     history: Arc<CountingStore>,
     leaves: Arc<CountingStore>,
-    refcounts: Arc<CountingStore>,
 }
 
 impl ColdGcStores {
     fn reset(&self) {
         self.history.reset();
         self.leaves.reset();
-        self.refcounts.reset();
     }
 
     fn largest_mutation(&self) -> usize {
-        [&self.history, &self.leaves, &self.refcounts]
+        [&self.history, &self.leaves]
             .iter()
             .map(|store| store.largest_mutation.load(Ordering::SeqCst))
             .max()
@@ -959,27 +993,18 @@ fn cold_gc_repository() -> ColdGcStores {
     });
     let mut repo = empty_repository_over(history_store, roots_store, writer);
     let leaves = Arc::new(CountingStore::new());
-    let refcounts = Arc::new(CountingStore::new());
-    let cold_gc = Arc::new(LmdbColdGc::new(
-        refcounts.clone(),
-        Arc::new(InMemoryKeyValueStore::new()),
-    ));
     repo.leaf_store = leaves.clone();
-    repo.prune_guard = cold_gc.prune_guard().unwrap();
-    repo.cold_gc = cold_gc;
     ColdGcStores {
         repo,
         history,
         leaves,
-        refcounts,
     }
 }
 
 fn run_gc_pass(repo: &Repository, retained: &[Blake2b256Hash]) {
     let pass = repo.begin_prune_pass();
-    repo.cold_gc_advance_retention(retained, &pass).unwrap();
-    repo.prune_history_atomic_in_pass(retained, &pass).unwrap();
-    repo.cold_gc_sweep().unwrap();
+    repo.prune_history_atomic_in_pass(retained, &pass, ColdSweep::Delete)
+        .unwrap();
 }
 
 fn age_out_checkpoint_pins(repo: &Repository, retained: &[Blake2b256Hash]) {
@@ -1017,12 +1042,11 @@ fn history_reads_of_a_pass_retiring(retiring: i32) -> usize {
         .checkpoint((0..2_000).map(|i| insert_datum(i).0).collect());
     let mut roots = vec![head.root()];
     for i in 0..retiring {
-        head = head.checkpoint(vec![HotStoreAction::Insert(InsertAction::InsertData(
-            InsertData {
+        head =
+            head.checkpoint(vec![HotStoreAction::Insert(InsertAction::InsertData(InsertData {
                 channel: churn.clone(),
                 data: vec![datum(i)],
-            },
-        ))]);
+            }))]);
         roots.push(head.root());
     }
     age_out_checkpoint_pins(&head, &roots);
@@ -1045,8 +1069,8 @@ async fn a_pass_reads_the_distinct_state_not_one_full_trie_per_retiring_root() {
     let many = history_reads_of_a_pass_retiring(64);
     assert!(
         many < 2 * few,
-        "a pass retiring 64 roots over a shared 2000-leaf state read {many} history nodes \
-         against {few} for 8 roots"
+        "a pass retiring 64 roots over a shared 2000-leaf state read {many} history nodes against \
+         {few} for 8 roots"
     );
 }
 
@@ -1080,10 +1104,13 @@ async fn a_pass_mutates_the_stores_one_bounded_page_at_a_time() {
     );
 }
 
+type ScanHook = Box<dyn FnOnce() + Send>;
+
 struct CountingStore {
     inner: InMemoryKeyValueStore,
     lookups: AtomicUsize,
     largest_mutation: AtomicUsize,
+    before_scan: Mutex<Option<ScanHook>>,
 }
 
 impl CountingStore {
@@ -1092,6 +1119,7 @@ impl CountingStore {
             inner: InMemoryKeyValueStore::new(),
             lookups: AtomicUsize::new(0),
             largest_mutation: AtomicUsize::new(0),
+            before_scan: Mutex::new(None),
         }
     }
 
@@ -1143,6 +1171,14 @@ impl KeyValueStore for CountingStore {
         f: &mut dyn FnMut(ByteVector, ByteVector) -> Result<bool, KvStoreError>,
     ) -> Result<(), KvStoreError> {
         self.inner.iterate_while(f)
+    }
+
+    fn scan_key_page(&self, after: Option<&[u8]>, limit: usize) -> Result<KeyPage, KvStoreError> {
+        let hook = self.before_scan.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        self.inner.scan_key_page(after, limit)
     }
 
     fn clone_box(&self) -> Box<dyn KeyValueStore> { self.inner.clone_box() }
@@ -1292,7 +1328,6 @@ fn empty_repository_over(
         rspace_exporter: Arc::new(EmptyExporter),
         rspace_importer: Arc::new(EmptyImporter),
         prune_guard: Arc::new(PruneGuard::new()),
-        cold_gc: Arc::new(NoopColdGc),
         strict_missing_leaf: false,
         _marker: std::marker::PhantomData,
     }
