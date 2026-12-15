@@ -470,7 +470,7 @@ impl Validate {
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.shard_conf().fault_tolerance_threshold_ppm,
+                    s.chain().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -553,7 +553,7 @@ impl Validate {
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.shard_conf().fault_tolerance_threshold_ppm,
+                    s.chain().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -1814,7 +1814,7 @@ impl Validate {
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.shard_conf().fault_tolerance_threshold_ppm,
+                    s.chain().fault_tolerance_threshold_ppm,
                 ),
             )
             .await

@@ -52,7 +52,7 @@ async fn check_checkpoint_retention(serve_descendants: bool) {
     let root = Blake2b256Hash::from_bytes_prost(&genesis.body.state.post_state_hash);
     let mut casper = fixture.casper.clone();
     casper.shard_conf.enable_history_pruning = true;
-    casper.shard_conf.max_parent_depth = 1;
+    casper.chain.max_parent_depth = 1;
     casper.shard_conf.mergeable_channels_gc_depth_buffer = 0;
     let conf = casper.shard_conf.clone();
     let bootstrap = Running::new(
@@ -136,8 +136,16 @@ async fn check_checkpoint_retention(serve_descendants: bool) {
         .insert(&current, InsertMode::Approved)
         .unwrap();
     assert_eq!(dag.last_finalized_block(), current.block_hash);
-    let prune =
-        || prune_history_once(&dag, &fixture.block_store, &fixture.runtime_manager, &conf).unwrap();
+    let prune = || {
+        prune_history_once(
+            &dag,
+            &fixture.block_store,
+            &fixture.runtime_manager,
+            &conf,
+            1,
+        )
+        .unwrap()
+    };
 
     tokio::time::advance(Duration::from_secs(9 * 60)).await;
     for _ in 0..3 {
@@ -200,6 +208,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
     let bootstrap_peer = serving_node.local.clone();
     let joiner_peer = peer_node("joiner", 40401);
     let conf = serving_node.casper.casper_shard_conf.clone();
+    let max_parent_depth = serving_node.casper.chain_parameters.max_parent_depth;
     let bootstrap_transport = Arc::new(TransportLayerStub::new());
     let bootstrap = Running::new(
         serving_node.casper.ingest.clone(),
@@ -330,7 +339,9 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
         ));
     };
 
-    assert!(conf.state_retention_floor(newest.body.state.block_number) > 0);
+    let retention_floor =
+        conf.state_retention_floor(newest.body.state.block_number, max_parent_depth);
+    assert!(retention_floor > 0);
     let mut swept = 0;
     for _ in 0..3 {
         swept += prune_history_once(
@@ -338,6 +349,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
             &serving_node.block_store,
             &serving_node.casper.runtime_manager,
             &conf,
+            max_parent_depth,
         )
         .unwrap()
         .swept;
@@ -350,7 +362,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
     let pruned = next_message(&bootstrap_transport, &mut from_bootstrap, &joiner_peer).await;
     assert!(
         matches!(&pruned, CasperMessage::StoreItemsPrunedResponse(reply)
-        if reply.retention_floor == conf.state_retention_floor(newest.body.state.block_number))
+        if reply.retention_floor == retention_floor)
     );
     joiner.handle(bootstrap_peer.clone(), pruned).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), first_attempt)

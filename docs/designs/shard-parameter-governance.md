@@ -64,9 +64,9 @@ The [glossary](../Glossary.md) defines each term. This list gives the short mean
 
 ## 4. Current state
 
-These facts come from `dev` at `5c604ba25`.
+These facts come from `dev` at `5c604ba25`. Item 1 and the getter names in section 5.2 and section 6.1 describe the later single `getChainParameters` read.
 
-1. **Adoption at startup.** All three paths that construct a running Casper instance call `hash_set_casper` in `casper/src/rust/casper.rs`. That function reads two getters of the proof-of-stake contract on the post-state of the node's last finalized block: `getFaultToleranceThresholdPpm` and `getConsensusParameters`. It always replaces the local values with the on-chain values.
+1. **Adoption at startup.** All three paths that construct a running Casper instance call `hash_set_casper` in `casper/src/rust/casper.rs`. That function reads the `getChainParameters` getter of the proof-of-stake contract on the post-state of the node's last finalized block, and checks each value with `ChainParameters::checked`. The node has no local value for these parameters.
    - A missing or out-of-range value stops the node.
    - The Rocq lemma `FtProvenance.reconcile_agrees_on_onchain` states the result: `reconcile(local, onchain) = onchain`.
 2. **The adopted values are fixed.** `casper/src/main/resources/PoS.rhox` puts the values into the contract at genesis as macro parameters. The contract has no method that changes them. Its comment says "Immutable until an on-chain parameter-upgrade mechanism exists."
@@ -100,12 +100,13 @@ The class column is a proposal. The review in section 13 confirms each row.
 | Chain identifier (genesis block hash) | Block DAG storage | Block validation | Bound | Neutral |
 | Native token name, symbol, and decimals | `TokenMetadata` contract at genesis | Startup check, status API | Bound | Neutral |
 | Protocol version | Approved block header | Block intake | Bound until the versioning follow-up decides (section 10) | Mechanism |
-| Minimum phlo price | `getConsensusParameters` | Deploy validity | Governed | Neutral (execution) |
-| Deploy lifespan | `getConsensusParameters` | Expiry and repeat-deploy validity | Governed | Neutral (deploy pool) |
-| Fault-tolerance threshold (ppm) | `getFaultToleranceThresholdPpm` | Finalized floor, finality decision | Governed | Mechanism |
-| Maximum parent depth | `getConsensusParameters` | Parent-spread validity, citability horizon, history and mergeable-channel GC horizon | Governed | Mechanism (`DagMedium`) |
-| Epoch length | `getConsensusParameters` | Slash authorization, neglect | Governed | Mechanism |
-| Quarantine length | `getConsensusParameters` | Withdrawal rules in the contract and epoch API reporting | Governed | Mechanism |
+| Minimum phlo price | `getChainParameters` | Deploy validity | Governed | Neutral (execution) |
+| Deploy lifespan | `getChainParameters` | Expiry and repeat-deploy validity | Governed | Neutral (deploy pool) |
+| Fault-tolerance threshold (ppm) | `getChainParameters` | Finalized floor, finality decision | Governed | Mechanism |
+| Maximum parent depth | `getChainParameters` | Parent-spread validity, citability horizon, history and mergeable-channel GC horizon | Governed | Mechanism (`DagMedium`) |
+| Epoch length | `getChainParameters` | Slash authorization, neglect | Governed | Mechanism |
+| Maximum phlo limit | `getChainParameters` | Deploy validity | Governed | Neutral (execution) |
+| Quarantine length | `getChainParameters` | Withdrawal rules in the contract and epoch API reporting | Governed | Mechanism |
 | Bond minimum and bond maximum | Proof-of-stake contract at genesis | Bond method in the contract | Governed | Mechanism |
 | Number of active validators | Proof-of-stake contract at genesis | Validator rotation in the contract | Governed | Mechanism |
 | Cooperative multi-signature keys and quorum | `MultiSigSystemVault` at genesis | Vault transfers | Governed, if the review keeps this vault | Neutral (execution) |
@@ -170,10 +171,10 @@ pub trait ReplicationMedium {
 
 ### 6.1 Isolation of neutral and mechanism values
 
-Today the code does not separate the two namespaces. The proof-of-stake contract stores the neutral values (deploy lifespan and minimum phlo price) beside the Casper values. `getConsensusParameters` returns them in one tuple. `hash_set_casper` adopts all of them into `CasperShardConf`. A second medium has no source for a neutral value. These proposals separate them:
+Today the code does not separate the two namespaces. The proof-of-stake contract stores the neutral values (deploy lifespan and minimum phlo price) beside the Casper values. `getChainParameters` returns them in one map. `hash_set_casper` reads all of them into `ChainParameters`. A second medium has no source for a neutral value. These proposals separate them:
 
 - **P6. Neutral storage.** A neutral system contract, or one registry entry, stores the bound and governed neutral values. The proof-of-stake contract keeps only the values of the CBC Casper namespace.
-- **P7. Neutral adoption.** A neutral node service adopts the neutral values and gives them to the deploy pool and the APIs. The CBC Casper adapter adopts only its own namespace. No neutral service reads `CasperShardConf`.
+- **P7. Neutral adoption.** A neutral node service adopts the neutral values and gives them to the deploy pool and the APIs. The CBC Casper adapter adopts only its own namespace. No neutral service reads the CBC Casper namespace of `ChainParameters`.
 - **P8. A migration step without a behavior change.** The boundary design lists the mixed storage and adoption as a CBC Casper leak, with its own migration task. An existing shard keeps its genesis values. The neutral service reads them from the new store, or from the proof-of-stake contract on a shard that started before the move.
 - **P9. A stub check.** The test-only stub medium has an empty mechanism namespace. It must get the neutral values and pass the deploy validity tests.
 - **P10. Neutral authorization.** Option B (section 7.2) keeps the authorization check neutral. Option C (section 7.3) puts the check in a contract for each medium. If the review selects option C, the neutral values need their own contract check, and that check calls the coalition rule of the bound medium.

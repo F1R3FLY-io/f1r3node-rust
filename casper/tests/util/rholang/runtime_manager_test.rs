@@ -2645,12 +2645,14 @@ async fn bridge_query_survives_multi_parent_merge() {
         snapshot.max_seq_nums = max_seq_nums;
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
-        shard_conf.max_parent_depth = 0;
-        shard_conf.deploy_lifespan = 50;
+        let mut chain = casper::rust::chain_parameters::ChainParameters::unset();
+        chain.max_parent_depth = 0;
+        chain.deploy_lifespan = 50;
         let mut bonds_map = HashMap::new();
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
+            chain,
             bonds_map,
             active_validators: vec![validator.clone()],
         };
@@ -3024,12 +3026,14 @@ async fn concurrent_registry_inserts_should_not_conflict() {
         snapshot.max_seq_nums = max_seq_nums;
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
-        shard_conf.max_parent_depth = 0;
-        shard_conf.deploy_lifespan = 50;
+        let mut chain = casper::rust::chain_parameters::ChainParameters::unset();
+        chain.max_parent_depth = 0;
+        chain.deploy_lifespan = 50;
         let mut bonds_map = HashMap::new();
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
+            chain,
             bonds_map,
             active_validators: vec![validator.clone()],
         };
@@ -3797,12 +3801,14 @@ async fn stale_diff_application_corrupts_merged_state() {
         snapshot.max_seq_nums = max_seq_nums;
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
-        shard_conf.max_parent_depth = 0;
-        shard_conf.deploy_lifespan = 50;
+        let mut chain = casper::rust::chain_parameters::ChainParameters::unset();
+        chain.max_parent_depth = 0;
+        chain.deploy_lifespan = 50;
         let mut bonds_map = HashMap::new();
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
+            chain,
             bonds_map,
             active_validators: vec![validator.clone()],
         };
@@ -4213,37 +4219,21 @@ async fn fault_tolerance_threshold_ppm_round_trips_through_genesis() {
     let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
     let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
 
-    // Two independent reads model two nodes with DIFFERENT local configs: the
-    // local threshold is not an input to the read, so both adopt 330_000.
-    let first = runtime_manager
-        .get_fault_tolerance_threshold_ppm(&post_state)
+    let read = runtime_manager
+        .chain_parameters(&post_state)
         .await
-        .expect("on-chain FTT query");
-    let second = runtime_manager
-        .get_fault_tolerance_threshold_ppm(&post_state)
-        .await
-        .expect("on-chain FTT query (second node)");
-
+        .expect("on-chain parameters");
     assert_eq!(
-        first,
-        Some(330_000),
-        "genesis must bake the protocol fault-tolerance threshold into the PoS \
-         contract and expose it via getFaultToleranceThresholdPpm"
-    );
-    assert_eq!(
-        first, second,
-        "every node must read the identical protocol threshold from chain state"
+        read.fault_tolerance_threshold_ppm, 330_000,
+        "genesis must bake the protocol fault-tolerance threshold into the PoS contract"
     );
 }
 
-/// Consensus-parameters round-trip: genesis bakes (max-parent-depth,
-/// deploy-lifespan, min-phlo-price, epoch-length, max-phlo-limit) into the PoS
-/// contract and any node can read them back from any post-state — the same
-/// shard-uniformity mechanism as the protocol FTT, extended to the parameters
-/// the validity rules (parent spread, expiry, repeat-deploy, phlo floor, phlo
-/// cap) fork on.
+/// Genesis bakes every chain parameter into the PoS contract and any node
+/// reads them back by name from any post-state: the parameters the validity
+/// rules (parent spread, expiry, repeat-deploy, phlo floor, phlo cap) fork on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_round_trip_through_genesis() {
+async fn chain_parameters_round_trip_through_genesis() {
     use crate::util::genesis_builder::GenesisBuilder;
     use crate::util::rholang::resources::{
         mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
@@ -4251,6 +4241,7 @@ async fn consensus_parameters_round_trip_through_genesis() {
 
     // Values the test-genesis defaults (15, 50, 0, 1000) can never produce by accident.
     let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
+    parameters.2.proof_of_stake.fault_tolerance_threshold_ppm = 330_000;
     parameters.2.proof_of_stake.max_parent_depth = 21;
     parameters.2.proof_of_stake.deploy_lifespan = 70;
     parameters.2.proof_of_stake.min_phlo_price = (3).into();
@@ -4273,104 +4264,30 @@ async fn consensus_parameters_round_trip_through_genesis() {
     let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
 
     let read = runtime_manager
-        .get_consensus_parameters(&post_state)
+        .chain_parameters(&post_state)
         .await
-        .expect("on-chain consensus-parameters query");
+        .expect("on-chain parameters");
 
     assert_eq!(
         read,
-        Some(casper::rust::rholang::runtime::ConsensusParameters {
+        casper::rust::chain_parameters::ChainParameters {
+            fault_tolerance_threshold_ppm: 330_000,
             max_parent_depth: 21,
             deploy_lifespan: 70,
             min_phlo_price: 3.into(),
             epoch_length: 9,
             quarantine_length: 23,
             max_phlo_limit: 7_000_000,
-        }),
-        "genesis must bake the consensus parameters into the PoS contract and \
-         expose them via getConsensusParameters"
+        },
+        "genesis must bake every chain parameter into the PoS contract and expose it by name"
     );
 }
 
-/// The read choke point's range gates: a chain carrying values the validity
-/// rules are undefined under must fail the read (and with it, startup) —
-/// never be adopted, never fall back to local configuration.
+/// A running casper judges blocks by the parameters its chain holds: they come
+/// from `hash_set_casper`'s read of the chain, and local configuration has no
+/// field for them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_read_rejects_out_of_range_values() {
-    use crate::util::genesis_builder::GenesisBuilder;
-    use crate::util::rholang::resources::{
-        mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
-    };
-
-    // Casper tests bypass node-side startup validation, so genesis can bake
-    // a zero parent depth — exactly the hostile-chain shape the gate guards.
-    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
-    parameters.2.proof_of_stake.max_parent_depth = 0;
-
-    let genesis_context = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(parameters))
-        .await
-        .expect("genesis with out-of-range parameters");
-    let post_state = genesis_context
-        .genesis_block
-        .body
-        .state
-        .post_state_hash
-        .clone();
-
-    let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
-    let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
-
-    let read = runtime_manager.get_consensus_parameters(&post_state).await;
-    let err = read.expect_err("a zero maxParentDepth must fail the strict read");
-    assert!(
-        err.to_string().contains("maxParentDepth out of range"),
-        "the error must name the offending parameter, got: {err}"
-    );
-}
-
-/// A chain whose phlo cap admits no deploy fails the strict read.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_read_rejects_a_non_positive_phlo_cap() {
-    use crate::util::genesis_builder::GenesisBuilder;
-    use crate::util::rholang::resources::{
-        mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
-    };
-
-    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
-    parameters.2.proof_of_stake.max_phlo_limit = 0;
-
-    let genesis_context = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(parameters))
-        .await
-        .expect("genesis with a zero phlo cap");
-    let post_state = genesis_context
-        .genesis_block
-        .body
-        .state
-        .post_state_hash
-        .clone();
-
-    let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
-    let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
-
-    let err = runtime_manager
-        .get_consensus_parameters(&post_state)
-        .await
-        .expect_err("a zero maxPhloLimit must fail the strict read");
-    assert!(
-        err.to_string().contains("maxPhloLimit out of range"),
-        "the error must name the offending parameter, got: {err}"
-    );
-}
-
-/// The adoption gap this pins: a node whose LOCAL configuration diverges from
-/// the chain must still RUN the on-chain consensus parameters — local config
-/// is not a fork input. `hash_set_casper` is the single adoption point (the
-/// protocol-FTT precedent); before adoption, a divergent node would accept
-/// blocks its peers reject (parent spread, expiry, repeat window, phlo floor).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
+async fn casper_runs_the_chain_parameters_its_genesis_holds() {
     use std::sync::{Arc, Mutex};
 
     use block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer;
@@ -4421,14 +4338,7 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
     let (ingest, _ports) = IngestHandle::open(block_store.clone(), block_dag_storage.clone())
         .expect("block ingest opens on a fresh DAG storage");
 
-    // Local conf diverges from the chain on every value.
-    let mut local_conf = CasperShardConf::new();
-    local_conf.max_parent_depth = 15;
-    local_conf.deploy_lifespan = 50;
-    local_conf.min_phlo_price = (1).into();
-    local_conf.epoch_length = 10000;
-    local_conf.quarantine_length = 10000;
-    local_conf.max_phlo_limit = 20_000_000;
+    let local_conf = CasperShardConf::new();
 
     let casper = hash_set_casper(
         ingest,
@@ -4448,23 +4358,23 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
     .await
     .expect("hash_set_casper");
 
-    let adopted = casper.casper_shard_conf();
+    let chain = casper.chain_parameters();
     assert_eq!(
         (
-            adopted.max_parent_depth,
-            adopted.deploy_lifespan,
-            adopted.min_phlo_price.clone(),
-            adopted.epoch_length,
-            adopted.quarantine_length,
-            adopted.max_phlo_limit
+            chain.max_parent_depth,
+            chain.deploy_lifespan,
+            chain.min_phlo_price.clone(),
+            chain.epoch_length,
+            chain.quarantine_length,
+            chain.max_phlo_limit
         ),
         (21, 70, 3.into(), 9, 23, 7_000_000),
-        "the on-chain consensus parameters must be adopted over local configuration"
+        "casper must run the chain's parameters"
     );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_preserve_a_zero_quarantine_length() {
+async fn chain_parameters_preserve_a_zero_quarantine_length() {
     use crate::util::genesis_builder::GenesisBuilder;
     use crate::util::rholang::resources::{
         mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
@@ -4480,10 +4390,9 @@ async fn consensus_parameters_preserve_a_zero_quarantine_length() {
     let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
 
     let parameters = runtime_manager
-        .get_consensus_parameters(&genesis_context.genesis_block.body.state.post_state_hash)
+        .chain_parameters(&genesis_context.genesis_block.body.state.post_state_hash)
         .await
-        .expect("on-chain consensus parameters")
-        .expect("genesis exposes consensus parameters");
+        .expect("on-chain parameters");
     assert_eq!(parameters.quarantine_length, 0);
 }
 
@@ -4493,7 +4402,7 @@ async fn consensus_parameters_preserve_a_zero_quarantine_length() {
 /// not exist". For a consensus parameter (the protocol fault-tolerance
 /// threshold) that conflation silently routes a transient failure into the
 /// local-config fallback and re-opens node-local finalized-floor divergence.
-/// The strict variant used by `get_fault_tolerance_threshold_ppm` must
+/// The strict variant used by `get_chain_parameters` must
 /// PROPAGATE the failure instead, so node startup fails loudly rather than
 /// running divergent. This pins the contrast on the same failing term.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -4682,7 +4591,6 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
         BlockDagKeyValueStorage, InsertMode,
     };
     use block_storage::rust::key_value_block_store::KeyValueBlockStore;
-    use casper::rust::casper::CasperShardConf;
     use casper::rust::util::mergeable_channels_gc;
     use models::rust::casper::protocol::casper_message::{
         BlockMessage, Body, F1r3flyState, Header,
@@ -4839,9 +4747,12 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
         .contains(&chain_hash(LAGGING_HEIGHT))
         .expect("cold membership"));
 
-    let mut conf = CasperShardConf::new();
-    conf.max_parent_depth = 3;
-    conf.mergeable_channels_gc_depth_buffer = 1;
+    let conf = mergeable_channels_gc::GcHorizon {
+        max_parent_depth: 3,
+        deploy_lifespan: 0,
+        mergeable_channels_gc_depth_buffer: 1,
+        enable_block_store_gc: false,
+    };
     let mut gc_sweep = mergeable_channels_gc::GcSweep::new();
     let effective_anchor = std::sync::atomic::AtomicI64::new(0);
     assert_eq!(

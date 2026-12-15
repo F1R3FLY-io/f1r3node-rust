@@ -181,10 +181,7 @@ async fn committed_floor(
         &parent_hashes,
         &latest_messages,
         casper::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            snapshot
-                .on_chain_state
-                .shard_conf
-                .fault_tolerance_threshold_ppm,
+            snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm,
         ),
     )
     .await?;

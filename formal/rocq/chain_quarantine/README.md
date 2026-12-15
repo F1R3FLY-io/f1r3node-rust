@@ -7,13 +7,12 @@ The [claim](../../../docs/claims/chain-quarantine-length.md) remains pending ind
 
 The model covers startup adoption and successful epoch responses after startup.
 The quarantine parameter is immutable in the current PoS contract.
-The approved block supplies the state hash for the single consensus-parameter query.
+The approved block supplies the state hash for the single `getChainParameters` query.
 
-`QueryResult` abstracts the quarantine field after the six-field consensus tuple is classified.
-A valid tuple with valid other parameters projects to `Results [Some value]`.
-Malformed tuples or fields project to an invalid result; repeated results and execution failures remain errors.
-The legacy path for an absent consensus getter is outside successful chain-parameter adoption.
-This model does not prove the complete tuple decoder; Rust regressions check that correspondence.
+`QueryResult` abstracts the `quarantineLength` entry after the chain-parameter map is classified.
+A valid map with valid other parameters projects to `Results [Some value]`.
+Malformed maps or entries project to an invalid result; repeated results, an absent getter, and execution failures remain errors.
+This model does not prove the complete map decoder; Rust regressions check that correspondence.
 The model uses unbounded integers and checks the complete signed 32-bit range.
 Zero and negative values remain valid, as in the existing configuration domain.
 
@@ -34,7 +33,7 @@ This package does not discharge `CLAIM-CASPER-BUFFER-001` or other existing clai
 
 | Property | Model theorem | Rust source and binding |
 | --- | --- | --- |
-| Accept the quarantine field as one signed 32-bit integer | `decode_valid`, `decode_sound`, `decode_overflow`, `decode_bad_count`, `decode_non_integer` | [`RuntimeOps::parse_consensus_parameters`](../../../casper/src/rust/rholang/runtime.rs), and its quarantine-field unit tests; tuple-shape tests are Rust-only evidence, outside these theorems |
+| Accept the quarantine field as one signed 32-bit integer | `decode_valid`, `decode_sound`, `decode_overflow`, `decode_bad_count`, `decode_non_integer` | [`RuntimeOps::parse_chain_parameters`](../../../casper/src/rust/rholang/runtime.rs), [`ChainParameters::checked`](../../../casper/src/rust/chain_parameters.rs), and their quarantine-field unit tests; map-shape tests are Rust-only evidence, outside these theorems |
 | Propagate execution failure | `decode_execution_failure`, `failed_query_has_no_response` | Strict runtime query and [`strict_exploratory_query_propagates_execution_failure`](../../../casper/tests/util/rholang/runtime_manager_test.rs) |
 | Adopt the chain value regardless of local configuration | `adoption_ignores_local`, `response_is_chain_value` | [`hash_set_casper`](../../../casper/src/rust/casper.rs) and the real-genesis adoption regression |
 | Use the approved state | `approved_state_source` | The post-state argument in `hash_set_casper` and the real-genesis parameter read |
@@ -86,8 +85,8 @@ source scripts/lib/test-lock.sh
 acquire_test_lock
 trap release_test_lock EXIT
 cargo test --locked -p casper --lib quarantine_length
-cargo test --locked -p casper --lib consensus_parameters_rejects
-cargo test --locked -p casper --test mod consensus_parameters_
+cargo test --locked -p casper --lib chain_parameters
+cargo test --locked -p casper --test mod chain_parameters_
 cargo test --locked -p casper --test mod strict_exploratory_query_propagates_execution_failure
 cargo test --locked -p node --test epoch_spec
 ```

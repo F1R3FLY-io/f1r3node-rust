@@ -36,6 +36,7 @@ use tokio::time::sleep;
 
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
 use crate::rust::casper::{CasperShardConf, MultiParentCasper};
+use crate::rust::chain_parameters::ChainParameters;
 use crate::rust::committee_handoff::CommitteeChain;
 use crate::rust::engine::block_approver_protocol::GenesisInputs;
 use crate::rust::engine::engine::{
@@ -190,19 +191,9 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     genesis_asked_at: Mutex<Option<Instant>>,
     /// The genesis block this node awaits, with where to hand it over.
     awaited_genesis: Mutex<Option<(BlockHash, tokio::sync::oneshot::Sender<BlockMessage>)>>,
-    /// The shard's rules, read from its genesis once.
-    shard_rules: tokio::sync::Mutex<Option<ShardRules>>,
-}
-
-/// What a joiner reads from the genesis it pins before it holds any other
-/// state: the rules that check an anchor, and those that size the history a
-/// restore fetches below it.
-#[derive(Clone, Copy, Debug)]
-struct ShardRules {
-    threshold: crate::rust::safety::clique_oracle::FtThreshold,
-    epoch_length: i32,
-    max_parent_depth: i32,
-    deploy_lifespan: i64,
+    /// The shard's parameters, read from its genesis once: they check an
+    /// anchor and size the history a restore fetches below it.
+    shard_rules: tokio::sync::Mutex<Option<ChainParameters>>,
 }
 
 /// Cache each restored block's own committed floor and frontier, so the first
@@ -910,10 +901,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         &self,
         sender: &PeerNode,
         genesis: &BlockHash,
-    ) -> Result<ShardRules, String> {
+    ) -> Result<ChainParameters, String> {
         let mut rules = self.shard_rules.lock().await;
-        if let Some(known) = *rules {
-            return Ok(known);
+        if let Some(known) = rules.as_ref() {
+            return Ok(known.clone());
         }
         let held = self
             .block_store
@@ -957,36 +948,20 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         self.block_store
             .put_block_message(&block)
             .map_err(|e| format!("storing the genesis block failed: {e}"))?;
-        let state = &block.body.state.post_state_hash;
-        let ppm =
-            crate::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm(
-                &self.runtime_manager,
-                state,
-            )
+        let known = self
+            .runtime_manager
+            .chain_parameters(&block.body.state.post_state_hash)
             .await
-            .map_err(|e| format!("reading genesis's fault-tolerance threshold failed: {e}"))?;
-        let parameters =
-            crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
-                &self.runtime_manager,
-                state,
-            )
-            .await
-            .map_err(|e| format!("reading genesis's consensus parameters failed: {e}"))?;
-        let known = ShardRules {
-            threshold: crate::rust::safety::clique_oracle::FtThreshold::from_ppm(ppm),
-            epoch_length: parameters.epoch_length,
-            max_parent_depth: parameters.max_parent_depth,
-            deploy_lifespan: parameters.deploy_lifespan,
-        };
-        *rules = Some(known);
+            .map_err(|e| format!("reading genesis's chain parameters failed: {e}"))?;
+        *rules = Some(known.clone());
         Ok(known)
     }
 
-    /// The rules read from genesis when this node checked the proof of the
-    /// anchor it restores. Every anchor above genesis that starts a restore
-    /// passed that check.
-    async fn read_shard_rules(&self) -> Result<ShardRules, CasperError> {
-        (*self.shard_rules.lock().await).ok_or_else(|| {
+    /// The parameters read from genesis when this node checked the proof of
+    /// the anchor it restores. Every anchor above genesis that starts a
+    /// restore passed that check.
+    async fn read_shard_rules(&self) -> Result<ChainParameters, CasperError> {
+        self.shard_rules.lock().await.clone().ok_or_else(|| {
             CasperError::RuntimeError(
                 "an anchor above genesis is restored only after its proof check read the \
                  shard's rules from genesis"
@@ -1136,18 +1111,23 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             }
             Ok(Some(genesis)) if shard_name_is_valid && on_this_chain => {
                 match self.shard_rules(&sender, genesis).await {
-                    Ok(rules) => match self
-                        .follow_handoff_records(&sender, &approved_block, genesis, rules.threshold)
-                        .await
-                    {
-                        Ok(chain) => Validate::approved_block(
-                            &approved_block,
-                            chain
-                                .as_ref()
-                                .map(|chain| (chain, rules.epoch_length, rules.threshold)),
-                        ),
-                        Err(reason) => Err(reason),
-                    },
+                    Ok(rules) => {
+                        let threshold = crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                            rules.fault_tolerance_threshold_ppm,
+                        );
+                        match self
+                            .follow_handoff_records(&sender, &approved_block, genesis, threshold)
+                            .await
+                        {
+                            Ok(chain) => Validate::approved_block(
+                                &approved_block,
+                                chain
+                                    .as_ref()
+                                    .map(|chain| (chain, rules.epoch_length, threshold)),
+                            ),
+                            Err(reason) => Err(reason),
+                        }
+                    }
                     Err(reason) => Err(reason),
                 }
             }
@@ -1489,7 +1469,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         } else {
             Some(self.read_shard_rules().await?)
         };
-        let (unseeded_min_block_number, min_state_block_number) = match rules {
+        let (unseeded_min_block_number, min_state_block_number) = match &rules {
             None => (0, 0),
             Some(rules) => (
                 crate::rust::util::rspace_history_horizon::lfs_min_block_number(
@@ -1686,7 +1666,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // check in `validate::parents`.
         {
             let dag = self.block_dag_storage.get_representation()?;
-            let horizon_roots = match rules {
+            let horizon_roots = match &rules {
                 Some(rules) => {
                     crate::rust::util::rspace_history_horizon::compute_forward_horizon_roots(
                         &dag,

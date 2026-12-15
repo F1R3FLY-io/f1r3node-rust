@@ -10,6 +10,7 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::blocks::proposer::block_creator;
 use casper::rust::blocks::proposer::propose_result::BlockCreatorResult;
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
+use casper::rust::chain_parameters::ChainParameters;
 use casper::rust::genesis::contracts::proof_of_stake::ProofOfStake;
 use casper::rust::genesis::contracts::validator::Validator as GenesisValidator;
 use casper::rust::genesis::genesis::Genesis;
@@ -108,17 +109,18 @@ fn create_snapshot_with_parent(
 
     let mut shard_conf = CasperShardConf::new();
     shard_conf.shard_name = shard_name;
-    shard_conf.deploy_lifespan = DEPLOY_LIFESPAN;
     shard_conf.max_number_of_parents = 10;
     shard_conf.casper_version = 1;
-    shard_conf.bond_minimum = 0.into();
-    shard_conf.bond_maximum = (i64::MAX as u64).into();
     shard_conf.disable_validator_progress_check = false;
 
     let mut bonds_map = HashMap::new();
     bonds_map.insert(validator.clone(), 100.into());
     snapshot.on_chain_state = OnChainCasperState {
         shard_conf,
+        chain: ChainParameters {
+            deploy_lifespan: DEPLOY_LIFESPAN,
+            ..ChainParameters::unset()
+        },
         bonds_map,
         active_validators: vec![validator],
     };

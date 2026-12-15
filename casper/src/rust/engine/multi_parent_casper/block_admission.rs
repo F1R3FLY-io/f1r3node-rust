@@ -47,7 +47,7 @@ pub(crate) fn admit_deploy(
     deploy: Signed<DeployData>,
     owner: Option<[u8; 32]>,
 ) -> Result<Either<DeployError, DeployId>, CasperError> {
-    let max_phlo_limit = this.casper_shard_conf.max_phlo_limit;
+    let max_phlo_limit = this.chain_parameters.max_phlo_limit;
     if deploy.data.phlo_limit > max_phlo_limit {
         return Ok(Either::Left(DeployError::PhloLimitAboveCap {
             phlo_limit: deploy.data.phlo_limit,
@@ -408,7 +408,7 @@ fn pending_deploys_view_of(snapshot: &CasperSnapshot) -> PendingDeploysView {
         last_finalized_block: snapshot.last_finalized_block.clone(),
         latest_messages: snapshot.dag.latest_message_hashes(),
         latest_block_number: snapshot.dag.latest_block_number(),
-        deploy_lifespan: snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        deploy_lifespan: snapshot.on_chain_state.chain.deploy_lifespan,
         deploys_in_scope: snapshot.deploys_in_scope.clone(),
         rejected_in_scope: snapshot.rejected_in_scope.clone(),
     }
@@ -465,7 +465,7 @@ pub(crate) async fn admit_has_pending_deploys_in_storage_for_snapshot(
     let latest_block_number = snapshot.dag.latest_block_number();
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         latest_block_number,
-        snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        snapshot.on_chain_state.chain.deploy_lifespan,
     )?;
     // Pre-epoch system clock (operationally impossible on modern
     // systems, but per-correctness directive: handle the corner). A

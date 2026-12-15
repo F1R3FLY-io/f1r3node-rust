@@ -186,6 +186,7 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
                         &serving_node.block_store,
                         &serving_node.casper.runtime_manager,
                         &conf,
+                        serving_node.casper.chain_parameters.max_parent_depth,
                     )
                     .unwrap()
                     .swept

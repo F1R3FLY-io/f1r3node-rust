@@ -547,10 +547,7 @@ pub async fn snapshot_progress(
         block_store,
         &crate::rust::committee_handoff::Genesis::of(&genesis),
         crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            snapshot
-                .on_chain_state
-                .shard_conf
-                .fault_tolerance_threshold_ppm,
+            snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm,
         ),
     )
 }

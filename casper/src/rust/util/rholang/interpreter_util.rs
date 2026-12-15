@@ -1107,7 +1107,7 @@ async fn resolve_merge_floor(
                     parent_hashes,
                     latest_messages,
                     crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                        s.shard_conf().fault_tolerance_threshold_ppm,
+                        s.chain().fault_tolerance_threshold_ppm,
                     ),
                 )
                 .await?;
@@ -1797,7 +1797,7 @@ pub async fn compute_parents_post_state(
             // unique sig per merge call). The walk bound is the validity
             // window's floor edge: a scope-live sig's window was open at
             // its execution, so nothing deeper can hold its effect.
-            let settled_walk_bound = floor_block_number - s.shard_conf().deploy_lifespan;
+            let settled_walk_bound = floor_block_number - s.chain().deploy_lifespan;
             // "Already settled in the base" asks about the state the merge
             // builds on — the scope anchor, which is the floor when the main
             // parent's state lacks the floor's settled content. Asking the
@@ -1922,9 +1922,7 @@ pub async fn compute_parents_post_state(
                         .map(|floor| {
                             (
                                 floor.hash.clone(),
-                                floor
-                                    .block_number
-                                    .saturating_sub(s.shard_conf().deploy_lifespan),
+                                floor.block_number.saturating_sub(s.chain().deploy_lifespan),
                             )
                         })
                         .collect(),
@@ -1971,7 +1969,7 @@ pub async fn compute_parents_post_state(
                     dag_merger::cost_optimal_rejection_alg(),
                     Some(visible_blocks.clone()),
                     floor_block_number,
-                    s.shard_conf().deploy_lifespan,
+                    s.chain().deploy_lifespan,
                     &sig_settled_in_base,
                     &sig_settled_in_floor,
                     &base_lineage_blocks,
@@ -1997,7 +1995,7 @@ pub async fn compute_parents_post_state(
                     block_store,
                     &settled_floors,
                     &rejected_user_records,
-                    s.shard_conf().deploy_lifespan,
+                    s.chain().deploy_lifespan,
                 )?;
                 suppress_already_recorded_rejections(
                     block_store,
@@ -2051,7 +2049,7 @@ pub async fn compute_parents_post_state(
                     let floor_won = canonical_won_sigs(
                         block_store,
                         std::slice::from_ref(&floor_hash),
-                        floor_block_number - s.shard_conf().deploy_lifespan,
+                        floor_block_number - s.chain().deploy_lifespan,
                     )?;
                     let mut by_block: HashMap<BlockHash, Vec<Bytes>> = HashMap::new();
                     for record in &rejected_user_records {
@@ -2151,7 +2149,7 @@ pub async fn compute_parents_post_state(
                     }
                     let skipped = retain_recoverable_rejected_deploys_for_buffer(
                         floor_block_number,
-                        s.shard_conf().deploy_lifespan,
+                        s.chain().deploy_lifespan,
                         &mut deploys_to_buffer,
                     );
                     if skipped > 0 {

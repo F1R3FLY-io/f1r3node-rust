@@ -42,6 +42,7 @@ pub(crate) struct IncomingBlockValidationContext<'a> {
     chain_id: BlockHash,
     last_finalized_block: BlockHash,
     shard_conf: &'a CasperShardConf,
+    chain: &'a crate::rust::chain_parameters::ChainParameters,
 }
 
 impl BlockValidationContext for IncomingBlockValidationContext<'_> {
@@ -52,6 +53,8 @@ impl BlockValidationContext for IncomingBlockValidationContext<'_> {
     fn last_finalized_block(&self) -> &BlockHash { &self.last_finalized_block }
 
     fn shard_conf(&self) -> &CasperShardConf { self.shard_conf }
+
+    fn chain(&self) -> &crate::rust::chain_parameters::ChainParameters { self.chain }
 }
 
 pub(crate) fn incoming_context(
@@ -65,6 +68,7 @@ pub(crate) fn incoming_context(
         chain_id: super::snapshot::chain_id(this)?,
         last_finalized_block,
         shard_conf: &this.casper_shard_conf,
+        chain: &this.chain_parameters,
     })
 }
 
@@ -108,7 +112,7 @@ async fn derive_floor_context(
         &block.header.parents_hash_list,
         &latest_messages,
         crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            this.casper_shard_conf.fault_tolerance_threshold_ppm,
+            this.chain_parameters.fault_tolerance_threshold_ppm,
         ),
     )
     .await
@@ -325,7 +329,7 @@ async fn statement_fault(
 
     use crate::rust::{committee_handoff, recovery};
 
-    let shard_conf = snapshot.shard_conf();
+    let chain = snapshot.chain();
     let record = proto_util::handoff_record(block);
     if !block.body.statements.is_empty() || record.is_some() {
         let Some(floor) = floor else {
@@ -344,7 +348,7 @@ async fn statement_fault(
                 floor,
                 snapshot.chain_id(),
                 &this.block_store,
-                shard_conf,
+                chain,
                 &this.runtime_manager,
             )
             .await?
@@ -353,9 +357,7 @@ async fn statement_fault(
             }
         }
     }
-    if let Some(fault) =
-        recovery::commitments_fault(block, snapshot.dag(), shard_conf.epoch_length)?
-    {
+    if let Some(fault) = recovery::commitments_fault(block, snapshot.dag(), chain.epoch_length)? {
         return Ok(Some(fault));
     }
     if !block
@@ -376,9 +378,9 @@ async fn statement_fault(
         &this.block_store,
         &genesis,
         crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            shard_conf.fault_tolerance_threshold_ppm,
+            chain.fault_tolerance_threshold_ppm,
         ),
-        shard_conf.epoch_length,
+        chain.epoch_length,
     )
 }
 
@@ -393,12 +395,12 @@ async fn validate_contents(
     // The cap bounds how long replay can run, so it is judged before every
     // step that replays this block or a twin it depends on.
     if let Either::Left(block_error) =
-        Validate::phlo_limit(block, this.casper_shard_conf.max_phlo_limit)
+        Validate::phlo_limit(block, this.chain_parameters.max_phlo_limit)
     {
         tracing::warn!(
             "Block {} carries a deploy with a phlo limit above {}",
             PrettyPrinter::build_string_bytes(&block.block_hash),
-            this.casper_shard_conf.max_phlo_limit
+            this.chain_parameters.max_phlo_limit
         );
         return Ok(Either::Left(block_error));
     }
@@ -421,9 +423,9 @@ async fn validate_contents(
                 &this.approved_block,
                 snapshot,
                 &this.casper_shard_conf.shard_name,
-                this.casper_shard_conf.deploy_lifespan as i32,
+                this.chain_parameters.deploy_lifespan as i32,
                 this.casper_shard_conf.max_number_of_parents,
-                this.casper_shard_conf.max_parent_depth,
+                this.chain_parameters.max_parent_depth,
                 &this.block_store,
                 &this.runtime_manager,
                 this.casper_shard_conf.disable_validator_progress_check,
@@ -538,7 +540,7 @@ async fn validate_contents(
         async {
             Ok(Validate::phlo_price(
                 block,
-                &this.casper_shard_conf.min_phlo_price,
+                &this.chain_parameters.min_phlo_price,
             ))
         },
     )
@@ -550,7 +552,7 @@ async fn validate_contents(
     if let Either::Left(block_error) = phlo_price_result {
         tracing::warn!(
             "One or more deploys has phloPrice lower than {}",
-            this.casper_shard_conf.min_phlo_price
+            this.chain_parameters.min_phlo_price
         );
         return Ok(Either::Left(block_error));
     }
@@ -682,7 +684,7 @@ fn record_arrival_depth(this: &MultiParentCasperImpl, block: &BlockMessage) {
     let depth = frontier - block.body.state.block_number;
     metrics::histogram!(BLOCK_ARRIVAL_DEPTH_METRIC, "source" => CASPER_METRICS_SOURCE)
         .record(depth as f64);
-    let max_parent_depth = this.casper_shard_conf.max_parent_depth;
+    let max_parent_depth = this.chain_parameters.max_parent_depth;
     if depth > i64::from(max_parent_depth) {
         metrics::counter!(BLOCK_ARRIVED_UNCITABLE_METRIC, "source" => CASPER_METRICS_SOURCE)
             .increment(1);

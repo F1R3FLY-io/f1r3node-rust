@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use block_storage::rust::dag::block_dag_key_value_storage::{BlockDagKeyValueStorage, InsertMode};
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
+use casper::rust::chain_parameters::ChainParameters;
 use casper::rust::genesis::genesis::Genesis;
 use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::interpreter_util::{
@@ -115,10 +116,13 @@ impl Chain {
         snapshot.max_seq_nums = HashMap::from([(self.validator.clone(), 0)]);
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = self.genesis.shard_id.clone();
-        shard_conf.max_parent_depth = 0;
-        shard_conf.deploy_lifespan = 50;
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
+            chain: ChainParameters {
+                max_parent_depth: 0,
+                deploy_lifespan: 50,
+                ..ChainParameters::unset()
+            },
             bonds_map: HashMap::from([(self.validator.clone(), 100.into())]),
             active_validators: vec![self.validator.clone()],
         };

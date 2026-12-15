@@ -154,8 +154,8 @@ CLI flags are applied to the parsed `NodeConf` by `config_mapper.rs`:
 - `isReadOnly` — true if the node is running in read-only mode
 - `isReady` — true after the engine enters Running state; clients can poll this instead of parsing logs
 - `latestBlockNumber`, `deployLifespan`, `maxUserDeploysPerBlock`, `maxParentDepth`, `maxPhloLimit` — the chain values a deploy client needs, `null` until casper is up; see the [API reference](api-reference.md#get-apistatus)
-- `currentEpoch` — `lastFinalizedBlockNumber / epochLength`
-- `epochLength` — blocks per epoch, from genesis configuration
+- `minPhloPrice`, `epochLength` — the chain's values, `null` until casper is up. A genesis validator reports `null` through the ceremony: its configured values are only its genesis inputs until the ceremony approves genesis
+- `currentEpoch` — `lastFinalizedBlockNumber / epochLength`, `null` until casper is up
 
 ### `GET /api/ready`
 

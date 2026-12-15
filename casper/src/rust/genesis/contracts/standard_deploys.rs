@@ -298,6 +298,11 @@ pub fn token_metadata(
 pub fn pos_generator(pos: &ProofOfStake, shard_id: &str) -> Signed<DeployData> {
     assert!(pos.minimum_bond <= pos.maximum_bond);
     assert!(!pos.validators.is_empty());
+    if let Err(detail) =
+        crate::rust::chain_parameters::ChainParameters::checked(|name| pos.chain_parameter(name))
+    {
+        panic!("genesis would write a chain parameter no node can run with: {detail}");
+    }
 
     to_deploy(
         CompiledRholangTemplate::new("PoS.rhox", embedded_rho::POS, HashMap::new(), &[

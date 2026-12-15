@@ -363,21 +363,20 @@ in {
               contract PoS(@"getQuarantineLength", returnCh) = {
                 returnCh!($$quarantineLength$$)
               } |
-              // Exposes the protocol fault-tolerance threshold (parts-per-million).
-              // This is a CONSENSUS-level value: every node reads it back at startup
-              // and uses it for the finalized-floor / finality oracle, so the merge
-              // base is node-identical regardless of local configuration.
-              contract PoS(@"getFaultToleranceThresholdPpm", returnCh) = {
-                returnCh!($$faultToleranceThresholdPpm$$)
-              } |
-              // Exposes the consensus-critical shard parameters as one tuple:
-              // (maxParentDepth, deployLifespan, minPhloPrice, epochLength,
-              // maxPhloLimit). Validity rules fork on divergence, so every
-              // node reads these back at startup and runs them regardless of
-              // local configuration. Immutable until an on-chain
-              // parameter-upgrade mechanism exists.
-              contract PoS(@"getConsensusParameters", returnCh) = {
-                returnCh!(($$maxParentDepth$$, $$deployLifespan$$, $$minPhloPrice$$n, $$epochLength$$, $$maxPhloLimit$$, $$quarantineLength$$))
+              // Exposes the parameters the node's consensus rules read, fixed at
+              // genesis, by name. Every node reads them back and runs them
+              // regardless of local configuration, since validity forks on any
+              // divergence.
+              contract PoS(@"getChainParameters", returnCh) = {
+                returnCh!({
+                  "faultToleranceThresholdPpm": $$faultToleranceThresholdPpm$$,
+                  "maxParentDepth"            : $$maxParentDepth$$,
+                  "deployLifespan"            : $$deployLifespan$$,
+                  "minPhloPrice"              : $$minPhloPrice$$n,
+                  "epochLength"               : $$epochLength$$,
+                  "maxPhloLimit"              : $$maxPhloLimit$$,
+                  "quarantineLength"          : $$quarantineLength$$
+                })
               } |
               contract PoS(@"posVaultTransfer", @targetAddress, @amount, @deployerID, @transferRet) = {
                 // human transfer would just use this method

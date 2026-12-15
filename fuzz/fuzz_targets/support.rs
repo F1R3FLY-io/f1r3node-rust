@@ -158,7 +158,7 @@ fn empty_dag() -> KeyValueDagRepresentation {
     block_storage::rust::dag::block_dag_key_value_storage::DagFixture {
         history: None,
         view_sequence: u64::MAX,
-            pruning_cutoff: 0,
+        pruning_cutoff: 0,
         view_max_height: None,
         dag_set: imbl::HashSet::new(),
         latest_messages_map: imbl::HashMap::new(),
@@ -234,6 +234,7 @@ pub fn snapshot(held: &[Held], max_block_num: i64, bonds: Vec<(Validator, i64)>)
                 shard_name: SHARD.to_string(),
                 ..CasperShardConf::new()
             },
+            chain: casper::rust::chain_parameters::ChainParameters::unset(),
             bonds_map,
             active_validators,
         },

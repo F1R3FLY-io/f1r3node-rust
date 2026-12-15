@@ -270,6 +270,10 @@ impl MultiParentCasper for AcceptingCasper {
 
     fn casper_shard_conf(&self) -> &CasperShardConf { &self.snapshot.on_chain_state.shard_conf }
 
+    fn chain_parameters(&self) -> &casper::rust::chain_parameters::ChainParameters {
+        &self.snapshot.on_chain_state.chain
+    }
+
     fn get_validator(&self) -> Option<ValidatorIdentity> { None }
 
     fn is_local_validator_bonded(&self) -> bool { false }

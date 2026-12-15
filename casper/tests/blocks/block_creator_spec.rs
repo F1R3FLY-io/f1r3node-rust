@@ -190,21 +190,13 @@ async fn stage_floor_with_block_records(
 /// Uses an in-memory DAG representation (matching Scala's TestBlockDagRepresentation).
 fn create_snapshot(max_block_num: i64, validator_id: Bytes) -> CasperSnapshot {
     let shard_conf = CasperShardConf {
-        fault_tolerance_threshold: 0.0,
         shard_name: "test-shard".to_string(),
         parent_shard_id: "".to_string(),
         finalization_rate: 0,
         max_number_of_parents: 10,
-        max_parent_depth: 0,
         synchrony_constraint_threshold: 0.0,
         height_constraint_threshold: 0,
-        deploy_lifespan: DEPLOY_LIFESPAN,
         casper_version: 1,
-        bond_minimum: 0.into(),
-        bond_maximum: (i64::MAX as u64).into(),
-        epoch_length: 0,
-        quarantine_length: 0,
-        min_phlo_price: (0).into(),
         enable_mergeable_channel_gc: false,
         mergeable_channels_gc_depth_buffer: 10,
         disable_validator_progress_check: false,
@@ -218,8 +210,11 @@ fn create_snapshot(max_block_num: i64, validator_id: Bytes) -> CasperSnapshot {
     let mut max_seq_nums: HashMap<ByteString, u64> = HashMap::new();
     max_seq_nums.insert(validator_id.clone(), 0);
 
+    let mut chain = casper::rust::chain_parameters::ChainParameters::unset();
+    chain.deploy_lifespan = DEPLOY_LIFESPAN;
     let on_chain_state = OnChainCasperState {
         shard_conf,
+        chain,
         bonds_map,
         active_validators: vec![validator_id],
     };
@@ -332,7 +327,7 @@ async fn a_deploy_already_in_scope_is_counted_in_the_summary_and_not_warned_per_
         .await
         .expect("block store");
     let mut snapshot = create_snapshot(20, validator_id);
-    snapshot.on_chain_state.shard_conf.deploy_lifespan = 10_000;
+    snapshot.on_chain_state.chain.deploy_lifespan = 10_000;
     let deploy = create_deploy(1, None, &validator_sk);
     deploy_storage
         .add(vec![deploy.clone()])
@@ -386,7 +381,7 @@ async fn seen_deploys_wait_for_finalized_recovery_buffer() {
         .await
         .expect("block store");
     let mut snapshot = create_snapshot(20, validator_id);
-    snapshot.on_chain_state.shard_conf.deploy_lifespan = 10_000;
+    snapshot.on_chain_state.chain.deploy_lifespan = 10_000;
     let deploy = create_deploy(1, None, &validator_sk);
 
     deploy_storage
@@ -510,7 +505,7 @@ async fn ordinary_deploys_are_ignored_when_user_deploy_leadership_is_disabled() 
         .await
         .expect("block store");
     let mut snapshot = create_snapshot(20, validator_id);
-    snapshot.on_chain_state.shard_conf.deploy_lifespan = 10_000;
+    snapshot.on_chain_state.chain.deploy_lifespan = 10_000;
     let deploy = create_deploy(1, None, &validator_sk);
 
     deploy_storage
@@ -583,7 +578,7 @@ async fn unrelated_ordinary_deploys_remain_selectable_while_scope_has_user_work(
         .await
         .expect("block store");
     let mut snapshot = create_snapshot(20, validator_id);
-    snapshot.on_chain_state.shard_conf.deploy_lifespan = 10_000;
+    snapshot.on_chain_state.chain.deploy_lifespan = 10_000;
     let in_scope = create_deploy(1, None, &validator_sk);
     let pending = create_deploy(2, None, &validator_sk);
 
@@ -637,7 +632,7 @@ async fn ordinary_deploy_selection_uses_config_cap() {
         .on_chain_state
         .shard_conf
         .max_user_deploys_per_block = 40;
-    snapshot.on_chain_state.shard_conf.deploy_lifespan = 10_000;
+    snapshot.on_chain_state.chain.deploy_lifespan = 10_000;
     let deploys: Vec<Signed<DeployData>> = (1..=60)
         .map(|n| create_deploy(n, None, &validator_sk))
         .collect();
@@ -694,7 +689,7 @@ async fn ordinary_deploy_selection_is_bounded_only_by_the_configured_cap() {
         .on_chain_state
         .shard_conf
         .max_user_deploys_per_block = 150;
-    snapshot.on_chain_state.shard_conf.deploy_lifespan = 10_000;
+    snapshot.on_chain_state.chain.deploy_lifespan = 10_000;
     let deploys: Vec<Signed<DeployData>> = (1..=160)
         .map(|n| create_deploy(n, None, &validator_sk))
         .collect();
@@ -750,7 +745,7 @@ async fn recovered_deploy_selection_uses_normal_retry_window() {
         .on_chain_state
         .shard_conf
         .max_user_deploys_per_block = 777_777;
-    snapshot.on_chain_state.shard_conf.deploy_lifespan = 10_000;
+    snapshot.on_chain_state.chain.deploy_lifespan = 10_000;
     let recovered: Vec<Signed<DeployData>> = (1..=160)
         .map(|n| create_deploy(n, None, &validator_sk))
         .collect();
@@ -842,7 +837,7 @@ async fn rejected_in_scope_ordinary_deploy_waits_for_recovery_buffer() {
         .on_chain_state
         .shard_conf
         .max_user_deploys_per_block = 777_777;
-    snapshot.on_chain_state.shard_conf.deploy_lifespan = 10_000;
+    snapshot.on_chain_state.chain.deploy_lifespan = 10_000;
     let rejected: Vec<Signed<DeployData>> = (1..=160)
         .map(|n| create_deploy(n, None, &validator_sk))
         .collect();
@@ -911,7 +906,7 @@ async fn pool_retry_of_an_unsettled_rejection_is_deferred_by_the_gate() {
         .on_chain_state
         .shard_conf
         .max_user_deploys_per_block = 777_777;
-    snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+    snapshot.on_chain_state.chain.deploy_lifespan = 50;
 
     // The pool holds the retry; the buffer does NOT (the deep-lag geometry
     // reaches the pool route, which bypasses the buffered gate).

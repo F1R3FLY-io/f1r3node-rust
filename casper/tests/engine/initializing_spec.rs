@@ -1634,7 +1634,7 @@ async fn a_joiner_follows_its_anchors_handoff_records_page_by_page() {
     let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
     let genesis = fixture.genesis.clone();
-    let epoch_length = fixture.casper_shard_conf.epoch_length;
+    let epoch_length = genesis_epoch_length(&fixture).await;
     let (asked, restored) = join_with_record_pages(&fixture, epoch_length, 3, vec![
         vec![handoff_record(&genesis, 2, 4)],
         vec![handoff_record(&genesis, 3, 4)],
@@ -1648,40 +1648,27 @@ async fn a_joiner_follows_its_anchors_handoff_records_page_by_page() {
     InitializingSpec::after_each(&fixture);
 }
 
-/// A joiner configured with another epoch length than its shard's still
-/// restores the shard's anchor: it judges the anchor by the epoch length its
-/// pinned genesis holds, which its own configuration does not override.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_joiner_judges_an_anchor_by_its_shards_epoch_length_not_its_own() {
-    let mut fixture = TestFixture::new().await;
-    InitializingSpec::before_each(&fixture);
-    let genesis = fixture.genesis.clone();
-    let shard_epoch_length = fixture.casper_shard_conf.epoch_length;
-    fixture.casper_shard_conf.epoch_length = shard_epoch_length * 1000;
-    let (asked, restored) = join_with_record_pages(&fixture, shard_epoch_length, 3, vec![
-        vec![handoff_record(&genesis, 2, 4)],
-        vec![handoff_record(&genesis, 3, 4)],
-    ])
-    .await;
-    assert_eq!(asked, vec![(0, 3), (2, 3)]);
-    assert!(restored);
-    InitializingSpec::after_each(&fixture);
+/// The epoch length the fixture's genesis holds.
+async fn genesis_epoch_length(fixture: &TestFixture) -> i32 {
+    fixture
+        .runtime_manager
+        .chain_parameters(&fixture.genesis.body.state.post_state_hash)
+        .await
+        .expect("genesis holds the chain parameters")
+        .epoch_length
 }
 
-/// A joiner configured with a shallower parent depth and deploy lifespan than
-/// its shard's still fetches the history the shard's rules read: a block
-/// inside the shard's restore window but below the one its own configuration
-/// gives has its parent requested.
+/// A joiner fetches the history its shard's rules read: a block 40 below the
+/// anchor, inside the restore window its pinned genesis's parameters give,
+/// has its parent requested.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_joiner_sizes_its_restore_window_by_its_shards_parameters_not_its_own() {
+async fn a_joiner_sizes_its_restore_window_by_its_shards_parameters() {
     use casper::rust::engine::engine::Engine;
     use models::rust::block_implicits::get_random_block;
     use models::rust::casper::protocol::casper_message::{ApprovedBlockCandidate, FinalizedFloor};
 
-    let mut fixture = TestFixture::new().await;
+    let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
-    fixture.casper_shard_conf.max_parent_depth = 1;
-    fixture.casper_shard_conf.deploy_lifespan = 1;
     let genesis = fixture.genesis.clone();
     fixture
         .rp_conf_ask
@@ -1711,7 +1698,7 @@ async fn a_joiner_sizes_its_restore_window_by_its_shards_parameters_not_its_own(
         block
     };
     // The shard's window reaches its parent depth, gc buffer and deploy
-    // lifespan below the anchor; the joiner's own reaches 12 below it.
+    // lifespan below the anchor.
     let anchor_number = 100;
     let below_parent = Bytes::from(vec![0xab; 32]);
     let parent = fixture
@@ -1834,7 +1821,7 @@ async fn a_joiner_refuses_an_anchor_whose_handoff_records_do_not_verify() {
     let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
     let genesis = fixture.genesis.clone();
-    let epoch_length = fixture.casper_shard_conf.epoch_length;
+    let epoch_length = genesis_epoch_length(&fixture).await;
     let (asked, restored) =
         join_with_record_pages(&fixture, epoch_length, 2, vec![vec![handoff_record(
             &genesis, 2, 1,

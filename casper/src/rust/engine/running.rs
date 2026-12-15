@@ -438,7 +438,8 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 let anchor_proof = if last_finalized_block.header.parents_hash_list.is_empty() {
                     None
                 } else {
-                    self.anchor_proof(&last_finalized_block, &dag, conf).await?
+                    self.anchor_proof(&last_finalized_block, &dag, self.casper.chain_parameters())
+                        .await?
                 };
                 let last_approved_block = ApprovedBlock {
                     candidate: ApprovedBlockCandidate {
@@ -461,6 +462,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
 
                 if let Some(permit) = permit {
                     let conf = conf.clone();
+                    let max_parent_depth = self.casper.chain_parameters().max_parent_depth;
                     let runtime = self.casper.runtime_manager();
                     let block_store = self.casper.block_store().clone();
                     let roots_cache = Arc::clone(&self.export_state_roots);
@@ -468,12 +470,15 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                     let peer_id = peer.id.clone();
                     let retained = tokio::task::spawn_blocking(move || {
                         let _permit = permit;
-                        let floor = conf.state_retention_floor(anchor.body.state.block_number);
+                        let floor = conf.state_retention_floor(
+                            anchor.body.state.block_number,
+                            max_parent_depth,
+                        );
                         let roots = compute_forward_horizon_roots_cached(
                             &dag,
                             &block_store,
                             &anchor,
-                            conf.max_parent_depth,
+                            max_parent_depth,
                             floor,
                             Some(&roots_cache),
                         )?;
@@ -968,7 +973,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         &self,
         anchor: &BlockMessage,
         dag: &KeyValueDagRepresentation,
-        conf: &crate::rust::casper::CasperShardConf,
+        chain: &crate::rust::chain_parameters::ChainParameters,
     ) -> Result<Option<AnchorProof>, CasperError> {
         if let Some((proven, proof)) = self
             .anchor_proof
@@ -983,7 +988,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         let block_store = self.casper.block_store();
         let genesis =
             crate::rust::committee_handoff::held_genesis(block_store, &anchor.header.chain_id)?;
-        let floor_epoch = crate::rust::committee_handoff::anchor_epoch(anchor, conf.epoch_length)
+        let floor_epoch = crate::rust::committee_handoff::anchor_epoch(anchor, chain.epoch_length)
             .map_err(CasperError::RuntimeError)?;
         let last_record = crate::rust::committee_handoff::latest_record_at(
             &self.casper.runtime_manager(),
@@ -998,7 +1003,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             dag,
             block_store,
             crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                conf.fault_tolerance_threshold_ppm,
+                chain.fault_tolerance_threshold_ppm,
             ),
         )?;
         match &proof {
@@ -1162,10 +1167,10 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                     Ok(lfb) => lfb.body.state.block_number,
                     Err(_) => 0,
                 };
-                let retention_floor = self
-                    .casper
-                    .casper_shard_conf()
-                    .state_retention_floor(lfb_number);
+                let retention_floor = self.casper.casper_shard_conf().state_retention_floor(
+                    lfb_number,
+                    self.casper.chain_parameters().max_parent_depth,
+                );
                 tracing::info!(
                     %peer,
                     missing_ptr = %hex::encode(ptr.bytes()),

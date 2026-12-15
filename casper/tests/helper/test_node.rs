@@ -1141,37 +1141,29 @@ impl TestNode {
             sigs: vec![],
             anchor_proof: None,
         };
-        let consensus_parameters = runtime_manager
-            .get_consensus_parameters(&genesis.body.state.post_state_hash)
+        // The genesis's parameters, with the fixture's own threshold, phlo
+        // floor, depth and lifespan in their place.
+        let mut chain_parameters = runtime_manager
+            .chain_parameters(&genesis.body.state.post_state_hash)
             .await
-            .expect("consensus parameters read from the test genesis")
-            .expect("test genesis exposes getConsensusParameters");
-        let epoch_length = consensus_parameters.epoch_length;
+            .expect("chain parameters read from the test genesis");
+        chain_parameters.fault_tolerance_threshold_ppm = 100_000;
+        // Realistic depth bound by default: i32::MAX disabled the depth check
+        // entirely, so fixtures could lean on unbounded parent spread that no
+        // configured shard permits. Specs that need the check off pass an
+        // explicit override.
+        chain_parameters.max_parent_depth = max_parent_depth.unwrap_or(30);
+        chain_parameters.deploy_lifespan = deploy_lifespan.unwrap_or(50);
+        chain_parameters.min_phlo_price = 1.into();
         let shard_conf = CasperShardConf {
-            fault_tolerance_threshold: 0.1,
-            fault_tolerance_threshold_ppm: 100_000,
             shard_name: shard_id.clone(),
             parent_shard_id: "".to_string(),
             finalization_rate,
             max_number_of_parents,
-            // Realistic depth bound by default: i32::MAX disabled the depth
-            // check entirely, so fixtures could lean on unbounded parent
-            // spread that no configured shard permits. Specs that need the
-            // check off pass an explicit override.
-            max_parent_depth: max_parent_depth.unwrap_or(30),
             synchrony_constraint_threshold: synchrony_constraint_threshold as f32,
             height_constraint_threshold: i64::MAX,
-            // Validators will try to put deploy in a block only for next `deploy_lifespan` blocks.
-            // Required to enable protection from re-submitting duplicate deploys
-            deploy_lifespan: deploy_lifespan.unwrap_or(50),
             deploy_admission,
             casper_version: genesis.header.version,
-            bond_minimum: 0.into(),
-            bond_maximum: (i64::MAX as u64).into(),
-            epoch_length,
-            quarantine_length: consensus_parameters.quarantine_length,
-            min_phlo_price: (1).into(),
-            max_phlo_limit: consensus_parameters.max_phlo_limit,
             deploy_heartbeat_wake_enabled: false, // Disabled to prevent deploy loss
             disable_validator_progress_check: false,
             enable_mergeable_channel_gc: false, // Keep mergeable data unless GC is explicitly enabled
@@ -1200,6 +1192,7 @@ impl TestNode {
             ),
             deploy_storage: deploy_storage.clone(),
             shard_conf,
+            chain: chain_parameters.clone(),
             effective_anchor: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0)),
         };
         let casper_impl = MultiParentCasperImpl {
@@ -1217,6 +1210,7 @@ impl TestNode {
             signing_record: None,
             finalized_bond_cache,
             casper_shard_conf: finalization.shard_conf.clone(),
+            chain_parameters,
             approved_block: genesis.clone(),
             effective_anchor: finalization.effective_anchor.clone(),
             finalizer: casper::rust::engine::multi_parent_casper::Finalizer::start(finalization),

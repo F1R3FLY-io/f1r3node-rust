@@ -6,6 +6,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 };
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
+use casper::rust::chain_parameters::ChainParameters;
 use casper::rust::errors::CasperError;
 use casper::rust::genesis::contracts::proof_of_stake::ProofOfStake;
 use casper::rust::genesis::contracts::validator::Validator as GenesisValidator;
@@ -52,14 +53,17 @@ fn mk_snapshot(
 
     let mut shard_conf = CasperShardConf::new();
     shard_conf.shard_name = shard_name;
-    shard_conf.max_parent_depth = 0;
-    shard_conf.deploy_lifespan = 50;
     shard_conf.disable_validator_progress_check = false;
 
     let mut bonds_map = HashMap::new();
     bonds_map.insert(validator.clone(), 100.into());
     snapshot.on_chain_state = OnChainCasperState {
         shard_conf,
+        chain: ChainParameters {
+            max_parent_depth: 0,
+            deploy_lifespan: 50,
+            ..ChainParameters::unset()
+        },
         bonds_map,
         active_validators: vec![validator],
     };

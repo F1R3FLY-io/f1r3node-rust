@@ -262,22 +262,16 @@ async fn owed_handoff(
     pre_state: &BlockHash,
     memory: &mut HandoffMemory,
 ) -> Result<(Option<Statement>, Option<HandoffRecord>), CasperError> {
-    let shard_conf = &snapshot.on_chain_state.shard_conf;
-    let epoch = committee_handoff::FloorCommittees::epoch_of(
-        floor.floor.block_number,
-        shard_conf.epoch_length,
-    )?;
+    let chain = &snapshot.on_chain_state.chain;
+    let epoch =
+        committee_handoff::FloorCommittees::epoch_of(floor.floor.block_number, chain.epoch_length)?;
     let cached = memory.committees.as_ref().is_some_and(|committees| {
         committees.epoch == epoch && committees.unrecorded().next().is_none()
     });
     if !cached {
         memory.committees = Some(
-            committee_handoff::FloorCommittees::read(
-                floor,
-                shard_conf.epoch_length,
-                runtime_manager,
-            )
-            .await?,
+            committee_handoff::FloorCommittees::read(floor, chain.epoch_length, runtime_manager)
+                .await?,
         );
     }
     let committees = memory
@@ -299,7 +293,7 @@ async fn owed_handoff(
             index,
             block_store,
             &snapshot.chain_id,
-            FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm),
+            FtThreshold::from_ppm(chain.fault_tolerance_threshold_ppm),
         )?,
         None => None,
     };
@@ -700,7 +694,7 @@ pub(crate) async fn derive_floor_context(
         crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
             casper_snapshot
                 .on_chain_state
-                .shard_conf
+                .chain
                 .fault_tolerance_threshold_ppm,
         ),
     )
@@ -855,7 +849,7 @@ async fn prepare_user_deploys_with_policy(
         };
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
-        casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        casper_snapshot.on_chain_state.chain.deploy_lifespan,
     )?;
     // The FLOOR-clock window bound for retry work. The floor is the only
     // clock that closes a validity window irreversibly (the merge window
@@ -867,7 +861,7 @@ async fn prepare_user_deploys_with_policy(
         .map(|ctx| {
             models::rust::deploy_window::earliest_valid_after(
                 ctx.floor.block_number,
-                casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+                casper_snapshot.on_chain_state.chain.deploy_lifespan,
             )
         })
         .transpose()?;
@@ -999,7 +993,7 @@ async fn prepare_user_deploys_with_policy(
             Some(ctx) => retry_walk_start(
                 earliest_block_number,
                 ctx,
-                casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+                casper_snapshot.on_chain_state.chain.deploy_lifespan,
                 buffered_deploys
                     .iter()
                     .map(|deploy| deploy.data.valid_after_block_number),
@@ -1324,7 +1318,7 @@ async fn prepare_user_deploys_with_policy(
         Some(ctx) => retry_walk_start(
             earliest_block_number,
             ctx,
-            casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+            casper_snapshot.on_chain_state.chain.deploy_lifespan,
             valid_unique
                 .iter()
                 .filter(|d| is_retry_candidate(d))
@@ -1838,7 +1832,7 @@ fn unfinalized_cone_bounds(
     Ok(UnfinalizedConeBounds {
         last_finalized_block_number,
         earliest_block_number: current_block_number
-            .saturating_sub(casper_snapshot.on_chain_state.shard_conf.deploy_lifespan),
+            .saturating_sub(casper_snapshot.on_chain_state.chain.deploy_lifespan),
     })
 }
 
@@ -2353,7 +2347,7 @@ fn fresh_local_deploy_stats(
         .collect();
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
-        casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        casper_snapshot.on_chain_state.chain.deploy_lifespan,
     )?;
     let candidates: HashSet<&Signed<DeployData>> = stored_deploys
         .iter()
@@ -2421,7 +2415,7 @@ fn in_scope_local_deploy_stats(
         .collect();
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
-        casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        casper_snapshot.on_chain_state.chain.deploy_lifespan,
     )?;
     let candidates: HashSet<&Signed<DeployData>> = stored_deploys
         .iter()
@@ -2502,7 +2496,7 @@ fn rejected_buffer_has_recoverable_deploys(
     }
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         block_number,
-        casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        casper_snapshot.on_chain_state.chain.deploy_lifespan,
     )?;
     // Buffered work is retry work: its window reads the FLOOR clock, so a
     // floor-window-closed entry no longer counts as a recovery backlog and
@@ -2511,7 +2505,7 @@ fn rejected_buffer_has_recoverable_deploys(
         .map(|ctx| {
             models::rust::deploy_window::earliest_valid_after(
                 ctx.floor.block_number,
-                casper_snapshot.on_chain_state.shard_conf.deploy_lifespan,
+                casper_snapshot.on_chain_state.chain.deploy_lifespan,
             )
         })
         .transpose()?
@@ -3156,7 +3150,7 @@ pub async fn create_with_progress(
                 FtThreshold::from_ppm(
                     casper_snapshot
                         .on_chain_state
-                        .shard_conf
+                        .chain
                         .fault_tolerance_threshold_ppm,
                 ),
             )? {
@@ -3765,7 +3759,7 @@ pub async fn create_with_progress(
         &casper_snapshot.dag,
         &casper_snapshot.chain_id,
         block_data.block_number,
-        casper_snapshot.on_chain_state.shard_conf.epoch_length,
+        casper_snapshot.on_chain_state.chain.epoch_length,
     )?;
     // An intent is answered once; a validator still recovering after its
     // commitment lapses asks again. One this block answers stays until the
@@ -4079,7 +4073,7 @@ mod tests {
         let mut snapshot =
             crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
         let validator_id = validator(1);
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 10;
+        snapshot.on_chain_state.chain.deploy_lifespan = 10;
 
         let lfb_hash = invalid_block_hash(0x51);
         let user_hash = invalid_block_hash(0x52);
@@ -4263,7 +4257,7 @@ mod tests {
         let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm).await.unwrap();
         let mut snapshot =
             crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let deploy = |time_stamp, valid_after_block_number, expiration_timestamp| {
             Signed::create(
                 DeployData {
@@ -4413,7 +4407,7 @@ mod tests {
         let mut snapshot =
             crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
         snapshot.on_chain_state.active_validators = vec![validator(1), validator(2), validator(3)];
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 10;
+        snapshot.on_chain_state.chain.deploy_lifespan = 10;
 
         let lfb_hash = invalid_block_hash(0x71);
         let user_hash = invalid_block_hash(0x72);
@@ -5508,7 +5502,7 @@ mod tests {
         let mut snapshot =
             crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
         snapshot.on_chain_state.active_validators = vec![validator(1), validator(2), validator(3)];
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 10;
+        snapshot.on_chain_state.chain.deploy_lifespan = 10;
 
         let lfb_hash = invalid_block_hash(0x86);
         let first_hash = invalid_block_hash(0x87);
@@ -5570,7 +5564,7 @@ mod tests {
         let mut snapshot =
             crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
         snapshot.on_chain_state.active_validators = vec![validator(1), validator(2), validator(3)];
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 10;
+        snapshot.on_chain_state.chain.deploy_lifespan = 10;
 
         let lfb_hash = invalid_block_hash(0x89);
         let sibling_hash = invalid_block_hash(0x8a);
@@ -5637,7 +5631,7 @@ mod tests {
             .expect("store")
             .map(|block| block.body.state.block_number);
         let earliest = (casper_snapshot.max_block_num + 1)
-            .saturating_sub(casper_snapshot.on_chain_state.shard_conf.deploy_lifespan);
+            .saturating_sub(casper_snapshot.on_chain_state.chain.deploy_lifespan);
         let walk = |roots: Vec<BlockHash>,
                     visit: &mut dyn FnMut(&BlockHash, &BlockMessage) -> bool| {
             let mut stack = roots;
@@ -5777,7 +5771,7 @@ mod tests {
                 snapshot.on_chain_state.active_validators =
                     vec![validator(1), validator(2), validator(3)];
             }
-            snapshot.on_chain_state.shard_conf.deploy_lifespan = 2 + next(9) as i64;
+            snapshot.on_chain_state.chain.deploy_lifespan = 2 + next(9) as i64;
             let hash = |i: usize| -> BlockHash {
                 let mut bytes = format!("dip-{case:05}-{i:04}").into_bytes();
                 bytes.resize(32, 0);
@@ -6037,7 +6031,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 10;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let buffered = construct_deploy::basic_deploy_data(71, None, Some("test".to_string()))
             .expect("buffered deploy");
         let ordinary = construct_deploy::basic_deploy_data(72, None, Some("test".to_string()))
@@ -6089,7 +6083,7 @@ mod tests {
             .expect("block store");
         let mut snapshot =
             crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .expect("time")
@@ -6185,7 +6179,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 10;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .expect("time")
@@ -6260,7 +6254,7 @@ mod tests {
             .expect("block store");
         let mut snapshot =
             crate::rust::casper::test_helpers::TestCasperWithSnapshot::create_empty_snapshot();
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let valid = construct_deploy::basic_deploy_data(141, None, Some("test".to_string()))
             .expect("deploy");
         deploy_storage
@@ -6337,7 +6331,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 32;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let deploys: Vec<_> = (91..=130)
             .map(|id| {
                 construct_deploy::basic_deploy_data(id, None, Some("test".to_string()))
@@ -6393,7 +6387,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 128;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
+        snapshot.on_chain_state.chain.deploy_lifespan = 500;
         let payload = "x".repeat(USER_DEPLOY_BYTE_PROPOSAL_BUDGET / 8);
         let deploys: Vec<_> = (1..=40)
             .map(|id| {
@@ -6468,7 +6462,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 32;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
+        snapshot.on_chain_state.chain.deploy_lifespan = 500;
         let deploys: Vec<_> = (1..=20)
             .map(|id| {
                 construct_deploy::source_deploy(
@@ -6552,7 +6546,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 32;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
+        snapshot.on_chain_state.chain.deploy_lifespan = 500;
         let in_scope: Vec<_> = (1..=95)
             .map(|id| {
                 construct_deploy::source_deploy(
@@ -6658,7 +6652,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 32;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
+        snapshot.on_chain_state.chain.deploy_lifespan = 500;
         let deploy = construct_deploy::source_deploy(
             "@stranded_no_local_buffer!(0)".to_string(),
             1_000,
@@ -6734,7 +6728,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 128;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
+        snapshot.on_chain_state.chain.deploy_lifespan = 500;
         let deploys: Vec<_> = (1..=20)
             .map(|id| {
                 construct_deploy::source_deploy(
@@ -6853,7 +6847,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 128;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
+        snapshot.on_chain_state.chain.deploy_lifespan = 500;
         let deploy = construct_deploy::source_deploy(
             "@parent_chain!(0)".to_string(),
             1_000,
@@ -6945,7 +6939,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 128;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
+        snapshot.on_chain_state.chain.deploy_lifespan = 500;
         let deploy = construct_deploy::source_deploy(
             "@stranded!(0)".to_string(),
             1_000,
@@ -7060,7 +7054,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 128;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 500;
+        snapshot.on_chain_state.chain.deploy_lifespan = 500;
         let deploy = construct_deploy::source_deploy(
             "@finalized!(0)".to_string(),
             1_000,
@@ -7152,7 +7146,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 10;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let recovered = construct_deploy::basic_deploy_data(81, None, Some("test".to_string()))
             .expect("recovered deploy");
         let ordinary = construct_deploy::basic_deploy_data(82, None, Some("test".to_string()))
@@ -7287,7 +7281,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 10;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let recovered = construct_deploy::basic_deploy_data(91, None, Some("test".to_string()))
             .expect("recovered deploy");
 
@@ -7342,7 +7336,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 10;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let recovered = construct_deploy::basic_deploy_data(92, None, Some("test".to_string()))
             .expect("recovered deploy");
 
@@ -7406,7 +7400,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 10;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 10;
+        snapshot.on_chain_state.chain.deploy_lifespan = 10;
         let recovered = construct_deploy::source_deploy_now(
             "@101!(101)".to_string(),
             None,
@@ -7584,7 +7578,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 10;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
         let buffered = construct_deploy::basic_deploy_data(95, None, Some("test".to_string()))
             .expect("buffered deploy");
 
@@ -7670,7 +7664,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 10;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
 
         let retry = construct_deploy::source_deploy(
             "@71!(71)".to_string(),
@@ -7794,7 +7788,7 @@ mod tests {
             .on_chain_state
             .shard_conf
             .max_user_deploys_per_block = 10;
-        snapshot.on_chain_state.shard_conf.deploy_lifespan = 50;
+        snapshot.on_chain_state.chain.deploy_lifespan = 50;
 
         let retry = construct_deploy::source_deploy(
             "@71!(71)".to_string(),

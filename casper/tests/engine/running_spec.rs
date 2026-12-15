@@ -107,6 +107,10 @@ mod tests {
 
         fn casper_shard_conf(&self) -> &CasperShardConf { self.inner.casper_shard_conf() }
 
+        fn chain_parameters(&self) -> &casper::rust::chain_parameters::ChainParameters {
+            self.inner.chain_parameters()
+        }
+
         fn genesis_block_hash(&self) -> Result<Option<BlockHash>, CasperError> {
             self.inner.genesis_block_hash()
         }

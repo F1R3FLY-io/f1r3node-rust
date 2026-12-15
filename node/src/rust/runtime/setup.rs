@@ -1019,7 +1019,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         transfer_unforgeable.clone(),
         conf.protocol_server.network_id.clone(),
         conf.casper.shard_name.clone(),
-        conf.casper.min_phlo_price.clone(),
         conf.casper.genesis_block_data.native_token_name.clone(),
         conf.casper.genesis_block_data.native_token_symbol.clone(),
         conf.casper.genesis_block_data.native_token_decimals,
@@ -1030,7 +1029,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         rp_conf_cell.clone(),
         rp_connections.clone(),
         node_discovery.clone(),
-        conf.casper.genesis_block_data.epoch_length,
         is_ready.clone(),
     );
 
@@ -1154,7 +1152,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             conf.dev_mode,
             conf.protocol_server.network_id.clone(),
             conf.casper.shard_name.clone(),
-            conf.casper.min_phlo_price.clone(),
             conf.casper.genesis_block_data.native_token_name.clone(),
             conf.casper.genesis_block_data.native_token_symbol.clone(),
             conf.casper.genesis_block_data.native_token_decimals,
@@ -1167,8 +1164,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             rp_connections.clone(),
             node_discovery.clone(),
             trigger_propose_f,
-            conf.casper.genesis_block_data.epoch_length,
-            conf.casper.genesis_block_data.quarantine_length,
             is_ready.clone(),
             proposer_state_ref_opt_for_web_api,
         )
@@ -1217,10 +1212,9 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                     tokio::time::sleep(gc_interval).await;
 
                     // The GC anchors deletion on a finalized floor, so it must
-                    // run on the SAME shard conf as consensus — the running
-                    // casper's (chain-adopted at hash_set_casper), never a
-                    // second locally-derived copy. No casper yet = no floor to
-                    // anchor on; skip the pass.
+                    // run on the chain's parameters, as the running casper
+                    // read them. No casper yet = no floor to anchor on; skip
+                    // the pass.
                     let engine = gc_engine_cell.get().await;
                     let Some(gc_casper) = engine.with_casper() else {
                         tracing::debug!(
@@ -1228,7 +1222,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                         );
                         return Ok(());
                     };
-                    let gc_casper_shard_conf = gc_casper.casper_shard_conf().clone();
+                    let gc_horizon = mergeable_channels_gc::GcHorizon::of(
+                        gc_casper.casper_shard_conf(),
+                        gc_casper.chain_parameters(),
+                    );
                     let gc_effective_anchor = gc_casper.effective_anchor_handle();
 
                     loop {
@@ -1245,7 +1242,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                                             &gc_block_dag_storage,
                                             &gc_block_store,
                                             &gc_runtime_manager,
-                                            &gc_casper_shard_conf,
+                                            &gc_horizon,
                                             &gc_effective_anchor,
                                         ))
                                         .map_err(|e| CasperError::RuntimeError(e.to_string()))
@@ -1258,7 +1255,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                                     &gc_block_dag_storage,
                                     &gc_block_store,
                                     &gc_runtime_manager,
-                                    &gc_casper_shard_conf,
+                                    &gc_horizon,
                                     &gc_effective_anchor,
                                 )
                                 .await
@@ -1283,7 +1280,8 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                     let history_gc_dag = gc_block_dag_storage
                         .get_representation()
                         .map_err(|e| CasperError::RuntimeError(e.to_string()))?;
-                    let history_gc_conf = gc_casper_shard_conf.clone();
+                    let history_gc_conf = gc_casper.casper_shard_conf().clone();
+                    let history_gc_depth = gc_casper.chain_parameters().max_parent_depth;
                     let history_gc_runtime = gc_runtime_manager.clone();
                     let history_gc_block_store = gc_block_store.clone();
                     match tokio::runtime::Handle::try_current() {
@@ -1297,6 +1295,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                                     &history_gc_block_store,
                                     &history_gc_runtime,
                                     &history_gc_conf,
+                                    history_gc_depth,
                                 )
                                 .map_err(|e| CasperError::RuntimeError(e.to_string()))
                             })?;
@@ -1307,6 +1306,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                                 &history_gc_block_store,
                                 &history_gc_runtime,
                                 &history_gc_conf,
+                                history_gc_depth,
                             )
                             .map_err(|e| CasperError::RuntimeError(e.to_string()))?;
                         }

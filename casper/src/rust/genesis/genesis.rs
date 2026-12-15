@@ -332,9 +332,45 @@ mod tests {
     #[test]
     fn default_blessed_terms_includes_fs_generator_deploy() {
         use super::super::contracts::standard_deploys;
+
+        let deploys = blessed_terms(|_| {});
+        let fs_pk = &*standard_deploys::FS_GENERATOR_PUB_KEY;
+        let found = deploys.iter().any(|d| d.pk.bytes == fs_pk.bytes);
+        assert!(
+            found,
+            "default_blessed_terms must include a deploy signed by \
+             FS_GENERATOR_PK; otherwise the Fs cap never gets published \
+             at genesis and every rl!(fs_genesis_uri) lookup stalls.  \
+             Found {} deploys with signer pubkeys: {:?}",
+            deploys.len(),
+            deploys
+                .iter()
+                .map(|d| hex::encode(&d.pk.bytes))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// Genesis refuses a chain parameter a node would refuse to start on, so
+    /// no genesis can make a chain no node can run.
+    #[test]
+    #[should_panic(expected = "maxParentDepth out of range")]
+    fn genesis_refuses_a_parameter_no_node_can_run_with() {
+        blessed_terms(|pos| pos.max_parent_depth = 0);
+    }
+
+    /// The terms of a small genesis, with `adjust` applied to its
+    /// proof-of-stake parameters.
+    fn blessed_terms(
+        adjust: impl FnOnce(&mut ProofOfStake),
+    ) -> Vec<
+        crypto::rust::signatures::signed::Signed<
+            models::rust::casper::protocol::casper_message::DeployData,
+        >,
+    > {
+        use super::super::contracts::standard_deploys;
         use super::super::contracts::validator::Validator;
 
-        let pos_params = ProofOfStake {
+        let mut pos_params = ProofOfStake {
             minimum_bond: 1.into(),
             maximum_bond: TokenAmount::max(),
             validators: vec![Validator {
@@ -354,7 +390,8 @@ mod tests {
             )],
             pos_multi_sig_quorum: 1,
         };
-        let deploys = Genesis::default_blessed_terms(
+        adjust(&mut pos_params);
+        Genesis::default_blessed_terms(
             &pos_params,
             &vec![],
             0.into(),
@@ -364,20 +401,6 @@ mod tests {
             18,
             &[],
             None,
-        );
-        let fs_pk = &*standard_deploys::FS_GENERATOR_PUB_KEY;
-        let found = deploys.iter().any(|d| d.pk.bytes == fs_pk.bytes);
-        assert!(
-            found,
-            "default_blessed_terms must include a deploy signed by \
-             FS_GENERATOR_PK; otherwise the Fs cap never gets published \
-             at genesis and every rl!(fs_genesis_uri) lookup stalls.  \
-             Found {} deploys with signer pubkeys: {:?}",
-            deploys.len(),
-            deploys
-                .iter()
-                .map(|d| hex::encode(&d.pk.bytes))
-                .collect::<Vec<_>>()
-        );
+        )
     }
 }

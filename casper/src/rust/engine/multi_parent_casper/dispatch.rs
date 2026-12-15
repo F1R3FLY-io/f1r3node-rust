@@ -210,6 +210,7 @@ impl MultiParentCasper for MultiParentCasperImpl {
             self.block_dag_storage.clone(),
             self.block_store.clone(),
             &self.casper_shard_conf,
+            &self.chain_parameters,
             &self.approved_block,
         ))
     }
@@ -266,6 +267,10 @@ impl MultiParentCasper for MultiParentCasperImpl {
     fn runtime_manager(&self) -> Arc<RuntimeManager> { self.runtime_manager.clone() }
 
     fn casper_shard_conf(&self) -> &CasperShardConf { &self.casper_shard_conf }
+
+    fn chain_parameters(&self) -> &crate::rust::chain_parameters::ChainParameters {
+        &self.chain_parameters
+    }
 
     fn rejected_deploy_buffer_contains_sig(&self, sig: &[u8]) -> Result<bool, CasperError> {
         self.rejected_deploy_buffer

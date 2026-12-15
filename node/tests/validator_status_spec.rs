@@ -75,7 +75,6 @@ fn services(
         false,
         "testnet".to_string(),
         "root".to_string(),
-        1.into(),
         "F1R3".to_string(),
         "F1R3".to_string(),
         8,
@@ -88,8 +87,6 @@ fn services(
         connections_cell.clone(),
         node_discovery.clone(),
         None,
-        100,
-        10,
         is_ready.clone(),
         proposer_state,
     );
@@ -99,7 +96,6 @@ fn services(
         false,
         "testnet".to_string(),
         "root".to_string(),
-        1.into(),
         "F1R3".to_string(),
         "F1R3".to_string(),
         8,
@@ -112,7 +108,6 @@ fn services(
         rp_conf_cell,
         connections_cell,
         node_discovery,
-        100,
         is_ready,
     );
 

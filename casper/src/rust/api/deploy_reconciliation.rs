@@ -24,7 +24,7 @@ use models::rust::casper::protocol::casper_message::DeployData;
 use super::deploy_finalization_status::{
     lookup_register, DeployFinalizationState, DeployFinalizationStatus,
 };
-use crate::rust::casper::CasperShardConf;
+use crate::rust::chain_parameters::ChainParameters;
 use crate::rust::errors::CasperError;
 use crate::rust::finality::deploy_lifecycle::{
     contestability_bound, reconciliation_horizon, verdict_basis_floor,
@@ -99,7 +99,7 @@ fn carrier_history_proves_absence(
 pub async fn reconcile(
     dag: &KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
-    shard_conf: &CasperShardConf,
+    chain: &ChainParameters,
     effective_anchor: i64,
     deploy: &Signed<DeployData>,
 ) -> ApiErr<ReconciledStatus> {
@@ -108,14 +108,14 @@ pub async fn reconcile(
         return Ok(ReconciledStatus::from_lookup(status));
     }
 
-    let horizon = reconciliation_horizon(shard_conf.max_parent_depth);
-    let ftt = FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm);
+    let horizon = reconciliation_horizon(chain.max_parent_depth);
+    let ftt = FtThreshold::from_ppm(chain.fault_tolerance_threshold_ppm);
     let (state, basis) = match verdict_basis_floor(dag, block_store, ftt).await {
         Ok(floor) => {
             let scan_start = carrier_scan_start(
                 floor.block_number,
                 deploy.data.valid_after_block_number,
-                shard_conf.deploy_lifespan,
+                chain.deploy_lifespan,
                 horizon,
                 effective_anchor,
             );

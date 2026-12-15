@@ -12,7 +12,7 @@ use models::rust::casper::protocol::casper_message::BlockMessage;
 use models::rust::validator::Validator;
 use shared::rust::store::key_value_store::KvStoreError;
 
-use crate::rust::casper::CasperShardConf;
+use super::GcHorizon;
 use crate::rust::finality::floor::{active_latest_messages, Floor};
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
@@ -45,7 +45,7 @@ impl GcSweep {
 struct Pass {
     dag: KeyValueDagRepresentation,
     floor: Floor,
-    conf: CasperShardConf,
+    conf: GcHorizon,
     target: i64,
     discovery_start: i64,
     discovery_cursor: Option<Vec<u8>>,
@@ -144,7 +144,7 @@ fn preliminary_floor(storage: &BlockDagKeyValueStorage) -> Result<Option<Floor>,
 fn start_pass(
     storage: &BlockDagKeyValueStorage,
     store: &DagGcStore,
-    conf: &CasperShardConf,
+    conf: &GcHorizon,
     active_latest: HashMap<Validator, BlockHash>,
 ) -> Result<Option<Pass>, KvStoreError> {
     let preliminary = storage.get_representation()?;
@@ -221,7 +221,7 @@ fn run_turn<F>(
     sweep: &mut GcSweep,
     storage: &BlockDagKeyValueStorage,
     blocks: &KeyValueBlockStore,
-    conf: &CasperShardConf,
+    conf: &GcHorizon,
     effective_anchor: &AtomicI64,
     active_latest: &HashMap<Validator, BlockHash>,
     delete: &mut F,
@@ -471,7 +471,7 @@ pub fn collect_garbage_with<F>(
     sweep: &mut GcSweep,
     storage: &BlockDagKeyValueStorage,
     blocks: &KeyValueBlockStore,
-    conf: &CasperShardConf,
+    conf: &GcHorizon,
     effective_anchor: &AtomicI64,
     active_latest: &HashMap<Validator, BlockHash>,
     delete: &mut F,
@@ -501,7 +501,7 @@ pub async fn collect_garbage(
     storage: &BlockDagKeyValueStorage,
     blocks: &KeyValueBlockStore,
     runtime: &Arc<RuntimeManager>,
-    conf: &CasperShardConf,
+    conf: &GcHorizon,
     effective_anchor: &AtomicI64,
 ) -> Result<GcProgress, KvStoreError> {
     let started = std::time::Instant::now();
@@ -632,7 +632,7 @@ mod tests {
     fn run_to_completion(
         storage: &BlockDagKeyValueStorage,
         blocks: &KeyValueBlockStore,
-        conf: &CasperShardConf,
+        conf: &GcHorizon,
         page: usize,
     ) -> HashSet<BlockHash> {
         let mut sweep = GcSweep::new();
@@ -678,7 +678,7 @@ mod tests {
         storage: &BlockDagKeyValueStorage,
         candidates: &[BlockHash],
         floor: &Floor,
-        conf: &CasperShardConf,
+        conf: &GcHorizon,
     ) -> HashSet<BlockHash> {
         let dag = storage.get_representation().unwrap();
         let active = all_as_active_latest(storage);
@@ -1052,7 +1052,7 @@ mod tests {
     ) -> (
         BlockDagKeyValueStorage,
         KeyValueBlockStore,
-        CasperShardConf,
+        GcHorizon,
         Vec<BlockHash>,
     ) {
         let (storage, blocks) = open().await;

@@ -6,12 +6,39 @@ use models::rust::validator::Validator;
 use shared::rust::store::key_value_store::KvStoreError;
 
 use crate::rust::casper::CasperShardConf;
+use crate::rust::chain_parameters::ChainParameters;
 use crate::rust::finality::floor::Floor;
 
 mod job;
 #[cfg(any(test, feature = "test-utils"))]
 pub use job::collect_garbage_with;
 pub use job::{collect_garbage, GcProgress, GcSweep};
+
+/// What a GC pass reads: how far below the floor no honest block cites, and
+/// whether collected block bodies are deleted too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GcHorizon {
+    /// The chain's parent depth.
+    pub max_parent_depth: i32,
+    /// The chain's deploy lifespan.
+    pub deploy_lifespan: i64,
+    /// This node's margin beyond the parent depth.
+    pub mergeable_channels_gc_depth_buffer: i32,
+    /// Whether this node deletes a collected block's body with its mergeable
+    /// data.
+    pub enable_block_store_gc: bool,
+}
+
+impl GcHorizon {
+    pub fn of(conf: &CasperShardConf, chain: &ChainParameters) -> Self {
+        Self {
+            max_parent_depth: chain.max_parent_depth,
+            deploy_lifespan: chain.deploy_lifespan,
+            mergeable_channels_gc_depth_buffer: conf.mergeable_channels_gc_depth_buffer,
+            enable_block_store_gc: conf.enable_block_store_gc,
+        }
+    }
+}
 
 /// A block at or below the recorded restore floor is unreachable from the
 /// restored DAG by construction: either the node held it before an LFS whose
@@ -49,7 +76,7 @@ fn reaches_ancestor_check(
     dag: &KeyValueDagRepresentation,
     block_hash: &BlockHash,
     floor: &Floor,
-    casper_shard_conf: &CasperShardConf,
+    horizon: &GcHorizon,
     restore_floor: Option<i64>,
 ) -> Result<bool, KvStoreError> {
     if below_restore_floor(dag, block_hash, restore_floor)? {
@@ -86,10 +113,10 @@ fn reaches_ancestor_check(
     // restarted-but-stale validator's return block still needs the bodies for.
     let block_meta = dag.lookup_unsafe(block_hash)?;
     let depth_from_floor = floor.block_number - block_meta.block_number;
-    let max_allowed_depth = (casper_shard_conf.max_parent_depth as i64)
-        + (casper_shard_conf.mergeable_channels_gc_depth_buffer as i64)
-        + if casper_shard_conf.enable_block_store_gc {
-            casper_shard_conf.deploy_lifespan
+    let max_allowed_depth = (horizon.max_parent_depth as i64)
+        + (horizon.mergeable_channels_gc_depth_buffer as i64)
+        + if horizon.enable_block_store_gc {
+            horizon.deploy_lifespan
         } else {
             0
         };
@@ -108,14 +135,14 @@ fn is_safe_to_delete(
     dag: &KeyValueDagRepresentation,
     block_hash: &BlockHash,
     floor: &Floor,
-    casper_shard_conf: &CasperShardConf,
+    horizon: &GcHorizon,
     moved_past: Option<&HashSet<BlockHash>>,
     restore_floor: Option<i64>,
 ) -> Result<bool, KvStoreError> {
     if below_restore_floor(dag, block_hash, restore_floor)? {
         return Ok(true);
     }
-    if !reaches_ancestor_check(dag, block_hash, floor, casper_shard_conf, restore_floor)? {
+    if !reaches_ancestor_check(dag, block_hash, floor, horizon, restore_floor)? {
         return Ok(false);
     }
 
@@ -800,11 +827,13 @@ mod tests {
     }
 
     /// max_allowed_depth = max_parent_depth + gc buffer = 4.
-    pub(super) fn conf() -> CasperShardConf {
-        let mut conf = CasperShardConf::new();
-        conf.max_parent_depth = 3;
-        conf.mergeable_channels_gc_depth_buffer = 1;
-        conf
+    pub(super) fn conf() -> GcHorizon {
+        GcHorizon {
+            max_parent_depth: 3,
+            deploy_lifespan: 0,
+            mergeable_channels_gc_depth_buffer: 1,
+            enable_block_store_gc: false,
+        }
     }
 
     pub(super) fn floor_at(n: u8) -> Floor {
@@ -832,7 +861,7 @@ mod tests {
         dag: &KeyValueDagRepresentation,
         block_hash: &BlockHash,
         floor: &Floor,
-        conf: &CasperShardConf,
+        conf: &GcHorizon,
     ) -> Result<bool, KvStoreError> {
         // Derived from the DAG exactly as `collect_garbage` does, so the depth
         // clause is exercised against a real citation set rather than a stub
@@ -1206,7 +1235,7 @@ mod tests {
         active_latest: &HashMap<Validator, BlockHash>,
         block_hash: &BlockHash,
         floor: &Floor,
-        conf: &CasperShardConf,
+        conf: &GcHorizon,
     ) -> Result<bool, KvStoreError> {
         let candidate_height = dag.lookup_unsafe(block_hash)?.block_number;
         let moved_past = moved_past_by_every_validator(dag, active_latest, candidate_height)?;

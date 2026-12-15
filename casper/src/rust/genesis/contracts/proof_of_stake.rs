@@ -25,6 +25,21 @@ pub struct ProofOfStake {
 }
 
 impl ProofOfStake {
+    /// The chain parameter this genesis writes under `name`, as the PoS
+    /// contract's `getChainParameters` reports it back.
+    pub fn chain_parameter(&self, name: &str) -> Result<num_bigint::BigInt, String> {
+        Ok(match name {
+            "faultToleranceThresholdPpm" => self.fault_tolerance_threshold_ppm.into(),
+            "maxParentDepth" => self.max_parent_depth.into(),
+            "deployLifespan" => self.deploy_lifespan.into(),
+            "minPhloPrice" => self.min_phlo_price.to_bigint(),
+            "epochLength" => self.epoch_length.into(),
+            "maxPhloLimit" => self.max_phlo_limit.into(),
+            "quarantineLength" => self.quarantine_length.into(),
+            other => return Err(format!("genesis writes no chain parameter {other}")),
+        })
+    }
+
     pub fn fault_tolerance_threshold_to_ppm(threshold: f32) -> i64 {
         ((threshold as f64) * 1_000_000.0).round() as i64
     }

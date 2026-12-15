@@ -831,7 +831,7 @@ async fn multi_parent_casper_should_reject_block_carrying_deploy_above_phlo_cap(
     let mut nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
         .await
         .unwrap();
-    let cap = nodes[0].casper.casper_shard_conf().max_phlo_limit;
+    let cap = nodes[0].casper.chain_parameters().max_phlo_limit;
 
     // One above the chain's cap; the deploy enters the pool directly, modeling
     // a proposer that skipped admission.
@@ -874,7 +874,7 @@ async fn a_receiving_node_refuses_a_block_above_the_phlo_cap_before_replaying_it
     let mut nodes = TestNode::create_network(ctx.genesis.clone(), 3, None, None, None, None)
         .await
         .unwrap();
-    let cap = nodes[0].casper.casper_shard_conf().max_phlo_limit;
+    let cap = nodes[0].casper.chain_parameters().max_phlo_limit;
     let key = nodes[0]
         .validator_id_opt
         .as_ref()

@@ -41,6 +41,7 @@ use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
 use shared::rust::ByteVector;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::rust::chain_parameters::ChainParameters;
 use crate::rust::errors::CasperError;
 use crate::rust::merging::block_index::BlockIndex;
 use crate::rust::metrics_constants::{
@@ -52,7 +53,7 @@ use crate::rust::metrics_constants::{
     RUNTIME_SPAWN_REPLAY_TIME_METRIC, RUNTIME_SPAWN_TIME_METRIC,
 };
 use crate::rust::rholang::replay_runtime::ReplayRuntimeOps;
-use crate::rust::rholang::runtime::{ConsensusParameters, ExploratoryCost, RuntimeOps};
+use crate::rust::rholang::runtime::{ExploratoryCost, RuntimeOps};
 use crate::rust::util::bounded_cache::BoundedCache;
 use crate::rust::util::rholang::interpreter_util::MAX_PARENT_MERGE_SCOPE_BLOCKS;
 use crate::rust::util::rholang::replay_cache::{
@@ -1166,30 +1167,11 @@ impl RuntimeManager {
         Ok(computed)
     }
 
-    /// On-chain protocol fault-tolerance threshold (ppm) at `start_hash`, or
-    /// `None` when the chain's genesis predates the parameter. Read once at
-    /// casper construction (`hash_set_casper`) — not cached here.
-    pub async fn get_fault_tolerance_threshold_ppm(
-        &self,
-        start_hash: &StateHash,
-    ) -> Result<Option<i64>, CasperError> {
-        let runtime = self.spawn_runtime(start_hash).await?;
-        let mut runtime_ops = RuntimeOps::new(runtime);
-        runtime_ops
-            .get_fault_tolerance_threshold_ppm(start_hash)
-            .await
-    }
-
-    /// On-chain consensus parameters at `start_hash`, or `None` when the
-    /// chain's genesis predates them. Read once at casper construction
-    /// (`hash_set_casper`) — not cached here.
-    pub async fn get_consensus_parameters(
-        &self,
-        start_hash: &StateHash,
-    ) -> Result<Option<ConsensusParameters>, CasperError> {
-        let runtime = self.spawn_runtime(start_hash).await?;
-        let mut runtime_ops = RuntimeOps::new(runtime);
-        runtime_ops.get_consensus_parameters(start_hash).await
+    /// The parameters fixed at genesis, as the state at `hash` holds them.
+    /// Read once per casper construction and restore, so not cached here.
+    pub async fn chain_parameters(&self, hash: &StateHash) -> Result<ChainParameters, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).get_chain_parameters(hash).await
     }
 
     pub async fn compute_bonds(&self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {

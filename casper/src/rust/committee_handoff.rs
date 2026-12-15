@@ -16,7 +16,7 @@ use num_bigint::BigInt;
 use prost::bytes::Bytes;
 use shared::rust::store::key_value_store::MissingBlockContext;
 
-use crate::rust::casper::CasperShardConf;
+use crate::rust::chain_parameters::ChainParameters;
 use crate::rust::errors::CasperError;
 use crate::rust::finality::floor_context::FloorContext;
 use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
@@ -642,7 +642,7 @@ pub async fn handoff_fault(
     floor: &FloorContext,
     genesis_hash: &BlockHash,
     block_store: &KeyValueBlockStore,
-    shard_conf: &CasperShardConf,
+    chain: &ChainParameters,
     runtime_manager: &RuntimeManager,
 ) -> Result<Option<&'static str>, CasperError> {
     let handoffs: Vec<&Statement> = block
@@ -654,7 +654,7 @@ pub async fn handoff_fault(
     if handoffs.len() > 1 {
         return Ok(Some("it carries two committee handoffs"));
     }
-    let committees = FloorCommittees::read(floor, shard_conf.epoch_length, runtime_manager).await?;
+    let committees = FloorCommittees::read(floor, chain.epoch_length, runtime_manager).await?;
     if handoffs.into_iter().any(|statement| match statement {
         Statement::CommitteeHandoff { epoch, .. } => {
             committees.handoff(*epoch).as_ref() != Some(statement)
@@ -667,7 +667,7 @@ pub async fn handoff_fault(
     }
     if let Some(record) = record {
         let genesis = held_genesis(block_store, genesis_hash)?;
-        let threshold = FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm);
+        let threshold = FtThreshold::from_ppm(chain.fault_tolerance_threshold_ppm);
         let root = Bytes::copy_from_slice(&proto_util::bonds_root(&record.committee));
         let proven = committees.unrecorded().next() == Some(record.epoch)
             && committees.handoff(record.epoch)

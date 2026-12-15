@@ -11,7 +11,6 @@ use casper::rust::heartbeat_signal::{
 };
 use casper::rust::util::construct_deploy::basic_deploy_data;
 use casper::rust::util::rspace_history_gc::prune_history_once;
-use casper::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm;
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::{Endpoint, NodeIdentifier, PeerNode};
 use comm::rust::rp::rp_conf::RPConf;
@@ -309,28 +308,23 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
     );
 
     let runtime_manager = Arc::new(node.runtime_manager.clone());
-    read_on_chain_fault_tolerance_threshold_ppm(
-        &runtime_manager,
-        &approved_block.body.state.post_state_hash,
-    )
-    .await
-    .expect("the approved block's state answers before the pruner runs");
+    runtime_manager
+        .chain_parameters(&approved_block.body.state.post_state_hash)
+        .await
+        .expect("the approved block's state answers before the pruner runs");
     let shard_conf = node.casper.casper_shard_conf().clone();
     let mut prune_conf = shard_conf.clone();
     prune_conf.enable_history_pruning = true;
-    prune_conf.max_parent_depth = 0;
     prune_conf.mergeable_channels_gc_depth_buffer = 0;
     for _ in 0..3 {
-        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf)
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf, 0)
             .expect("history pruning pass");
     }
     assert!(
-        read_on_chain_fault_tolerance_threshold_ppm(
-            &runtime_manager,
-            &approved_block.body.state.post_state_hash,
-        )
-        .await
-        .is_err(),
+        runtime_manager
+            .chain_parameters(&approved_block.body.state.post_state_hash)
+            .await
+            .is_err(),
         "the pruner swept the approved block's state"
     );
 

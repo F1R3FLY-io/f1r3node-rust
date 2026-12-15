@@ -690,7 +690,10 @@ impl BlockAPI {
             return None;
         }
         let lfb = casper.last_finalized_block().await.ok()?;
-        Some(conf.state_retention_floor(lfb.body.state.block_number))
+        Some(conf.state_retention_floor(
+            lfb.body.state.block_number,
+            casper.chain_parameters().max_parent_depth,
+        ))
     }
 
     /// Issue #1157: deterministic retention-floor check for state-reading
@@ -1010,8 +1013,8 @@ impl BlockAPI {
 
         if let Some(casper) = eng.with_casper() {
             // The floor check reads the SAME value the validity rule reads
-            // (the shard conf), never a second node-conf copy.
-            let min_phlo_price = casper.casper_shard_conf().min_phlo_price.clone();
+            // (the chain parameters), never a second node-conf copy.
+            let min_phlo_price = casper.chain_parameters().min_phlo_price.clone();
             if d.data.phlo_price < min_phlo_price {
                 return Err(eyre::Report::new(DeployValidationError {
                     message: format!(
@@ -1028,7 +1031,7 @@ impl BlockAPI {
             // one, which is the number of the next block that block_creator.rs
             // assembles and checks with its own expiry filter.
             let next_block_number = dag.latest_block_number();
-            let deploy_lifespan = casper.casper_shard_conf().deploy_lifespan;
+            let deploy_lifespan = casper.chain_parameters().deploy_lifespan;
             if deploy_is_block_expired(
                 d.data.valid_after_block_number,
                 next_block_number,
@@ -1044,7 +1047,7 @@ impl BlockAPI {
             if models::rust::deploy_window::is_too_far_ahead(
                 d.data.valid_after_block_number,
                 next_block_number,
-                casper.casper_shard_conf().max_parent_depth,
+                casper.chain_parameters().max_parent_depth,
             ) {
                 return Err(eyre::Report::new(
                     crate::rust::casper::DeployError::InvalidFreshness,
@@ -2346,7 +2349,7 @@ impl BlockAPI {
         crate::rust::api::deploy_reconciliation::reconcile(
             &dag,
             casper.block_store(),
-            casper.casper_shard_conf(),
+            casper.chain_parameters(),
             casper.effective_anchor_number(),
             deploy,
         )

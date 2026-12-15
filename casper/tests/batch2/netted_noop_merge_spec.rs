@@ -193,7 +193,7 @@ async fn netted_install_fire_pair_merges_as_a_noop() {
         let ftt = casper::rust::safety::clique_oracle::FtThreshold::from_ppm(
             nodes[0]
                 .casper
-                .casper_shard_conf()
+                .chain_parameters()
                 .fault_tolerance_threshold_ppm,
         );
         let floor = casper::rust::finality::floor::floor_of_block(

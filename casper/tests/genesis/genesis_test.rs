@@ -112,6 +112,7 @@ fn mk_casper_snapshot(dag: KeyValueDagRepresentation) -> CasperSnapshot {
         max_seq_nums: Default::default(),
         on_chain_state: OnChainCasperState {
             shard_conf: CasperShardConf::new(),
+            chain: casper::rust::chain_parameters::ChainParameters::unset(),
             bonds_map: HashMap::new(),
             active_validators: Vec::new(),
         },

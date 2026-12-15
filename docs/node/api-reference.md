@@ -168,7 +168,7 @@ curl http://localhost:40403/api/status
 | `chainId` | string/null | Genesis block hash (hex) of the chain the node follows, the value `genesis-block-hash` pins. `null` until the node knows it |
 | `peers` | int | Connected peer count |
 | `nodes` | int | Discovered node count |
-| `minPhloPrice` | decimal string | Minimum phlogiston price in dust for deploys — the chain-adopted floor once casper is up; until then the local genesis-seed value. `isReady: false` marks every value in this payload provisional |
+| `minPhloPrice` | decimal string/null | Minimum phlogiston price in dust for deploys, from the chain. `null` until casper is up. A genesis validator reports `null` through the ceremony too: its configured values are its genesis inputs, not chain values, until the ceremony approves genesis |
 | `peerList` | array | Detailed peer info with connection status |
 | `nativeTokenName` | string | Full token name from genesis |
 | `nativeTokenSymbol` | string | Token ticker symbol |
@@ -177,8 +177,8 @@ curl http://localhost:40403/api/status
 | `isValidator` | bool | `true` if the node has a configured validator key; this does not confirm current bond status |
 | `isReadOnly` | bool | `true` if running in read-only mode |
 | `isReady` | bool | `true` after engine enters Running state |
-| `currentEpoch` | int | `lastFinalizedBlockNumber / epochLength` |
-| `epochLength` | int | Blocks per epoch, from genesis configuration |
+| `currentEpoch` | int/null | `lastFinalizedBlockNumber / epochLength`. `null` until casper is up |
+| `epochLength` | int/null | Blocks per epoch, from the chain. `null` until casper is up |
 | `latestBlockNumber` | int/null | Number of the next block: the highest block number in this node's DAG plus one. `null` until casper is up |
 | `deployLifespan` | int/null | Blocks a deploy stays includable after its `validAfterBlockNumber`. `null` until casper is up |
 | `maxUserDeploysPerBlock` | int/null | Most user deploys one block carries. `null` until casper is up |

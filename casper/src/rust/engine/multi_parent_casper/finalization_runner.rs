@@ -204,6 +204,7 @@ pub struct FinalizationContext {
     pub deploy_storage: Arc<KeyValueDeployStorage>,
     pub finalized_bond_cache: super::bond_cache::FinalizedBondCache,
     pub shard_conf: CasperShardConf,
+    pub chain: crate::rust::chain_parameters::ChainParameters,
     pub effective_anchor: Arc<AtomicI64>,
 }
 
@@ -211,14 +212,12 @@ impl FinalizationContext {
     /// The exact threshold, never the `f32` display field: it decides finality.
     fn ftt(&self) -> crate::rust::safety::clique_oracle::FtThreshold {
         crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            self.shard_conf.fault_tolerance_threshold_ppm,
+            self.chain.fault_tolerance_threshold_ppm,
         )
     }
 
     fn citability_horizon(&self) -> Option<i64> {
-        crate::rust::finality::deploy_lifecycle::citability_horizon(
-            self.shard_conf.max_parent_depth,
-        )
+        crate::rust::finality::deploy_lifecycle::citability_horizon(self.chain.max_parent_depth)
     }
 }
 
@@ -491,7 +490,7 @@ fn settle_blocking(
             &dag,
             &ctx.block_store,
             &basis,
-            ctx.shard_conf.deploy_lifespan,
+            ctx.chain.deploy_lifespan,
             ctx.citability_horizon(),
             memo,
         ),
@@ -525,13 +524,13 @@ fn settle_blocking(
         let lfb_height = dag.block_number_unsafe(&dag.last_finalized_block())?;
         let cutoff = carrier_prune_cutoff(
             lfb_height,
-            ctx.shard_conf.deploy_lifespan,
-            ctx.shard_conf.max_parent_depth,
+            ctx.chain.deploy_lifespan,
+            ctx.chain.max_parent_depth,
         );
         if let Err(e) = dag.prune_carriers_below(cutoff) {
             tracing::warn!("carrier-index prune failed (retention only): {}", e);
         }
-        let expired_through = lfb_height.saturating_sub(ctx.shard_conf.deploy_lifespan);
+        let expired_through = lfb_height.saturating_sub(ctx.chain.deploy_lifespan);
         if let Err(error) = ctx.deploy_storage.prune_local_evictions(expired_through) {
             tracing::warn!(%error, "Local deploy eviction marker cleanup failed");
         }

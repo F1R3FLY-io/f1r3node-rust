@@ -765,7 +765,7 @@ async fn multi_parent_casper_should_refuse_deploy_with_phlo_limit_above_the_cap(
         .expect("Failed to build genesis");
 
     let node = TestNode::standalone(genesis.clone()).await.unwrap();
-    let cap = node.casper.casper_shard_conf().max_phlo_limit;
+    let cap = node.casper.chain_parameters().max_phlo_limit;
     let shard_id = genesis.genesis_block.shard_id.clone();
 
     let deploy_with_limit = |phlo_limit: i64| {

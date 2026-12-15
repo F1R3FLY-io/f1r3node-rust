@@ -278,7 +278,6 @@ pub struct WebApiImpl {
     dev_mode: bool,
     network_id: String,
     shard_id: String,
-    min_phlo_price: TokenAmount,
     native_token_name: String,
     native_token_symbol: String,
     native_token_decimals: u32,
@@ -291,8 +290,6 @@ pub struct WebApiImpl {
     connections_cell: ConnectionsCell,
     node_discovery: Arc<dyn NodeDiscovery + Send + Sync>,
     trigger_propose_f: Option<Arc<ProposeFunction>>,
-    epoch_length: i32,
-    quarantine_length: i32,
     is_ready: Arc<AtomicBool>,
     proposer_state_ref_opt: Option<Arc<tokio::sync::RwLock<ProposerState>>>,
 }
@@ -303,7 +300,6 @@ impl WebApiImpl {
         dev_mode: bool,
         network_id: String,
         shard_id: String,
-        min_phlo_price: TokenAmount,
         native_token_name: String,
         native_token_symbol: String,
         native_token_decimals: u32,
@@ -316,8 +312,6 @@ impl WebApiImpl {
         connections_cell: ConnectionsCell,
         node_discovery: Arc<dyn NodeDiscovery + Send + Sync>,
         trigger_propose_f: Option<Arc<ProposeFunction>>,
-        epoch_length: i32,
-        quarantine_length: i32,
         is_ready: Arc<AtomicBool>,
         proposer_state_ref_opt: Option<Arc<tokio::sync::RwLock<ProposerState>>>,
     ) -> Self {
@@ -326,7 +320,6 @@ impl WebApiImpl {
             dev_mode,
             network_id,
             shard_id,
-            min_phlo_price,
             native_token_name,
             native_token_symbol,
             native_token_decimals,
@@ -339,8 +332,6 @@ impl WebApiImpl {
             connections_cell,
             node_discovery,
             trigger_propose_f,
-            epoch_length,
-            quarantine_length,
             is_ready,
             proposer_state_ref_opt,
         }
@@ -491,20 +482,12 @@ impl WebApi for WebApiImpl {
 
         let is_ready = self.is_ready.load(Ordering::Relaxed);
 
-        // Advertise the floor admission and validity actually enforce — the
-        // chain-adopted value; local conf only until casper is up.
-        let (min_phlo_price, epoch_length) = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => (
-                casper.casper_shard_conf().min_phlo_price.clone(),
-                casper.casper_shard_conf().epoch_length,
-            ),
-            None => (self.min_phlo_price.clone(), self.epoch_length),
-        };
-        let current_epoch = if epoch_length > 0 && lfb_number >= 0 {
-            lfb_number / epoch_length as i64
-        } else {
-            0
-        };
+        let chain = self
+            .engine_cell
+            .get()
+            .await
+            .with_casper()
+            .map(|casper| casper.chain_parameters().clone());
         let pacing = DeployPacing::read(&self.engine_cell).await?;
         let recovery = match self.engine_cell.get().await.with_casper() {
             Some(casper) => match casper.recovery_progress().await {
@@ -550,7 +533,7 @@ impl WebApi for WebApiImpl {
             chain_id: rp_conf.chain_id.get().map(hex::encode),
             peers,
             nodes,
-            min_phlo_price: min_phlo_price.to_string(),
+            min_phlo_price: chain.as_ref().map(|chain| chain.min_phlo_price.to_string()),
             peer_list,
             native_token_name: self.native_token_name.clone(),
             native_token_symbol: self.native_token_symbol.clone(),
@@ -559,8 +542,11 @@ impl WebApi for WebApiImpl {
             is_validator: self.has_validator_key,
             is_read_only: self.is_node_read_only,
             is_ready,
-            current_epoch,
-            epoch_length,
+            current_epoch: chain
+                .as_ref()
+                .filter(|_| lfb_number >= 0)
+                .map(|chain| lfb_number / i64::from(chain.epoch_length)),
+            epoch_length: chain.map(|chain| chain.epoch_length),
             latest_block_number: pacing.map(|p| p.latest_block_number),
             deploy_lifespan: pacing.map(|p| p.deploy_lifespan),
             max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
@@ -1075,15 +1061,16 @@ impl WebApi for WebApiImpl {
     async fn get_epoch(&self, block_hash: Option<String>) -> Result<EpochResponse> {
         let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
 
-        let (epoch_length, quarantine_length) = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => {
-                let conf = casper.casper_shard_conf();
-                (conf.epoch_length, conf.quarantine_length)
-            }
-            None => (self.epoch_length, self.quarantine_length),
-        };
-        let epoch_length = i64::from(epoch_length);
-        let quarantine_length = i64::from(quarantine_length);
+        let chain = self
+            .engine_cell
+            .get()
+            .await
+            .with_casper()
+            .ok_or_else(|| eyre!("casper is not initialized"))?
+            .chain_parameters()
+            .clone();
+        let epoch_length = i64::from(chain.epoch_length);
+        let quarantine_length = i64::from(chain.quarantine_length);
 
         let current_epoch = if epoch_length > 0 {
             block_number / epoch_length
@@ -1562,8 +1549,9 @@ pub struct ApiStatus {
     pub chain_id: Option<String>,
     pub peers: i32,
     pub nodes: i32,
+    /// The chain's minimum phlo price. `null` until casper is up.
     #[serde(rename = "minPhloPrice")]
-    pub min_phlo_price: String,
+    pub min_phlo_price: Option<String>,
     #[serde(rename = "peerList")]
     pub peer_list: Vec<PeerInfoData>,
     /// Full display name of the native token. Baked into genesis state via
@@ -1588,12 +1576,13 @@ pub struct ApiStatus {
     /// Whether the node has completed initialization and entered running state.
     #[serde(rename = "isReady")]
     pub is_ready: bool,
-    /// Current epoch number (lastFinalizedBlockNumber / epochLength).
+    /// Current epoch number (lastFinalizedBlockNumber / epochLength). `null`
+    /// until casper is up.
     #[serde(rename = "currentEpoch")]
-    pub current_epoch: i64,
-    /// Blocks per epoch, from genesis configuration.
+    pub current_epoch: Option<i64>,
+    /// Blocks per epoch, from the chain. `null` until casper is up.
     #[serde(rename = "epochLength")]
-    pub epoch_length: i32,
+    pub epoch_length: Option<i32>,
     /// Number of the next block: the highest block number in this node's DAG
     /// plus one. `null` until casper is up.
     #[serde(rename = "latestBlockNumber")]
@@ -1661,13 +1650,13 @@ impl DeployPacing {
         let Some(casper) = engine_cell.get().await.with_casper() else {
             return Ok(None);
         };
-        let shard_conf = casper.casper_shard_conf();
+        let chain = casper.chain_parameters();
         Ok(Some(Self {
             latest_block_number: casper.block_dag().await?.latest_block_number(),
-            deploy_lifespan: shard_conf.deploy_lifespan,
-            max_user_deploys_per_block: shard_conf.max_user_deploys_per_block,
-            max_parent_depth: shard_conf.max_parent_depth,
-            max_phlo_limit: shard_conf.max_phlo_limit,
+            deploy_lifespan: chain.deploy_lifespan,
+            max_user_deploys_per_block: casper.casper_shard_conf().max_user_deploys_per_block,
+            max_parent_depth: chain.max_parent_depth,
+            max_phlo_limit: chain.max_phlo_limit,
         }))
     }
 }
@@ -2536,7 +2525,6 @@ mod tests {
                 ("BondInfoJson", "stake"),
                 ("TransferInfoSerde", "amount"),
                 ("BalanceResponse", "balance"),
-                ("ApiStatus", "minPhloPrice"),
                 ("DeployInfoSerde", "phloPrice"),
                 ("PendingDeployJson", "phloPrice"),
             ] {
@@ -2559,6 +2547,12 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&serde_json::json!("string")));
+            let min_phlo_price = &schemas["ApiStatus"]["properties"]["minPhloPrice"];
+            assert_eq!(
+                min_phlo_price["type"],
+                serde_json::json!(["string", "null"])
+            );
+            assert!(min_phlo_price.get("format").is_none());
         }
     }
 

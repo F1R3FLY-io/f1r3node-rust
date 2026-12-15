@@ -859,7 +859,7 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
         latest_block_hash: second.clone(),
     });
     let validator = nodes[4].casper.get_validator().expect("validator");
-    let epoch_length = snapshot.on_chain_state.shard_conf.epoch_length;
+    let epoch_length = snapshot.on_chain_state.chain.epoch_length;
     let block = match block_creator::create(
         &snapshot,
         &validator,
@@ -1681,7 +1681,7 @@ async fn with_commitment(
         .await
         .expect("snapshot")
         .on_chain_state
-        .shard_conf
+        .chain
         .epoch_length;
     let mut forged = block.clone();
     forged.body.statements.push(Statement::RecoveryCommitment {
@@ -2475,7 +2475,7 @@ async fn a_node_without_the_recovery_asks_for_it_before_judging_a_kept_promise()
         .await
         .expect("snapshot")
         .on_chain_state
-        .shard_conf
+        .chain
         .epoch_length;
     let full_dag = nodes[2]
         .block_dag_storage
@@ -2724,7 +2724,7 @@ async fn an_anchor_proof_stops_at_the_witnesses_that_first_hold_a_quorum() {
             .await
             .expect("snapshot")
             .on_chain_state
-            .shard_conf
+            .chain
             .fault_tolerance_threshold_ppm,
     );
     let dag = nodes[1]

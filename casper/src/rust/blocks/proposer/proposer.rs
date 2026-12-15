@@ -49,16 +49,12 @@ fn behind_network(
     signed_heights: &[(Validator, i64)],
     own: &Validator,
 ) -> Option<NotReadyReason> {
-    let max_parent_depth = snapshot.on_chain_state.shard_conf.max_parent_depth;
+    let max_parent_depth = snapshot.on_chain_state.chain.max_parent_depth;
     if max_parent_depth == i32::MAX {
         return None;
     }
-    let tolerated = FtThreshold::from_ppm(
-        snapshot
-            .on_chain_state
-            .shard_conf
-            .fault_tolerance_threshold_ppm,
-    );
+    let tolerated =
+        FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm);
     let bonds = &snapshot.on_chain_state.bonds_map;
     let total_stake: BigInt = bonds.values().sum();
     let mut signers: Vec<(i64, &BigInt)> = signed_heights

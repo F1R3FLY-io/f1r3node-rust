@@ -12,6 +12,7 @@ use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::casper::{
     Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
+use casper::rust::chain_parameters::ChainParameters;
 use casper::rust::errors::CasperError;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use casper::rust::validator_identity::ValidatorIdentity;
@@ -37,6 +38,7 @@ pub struct NoOpsCasperEffect {
     block_dag_storage: KeyValueDagRepresentation,
     self_created_should_fail: bool,
     pub shard_conf: CasperShardConf,
+    pub chain: ChainParameters,
     pub genesis_hash: Option<BlockHash>,
     pub last_finalized_block: Option<BlockMessage>,
     /// Shared handle used by the pruned/unavailable split in
@@ -75,6 +77,7 @@ impl Clone for NoOpsCasperEffect {
             block_dag_storage: self.block_dag_storage.clone(),
             self_created_should_fail: self.self_created_should_fail,
             shard_conf: self.shard_conf.clone(),
+            chain: self.chain.clone(),
             genesis_hash: self.genesis_hash.clone(),
             last_finalized_block: self.last_finalized_block.clone(),
             anchor_handle: self.anchor_handle.clone(),
@@ -115,6 +118,7 @@ impl NoOpsCasperEffect {
             block_dag_storage,
             self_created_should_fail: false,
             shard_conf: CasperShardConf::new(),
+            chain: ChainParameters::unset(),
             genesis_hash: None,
             last_finalized_block: None,
             anchor_handle: Arc::new(AtomicI64::new(0)),
@@ -146,6 +150,7 @@ impl NoOpsCasperEffect {
             block_dag_storage,
             self_created_should_fail: false,
             shard_conf: CasperShardConf::new(),
+            chain: ChainParameters::unset(),
             genesis_hash: None,
             last_finalized_block: None,
             anchor_handle: Arc::new(AtomicI64::new(0)),
@@ -230,6 +235,8 @@ impl MultiParentCasper for NoOpsCasperEffect {
     }
 
     fn casper_shard_conf(&self) -> &CasperShardConf { &self.shard_conf }
+
+    fn chain_parameters(&self) -> &ChainParameters { &self.chain }
 
     fn get_validator(&self) -> Option<ValidatorIdentity> { None }
 

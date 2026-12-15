@@ -54,6 +54,7 @@ fn snapshot(fixture: &DetectorFixture) -> CasperSnapshot {
                 shard_name: "root".to_string(),
                 ..CasperShardConf::new()
             },
+            chain: casper::rust::chain_parameters::ChainParameters::unset(),
             bonds_map: HashMap::new(),
             active_validators: Vec::new(),
         },

@@ -17,7 +17,7 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{
-    BindPattern, GPrivate, GUnforgeable, ListParWithRandom, Par, TaggedContinuation,
+    BindPattern, Expr, GPrivate, GUnforgeable, ListParWithRandom, Par, TaggedContinuation,
 };
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
@@ -57,6 +57,7 @@ use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::merger::merging_logic::{MergeType, NumberChannelsEndVal};
 use shared::rust::token_amount::TokenAmount;
 
+use crate::rust::chain_parameters::ChainParameters;
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     BLOCK_PLAY_DEPLOY_EVALUATE_TIME_METRIC, BLOCK_PLAY_DEPLOY_PRECHARGE_TIME_METRIC,
@@ -96,17 +97,6 @@ fn exploratory_key_pair() -> &'static (PrivateKey, PublicKey) {
 pub struct ExploratoryCost {
     pub cost: u64,
     pub charges: u64,
-}
-
-/// The parameters validity rules fork on, as genesis baked them into PoS.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConsensusParameters {
-    pub max_parent_depth: i32,
-    pub deploy_lifespan: i64,
-    pub min_phlo_price: TokenAmount,
-    pub epoch_length: i32,
-    pub quarantine_length: i32,
-    pub max_phlo_limit: i64,
 }
 
 pub struct RuntimeOps {
@@ -1702,137 +1692,32 @@ impl RuntimeOps {
         .to_string()
     }
 
-    /// Reads the protocol fault-tolerance threshold (parts-per-million) from
-    /// the PoS contract at `start_hash`. Returns `None` when the contract does
-    /// not expose the getter (a chain whose genesis predates the parameter) —
-    /// the caller falls back to its local configuration in that case.
-    pub async fn get_fault_tolerance_threshold_ppm(
+    /// The parameters fixed at genesis, read from the PoS contract at
+    /// `start_hash` and checked as `ChainParameters::checked` checks them.
+    /// The query is strict: a runtime failure fails the read, never an empty
+    /// answer a caller could mistake for a value.
+    pub async fn get_chain_parameters(
         &mut self,
         start_hash: &StateHash,
-    ) -> Result<Option<i64>, CasperError> {
-        // STRICT query: a runtime execution failure must PROPAGATE (failing
-        // node startup) rather than degrade to an empty result — the lenient
-        // path's `Ok(vec![])`-on-error would be indistinguishable from "the
-        // getter does not exist" and silently route a transient failure into
-        // the local-config fallback, re-opening node-local floor divergence.
-        // `None` is returned only after a SUCCESSFUL query with no result.
-        let ppm_pars = self
-            .play_exploratory_par_strict(Self::fault_tolerance_ppm_query_par().clone(), start_hash)
-            .await?;
-
-        if ppm_pars.is_empty() {
-            tracing::warn!(
-                "No result from getFaultToleranceThresholdPpm query for state {}; \
-                 genesis predates the on-chain protocol FTT — falling back to local config",
-                PrettyPrinter::build_string_bytes(start_hash)
-            );
-            return Ok(None);
-        }
-        if ppm_pars.len() != 1 {
-            return Err(CasperError::RuntimeError(format!(
-                "Incorrect number of results from getFaultToleranceThresholdPpm query in state {}: {}",
-                PrettyPrinter::build_string_bytes(start_hash),
-                ppm_pars.len()
-            )));
-        }
-
-        let par = &ppm_pars[0];
-        match par.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
-            Some(ExprInstance::GInt(ppm)) => {
-                // RANGE GATE (θ = ppm/1e6 ∈ [-1, 1]). This is the guard that
-                // discharges the `-den <= num <= den` hypothesis of the Rocq
-                // `FtExact.ft_exact_no_overflow` / `ft_decides_exact` decision
-                // `2q·den ⋛ S·(den+num)`. It is NOT decorative:
-                //   * ppm < -1e6 ⇒ den+num < 0 ⇒ rhs < 0 <= lhs ⇒ the oracle
-                //     returns true for ANY q, bypassing the fault-tolerance
-                //     threshold shard-wide;
-                //   * ppm > 1e6 ⇒ rhs > 2·S·den >= lhs ⇒ nothing ever
-                //     finalizes (liveness halt).
-                // `ft_decides_exact`'s `debug_assert!` cannot be relied on: it
-                // compiles out in release, which is how CI runs. Reject at the
-                // single read choke point so no caller can observe an
-                // out-of-range protocol threshold.
-                if !(-1_000_000..=1_000_000).contains(ppm) {
-                    return Err(CasperError::RuntimeError(format!(
-                        "on-chain fault-tolerance-threshold ppm out of range [-1000000, 1000000] \
-                         in state {}: {}",
-                        PrettyPrinter::build_string_bytes(start_hash),
-                        ppm
-                    )));
-                }
-                Ok(Some(*ppm))
-            }
-            other => Err(CasperError::RuntimeError(format!(
-                "getFaultToleranceThresholdPpm returned a non-integer value in state {}: {:?}",
-                PrettyPrinter::build_string_bytes(start_hash),
-                other
-            ))),
-        }
-    }
-
-    fn fault_tolerance_ppm_query_source() -> String {
-        r#"
-          new return, rl(`rho:registry:lookup`), poSCh in {
-          rl!(`rho:system:pos`, *poSCh) |
-          for(@(_, PoS) <- poSCh) {
-            @PoS!("getFaultToleranceThresholdPpm", *return)
-          }
-        }
-      "#
-        .to_string()
-    }
-
-    fn fault_tolerance_ppm_query_par() -> &'static Par {
-        static QUERY: OnceLock<Par> = OnceLock::new();
-        QUERY.get_or_init(|| {
-            Compiler::source_to_adt(&Self::fault_tolerance_ppm_query_source())
-                .expect("Failed to compile fault tolerance ppm query source")
-        })
-    }
-
-    /// The on-chain consensus parameters baked into the PoS contract at
-    /// `start_hash`. Returns `None` when the contract does not expose the
-    /// getter (a chain whose genesis predates the parameters).
-    pub async fn get_consensus_parameters(
-        &mut self,
-        start_hash: &StateHash,
-    ) -> Result<Option<ConsensusParameters>, CasperError> {
-        // STRICT query — same rationale as the protocol-FTT read: a runtime
-        // failure must fail startup, never degrade into the local-config arm.
+    ) -> Result<ChainParameters, CasperError> {
         let pars = self
-            .play_exploratory_par_strict(Self::consensus_parameters_query_par().clone(), start_hash)
+            .play_exploratory_par_strict(Self::chain_parameters_query_par().clone(), start_hash)
             .await?;
-
-        Self::parse_consensus_parameters(&pars, start_hash)
+        Self::parse_chain_parameters(&pars, start_hash)
     }
 
-    fn parse_consensus_parameters(
+    fn parse_chain_parameters(
         pars: &[Par],
         start_hash: &StateHash,
-    ) -> Result<Option<ConsensusParameters>, CasperError> {
-        if pars.is_empty() {
-            tracing::warn!(
-                "No result from getConsensusParameters query for state {}; \
-                 genesis predates the on-chain consensus parameters",
-                PrettyPrinter::build_string_bytes(start_hash)
-            );
-            return Ok(None);
-        }
-        if pars.len() != 1 {
-            return Err(CasperError::RuntimeError(format!(
-                "Incorrect number of results from getConsensusParameters query in state {}: {}",
-                PrettyPrinter::build_string_bytes(start_hash),
-                pars.len()
-            )));
-        }
-
+    ) -> Result<ChainParameters, CasperError> {
         let bad = |detail: &str| {
             CasperError::RuntimeError(format!(
-                "getConsensusParameters returned an invalid value in state {}: {}",
+                "getChainParameters returned an invalid value in state {}: {}",
                 PrettyPrinter::build_string_bytes(start_hash),
                 detail
             ))
         };
+        /// The one expression `par` is, when it is nothing else.
         fn single_expr(par: &Par) -> Option<&ExprInstance> {
             if par.exprs.len() != 1
                 || !par.sends.is_empty()
@@ -1848,91 +1733,40 @@ impl RuntimeOps {
             }
             par.exprs[0].expr_instance.as_ref()
         }
-        let int_at = |tuple: &models::rhoapi::ETuple, i: usize| -> Option<i64> {
-            match single_expr(tuple.ps.get(i)?)? {
-                ExprInstance::GInt(v) => Some(*v),
-                _ => None,
+        let [result] = pars else {
+            return Err(bad(&format!("expected one result, got {}", pars.len())));
+        };
+        let Some(ExprInstance::EMapBody(map)) = single_expr(result) else {
+            return Err(bad(&format!("expected a map, got {result:?}")));
+        };
+        let entries = ParMapTypeMapper::emap_to_par_map(map.clone()).ps;
+        let number = |name: &str| -> Result<BigInt, String> {
+            let key = Par::default().with_exprs(vec![Expr {
+                expr_instance: Some(ExprInstance::GString(name.to_string())),
+            }]);
+            match entries.ps.get(&key).and_then(single_expr) {
+                Some(ExprInstance::GInt(value)) => Ok((*value).into()),
+                Some(ExprInstance::GBigInt(bytes)) => Ok(bytes_to_bigint(bytes)),
+                other => Err(format!("{name} is not a number: {other:?}")),
             }
         };
-
-        match single_expr(&pars[0]) {
-            Some(ExprInstance::ETupleBody(tuple)) if tuple.ps.len() == 6 => {
-                let mpd = int_at(tuple, 0).ok_or_else(|| bad("non-integer maxParentDepth"))?;
-                let lifespan = int_at(tuple, 1).ok_or_else(|| bad("non-integer deployLifespan"))?;
-                let min_phlo = match single_expr(&tuple.ps[2]) {
-                    Some(ExprInstance::GBigInt(bytes)) => TokenAmount::new(bytes_to_bigint(bytes))
-                        .map_err(|error| bad(&format!("minPhloPrice: {error}")))?,
-                    _ => return Err(bad("non-BigInt minPhloPrice")),
-                };
-                let epoch_length =
-                    int_at(tuple, 3).ok_or_else(|| bad("non-integer epochLength"))?;
-                let max_phlo_limit =
-                    int_at(tuple, 4).ok_or_else(|| bad("non-integer maxPhloLimit"))?;
-                // RANGE GATES at the single read choke point. The parent-spread
-                // rule takes mpd as i32 (i32::MAX = depth check disabled); a
-                // window of zero or less inverts the expiry and repeat rules;
-                // a negative floor price rejects every deploy.
-                if !(1..=i32::MAX as i64).contains(&mpd) {
-                    return Err(bad(&format!(
-                        "maxParentDepth out of range [1, i32::MAX]: {mpd}"
-                    )));
-                }
-                // Capped at i32::MAX because the narrowest consumer (the
-                // expiry rule's expiration_threshold) is i32.
-                if !(1..=i32::MAX as i64).contains(&lifespan) {
-                    return Err(bad(&format!(
-                        "deployLifespan out of range [1, i32::MAX]: {lifespan}"
-                    )));
-                }
-                // Epochs divide block numbers; zero or less has no epoch.
-                if !(1..=i32::MAX as i64).contains(&epoch_length) {
-                    return Err(bad(&format!(
-                        "epochLength out of range [1, i32::MAX]: {epoch_length}"
-                    )));
-                }
-                // A cap of zero or less admits no deploy at all.
-                if max_phlo_limit < 1 {
-                    return Err(bad(&format!(
-                        "maxPhloLimit out of range [1, i64::MAX]: {max_phlo_limit}"
-                    )));
-                }
-                let quarantine =
-                    int_at(tuple, 5).ok_or_else(|| bad("non-integer quarantineLength"))?;
-                let quarantine_length = i32::try_from(quarantine).map_err(|_| {
-                    bad(&format!(
-                        "quarantineLength out of range [i32::MIN, i32::MAX]: {quarantine}"
-                    ))
-                })?;
-                Ok(Some(ConsensusParameters {
-                    max_parent_depth: mpd as i32,
-                    deploy_lifespan: lifespan,
-                    min_phlo_price: min_phlo,
-                    epoch_length: epoch_length as i32,
-                    quarantine_length,
-                    max_phlo_limit,
-                }))
-            }
-            other => Err(bad(&format!("expected a 6-tuple, got {other:?}"))),
-        }
+        ChainParameters::checked(number).map_err(|detail| bad(&detail))
     }
 
-    fn consensus_parameters_query_source() -> String {
-        r#"
-          new return, rl(`rho:registry:lookup`), poSCh in {
-          rl!(`rho:system:pos`, *poSCh) |
-          for(@(_, PoS) <- poSCh) {
-            @PoS!("getConsensusParameters", *return)
-          }
-        }
-      "#
-        .to_string()
-    }
-
-    fn consensus_parameters_query_par() -> &'static Par {
+    fn chain_parameters_query_par() -> &'static Par {
         static QUERY: OnceLock<Par> = OnceLock::new();
         QUERY.get_or_init(|| {
-            Compiler::source_to_adt(&Self::consensus_parameters_query_source())
-                .expect("Failed to compile consensus parameters query source")
+            Compiler::source_to_adt(
+                r#"
+                  new return, rl(`rho:registry:lookup`), poSCh in {
+                    rl!(`rho:system:pos`, *poSCh) |
+                    for(@(_, PoS) <- poSCh) {
+                      @PoS!("getChainParameters", *return)
+                    }
+                  }
+                "#,
+            )
+            .expect("Failed to compile chain parameters query source")
         })
     }
 
@@ -2102,28 +1936,55 @@ impl RuntimeOps {
 mod tests {
     use super::*;
 
-    fn with_quarantine(quarantine: Par) -> Par {
-        let mut par = Compiler::source_to_adt("(21, 70, 3n, 9, 7000000, 23)").unwrap();
-        let Some(ExprInstance::ETupleBody(tuple)) = par.exprs[0].expr_instance.as_mut() else {
-            panic!("expected tuple");
-        };
-        tuple.ps[5] = quarantine;
-        par
+    /// The map `getChainParameters` sends, with `name` set to `value`.
+    fn with_parameter(name: &str, value: Par) -> Par {
+        let string =
+            |text: &str| models::rust::utils::new_gstring_par(text.into(), Vec::new(), false);
+        let int = |number: i64| models::rust::utils::new_gint_par(number, Vec::new(), false);
+        let mut entries: HashMap<Par, Par> = [
+            ("faultToleranceThresholdPpm", int(670_000)),
+            ("maxParentDepth", int(21)),
+            ("deployLifespan", int(70)),
+            ("minPhloPrice", int(3)),
+            ("epochLength", int(9)),
+            ("maxPhloLimit", int(7_000_000)),
+            ("quarantineLength", int(23)),
+        ]
+        .into_iter()
+        .map(|(key, value)| (string(key), value))
+        .collect();
+        entries.insert(string(name), value);
+        Par::default().with_exprs(vec![Expr {
+            expr_instance: Some(ExprInstance::EMapBody(ParMapTypeMapper::par_map_to_emap(
+                models::rust::par_map::ParMap::create_from_sorted_par_map(
+                    SortedParMap::create_from_map(entries),
+                ),
+            ))),
+        }])
     }
 
+    fn quarantine(value: Par) -> Result<ChainParameters, CasperError> {
+        RuntimeOps::parse_chain_parameters(
+            &[with_parameter("quarantineLength", value)],
+            &StateHash::from(vec![0; 32]),
+        )
+    }
+
+    /// One map, and only a map, is an answer.
     #[test]
-    fn consensus_parameters_rejects_malformed_tuple_and_preserves_legacy_absence() {
+    fn chain_parameters_reject_anything_but_one_map() {
         let hash = StateHash::from(vec![0; 32]);
-        assert!(RuntimeOps::parse_consensus_parameters(&[], &hash)
-            .unwrap()
-            .is_none());
-        let valid = with_quarantine(models::rust::utils::new_gint_par(23, Vec::new(), false));
+        let valid = with_parameter(
+            "quarantineLength",
+            models::rust::utils::new_gint_par(23, Vec::new(), false),
+        );
+        assert!(RuntimeOps::parse_chain_parameters(&[valid.clone()], &hash).is_ok());
         let mut compound = valid.clone();
         compound.exprs.extend(valid.exprs.clone());
         for pars in [
+            vec![],
             vec![valid.clone(), valid.clone()],
-            vec![Compiler::source_to_adt("(21, 70, 3n, 9, 7000000)").unwrap()],
-            vec![Compiler::source_to_adt("(21, 70, 3n, 9, 7000000, 23, 1)").unwrap()],
+            vec![Compiler::source_to_adt("(21, 70, 3n, 9, 7000000, 23)").unwrap()],
             vec![Par::default()],
             vec![compound],
             vec![Par {
@@ -2131,83 +1992,79 @@ mod tests {
                 ..valid
             }],
         ] {
-            assert!(RuntimeOps::parse_consensus_parameters(&pars, &hash).is_err());
+            assert!(RuntimeOps::parse_chain_parameters(&pars, &hash).is_err());
         }
     }
 
     #[test]
     fn quarantine_length_preserves_the_existing_integer_domain() {
-        let hash = StateHash::from(vec![0; 32]);
         for value in [i32::MIN, -1, 0, 23, i32::MAX] {
             let par = models::rust::utils::new_gint_par(i64::from(value), Vec::new(), false);
-            assert_eq!(
-                RuntimeOps::parse_consensus_parameters(&[with_quarantine(par)], &hash)
-                    .unwrap()
-                    .unwrap()
-                    .quarantine_length,
-                value
-            );
+            assert_eq!(quarantine(par).unwrap().quarantine_length, value);
         }
     }
 
     #[test]
     fn quarantine_length_rejects_integer_overflow() {
-        let hash = StateHash::from(vec![0; 32]);
         for value in [
             i64::MIN,
             i64::from(i32::MIN) - 1,
             i64::from(i32::MAX) + 1,
             i64::MAX,
         ] {
-            let par = models::rust::utils::new_gint_par(value, Vec::new(), false);
             assert!(
-                RuntimeOps::parse_consensus_parameters(&[with_quarantine(par)], &hash).is_err()
+                quarantine(models::rust::utils::new_gint_par(value, Vec::new(), false)).is_err()
             );
         }
     }
 
     #[test]
     fn quarantine_length_rejects_malformed_fields() {
-        let hash = StateHash::from(vec![0; 32]);
         let integer = models::rust::utils::new_gint_par(23, Vec::new(), false);
         let mut compound = integer.clone();
         compound.exprs.extend(integer.exprs.clone());
-        for pars in [
-            vec![Par::default()],
-            vec![models::rust::utils::new_gstring_par(
-                "23".into(),
-                Vec::new(),
-                false,
-            )],
-            vec![compound],
+        for par in [
+            Par::default(),
+            models::rust::utils::new_gstring_par("23".into(), Vec::new(), false),
+            compound,
         ] {
-            assert!(RuntimeOps::parse_consensus_parameters(
-                &[with_quarantine(pars[0].clone())],
-                &hash
-            )
-            .is_err());
+            assert!(quarantine(par).is_err());
         }
     }
 
+    /// Each parallel term is well formed, as every term a query returns is: a
+    /// map value is sorted with its map.
     #[test]
     fn quarantine_length_rejects_integer_with_parallel_terms() {
-        let hash = StateHash::from(vec![0; 32]);
         let integer = models::rust::utils::new_gint_par(23, Vec::new(), false);
+        let nil = || Some(Par::default());
         for par in [
             Par {
-                sends: vec![Default::default()],
+                sends: vec![models::rhoapi::Send {
+                    chan: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
-                receives: vec![Default::default()],
+                receives: vec![models::rhoapi::Receive {
+                    body: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
-                news: vec![Default::default()],
+                news: vec![models::rhoapi::New {
+                    p: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
-                matches: vec![Default::default()],
+                matches: vec![models::rhoapi::Match {
+                    target: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
@@ -2215,7 +2072,10 @@ mod tests {
                 ..integer.clone()
             },
             Par {
-                bundles: vec![Default::default()],
+                bundles: vec![models::rhoapi::Bundle {
+                    body: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
@@ -2223,13 +2083,16 @@ mod tests {
                 ..integer.clone()
             },
             Par {
-                conditionals: vec![Default::default()],
+                conditionals: vec![models::rhoapi::If {
+                    condition: nil(),
+                    if_true: nil(),
+                    if_false: nil(),
+                    ..Default::default()
+                }],
                 ..integer
             },
         ] {
-            assert!(
-                RuntimeOps::parse_consensus_parameters(&[with_quarantine(par)], &hash).is_err()
-            );
+            assert!(quarantine(par).is_err());
         }
     }
 

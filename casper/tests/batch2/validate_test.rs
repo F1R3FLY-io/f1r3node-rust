@@ -4271,10 +4271,7 @@ async fn floor_packaging_checks_the_committed_floor_and_the_floor_committee() {
                 .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
                 .collect(),
             casper::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                snapshot
-                    .on_chain_state
-                    .shard_conf
-                    .fault_tolerance_threshold_ppm,
+                snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm,
             ),
         )
         .await

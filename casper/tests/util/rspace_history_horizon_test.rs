@@ -4,7 +4,6 @@
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use block_storage::rust::test::indexed_block_dag_storage::IndexedBlockDagStorage;
-use casper::rust::casper::CasperShardConf;
 use casper::rust::util::rspace_history_horizon::{
     compute_forward_horizon_roots, compute_gc_retention_roots, lfs_min_block_number,
 };
@@ -16,17 +15,22 @@ use crate::helper::block_dag_storage_fixture::with_storage;
 use crate::helper::block_generator::{create_block, create_genesis_block};
 use crate::helper::block_util::generate_validator;
 
-fn mk_conf(max_parent_depth: i32, depth_buffer: i32) -> CasperShardConf {
-    let mut conf = CasperShardConf::new();
-    conf.max_parent_depth = max_parent_depth;
-    conf.mergeable_channels_gc_depth_buffer = depth_buffer;
-    conf
+struct Conf {
+    max_parent_depth: i32,
+    mergeable_channels_gc_depth_buffer: i32,
+}
+
+fn mk_conf(max_parent_depth: i32, depth_buffer: i32) -> Conf {
+    Conf {
+        max_parent_depth,
+        mergeable_channels_gc_depth_buffer: depth_buffer,
+    }
 }
 
 /// The parent-reachability floor alone. These tests predate the bound being
 /// supplied by the caller and assert against this window specifically;
 /// production passes [`lfs_min_block_number`], which can be older.
-fn horizon_floor(lfb: &BlockMessage, conf: &CasperShardConf) -> i64 {
+fn horizon_floor(lfb: &BlockMessage, conf: &Conf) -> i64 {
     lfb.body.state.block_number
         - (conf.max_parent_depth as i64)
         - (conf.mergeable_channels_gc_depth_buffer as i64)
