@@ -104,6 +104,9 @@ impl Compiler {
             validated::Validated::Good(procs) => {
                 if procs.len() == 1 {
                     let proc = procs.into_iter().next().unwrap();
+                    // Before elaboration and normalization, so that it runs
+                    // ahead of the two "not yet checked" refusals.
+                    super::sort_check::check(&proc)?;
                     let proc = if super::normalizer::cost_accounting::elaborate::current()
                         .is_some_and(|e| e.pass)
                     {

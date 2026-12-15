@@ -587,25 +587,39 @@ mod tests {
     fn a_foreign_term_is_refused_naming_its_selector_and_type() {
         use crate::rust::interpreter::errors::InterpreterError;
 
-        // a send argument, a receive pattern, a where clause, and a few
-        // other positions: each is refused with the term named
+        // Every position a term may stand in without a typed channel in the
+        // program: each is refused with the term named. The programs are
+        // well-sorted, so the sort check lets them through to this refusal.
+        // (A term as a send argument or in a receive pattern needs a typed
+        // channel, and such a program is refused at the declaration first:
+        // see the typed-channel test in `p_new_normalizer.rs` and
+        // `tests/sort_check_spec.rs`.)
         for (source, selector, ty) in [
-            ("new s in { s!(lambda:Term`lam x. x`) }", "lambda", "Term"),
+            // the right-hand side of a let
+            ("let t = lambda:Term`lam x. x` in { Nil }", "lambda", "Term"),
+            // a where clause
             (
-                "new s in { for(@lambda:Term`${r}` <- s) { Nil } }",
-                "lambda",
-                "Term",
-            ),
-            (
-                "new s in { for(@x <- s where x == church:SystemF.Term`lam x. x`) { Nil } }",
+                "new s in { for(@x <- s where church:SystemF.Term`lam x. x` == church:SystemF.Term`y`) { Nil } }",
                 "church",
                 "SystemF.Term",
             ),
-            ("lambda:Term{ lam x. { x } }", "lambda", "Term"),
-            ("new s in { @lambda:Term```x```!(1) }", "lambda", "Term"),
+            // the brace and the fence openers
+            ("lambda:Term{ lam x. { x } } == lambda:Term{ y }", "lambda", "Term"),
             (
-                "new s in { s!(1) | match 1 { assay:Term`${y}` => Nil } }",
+                "new s in { s!(1) | let t = lambda:Term```x``` in { Nil } }",
+                "lambda",
+                "Term",
+            ),
+            // the target of a match, and a match pattern with a hole
+            (
+                "new s in { s!(1) | match assay:Term`a b` { assay:Term`${y}` => Nil } }",
                 "assay",
+                "Term",
+            ),
+            // an operand of != inside a condition
+            (
+                "if (lambda:Term`x` != lambda:Term`y`) { Nil }",
+                "lambda",
                 "Term",
             ),
         ] {
@@ -621,7 +635,7 @@ mod tests {
             }
         }
 
-        let refusal = Compiler::source_to_adt("new s in { s!(lambda:Term`x`) }").unwrap_err();
+        let refusal = Compiler::source_to_adt("let t = lambda:Term`x` in { Nil }").unwrap_err();
         assert!(
             refusal
                 .to_string()
