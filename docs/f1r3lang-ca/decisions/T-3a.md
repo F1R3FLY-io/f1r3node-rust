@@ -152,6 +152,12 @@ Each is built one way (above or below) and should be ruled.
   `_` or `'`, or an underscore followed by at least one of those. Spaces
   around the identifier are allowed (`${ f }`), which the ruling does not
   mention. A lone `_` is refused: there is no wildcard hole.
-- A `select` branch now has its own test.
+- **`select`.** The parser at `37edb066` does not build `select`: it stops
+  with `unimplemented!` ("Select is not implemented in this version of
+  Rholang", `rholang-parser/src/parser/parsing.rs:1544`), so no source text
+  reaches the check's `Select` arm and the compiler panics on such a program
+  before the check is called. That is as it was before this tranche. The
+  select tests therefore build the `select` node by hand from parsed
+  receives and call the check on it (unit tests in `sort_check.rs`).
 - The depth bound (decision 18) stands and is to be revisited in T-3d before
   the refusals are lifted.

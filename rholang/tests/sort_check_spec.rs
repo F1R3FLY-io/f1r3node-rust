@@ -322,32 +322,6 @@ fn rule_3_holds_for_every_receive_form() {
     passes("new s : SystemF, c in { for(@SystemF:Term`${a}` <- s & @x <- c) { c!(x) | s!(a) } }");
 }
 
-// a select branch is a receive like any other
-#[test]
-fn a_select_branch_is_judged_by_its_channel() {
-    passes("new s : T, c in { select { @T:X`${h}` <- s => s!(h) @x <- c => c!(x) } }");
-    passes("new s : T in { select { @T:X`${h}` <- s where h == T:X`a` => s!(h) } }");
-    // a pattern of the wrong kind on either sort of channel
-    let (number, channel, theory) =
-        rejected("new s : T, c in { select { @x <- c => Nil x <- s => Nil } }");
-    assert_eq!((number, channel.as_str(), theory.as_str()), (3, "s", "T"));
-    let (number, channel, theory) =
-        rejected("new s : T, c in { select { @T:X`${h}` <- c => Nil } }");
-    assert_eq!((number, channel.as_str(), theory.as_str()), (3, "c", "T"));
-    // the branch body is checked with the branch's bindings in scope
-    assert_eq!(
-        rule("new s : T, c in { select { @T:X`${h}` <- s => c!(h) } }"),
-        4
-    );
-    assert_eq!(rule("new s : T, c in { select { @x <- c => s!(x) } }"), 4);
-    assert_eq!(rule("new s : T, c in { select { @x <- c => c!(*s) } }"), 5);
-    // and a binding of one branch does not reach the next
-    assert_eq!(
-        rule("new s : T, c in { select { @T:X`${h}` <- s => Nil @h <- c => s!(h) } }"),
-        4
-    );
-}
-
 // ---- rule 4: theory-typed variables against rho variables ----
 
 #[test]

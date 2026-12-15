@@ -1475,3 +1475,122 @@ fn parts_of<'a>(proc: &'a Proc<'a>, parts: &mut Parts<'a>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use rholang_parser::ast::{Branch, SelectPattern};
+    use rholang_parser::RholangParser;
+
+    use super::*;
+
+    /// The parser does not build `select` yet (it stops with "not
+    /// implemented"), so no source text reaches the check's `Select` arm.
+    /// These tests build the `select` by hand: `source` is
+    /// `new ... in { for(A) { P } | for(B) { Q } }`, and each `for` becomes
+    /// one branch `A => P` of a single `select` under the same `new`.
+    fn rule_for_select(source: &str) -> Option<(u8, String, String)> {
+        let parser = RholangParser::new();
+        let procs = match parser.parse(source) {
+            validated::Validated::Good(procs) => procs,
+            validated::Validated::Fail(_) => panic!("`{source}` does not parse"),
+        };
+        let top = procs[0];
+        let Proc::New { decls, proc: body } = top.proc else {
+            panic!("`{source}` is not a `new`");
+        };
+        let mut receives = Vec::new();
+        let mut pending = vec![*body];
+        while let Some(next) = pending.pop() {
+            match next.proc {
+                Proc::Par { left, right } => {
+                    pending.push(*right);
+                    pending.push(*left);
+                }
+                Proc::ForComprehension { receipts, proc } => receives.push((receipts, *proc)),
+                other => panic!("not a receive: {other:?}"),
+            }
+        }
+        let branches = receives
+            .into_iter()
+            .map(|(receipts, proc)| Branch {
+                patterns: receipts[0]
+                    .binds
+                    .iter()
+                    .map(|bind| match bind {
+                        Bind::Linear { lhs, rhs } => SelectPattern {
+                            lhs: lhs.clone(),
+                            rhs: rhs.clone(),
+                        },
+                        other => panic!("a select branch takes linear binds: {other:?}"),
+                    })
+                    .collect(),
+                guard: receipts[0].guard,
+                proc,
+            })
+            .collect();
+        let select = Proc::Select { branches };
+        let program = Proc::New {
+            decls: decls.clone(),
+            proc: AnnProc {
+                proc: &select,
+                span: body.span,
+            },
+        };
+        let program = AnnProc {
+            proc: &program,
+            span: top.span,
+        };
+        match check(&program) {
+            Ok(()) => None,
+            Err(InterpreterError::SortError {
+                rule,
+                channel,
+                theory,
+                ..
+            }) => Some((rule, channel, theory)),
+            Err(other) => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    fn rejected(source: &str) -> (u8, String, String) {
+        rule_for_select(source).unwrap_or_else(|| panic!("`{source}` should be rejected"))
+    }
+
+    #[test]
+    fn a_select_branch_is_judged_by_its_channel() {
+        assert_eq!(
+            rule_for_select(
+                "new s : T, c in { for(@T:X`${h}` <- s) { s!(h) } | for(@x <- c) { c!(x) } }"
+            ),
+            None
+        );
+        assert_eq!(
+            rule_for_select("new s : T in { for(@T:X`${h}` <- s where h == T:X`a`) { s!(h) } }"),
+            None
+        );
+        // a pattern of the wrong kind on either sort of channel
+        assert_eq!(
+            rejected("new s : T, c in { for(@x <- c) { Nil } | for(x <- s) { Nil } }"),
+            (3, "s".to_string(), "T".to_string())
+        );
+        assert_eq!(
+            rejected("new s : T, c in { for(@T:X`${h}` <- c) { Nil } }"),
+            (3, "c".to_string(), "T".to_string())
+        );
+    }
+
+    #[test]
+    fn a_select_branch_body_is_checked_with_the_branchs_bindings_in_scope() {
+        assert_eq!(
+            rejected("new s : T, c in { for(@T:X`${h}` <- s) { c!(h) } }").0,
+            4
+        );
+        assert_eq!(rejected("new s : T, c in { for(@x <- c) { s!(x) } }").0, 4);
+        assert_eq!(rejected("new s : T, c in { for(@x <- c) { c!(*s) } }").0, 5);
+        // a binding of one branch does not reach the next
+        assert_eq!(
+            rejected("new s : T, c in { for(@T:X`${h}` <- s) { Nil } | for(@h <- c) { s!(h) } }").0,
+            4
+        );
+    }
+}
