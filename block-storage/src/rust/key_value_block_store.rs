@@ -168,53 +168,28 @@ impl KeyValueBlockStore {
         self.get(block_hash).expect(&err_msg).expect(&err_msg)
     }
 
-    /// Fast path used by deploy scans to avoid full BlockMessage conversion.
-    /// A block that is not stored reports `false` — callers that cannot treat
-    /// an unread block as an answer want `has_any_deploy_sig_strict`.
+    /// Whether the block carries any of `deploy_sigs`, without full
+    /// BlockMessage conversion. A block whose body is not stored is
+    /// `KeyNotFound`, never `false`: after an LFS restore the DAG knows blocks
+    /// whose bodies were never downloaded, and a `false` for one would admit
+    /// a repeat deploy.
     pub fn has_any_deploy_sig(
         &self,
         block_hash: &BlockHash,
         deploy_sigs: &HashSet<Vec<u8>>,
     ) -> Result<bool, KvStoreError> {
-        Ok(self
-            .has_any_deploy_sig_opt(block_hash, deploy_sigs)?
-            .unwrap_or(false))
-    }
-
-    /// As `has_any_deploy_sig`, but a block whose body is absent is a storage
-    /// gap rather than a negative answer. The duplicate scan in
-    /// `Validate::repeat_deploy` reads a `false` as "this ancestor does not
-    /// carry the sig", so conflating the two admits the repeat it exists to
-    /// reject — and after an LFS restore the DAG legitimately knows about
-    /// blocks whose bodies were never downloaded.
-    pub fn has_any_deploy_sig_strict(
-        &self,
-        block_hash: &BlockHash,
-        deploy_sigs: &HashSet<Vec<u8>>,
-    ) -> Result<bool, KvStoreError> {
-        self.has_any_deploy_sig_opt(block_hash, deploy_sigs)?
-            .ok_or_else(|| {
-                KvStoreError::KeyNotFound(format!(
-                    "BlockStore is missing hash: {}",
-                    PrettyPrinter::build_string_bytes(block_hash),
-                ))
-            })
-    }
-
-    /// `None` when the block is not in the store; `Some(has_any)` otherwise.
-    fn has_any_deploy_sig_opt(
-        &self,
-        block_hash: &BlockHash,
-        deploy_sigs: &HashSet<Vec<u8>>,
-    ) -> Result<Option<bool>, KvStoreError> {
         if deploy_sigs.is_empty() {
-            return Ok(Some(false));
+            return Ok(false);
         }
-        Ok(self.deploy_identities(block_hash)?.map(|identities| {
-            identities
-                .iter()
-                .any(|identity| deploy_sigs.contains(&identity.sig))
-        }))
+        let identities = self.deploy_identities(block_hash)?.ok_or_else(|| {
+            KvStoreError::KeyNotFound(format!(
+                "BlockStore is missing hash: {}",
+                PrettyPrinter::build_string_bytes(block_hash),
+            ))
+        })?;
+        Ok(identities
+            .iter()
+            .any(|identity| deploy_sigs.contains(&identity.sig)))
     }
 
     /// Fetch KEPT rejected deploy signatures for a block without decoding a
@@ -1470,13 +1445,10 @@ mod tests {
         let hash = BlockHash::from(vec![0xD2; 32]);
 
         assert!(!bs.has_any_deploy_sig(&hash, &HashSet::new()).unwrap());
-        assert!(!bs
-            .has_any_deploy_sig_strict(&hash, &HashSet::new())
-            .unwrap());
     }
 
     #[test]
-    fn a_missing_block_is_false_for_lenient_and_an_error_for_strict() {
+    fn a_missing_block_is_an_error() {
         let sigs = HashSet::from([vec![1u8; 64]]);
         let hash = BlockHash::from(vec![0xD3; 32]);
 
@@ -1484,14 +1456,8 @@ mod tests {
             Arc::new(MockKeyValueStore::new(None)),
             Arc::new(NotImplementedKV),
         );
-        assert!(!bs.has_any_deploy_sig(&hash, &sigs).unwrap());
-
-        let bs = KeyValueBlockStore::new(
-            Arc::new(MockKeyValueStore::new(None)),
-            Arc::new(NotImplementedKV),
-        );
         assert!(matches!(
-            bs.has_any_deploy_sig_strict(&hash, &sigs),
+            bs.has_any_deploy_sig(&hash, &sigs),
             Err(KvStoreError::KeyNotFound(_))
         ));
     }

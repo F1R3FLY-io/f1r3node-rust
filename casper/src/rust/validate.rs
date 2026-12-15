@@ -921,7 +921,7 @@ impl Validate {
             |block_hash| {
                 ancestor_body_reads.increment(1);
                 let found = block_store
-                    .has_any_deploy_sig_strict(block_hash, &deploy_key_set)
+                    .has_any_deploy_sig(block_hash, &deploy_key_set)
                     .map_err(CasperError::from)?;
                 if !found {
                     ancestor_metadata_visits.increment(1);

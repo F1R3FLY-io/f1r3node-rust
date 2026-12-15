@@ -807,11 +807,7 @@ impl BlockAPI {
 
         while let Some(blocks_on_height) = candidate_blocks.pop() {
             for hash in blocks_on_height {
-                match casper
-                    .block_store()
-                    .has_any_deploy_sig(&hash, &deploy_sigs)
-                    .map_err(|e| eyre::eyre!(e.to_string()))
-                {
+                match casper.block_store().has_any_deploy_sig(&hash, &deploy_sigs) {
                     Ok(true) => {
                         let block = casper.block_store().get_unsafe(&hash);
                         let light_block_info =
@@ -826,13 +822,13 @@ impl BlockAPI {
                     Ok(false) => {}
                     // A block the scan window names but this node does not
                     // hold (an LFS restore horizon) is skipped, not an error.
-                    Err(err) => {
+                    Err(KvStoreError::KeyNotFound(_)) => {
                         tracing::debug!(
-                            "fallback deploy scan skipping unreadable block {}: {}",
-                            PrettyPrinter::build_string_bytes(&hash),
-                            err
+                            "fallback deploy scan skipping unheld block {}",
+                            PrettyPrinter::build_string_bytes(&hash)
                         );
                     }
+                    Err(err) => return Err(eyre::eyre!(err.to_string())),
                 }
             }
         }

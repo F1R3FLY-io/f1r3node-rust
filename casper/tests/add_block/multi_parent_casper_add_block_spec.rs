@@ -1047,7 +1047,7 @@ async fn multi_parent_casper_should_reject_add_block_when_there_exist_deploy_by_
     // millisecond timestamp) — so `deploy_prim0`, sharing (deployer, timestamp)
     // with `deploy_datas[0]`, was considered a re-deploy. That scheme is gone:
     // deploy identity is now the SIGNATURE (`repeat_deploy` keys on `deploy.sig`
-    // via `has_any_deploy_sig_unsafe`; the "user/timestamp" wording in the log
+    // via `has_any_deploy_sig`; the "user/timestamp" wording in the log
     // is only diagnostic). `deploy_prim0` was rebuilt from `deploy_datas[1]`'s
     // body (source "@1!(1)") with `deploy_datas[0]`'s timestamp, so its signed
     // payload — and therefore its signature — differs from every deploy already
