@@ -17,6 +17,7 @@ histograms+='|proposer_constraints_time|proposer_create_time|proposer_validate_t
 counters+='|block_creator_deploy_admission_cap_source_normal|block_creator_deploy_admission_cap_source_base|block_creator_deploy_admission_cap_source_backlog|block_creator_deploy_admission_cap_source_soft_backlog|block_creator_deploy_admission_cap_source_soft_stalled|block_creator_deploy_admission_cap_source_stale|block_creator_deploy_admission_cap_source_hard'
 histograms+='|proposer_queue_depth|runtime_scheduler_delay_time|compute_parents_post_state_floor_distance'
 counters+='|deploy_store_read_all_decoded|deploy_lifecycle_release_failures|deploy_lifecycle_settle_row_failures'
+histograms+='|v7_envelope_time|accounting_seal_attribution_time|accounting_seal_attribution_spans'
 tmp="$(mktemp "${metrics_file}.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 

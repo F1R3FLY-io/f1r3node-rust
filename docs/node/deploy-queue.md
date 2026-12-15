@@ -116,11 +116,14 @@ every change:
 `status` is `null` for a deploy the queue does not hold. gRPC `deployqueue.v1.DeployQueue.watchDeploys` streams
 the same transitions and ends when every named deploy is terminal.
 
+A watch can stay open without new status messages while a deploy remains `Pending`. See [waiting for a verdict when progress stops](api-reference.md#waiting-for-a-verdict-when-progress-stops).
+
 ## Queue state
 
 `GET /queue/status` answers the queue's counts per state, what it measures of its validator (own blocks, share
 of the shard's blocks, intake per height, pool target, latest cap and its source) and of the shard (seconds per
 height, backpressure, finality lag), and `finality_hold` with the lag while the queue holds release for finality.
+The queue reports `finality_hold` when the gap between the tip height and the LFB height exceeds `maxParentDepth`.
 Queued deploys are counted as `ready` (window open, released earliest deadline first), `waiting` (not yet valid:
 `validAfterBlockNumber` above the tip) and `closed` (window closed before release); then `submitted`, `in_block`, and the terminal
 `finalized`, `failed`, `expired` and `rejected`. A terminal deploy stays held for one lifespan after its verdict,
