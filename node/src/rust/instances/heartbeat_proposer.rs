@@ -581,8 +581,8 @@ async fn check_lfb_and_propose(
         self_latest_block_timestamp_ms.is_some_and(|timestamp_ms| {
             now.saturating_sub(timestamp_ms) < stale_recovery_min_interval_ms
         });
-    // Startup validated the cap against the LOCAL max-parent-depth; the
-    // snapshot carries the chain-ADOPTED one — re-judge I3 here, once.
+    // I3: the width cap only bounds validity-window burn during a stall if it
+    // sits at or below the chain's citability depth. Judged once.
     {
         static ADOPTED_GEOMETRY_CHECK: std::sync::Once = std::sync::Once::new();
         let adopted_mpd = snapshot.on_chain_state.chain.max_parent_depth;

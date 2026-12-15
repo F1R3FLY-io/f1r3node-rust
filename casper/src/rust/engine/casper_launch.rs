@@ -286,21 +286,10 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             max_number_of_parents: conf.max_number_of_parents,
             synchrony_constraint_threshold: conf.synchrony_constraint_threshold,
             height_constraint_threshold: conf.height_constraint_threshold,
-            // Zero derives the budget from the citability window
-            // (max-parent-depth heights of cadence) with a 5x margin. The
-            // launch always produces a bound: `None` (unbounded) is
-            // reserved for constructions that bypass operator conf.
-            deploy_play_budget: Some(if conf.deploy_play_budget.is_zero() {
-                std::time::Duration::from_millis(
-                    ((conf.max_parent_depth as i64).max(1)
-                        * (conf.heartbeat_conf.check_interval.as_millis() as i64)
-                        / 5) as u64,
-                )
-            } else {
-                conf.deploy_play_budget
-            }),
-            // A derived budget is provisional: hash_set_casper recomputes it
-            // from the chain's max-parent-depth.
+            // Zero derives the budget from the chain's citability window,
+            // which `hash_set_casper` knows and launch does not.
+            deploy_play_budget: (!conf.deploy_play_budget.is_zero())
+                .then_some(conf.deploy_play_budget),
             deploy_play_budget_is_derived: conf.deploy_play_budget.is_zero(),
             heartbeat_check_interval: conf.heartbeat_conf.check_interval,
             casper_version: crate::rust::casper::CASPER_PROTOCOL_VERSION,

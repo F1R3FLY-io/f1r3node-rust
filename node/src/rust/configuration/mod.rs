@@ -226,123 +226,11 @@ pub mod builder {
             }
         }
 
-        // A negative threshold weakens "finalized" from a BFT certificate
-        // (mutual-witnessing clique; revert requires >= theta equivocating
-        // stake) to bare majority agreement per snapshot, which can flip
-        // between views under concurrent proposal. Legitimate for test/dev
-        // shards that want instant finalization; a production shard should
-        // run theta >= 0 — make the choice visible, never accidental.
-        let ftt = node_conf.casper.fault_tolerance_threshold;
-        if ftt < 0.0 {
-            warnings.push(format!(
-                "casper.fault-tolerance-threshold ({}) is negative: finalization is bare \
-                majority agreement per snapshot, not a BFT certificate. This is a test/dev \
-                regime; production shards should use a threshold >= 0.",
-                ftt,
-            ));
-        }
-
-        // A build longer than the citability window is born below the
-        // parent-depth horizon; warn above a third of it (the derived
-        // default sits at a fifth).
-        let play_budget = node_conf.casper.deploy_play_budget;
-        let max_parent_depth = node_conf.casper.max_parent_depth;
-        if !play_budget.is_zero() && max_parent_depth != i32::MAX && max_parent_depth > 0 {
-            let citability_window = node_conf
-                .casper
-                .heartbeat_conf
-                .check_interval
-                .saturating_mul(max_parent_depth as u32);
-            if play_budget > citability_window / 3 {
-                warnings.push(format!(
-                    "casper.deploy-play-budget ({:?}) exceeds a third of the citability \
-                    window (max-parent-depth {} x heartbeat.check-interval {:?} = {:?}): \
-                    a carrier built for that long risks being born below the parent-depth \
-                    horizon, where its deploys can only expire — and every validator must \
-                    REPLAY the block inside the same window, so the binding bound is the \
-                    slowest validator's replay, not this proposer's build speed. Lower the \
-                    budget or raise max-parent-depth.",
-                    play_budget,
-                    max_parent_depth,
-                    node_conf.casper.heartbeat_conf.check_interval,
-                    citability_window,
-                ));
-            }
-        }
-
-        // A dropped delivery freezes the receiver's view until block ingest
-        // asks for it again; the recovery that must fit inside the
-        // citability window is the re-request ladder up to its slowest
-        // interval, not just the first one.
-        let recovery_span = std::time::Duration::from_millis(
-            casper::rust::blocks::ingest::fetch_scheduler::total_unresolved_rerequest_span_ms(),
-        );
-        if max_parent_depth != i32::MAX && max_parent_depth > 0 {
-            let citability_window = node_conf
-                .casper
-                .heartbeat_conf
-                .check_interval
-                .saturating_mul(max_parent_depth as u32);
-            if citability_window < recovery_span {
-                warnings.push(format!(
-                    "the citability window (max-parent-depth {} x heartbeat.check-interval \
-                    {:?} = {:?}) is smaller than the full dependency-recovery re-request \
-                    span ({:?} until re-requests reach their slowest interval): a lost block delivery \
-                    cannot finish recovering before its blocks fall below the parent-depth \
-                    horizon, converting a dropped packet into a finality stall. Raise \
-                    max-parent-depth or slow the cadence.",
-                    max_parent_depth,
-                    node_conf.casper.heartbeat_conf.check_interval,
-                    citability_window,
-                    recovery_span,
-                ));
-            }
-        }
-
-        // Values the node cannot behave correctly under: fail startup rather
-        // than run inverted windows or nonsense rules.
-        if max_parent_depth <= 0 {
-            return Err(eyre::eyre!(
-                "casper.max-parent-depth ({}) must be positive (or i32::MAX to disable \
-                the depth check): the parent-spread validity rule and the citability \
-                horizon are undefined at zero or below",
-                max_parent_depth,
-            ));
-        }
+        // The chain parameters' local values are genesis inputs only:
+        // `ChainParameters::checked` refuses an unrunnable one when genesis is
+        // built, and `hash_set_casper` judges the chain's own values.
         if node_conf.casper.dag_hot_window_depth <= 0 {
             return Err(eyre::eyre!("casper.dag-hot-window-depth must be positive"));
-        }
-        if node_conf.casper.deploy_lifespan <= 0 {
-            return Err(eyre::eyre!(
-                "casper.deploy-lifespan ({}) must be positive: a non-positive validity \
-                window inverts the expiry and repeat-deploy rules",
-                node_conf.casper.deploy_lifespan,
-            ));
-        }
-        if node_conf.casper.max_phlo_limit <= 0 {
-            return Err(eyre::eyre!(
-                "casper.max-phlo-limit ({}) must be positive: a non-positive cap admits \
-                no deploy",
-                node_conf.casper.max_phlo_limit,
-            ));
-        }
-        if node_conf.casper.genesis_block_data.epoch_length <= 0 {
-            return Err(eyre::eyre!(
-                "casper.genesis-block-data.epoch-length ({}) must be positive: epoch \
-                arithmetic (slash activation, closeBlock boundaries) divides by it",
-                node_conf.casper.genesis_block_data.epoch_length,
-            ));
-        }
-
-        // The mpd sentinel's real side effect is easy to miss: with no
-        // citability horizon, nothing is ever provably beyond contest.
-        if max_parent_depth == i32::MAX {
-            warnings.push(
-                "casper.max-parent-depth is i32::MAX (depth check disabled): terminal \
-                Expired/Failed deploy verdicts are never written — deploys that miss \
-                inclusion stay Pending forever by design"
-                    .to_string(),
-            );
         }
 
         // The item-2 lesson: every request leg toward an unreachable peer
@@ -367,25 +255,11 @@ pub mod builder {
             );
         }
 
-        // I3: the width cap only bounds validity-window burn during a stall
-        // if it sits at or below the citability depth. A warning, not an
-        // error: the depth this cap runs against is the chain-adopted one,
-        // which can legitimately exceed the local value judged here (the
-        // authoritative re-judgement runs against the adopted depth).
         let width_cap = node_conf
             .casper
             .heartbeat_conf
             .advanced
             .empty_frontier_max_unfinalized_blocks;
-        if max_parent_depth != i32::MAX && width_cap > max_parent_depth as i64 {
-            warnings.push(format!(
-                "casper.heartbeat.advanced.empty-frontier-max-unfinalized-blocks ({}) \
-                exceeds casper.max-parent-depth ({}): unless the chain-adopted depth is \
-                higher, a width cap above the citability depth cannot stop \
-                validity-window burn during a stall",
-                width_cap, max_parent_depth,
-            ));
-        }
         // I4: a cap at or below the hard finality-lag tier inverts the
         // backpressure ladder — legitimate in tests, surprising in production.
         if width_cap <= FINALITY_LAG_HARD_BACKPRESSURE_BLOCKS {
@@ -414,17 +288,6 @@ pub mod builder {
                 check_interval,
             ));
         }
-        // I4 tail: mpd < deploy-lifespan.
-        if max_parent_depth != i32::MAX
-            && node_conf.casper.deploy_lifespan <= max_parent_depth as i64
-        {
-            warnings.push(format!(
-                "casper.deploy-lifespan ({}) is at or below casper.max-parent-depth ({}): \
-                deploys can expire inside the citability window",
-                node_conf.casper.deploy_lifespan, max_parent_depth,
-            ));
-        }
-
         Ok(warnings)
     }
 
@@ -1002,126 +865,11 @@ mod embedded_defaults_tests {
         );
     }
 
-    /// A negative fault-tolerance threshold weakens "finalized" from a BFT
-    /// certificate to bare majority agreement per snapshot — a legitimate
-    /// test/dev sentinel, but one an operator must choose with eyes open.
-    /// Startup surfaces it as a warning; non-negative thresholds stay silent.
+    /// Startup refuses local settings the node cannot run under. The chain
+    /// parameters' local values are only genesis inputs, which genesis checks
+    /// when it builds; a node that joins a chain never reads them.
     #[test]
-    fn a_negative_fault_tolerance_threshold_warns_at_startup() {
-        let mut cfg: NodeConf = hocon::HoconLoader::new()
-            .load_str(EMBEDDED_DEFAULTS)
-            .expect("load defaults.conf")
-            .resolve()
-            .expect("deserialize NodeConf");
-
-        cfg.casper.fault_tolerance_threshold = -1.0;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains("fault-tolerance-threshold") && w.contains("majority")),
-            "negative ftt must warn that finalization is majority-agreement, got {warnings:?}"
-        );
-
-        cfg.casper.fault_tolerance_threshold = 0.0;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            !warnings
-                .iter()
-                .any(|w| w.contains("fault-tolerance-threshold")),
-            "non-negative ftt must not warn, got {warnings:?}"
-        );
-    }
-
-    /// The play budget exists to keep a proposed block citable: a build longer
-    /// than `max-parent-depth` heights of heartbeat cadence is born below the
-    /// parent-depth horizon and its deploys can only expire. An operator
-    /// override above a third of that window defeats the knob's purpose —
-    /// startup surfaces it; the derived default and sane overrides stay silent.
-    #[test]
-    fn an_oversized_deploy_play_budget_warns_at_startup() {
-        let mut cfg: NodeConf = hocon::HoconLoader::new()
-            .load_str(EMBEDDED_DEFAULTS)
-            .expect("load defaults.conf")
-            .resolve()
-            .expect("deserialize NodeConf");
-
-        // Shipped geometry: mpd 15 x check-interval 5s = 75s window; a 60s
-        // budget leaves no citability margin at all.
-        cfg.casper.deploy_play_budget = Duration::from_secs(60);
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains("deploy-play-budget") && w.contains("max-parent-depth")),
-            "a budget above a third of the citability window must warn, got {warnings:?}"
-        );
-
-        cfg.casper.deploy_play_budget = Duration::from_secs(10);
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            !warnings.iter().any(|w| w.contains("deploy-play-budget")),
-            "a budget inside the citability margin must not warn, got {warnings:?}"
-        );
-
-        cfg.casper.deploy_play_budget = Duration::ZERO;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            !warnings.iter().any(|w| w.contains("deploy-play-budget")),
-            "the derived sentinel must not warn, got {warnings:?}"
-        );
-
-        // Disabled depth checks mean no citability horizon to violate.
-        cfg.casper.deploy_play_budget = Duration::from_secs(3600);
-        cfg.casper.max_parent_depth = i32::MAX;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            !warnings.iter().any(|w| w.contains("deploy-play-budget")),
-            "a disabled parent-depth check must not warn on any budget, got {warnings:?}"
-        );
-    }
-
-    /// A citability window smaller than the FULL re-request recovery span
-    /// warns; shipped geometry and a disabled depth check stay silent. The
-    /// span, not the first anchor interval, is what has to fit: recovery is
-    /// the whole backoff ladder up to the retry budget.
-    #[test]
-    fn a_citability_window_under_the_recovery_span_warns_at_startup() {
-        let mut cfg: NodeConf = hocon::HoconLoader::new()
-            .load_str(EMBEDDED_DEFAULTS)
-            .expect("load defaults.conf")
-            .resolve()
-            .expect("deserialize NodeConf");
-
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            !warnings.iter().any(|w| w.contains("re-request span")),
-            "shipped geometry must not warn, got {warnings:?}"
-        );
-
-        // 15 x 1s = 15s window against a ~58s full recovery span.
-        cfg.casper.max_parent_depth = 15;
-        cfg.casper.heartbeat_conf.check_interval = Duration::from_secs(1);
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains("re-request span") && w.contains("max-parent-depth")),
-            "a citability window under the recovery span must warn, got {warnings:?}"
-        );
-
-        cfg.casper.max_parent_depth = i32::MAX;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            !warnings.iter().any(|w| w.contains("re-request span")),
-            "a disabled parent-depth check must not warn, got {warnings:?}"
-        );
-    }
-
-    /// Startup must refuse geometry the validity rules are undefined under;
-    /// shipped defaults must pass with none of the new warnings.
-    #[test]
-    fn invalid_consensus_values_fail_startup() {
+    fn startup_refuses_unsound_local_settings_but_not_genesis_inputs() {
         let base: NodeConf = hocon::HoconLoader::new()
             .load_str(EMBEDDED_DEFAULTS)
             .expect("load defaults.conf")
@@ -1130,40 +878,23 @@ mod embedded_defaults_tests {
 
         let shipped = builder::validate_config(&base).expect("shipped defaults must validate");
         assert!(
-            !shipped.iter().any(|w| w.contains("network-timeout")
-                || w.contains("mergeable-channel-gc")
-                || w.contains("depth check disabled")),
+            !shipped
+                .iter()
+                .any(|w| w.contains("network-timeout") || w.contains("mergeable-channel-gc")),
             "shipped geometry must be silent on the new checks, got {shipped:?}"
         );
 
         let mut cfg = base.clone();
         cfg.casper.max_parent_depth = 0;
-        let err = builder::validate_config(&cfg).expect_err("max-parent-depth 0 must fail startup");
-        assert!(
-            err.to_string().contains("parent-spread"),
-            "the mpd check itself must fire (not a later geometry check), got: {err}"
-        );
-
-        let mut cfg = base.clone();
         cfg.casper.deploy_lifespan = 0;
-        assert!(
-            builder::validate_config(&cfg).is_err(),
-            "deploy-lifespan 0 must fail startup"
-        );
-
-        let mut cfg = base.clone();
         cfg.casper.max_phlo_limit = 0;
-        let err = builder::validate_config(&cfg).expect_err("max-phlo-limit 0 must fail startup");
-        assert!(
-            err.to_string().contains("max-phlo-limit"),
-            "the cap check itself must fire, got: {err}"
-        );
-
-        let mut cfg = base.clone();
         cfg.casper.genesis_block_data.epoch_length = 0;
-        assert!(
-            builder::validate_config(&cfg).is_err(),
-            "epoch-length 0 must fail startup"
+        cfg.casper.fault_tolerance_threshold = -1.0;
+        let warnings = builder::validate_config(&cfg)
+            .expect("genesis inputs do not fail a node that may never build genesis");
+        assert_eq!(
+            warnings, shipped,
+            "genesis inputs are not judged at startup"
         );
 
         // disable-lfs = true + enable-block-store-gc = true is unsound:
@@ -1198,9 +929,9 @@ mod embedded_defaults_tests {
         );
     }
 
-    /// Side-effect configurations warn: the mpd sentinel disables terminal
-    /// deploy verdicts, an oversized network timeout taxes every proposal
-    /// round, and disabled mergeable-GC grows the store without bound.
+    /// Side-effect configurations warn: an oversized network timeout taxes
+    /// every proposal round, and disabled mergeable-GC grows the store
+    /// without bound.
     #[test]
     fn side_effect_configurations_warn_at_startup() {
         let base: NodeConf = hocon::HoconLoader::new()
@@ -1208,14 +939,6 @@ mod embedded_defaults_tests {
             .expect("load defaults.conf")
             .resolve()
             .expect("deserialize NodeConf");
-
-        let mut cfg = base.clone();
-        cfg.casper.max_parent_depth = i32::MAX;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            warnings.iter().any(|w| w.contains("depth check disabled")),
-            "the mpd sentinel must surface its terminal-verdict side effect, got {warnings:?}"
-        );
 
         let mut cfg = base.clone();
         cfg.protocol_client.network_timeout = Duration::from_secs(15);
@@ -1320,10 +1043,9 @@ mod embedded_defaults_tests {
         }
     }
 
-    /// I3/I4 width-cap geometry: shipped values pass silently; a cap above
-    /// the local max-parent-depth warns (the authoritative judgement runs
-    /// against the chain-adopted depth); a cap at or below the hard tier
-    /// warns.
+    /// I4 width-cap geometry: shipped values pass silently; a cap at or below
+    /// the hard backpressure tier warns. The cap against the chain's
+    /// max-parent-depth is judged by the heartbeat proposer.
     #[test]
     fn width_cap_geometry_is_validated_at_startup() {
         let base: NodeConf = hocon::HoconLoader::new()
@@ -1336,59 +1058,11 @@ mod embedded_defaults_tests {
         assert!(
             !shipped
                 .iter()
-                .any(|w| w.contains("empty-frontier-max-unfinalized-blocks")
-                    || (w.contains("deploy-lifespan") && w.contains("max-parent-depth"))),
+                .any(|w| w.contains("empty-frontier-max-unfinalized-blocks")),
             "shipped geometry must be silent on the width-cap checks, got {shipped:?}"
         );
 
-        let mut cfg = base.clone();
-        cfg.casper
-            .heartbeat_conf
-            .advanced
-            .empty_frontier_max_unfinalized_blocks = 64;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains("empty-frontier-max-unfinalized-blocks")
-                    && w.contains("exceeds")),
-            "a width cap above the local max-parent-depth must warn, got {warnings:?}"
-        );
-
-        // The boundary itself: cap == mpd is the largest silent cap.
-        let mut cfg = base.clone();
-        cfg.casper
-            .heartbeat_conf
-            .advanced
-            .empty_frontier_max_unfinalized_blocks = cfg.casper.max_parent_depth as i64;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            !warnings.iter().any(|w| w.contains("exceeds")),
-            "a width cap equal to max-parent-depth must not warn, got {warnings:?}"
-        );
-        let mut cfg = base.clone();
-        cfg.casper
-            .heartbeat_conf
-            .advanced
-            .empty_frontier_max_unfinalized_blocks = cfg.casper.max_parent_depth as i64 + 1;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            warnings.iter().any(|w| w.contains("exceeds")),
-            "a width cap one above max-parent-depth must warn, got {warnings:?}"
-        );
-
-        let mut cfg = base.clone();
-        cfg.casper.max_parent_depth = i32::MAX;
-        cfg.casper
-            .heartbeat_conf
-            .advanced
-            .empty_frontier_max_unfinalized_blocks = 64;
-        assert!(
-            builder::validate_config(&cfg).is_ok(),
-            "a disabled depth check leaves no citability depth for the cap to violate"
-        );
-
-        let mut cfg = base.clone();
+        let mut cfg = base;
         cfg.casper
             .heartbeat_conf
             .advanced
@@ -1400,16 +1074,6 @@ mod embedded_defaults_tests {
                 .any(|w| w.contains("empty-frontier-max-unfinalized-blocks")
                     && w.contains("backpressure")),
             "a cap at or below the hard backpressure tier must warn, got {warnings:?}"
-        );
-
-        let mut cfg = base;
-        cfg.casper.deploy_lifespan = 15;
-        let warnings = builder::validate_config(&cfg).expect("validate");
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains("deploy-lifespan") && w.contains("citability window")),
-            "a lifespan at or below max-parent-depth must warn, got {warnings:?}"
         );
     }
 

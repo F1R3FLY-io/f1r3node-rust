@@ -4338,7 +4338,12 @@ async fn casper_runs_the_chain_parameters_its_genesis_holds() {
     let (ingest, _ports) = IngestHandle::open(block_store.clone(), block_dag_storage.clone())
         .expect("block ingest opens on a fresh DAG storage");
 
-    let local_conf = CasperShardConf::new();
+    let local_conf = CasperShardConf {
+        deploy_play_budget: None,
+        deploy_play_budget_is_derived: true,
+        heartbeat_check_interval: std::time::Duration::from_secs(5),
+        ..CasperShardConf::new()
+    };
 
     let casper = hash_set_casper(
         ingest,
@@ -4370,6 +4375,11 @@ async fn casper_runs_the_chain_parameters_its_genesis_holds() {
         ),
         (21, 70, 3.into(), 9, 23, 7_000_000),
         "casper must run the chain's parameters"
+    );
+    assert_eq!(
+        casper.casper_shard_conf().deploy_play_budget,
+        Some(std::time::Duration::from_secs(21 * 5 / 5)),
+        "a derived play budget is sized by the chain's max-parent-depth"
     );
 }
 

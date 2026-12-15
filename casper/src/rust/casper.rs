@@ -404,14 +404,26 @@ pub async fn hash_set_casper(
 
     // Everything derived from or judged against max-parent-depth is finished
     // here, on the chain's value.
-    if casper_shard_conf.deploy_play_budget_is_derived
-        && !casper_shard_conf.heartbeat_check_interval.is_zero()
-    {
+    if casper_shard_conf.deploy_play_budget_is_derived {
         casper_shard_conf.deploy_play_budget = Some(std::time::Duration::from_millis(
             ((chain_parameters.max_parent_depth as i64).max(1)
                 * (casper_shard_conf.heartbeat_check_interval.as_millis() as i64)
                 / 5) as u64,
         ));
+    }
+    if chain_parameters.fault_tolerance_threshold_ppm < 0 {
+        tracing::warn!(
+            fault_tolerance_threshold_ppm = chain_parameters.fault_tolerance_threshold_ppm,
+            "the chain's fault-tolerance threshold is negative: finalization is bare \
+             majority agreement per snapshot, not a BFT certificate"
+        );
+    }
+    if chain_parameters.max_parent_depth == i32::MAX {
+        tracing::warn!(
+            "the chain's max-parent-depth is i32::MAX (depth check disabled): terminal \
+             Expired/Failed deploy verdicts are never written, so a deploy that misses \
+             inclusion stays Pending"
+        );
     }
     if chain_parameters.max_parent_depth != i32::MAX
         && chain_parameters.deploy_lifespan <= chain_parameters.max_parent_depth as i64
@@ -646,14 +658,11 @@ pub struct CasperShardConf {
     pub height_constraint_threshold: i64,
     /// Wall-clock ceiling on user-deploy execution per proposed block
     /// (`None` = unbounded). Packaging policy, not a validity rule: the
-    /// block carries exactly the deploys that executed in budget. The
-    /// operator conf's zero-means-derive sentinel is resolved at launch
-    /// (`casper_launch`), so a construction that bypasses launch is
-    /// explicitly unbounded, never a misread sentinel.
+    /// block carries exactly the deploys that executed in budget.
     pub deploy_play_budget: Option<std::time::Duration>,
     /// Whether `deploy_play_budget` came from the operator conf's derive
-    /// sentinel. A derived budget is recomputed from the chain's
-    /// max-parent-depth when casper starts; an explicit budget is kept.
+    /// sentinel: `hash_set_casper` derives it from the chain's
+    /// max-parent-depth. An explicit budget is kept.
     pub deploy_play_budget_is_derived: bool,
     /// The heartbeat cadence the citability window is a multiple of.
     /// `ZERO` (test constructions) skips the adoption-point geometry
