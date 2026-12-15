@@ -469,9 +469,12 @@ impl RuntimeManager {
         all_logs
     }
 
+    /// Every deploy may read the block's committee, so it is an input to the
+    /// post-state alongside the deploys themselves.
     fn replay_payload_hash(
         usr_processed: &[ProcessedDeploy],
         sys_processed: &[ProcessedSystemDeploy],
+        committee: &[Bond],
         is_genesis: bool,
     ) -> Vec<u8> {
         #[inline]
@@ -512,6 +515,15 @@ impl RuntimeManager {
                     push_len_prefixed(&mut bytes, error_msg.as_bytes());
                 }
             }
+        }
+        let seated: Vec<&Bond> = committee
+            .iter()
+            .filter(|bond| !bond.stake.is_zero())
+            .collect();
+        bytes.extend_from_slice(&(seated.len() as u64).to_le_bytes());
+        for bond in seated {
+            push_len_prefixed(&mut bytes, &bond.validator);
+            bytes.extend_from_slice(&bond.stake.to_wire());
         }
         bytes.push(u8::from(is_genesis));
         Blake2b256::hash(bytes)
@@ -747,6 +759,7 @@ impl RuntimeManager {
         // Block data used for mergeable key
         let sender = block_data.sender.clone();
         let seq_num = block_data.seq_num;
+        let committee = block_data.committee.clone();
 
         let (state_hash, usr_deploy_res, sys_deploy_res) = runtime_ops
             .compute_state(
@@ -790,7 +803,7 @@ impl RuntimeManager {
         if let Some(ref cache) = self.replay_cache {
             let all_logs = Self::collect_replay_logs(&usr_processed, &sys_processed);
             let replay_payload_hash =
-                Self::replay_payload_hash(&usr_processed, &sys_processed, false);
+                Self::replay_payload_hash(&usr_processed, &sys_processed, &committee, false);
 
             if !all_logs.is_empty() && all_logs.len() <= replay_cache_event_log_cap {
                 let key = ReplayCacheKey::new(
@@ -852,6 +865,7 @@ impl RuntimeManager {
         // Block data used for mergeable key
         let sender = block_data.sender.clone();
         let seq_num = block_data.seq_num;
+        let committee = block_data.committee.clone();
 
         let (state_hash, usr_deploy_res, sys_deploy_res) = runtime_ops
             .compute_state(
@@ -901,7 +915,7 @@ impl RuntimeManager {
         if let Some(ref cache) = self.replay_cache {
             let all_logs = Self::collect_replay_logs(&usr_processed, &sys_processed);
             let replay_payload_hash =
-                Self::replay_payload_hash(&usr_processed, &sys_processed, false);
+                Self::replay_payload_hash(&usr_processed, &sys_processed, &committee, false);
 
             if !all_logs.is_empty() && all_logs.len() <= replay_cache_event_log_cap {
                 let key = ReplayCacheKey::new(
@@ -1006,7 +1020,8 @@ impl RuntimeManager {
     ) -> Result<StateHash, CasperError> {
         let sender = block_data.sender.clone();
         let seq_num = block_data.seq_num;
-        let replay_payload_hash = Self::replay_payload_hash(&terms, &system_deploys, is_genesis);
+        let replay_payload_hash =
+            Self::replay_payload_hash(&terms, &system_deploys, &block_data.committee, is_genesis);
 
         // Step 1: Check replay cache (deterministic replay delta)
         let replay_cache_key = ReplayCacheKey::new(
@@ -1873,11 +1888,13 @@ mod tests {
 
     use super::{ExploratoryDeployConfig, ReplayLock, RuntimeManager, REPLAY_LOCK_PERMITS};
 
-    /// Each system-deploy outcome a block can record keys its replay apart.
+    /// Each system-deploy outcome a block can record keys its replay apart,
+    /// and so does each committee its deploys may read; a member without
+    /// stake is not seated, so it does not.
     #[test]
-    fn the_replay_key_tells_every_system_deploy_outcome_apart() {
+    fn the_replay_key_tells_every_system_deploy_outcome_and_committee_apart() {
         use models::rust::casper::protocol::casper_message::{
-            HandoffRecord, ProcessedSystemDeploy, SystemDeployData,
+            Bond, HandoffRecord, ProcessedSystemDeploy, SystemDeployData,
         };
 
         let succeeded = |system_deploy| ProcessedSystemDeploy::Succeeded {
@@ -1901,13 +1918,26 @@ mod tests {
                 error_msg: String::new(),
             },
         ];
+        let member = |stake: u64| Bond {
+            validator: prost::bytes::Bytes::from_static(b"member"),
+            stake: stake.into(),
+        };
+        let committees = [vec![], vec![member(5)], vec![member(7)]];
+        let key = |outcome: &ProcessedSystemDeploy, committee: &[Bond]| {
+            RuntimeManager::replay_payload_hash(
+                &[],
+                std::slice::from_ref(outcome),
+                committee,
+                false,
+            )
+        };
         let keys: std::collections::HashSet<Vec<u8>> = outcomes
             .iter()
-            .map(|outcome| {
-                RuntimeManager::replay_payload_hash(&[], std::slice::from_ref(outcome), false)
-            })
+            .flat_map(|outcome| committees.iter().map(move |committee| (outcome, committee)))
+            .map(|(outcome, committee)| key(outcome, committee))
             .collect();
-        assert_eq!(keys.len(), outcomes.len());
+        assert_eq!(keys.len(), outcomes.len() * committees.len());
+        assert_eq!(key(&outcomes[1], &[member(0)]), key(&outcomes[1], &[]));
     }
 
     #[test]

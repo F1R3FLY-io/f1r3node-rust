@@ -11,7 +11,8 @@ use std::collections::HashMap;
 
 use casper::rust::block_status::{BlockError, InvalidBlock};
 use casper::rust::casper::{Casper, MultiParentCasper};
-use casper::rust::finality::floor::floor_of_block;
+use casper::rust::finality::floor::{floor_committee, floor_of_block};
+use casper::rust::finality::floor_context::FloorContext;
 use casper::rust::safety::clique_oracle::FtThreshold;
 use casper::rust::util::rholang::interpreter_util;
 use casper::rust::util::{construct_deploy, proto_util};
@@ -73,12 +74,36 @@ async fn checkpoint_block_with(
         .max()
         .expect("parents have timestamps")
         + 1;
+    // The floor and its committee, packaged as the proposer packages them, so
+    // the tamper is the block's only lie.
+    let parent_hashes: Vec<_> = snapshot
+        .parents
+        .iter()
+        .map(|p| p.block_hash.clone())
+        .collect();
+    let latest_messages = snapshot
+        .justifications
+        .iter()
+        .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
+        .collect();
+    let floor_ctx = FloorContext::derive(
+        &snapshot.dag,
+        &node.block_store,
+        &parent_hashes,
+        &latest_messages,
+        FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm),
+    )
+    .await
+    .expect("the block's floor");
+    let bonds = floor_committee(&runtime_manager, &floor_ctx.floor_state)
+        .await
+        .expect("the floor committee");
     let block_data = BlockData {
         time_stamp: now_millis,
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
-        committee: Vec::new(),
+        committee: bonds.clone(),
     };
     let checkpoint = interpreter_util::compute_deploys_checkpoint(
         &mut node.block_store,
@@ -99,9 +124,9 @@ async fn checkpoint_block_with(
         state: F1r3flyState {
             pre_state_hash: checkpoint.pre_state_hash,
             post_state_hash: checkpoint.post_state_hash,
-            bonds: checkpoint.bonds,
+            bonds,
             block_number: next_block_num,
-            floor: None,
+            floor: Some(floor_ctx.committed()),
         },
         deploys: checkpoint.deploys,
         rejected_deploys: checkpoint.rejected_deploys,

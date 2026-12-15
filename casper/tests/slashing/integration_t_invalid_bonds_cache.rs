@@ -11,15 +11,13 @@
 // Theorem citation: T-9.3 (catch-all dispatcher), Rocq
 // formal/rocq/slashing/theories/BugFixDispatcher.v.
 //
-// Validation order: block_summary passes → validate_block_checkpoint
-// passes → bonds_cache reads bonds from runtime via post_state_hash
-// and compares to `block.body.state.bonds`. If they differ,
-// `Validate::bonds_cache` (validate.rs:1030) returns InvalidBondsCache.
+// Validation order: block_summary passes → floor_packaging compares
+// `block.body.state.bonds` to the committee of the block's floor before
+// the replay, which reads those bonds as the deploys' committee. If they
+// differ, floor_packaging returns InvalidBondsCache.
 //
-// To drive: mutate body.state.bonds to wrong values AFTER checkpoint.
-// Replay still succeeds (it doesn't read body.state.bonds — it
-// computes from post-state). The bonds_cache validator detects the
-// mismatch.
+// To drive: mutate body.state.bonds to wrong values after the block is
+// built. The packaging check rejects it before any replay.
 
 use casper::rust::block_status::{BlockError, InvalidBlock};
 use casper::rust::util::construct_deploy;

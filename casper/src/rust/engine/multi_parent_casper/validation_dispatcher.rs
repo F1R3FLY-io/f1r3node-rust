@@ -313,7 +313,7 @@ async fn run_validation_steps(
 
 /// Judges everything about `block` but whether it equivocates: its deploys'
 /// phlo limits, the equivocations it builds on or cites, its summary, its
-/// replay, its bonds, the equivocations it neglects and its phlo price. `equivocation_time` is
+/// bonds, its replay, the equivocations it neglects and its phlo price. `equivocation_time` is
 /// the timing of the equivocation step, for the breakdown log.
 /// Why `block`'s statements or handoff record are invalid, if they are: a
 /// block carrying either needs a finalized floor; a handoff or record must be
@@ -465,6 +465,23 @@ async fn validate_contents(
             }
             Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
         }
+        // The block's bonds are the committee its deploys read, so they are
+        // judged from the floor before the replay that reads them.
+        let (bonds_cache_result, t3) = timed_step(
+            "bonds-cache",
+            BLOCK_VALIDATION_STEP_BONDS_CACHE_TIME_METRIC,
+            async {
+                Ok(
+                    Validate::floor_packaging(block, &this.runtime_manager, floor_ctx.as_ref())
+                        .await,
+                )
+            },
+        )
+        .await?;
+        tracing::debug!(target: "f1r3fly.casper", "bonds-cache-validated");
+        if let Either::Left(block_error) = bonds_cache_result {
+            return Ok(Either::Left(block_error));
+        }
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",
             BLOCK_VALIDATION_STEP_CHECKPOINT_TIME_METRIC,
@@ -487,22 +504,6 @@ async fn validate_contents(
             return Ok(Either::Left(BlockError::Invalid(
                 InvalidBlock::InvalidTransaction,
             )));
-        }
-
-        let (bonds_cache_result, t3) = timed_step(
-            "bonds-cache",
-            BLOCK_VALIDATION_STEP_BONDS_CACHE_TIME_METRIC,
-            async {
-                Ok(
-                    Validate::floor_packaging(block, &this.runtime_manager, floor_ctx.as_ref())
-                        .await,
-                )
-            },
-        )
-        .await?;
-        tracing::debug!(target: "f1r3fly.casper", "bonds-cache-validated");
-        if let Either::Left(block_error) = bonds_cache_result {
-            return Ok(Either::Left(block_error));
         }
         (Some(t2), Some(t3))
     } else {
@@ -559,8 +560,8 @@ async fn validate_contents(
 
     let timing_breakdown = match (t2_opt, t3_opt) {
         (Some(t2), Some(t3)) => format!(
-            "equiv={}, summary={}, checkpoint={}, bonds={}, neglected-equiv={}, phlo={}",
-            equivocation_time, t1, t2, t3, t5, t6
+            "equiv={}, summary={}, bonds={}, checkpoint={}, neglected-equiv={}, phlo={}",
+            equivocation_time, t1, t3, t2, t5, t6
         ),
         _ => format!(
             "equiv={}, summary={}, neglected-equiv={}, phlo={} \
