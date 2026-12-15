@@ -12,7 +12,8 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, language_content_commitment, language_tag_label,
     parse_term_template, recorded_install_agrees, reflect_stored_value, theory_install_outcome,
     template_ground_term, InstalledTheory, ParserImageCache, ReflectionAllowance,
-    RuntimeTemplatePiece, REFUSED_ELABORATION, REFUSED_NAME_BOUND, REFUSED_NAME_INVALID, REFUSED_NAME_MISMATCH,
+    RuntimeTemplatePiece, REFUSED_ELABORATION, UNSUPPORTED_INTRINSIC_PREMISE, UNSUPPORTED_OPTIONS,
+    UNSUPPORTED_TOKEN_REGEX, REFUSED_NAME_BOUND, REFUSED_NAME_INVALID, REFUSED_NAME_MISMATCH,
     REFUSED_SOURCE_NOT_UTF8, REFUSED_SOURCE_TOO_LARGE, THEORY_SOURCE_MAX_BYTES,
 };
 use rholang::rust::interpreter::f1r3lang_theory_store::{
@@ -418,4 +419,59 @@ fn the_declared_name_is_part_of_the_canonical_value() {
     let monoid2 = theory_install_outcome("Monoid2", renamed.as_bytes()).unwrap();
     assert_ne!(monoid.hash, monoid2.hash);
     assert_ne!(monoid.canonical_value, monoid2.canonical_value);
+}
+
+fn theory_with(types: &str, terms: &str, after_terms: &str) -> String {
+    format!(
+        "Theory T() {{\n  Types {{ Elem; {types} }}\n  Exports {{ Elem; }}\n  Terms {{\n{terms}    One . |- \"1\" : Elem;\n    Two . |- \"2\" : Elem;\n  }}\n{after_terms}}}\n"
+    )
+}
+
+fn refusal(source: &str) -> String {
+    theory_install_outcome("T", source.as_bytes()).expect_err("the theory is refused")
+}
+
+#[test]
+fn a_token_declared_by_a_character_class_is_refused_by_name_and_line() {
+    for declaration in ["token Nat ::= [0-9]+;", "token Scalar ::= [A-Za-z0-9\\u{80}-\\u{10FFFF}];"] {
+        let source = theory_with("noadmit Nat = BigInt;", &format!("    {declaration}\n"), "");
+        let reason = refusal(&source);
+        assert!(
+            reason.starts_with(&format!("{REFUSED_ELABORATION}: {UNSUPPORTED_TOKEN_REGEX} (5:")),
+            "{reason}"
+        );
+        assert!(reason.contains("; ") && reason.contains("[parse]"), "the frontend's own words follow: {reason}");
+    }
+}
+
+#[test]
+fn a_rewrite_with_an_intrinsic_premise_is_refused_by_name_and_line() {
+    let rewrites = "  Rewrites {\n    R(x:Elem):\n      if intrinsic is_one(x) => (b:Flag) then\n      (One) ~> (Two);\n  }\n";
+    let reason = refusal(&theory_with("noadmit Flag = bool;", "", rewrites));
+    assert!(
+        reason.starts_with(&format!("{REFUSED_ELABORATION}: {UNSUPPORTED_INTRINSIC_PREMISE} (10:")),
+        "{reason}"
+    );
+    let plain = "  Rewrites {\n    R: (One) ~> (Two);\n  }\n";
+    theory_install_outcome("T", theory_with("", "", plain).as_bytes())
+        .expect("a rewrite with no premise installs");
+}
+
+#[test]
+fn an_options_section_is_refused_and_not_skipped() {
+    let options = "  Options {\n    Semantics {\n      Limits {\n        max_term_nodes = 16384;\n      }\n    }\n  }\n";
+    let reason = refusal(&theory_with("", "", options));
+    assert!(
+        reason.starts_with(&format!("{REFUSED_ELABORATION}: {UNSUPPORTED_OPTIONS} (8:3)")),
+        "{reason}"
+    );
+    theory_install_outcome("T", theory_with("", "", "").as_bytes())
+        .expect("the same theory with no Options section installs");
+}
+
+#[test]
+fn another_failure_keeps_the_frontend_diagnostic_alone() {
+    let reason = refusal(NOT_A_THEORY);
+    assert!(reason.starts_with(&format!("{REFUSED_ELABORATION}: ")), "{reason}");
+    assert!(!reason.contains("not supported"), "{reason}");
 }

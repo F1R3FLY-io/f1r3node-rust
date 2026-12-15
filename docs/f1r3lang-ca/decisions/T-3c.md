@@ -151,6 +151,32 @@ grammar with `value_to_core`, and compiles the image when the hash is not in
 the cache. The install process does not build an image. No runtime owns a
 cache yet; the tranche that parses terms must create one.
 
+## 6a. Constructs the text frontend does not read
+
+Ruling from Meredith, 2026-12-15: nothing is added to the text frontend of
+mettail-elab before December 23.
+
+When elaboration fails, the reason on `ack` is
+`elaboration-failed: <construct> (<line>:<column>); <frontend diagnostic>`
+for three constructs, and `elaboration-failed: <frontend diagnostic>`
+otherwise. The frontend diagnostic is passed through unchanged.
+
+| Construct | Reason text |
+| --- | --- |
+| `token X ::= [class];` | token declarations by regular expression are not supported |
+| `if intrinsic f(..) => (..) then` | rewrites with an intrinsic premise are not supported |
+| `Options { .. }` | the Options section is not supported |
+
+The install does not parse the text a second time. It takes the first
+position in the frontend diagnostic and looks at that one source line: a line
+that starts with `token` and holds `[`, or a line that holds the word
+`intrinsic`. For `Options` it uses the diagnostic itself, which names the
+identifier. A failure on such a line for another cause gets the same label.
+
+The `Options` section is refused, not skipped: the frontend at `90de6e3`
+reports `expected }, found identifier Options`. A theory with limits does not
+install as though they applied.
+
 ## 7. Open
 
 1. The charge tests named in the manager's message of 2026-12-15 12:10 are in

@@ -189,9 +189,46 @@ fn admit_source<'a>(name: &str, source: &'a [u8]) -> Result<&'a str, String> {
     std::str::from_utf8(source).map_err(|_| REFUSED_SOURCE_NOT_UTF8.to_string())
 }
 
+pub const UNSUPPORTED_TOKEN_REGEX: &str =
+    "token declarations by regular expression are not supported";
+pub const UNSUPPORTED_INTRINSIC_PREMISE: &str =
+    "rewrites with an intrinsic premise are not supported";
+pub const UNSUPPORTED_OPTIONS: &str = "the Options section is not supported";
+
+fn diagnostic_position(diagnostic: &str) -> Option<(usize, usize)> {
+    diagnostic
+        .split(|character: char| !(character.is_ascii_digit() || character == ':'))
+        .filter_map(|word| {
+            let (line, column) = word.trim_matches(':').split_once(':')?;
+            Some((line.parse::<usize>().ok()?, column.parse::<usize>().ok()?))
+        })
+        .find(|(line, _)| *line > 0)
+}
+
+fn unsupported_construct(source: &str, diagnostic: &str) -> Option<(&'static str, usize, usize)> {
+    let (line, column) = diagnostic_position(diagnostic)?;
+    let text = source.lines().nth(line - 1)?.trim_start();
+    let construct = if diagnostic.contains("found identifier `Options`") {
+        UNSUPPORTED_OPTIONS
+    } else if text.starts_with("token ") && text.contains('[') {
+        UNSUPPORTED_TOKEN_REGEX
+    } else if text.split_whitespace().any(|word| word == "intrinsic") {
+        UNSUPPORTED_INTRINSIC_PREMISE
+    } else {
+        return None;
+    };
+    Some((construct, line, column))
+}
+
 fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
-    let language = elaborate_theory(source)
-        .map_err(|diagnostic| format!("{REFUSED_ELABORATION}: {diagnostic}"))?;
+    let language = elaborate_theory(source).map_err(|diagnostic| {
+        match unsupported_construct(source, &diagnostic) {
+            Some((construct, line, column)) => {
+                format!("{REFUSED_ELABORATION}: {construct} ({line}:{column}); {diagnostic}")
+            }
+            None => format!("{REFUSED_ELABORATION}: {diagnostic}"),
+        }
+    })?;
     if language.grammar_core.name != name {
         return Err(REFUSED_NAME_MISMATCH.to_string());
     }
