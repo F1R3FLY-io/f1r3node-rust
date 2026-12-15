@@ -5699,6 +5699,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bincode",
+ "blake3",
  "candle-core",
  "candle-nn",
  "candle-transformers",

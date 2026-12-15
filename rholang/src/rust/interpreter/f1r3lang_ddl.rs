@@ -88,11 +88,16 @@ pub fn language_content_commitment(language: &ElaboratedLanguage) -> [u8; 32] {
     language.canonical_value.fingerprint()
 }
 
+pub const LANGUAGE_TAG_LABEL_PREFIX: &str = "f1r3lang-theory:";
+
 pub fn language_tag_label(language: &ElaboratedLanguage) -> String {
-    language_content_commitment(language)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    language_content_commitment(language).iter().fold(
+        String::from(LANGUAGE_TAG_LABEL_PREFIX),
+        |mut label, byte| {
+            label.push_str(&format!("{byte:02x}"));
+            label
+        },
+    )
 }
 
 pub fn install_theory(language: &ElaboratedLanguage) -> Result<InstalledTheory, String> {

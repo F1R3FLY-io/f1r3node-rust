@@ -198,11 +198,30 @@ fn the_tag_label_is_the_content_commitment_of_the_canonical_language_value() {
     let label = language_tag_label(&language);
     let commitment = language_content_commitment(&language);
 
-    assert_eq!(label.len(), 64);
-    assert!(label.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    let hex = label
+        .strip_prefix("f1r3lang-theory:")
+        .expect("the label carries the theory prefix");
+    assert_eq!(hex.len(), 64);
+    assert!(hex
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    let expected_hex: String = blake3::hash(&language.canonical_value.canonical_bytes())
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(hex, expected_hex);
     assert_eq!(commitment, language.canonical_value.fingerprint());
-    assert_eq!(install_theory(&language).expect("installs").label(), label);
-    println!("tag label for Monoid: {label}");
+
+    let theory = install_theory(&language).expect("installs");
+    assert_eq!(theory.label(), label);
+    assert_eq!(
+        tag(&theory, "Mult"),
+        GPrivateBuilder::new_par_from_string(format!(
+            "mettail.term.f1r3lang-theory:{expected_hex}.Mult"
+        ))
+    );
+    println!("tag string for Mult in Monoid: mettail.term.{label}.Mult");
 }
 
 #[test]

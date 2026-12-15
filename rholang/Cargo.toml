@@ -95,6 +95,7 @@ async-trait = { workspace = true }
 # code they verify.  See `fileio-test-fixtures/src/lib.rs` for the
 # T-06 rationale.
 fileio-test-fixtures = { path = "fileio-test-fixtures" }
+blake3 = "1"
 pretty_assertions = "1.3.0"
 proptest = { workspace = true }
 rand = { workspace = true }
