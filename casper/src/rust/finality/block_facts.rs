@@ -95,25 +95,18 @@ pub(crate) fn cache_bytes() -> usize { cache().lock().approx_bytes }
 #[cfg(test)]
 pub(crate) const MAX_CACHE_BYTES: usize = CACHE_MAX_BYTES;
 
-enum Lookup {
-    Held(Arc<BlockFacts>),
-    Absent,
-    /// Cached from a store that held the block, but the caller's store does not.
-    CachedNotHeld,
-}
-
-/// The cache is process-global, so a hit is revalidated against the caller's store.
-fn lookup(block_store: &KeyValueBlockStore, block_hash: &BlockHash) -> Result<Lookup, CasperError> {
+/// The block's facts, or `None` when `block_store` does not hold it. The cache
+/// is process-global, so a hit is revalidated against the caller's store.
+pub(crate) fn held_block_facts(
+    block_store: &KeyValueBlockStore,
+    block_hash: &BlockHash,
+) -> Result<Option<Arc<BlockFacts>>, CasperError> {
     let cached = cache().lock().map.get(block_hash).cloned();
     if let Some(facts) = cached {
-        return Ok(if block_store.contains_key(block_hash)? {
-            Lookup::Held(facts)
-        } else {
-            Lookup::CachedNotHeld
-        });
+        return Ok(block_store.contains_key(block_hash)?.then_some(facts));
     }
     let Some(block) = block_store.get(block_hash)? else {
-        return Ok(Lookup::Absent);
+        return Ok(None);
     };
     let lineage_next = if !block.body.merge_base.is_empty() {
         LineageNext::Base(block.body.merge_base.clone())
@@ -148,18 +141,7 @@ fn lookup(block_store: &KeyValueBlockStore, block_hash: &BlockHash) -> Result<Lo
         rejected: Arc::new(block.body.rejected_deploys),
     });
     cache().lock().insert(block_hash.clone(), facts.clone());
-    Ok(Lookup::Held(facts))
-}
-
-/// The block's facts, or `None` when `block_store` does not hold it.
-pub(crate) fn held_block_facts(
-    block_store: &KeyValueBlockStore,
-    block_hash: &BlockHash,
-) -> Result<Option<Arc<BlockFacts>>, CasperError> {
-    Ok(match lookup(block_store, block_hash)? {
-        Lookup::Held(facts) => Some(facts),
-        Lookup::Absent | Lookup::CachedNotHeld => None,
-    })
+    Ok(Some(facts))
 }
 
 /// The block's facts; a block `block_store` does not hold is `BlockNotHeld`.
@@ -168,7 +150,7 @@ pub(crate) fn block_facts(
     block_hash: &BlockHash,
     accessor: &'static str,
 ) -> Result<Arc<BlockFacts>, CasperError> {
-    if let Lookup::Held(facts) = lookup(block_store, block_hash)? {
+    if let Some(facts) = held_block_facts(block_store, block_hash)? {
         return Ok(facts);
     }
     Err(CasperError::BlockNotHeld(
