@@ -263,16 +263,12 @@ mod tests {
 
     fn stored(owner: WalletOwner, envelope: u8, price: u64) -> SealRecord {
         use rholang::rust::interpreter::accounting::rev_stack::seal::{Origin, SealKind};
-        SealRecord {
-            owner,
-            kind: SealKind::Process,
-            origin: Origin {
-                envelope: vec![envelope; 64],
-                signers: Vec::new(),
-                phlo_price: price,
-                phlo_limit: 0,
-            },
-        }
+        SealRecord::new(owner, SealKind::Process, Origin {
+            envelope: vec![envelope; 64],
+            signers: Vec::new(),
+            phlo_price: price,
+            phlo_limit: 0,
+        })
     }
 
     #[test]

@@ -1619,7 +1619,7 @@ impl RuntimeManager {
         let is_genesis = block.header.parents_hash_list.is_empty();
         let computed_post_state = self
             .replay_compute_state(
-                &block.body.state.pre_state_hash,
+                &proto_util::pre_state_hash(block),
                 block.body.deploys.clone(),
                 block.body.system_deploys.clone(),
                 &block_data,

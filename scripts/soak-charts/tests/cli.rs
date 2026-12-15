@@ -111,7 +111,11 @@ fn manifest_tracks_rendered_panels_and_omits_all_zero_alert_panels() {
               "iterations_per_hour": 12.5,
               "too_far_ahead_errors": 0,
               "tracked_metrics": {
-                "lfb_spread": { "p95": 2, "max": 4 }
+                "lfb_spread": { "p95": 2, "max": 4 },
+                "ca_envelope_mean_us": { "p50": 180.5, "p95": 240.0, "max": 400.0 },
+                "ca_seal_attribution_mean_us": { "p50": 15.0, "p95": 20.0, "max": 31.0 },
+                "ca_conservation_audit_failures": { "max": 0 },
+                "ca_conservation_audit_runs": { "max": 12 }
               }
             }
           }
@@ -142,6 +146,9 @@ fn manifest_tracks_rendered_panels_and_omits_all_zero_alert_panels() {
     assert!(throughput.contains(">08-10</text>"));
     assert!(!throughput.contains(">date</text>"));
     assert!(!files.iter().any(|file| file.contains("too-far-ahead")));
+    assert!(files.contains(&"chart-ca-overhead-daily-light.svg".to_string()));
+    assert!(files.contains(&"chart-ca-overhead-daily-dark.svg".to_string()));
+    assert!(!files.iter().any(|file| file.contains("ca-audit-failures")));
     assert!(files
         .iter()
         .all(|file| test_dir.path().join("output").join(file).is_file()));
@@ -173,13 +180,45 @@ fn empty_history_writes_an_empty_manifest_without_svg_files() {
 }
 
 #[test]
+fn ca_release_series_writes_its_own_manifest_and_charts() {
+    let test_dir = TestDir::new("ca-release");
+    let output = run_renderer(
+        &test_dir,
+        r#"[
+          {
+            "run": { "date": "2026-12-07T00:00:00Z" },
+            "passive": {
+              "iterations": 20,
+              "failures": 1,
+              "iterations_per_hour": 12.5
+            }
+          }
+        ]"#,
+        "ca-release",
+    );
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let files = manifest(&test_dir, "ca-release");
+    assert!(files.contains(&"failure-heatmap-ca-release-light.svg".to_string()));
+    assert!(files.contains(&"chart-throughput-ca-release-dark.svg".to_string()));
+    for file in &files {
+        assert!(test_dir.path().join("output").join(file).is_file());
+    }
+}
+
+#[test]
 fn unsupported_series_is_rejected_before_output_is_created() {
     let test_dir = TestDir::new("invalid-series");
     let output = run_renderer(&test_dir, "[]", "monthly");
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("--series must be weekend or daily, got monthly"));
+        .contains("--series must be weekend, daily, or ca-release, got monthly"));
     assert!(!test_dir.path().join("output").exists());
 }
 
@@ -534,6 +573,58 @@ fn heatmap_columns_are_at_least_as_wide_as_their_cell_text() {
         assert!(
             column >= text,
             "columns are {column:.1} px wide; the cell text needs {text:.1} px"
+        );
+    }
+}
+
+fn heatmap_plot_left(svg: &str) -> f64 {
+    svg.split("<rect")
+        .skip(1)
+        .filter_map(|rest| {
+            let (tag, after) = rest.split_once('>')?;
+            after.strip_prefix("<title>")?;
+            attr(tag, "x")?.parse::<f64>().ok()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn heatmap_plot_starts_at_the_same_place_for_a_short_and_a_long_history() {
+    let short = heatmap_plot_left(&heatmap_svg(&TestDir::new("heatmap-left-short"), 3));
+    let long = heatmap_plot_left(&heatmap_svg(&TestDir::new("heatmap-left-long"), 90));
+
+    assert!(
+        short.is_finite() && long.is_finite(),
+        "the heatmap should have cells"
+    );
+    assert!(
+        (long - short).abs() <= 1.0,
+        "the plot starts at x={short:.1} for 3 dates and at x={long:.1} for 90 dates"
+    );
+}
+
+#[test]
+fn heatmap_ends_a_side_margin_after_its_last_column() {
+    for days in [3, 90] {
+        let svg = heatmap_svg(&TestDir::new(&format!("heatmap-right-{days}")), days);
+        let width: f64 = attr(svg.split_once('>').expect("svg tag").0, "width")
+            .and_then(|w| w.parse().ok())
+            .expect("svg width");
+        let last = svg
+            .split("<rect")
+            .skip(1)
+            .filter_map(|rest| {
+                let (tag, after) = rest.split_once('>')?;
+                after.strip_prefix("<title>")?;
+                let x: f64 = attr(tag, "x")?.parse().ok()?;
+                let w: f64 = attr(tag, "width")?.parse().ok()?;
+                Some(x + w)
+            })
+            .fold(0.0, f64::max);
+        let gap = width - last;
+        assert!(
+            (23.0..=25.0).contains(&gap),
+            "{days} dates: the svg is {width:.1} px wide and the last column ends at {last:.1}"
         );
     }
 }

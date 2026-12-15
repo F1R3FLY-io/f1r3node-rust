@@ -271,12 +271,12 @@ async fn offers_are_refused_once_the_pool_is_full() {
     for index in 0..DEPLOY_POOL_BLOCKS_OF_BACKLOG_DEFAULT {
         let offer = deploys.deploy(&format!(r#"@"pool"!({})"#, index), index % 2);
         assert!(matches!(
-            node.casper.deploy(offer).unwrap(),
+            node.casper.deploy(offer, None).unwrap(),
             Either::Right(_)
         ));
     }
     let overflow = deploys.deploy(r#"@"pool"!(-1)"#, 0);
-    match node.casper.deploy(overflow).unwrap() {
+    match node.casper.deploy(overflow, None).unwrap() {
         Either::Left(DeployError::PoolFull { pending, cap }) => {
             assert_eq!(cap, DEPLOY_POOL_BLOCKS_OF_BACKLOG_DEFAULT);
             assert_eq!(pending, cap);
@@ -316,7 +316,7 @@ async fn a_deploy_above_the_block_demand_cap_is_refused_at_admission() {
     };
     match node
         .casper
-        .deploy(offer(1, DEFAULT_DEMAND_CAP + 1))
+        .deploy(offer(1, DEFAULT_DEMAND_CAP + 1), None)
         .unwrap()
     {
         Either::Left(DeployError::PhloLimitAboveCap {
@@ -332,7 +332,9 @@ async fn a_deploy_above_the_block_demand_cap_is_refused_at_admission() {
         ),
     }
     assert!(matches!(
-        node.casper.deploy(offer(2, DEFAULT_DEMAND_CAP)).unwrap(),
+        node.casper
+            .deploy(offer(2, DEFAULT_DEMAND_CAP), None)
+            .unwrap(),
         Either::Right(_)
     ));
 }

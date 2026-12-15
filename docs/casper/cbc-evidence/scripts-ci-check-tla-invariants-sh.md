@@ -8,7 +8,7 @@ Named maintainer acceptance of the node observation claim remains pending.
 {
   "artifact": {
     "path": "scripts/ci/check-tla-invariants.sh",
-    "commit": "528766daf",
+    "commit": "fa7169210",
     "id": "scripts-ci-check-tla-invariants-sh"
   },
   "claim": "docs/claims/casper-node-observation.md",
@@ -21,17 +21,17 @@ Named maintainer acceptance of the node observation claim remains pending.
     "detail": "explicit waiver"
   },
   "waiver": {
-    "reason": "PR #1307 adds only the protocol7 model area: its clean model, eight negative controls, and the model mapping. The node observation entries and the shared gate logic are unchanged, and the CI script tests passed. The claim was already pending maintainer acceptance at merged ca-canary 5f7b930c1.",
+    "reason": "PR #1307 adds only the protocol7 model area: its clean model, nine negative controls, and the model mapping. One control comes from ca-canary b8289d64e and is registered by the merge of that revision. The node observation entries and the shared gate logic are unchanged. The claim was already pending maintainer acceptance at merged ca-canary 5f7b930c1.",
     "by": "516519+dylon@users.noreply.github.com",
-    "at": "2026-12-14T21:55:11Z"
+    "at": "2026-12-14T23:36:20Z"
   },
-  "verified_at": "2026-12-14T21:55:12Z",
+  "verified_at": "2026-12-14T23:36:20Z",
   "claim_id": "CLAIM-CASPER-NODE-OBSERVATION-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "c07fc874-2911-4243-9ac1-8435f642a43b",
+  "verification_id": "1192fe89-6112-4fd8-944c-ce421fb50695",
   "inputs": {
     "artifact": "scripts/ci/check-tla-invariants.sh",
-    "source_sha256": "c22b2085c5a7d325bd0be317e133faad787d552f2ec091fda632337d0323cffa",
+    "source_sha256": "443a46b24f5a7d545c3c8e044ccf2a3e8ceab98f4f7d76c205153bc200404559",
     "claim": null
   },
   "evidence_files": {}

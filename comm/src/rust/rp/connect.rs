@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::future::join_all;
 use prost::bytes::Bytes;
@@ -125,6 +126,91 @@ impl ConnectFailureTracker {
         }
         entry.1 = entry.1.saturating_add(1);
         entry.1 >= self.threshold
+    }
+}
+
+/// Exponential backoff for the pinned bootstrap peer.
+///
+/// The pinned peer is never evicted from the routing table, so without a
+/// schedule gate `find_and_connect` would dial a down bootstrap every lookup
+/// for the life of the node. This tracker skips a growing number of lookups
+/// after each failed dial, doubling from one skipped lookup up to a cap; a
+/// successful dial resets the skip count. Callers signal when the node has no
+/// other connected peers, and in that case the gate opens on every lookup so a
+/// node that has lost all peers still recovers at the configured rate.
+#[derive(Debug)]
+pub struct PinnedPeerBackoff {
+    consecutive_failures: u32,
+    skips_remaining: u32,
+    cap_skips: u32,
+}
+
+impl PinnedPeerBackoff {
+    pub fn new(cap_skips: u32) -> Self {
+        Self {
+            consecutive_failures: 0,
+            skips_remaining: 0,
+            cap_skips,
+        }
+    }
+
+    /// Derive the skip cap from the lookup interval and the maximum wait.
+    /// A lookup interval of zero disables the backoff and attempts every lookup.
+    pub fn from_durations(lookup_interval: Duration, cap: Duration) -> Self {
+        let cap_skips = if lookup_interval.is_zero() {
+            0
+        } else {
+            let lookup_nanos = lookup_interval.as_nanos().max(1);
+            let cap_nanos = cap.as_nanos();
+            let ratio = cap_nanos / lookup_nanos;
+            // Skip count equals (wait / lookup_interval) - 1. Subtract the one
+            // lookup consumed by the attempt itself to keep the wait aligned
+            // with the configured cap.
+            let skips = ratio.saturating_sub(1);
+            u32::try_from(skips).unwrap_or(u32::MAX)
+        };
+        Self::new(cap_skips)
+    }
+
+    pub fn consecutive_failures(&self) -> u32 { self.consecutive_failures }
+
+    pub fn skips_remaining(&self) -> u32 { self.skips_remaining }
+
+    pub fn cap_skips(&self) -> u32 { self.cap_skips }
+
+    /// Decide whether to dial the pinned peer on this lookup.
+    ///
+    /// When the node has no other connected peers the gate always opens, so a
+    /// node that has lost all peers keeps rediscovering at the lookup rate.
+    /// Otherwise the gate opens when the skip counter reaches zero. The caller
+    /// must call this at most once per lookup — a `false` return consumes one
+    /// skip.
+    pub fn attempt_now(&mut self, has_other_connections: bool) -> bool {
+        if !has_other_connections {
+            return true;
+        }
+        if self.skips_remaining == 0 {
+            return true;
+        }
+        self.skips_remaining -= 1;
+        false
+    }
+
+    pub fn record_success(&mut self) {
+        self.consecutive_failures = 0;
+        self.skips_remaining = 0;
+    }
+
+    pub fn record_failure(&mut self) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        let shift = (self.consecutive_failures - 1).min(31);
+        // wait = lookup_interval * 2^(consecutive_failures - 1). After the
+        // first failure wait = lookup_interval, so skips_remaining = 0 and
+        // the next lookup dials (matching the pre-fix behaviour). After the
+        // second failure wait doubles to 2 * lookup_interval, so one lookup
+        // is skipped. Subsequent failures keep doubling until the cap.
+        let wait_in_lookups = 1u32.checked_shl(shift).unwrap_or(u32::MAX);
+        self.skips_remaining = wait_in_lookups.saturating_sub(1).min(self.cap_skips);
     }
 }
 
@@ -418,12 +504,14 @@ pub async fn find_and_connect<N: NodeDiscovery + ?Sized, F, Fut>(
     connect_fn: F,
     bootstrap: Option<&PeerNode>,
     failures: &mut ConnectFailureTracker,
+    pinned_backoff: &mut PinnedPeerBackoff,
 ) -> Result<Vec<PeerNode>, CommError>
 where
     F: Fn(&PeerNode) -> Fut,
     Fut: std::future::Future<Output = Result<(), CommError>>,
 {
     let current_connections = connections_cell.read()?.to_set();
+    let has_other_connections = !current_connections.is_empty();
     let all_peers = node_discovery.peers()?;
 
     // Filter out peers we're already connected to
@@ -437,9 +525,20 @@ where
 
     // Attempt to connect to each new peer
     for peer in new_peers {
+        let is_pinned = bootstrap.is_some_and(|pinned| pinned.id == peer.id);
+        // Gate on the pinned backoff only while other peers are connected: a
+        // node that has lost all peers must still dial on every lookup, or it
+        // cannot recover.
+        if is_pinned && !pinned_backoff.attempt_now(has_other_connections) {
+            continue;
+        }
+
         match connect_fn(&peer).await {
             Ok(()) => {
                 failures.record_success(&peer);
+                if is_pinned {
+                    pinned_backoff.record_success();
+                }
                 successful_connections.push(peer);
             }
             Err(error) => {
@@ -449,7 +548,14 @@ where
                     error,
                     CommError::WrongNetwork(..) | CommError::WrongChainId(..)
                 );
-                let pinned = bootstrap.is_some_and(|pinned| pinned.id == peer.id) && !refused;
+                let pinned = is_pinned && !refused;
+                // Track the failure for backoff when the pinned peer is dialed
+                // but is unreachable rather than refusing our network or chain.
+                // A refused bootstrap is evicted below, so the counter stays at
+                // zero.
+                if pinned && !matches!(error, CommError::ConfigError(_)) {
+                    pinned_backoff.record_failure();
+                }
                 if !matches!(error, CommError::ConfigError(_))
                     && !pinned
                     && (refused || failures.record_failure(&peer))
@@ -473,6 +579,17 @@ where
                         warn!("Can't connect to peer {}. {}", peer_addr, msg);
                     }
                     CommError::DnsResolutionFailed(_, _) => {}
+                    // Transport-level reachability errors (connect/TLS/timeout
+                    // against an unreachable peer) are already deduped at the
+                    // transport layer: the first failure logs WARN, repeats
+                    // log DEBUG. Log the routing-layer wrapper at DEBUG so one
+                    // outage does not multiply into a WARN per layer.
+                    CommError::InternalCommunicationError(_) | CommError::TimeOut => {
+                        tracing::debug!(
+                            "An error occurred while trying to connect to peer: {:?}",
+                            peer
+                        );
+                    }
                     _ => {
                         warn!(
                             "An error occurred while trying to connect to peer: {:?}",
@@ -643,9 +760,17 @@ mod tests {
         };
 
         let mut failures = ConnectFailureTracker::new(3).unwrap();
-        let connected = find_and_connect(&cell, &discovery, connect_fn, None, &mut failures)
-            .await
-            .unwrap();
+        let mut pinned_backoff = PinnedPeerBackoff::new(0);
+        let connected = find_and_connect(
+            &cell,
+            &discovery,
+            connect_fn,
+            None,
+            &mut failures,
+            &mut pinned_backoff,
+        )
+        .await
+        .unwrap();
         assert_eq!(connected, vec![peer("good")]);
         assert_eq!(*discovery.removed.lock().unwrap(), vec![peer("wrong-net")]);
     }

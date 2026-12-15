@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::{
@@ -73,7 +73,14 @@ pub struct V6Engine<R: ExecutionRecord = BlockRecord> {
     wake: tokio::sync::Notify,
     started: AtomicBool,
     held: parking_lot::Mutex<Option<BlockHash>>,
+    catching_up: AtomicUsize,
     conservation: Option<Arc<Conservation>>,
+}
+
+pub struct CatchUp<'a>(&'a AtomicUsize);
+
+impl Drop for CatchUp<'_> {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
 }
 
 impl V6Engine<BlockRecord> {
@@ -291,6 +298,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
             wake: tokio::sync::Notify::new(),
             started: AtomicBool::new(false),
             held: parking_lot::Mutex::new(None),
+            catching_up: AtomicUsize::new(0),
             conservation,
         })
     }
@@ -689,20 +697,37 @@ impl<R: ExecutionRecord> V6Engine<R> {
         Ok(None)
     }
 
-    pub async fn tick(&self) -> Result<bool, CasperError> {
+    pub fn catch_up(&self) -> CatchUp<'_> {
+        self.catching_up.fetch_add(1, Ordering::SeqCst);
+        CatchUp(&self.catching_up)
+    }
+
+    pub fn linearize(&self) -> Result<bool, CasperError> {
         let dag = self.dag_storage.get_representation()?;
         let lfb = self.dag_storage.order_floor()?;
-        let advance = {
+        let (advance, started) = {
             let core = self.core.lock();
+            let mut linearizer = self.linearizer.lock();
             let emitted = |block: &BlockHash| core.is_emitted(block);
-            self.linearizer.lock().advance(&dag, &lfb, &emitted)?
+            let started = std::time::Instant::now();
+            (linearizer.advance(&dag, &lfb, &emitted)?, started)
         };
         let holding = matches!(advance, Advance::Hold { .. });
         let mut progressed = false;
         match advance {
             Advance::Emitted(blocks) => {
+                let mut n = 0usize;
+                let mut emitted = Vec::with_capacity(blocks.len());
+                let mut failure = None;
                 for hash in blocks {
-                    let block = self.load(&hash)?;
+                    let block = match self.load(&hash) {
+                        Ok(block) => block,
+                        Err(error) => {
+                            failure = Some(error);
+                            break;
+                        }
+                    };
+                    n += block.body.deploys.len();
                     let records = block
                         .body
                         .v6
@@ -710,7 +735,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                         .and_then(|b| b.decode_records::<R>().ok())
                         .unwrap_or_default();
                     self.core.lock().emit(EmittedBlock {
-                        hash,
+                        hash: hash.clone(),
                         sender: block.sender.clone(),
                         block_number: block.body.state.block_number,
                         unreadable: block
@@ -728,14 +753,39 @@ impl<R: ExecutionRecord> V6Engine<R> {
                             .collect(),
                         records,
                     });
+                    emitted.push(hash);
                     progressed = true;
+                }
+                if !emitted.is_empty() {
+                    let elapsed = started.elapsed().as_secs_f64();
+                    let partial = failure.is_some();
+                    let catch_up = self.catching_up.load(Ordering::SeqCst) > 0;
+                    if !partial && !catch_up {
+                        metrics::histogram!(
+                            crate::rust::metrics_constants::V7_LINEARIZER_ADVANCE_TIME_METRIC,
+                            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                        )
+                        .record(elapsed);
+                    }
+                    tracing::info!(
+                        target: "f1r3fly.v6",
+                        n,
+                        elapsed_seconds = elapsed,
+                        partial,
+                        catch_up,
+                        blocks = %emitted.iter().map(hex::encode).collect::<Vec<_>>().join(","),
+                        "linearized blocks"
+                    );
+                }
+                if let Some(error) = failure {
+                    return Err(error);
                 }
             }
             Advance::Hold { previous, proposed } => {
                 let mut held = self.held.lock();
                 if held.as_ref() != Some(&proposed) {
                     metrics::counter!(
-                        crate::rust::metrics_constants::V6_LINEARIZER_ALIN_HOLDS_METRIC,
+                        crate::rust::metrics_constants::V7_LINEARIZER_ALIN_HOLDS_METRIC,
                         "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
                     )
                     .increment(1);
@@ -753,6 +803,11 @@ impl<R: ExecutionRecord> V6Engine<R> {
         if !holding {
             *self.held.lock() = None;
         }
+        Ok(progressed)
+    }
+
+    pub async fn tick(&self) -> Result<bool, CasperError> {
+        let mut progressed = self.linearize()?;
         let (action, fixed_before) = {
             let mut core = self.core.lock();
             let before = core.canonical_len();
@@ -947,7 +1002,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         let extension = V6Body::with_records(attestation.clone(), &records);
         let body = Body {
             state: F1r3flyState {
-                pre_state_hash: attestation.root.clone(),
+                pre_state_hash: Bytes::new(),
                 post_state_hash: attestation.root.clone(),
                 bonds,
                 block_number: next_block_number,
@@ -987,7 +1042,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         self.core.lock().count(&self_key, seq_num, &attestation);
         Ok(BlockCreatorResult::Created(
             block,
-            attestation.root.clone(),
+            Bytes::new(),
             attestation.root,
             admission,
         ))

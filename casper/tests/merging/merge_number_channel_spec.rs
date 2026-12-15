@@ -223,7 +223,8 @@ async fn run_test_case(
                     rm.get_history_repo(),
                     &pre_state,
                     number_chan_diff,
-                );
+                )
+                .expect("pre-state is the live base here; get_history_reader must succeed");
 
                 let sig_bs = make_sig_pb(deploy.sig.as_str());
                 DeployIndex {

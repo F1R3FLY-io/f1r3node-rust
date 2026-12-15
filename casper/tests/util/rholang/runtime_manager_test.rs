@@ -3197,13 +3197,15 @@ async fn concurrent_registry_inserts_should_not_conflict() {
             history_repo.clone(),
             &genesis_hash_b256,
             std::collections::BTreeMap::new(),
-        );
+        )
+        .expect("genesis state is held by this test; get_history_reader must succeed");
         let eli_b = create_event_log_index(
             &checkpoint_b.deploys[0].deploy_log,
             history_repo.clone(),
             &genesis_hash_b256,
             std::collections::BTreeMap::new(),
-        );
+        )
+        .expect("genesis state is held by this test; get_history_reader must succeed");
 
         let reason = conflict_reason(&eli_a, &eli_b);
         let conflict_channels = conflicts(&eli_a, &eli_b);

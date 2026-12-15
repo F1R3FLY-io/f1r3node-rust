@@ -313,7 +313,10 @@ impl GrpcTransportClient {
             .connect_with_connector(f1r3fly_connector)
             .await
             .map_err(|e| {
-                tracing::warn!(uri = %endpoint_uri, error = %e, "F1r3flyConnector gRPC channel connect failed");
+                // F1r3flyConnector logs the underlying TCP/TLS failure with
+                // first-WARN/then-DEBUG dedup. Log the wrapping gRPC-channel
+                // error at DEBUG so one unreachable peer produces one WARN.
+                tracing::debug!(uri = %endpoint_uri, error = %e, "F1r3flyConnector gRPC channel connect failed");
                 CommError::InternalCommunicationError(format!(
                     "Failed to establish gRPC connection: {}",
                     e
@@ -499,7 +502,10 @@ impl GrpcTransportClient {
                     }
                 }
                 self.clear_dns_failure(peer).await;
-                self.clear_unreachable_peer(peer).await;
+                // The unreachable mark survives channel teardown: the next
+                // connect is likely to fail the same way (operator-stopped
+                // peer, down host), and keeping the mark keeps that failure
+                // at DEBUG. A successful (re)connect clears the mark.
 
                 // Retry by continuing the loop
                 continue;
@@ -559,6 +565,17 @@ impl GrpcTransportClient {
             Ok(Err((comm_error, stage))) => {
                 match (&comm_error, stage) {
                     (CommError::DnsResolutionFailed(_, _), _) => {}
+                    (CommError::ConfigError(_), _) => {
+                        tracing::error!(peer = %peer.to_address(), error = %comm_error, "gRPC request failed");
+                    }
+                    (CommError::InternalCommunicationError(_), ChannelStage::Connect) => {
+                        // F1r3flyConnector already logged the TCP/TLS failure
+                        // at WARN (first) or DEBUG (repeat). Mark this peer so
+                        // the outer `find_and_connect` layer can skip its own
+                        // WARN too, and keep this inner log at DEBUG.
+                        self.mark_unreachable_peer(peer).await;
+                        tracing::debug!(peer = %peer.to_address(), error = %comm_error, "gRPC request failed");
+                    }
                     (_, ChannelStage::Connect) => {
                         tracing::warn!(peer = %peer.to_address(), error = %comm_error, "gRPC request failed");
                     }
@@ -586,7 +603,14 @@ impl GrpcTransportClient {
                     peer.to_address(),
                     timeout.as_millis()
                 ));
-                tracing::warn!("Request timeout: {}", timeout_error);
+                // A request timeout against a peer we already know is
+                // unreachable is one more line in a known outage: once per
+                // episode is enough.
+                if self.mark_unreachable_peer(peer).await {
+                    tracing::warn!("Request timeout: {}", timeout_error);
+                } else {
+                    tracing::debug!("Request timeout: {}", timeout_error);
+                }
                 Err(timeout_error)
             }
         }
@@ -798,7 +822,11 @@ impl TransportLayer for GrpcTransportClient {
     /// Disconnect from a peer, shutting down any gRPC channels
     async fn disconnect(&self, peer: &PeerNode) -> Result<(), CommError> {
         self.clear_dns_failure(peer).await;
-        self.clear_unreachable_peer(peer).await;
+        // Do NOT clear the unreachable mark here. `clear_connections`
+        // disconnects a peer after its heartbeat streak evicts it, and
+        // `find_and_connect` immediately dials it again. Clearing the mark
+        // would turn every eviction cycle into a fresh WARN for the same
+        // outage. A successful (re)connect clears the mark instead.
         let mut channels_map = self.channels_map.lock().await;
         if let Some(channel_cell) = channels_map.remove(peer) {
             tracing::info!("Shutting down gRPC channel to peer {}", peer.to_address());
@@ -1015,6 +1043,23 @@ mod tests {
     async fn disconnect_unknown_peer_is_a_noop() {
         let c = client(Duration::from_secs(5));
         assert!(c.disconnect(&peer("unknown")).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn disconnect_does_not_clear_the_unreachable_mark() {
+        // `clear_connections` evicts a peer after a heartbeat streak and
+        // calls `disconnect`. `find_and_connect` then retries the same
+        // peer at once. If `disconnect` cleared the mark, every eviction
+        // cycle would relog WARN for the same outage. This test pins the
+        // "clear only on reconnect" behavior from the reopened #1140.
+        let c = client(Duration::from_secs(5));
+        let p = peer("stopped");
+        assert!(c.mark_unreachable_peer(&p).await);
+        c.disconnect(&p).await.unwrap();
+        assert!(
+            !c.mark_unreachable_peer(&p).await,
+            "disconnect must not clear the unreachable mark"
+        );
     }
 
     #[tokio::test]

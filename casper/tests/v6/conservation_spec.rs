@@ -331,7 +331,7 @@ async fn late_restore_recovers_canonical_execution_and_priors_without_moving_the
         block.seq_num = block.body.state.block_number as i32;
         block.body.merge_base = parent.block_hash.clone();
         block.body.state.bonds = parent.body.state.bonds.clone();
-        block.body.state.pre_state_hash = checkpoint.root.clone();
+        block.body.state.pre_state_hash = Bytes::new();
         block.body.state.post_state_hash = checkpoint.root.clone();
         block.body.v6 = Some(V6Body::with_records(checkpoint, records));
     }
@@ -443,7 +443,7 @@ async fn late_restore_recovers_canonical_execution_and_priors_without_moving_the
 
     let mut wrong = approved.clone();
     let wrong_root = genesis.body.state.post_state_hash.clone();
-    wrong.body.state.pre_state_hash = wrong_root.clone();
+    wrong.body.state.pre_state_hash = Bytes::new();
     wrong.body.state.post_state_hash = wrong_root.clone();
     wrong
         .body

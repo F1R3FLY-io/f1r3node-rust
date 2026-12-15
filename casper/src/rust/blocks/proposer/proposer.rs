@@ -12,6 +12,9 @@ use comm::rust::transport::transport_layer::TransportLayer;
 use crypto::rust::private_key::PrivateKey;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::validator::Validator;
+use num_bigint::BigInt;
+use num_traits::{Signed, Zero};
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 use tracing;
@@ -26,11 +29,69 @@ use crate::rust::blocks::proposer::propose_result::{
 use crate::rust::casper::{Casper, CasperSnapshot};
 use crate::rust::engine::multi_parent_casper::created_event;
 use crate::rust::errors::CasperError;
+use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validator_identity::ValidatorIdentity;
 use crate::rust::{
     last_finalized_height_constraint_checker, synchrony_constraint_checker, ValidBlockProcessing,
 };
+
+/// The highest height that a finality quorum of the bonded stake, more than
+/// `(1 + FTT) / 2`, has each signed at or above, when it is more than
+/// `max_parent_depth` above this node's tip. A declared height is recorded
+/// before its block is validated, so only a quorum a Byzantine minority cannot
+/// reach makes it evidence that the network is there and that a block built
+/// from this tip could not be cited from it.
+fn behind_network(
+    snapshot: &CasperSnapshot,
+    signed_heights: &[(Validator, i64)],
+    own: &Validator,
+) -> Option<CheckProposeConstraintsFailure> {
+    let max_parent_depth = snapshot.on_chain_state.shard_conf.max_parent_depth;
+    if max_parent_depth == i32::MAX {
+        return None;
+    }
+    let tolerated = FtThreshold::from_ppm(
+        snapshot
+            .on_chain_state
+            .shard_conf
+            .fault_tolerance_threshold_ppm,
+    );
+    let bonds = &snapshot.on_chain_state.bonds_map;
+    let total_stake: BigInt = bonds.values().sum();
+    let mut signers: Vec<(i64, &BigInt)> = signed_heights
+        .iter()
+        .filter(|(validator, _)| validator != own)
+        .filter_map(|(validator, height)| {
+            bonds
+                .get(validator)
+                .filter(|stake| stake.is_positive())
+                .map(|stake| (*height, stake))
+        })
+        .collect();
+    signers.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    let local_tip = snapshot.dag.get_max_height();
+    let mut stake = BigInt::zero();
+    for (height, weight) in signers {
+        stake += weight;
+        if ft_decides_exact(
+            stake.clone(),
+            stake.clone(),
+            total_stake.clone(),
+            tolerated.num,
+            tolerated.den,
+            true,
+        ) {
+            return (height > local_tip + i64::from(max_parent_depth)).then_some(
+                CheckProposeConstraintsFailure::BehindNetwork {
+                    local_tip,
+                    network_height: height,
+                },
+            );
+        }
+    }
+    None
+}
 
 pub struct ProposeReturnType {
     pub propose_result: ProposeResult,
@@ -107,16 +168,6 @@ pub trait BlockCreator {
 }
 
 #[allow(async_fn_in_trait)]
-pub trait BlockValidator {
-    async fn validate_block(
-        &self,
-        casper: Arc<dyn Casper + Send + Sync + 'static>,
-        casper_snapshot: &mut CasperSnapshot,
-        block: &BlockMessage,
-    ) -> Result<ValidBlockProcessing, CasperError>;
-}
-
-#[allow(async_fn_in_trait)]
 pub trait ProposeEffectHandler {
     async fn handle_propose_effect(
         &mut self,
@@ -153,14 +204,13 @@ impl ProposerResult {
     pub fn started(seq_number: i32) -> Self { Self::Started(seq_number) }
 }
 
-pub struct Proposer<C, A, S, H, BC, BV, E>
+pub struct Proposer<C, A, S, H, BC, E>
 where
     C: CasperSnapshotProvider,
     A: ActiveValidatorChecker,
     S: StakeChecker,
     H: HeightChecker,
     BC: BlockCreator,
-    BV: BlockValidator,
     E: ProposeEffectHandler,
 {
     pub validator: Arc<ValidatorIdentity>,
@@ -170,21 +220,19 @@ where
     pub stake_checker: S,
     pub height_checker: H,
     pub block_creator: BC,
-    pub block_validator: BV,
     pub propose_effect_handler: E,
     /// When true, allows creating blocks with only system deploys (no user deploys).
     /// This is required for heartbeat to create empty blocks for liveness.
     pub allow_empty_blocks: bool,
 }
 
-impl<C, A, S, H, BC, BV, E> Proposer<C, A, S, H, BC, BV, E>
+impl<C, A, S, H, BC, E> Proposer<C, A, S, H, BC, E>
 where
     C: CasperSnapshotProvider,
     A: ActiveValidatorChecker,
     S: StakeChecker,
     H: HeightChecker,
     BC: BlockCreator,
-    BV: BlockValidator,
     E: ProposeEffectHandler,
 {
     pub fn new(
@@ -195,7 +243,6 @@ where
         stake_checker: S,
         height_checker: H,
         block_creator: BC,
-        block_validator: BV,
         propose_effect_handler: E,
         allow_empty_blocks: bool,
     ) -> Self {
@@ -207,7 +254,6 @@ where
             stake_checker,
             height_checker,
             block_creator,
-            block_validator,
             propose_effect_handler,
             allow_empty_blocks,
         }
@@ -222,7 +268,9 @@ where
     ) -> Result<(ProposeResult, Option<BlockMessage>), CasperError> {
         // check if node is allowed to propose a block
         let step_start = std::time::Instant::now();
-        let constraint_check = self.check_propose_constraints(casper_snapshot).await?;
+        let constraint_check = self
+            .check_propose_constraints(casper_snapshot, &casper.signed_heights())
+            .await?;
         let constraints_ms = step_start.elapsed().as_millis();
 
         // The height constraint must not gate the recovery lane it exists to
@@ -375,6 +423,7 @@ where
     pub async fn check_propose_constraints(
         &mut self,
         casper_snapshot: &CasperSnapshot,
+        signed_heights: &[(Validator, i64)],
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
         match self
             .active_validator_checker
@@ -384,6 +433,13 @@ where
                 Ok(CheckProposeConstraintsResult::not_bonded())
             }
             _ => {
+                if let Some(behind) = behind_network(
+                    casper_snapshot,
+                    signed_heights,
+                    &self.validator.public_key.bytes,
+                ) {
+                    return Ok(CheckProposeConstraintsResult::Failure(behind));
+                }
                 // Run both async checks in parallel
                 let (stake_result, height_result) = tokio::join!(
                     self.stake_checker.check_enough_base_stake(casper_snapshot),
@@ -645,7 +701,6 @@ pub type ProductionProposer<T> = Proposer<
     ProductionStakeChecker,
     ProductionHeightChecker,
     ProductionBlockCreator,
-    ProductionBlockValidator,
     ProductionProposeEffectHandler<T>,
 >;
 
@@ -677,7 +732,6 @@ pub fn new_proposer<T: TransportLayer + Send + Sync + 'static>(
             runtime_manager.clone(),
             block_store.clone(),
         ),
-        ProductionBlockValidator,
         ProductionProposeEffectHandler::new(
             block_store,
             transport,
@@ -797,18 +851,6 @@ impl BlockCreator for ProductionBlockCreator {
             &mut self.finality_progress,
         )
         .await
-    }
-}
-
-pub struct ProductionBlockValidator;
-impl BlockValidator for ProductionBlockValidator {
-    async fn validate_block(
-        &self,
-        casper: Arc<dyn Casper + Send + Sync + 'static>,
-        casper_snapshot: &mut CasperSnapshot,
-        block: &BlockMessage,
-    ) -> Result<ValidBlockProcessing, CasperError> {
-        casper.validate(block, casper_snapshot).await
     }
 }
 

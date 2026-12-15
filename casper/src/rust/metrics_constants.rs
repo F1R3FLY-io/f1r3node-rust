@@ -131,6 +131,9 @@ pub const BLOCK_ARRIVAL_DEPTH_METRIC: &str = "block.arrival.depth";
 pub const BLOCK_ARRIVED_UNCITABLE_METRIC: &str = "block.arrived-uncitable";
 pub const BLOCK_DOWNLOAD_END_TO_END_TIME_METRIC: &str = "block.download.end-to-end-time";
 pub const BLOCK_REPLAY_PHASE_RESET_TIME_METRIC: &str = "block.replay.phase.reset.time";
+pub const V7_ENVELOPE_TIME_METRIC: &str = "v7.envelope.time";
+pub const SEAL_ATTRIBUTION_TIME_METRIC: &str = "accounting.seal-attribution.time";
+pub const SEAL_ATTRIBUTION_SPANS_METRIC: &str = "accounting.seal-attribution.spans";
 pub const BLOCK_REPLAY_PHASE_USER_DEPLOYS_TIME_METRIC: &str =
     "block.replay.phase.user-deploys.time";
 pub const BLOCK_REPLAY_PHASE_SYSTEM_DEPLOYS_TIME_METRIC: &str =
@@ -476,8 +479,9 @@ pub const FINALIZER_CURSOR_INVALIDATIONS_METRIC: &str = "finalizer.cursor.invali
 pub const FINALIZER_CURSOR_FREEZES_METRIC: &str = "finalizer.cursor.freezes";
 pub const COMMIT_LFB_REFUSALS_METRIC: &str = "finalizer.commit.refusals";
 pub const COMMIT_LFB_ALIN_VIOLATIONS_METRIC: &str = "finalizer.commit.alin-violations";
-pub const V6_VOID_BLOCKS_METRIC: &str = "v6.void-blocks";
-pub const V6_LINEARIZER_ALIN_HOLDS_METRIC: &str = "v6.linearizer.alin-holds";
+pub const V7_VOID_BLOCKS_METRIC: &str = "v7.void-blocks";
+pub const V7_LINEARIZER_ALIN_HOLDS_METRIC: &str = "v7.linearizer.alin-holds";
+pub const V7_LINEARIZER_ADVANCE_TIME_METRIC: &str = "v7.linearizer.advance.time";
 pub const FINALIZATION_EVENTS_REPLAYED_METRIC: &str = "finalizer.events.replayed";
 // Counter: cycles that ended with a trigger pending, so another cycle follows.
 pub const FINALIZER_RUN_RERUNS_METRIC: &str = "finalizer.run.reruns";
@@ -543,3 +547,12 @@ pub const DEPLOY_LIFECYCLE_RELEASE_FAILURES_METRIC: &str = "deploy-lifecycle.rel
 pub const DEPLOY_LIFECYCLE_SETTLE_ROW_FAILURES_METRIC: &str =
     "deploy-lifecycle.settle.row-failures";
 pub const DEPLOY_ADMISSION_REFUSED_METRIC: &str = "deploy-admission.refused";
+
+pub fn register_zero_series() {
+    for name in [
+        V7_LINEARIZER_ALIN_HOLDS_METRIC,
+        COMMIT_LFB_ALIN_VIOLATIONS_METRIC,
+    ] {
+        metrics::counter!(name, "source" => CASPER_METRICS_SOURCE).increment(0);
+    }
+}

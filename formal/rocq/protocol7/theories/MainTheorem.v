@@ -84,12 +84,13 @@ Theorem write_once : forall prior candidate,
 Proof. destruct prior; simpl; congruence. Qed.
 
 Definition state_read (v7 has_log use_pre : bool) (pre post : Z) : option Z :=
-  if v7 || has_log then Some (if use_pre then pre else post) else None.
+  if v7 then Some post
+  else if has_log then Some (if use_pre then pre else post) else None.
 
 Theorem v7_reads_attested_root : forall log use_pre pre post attested,
-  pre = attested -> post = attested ->
+  post = attested ->
   state_read true log use_pre pre post = Some attested.
-Proof. intros log [] pre post attested -> ->; reflexivity. Qed.
+Proof. intros log use_pre pre post attested ->; reflexivity. Qed.
 
 Theorem v1_log_filter : forall log use_pre pre post,
   state_read false log use_pre pre post =

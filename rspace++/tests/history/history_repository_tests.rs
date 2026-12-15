@@ -10,7 +10,7 @@ use rspace_plus_plus::rspace::errors::{HistoryError, RadixTreeError, RootError};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::{hash, hash_from_vec};
 use rspace_plus_plus::rspace::history::checkpoint_writer::{CheckpointWriter, KvCheckpointWriter};
-use rspace_plus_plus::rspace::history::cold_gc::{ColdGc, NoopColdGc};
+use rspace_plus_plus::rspace::history::cold_gc::{ColdGc, NoopColdGc, leaves_from_roots};
 use rspace_plus_plus::rspace::history::cold_gc_lmdb::LmdbColdGc;
 use rspace_plus_plus::rspace::history::history::HistoryInstances;
 use rspace_plus_plus::rspace::history::history_reader::HistoryReader;
@@ -807,6 +807,98 @@ async fn exporting_a_checkpointed_state_costs_one_leaf_store_lookup_per_data_ite
         leaf_store.lookups.load(Ordering::Relaxed),
         50,
         "each exported data item must be found on the first lookup"
+    );
+}
+
+/// Issue #1319. The cold-store GC sweep deletes nothing because a root
+/// whose pin expires between the cold-GC retention advance and the
+/// history sweep gets its trie swept BEFORE its refcounts are
+/// decremented.
+///
+/// `do_checkpoint` pins every root it commits. The casper driver's
+/// retention set covers only the pre/post states of blocks above the
+/// state floor; intermediate roots (e.g., the checkpoint after a
+/// block's user deploys and before its `closeBlock` system deploy) are
+/// protected only by their pin. In the pass where such a pin expires,
+/// the pre-fix code called `cold_gc_advance_retention` first (seeing
+/// the pin, so the root does not retire) and then `prune_history_atomic`
+/// (which evicted the pin and swept the root's trie). The next pass
+/// retires the root but `leaves_from_roots` finds no leaves because the
+/// trie is gone — refcounts never reach zero and the sweep deletes
+/// nothing.
+///
+/// The fix evicts expired pins once per pass BEFORE the cold-GC advance,
+/// and passes the same post-eviction pin set to both the advance and
+/// the history sweep. That lets the retiring-root walk still read the
+/// trie, decrement leaves to zero, and the sweep delete them.
+#[tokio::test]
+async fn cold_gc_sweeps_a_leaf_only_an_expired_intermediate_root_referenced() {
+    let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let cold_gc = Arc::new(LmdbColdGc::new(
+        Arc::new(InMemoryKeyValueStore::new()),
+        Arc::new(InMemoryKeyValueStore::new()),
+    ));
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaf_store.clone();
+    repo.prune_guard = cold_gc.prune_guard().unwrap();
+    repo.cold_gc = cold_gc.clone();
+    let history = repo.history_kv_store.clone();
+    let channel = "intermediate-channel".to_string();
+    let replace = |d: Datum<String>| {
+        HotStoreAction::Insert(InsertAction::InsertData(InsertData {
+            channel: channel.clone(),
+            data: vec![d],
+        }))
+    };
+
+    let current = datum(2);
+    let intermediate = repo.checkpoint(vec![replace(datum(1))]);
+    let block = intermediate.checkpoint(vec![replace(current.clone())]);
+    let intermediate_root = intermediate.root();
+    let block_root = block.root();
+    let intermediate_leaves =
+        leaves_from_roots(history.as_ref(), std::slice::from_ref(&intermediate_root)).unwrap();
+    let block_leaves =
+        leaves_from_roots(history.as_ref(), std::slice::from_ref(&block_root)).unwrap();
+    let only_intermediate: Vec<Blake2b256Hash> = intermediate_leaves
+        .difference(&block_leaves)
+        .cloned()
+        .collect();
+    assert_eq!(only_intermediate.len(), 1);
+    let leaf = only_intermediate[0].clone();
+
+    let mut retired = 0;
+    let mut deleted = 0;
+    for _ in 0..6 {
+        let pass = block.begin_prune_pass();
+        retired += block
+            .cold_gc_advance_retention(std::slice::from_ref(&block_root), &pass)
+            .unwrap()
+            .len();
+        block
+            .prune_history_atomic_in_pass(std::slice::from_ref(&block_root), &pass)
+            .unwrap();
+        deleted += block.cold_gc_sweep().unwrap().deleted;
+    }
+
+    assert_eq!(retired, 1, "the intermediate root must leave the retention set");
+    assert_eq!(
+        (
+            cold_gc.refcount(&leaf).unwrap(),
+            deleted,
+            leaf_store.get_one(&leaf.bytes()).unwrap().is_some()
+        ),
+        (0, 1, false),
+        "the leaf only the expired intermediate root referenced must be swept: (refcount, \
+         deleted, still in cold store)"
+    );
+    assert_eq!(
+        block
+            .get_history_reader(&block_root)
+            .unwrap()
+            .base()
+            .get_data(&channel),
+        vec![current]
     );
 }
 

@@ -322,7 +322,10 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
         if matches!(request, CasperMessage::StoreItemsMessageRequest(_)) {
             break request;
         }
-        assert!(matches!(request, CasperMessage::BlockRequest(_)));
+        assert!(matches!(
+            request,
+            CasperMessage::BlockRequest(_) | CasperMessage::ApprovedBlockRequest(_)
+        ));
     };
 
     assert!(conf.state_retention_floor(newest.body.state.block_number) > 0);

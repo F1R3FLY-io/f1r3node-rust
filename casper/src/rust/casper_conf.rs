@@ -162,10 +162,20 @@ pub struct CasperConf {
 
     /// Delete finalized block bodies from the block store once no honest
     /// validator can still cite them. Piggybacks on the mergeable-channels
-    /// GC pass: a block is deleted at the same horizon
-    /// (`floor.block_number - block.block_number > max-parent-depth +
-    /// mergeable-channels-gc-depth-buffer`, and every active validator has
-    /// moved past it). Requires `enable-mergeable-channel-gc` to be on.
+    /// GC pass. A block is deleted when every active validator has moved
+    /// past it and its depth below the floor exceeds the sum of
+    /// `max-parent-depth`, `mergeable-channels-gc-depth-buffer` and
+    /// `deploy-lifespan`. The floor is the lowest floor of the local LFB and
+    /// of each active validator's latest block. `max-parent-depth` and
+    /// `deploy-lifespan` are the on-chain values. With the shipped values
+    /// (25, 10 and 300), nothing is deleted until the floor is about 335
+    /// blocks high.
+    ///
+    /// The same pass also deletes mergeable-channel data, and it uses this
+    /// deeper horizon when this flag is on. With the flag off, the pass
+    /// deletes mergeable-channel data at `max-parent-depth` plus
+    /// `mergeable-channels-gc-depth-buffer` below the local LFB floor.
+    /// Requires `enable-mergeable-channel-gc` to be on.
     #[serde(
         rename = "enable-block-store-gc",
         default = "default_enable_block_store_gc"

@@ -199,7 +199,10 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
             if matches!(request, CasperMessage::StoreItemsMessageRequest(_)) {
                 break request;
             }
-            assert!(matches!(request, CasperMessage::BlockRequest(_)));
+            assert!(matches!(
+                request,
+                CasperMessage::BlockRequest(_) | CasperMessage::ApprovedBlockRequest(_)
+            ));
         };
         bootstrap.handle(joiner_peer.clone(), chunk).await.unwrap();
         let reply = next_message(&bootstrap_transport, &mut from_bootstrap, &joiner_peer).await;

@@ -35,7 +35,7 @@ async fn an_offer_reports_unknown_pending_rejected_pending_then_ordered() {
 
     assert_eq!(status(&node, &id).await, OfferedStatus::Unknown);
     assert!(matches!(
-        node.casper.deploy(offer.clone()).unwrap(),
+        node.casper.deploy(offer.clone(), None).unwrap(),
         Either::Right(_)
     ));
     assert_eq!(status(&node, &id).await, OfferedStatus::Pending);
@@ -54,7 +54,7 @@ async fn an_offer_reports_unknown_pending_rejected_pending_then_ordered() {
     assert_eq!(status(&node, &id).await, OfferedStatus::Rejected(rejection));
 
     assert!(matches!(
-        node.casper.deploy(offer.clone()).unwrap(),
+        node.casper.deploy(offer.clone(), None).unwrap(),
         Either::Right(_)
     ));
     assert_eq!(status(&node, &id).await, OfferedStatus::Pending);

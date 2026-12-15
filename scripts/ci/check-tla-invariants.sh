@@ -194,6 +194,7 @@ NEGATIVE_CONTROLS=(
     protocol7/Protocol7_read_error_unsafe:ValidVerdict
     protocol7/Protocol7_log_filter_unsafe:StateReadExact
     protocol7/Protocol7_legacy_fallback_unsafe:AdoptionExact
+    protocol7/Protocol7_pre_field_unsafe:StateReadExact
     protocol7/Protocol7_origin_unsafe:ExploratoryOriginExact
     protocol7/Protocol7_anchor_unsafe:GenesisAnchorExact
     protocol7/Protocol7_report_unsafe:ExecutionRootExact

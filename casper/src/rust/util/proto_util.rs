@@ -435,7 +435,11 @@ pub fn post_state_hash(block: &BlockMessage) -> prost::bytes::Bytes {
 }
 
 pub fn pre_state_hash(block: &BlockMessage) -> prost::bytes::Bytes {
-    block.body.state.pre_state_hash.clone()
+    if block.body.v6.is_some() {
+        block.body.state.post_state_hash.clone()
+    } else {
+        block.body.state.pre_state_hash.clone()
+    }
 }
 
 pub fn bonds(block: &BlockMessage) -> Vec<Bond> { block.body.state.bonds.clone() }
@@ -1342,6 +1346,20 @@ mod merkle_block_hash_tests {
             shard_id: "test-shard".to_string(),
             extra_bytes: Bytes::new(),
         }
+    }
+
+    #[test]
+    fn pre_state_hash_of_a_v6_block_is_its_post_state_hash() {
+        use models::rust::casper::protocol::casper_message::V6Body;
+        let mut legacy = empty_block();
+        legacy.body.state.pre_state_hash = Bytes::from(vec![1u8; 32]);
+        legacy.body.state.post_state_hash = Bytes::from(vec![2u8; 32]);
+        assert_eq!(pre_state_hash(&legacy), Bytes::from(vec![1u8; 32]));
+
+        let mut v6 = legacy.clone();
+        v6.body.state.pre_state_hash = Bytes::new();
+        v6.body.v6 = Some(V6Body::default());
+        assert_eq!(pre_state_hash(&v6), Bytes::from(vec![2u8; 32]));
     }
 
     #[test]
