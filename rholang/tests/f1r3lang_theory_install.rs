@@ -772,4 +772,74 @@ mod charge {
         );
         assert_eq!(stored(&follower, "Monoid"), None);
     }
+
+    async fn left_in_space_runtime() -> RhoRuntimeImpl {
+        let (runtime, _follower) = leader_and_follower().await;
+        runtime.cost.charge_storage_left_in_space();
+        runtime
+    }
+
+    async fn answer_left_in_space(answer: Par) -> i64 {
+        let runtime = left_in_space_runtime().await;
+        runtime.cost.set(Cost::create(LIMIT, "limit"));
+        runtime
+            .reducer
+            .space
+            .produce(
+                theory_claim_channel("a stand-in for the ack name: one unforgeable name"),
+                ListParWithRandom {
+                    pars: vec![answer],
+                    random_state: vec![7; 32],
+                    seal: None,
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        spent(&runtime)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_install_charge_when_storage_is_charged_as_left_in_space() {
+        let theory = theory_install_outcome("Monoid", MONOID.as_bytes()).unwrap();
+        let term = bare_install("Monoid", MONOID);
+        let elaboration = parsing_cost(MONOID).value;
+
+        let leader = left_in_space_runtime().await;
+        let (accepted_cost, accepted_parsing) = logged_cost(&leader, &term, 1).await;
+        assert_eq!(stored(&leader, "Monoid"), Some(theory.clone()));
+        let (bound_cost, bound_parsing) = logged_cost(&leader, &term, 2).await;
+
+        let raw = left_in_space_runtime().await;
+        raw.cost.set(Cost::create(LIMIT, "limit"));
+        let space = &raw.reducer.space;
+        let claim = theory_claim_channel("Monoid");
+        space
+            .consume(
+                vec![claim.clone()],
+                vec![theory_claim_pattern()],
+                theory_claim_continuation("Monoid"),
+                false,
+                BTreeSet::new(),
+            )
+            .await
+            .unwrap();
+        space.produce(claim, theory_claim_token("Monoid"), false).await.unwrap();
+        space
+            .produce(theory_value_channel(&theory.hash), theory_value_datum(&theory), false)
+            .await
+            .unwrap();
+        space
+            .produce(theory_name_channel("Monoid"), theory_name_datum("Monoid", &theory.hash), false)
+            .await
+            .unwrap();
+        let writes = spent(&raw);
+        let answers = answer_left_in_space(accepted(theory.hash)).await
+            - answer_left_in_space(refusal_answer(REFUSED_NAME_BOUND)).await;
+
+        assert_eq!(accepted_cost - bound_cost, elaboration + writes + answers);
+        assert_eq!(accepted_parsing, vec![parsing_cost(&term).value, elaboration]);
+        assert_eq!(bound_parsing, vec![parsing_cost(&term).value]);
+        assert_eq!((elaboration, writes, accepted_cost, bound_cost), (268, 1551, 3658, 1816));
+    }
 }

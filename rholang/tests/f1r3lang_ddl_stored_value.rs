@@ -432,11 +432,6 @@ fn the_smallest_allowance_on_a_theory_with_binders_and_on_nested_terms() {
     print_rows("Binders, body is the outermost variable: lam x0 . .. x0", &binders, "Proc",
         sizes.iter().filter(|&&n| n > 1).map(|&n| (n / 2 + 1, lams_using(n))).collect());
 
-    for source in ["lam x0 . 0", "lam x0 . x0"] {
-        let refusal = smallest_allowance(&binders, "Proc", source)
-            .expect_err("a term with a binder is not reflected to a ground term");
-        assert!(refusal.contains("native variable has no portable identity projection"), "{refusal}");
-    }
     assert_eq!(smallest_allowance(&binders, "Proc", &marks(129)).map(|r| (r.0, r.1)), Ok((4005, 20866)));
 
     let nested = install_theory(&elaborate_theory(NESTED).expect("Nested elaborates"))
@@ -452,4 +447,80 @@ fn the_smallest_allowance_on_a_theory_with_binders_and_on_nested_terms() {
         [1_usize, 4, 7, 10, 19, 34, 64, 130].iter().map(|&n| (n, spine(n))).collect());
     assert_eq!(smallest_allowance(&nested, "Tree", &chain(129)).map(|r| (r.0, r.1)), Ok((4006, 20867)));
     assert_eq!(smallest_allowance(&nested, "Tree", &spine(130)).map(|r| (r.0, r.1)), Ok((4424, 21029)));
+}
+
+fn stored_par(theory: &InstalledTheory, category_name: &str, pieces: &[RuntimeTemplatePiece]) -> Result<Par, String> {
+    let wanted = category(theory, category_name).expect("the category exists");
+    let holes: Vec<RuntimeTemplateHole> = pieces
+        .iter()
+        .filter_map(|piece| match piece {
+            RuntimeTemplatePiece::Hole(id) => Some(RuntimeTemplateHole { id: *id, category: Some(wanted) }),
+            _ => None,
+        })
+        .collect();
+    let names: BTreeMap<u32, String> = holes.iter().map(|hole| (hole.id, format!("h{}", hole.id))).collect();
+    let parse = parse_term_template(theory, wanted, pieces, &holes)?;
+    let (term, _) = template_ground_term(theory, &parse, &names, GENEROUS)?;
+    Ok(reflect_stored_value(theory, &term))
+}
+
+fn binders_theory() -> InstalledTheory {
+    install_theory(&elaborate_theory(BINDERS).expect("Binders elaborates")).expect("Binders installs")
+}
+
+fn reserved_leaf(theory: &InstalledTheory, name: &str) -> Par {
+    assert!(name.starts_with('^'), "a reserved leaf is a tag alone, with no ground marker");
+    stored_node(vec![tag(theory, name)])
+}
+
+#[test]
+fn bound_variables_are_stored_as_de_bruijn_indices() {
+    let theory = binders_theory();
+    let par = |source: &str| stored_par(&theory, "Proc", &[text(source)]);
+    let lam = |body: Par| {
+        stored_node(vec![
+            tag(&theory, "Lam"),
+            tag(&theory, "^gnd"),
+            reserved_leaf(&theory, "^dynamic-binder"),
+            body,
+        ])
+    };
+
+    assert_eq!(par("lam x . x"), Ok(lam(reserved_leaf(&theory, "^dynamic-bound:0"))));
+    assert_eq!(par("lam x . lam y . x"), Ok(lam(lam(reserved_leaf(&theory, "^dynamic-bound:1")))));
+    assert_eq!(par("lam x . x"), par("lam y . y"), "renaming a bound variable does not change the stored form");
+    assert_ne!(par("lam x . lam y . x"), par("lam x . lam y . y"));
+    assert_eq!(par("lam x . lam y . y"), Ok(lam(lam(reserved_leaf(&theory, "^dynamic-bound:0")))));
+}
+
+#[test]
+fn a_free_variable_and_a_hole_under_a_binder_are_each_refused_by_name() {
+    let theory = binders_theory();
+    assert_eq!(
+        stored_par(&theory, "Proc", &[text("lam x . z")]),
+        Err("free variable `z` in the term at 0..9".to_string())
+    );
+    assert_eq!(
+        stored_par(&theory, "Proc", &[text("lam x . mark("), RuntimeTemplatePiece::Hole(0), text(")")]),
+        Err("hole 0 is under a binder".to_string())
+    );
+    stored_par(&theory, "Proc", &[text("mark("), RuntimeTemplatePiece::Hole(0), text(")")])
+        .expect("a hole under no binder converts");
+}
+
+#[test]
+fn an_image_rebuilt_from_the_stored_value_closes_variables_the_same_way() {
+    use rholang::rust::interpreter::f1r3lang_ddl::{stored_theory_image, theory_install_outcome};
+    let record = theory_install_outcome("Binders", BINDERS.as_bytes()).expect("Binders is accepted");
+    let rebuilt = stored_theory_image(&record).expect("the stored value builds an image");
+    let elaborated = binders_theory();
+    assert_eq!(rebuilt.label(), elaborated.label());
+    for source in ["lam x . x", "lam x . lam y . x", "lam a . mark(lam b . mark(a))", "mark(0)"] {
+        assert_eq!(
+            stored_par(&rebuilt, "Proc", &[text(source)]),
+            stored_par(&elaborated, "Proc", &[text(source)]),
+            "{source}"
+        );
+        assert!(stored_par(&rebuilt, "Proc", &[text(source)]).is_ok(), "{source}");
+    }
 }
