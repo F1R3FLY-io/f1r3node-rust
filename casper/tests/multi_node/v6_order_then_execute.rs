@@ -440,3 +440,79 @@ async fn protocol_7_exposes_attested_data_continuations_and_a_completed_verdict(
         .unwrap();
     assert_eq!(status.state, DeployFinalizationState::Finalized);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn protocol_7_exploratory_api_preserves_stored_origins_and_state() {
+    let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_v6_network(genesis, 3).await.unwrap();
+    let deploy = deploys.deploy(
+        r#"contract @"sealed-query"(@depth, ret) = {
+            if (depth == 0) { ret!("ok") } else {
+                new state in {
+                    state!(depth - 1) |
+                    for (@next <- state) { @"sealed-query"!(next, *ret) }
+                }
+            }
+        }"#,
+        0,
+    );
+    let sig = deploy.sig.clone();
+    propose_and_broadcast(&mut nodes, 0, &[deploy]).await;
+
+    let mut attesting_block = None;
+    for round in 1..=40 {
+        let block = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            propose_and_broadcast(&mut nodes, round % 3, &[]),
+        )
+        .await
+        .expect("the next block was proposed and accepted");
+        let attestation = block
+            .body
+            .v6
+            .as_ref()
+            .unwrap()
+            .attestation
+            .as_ref()
+            .unwrap();
+        if engine(&nodes[0]).execution_fact(&sig, &attestation.block_hash)
+            == casper::rust::finality::deploy_lifecycle::ExecutionFact::Completed
+        {
+            attesting_block = Some(block);
+        }
+        let status = BlockAPI::deploy_finalization_status(&nodes[0].engine_cell, &sig)
+            .await
+            .unwrap();
+        if status.state == DeployFinalizationState::Finalized && attesting_block.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    let node = &nodes[0];
+    let block = attesting_block.expect("a block attests the stored contract");
+    let hash = hex::encode(&block.block_hash);
+    let (values, selected_block, _) = BlockAPI::exploratory_deploy(
+        &node.engine_cell,
+        r#"new ret in { @"sealed-query"!(1, *ret) | @"query-write"!(1) }"#.into(),
+        Some(hash.clone()),
+        false,
+        true,
+        None,
+        Vec::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(selected_block.block_hash, hash);
+    assert_eq!(values, vec![models::rust::utils::new_gstring_par(
+        "ok".into(),
+        Vec::new(),
+        false
+    )]);
+    let channel = models::rust::utils::new_gstring_par("query-write".into(), Vec::new(), false);
+    let (data, _) = BlockAPI::get_data_at_par(&node.engine_cell, &channel, hash, false)
+        .await
+        .unwrap();
+    assert!(data.is_empty());
+}

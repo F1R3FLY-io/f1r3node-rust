@@ -4408,6 +4408,19 @@ tasks:
       - "The consensus getter returns quarantine length as its sixth field in one query; genesis must be regenerated."
       - "Regression tests cover divergent local settings, zero, malformed results, and integer bounds."
       - "Focused tests, formatting, compilation, and Clippy pass."
+  - id: TASK-012-35
+    title: "Publish soak checkpoints after the first 24 hours"
+    status: in_progress
+    issues: [1380]
+    pr_base_branch: dev
+    branch: fix/soak-checkpoint-token-expiry
+    claimed_by: codex-soak-checkpoint-token-expiry
+    claimed_at: 2026-12-14
+    notes: "Issue #1380, defect 1. Keep the scheduler App key in OCI Vault."
+    acceptance:
+      - "The checkpoint dispatcher uses fresh credentials after hour 24."
+      - "The dispatcher rejects an unrelated run or artifact. A dispatch failure lets the soak continue."
+      - "The dashboard shows a checkpoint after hour 24 of a live weekend soak."
 ---
 ```
 
