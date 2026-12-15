@@ -227,13 +227,14 @@ pub(crate) fn settled_sigs_of_lineage(
     block_store: &KeyValueBlockStore,
     block_hash: &BlockHash,
     min_height: i64,
+    accessor: &'static str,
 ) -> Result<(HashSet<Bytes>, usize), CasperError> {
     let mut settled: HashSet<Bytes> = HashSet::new();
     let (walked, end) = walk_lineage(
         block_store,
         block_hash,
         min_height,
-        "settled-lineage body read",
+        accessor,
         None,
         &mut |facts| {
             settled.extend(facts.applied_sigs.iter().cloned());
@@ -286,7 +287,12 @@ impl FloorSettledProbe {
         for i in 0..self.floors.len() {
             if self.sets[i].is_none() {
                 let (hash, min_height) = &self.floors[i];
-                let (sigs, walked) = settled_sigs_of_lineage(block_store, hash, *min_height)?;
+                let (sigs, walked) = settled_sigs_of_lineage(
+                    block_store,
+                    hash,
+                    *min_height,
+                    "floor settled-probe body read",
+                )?;
                 self.total_walked += walked;
                 self.sets[i] = Some(sigs);
             }
@@ -1484,7 +1490,7 @@ mod tests {
             let tip = prev.block_hash.clone();
             for bound in [0, len / 2, len + 1] {
                 for _pass in 0..2 {
-                    let (set, _walked) = settled_sigs_of_lineage(&store, &tip, bound)
+                    let (set, _walked) = settled_sigs_of_lineage(&store, &tip, bound, "test")
                         .expect("batched walk on a complete segment");
                     for sig in &probe_sigs {
                         let reference = reference_effect_in_state(&store, &tip, sig, bound)
@@ -1629,7 +1635,7 @@ mod tests {
             .expect("a malformed block still serves its own records");
         assert_eq!(malformed.as_ref(), &vec![record.clone()]);
         assert!(
-            settled_sigs_of_lineage(&store, &m.block_hash, 0).is_err(),
+            settled_sigs_of_lineage(&store, &m.block_hash, 0, "test").is_err(),
             "stepping through the malformed block must still refuse"
         );
 
@@ -1705,12 +1711,34 @@ mod tests {
             "reference: the sig applied above the gap is TRUE without \
              reading the gap"
         );
-        let err = settled_sigs_of_lineage(&store, &b.block_hash, 0)
+        let err = settled_sigs_of_lineage(&store, &b.block_hash, 0, "test")
             .expect_err("the batched walk must refuse a gapped segment");
         assert!(
             matches!(err, CasperError::BlockNotHeld(ref h, _) if *h == absent.block_hash),
             "the refusal must carry the missing block typed; got: {}",
             err
+        );
+    }
+
+    #[tokio::test]
+    async fn a_floor_probe_that_reaches_a_gap_names_the_floor_probe() {
+        let store = store().await;
+        let absent = block_at(1, vec![], 1);
+        let floor = block_at(2, vec![absent.block_hash.clone()], 2);
+        store.put_block_message(&floor).expect("store block");
+        let (sig, _) = processed(91, false);
+
+        let err = FloorSettledProbe::new(vec![(floor.block_hash.clone(), 0)])
+            .settled(&store, &sig)
+            .expect_err("a floor whose lineage has a gap must refuse");
+        assert!(
+            matches!(
+                err,
+                CasperError::BlockNotHeld(ref hash, ref context)
+                    if *hash == absent.block_hash
+                        && context.accessor() == "floor settled-probe body read"
+            ),
+            "the refusal must name the floor probe, not a walk other probes share; got: {err}"
         );
     }
 }
