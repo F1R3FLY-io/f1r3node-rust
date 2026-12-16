@@ -203,6 +203,9 @@ fail_if(!File.read(ci_path).include?("pull_request_has_heavy_label"), "Resolve T
 promote_flow = YAML.load_file("#{File.dirname(ci_path)}/promote-and-backmerge.yml")
 fail_if(trigger(promote_flow).dig("workflow_dispatch", "inputs", "operation", "options") != %w[promote backmerge ca-promote ca-sync], "Promote and Back-merge must offer promote, backmerge, ca-promote, and ca-sync")
 open_step = promote_flow.dig("jobs", "open", "steps").to_a.find { |step| step["name"] == "Open the pull request" }
+retry_trigger = trigger(promote_flow)["workflow_run"] || {}
+fail_if(retry_trigger["workflows"] != ["CI"] || retry_trigger["types"] != ["completed"] || retry_trigger["branches"] != ["promote/**", "ca/sync-dev-*"], "Retry pending transfers after promotion or sync CI")
+fail_if(trigger(promote_flow)["schedule"].to_a.empty?, "Pending dev transfers need a fallback retry")
 fail_if(open_step.nil? || open_step["run"].to_s !~ /ca-sync\)\s*\n\s*BACKMERGE_SOURCE=dev BACKMERGE_TARGET=ca-canary \\\n.*open-backmerge-pr\.sh/m, "The ca-sync operation must open a dev -> ca-canary sync with open-backmerge-pr.sh")
 fail_if(ci_trigger.dig("workflow_dispatch", "inputs", "target_sha", "default") != "", "CI dispatch must accept an optional exact target SHA")
 fail_if(ci_trigger.dig("workflow_dispatch", "inputs", "top_pull_request", "default") != "", "CI dispatch must accept an optional top pull request")

@@ -25,6 +25,13 @@ mkdir -p "$TMP/bin"
 cat >"$TMP/bin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
+if [[ "$2" == */git/ref/heads/ci/pending-dev/* ]]; then path="${2%/*}"; echo "${path##*/}"; exit 0; fi
+if [ "$1 $2" = "api user" ]; then echo test-user; exit 0; fi
+if [[ "$*" == "pr list "*"--state all"* ]]; then echo "${GH_STATE-OPEN}"; exit "${GH_FAIL_STATE:-0}"; fi
+if [[ "$1 $2" = "pr list" && -n "${GH_SYNC_HEAD:-}" ]]; then
+	jq -n -r --arg head "$GH_SYNC_HEAD" "[{headRefName:\$head}] | ${!#}"
+	exit $?
+fi
 if [ "$1 $2" = "pr list" ]; then printf '%s\n' "${GH_OPEN_BACKMERGE:-}"; exit "${GH_FAIL_PR_LIST:-0}"; fi
 if [ "${GH_FAIL_REF:-0}" = 1 ] && [ "$1" = api ] && [ "$2" != -X ]; then exit 1; fi
 if [ "${GH_FAIL_PR_CREATE:-0}" = 1 ] && [ "$1 $2" = "pr create" ]; then exit 1; fi
@@ -259,6 +266,71 @@ out="$(cd "$TMP/work" && PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log" GH_OPEN_BACK
 	BACKMERGE_SOURCE=dev BACKMERGE_TARGET=ca-canary BACKMERGE_TIMESTAMP=20261020-1403 bash "$TOOL")"
 [[ "$out" == *"A sync pull request is already open: #793. Merge or close it, then run just ca-sync again."* ]] ||
 	fail "an open sync pull request was not reported: $out"
+
+mkdir -p "$TMP/work/.github/scripts"
+cp "$TOOL" "$ROOT/.github/scripts/open-promotion-pr.sh" "$TMP/work/.github/scripts/"
+ruby -ryaml -e 'puts YAML.load_file(ARGV[0]).dig("jobs","open","steps").last.fetch("run")' \
+	"$ROOT/.github/workflows/promote-and-backmerge.yml" >"$TMP/retry.sh"
+
+retry_transfer() {
+	: >"$TMP/gh.log"
+	printf '%s\t%s\n' "$1" "$2" >"$TMP/dev-transfers"
+	(cd "$TMP/work" && PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log" REPOSITORY=example/repo \
+		GITHUB_EVENT_NAME=schedule RUNNER_TEMP="$TMP" bash -euo pipefail "$TMP/retry.sh")
+}
+
+run_promote_tool() {
+	(cd "$TMP/work" && PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log" PROMOTE_REPOSITORY=example/repo \
+		PROMOTE_TIMESTAMP=20261216-085943 bash .github/scripts/open-promotion-pr.sh)
+}
+
+promotion=promote/20261216-085943
+for operation in ca-sync promote; do
+	if [ "$operation" = ca-sync ]; then
+		other="$promotion" branch="$sync_branch" opener=run_sync_tool
+	else
+		other="$sync_branch" branch="$promotion" opener=run_promote_tool
+	fi
+	pending="refs/heads/ci/pending-dev/$operation/$sync_sha/test-user"
+	git_quiet -C "$TMP/seed" push origin "$sync_sha:refs/heads/$other"
+	for state in OPEN ''; do
+		: >"$TMP/gh.log"
+		GH_STATE="$state" "$opener" 20261020-1401 >/dev/null
+		grep -Fxq "api repos/example/repo/git/refs -f ref=$pending -f sha=$sync_sha" "$TMP/gh.log" || fail "$operation lost the pending request"
+		grep -Fxq "api -X DELETE repos/example/repo/git/refs/heads/$branch" "$TMP/gh.log" || fail "$operation kept its unused branch"
+		if grep -q '^pr create' "$TMP/gh.log"; then fail "$operation opened a conflicting PR"; fi
+	done
+	retry_transfer "$pending" "$sync_sha" >/dev/null
+	if grep -Eq 'DELETE .*pending-dev|^pr create|ref=refs/heads/ci/pending-dev' "$TMP/gh.log"; then fail "retry consumed or duplicated a blocked request"; fi
+	if GH_FAIL_STATE=1 retry_transfer "$pending" "$sync_sha" >"$TMP/out" 2>"$TMP/err"; then fail "ignored failed lookup"; fi
+	if retry_transfer "$pending" "$master_sha" >"$TMP/out" 2>"$TMP/err"; then fail "accepted a moved request"; fi
+	if [ "$operation" = ca-sync ]; then
+		GH_SYNC_HEAD=ca/sync-dev-0123456789ab retry_transfer "$pending" "$sync_sha" >/dev/null
+		if grep -Eq 'DELETE .*pending-dev|^pr create' "$TMP/gh.log"; then fail "another sync consumed our request"; fi
+		GH_SYNC_HEAD="$sync_branch" retry_transfer "$pending" "$sync_sha" >/dev/null
+		grep -Fxq "api -X DELETE repos/example/repo/git/$pending" "$TMP/gh.log" || fail "kept duplicate sync request"
+		if grep -q '^pr create' "$TMP/gh.log"; then fail "opened duplicate sync"; fi
+		git_quiet -C "$TMP/seed" commit --allow-empty -m later-dev-change
+		git_quiet -C "$TMP/seed" push origin HEAD:refs/heads/dev
+		if GH_STATE=CLOSED GH_FAIL_PR_CREATE=1 retry_transfer "$pending" "$sync_sha" >"$TMP/out" 2>"$TMP/err"; then fail "hid a failed sync"; fi
+		if grep -Fq "DELETE repos/example/repo/git/$pending" "$TMP/gh.log"; then fail "failed retry lost request"; fi
+		GH_STATE=CLOSED retry_transfer "$pending" "$sync_sha" >/dev/null
+		grep -Fq "ref=refs/heads/$sync_branch -f sha=$sync_sha" "$TMP/gh.log" || fail "retry used a newer dev commit"
+		grep -Fq '@Mergifyio update' "$TMP/gh.log" || fail "sync omitted Mergify update"
+		git_quiet -C "$TMP/seed" push origin "$sync_sha:refs/heads/dev" --force
+	else
+		git_quiet -C "$TMP/seed" push origin HEAD:refs/heads/$other
+		retry_transfer "$pending" "$sync_sha" >/dev/null
+	fi
+	grep -q '^pr create .*--label ci-heavy' "$TMP/gh.log" || fail "$operation skipped heavy CI"
+	grep -Fq 'pending request that names @test-user' "$TMP/gh.log" || fail "lost requester"
+	grep -Fxq "api -X DELETE repos/example/repo/git/$pending" "$TMP/gh.log" || fail "kept fulfilled request"
+	git_quiet -C "$TMP/seed" push origin ":refs/heads/$other"
+done
+
+if retry_transfer "refs/heads/ci/pending-dev/promote/$release_sha/test-user" "$release_sha" >"$TMP/out" 2>"$TMP/err"; then
+	fail "accepted a commit outside dev history"
+fi
 
 : >"$TMP/gh.log"
 (cd "$TMP/work" && PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log" BACKMERGE_REPOSITORY=example/repo \

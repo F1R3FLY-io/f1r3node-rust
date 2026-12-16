@@ -469,6 +469,14 @@ The app is the pull request author. The user who started the workflow can theref
 
 Do not open a promotion with head `dev`. The repository deletes the head branch of a merged pull request. GitHub then retargets every open pull request based on that branch to the base of the merged pull request. Two promotions from `dev` moved every open `dev` pull request to `master` (2026-10-04 and 2026-10-09). The `Promotion Source` check rejects a pull request from `dev` to `master`.
 
+### Concurrent promotion and dev sync
+
+`just promote` and `just ca-sync` can select the same Git commit on `dev`. Mergify cannot evaluate both pull requests while their head SHAs match.
+
+Each command checks the other temporary branches after it creates its own branch. If another transfer uses the same SHA, the command removes its unused branch and saves the request under `ci/pending-dev/<operation>/<SHA>/<login>`. This branch preserves the original `dev` commit.
+
+The [Promote and Back-merge workflow](../.github/workflows/promote-and-backmerge.yml) retries pending requests when promotion or sync CI finishes. An hourly run covers missed events. When the other head changes or its pull request closes, the next retry can open the waiting pull request. The workflow removes the request after success or if the target already contains the commit. Normal CI, review, and [merge queue requirements](#mergify) apply.
+
 ## Back-merge from master to dev
 
 After a `hotfix/` pull request merges into `master`, merge `master` back into `dev`. Run `just backmerge` to open the back-merge pull request. The command runs `.github/scripts/open-backmerge-pr.sh`. It creates a temporary `backmerge/master-<12-character SHA>` branch at the `origin/master` commit. It then opens the pull request to `dev` with your `gh` login. If `dev` already contains `master`, the command does nothing.

@@ -51,7 +51,10 @@ if [ -n "${BACKMERGE_TRIGGERED_BY:-}" ]; then
 	review="
 
 @$BACKMERGE_TRIGGERED_BY started this $kind."
-	if [ "$source_branch:$target_branch" != ca-release:ca-canary ]; then
+	if [ "$kind" = sync ] && [ -n "${DEV_TRANSFER_SHA:-}" ]; then
+		creator="created by the Promote and Back-merge workflow from a pending request that names @$BACKMERGE_TRIGGERED_BY"
+		review=""
+	elif [ "$source_branch:$target_branch" != ca-release:ca-canary ]; then
 		review="$review A different member of @F1R3FLY-io/ci-maintainers approves it."
 	else
 		creator="created by the Release Train Daily Back-merge workflow for @$BACKMERGE_TRIGGERED_BY"
@@ -87,6 +90,10 @@ stamp="${BACKMERGE_TIMESTAMP:-$(date -u +%Y%m%d-%H%M%S)}"
 
 git fetch --quiet "$remote" "$target_branch" "$source_branch"
 sha="$(git rev-parse "$remote/$source_branch")"
+if [ "$kind" = sync ]; then
+	source "$(dirname "${BASH_SOURCE[0]}")/open-promotion-pr.sh"
+	dev_snapshot
+fi
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: $remote/$source_branch does not resolve to a commit." >&2; exit 2; }
 
 if git merge-base --is-ancestor "$sha" "$remote/$target_branch"; then
@@ -97,12 +104,19 @@ fi
 # One open pull request of each kind at a time. A second pull request would
 # merge the same source commits twice and split the review.
 open_filter="[.[] | select(.headRefName | startswith(\"$prefix\")) | \"#\\(.number)\"] | join(\" \")"
+if [ "$kind" = sync ] && [ -n "${DEV_TRANSFER_SHA:-}" ]; then
+	open_filter='.[] | .headRefName | select(startswith("ca/sync-dev-"))'
+fi
 if ! open_prs="$(gh pr list --repo "$repo" --base "$target_branch" --state open --json number,headRefName \
 	--jq "$open_filter")"; then
 	echo "ERROR: the open pull requests to $target_branch could not be listed." >&2
 	exit 1
 fi
 if [ -n "$open_prs" ]; then
+	if [ "$kind" = sync ] && [ -n "${DEV_TRANSFER_SHA:-}" ]; then
+		grep -Fxq "ca/sync-dev-${sha:0:12}" <<<"$open_prs" || exit 75
+		exit 0
+	fi
 	echo "A $kind pull request is already open: $open_prs. Merge or close it, then run $recipe again."
 	exit 0
 fi
@@ -116,6 +130,7 @@ if ! gh api "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$sha" >/d
 	echo "ERROR: $branch was not created. If the branch exists, a $kind of this $source_branch commit is already in progress." >&2
 	exit 1
 fi
+if [ "$kind" = sync ]; then check_dev_head ca-sync "${BACKMERGE_TRIGGERED_BY:-}"; fi
 echo "Created $branch at ${sha:0:9} ($remote/$source_branch, $count commits not on $target_branch)."
 
 if ! pr_url="$(gh pr create --repo "$repo" --base "$target_branch" --head "$branch" ${labels[@]+"${labels[@]}"} \

@@ -1,5 +1,5 @@
 name: Promote and Back-merge
-run-name: ${{ inputs.operation == 'backmerge' && 'Back-merge master into dev' || inputs.operation == 'ca-promote' && 'Promote ca-canary to ca-release' || inputs.operation == 'ca-sync' && 'Sync dev into ca-canary' || 'Promote dev to master' }}
+run-name: ${{ github.event_name != 'workflow_dispatch' && 'Retry pending dev transfers' || inputs.operation == 'backmerge' && 'Back-merge master into dev' || inputs.operation == 'ca-promote' && 'Promote ca-canary to ca-release' || inputs.operation == 'ca-sync' && 'Sync dev into ca-canary' || 'Promote dev to master' }}
 
 # The Run workflow button on the Actions tab opens one of four pull requests.
 # The operation input selects it:
@@ -47,6 +47,12 @@ run-name: ${{ inputs.operation == 'backmerge' && 'Back-merge master into dev' ||
 # GitHub shows the button only for a workflow on the default branch (master).
 
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: ['promote/**', 'ca/sync-dev-*']
+  schedule:
+    - cron: '22 * * * *'
   workflow_dispatch:
     inputs:
       operation:
@@ -63,12 +69,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: promote-and-backmerge
+  group: ${{ github.event_name != 'workflow_dispatch' && 'retry-dev-transfers' || 'promote-and-backmerge' }}
   cancel-in-progress: false
 
 jobs:
   open:
     name: Open Promotion or Back-merge Pull Request
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release-credentials
@@ -85,13 +92,28 @@ jobs:
             exit 1
           fi
 
+      - name: Check for pending requests
+        id: pending
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash -euo pipefail {0}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/ci/pending-dev/" \
+            --jq '.[] | [.ref, .object.sha] | @tsv' > "$RUNNER_TEMP/dev-transfers"
+          if [ -s "$RUNNER_TEMP/dev-transfers" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout
+        if: github.event_name == 'workflow_dispatch' || steps.pending.outputs.found == 'true'
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Create promotion token
+        if: github.event_name == 'workflow_dispatch' || steps.pending.outputs.found == 'true'
         id: promotion-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
@@ -101,6 +123,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Open the pull request
+        if: github.event_name == 'workflow_dispatch' || steps.pending.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ steps.promotion-token.outputs.token }}
           OPERATION: ${{ inputs.operation }}
@@ -108,29 +131,46 @@ jobs:
           TRIGGERED_BY: ${{ github.triggering_actor }}
         shell: bash -euo pipefail {0}
         run: |
-          case "$OPERATION" in
-            promote)
-              PROMOTE_REPOSITORY="$REPOSITORY" PROMOTE_TRIGGERED_BY="$TRIGGERED_BY" \
-                bash .github/scripts/open-promotion-pr.sh
-              ;;
-            backmerge)
-              BACKMERGE_REPOSITORY="$REPOSITORY" BACKMERGE_TRIGGERED_BY="$TRIGGERED_BY" \
-                bash .github/scripts/open-backmerge-pr.sh
-              ;;
-            ca-promote)
-              PROMOTE_SOURCE=ca-canary PROMOTE_TARGET=ca-release \
-                PROMOTE_REPOSITORY="$REPOSITORY" PROMOTE_TRIGGERED_BY="$TRIGGERED_BY" \
-                bash .github/scripts/open-promotion-pr.sh
-              ;;
-            ca-sync)
-              BACKMERGE_SOURCE=dev BACKMERGE_TARGET=ca-canary \
-                BACKMERGE_REPOSITORY="$REPOSITORY" BACKMERGE_TRIGGERED_BY="$TRIGGERED_BY" \
-                bash .github/scripts/open-backmerge-pr.sh
-              ;;
-            # The form allows only the four choices, but an API dispatch can
-            # send any value. Keep this guard.
-            *)
-              echo "::error::Unknown operation '$OPERATION'. Use promote, backmerge, ca-promote, or ca-sync."
-              exit 1
-              ;;
-          esac
+          open_transfer() {
+            export PROMOTE_REPOSITORY="$REPOSITORY" BACKMERGE_REPOSITORY="$REPOSITORY"
+            export PROMOTE_TRIGGERED_BY="$TRIGGERED_BY" BACKMERGE_TRIGGERED_BY="$TRIGGERED_BY"
+            case "$OPERATION" in
+              promote) bash .github/scripts/open-promotion-pr.sh ;;
+              backmerge) bash .github/scripts/open-backmerge-pr.sh ;;
+              ca-promote)
+                PROMOTE_SOURCE=ca-canary PROMOTE_TARGET=ca-release \
+                  bash .github/scripts/open-promotion-pr.sh
+                ;;
+              ca-sync)
+                BACKMERGE_SOURCE=dev BACKMERGE_TARGET=ca-canary \
+                  bash .github/scripts/open-backmerge-pr.sh
+                ;;
+              # The form allows only the four choices, but an API dispatch can
+              # send any value. Keep this guard.
+              *)
+                echo "::error::Unknown operation '$OPERATION'. Use promote, backmerge, ca-promote, or ca-sync."
+                exit 1
+                ;;
+            esac
+          }
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            open_transfer
+            exit 0
+          fi
+
+          failed=0
+          while read -r ref sha; do
+            [[ "$ref" =~ ^refs/heads/ci/pending-dev/(promote|ca-sync)/([0-9a-f]{40})/([A-Za-z0-9-]+)$ ]] || continue
+            OPERATION="${BASH_REMATCH[1]}" TRIGGERED_BY="${BASH_REMATCH[3]}"
+            if [ "$sha" != "${BASH_REMATCH[2]}" ] || [ "$(gh api "repos/$REPOSITORY/git/ref/${ref#refs/}" --jq .object.sha)" != "$sha" ]; then
+              echo "::error::Cannot verify $ref"
+              failed=1
+              continue
+            fi
+            if DEV_TRANSFER_SHA="$sha" open_transfer </dev/null; then
+              gh api -X DELETE "repos/$REPOSITORY/git/$ref"
+            elif [ "$?" != 75 ]; then
+              failed=1
+            fi
+          done < "$RUNNER_TEMP/dev-transfers"
+          exit "$failed"
