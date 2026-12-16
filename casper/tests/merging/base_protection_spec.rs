@@ -36,6 +36,7 @@ fn produce_on(channel_byte: u8, salt: u8) -> Produce {
     let mut ph = ch;
     ph[4] = salt;
     Produce {
+        guard_charges: vec![],
         channel_hash: Blake2b256Hash::from_bytes(ch.to_vec()),
         hash: Blake2b256Hash::from_bytes(ph.to_vec()),
         persistent: false,
@@ -51,6 +52,7 @@ fn consume_on(channel_byte: u8, salt: u8) -> Consume {
     let mut cs = ch;
     cs[5] = salt;
     Consume {
+        guard_charges: vec![],
         channel_hashes: vec![Blake2b256Hash::from_bytes(ch.to_vec())],
         hash: Blake2b256Hash::from_bytes(cs.to_vec()),
         persistent: false,

@@ -191,6 +191,7 @@ mod tests {
 
     fn produce(channel: u8, id: u8, persistent: bool) -> ProduceEvent {
         ProduceEvent {
+            guard_charges: vec![],
             channels_hash: ch(channel),
             hash: Bytes::from(vec![id, 0x50]),
             persistent,
@@ -203,6 +204,7 @@ mod tests {
 
     fn consume(channels: &[u8], id: u8, persistent: bool) -> ConsumeEvent {
         ConsumeEvent {
+            guard_charges: vec![],
             channels_hashes: channels.iter().map(|c| ch(*c)).collect(),
             hash: Bytes::from(vec![id, 0xC0]),
             persistent,
