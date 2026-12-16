@@ -39,7 +39,8 @@ new
   test_a_rejoin_after_grace_is_refused,
   test_grace_expiry_slashes_bonded_and_quarantined_validators,
   test_the_epoch_close_drops_freezes_the_window_has_passed,
-  test_a_dishonest_voter_is_slashed_on_the_systems_authority
+  test_a_dishonest_voter_is_slashed_on_the_systems_authority,
+  test_only_the_system_records_votes
 in {
   rl!(`rho:system:pos`, *PoSCh) |
   rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *RhoSpecCh) |
@@ -79,7 +80,8 @@ in {
         ("a rejoin after grace is refused", *test_a_rejoin_after_grace_is_refused),
         ("grace expiry slashes bonded and quarantined validators", *test_grace_expiry_slashes_bonded_and_quarantined_validators),
         ("the epoch close drops freezes the window has passed", *test_the_epoch_close_drops_freezes_the_window_has_passed),
-        ("a dishonest voter is slashed on the system's authority", *test_a_dishonest_voter_is_slashed_on_the_systems_authority)
+        ("a dishonest voter is slashed on the system's authority", *test_a_dishonest_voter_is_slashed_on_the_systems_authority),
+        ("only the system records votes, each on its claim and voter's own channel", *test_only_the_system_records_votes)
       ]
     ) |
 
@@ -1075,6 +1077,32 @@ in {
             }
           }
           }}
+        }
+      }
+    } |
+
+    contract test_only_the_system_records_votes(rhoSpec, _, ackCh) = {
+      new forgedCh, recordedCh, forgedRootCh, rootCh in {
+        @PoS!("recordVotes", "not a token", "voter".toByteArray(), 7, [("eject", "target".toByteArray(), 3, "opener".toByteArray(), true)], *forgedCh) |
+        @PoS!("getVotesRoot", "not a token", *forgedRootCh) |
+        for (@forged <- forgedCh & @forgedRoot <- forgedRootCh) {
+          @PoS!("recordVotes", sysAuthToken, "voter".toByteArray(), 7, [("eject", "target".toByteArray(), 3, "opener".toByteArray(), true)], *recordedCh) |
+          for (@recorded <- recordedCh) {
+            @PoS!("getVotesRoot", sysAuthToken, *rootCh) |
+            for (@root <- rootCh) {
+              for (@vote <<- @(root, "eject", "target".toByteArray(), 3, "opener".toByteArray(), "voter".toByteArray())) {
+                rhoSpec!("assertMany",
+                  [
+                    (((false, "Invalid system auth token"), "==", forged), "only the system may record votes"),
+                    ((Nil, "==", forgedRoot), "only the system is handed the votes root"),
+                    (((true, Nil), "==", recorded), "the system records a vote"),
+                    (((7, true), "==", vote), "the vote sits on its claim and voter's own channel")
+                  ],
+                  *ackCh
+                )
+              }
+            }
+          }
         }
       }
     }

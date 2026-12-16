@@ -87,7 +87,11 @@ impl StatementIndex {
         let Some(bytes) = self.store.get_one(&Self::key(block_number, block_hash)?)? else {
             return Ok(Vec::new());
         };
-        let mut remaining = bytes.as_slice();
+        Self::decode(&bytes)
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Vec<Statement>, KvStoreError> {
+        let mut remaining = bytes;
         let mut statements = Vec::new();
         while !remaining.is_empty() {
             let proto = StatementProto::decode_length_delimited(&mut remaining)
@@ -110,15 +114,33 @@ impl StatementIndex {
         Ok(statements)
     }
 
-    /// The votes of the block `block_hash` at `block_number`.
-    pub fn votes_of(
-        &self,
-        block_number: i64,
-        block_hash: &BlockHash,
-    ) -> Result<Vec<Statement>, KvStoreError> {
-        let mut statements = self.statements_of(block_number, block_hash)?;
-        statements.retain(|statement| matches!(statement, Statement::Vote { .. }));
-        Ok(statements)
+    /// Every row from blocks numbered `from` or above: each block's hash and
+    /// the statements it carries.
+    pub fn rows_from(&self, from: i64) -> Result<Vec<(BlockHash, Vec<Statement>)>, KvStoreError> {
+        const PAGE: usize = 1_024;
+        // Stores order keys by length before bytes, and every key is a
+        // height and a 32-byte hash, so the cursor is the greatest key one
+        // height below `from`.
+        let mut after: Option<Vec<u8>> = (from > 0).then(|| {
+            let mut cursor = u64::try_from(from - 1)
+                .expect("a positive height less one fits u64")
+                .to_be_bytes()
+                .to_vec();
+            cursor.extend_from_slice(&[0xFF; 32]);
+            cursor
+        });
+        let mut rows = Vec::new();
+        loop {
+            let page = self.store.scan_page(after.as_deref(), PAGE)?;
+            for (key, value) in &page.rows {
+                let hash: BlockHash = key[8..].to_vec().into();
+                rows.push((hash, Self::decode(value)?));
+            }
+            match page.next {
+                Some(next) => after = Some(next),
+                None => return Ok(rows),
+            }
+        }
     }
 }
 
@@ -160,23 +182,32 @@ mod tests {
         block
     }
 
+    /// A block's recovery statements are read back by its height and hash,
+    /// and every row from a height up by height.
     #[test]
     fn a_block_s_statements_are_read_back_by_its_height_and_hash() {
         let index = StatementIndex::in_memory();
         let block = block_at(12, vec![commitment(1), vote(4, true), commitment(5)]);
         let plain = block_at(13, Vec::new());
-        index.record(&block).unwrap();
-        index.record(&plain).unwrap();
+        let above = block_at(256, vec![vote(6, false)]);
+        let below = block_at(11, vec![vote(7, true)]);
+        for recorded in [&block, &plain, &above, &below] {
+            index.record(recorded).unwrap();
+        }
 
         assert_eq!(index.commitments_of(12, &block.block_hash).unwrap(), vec![
             commitment(1),
             commitment(5)
         ]);
-        assert_eq!(index.votes_of(12, &block.block_hash).unwrap(), vec![vote(
-            4, true
-        )]);
         assert_eq!(index.commitments_of(13, &plain.block_hash).unwrap(), vec![]);
-        assert_eq!(index.votes_of(13, &plain.block_hash).unwrap(), vec![]);
         assert_eq!(index.commitments_of(13, &block.block_hash).unwrap(), vec![]);
+        assert_eq!(index.rows_from(12).unwrap(), vec![
+            (block.block_hash.clone(), vec![
+                commitment(1),
+                vote(4, true),
+                commitment(5)
+            ]),
+            (above.block_hash.clone(), vec![vote(6, false)]),
+        ]);
     }
 }

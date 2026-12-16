@@ -1,11 +1,13 @@
+use std::collections::HashMap;
+
 use block_storage::rust::dag::block_dag_key_value_storage::{BlockDagKeyValueStorage, InsertMode};
 use casper::rust::economics::claims::{required_resolution, ClaimRecord, ClaimTerms, FloorView};
+use casper::rust::economics::vote_tally::Recorded;
 use casper::rust::rholang::runtime::FloorState;
 use casper::rust::safety::clique_oracle::FtThreshold;
 use models::rust::block_implicits::get_random_block;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Bond, ClaimFamily, ClaimId, ClaimOutcome, ClaimResolution, Justification,
-    Statement, SystemDeployData,
+    BlockMessage, Bond, ClaimFamily, ClaimId, ClaimOutcome, ClaimResolution, SystemDeployData,
 };
 use models::rust::validator::Validator;
 use prost::bytes::Bytes;
@@ -67,16 +69,13 @@ fn ejection(target: u8) -> ClaimRecord {
     }
 }
 
-/// A floor and the blocks below it: each vote is cast on the first of
-/// `records` in its voter's latest block in the floor's view, and the floor
-/// itself, numbered `floor_number`, carries `floor_vote`. The floor's state
-/// records `records`, the bonds and withdrawers given, every bonded validator
-/// active, and `grace_ends`.
+/// A floor numbered `floor_number` whose state records `records`, the bonds
+/// and withdrawers given, every bonded validator active, `grace_ends`, and
+/// each of `votes` on the first of `records`: a voter and the records of its
+/// votes, as (sequence number, yea).
 struct Scene<'a> {
     records: Vec<ClaimRecord>,
-    votes: &'a [(u8, bool)],
-    floor_sender: u8,
-    floor_vote: Option<bool>,
+    votes: Vec<(u8, Vec<(i64, bool)>)>,
     floor_number: i64,
     bonds: &'a [(u8, i64)],
     withdrawers: &'a [(u8, i64)],
@@ -87,9 +86,7 @@ impl Default for Scene<'_> {
     fn default() -> Self {
         Self {
             records: vec![ejection(200)],
-            votes: &[],
-            floor_sender: 9,
-            floor_vote: None,
+            votes: Vec::new(),
             floor_number: 2,
             bonds: THREE,
             withdrawers: &[],
@@ -116,30 +113,7 @@ impl Scene<'_> {
             None,
             None,
         );
-        let vote = |yea: bool| Statement::Vote {
-            claim: self.records[0].claim.clone(),
-            yea,
-            testimony: None,
-        };
-        let voter_blocks: Vec<BlockMessage> = self
-            .votes
-            .iter()
-            .map(|(voter, yea)| {
-                let mut voting = block(1, &validator(*voter), &genesis);
-                voting.body.statements = vec![vote(*yea)];
-                voting
-            })
-            .collect();
-        let mut floor = block(self.floor_number, &validator(self.floor_sender), &genesis);
-        floor.justifications = voter_blocks
-            .iter()
-            .map(|voting| Justification {
-                validator: voting.sender.clone(),
-                latest_block_hash: voting.block_hash.clone(),
-            })
-            .collect();
-        floor.body.statements = self.floor_vote.map(vote).into_iter().collect();
-
+        let floor = block(self.floor_number, &validator(9), &genesis);
         let mut kvm = InMemoryStoreManager::new();
         let storage = BlockDagKeyValueStorage::new(&mut kvm)
             .await
@@ -147,10 +121,22 @@ impl Scene<'_> {
         storage
             .insert(&genesis, InsertMode::Approved)
             .expect("genesis");
-        for held in voter_blocks.iter().chain(std::iter::once(&floor)) {
-            storage.insert(held, InsertMode::Normal).expect("block");
-        }
+        storage.insert(&floor, InsertMode::Normal).expect("floor");
         let dag = storage.get_representation().expect("dag");
+        let recorded: Recorded = self
+            .records
+            .iter()
+            .map(|record| (record.claim.clone(), HashMap::new()))
+            .chain(self.records.first().map(|first| {
+                (
+                    first.claim.clone(),
+                    self.votes
+                        .iter()
+                        .map(|(voter, records)| (validator(*voter), records.clone()))
+                        .collect(),
+                )
+            }))
+            .collect();
         let state = FloorState {
             bonds: bonds(self.bonds),
             active_validators: self
@@ -172,6 +158,7 @@ impl Scene<'_> {
             &dag,
             &view,
             &state,
+            &recorded,
             DEADLINE,
             FtThreshold::from_ppm(THRESHOLD_PPM),
         )
@@ -191,6 +178,14 @@ impl Scene<'_> {
     }
 }
 
+/// Each of `votes` recorded once, at sequence number 1.
+fn once(votes: &[(u8, bool)]) -> Vec<(u8, Vec<(i64, bool)>)> {
+    votes
+        .iter()
+        .map(|(voter, yea)| (*voter, vec![(1, *yea)]))
+        .collect()
+}
+
 fn yeas(voters: &[u8]) -> Vec<(u8, bool)> { voters.iter().map(|v| (*v, true)).collect() }
 
 fn nays(voters: &[u8]) -> Vec<(u8, bool)> { voters.iter().map(|v| (*v, false)).collect() }
@@ -206,7 +201,7 @@ async fn a_claim_is_decided_only_at_the_finality_bar() {
         (nays(&[1, 2, 3]), Some(ClaimOutcome::Fail)),
     ] {
         let scene = Scene {
-            votes: &votes,
+            votes: once(&votes),
             ..Scene::default()
         };
         assert_eq!(scene.outcome().await, expected, "{votes:?}");
@@ -233,7 +228,7 @@ async fn a_slashed_voter_is_dropped_and_an_unbonded_one_is_not() {
         ),
     ] {
         let scene = Scene {
-            votes: &votes,
+            votes: once(&votes),
             bonds,
             withdrawers,
             ..Scene::default()
@@ -269,7 +264,7 @@ async fn a_member_that_left_without_voting_is_dropped() {
         (&split[..], &[(1, 1), (2, 1)][..], &[][..], None),
     ] {
         let scene = Scene {
-            votes,
+            votes: once(votes),
             bonds,
             withdrawers,
             ..Scene::default()
@@ -278,22 +273,34 @@ async fn a_member_that_left_without_voting_is_dropped() {
     }
 }
 
-/// Only the electorate frozen into the claim votes on it, and the floor's own
-/// vote is in its view.
+/// Only the electorate frozen into the claim votes on it, and a voter that
+/// cast its vote more than once counts by its latest block; twins of one
+/// sequence number count as a nay.
 #[tokio::test]
-async fn only_the_electorate_votes_and_the_floor_counts_its_own_vote() {
+async fn only_the_electorate_votes_and_a_voters_latest_vote_counts() {
     let outsider = Scene {
-        votes: &[(1, true), (2, true), (4, true)],
+        votes: once(&[(1, true), (2, true), (4, true)]),
         ..Scene::default()
     };
     assert_eq!(outsider.outcome().await, None);
-    let floor_votes = Scene {
-        votes: &[(1, true), (2, true)],
-        floor_sender: 3,
-        floor_vote: Some(true),
+    let changed = Scene {
+        votes: vec![
+            (1, vec![(1, true)]),
+            (2, vec![(1, true)]),
+            (3, vec![(4, true), (2, false)]),
+        ],
         ..Scene::default()
     };
-    assert_eq!(floor_votes.outcome().await, Some(ClaimOutcome::Pass));
+    assert_eq!(changed.outcome().await, Some(ClaimOutcome::Pass));
+    let twins = Scene {
+        votes: vec![
+            (1, vec![(1, true)]),
+            (2, vec![(1, true)]),
+            (3, vec![(3, true), (3, false)]),
+        ],
+        ..Scene::default()
+    };
+    assert_eq!(twins.outcome().await, None);
 }
 
 /// A floor decides a claim whenever its tally crosses, before the deadline
@@ -312,7 +319,7 @@ async fn a_claim_expires_only_at_its_deadline_and_undecided() {
     let votes = yeas(&[1, 2, 3]);
     let at = |floor_number: i64| Scene {
         records: vec![decided.clone(), undecided.clone()],
-        votes: &votes,
+        votes: once(&votes),
         floor_number,
         ..Scene::default()
     };
@@ -400,7 +407,7 @@ async fn a_rejoin_passes_only_at_a_floor_within_its_grace() {
     let votes = yeas(&[1, 2, 3]);
     let at = |floor_number: i64| Scene {
         records: vec![rejoin.clone()],
-        votes: &votes,
+        votes: once(&votes),
         floor_number,
         ..Scene::default()
     };

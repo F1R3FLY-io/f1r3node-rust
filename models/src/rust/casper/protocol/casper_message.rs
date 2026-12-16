@@ -1977,6 +1977,10 @@ pub enum SystemDeployData {
         floor_hash: ByteString,
         floor_number: i64,
     },
+    /// The votes the block carries, each a claim and whether it backs it.
+    RecordVotes {
+        votes: Vec<(ClaimId, bool)>,
+    },
     Empty,
 }
 
@@ -2123,6 +2127,22 @@ impl SystemDeployData {
                     floor_number: resolve.floor_number,
                 })
             }
+            system_deploy_data_proto::SystemDeploy::RecordVotesSystemDeploy(record) => {
+                Ok(Self::RecordVotes {
+                    votes: record
+                        .votes
+                        .into_iter()
+                        .map(|vote| {
+                            Ok((
+                                ClaimId::from_proto(vote.claim.ok_or_else(|| {
+                                    "A recorded vote names no claim".to_string()
+                                })?)?,
+                                vote.yea,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, String>>()?,
+                })
+            }
         }
     }
 
@@ -2172,6 +2192,19 @@ impl SystemDeployData {
                         expiries: expiries.iter().map(ClaimId::to_proto).collect(),
                         floor_hash,
                         floor_number,
+                    },
+                )),
+            },
+            Self::RecordVotes { votes } => SystemDeployDataProto {
+                system_deploy: Some(SystemDeploy::RecordVotesSystemDeploy(
+                    RecordVotesSystemDeployDataProto {
+                        votes: votes
+                            .iter()
+                            .map(|(claim, yea)| RecordedVoteProto {
+                                claim: Some(claim.to_proto()),
+                                yea: *yea,
+                            })
+                            .collect(),
                     },
                 )),
             },
@@ -2683,6 +2716,15 @@ pub enum ClaimFamily {
 }
 
 impl ClaimFamily {
+    /// The family's name in the proof-of-stake contract.
+    pub fn contract_name(self) -> &'static str {
+        match self {
+            Self::Eject => "eject",
+            Self::Rejoin => "rejoin",
+            Self::Overflow => "overflow",
+        }
+    }
+
     fn from_proto(family: i32) -> Result<Self, String> {
         match ClaimFamilyProto::try_from(family) {
             Ok(ClaimFamilyProto::ClaimFamilyEject) => Ok(ClaimFamily::Eject),
@@ -3473,6 +3515,16 @@ mod tests {
             floor_hash: Bytes::from(vec![0x09; 32]),
             floor_number: 12,
         };
+        let recorded = SystemDeployData::RecordVotes {
+            votes: vec![
+                (claim(ClaimFamily::Eject), false),
+                (claim(ClaimFamily::Overflow), true),
+            ],
+        };
+        assert_eq!(
+            SystemDeployData::from_proto(SystemDeployData::to_proto(recorded.clone())).unwrap(),
+            recorded
+        );
         let resolved = resolve(vec![
             ClaimResolution {
                 claim: claim(ClaimFamily::Eject),

@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::casper::MultiParentCasper;
 use casper::rust::economics::bucket_view::LeakyBucketDecision;
-use models::rust::casper::protocol::casper_message::{BlockMessage, ClaimId};
+use casper::rust::economics::vote_tally::VoteTally;
+use models::rust::casper::protocol::casper_message::{
+    BlockMessage, ClaimId, ProcessedSystemDeploy, SystemDeployData,
+};
 use rspace_plus_plus::rspace::history::Either;
 
 use super::support::{
@@ -71,8 +74,9 @@ async fn each_member_votes_once_and_votes_its_view() {
 }
 
 /// A block must cast exactly the votes it owes: withholding one, casting one
-/// twice, voting on a claim that was never opened and voting again on one
-/// already voted on each invalidate it.
+/// twice and voting on a claim that was never opened each invalidate it. A
+/// vote is owed until its floor records it, and voting once it has is
+/// invalid too.
 #[tokio::test]
 async fn a_block_casts_exactly_the_votes_it_owes() {
     let mut nodes = network(3, |_| {}).await;
@@ -102,12 +106,190 @@ async fn a_block_casts_exactly_the_votes_it_owes() {
         assert!(invalid_statement(&verdict), "{case}: {verdict:?}");
     }
 
-    admit_everywhere(&mut nodes[..2], &voting).await;
-    let next = create_by_own_view(&mut nodes[1]).await;
-    assert!(votes(&next).is_empty(), "a vote cast is not owed again");
-    let repeated = resigned(&nodes[1], &with_votes(&next, vec![(claim, true)]));
+    admit_everywhere(&mut nodes, &voting).await;
+    let mut settled = None;
+    for round in 0..40 {
+        let proposer = round % nodes.len();
+        let block = create_by_own_view(&mut nodes[proposer]).await;
+        if proposer == 1 && votes(&block).is_empty() {
+            settled = Some(block);
+            break;
+        }
+        admit_everywhere(&mut nodes, &block).await;
+    }
+    let settled = settled.expect("once its floor records the vote, it is owed no more");
+    let repeated = resigned(&nodes[1], &with_votes(&settled, vec![(claim, true)]));
     let verdict = nodes[0].add_block(repeated).await.expect("process");
     assert!(invalid_statement(&verdict), "repeated: {verdict:?}");
+}
+
+/// `block` re-signed by its sender with `change` applied to its vote record.
+fn with_record(
+    nodes: &[TestNode],
+    sender: usize,
+    block: &BlockMessage,
+    change: impl Fn(&mut Vec<ProcessedSystemDeploy>),
+) -> BlockMessage {
+    let mut changed = block.clone();
+    change(&mut changed.body.system_deploys);
+    resigned(&nodes[sender], &changed)
+}
+
+/// A block records each vote it carries in its state, on that claim and
+/// voter's own channel, with the block's sequence number; a block whose
+/// record differs from its votes, or that records none, is invalid.
+#[tokio::test]
+async fn a_block_records_the_votes_it_carries() {
+    let mut nodes = network(3, |_| {}).await;
+    let target = identity(&nodes[2]);
+    let (_, claims) = open_ejection(&mut nodes, 0, std::slice::from_ref(&target)).await;
+    let voting = until_voting(&mut nodes, 1, own_view).await;
+    assert_eq!(votes(&voting), vec![(claims[0].clone(), false, None)]);
+
+    let flipped = with_record(&nodes, 1, &voting, |deploys| {
+        for deploy in deploys.iter_mut() {
+            if let ProcessedSystemDeploy::Succeeded {
+                system_deploy: SystemDeployData::RecordVotes { votes },
+                ..
+            } = deploy
+            {
+                for (_, yea) in votes.iter_mut() {
+                    *yea = !*yea;
+                }
+            }
+        }
+    });
+    let unrecorded = with_record(&nodes, 1, &voting, |deploys| {
+        deploys.retain(|deploy| {
+            !matches!(deploy, ProcessedSystemDeploy::Succeeded {
+                system_deploy: SystemDeployData::RecordVotes { .. },
+                ..
+            })
+        })
+    });
+    for (case, forged) in [("flipped", flipped), ("unrecorded", unrecorded)] {
+        let verdict = nodes[2].add_block(forged).await.expect("process");
+        assert!(invalid_statement(&verdict), "{case}: {verdict:?}");
+    }
+
+    admit_everywhere(&mut nodes[..2], &voting).await;
+    let recorded = nodes[0]
+        .runtime_manager
+        .recorded_votes(&voting.body.state.post_state_hash, &[(
+            claims[0].clone(),
+            identity(&nodes[1]),
+        )])
+        .await
+        .expect("vote records");
+    assert_eq!(recorded, vec![vec![(i64::from(voting.seq_num), false)]]);
+}
+
+/// Two validators' votes recorded in sibling blocks both survive the block
+/// that merges them: each sits on its own channel, so the two never
+/// conflict.
+#[tokio::test]
+async fn votes_recorded_in_sibling_blocks_both_survive_their_merge() {
+    let mut nodes = network(4, |_| {}).await;
+    let target = identity(&nodes[3]);
+    let (_, claims) = open_ejection(&mut nodes, 0, std::slice::from_ref(&target)).await;
+    let mut siblings = None;
+    for _ in 0..30 {
+        let first = create_by_own_view(&mut nodes[1]).await;
+        let second = create_by_own_view(&mut nodes[2]).await;
+        if !votes(&first).is_empty() && !votes(&second).is_empty() {
+            siblings = Some((first, second));
+            break;
+        }
+        for proposer in 0..nodes.len() {
+            let block = create_by_own_view(&mut nodes[proposer]).await;
+            admit_everywhere(&mut nodes, &block).await;
+        }
+    }
+    let (first, second) = siblings.expect("both voters come to owe the vote");
+    admit_everywhere(&mut nodes, &first).await;
+    admit_everywhere(&mut nodes, &second).await;
+    let merging = create_by_own_view(&mut nodes[0]).await;
+    for sibling in [&first, &second] {
+        assert!(
+            merging
+                .header
+                .parents_hash_list
+                .contains(&sibling.block_hash),
+            "the block merges both siblings"
+        );
+    }
+    admit_everywhere(&mut nodes, &merging).await;
+    let recorded = nodes[3]
+        .runtime_manager
+        .recorded_votes(&merging.body.state.post_state_hash, &[
+            (claims[0].clone(), identity(&nodes[1])),
+            (claims[0].clone(), identity(&nodes[2])),
+        ])
+        .await
+        .expect("vote records");
+    assert_eq!(recorded, vec![
+        vec![(i64::from(first.seq_num), votes(&first)[0].1)],
+        vec![(i64::from(second.seq_num), votes(&second)[0].1)],
+    ]);
+}
+
+/// A node's tally at each floor, carried from the floor before it and read
+/// again only where a vote it holds has not yet landed, equals a full read of
+/// that floor's state, while the claim's votes land floor by floor.
+#[tokio::test]
+async fn the_tally_carried_from_floor_to_floor_equals_a_full_read() {
+    let mut nodes = network(4, |_| {}).await;
+    let target = identity(&nodes[3]);
+    open_ejection(&mut nodes, 0, std::slice::from_ref(&target)).await;
+    let mut landed_counts = Vec::new();
+    for round in 0..24 {
+        let proposer = round % nodes.len();
+        let block = create_by_own_view(&mut nodes[proposer]).await;
+        admit_everywhere(&mut nodes, &block).await;
+
+        let node = &nodes[0];
+        let dag = node.block_dag_storage.get_representation().expect("dag");
+        let floor = node
+            .block_store
+            .get(&dag.last_finalized_block())
+            .expect("block store")
+            .expect("the finalized block is held");
+        let post_state = &floor.body.state.post_state_hash;
+        let state = node
+            .runtime_manager
+            .floor_state(post_state)
+            .await
+            .expect("floor state");
+        let carried = node
+            .runtime_manager
+            .recorded_at(
+                &floor.block_hash,
+                floor.body.state.block_number,
+                post_state,
+                &state.claims,
+            )
+            .await
+            .expect("carried tally");
+        let full = VoteTally::new()
+            .at(
+                &node.runtime_manager,
+                &floor.block_hash,
+                floor.body.state.block_number,
+                post_state,
+                &state.claims,
+            )
+            .await
+            .expect("full read");
+        assert_eq!(*carried, *full, "floor #{}", floor.body.state.block_number);
+        let landed: usize = carried.values().map(|votes| votes.len()).sum();
+        if landed_counts.last() != Some(&landed) {
+            landed_counts.push(landed);
+        }
+    }
+    assert!(
+        landed_counts.len() > 2,
+        "votes landed over several floors: {landed_counts:?}"
+    );
 }
 
 /// When more votes are owed than a block may carry, the oldest claims are
@@ -136,9 +318,9 @@ async fn the_vote_bound_takes_the_oldest_claims_first() {
     admit_everywhere(&mut nodes[1..], &second).await;
 }
 
-/// An equivocator's vote counts on the branch that carries it whichever of
-/// its twins a node received first, so honest nodes judge the next block on
-/// that branch alike.
+/// An equivocator's twins carry different votes; whichever twin a node
+/// received first, honest nodes judge the next block on one branch alike,
+/// since what it owes is read from its floor's state.
 #[tokio::test]
 async fn a_vote_counts_on_its_branch_whichever_twin_arrived_first() {
     let mut nodes = network(3, |_| {}).await;
@@ -154,7 +336,11 @@ async fn a_vote_counts_on_its_branch_whichever_twin_arrived_first() {
     assert_eq!(votes(&twin), vec![(claim, false, None)]);
     admit_everywhere(std::slice::from_mut(&mut nodes[1]), &voting).await;
     let above_voting = create_by_own_view(&mut nodes[1]).await;
-    assert!(votes(&above_voting).is_empty());
+    assert_eq!(
+        votes(&above_voting).len(),
+        1,
+        "the vote is owed until its floor records it"
+    );
 
     let mut verdicts = Vec::new();
     for (judge, first, second) in [(0, &voting, &twin), (2, &twin, &voting)] {
@@ -183,7 +369,7 @@ async fn a_vote_counts_on_its_branch_whichever_twin_arrived_first() {
 
 /// A block that reaches a node late is judged as it would have been on time,
 /// however far the node's finalized floor has moved: what the block owed is
-/// read from votes far below that floor, so none may be dropped.
+/// read from its own floor's state, far below the node's.
 #[tokio::test]
 async fn a_late_block_is_judged_the_same_however_far_the_floor_has_moved() {
     // The claim deadline is an epoch, so a short one keeps the window short.
@@ -195,7 +381,6 @@ async fn a_late_block_is_judged_the_same_however_far_the_floor_has_moved() {
     let voted = until_voting(&mut nodes, 3, own_view).await;
     admit_everywhere(&mut nodes, &voted).await;
     let late_block = create_by_own_view(&mut nodes[3]).await;
-    assert!(votes(&late_block).is_empty());
     let deadline = nodes[0]
         .casper
         .chain_parameters()

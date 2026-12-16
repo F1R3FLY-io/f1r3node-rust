@@ -204,7 +204,7 @@ in {
           pickCommittee!($$initialBonds$$.toList(), *initialActiveCh) |
           for (@initialCommittee  <- initialActiveCh;
                @(true, _) <- moveInitialBondCh) {
-            new stateCh, handoffRecordCh, pendingRewardsInitializedCh, rewardsInfo, calTotalActiveBonds, calTotalBonds,
+            new stateCh, handoffRecordCh, votesRoot, pendingRewardsInitializedCh, rewardsInfo, calTotalActiveBonds, calTotalBonds,
                 accumulateSndNum, accumulateFstOfSndArg, accumulateItemInState, forfeitStake in {
               // Initializes PoS state structure.
               stateCh!({
@@ -1268,6 +1268,45 @@ in {
                         }
                       } else {
                         ackCh!((false, "Invalid system auth token"))
+                      }
+                    }
+                  }
+                } |
+                // Private method which records `votes`, cast by `voter` in its block
+                // with sequence number `sequence`, each on its claim and voter's own
+                // channel, so votes of different voters never touch one channel. A
+                // vote cast again adds a record; the highest sequence number counts.
+                contract PoS(@"recordVotes", @sysAuthToken, @voter, @sequence, @votes, ackCh) = {
+                  new isValidTokenCh, each in {
+                    sysAuthTokenOps!("check", sysAuthToken, *isValidTokenCh) |
+                    for (@isValid <- isValidTokenCh) {
+                      if (isValid) {
+                        contract each(@remaining) = {
+                          match remaining {
+                            [(family, target, openedAt, proposer, yea) ...rest] => {
+                              @(*votesRoot, family, target, openedAt, proposer, voter)!((sequence, yea)) |
+                              each!(rest)
+                            }
+                            _ => ackCh!((true, Nil))
+                          }
+                        } |
+                        each!(votes)
+                      } else {
+                        ackCh!((false, "Invalid system auth token"))
+                      }
+                    }
+                  }
+                } |
+                // Private method which hands the node the name every vote channel is
+                // built on, so it can read votes without running Rholang.
+                contract PoS(@"getVotesRoot", @sysAuthToken, returnCh) = {
+                  new isValidTokenCh in {
+                    sysAuthTokenOps!("check", sysAuthToken, *isValidTokenCh) |
+                    for (@isValid <- isValidTokenCh) {
+                      if (isValid) {
+                        returnCh!(*votesRoot)
+                      } else {
+                        returnCh!(Nil)
                       }
                     }
                   }

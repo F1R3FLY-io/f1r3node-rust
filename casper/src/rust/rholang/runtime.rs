@@ -17,7 +17,8 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{
-    BindPattern, Expr, GPrivate, GUnforgeable, ListParWithRandom, Par, TaggedContinuation,
+    BindPattern, Expr, GPrivate, GSysAuthToken, GUnforgeable, ListParWithRandom, Par,
+    TaggedContinuation,
 };
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
@@ -32,7 +33,9 @@ use models::rust::par_map_type_mapper::ParMapTypeMapper;
 use models::rust::par_set_type_mapper::ParSetTypeMapper;
 use models::rust::sorted_par_hash_set::SortedParHashSet;
 use models::rust::sorted_par_map::SortedParMap;
-use models::rust::utils::new_freevar_par;
+use models::rust::utils::{
+    new_etuple_par, new_freevar_par, new_gbytearray_par, new_gint_par, new_gstring_par,
+};
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
 use prost::Message;
@@ -391,6 +394,12 @@ impl RuntimeOps {
                     mut slash_deploy,
                 ) => {
                     self.play_system_deploy(&current_hash, &mut slash_deploy)
+                        .await?
+                }
+                crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum::RecordVotes(
+                    mut record_deploy,
+                ) => {
+                    self.play_system_deploy(&current_hash, &mut record_deploy)
                         .await?
                 }
                 crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum::ResolveClaims(
@@ -1625,6 +1634,95 @@ impl RuntimeOps {
                 },
             )
             .collect()
+    }
+
+    /// The name PoS builds every vote channel on. Only a holder of the system
+    /// auth token is handed it.
+    pub async fn votes_root(&mut self, hash: &StateHash) -> Result<Par, CasperError> {
+        let token = Par::default().with_unforgeables(vec![GUnforgeable {
+            unf_instance: Some(UnfInstance::GSysAuthTokenBody(GSysAuthToken {})),
+        }]);
+        let query = Compiler::source_to_adt_with_normalizer_env(
+            r#"
+        new return, rl(`rho:registry:lookup`), poSCh, sysAuthToken(`sys:casper:authToken`) in {
+          rl!(`rho:system:pos`, *poSCh) |
+          for(@(_, PoS) <- poSCh) {
+            @PoS!("getVotesRoot", *sysAuthToken, *return)
+          }
+        }
+      "#,
+            HashMap::from([("sys:casper:authToken".to_string(), token)]),
+        )
+        .map_err(|e| CasperError::RuntimeError(format!("votes root query: {e}")))?;
+        let root = self.single_result(&query, hash).await?;
+        if root.unforgeables.len() != 1 || !root.exprs.is_empty() {
+            return Err(CasperError::RuntimeError(format!(
+                "PoS handed a votes root that is no unforgeable name in state {}",
+                PrettyPrinter::build_string_bytes(hash)
+            )));
+        }
+        Ok(root)
+    }
+
+    /// The channel PoS records `voter`'s votes on `claim` on, under `root`.
+    fn vote_channel(root: &Par, claim: &ClaimId, voter: &Validator) -> Par {
+        new_etuple_par(vec![
+            root.clone(),
+            new_gstring_par(claim.family.contract_name().to_string(), Vec::new(), false),
+            new_gbytearray_par(claim.target.to_vec(), Vec::new(), false),
+            new_gint_par(claim.opened_at, Vec::new(), false),
+            new_gbytearray_par(claim.proposer.to_vec(), Vec::new(), false),
+            new_gbytearray_par(voter.to_vec(), Vec::new(), false),
+        ])
+    }
+
+    /// Every vote this runtime's state records for each of `keys`, a claim and
+    /// a voter, as (sequence number, yea), read from the channels PoS writes
+    /// under `root` without running Rholang.
+    pub async fn recorded_votes(
+        &self,
+        root: &Par,
+        keys: &[(ClaimId, Validator)],
+    ) -> Result<Vec<Vec<(i64, bool)>>, CasperError> {
+        let mut recorded = Vec::with_capacity(keys.len());
+        for (claim, voter) in keys {
+            let mut votes = Vec::new();
+            for datum in self
+                .runtime
+                .get_data(&Self::vote_channel(root, claim, voter))
+                .await
+            {
+                let malformed = || {
+                    CasperError::RuntimeError(format!(
+                        "a vote record on {claim:?} by {} is malformed",
+                        PrettyPrinter::build_string_bytes(voter)
+                    ))
+                };
+                let [sent] = datum.a.pars.as_slice() else {
+                    return Err(malformed());
+                };
+                let Some(ExprInstance::ETupleBody(tuple)) =
+                    sent.exprs.first().and_then(|e| e.expr_instance.as_ref())
+                else {
+                    return Err(malformed());
+                };
+                let field = |index: usize| {
+                    tuple
+                        .ps
+                        .get(index)
+                        .and_then(|par| par.exprs.first())
+                        .and_then(|e| e.expr_instance.as_ref())
+                };
+                let (Some(ExprInstance::GInt(sequence)), Some(ExprInstance::GBool(yea))) =
+                    (field(0), field(1))
+                else {
+                    return Err(malformed());
+                };
+                votes.push((*sequence, *yea));
+            }
+            recorded.push(votes);
+        }
+        Ok(recorded)
     }
 
     /// The committee handoff records PoS holds at `hash` for those of `epochs`

@@ -37,7 +37,7 @@ use crate::rust::casper::CasperSnapshot;
 use crate::rust::committee_handoff;
 use crate::rust::economics::bucket_view::{Knowledge, LeakyBucketDecision};
 use crate::rust::economics::claims::{
-    required_resolution, testimony, FloorView, VoteHistory, Voter,
+    owed, recorded_votes, required_resolution, testimony, FloorView,
 };
 use crate::rust::errors::CasperError;
 use crate::rust::finality::block_facts::{held_block_facts, BlockFacts};
@@ -45,6 +45,7 @@ use crate::rust::finality::floor_context::{FloorContext, RetryGateBasis};
 use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::slashing_authorization::{authorized_slash_candidates, checked_next_seq};
 use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
+use crate::rust::util::rholang::costacc::record_votes_deploy::RecordVotesDeploy;
 use crate::rust::util::rholang::costacc::resolve_claims_deploy::ResolveClaimsDeploy;
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
@@ -3558,10 +3559,55 @@ pub async fn create_with_progress(
         system_deploys_converted.push(SystemDeployEnum::Slash(slash_deploy));
     }
 
-    // What the block's floor decides of the claims it records.
+    let own_latest = cited
+        .iter()
+        .find(|justification| justification.validator == own)
+        .map(|justification| justification.latest_block_hash.clone());
+    // The votes the block owes at its floor, recorded in its state, and what
+    // that floor decides of the claims it records.
+    let mut votes: Vec<Statement> = Vec::new();
     if let Some(ctx) = floor_ctx.as_ref() {
         let chain = &casper_snapshot.on_chain_state.chain;
         let floor_state = runtime_manager.floor_state(&ctx.floor_state).await?;
+        let knowledge = Knowledge::of(&floor_state, ctx.floor.block_number);
+        let proposal = decision(&knowledge);
+        let recorded = runtime_manager
+            .recorded_at(
+                &ctx.floor.hash,
+                ctx.floor.block_number,
+                &ctx.floor_state,
+                &floor_state.claims,
+            )
+            .await?;
+        votes = owed(
+            &floor_state.claims,
+            &recorded,
+            &own,
+            next_block_num,
+            chain.leaky_bucket.claim_deadline_blocks,
+        )
+        .into_iter()
+        .take(chain.leaky_bucket.vote_list_bound.get() as usize)
+        .map(|record| {
+            let yea = proposal.votes_yea(record);
+            Statement::Vote {
+                claim: record.claim.clone(),
+                yea,
+                testimony: testimony(record, yea, &knowledge),
+            }
+        })
+        .collect();
+        if !votes.is_empty() {
+            system_deploys_converted.push(SystemDeployEnum::RecordVotes(RecordVotesDeploy {
+                voter: validator_identity.public_key.clone(),
+                sequence: next_seq_num,
+                votes: recorded_votes(&votes),
+                initial_rand: system_deploy_util::generate_record_votes_deploy_random_seed(
+                    Bytes::copy_from_slice(&validator_identity.public_key.bytes),
+                    next_seq_num,
+                ),
+            }));
+        }
         let floor = FloorView::new(
             &casper_snapshot.dag.lookup_unsafe(&ctx.floor.hash)?,
             &floor_state,
@@ -3578,6 +3624,7 @@ pub async fn create_with_progress(
             &casper_snapshot.dag,
             &floor,
             &floor_state,
+            &recorded,
             chain.leaky_bucket.claim_deadline_blocks,
             FtThreshold::from_ppm(chain.fault_tolerance_threshold_ppm),
         )? {
@@ -3787,10 +3834,6 @@ pub async fn create_with_progress(
         );
     }
 
-    let own_latest = cited
-        .iter()
-        .find(|justification| justification.validator == own)
-        .map(|justification| justification.latest_block_hash.clone());
     let intents = block_store.recovery_intents()?;
     let owed = crate::rust::recovery::owed_commitments(
         &own,
@@ -3816,33 +3859,6 @@ pub async fn create_with_progress(
         }
     }
     let commitments = owed.restated.into_iter().chain(owed.made);
-    // The block is judged against its own floor, so it votes on what that
-    // floor records.
-    let floor_state = runtime_manager.floor_state(&ctx.floor_state).await?;
-    let knowledge = Knowledge::of(&floor_state, ctx.floor.block_number);
-    let proposal = decision(&knowledge);
-    let leaky_bucket = &casper_snapshot.on_chain_state.chain.leaky_bucket;
-    let votes: Vec<Statement> = VoteHistory::new(&casper_snapshot.dag)
-        .owed(
-            &floor_state.claims,
-            &Voter {
-                validator: &own,
-                last_own_block: own_latest.as_ref(),
-                block_number: block_data.block_number,
-            },
-            leaky_bucket.claim_deadline_blocks,
-        )?
-        .into_iter()
-        .take(leaky_bucket.vote_list_bound.get() as usize)
-        .map(|record| {
-            let yea = proposal.votes_yea(record);
-            Statement::Vote {
-                claim: record.claim.clone(),
-                yea,
-                testimony: testimony(record, yea, &knowledge),
-            }
-        })
-        .collect();
     let statements: Vec<Statement> = statements
         .into_iter()
         .chain(commitments)

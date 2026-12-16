@@ -47,13 +47,11 @@ fn map_par(entries: HashMap<Par, Par>) -> Par {
 
 /// The fields that name `claim` to the contract.
 fn claim_fields(claim: &ClaimId) -> HashMap<Par, Par> {
-    let family = match claim.family {
-        ClaimFamily::Eject => "eject",
-        ClaimFamily::Rejoin => "rejoin",
-        ClaimFamily::Overflow => "overflow",
-    };
     HashMap::from([
-        (string_par("family"), string_par(family)),
+        (
+            string_par("family"),
+            string_par(claim.family.contract_name()),
+        ),
         (
             string_par("target"),
             new_gbytearray_par(claim.target.to_vec(), Vec::new(), false),

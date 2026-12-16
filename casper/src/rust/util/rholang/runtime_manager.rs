@@ -13,7 +13,7 @@ use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::block::state_hash::{StateHash, StateHashSerde};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
+    Bond, ClaimId, DeployData, Event, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
     SystemDeployData,
 };
 use models::rust::deploy_parameters::DeployParameter;
@@ -283,6 +283,10 @@ pub struct RuntimeManager {
     pub floor_state_cache: Arc<BoundedCache<StateHash, FloorState>>,
     pub recorded_epochs_cache: Arc<BoundedCache<StateHash, std::collections::BTreeSet<i64>>>,
     pub committees_cache: Arc<BoundedCache<StateHash, std::collections::BTreeMap<i64, Vec<Bond>>>>,
+    /// The name PoS builds every vote channel on, fixed at genesis.
+    votes_root: Arc<std::sync::OnceLock<Par>>,
+    /// The votes each floor's state records, as this node has read them.
+    vote_tally: Arc<crate::rust::economics::vote_tally::VoteTally>,
     /// Cache for merged parent post-state computation keyed by parent-set snapshot context.
     pub parents_post_state_cache:
         Arc<BoundedCache<ParentsPostStateCacheKey, ParentsPostStateCacheVal>>,
@@ -1214,6 +1218,44 @@ impl RuntimeManager {
         Ok(computed)
     }
 
+    /// The votes this node has seen cast, which tell it where a floor's
+    /// records may have changed since an earlier floor.
+    pub fn vote_tally(&self) -> &crate::rust::economics::vote_tally::VoteTally { &self.vote_tally }
+
+    /// The votes the state of the finalized block `floor`, numbered
+    /// `floor_number` with post-state `floor_state`, records on each of
+    /// `open`, the claims open there.
+    pub async fn recorded_at(
+        &self,
+        floor: &BlockHash,
+        floor_number: i64,
+        floor_state: &StateHash,
+        open: &[crate::rust::economics::claims::ClaimRecord],
+    ) -> Result<Arc<crate::rust::economics::vote_tally::Recorded>, CasperError> {
+        self.vote_tally
+            .at(self, floor, floor_number, floor_state, open)
+            .await
+    }
+
+    /// Every vote `hash` records for each of `keys`, a claim and a voter, as
+    /// (sequence number, yea), read straight from the channels PoS writes.
+    pub async fn recorded_votes(
+        &self,
+        hash: &StateHash,
+        keys: &[(ClaimId, Validator)],
+    ) -> Result<Vec<Vec<(i64, bool)>>, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        let mut ops = RuntimeOps::new(runtime);
+        let root = match self.votes_root.get() {
+            Some(root) => root.clone(),
+            None => {
+                let root = ops.votes_root(hash).await?;
+                self.votes_root.get_or_init(|| root).clone()
+            }
+        };
+        ops.recorded_votes(&root, keys).await
+    }
+
     pub async fn handoff_records(
         &self,
         hash: &StateHash,
@@ -1744,6 +1786,8 @@ impl RuntimeManager {
             floor_state_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             recorded_epochs_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             committees_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            votes_root: Arc::default(),
+            vote_tally: Arc::default(),
             parents_post_state_cache: Arc::new(BoundedCache::new(
                 Self::MAX_PARENTS_POST_STATE_CACHE_ENTRIES,
             )),

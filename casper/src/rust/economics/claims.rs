@@ -14,6 +14,7 @@ use num_bigint::BigInt;
 use shared::rust::token_amount::TokenAmount;
 
 use super::bucket_view::{Knowledge, LeakyBucketParams};
+use super::vote_tally::{counted_vote, Recorded};
 use crate::rust::errors::CasperError;
 use crate::rust::rholang::runtime::FloorState;
 use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
@@ -58,94 +59,31 @@ impl ClaimRecord {
     }
 }
 
-/// A validator proposing a block: the block it last proposed, and the number
-/// of the block it is proposing.
-pub struct Voter<'a> {
-    pub validator: &'a Validator,
-    pub last_own_block: Option<&'a BlockHash>,
-    pub block_number: i64,
-}
-
-/// The votes held blocks carry, read from the DAG's statement index.
-pub struct VoteHistory<'a> {
-    dag: &'a KeyValueDagRepresentation,
-}
-
-impl<'a> VoteHistory<'a> {
-    pub fn new(dag: &'a KeyValueDagRepresentation) -> Self { Self { dag } }
-
-    /// The vote `voter` cast on each of `claims` in `at` or in a block below
-    /// it on `voter`'s own chain, the latest where it voted more than once. A
-    /// vote on another branch of an equivocating voter does not count. A vote
-    /// on a claim sits in a block numbered above the one that opened it, so
-    /// the walk stops there.
-    pub fn votes_at_or_below<'c>(
-        &self,
-        voter: &Validator,
-        at: &BlockHash,
-        claims: impl IntoIterator<Item = &'c ClaimId>,
-    ) -> Result<HashMap<&'c ClaimId, bool>, CasperError> {
-        let claims: Vec<&'c ClaimId> = claims.into_iter().collect();
-        let mut votes = HashMap::new();
-        let Some(lowest_opened) = claims.iter().map(|claim| claim.opened_at).min() else {
-            return Ok(votes);
-        };
-        let mut cursor = at.clone();
-        loop {
-            let metadata = self.dag.lookup_unsafe(&cursor)?;
-            if metadata.block_number <= lowest_opened || metadata.sender != *voter {
-                break;
-            }
-            for statement in self
-                .dag
-                .statements
-                .votes_of(metadata.block_number, &cursor)?
-            {
-                if let Statement::Vote { claim, yea, .. } = statement {
-                    if let Some(claim) = claims.iter().find(|wanted| ***wanted == claim) {
-                        votes.entry(*claim).or_insert(yea);
-                    }
-                }
-            }
-            match self.dag.self_justification(&cursor)? {
-                Some(next) => cursor = next,
-                None => break,
-            }
-        }
-        Ok(votes)
-    }
-
-    /// The claims `voter` owes a vote on among `records`, those its block's
-    /// floor holds: every one open at that block that `voter` may vote on and
-    /// has not voted on, oldest first.
-    pub fn owed<'r>(
-        &self,
-        records: &'r [ClaimRecord],
-        voter: &Voter,
-        claim_deadline: i64,
-    ) -> Result<Vec<&'r ClaimRecord>, CasperError> {
-        let eligible: Vec<&ClaimRecord> = records
-            .iter()
-            .filter(|record| {
-                record.is_open_at(voter.block_number, claim_deadline)
-                    && record.may_vote(voter.validator)
-            })
-            .collect();
-        let voted = match voter.last_own_block {
-            Some(at) => self.votes_at_or_below(
-                voter.validator,
-                at,
-                eligible.iter().map(|record| &record.claim),
-            )?,
-            None => HashMap::new(),
-        };
-        let mut owed: Vec<&ClaimRecord> = eligible
-            .into_iter()
-            .filter(|record| !voted.contains_key(&record.claim))
-            .collect();
-        owed.sort_by(oldest_first);
-        Ok(owed)
-    }
+/// The claims `voter` owes a vote on in a block numbered `block_number`, among
+/// `records`, the claims its floor holds, whose votes that floor's state
+/// records as `recorded`: every one open at that block that `voter` may vote
+/// on and of which the floor records no vote of `voter`, oldest first. A vote
+/// is cast again until a floor records it, so a vote a merge drops is cast
+/// once more.
+pub fn owed<'r>(
+    records: &'r [ClaimRecord],
+    recorded: &Recorded,
+    voter: &Validator,
+    block_number: i64,
+    claim_deadline: i64,
+) -> Vec<&'r ClaimRecord> {
+    let mut owed: Vec<&ClaimRecord> = records
+        .iter()
+        .filter(|record| {
+            record.is_open_at(block_number, claim_deadline)
+                && record.may_vote(voter)
+                && !recorded
+                    .get(&record.claim)
+                    .is_some_and(|votes| votes.contains_key(voter))
+        })
+        .collect();
+    owed.sort_by(oldest_first);
+    owed
 }
 
 fn oldest_first(a: &&ClaimRecord, b: &&ClaimRecord) -> std::cmp::Ordering {
@@ -164,31 +102,27 @@ fn oldest_first(a: &&ClaimRecord, b: &&ClaimRecord) -> std::cmp::Ordering {
 }
 
 /// Why `block`'s votes are wrong, if they are, against `floor`, the state of
-/// its finalized floor numbered `floor_number`: it must vote on exactly the
-/// oldest claims it owes there, as many as the vote list bound allows, once
-/// each, and each vote must carry exactly the testimony that floor calls for.
+/// its finalized floor numbered `floor_number`, which records `recorded`: it
+/// must vote on exactly the oldest claims it owes there, as many as the vote
+/// list bound allows, once each, and each vote must carry exactly the
+/// testimony that floor calls for.
 pub fn vote_fault(
     block: &BlockMessage,
-    dag: &KeyValueDagRepresentation,
     floor: &FloorState,
     floor_number: i64,
+    recorded: &Recorded,
     params: &LeakyBucketParams,
-) -> Result<Option<&'static str>, CasperError> {
-    let last_own_block = block
-        .justifications
-        .iter()
-        .find(|justification| justification.validator == block.sender)
-        .map(|justification| &justification.latest_block_hash);
-    let voter = Voter {
-        validator: &block.sender,
-        last_own_block,
-        block_number: block.body.state.block_number,
-    };
-    let required: Vec<&ClaimRecord> = VoteHistory::new(dag)
-        .owed(&floor.claims, &voter, params.claim_deadline_blocks)?
-        .into_iter()
-        .take(params.vote_list_bound.get() as usize)
-        .collect();
+) -> Option<&'static str> {
+    let required: Vec<&ClaimRecord> = owed(
+        &floor.claims,
+        recorded,
+        &block.sender,
+        block.body.state.block_number,
+        params.claim_deadline_blocks,
+    )
+    .into_iter()
+    .take(params.vote_list_bound.get() as usize)
+    .collect();
     let knowledge = Knowledge::of(floor, floor_number);
     let mut voted: Vec<&ClaimId> = Vec::new();
     for statement in &block.body.statements {
@@ -201,22 +135,31 @@ pub fn vote_fault(
             continue;
         };
         let Some(record) = required.iter().find(|record| record.claim == *claim) else {
-            return Ok(Some("it votes on a claim it does not owe a vote on"));
+            return Some("it votes on a claim it does not owe a vote on");
         };
         if voted.contains(&claim) {
-            return Ok(Some("it votes twice on one claim"));
+            return Some("it votes twice on one claim");
         }
         voted.push(claim);
         if *carried != testimony(record, *yea, &knowledge) {
-            return Ok(Some(
-                "a vote carries testimony other than its floor calls for",
-            ));
+            return Some("a vote carries testimony other than its floor calls for");
         }
     }
     if voted.len() < required.len() {
-        return Ok(Some("it withholds a vote it owes"));
+        return Some("it withholds a vote it owes");
     }
-    Ok(None)
+    None
+}
+
+/// The votes among `statements`, as a block records them in its state.
+pub fn recorded_votes(statements: &[Statement]) -> Vec<(ClaimId, bool)> {
+    statements
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::Vote { claim, yea, .. } => Some((claim.clone(), *yea)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// What a finalized floor shows: each validator's latest block in its view,
@@ -335,92 +278,82 @@ pub fn tally(
     }
 }
 
-impl VoteHistory<'_> {
-    /// The outcome the votes visible at `floor` give each claim that floor may
-    /// decide, oldest claim first, per [`tally`].
-    pub fn resolutions(
-        &self,
-        records: &[ClaimRecord],
-        floor: &FloorView,
-        threshold: FtThreshold,
-    ) -> Result<Vec<ClaimResolution>, CasperError> {
-        let mut open: Vec<&ClaimRecord> = records
-            .iter()
-            .filter(|record| record.is_decidable_at(floor.number))
-            .collect();
-        open.sort_by(oldest_first);
+/// The outcome the votes `recorded` at `floor` give each claim of `records`
+/// that floor may decide, oldest claim first, per [`tally`].
+pub fn resolutions(
+    dag: &KeyValueDagRepresentation,
+    records: &[ClaimRecord],
+    floor: &FloorView,
+    recorded: &Recorded,
+    threshold: FtThreshold,
+) -> Result<Vec<ClaimResolution>, CasperError> {
+    let mut open: Vec<&ClaimRecord> = records
+        .iter()
+        .filter(|record| record.is_decidable_at(floor.number))
+        .collect();
+    open.sort_by(oldest_first);
 
-        let mut claims_by_voter: HashMap<Validator, Vec<&ClaimId>> = HashMap::new();
-        for record in &open {
-            for bond in counted(&record.electorate, &floor.slashed) {
-                claims_by_voter
-                    .entry(bond.validator.clone())
-                    .or_default()
-                    .push(&record.claim);
-            }
-        }
-        let mut votes: HashMap<(&ClaimId, Validator), bool> = HashMap::new();
-        for (voter, claims) in claims_by_voter {
-            let Some(latest) = floor.latest.get(&voter) else {
-                continue;
-            };
-            for (claim, yea) in self.votes_at_or_below(&voter, latest, claims)? {
-                votes.insert((claim, voter.clone()), yea);
-            }
-        }
-
-        let mut resolutions = Vec::new();
-        for record in open {
-            let Some(outcome) = tally(
-                &record.electorate,
-                &floor.slashed,
-                &floor.seated,
-                threshold,
-                |voter| votes.get(&(&record.claim, voter.clone())).copied(),
-            ) else {
-                continue;
-            };
-            let mut resolution = ClaimResolution {
-                claim: record.claim.clone(),
-                outcome,
-                from_sequence: None,
-            };
-            if resolution.freezes_target() {
-                resolution.from_sequence = Some(self.sequence_at(&resolution.claim.target, floor)?);
-            }
-            resolutions.push(resolution);
-        }
-        Ok(resolutions)
-    }
-
-    /// `validator`'s sequence number in its latest block at `floor`, or 0 if
-    /// the floor holds no block of its own: its slot then holds genesis or
-    /// another sender's block, and every block it signs is above 0.
-    fn sequence_at(&self, validator: &Validator, floor: &FloorView) -> Result<i64, CasperError> {
-        let Some(latest) = floor.latest.get(validator) else {
-            return Ok(0);
+    let mut resolutions = Vec::new();
+    for record in open {
+        let votes = recorded.get(&record.claim);
+        let Some(outcome) = tally(
+            &record.electorate,
+            &floor.slashed,
+            &floor.seated,
+            threshold,
+            |voter| {
+                votes
+                    .and_then(|votes| votes.get(voter))
+                    .and_then(|records| counted_vote(records))
+            },
+        ) else {
+            continue;
         };
-        let metadata = self.dag.lookup_unsafe(latest)?;
-        Ok(if metadata.sender == *validator {
-            i64::from(metadata.sequence_number)
-        } else {
-            0
-        })
+        let mut resolution = ClaimResolution {
+            claim: record.claim.clone(),
+            outcome,
+            from_sequence: None,
+        };
+        if resolution.freezes_target() {
+            resolution.from_sequence = Some(sequence_at(dag, &resolution.claim.target, floor)?);
+        }
+        resolutions.push(resolution);
     }
+    Ok(resolutions)
 }
 
-/// What a block whose floor is `floor`, holding `state`, must resolve: the
-/// claims whose tally crossed there, the ejected validators whose grace that
-/// floor has passed, and the claims whose deadline it has reached undecided.
-/// Nothing when it must resolve nothing.
+/// `validator`'s sequence number in its latest block at `floor`, or 0 if the
+/// floor holds no block of its own: its slot then holds genesis or another
+/// sender's block, and every block it signs is above 0.
+fn sequence_at(
+    dag: &KeyValueDagRepresentation,
+    validator: &Validator,
+    floor: &FloorView,
+) -> Result<i64, CasperError> {
+    let Some(latest) = floor.latest.get(validator) else {
+        return Ok(0);
+    };
+    let metadata = dag.lookup_unsafe(latest)?;
+    Ok(if metadata.sender == *validator {
+        i64::from(metadata.sequence_number)
+    } else {
+        0
+    })
+}
+
+/// What a block whose floor is `floor`, holding `state` and recording
+/// `recorded`, must resolve: the claims whose tally crossed there, the
+/// ejected validators whose grace that floor has passed, and the claims whose
+/// deadline it has reached undecided. Nothing when it must resolve nothing.
 pub fn required_resolution(
     dag: &KeyValueDagRepresentation,
     floor: &FloorView,
     state: &FloorState,
+    recorded: &Recorded,
     claim_deadline: i64,
     threshold: FtThreshold,
 ) -> Result<Option<SystemDeployData>, CasperError> {
-    let resolutions = VoteHistory::new(dag).resolutions(&state.claims, floor, threshold)?;
+    let resolutions = resolutions(dag, &state.claims, floor, recorded, threshold)?;
     let mut grace_expiries: Vec<Validator> = state
         .grace_ends
         .iter()

@@ -367,13 +367,22 @@ async fn statement_fault(
     let required_resolution = match floor {
         Some(floor) => {
             let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
+            let recorded = this
+                .runtime_manager
+                .recorded_at(
+                    &floor.floor.hash,
+                    floor.floor.block_number,
+                    &floor.floor_state,
+                    &state.claims,
+                )
+                .await?;
             if let Some(fault) = crate::rust::economics::claims::vote_fault(
                 block,
-                snapshot.dag(),
                 &state,
                 floor.floor.block_number,
+                &recorded,
                 &chain.leaky_bucket,
-            )? {
+            ) {
                 return Ok(Some(fault));
             }
             crate::rust::economics::claims::required_resolution(
@@ -383,6 +392,7 @@ async fn statement_fault(
                     &state,
                 ),
                 &state,
+                &recorded,
                 chain.leaky_bucket.claim_deadline_blocks,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
                     chain.fault_tolerance_threshold_ppm,
@@ -412,6 +422,27 @@ async fn statement_fault(
         return Ok(Some(
             "its claim resolutions are not those its floor calls for",
         ));
+    }
+    let votes = crate::rust::economics::claims::recorded_votes(&block.body.statements);
+    let records: Vec<&Vec<_>> = block
+        .body
+        .system_deploys
+        .iter()
+        .filter_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy: SystemDeployData::RecordVotes { votes },
+                ..
+            } => Some(votes),
+            _ => None,
+        })
+        .collect();
+    let records_its_votes = match records.as_slice() {
+        [] => votes.is_empty(),
+        [recorded] => !votes.is_empty() && **recorded == votes,
+        _ => false,
+    };
+    if !records_its_votes {
+        return Ok(Some("it does not record exactly the votes it carries"));
     }
     if !block
         .body

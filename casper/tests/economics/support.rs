@@ -323,13 +323,32 @@ pub async fn state_of(node: &TestNode, block: &BlockMessage) -> Arc<FloorState> 
         .expect("post-state read")
 }
 
-/// `block` with `votes` in place of the votes it carries.
+/// `block` with `votes` in place of the votes it carries, recording them in
+/// its state as a proposer casting them would.
 pub fn with_votes(block: &BlockMessage, votes: Vec<(ClaimId, bool)>) -> BlockMessage {
     let mut changed = block.clone();
     changed
         .body
         .statements
         .retain(|statement| !matches!(statement, Statement::Vote { .. }));
+    changed.body.system_deploys.retain(|deploy| {
+        !matches!(deploy, ProcessedSystemDeploy::Succeeded {
+            system_deploy: SystemDeployData::RecordVotes { .. },
+            ..
+        })
+    });
+    if !votes.is_empty() {
+        let before_close = changed.body.system_deploys.len() - 1;
+        changed
+            .body
+            .system_deploys
+            .insert(before_close, ProcessedSystemDeploy::Succeeded {
+                event_list: Vec::new(),
+                system_deploy: SystemDeployData::RecordVotes {
+                    votes: votes.clone(),
+                },
+            });
+    }
     changed
         .body
         .statements

@@ -576,7 +576,18 @@ message SystemDeployDataProto{
     SlashSystemDeployDataProto slashSystemDeploy = 1;
     CloseBlockSystemDeployDataProto closeBlockSystemDeploy = 2;
     ResolveClaimsSystemDeployDataProto resolveClaimsSystemDeploy = 3;
+    RecordVotesSystemDeployDataProto recordVotesSystemDeploy = 4;
   }
+}
+
+message RecordedVoteProto {
+  ClaimIdProto claim = 1;
+  bool yea           = 2;
+}
+
+// The votes a block carries, recorded in its state.
+message RecordVotesSystemDeployDataProto {
+  repeated RecordedVoteProto votes = 1;
 }
 
 enum ClaimOutcomeProto {

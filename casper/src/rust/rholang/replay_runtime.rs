@@ -687,6 +687,35 @@ impl ReplayRuntimeOps {
                 Ok(map)
             }
 
+            SystemDeployData::RecordVotes { votes } => {
+                let mut record_deploy =
+                    crate::rust::util::rholang::costacc::record_votes_deploy::RecordVotesDeploy {
+                        voter: block_data.sender.clone(),
+                        sequence: block_data.seq_num,
+                        votes: votes.clone(),
+                        initial_rand: system_deploy_util::generate_record_votes_deploy_random_seed(
+                            block_data.sender.bytes.clone(),
+                            block_data.seq_num,
+                        ),
+                    };
+
+                self.rig_system_deploy(processed_system_deploy).await?;
+                let (_, eval_result) = self
+                    .replay_system_deploy_internal(&mut record_deploy, &None)
+                    .await?;
+
+                self.discard_event_log("record-votes-system-deploy", false)
+                    .await;
+
+                let map = self
+                    .runtime_ops
+                    .get_number_channels_data(&eval_result.mergeable)
+                    .await?;
+                self.check_replay_data_with_fix(eval_result.errors.is_empty())
+                    .await?;
+                Ok(map)
+            }
+
             SystemDeployData::Empty => Err(CasperError::ReplayFailure(
                 ReplayFailure::internal_error("Expected system deploy".to_string()),
             )),

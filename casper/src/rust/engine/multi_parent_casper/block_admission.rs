@@ -293,6 +293,7 @@ pub(crate) async fn admit_handle_valid_block(
             &parents,
             fresh,
         ));
+    this.runtime_manager.vote_tally().observe(block);
 
     // A block of this node's validator in the DAG answers the recovery
     // intents its commitments are for.

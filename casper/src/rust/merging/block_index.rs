@@ -184,6 +184,11 @@ pub fn new(
                             DeployIndex::SYS_RESOLVE_CLAIMS_DEPLOY_COST,
                         )
                     }
+                    SystemDeployData::RecordVotes { .. } => {
+                        let mut sig_bytes = block_hash.to_vec();
+                        sig_bytes.extend_from_slice(DeployIndex::SYS_RECORD_VOTES_DEPLOY_ID);
+                        (sig_bytes.into(), DeployIndex::SYS_RECORD_VOTES_DEPLOY_COST)
+                    }
                     SystemDeployData::Empty => {
                         let mut sig_bytes = block_hash.to_vec();
                         sig_bytes.extend_from_slice(DeployIndex::SYS_EMPTY_DEPLOY_ID);

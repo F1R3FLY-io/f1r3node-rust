@@ -361,11 +361,25 @@ pub struct ResolveClaimsSystemDeployDataSerde {
     pub resolution: Option<models::casper::ResolveClaimsSystemDeployDataProto>,
 }
 
+/// The votes a block recorded in its state, as their protobuf encoding.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RecordVotesSystemDeployDataSerde {
+    #[serde(
+        rename = "votes",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub votes: Option<models::casper::RecordVotesSystemDeployDataProto>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub enum SystemDeployDataSerde {
     SlashSystemDeploy(SlashSystemDeployDataSerde),
     CloseBlockSystemDeploy(CloseBlockSystemDeployDataSerde),
     ResolveClaimsSystemDeploy(ResolveClaimsSystemDeployDataSerde),
+    RecordVotesSystemDeploy(RecordVotesSystemDeployDataSerde),
 }
 
 impl From<SystemDeployDataProto> for SystemDeployDataSerde {
@@ -385,6 +399,13 @@ impl From<SystemDeployDataProto> for SystemDeployDataSerde {
                 ),
             ) => Self::ResolveClaimsSystemDeploy(ResolveClaimsSystemDeployDataSerde {
                 resolution: Some(resolve),
+            }),
+            Some(
+                models::casper::system_deploy_data_proto::SystemDeploy::RecordVotesSystemDeploy(
+                    record,
+                ),
+            ) => Self::RecordVotesSystemDeploy(RecordVotesSystemDeployDataSerde {
+                votes: Some(record),
             }),
             None => Self::CloseBlockSystemDeploy(CloseBlockSystemDeployDataSerde {
                 handoff_record: None,
@@ -408,6 +429,9 @@ impl From<SystemDeployDataSerde> for SystemDeployDataProto {
             ),
             SystemDeployDataSerde::ResolveClaimsSystemDeploy(resolve) => resolve.resolution.map(
                 models::casper::system_deploy_data_proto::SystemDeploy::ResolveClaimsSystemDeploy,
+            ),
+            SystemDeployDataSerde::RecordVotesSystemDeploy(record) => record.votes.map(
+                models::casper::system_deploy_data_proto::SystemDeploy::RecordVotesSystemDeploy,
             ),
         };
         Self { system_deploy }
