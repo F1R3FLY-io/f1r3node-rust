@@ -24,7 +24,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     Bond, ClaimFamily, ClaimId, DeployData, Event, FreezeInterval, HandoffRecord, ProcessedDeploy,
-    ProcessedSystemDeploy, Rejoin, SystemDeployData,
+    ProcessedSystemDeploy, Rejoin,
 };
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::normalizer_env::normalizer_env_from_deploy;
@@ -69,10 +69,8 @@ use crate::rust::metrics_constants::{
 };
 use crate::rust::rholang::types::eval_collector::EvalCollector;
 use crate::rust::util::event_converter;
-use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
 use crate::rust::util::rholang::costacc::pre_charge_deploy::PreChargeDeploy;
 use crate::rust::util::rholang::costacc::refund_deploy::RefundDeploy;
-use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 use crate::rust::util::rholang::system_deploy::SystemDeployTrait;
 use crate::rust::util::rholang::system_deploy_result::SystemDeployResult;
 use crate::rust::util::rholang::system_deploy_user_error::{
@@ -306,24 +304,6 @@ fn system_deploy_consume_all_pattern() -> BindPattern {
         patterns: vec![new_freevar_par(0, Vec::new())],
         remainder: None,
         free_count: 1,
-    }
-}
-
-/// Diagnostic label for a system deploy (closeBlock / slash / precharge /
-/// refund). Called lazily inside tracing field evaluation, so it costs nothing
-/// unless the event is enabled.
-fn system_deploy_kind<S: SystemDeployTrait>(sd: &S) -> &'static str {
-    let any = sd.as_any();
-    if any.downcast_ref::<CloseBlockDeploy>().is_some() {
-        "closeBlock"
-    } else if any.downcast_ref::<SlashDeploy>().is_some() {
-        "slash"
-    } else if any.downcast_ref::<PreChargeDeploy>().is_some() {
-        "precharge"
-    } else if any.downcast_ref::<RefundDeploy>().is_some() {
-        "refund"
-    } else {
-        "other"
     }
 }
 
@@ -1049,38 +1029,13 @@ impl RuntimeOps {
         match result {
             Either::Right(system_deploy_result) => {
                 let mcl = self.get_number_channels_data(&mergeable_channels).await?;
-                if let Some(SlashDeploy {
-                    evidence,
-                    pk,
-                    initial_rand: _,
-                }) = system_deploy.as_any().downcast_ref::<SlashDeploy>()
-                {
-                    Ok(SystemDeployResult::play_succeeded(
-                        final_state_hash,
-                        event_log,
-                        SystemDeployData::create_slash(evidence.clone(), pk.clone()),
-                        mcl,
-                        system_deploy_result,
-                    ))
-                } else if let Some(close) =
-                    system_deploy.as_any().downcast_ref::<CloseBlockDeploy>()
-                {
-                    Ok(SystemDeployResult::play_succeeded(
-                        final_state_hash,
-                        event_log,
-                        SystemDeployData::create_close(close.handoff_record.clone()),
-                        mcl,
-                        system_deploy_result,
-                    ))
-                } else {
-                    Ok(SystemDeployResult::play_succeeded(
-                        final_state_hash,
-                        event_log,
-                        SystemDeployData::Empty,
-                        mcl,
-                        system_deploy_result,
-                    ))
-                }
+                Ok(SystemDeployResult::play_succeeded(
+                    final_state_hash,
+                    event_log,
+                    system_deploy.recorded_form(),
+                    mcl,
+                    system_deploy_result,
+                ))
             }
 
             Either::Left(usr_err) => Ok(SystemDeployResult::play_failed(event_log, usr_err)),
@@ -1131,7 +1086,7 @@ impl RuntimeOps {
         &mut self,
         system_deploy: &mut S,
     ) -> Result<SysEvalResult<S>, CasperError> {
-        tracing::debug!(target: "f1r3fly.casper.replay_rho_runtime", kind = system_deploy_kind(system_deploy), "eval_system_deploy ENTER (eval system source, then consume its result)");
+        tracing::debug!(target: "f1r3fly.casper.replay_rho_runtime", kind = system_deploy.label(), "eval_system_deploy ENTER (eval system source, then consume its result)");
         let wrapper_pre_start = Instant::now();
         if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
             tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "start", rss_kb);
@@ -1184,7 +1139,7 @@ impl RuntimeOps {
                 // INSTRUMENT (temporary): dump the leftover replay COMMs — names
                 // the consume the closeBlock stalled on at replay.
                 if let Err(e) = self.runtime.check_replay_data().await {
-                    tracing::error!(target: "f1r3fly.casper.replay_block", kind = system_deploy_kind(system_deploy), "system-deploy ConsumeFailed replay stall (THIS is the deploy that returned None): {}", e);
+                    tracing::error!(target: "f1r3fly.casper.replay_block", kind = system_deploy.label(), "system-deploy ConsumeFailed replay stall (THIS is the deploy that returned None): {}", e);
                 }
                 Err(CasperError::SystemRuntimeError(
                     SystemDeployPlatformFailure::ConsumeFailed,

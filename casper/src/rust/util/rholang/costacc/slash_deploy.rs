@@ -78,7 +78,14 @@ impl SystemDeployTrait for SlashDeploy {
         }
     }
 
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn recorded_form(&self) -> models::rust::casper::protocol::casper_message::SystemDeployData {
+        models::rust::casper::protocol::casper_message::SystemDeployData::create_slash(
+            self.evidence.clone(),
+            self.pk.clone(),
+        )
+    }
+
+    fn label(&self) -> &'static str { "slash" }
 
     fn rand(&self) -> Blake2b512Random { self.initial_rand.clone() }
 
