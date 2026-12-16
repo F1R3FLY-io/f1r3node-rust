@@ -17,7 +17,7 @@ use mettail_rholang_codegen::{
 };
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
-use models::rhoapi::Par;
+use models::rhoapi::{Par, TaggedContinuation};
 use models::rust::rholang::implicits::GPrivateBuilder;
 use models::rust::utils::{new_boundvar_par, new_etuple_par};
 use prost::Message;
@@ -31,7 +31,7 @@ use super::f1r3lang_ddl::{
     ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
 use super::f1r3lang_theory_store::{stored_theory, StoredTheory};
-use super::guard::{Decide, Decision, Verdict};
+use super::guard::{Decide, Decision, Expressions, Verdict};
 use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
 use super::rho_type::{RhoByteArray, RhoList, RhoNumber, RhoString};
 use super::substitute::{Substitute, SubstituteTrait};
@@ -616,6 +616,34 @@ impl Decide for Formulae<'_> {
                 Checked::Undecided => Verdict::Undecided,
             },
             cost: Cost::create(i64::try_from(cost).unwrap_or(i64::MAX), "where condition"),
+        }
+    }
+}
+
+pub struct Guards<'a> {
+    pub expressions: Expressions,
+    pub formulae: Formulae<'a>,
+}
+
+impl<'a> Guards<'a> {
+    pub fn of_continuation(
+        continuation: &TaggedContinuation,
+        store: &'a dyn CellStore,
+        images: &'a LogicImages,
+    ) -> Self {
+        Guards {
+            expressions: Expressions::of_continuation(continuation),
+            formulae: Formulae { store, images },
+        }
+    }
+}
+
+impl Decide for Guards<'_> {
+    fn decide(&self, condition: &Par, candidate: &[Par], budget: &Cost) -> Decision {
+        if is_where_guard(condition) {
+            self.formulae.decide(condition, candidate, budget)
+        } else {
+            self.expressions.decide(condition, candidate, budget)
         }
     }
 }

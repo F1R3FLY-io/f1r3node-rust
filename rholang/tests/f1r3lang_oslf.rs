@@ -25,11 +25,11 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 };
 use rholang::rust::interpreter::f1r3lang_oslf::{
     is_where_guard, lower_where, recognise, reflect_term, stored_term, where_guard_tag,
-    BoundVariable, Formulae, LogicImages, NodeSchedule, Span, SurfaceCondition, SurfaceMatches,
-    SurfacePiece, SurfaceTemplate, TheoryLogic, WhereGuard, WhereTheory,
+    BoundVariable, Formulae, Guards, LogicImages, NodeSchedule, Span, SurfaceCondition,
+    SurfaceMatches, SurfacePiece, SurfaceTemplate, TheoryLogic, WhereGuard, WhereTheory,
 };
 use rholang::rust::interpreter::f1r3lang_theory_store::{lookup_theory, StoredTheory};
-use rholang::rust::interpreter::guard::{Decide, Decision, Expressions, Verdict};
+use rholang::rust::interpreter::guard::{decide_by, Decide, Decision, Expressions, Verdict};
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
 use rholang::rust::interpreter::rho_runtime::{create_rho_runtime, RhoRuntime, RhoRuntimeImpl};
@@ -1100,4 +1100,106 @@ async fn a_condition_that_cannot_be_checked_is_refused_with_its_span() {
         span: AT,
     };
     mentions(refused("p", wild), inner, "no wildcard");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_procedure_sends_each_guard_to_its_own() {
+    let i = installed().await;
+    let budget = Cost::create(AMPLE, "budget");
+    let formulae = Formulae {
+        store: &i.cells,
+        images: &i.images,
+    };
+    let no_decision = decided(NO_DECISION.0, NO_DECISION.1);
+
+    let source = |guard: &str| {
+        let compiled =
+            Compiler::source_to_adt(&format!(r#"for (@x <- @"c" where {guard}) {{ Nil }}"#))
+                .expect("the source compiles");
+        compiled.receives[0]
+            .condition
+            .clone()
+            .expect("the receive has a guard")
+    };
+    let number = |value: i64| {
+        vec![rholang::rust::interpreter::rho_type::RhoNumber::create_par(
+            value,
+        )]
+    };
+
+    let expression = source("x > 2");
+    for (candidate, verdict) in [
+        (number(5), Verdict::Holds),
+        (number(1), Verdict::DoesNotHold),
+    ] {
+        let continuation = TaggedContinuation {
+            guard: Some(expression.clone()),
+            ..Default::default()
+        };
+        let guards = Guards::of_continuation(&continuation, &i.cells, &i.images);
+        let alone =
+            Expressions::of_continuation(&continuation).decide(&expression, &candidate, &budget);
+        assert_eq!(alone.verdict, verdict);
+        assert!(alone.cost.value > 0);
+        assert_eq!(guards.decide(&expression, &candidate, &budget), alone);
+        assert_eq!(
+            formulae.decide(&expression, &candidate, &budget),
+            no_decision
+        );
+    }
+
+    let star = [i.stored("Pattern", ".*")];
+    let wheres = i.guard(0, &[], "Pattern", dia("(NEval [] (NNil))", Condition::True));
+    let continuation = TaggedContinuation {
+        guard: Some(wheres.clone()),
+        ..Default::default()
+    };
+    let guards = Guards::of_continuation(&continuation, &i.cells, &i.images);
+    let alone = formulae.decide(&wheres, &star, &budget);
+    assert_eq!(alone.verdict, Verdict::Holds);
+    assert!(alone.cost.value > 0);
+    assert_eq!(guards.decide(&wheres, &star, &budget), alone);
+    assert_eq!(
+        Expressions::of_continuation(&continuation)
+            .decide(&wheres, &star, &budget)
+            .verdict,
+        Verdict::DoesNotHold
+    );
+    let matched = vec![ListParWithRandom {
+        pars: star.to_vec(),
+        ..Default::default()
+    }];
+    assert_eq!(
+        decide_by(&guards, &continuation, &matched, &budget),
+        Some(alone.clone())
+    );
+    let short = Cost::create(alone.cost.value - 1, "budget");
+    assert_eq!(
+        guards.decide(&wheres, &star, &short),
+        formulae.decide(&wheres, &star, &short)
+    );
+    assert_eq!(
+        guards.decide(&wheres, &star, &short).verdict,
+        Verdict::Undecided
+    );
+
+    let ETupleBody(parts) = wheres.exprs[0].expr_instance.clone().expect("a tuple") else {
+        panic!("a tuple")
+    };
+    let mut written_by_hand = parts.ps.clone();
+    written_by_hand[0] = RhoString::create_par("mettail-oslf-where/1".to_string());
+    let by_hand = new_etuple_par(written_by_hand);
+    let as_expression = Expressions::default().decide(&by_hand, &star, &budget);
+    assert_eq!(as_expression.verdict, Verdict::DoesNotHold);
+    assert_eq!(guards.decide(&by_hand, &star, &budget), as_expression);
+    assert_eq!(formulae.decide(&by_hand, &star, &budget), no_decision);
+
+    let from_source = source(r#"("mettail-oslf-where/1", x, x, 0, [], x)"#);
+    let candidate = number(5);
+    let as_expression = Expressions::default().decide(&from_source, &candidate, &budget);
+    assert_eq!(
+        guards.decide(&from_source, &candidate, &budget),
+        as_expression
+    );
+    assert_eq!(as_expression.verdict, Verdict::DoesNotHold);
 }
