@@ -503,13 +503,10 @@ impl Rewrite<'_> {
                         (shifted, Ground::Known(false))
                     }
                     Fill::Variables { depth, .. } => {
-                        // An unmarked node never counts as ground for the
-                        // node above it.
-                        let ground = if marked {
-                            all_ground
-                        } else {
-                            Ground::Known(false)
-                        };
+                        // A node is ground when all its children are,
+                        // marked or not: an unmarked node has no marker to
+                        // show it, but the node above it still counts it.
+                        let ground = all_ground;
                         if marked {
                             elements[1] = match &ground {
                                 Ground::Known(true) => self.ground.clone(),

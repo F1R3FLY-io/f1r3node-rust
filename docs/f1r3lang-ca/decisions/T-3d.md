@@ -170,3 +170,27 @@ checked" refusals stand exactly as before.
 27. **Logged, no change: the parser image cache is never emptied.** One per
     process, keyed by the stored value's hash. A node keeps the parser of
     every theory it has ever looked up, for the life of the process.
+
+28. **Re-measured on System F with binders** (2026-12-16, after T-3f; the
+    test theory now has `Lam . ^x.body:[Term -> Term]`). The allowance is
+    34 work and 162 bytes on the body's bytes plus one.
+
+    | Body | Bytes | Work used | Allowed | Bytes used | Allowed |
+    |---|---|---|---|---|---|
+    | `k` | 1 | 39 | 68 | 138 | 324 |
+    | `k y` | 3 | 100 | 136 | 458 | 648 |
+    | `(lam x.x)` | 9 | 134 | 340 | 561 | 1,620 |
+    | `(lam x. x) y` | 12 | 195 | 442 | 881 | 2,106 |
+    | `(lam x.(lam z.x))` | 17 | 211 | 612 | 935 | 2,916 |
+    | `(lam a.(lam b.(lam c.(lam d.a))))` | 33 | 365 | 1,156 | 1,683 | 5,508 |
+    | `(lam x. (lam z. (x z))) (lam w. w)` | 34 | 447 | 1,190 | 2,047 | 5,670 |
+
+    A binder costs bytes of its own in this grammar (`(lam x.` and `)`),
+    so the leaf it adds is well covered. The tightest term is still the
+    juxtaposition of one-byte constants (`k y`: 100 of 136). A grammar whose
+    binder took no bytes was not measured.
+29. **The exit test is on a real System F** (manager's item 1): the
+    first-order stand-in is gone. `lam x. x` applied to `y`, the receive
+    fires with `f` and `arg` bound, and `f` matches `(lam w. w)` as well as
+    `(lam x. x)`. `y` is a constant of the test theory because a free
+    variable is an error. No example puts a hole under a binder.

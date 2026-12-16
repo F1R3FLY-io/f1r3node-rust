@@ -1,7 +1,8 @@
 # T-3e decisions (f1r3node-rust): holes in use, repeated holes, several patterns
 
-Branch `f1r3lang-ca/T-3e` from `f1r3lang-ca/integration` at `16a59962`
-(before Session B's T-3f). Compiled only with `f1r3lang-ddl`.
+Branch `f1r3lang-ca/T-3e`, built on `f1r3lang-ca/integration` at `16a59962`
+and then rebased onto `f45e93ff`, which has Session B's T-3f (bound
+variables stored as de Bruijn indices). Compiled only with `f1r3lang-ddl`.
 
 T-3d refused three things. This tranche builds them.
 
@@ -32,11 +33,19 @@ T-3d refused three things. This tranche builds them.
 3. The expression is ordinary Rholang and is charged as such when it is
    evaluated. Nothing new is charged at compile time beyond the body's
    bytes.
-4. **Not yet exercised: the `^nog` side.** Every stored value of the
-   first-order test theory is ground, so the tests show a built term equal
-   to the same term written out (which needs every marker exactly right)
-   but only ever take the `true` branch. To be tested against System F once
-   T-3f is in integration.
+4. **The rule for a node's ground bit is the library's**, read from
+   `assemble_positional_node` at mettail-rust `358fda7`: a node is ground
+   when all its children are, whether or not the node itself is marked; an
+   unmarked leaf (`[^dynamic-binder]`, `[^dynamic-bound:0]`) is ground.
+   That is why `lam x. x` is stored with `^gnd`.
+   **Not exercised: the `^nog` side.** With T-3f a stored value is closed
+   and every node of it is ground, in the first-order theory and in System
+   F alike, so the expression only ever takes its `true` branch. The tests
+   show a term built from values that hold binders equal to the same term
+   written out, which needs every marker right; they cannot show a `^nog`,
+   because no program can put a non-ground value on a typed channel today.
+   If a hole's value is ever an unmarked node, the expression counts it as
+   not ground where the library would count it ground (see c below).
 5. A hole must name a variable in scope bound as a process variable. The
    sort check has already required that it be bound to a term of the same
    theory.
