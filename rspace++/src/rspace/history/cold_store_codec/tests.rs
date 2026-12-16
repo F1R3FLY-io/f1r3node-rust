@@ -30,8 +30,12 @@ fn fixture(kind: u8, bytes: Vec<u8>, serialized_key: bool) -> (ByteBuffer, ByteB
 }
 
 fn codec(enabled: bool) -> ColdStoreCodec {
+    codec_over(Arc::new(MemoryKeyValueStore::new()), enabled)
+}
+
+fn codec_over(inner: Arc<dyn KeyValueStore>, enabled: bool) -> ColdStoreCodec {
     ColdStoreCodec {
-        inner: Arc::new(MemoryKeyValueStore::new()),
+        inner,
         compress_writes: enabled,
         budget: Arc::new(CodecBudget::new(MAX_CODEC_OPERATIONS, MAX_SCRATCH_BYTES)),
     }
@@ -829,7 +833,7 @@ fn lmdb_conditional_batch_preserves_the_first_duplicate_key() {
     txn.commit().unwrap();
     let underlying = Arc::new(LmdbKeyValueStore::new(env, db));
     for enabled in [false, true] {
-        let store = ColdStoreCodec::new(underlying.clone(), enabled);
+        let store = codec_over(underlying.clone(), enabled);
         let (key, first) = fixture(2, vec![17; 8192], false);
         let (_, second) = fixture(1, vec![17; 8192], false);
         store
@@ -862,7 +866,7 @@ fn lmdb_adapter_preserves_batches_pages_sizes_and_conditional_operations() {
     let db = env.create_database(&mut txn, Some("cold")).unwrap();
     txn.commit().unwrap();
     let underlying = Arc::new(LmdbKeyValueStore::new(env.clone(), db));
-    let store = ColdStoreCodec::new(underlying.clone(), true);
+    let store = codec_over(underlying.clone(), true);
     let (key, canonical) = fixture(2, vec![13; 8192], true);
     shared::rust::store::lmdb_key_value_store::batched_put(vec![(&store, vec![(
         key.clone(),
