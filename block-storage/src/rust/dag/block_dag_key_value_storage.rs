@@ -58,8 +58,7 @@ use super::committee_handoff_index::CommitteeHandoffIndex;
 use super::dag_gc_store::DagGcStore;
 use super::dag_history_index::{DagHistoryIndex, HistoryPage};
 use super::dag_persistence::{
-    DagPersistence, CARRIERS, COMMITTEE_HANDOFFS, LIFECYCLE_EVENTS, STATEMENTS,
-    SEED_CARRIERS,
+    DagPersistence, CARRIERS, COMMITTEE_HANDOFFS, LIFECYCLE_EVENTS, SEED_CARRIERS, STATEMENTS,
 };
 use super::deploy_lifecycle_types::{
     AppendTiming, DeployLifecycleTables, LifecycleEvent, LifecycleEventKind, LifecycleEvents,
