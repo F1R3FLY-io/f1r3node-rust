@@ -24,7 +24,7 @@ use rholang_parser::SourceSpan;
 use crate::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ddl::{
-    category, parse_term_template, reflect_receive_pattern, reflect_stored_value,
+    category, ground_marker, parse_term_template, reflect_receive_pattern, reflect_stored_value,
     template_ground_term, FltHole, FltPatternReflection, GroundTerm, InstalledTheory,
     ParserImageCache, ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
@@ -267,67 +267,409 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
 }
 
 /// The stored form of a term in use.
-pub fn stored_value(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Par, InterpreterError> {
+///
+/// Without holes it is a value. With holes it is the same list with each
+/// hole replaced by the variable it names (`variable` gives the variable's
+/// index), and with the marker of every node above a hole written as an
+/// expression that is worked out when the term is used: the node is ground
+/// exactly when every value its holes take is.
+pub fn stored_value(
+    term: &ForeignTerm<'_>,
+    span: SourceSpan,
+    depth: i32,
+    variable: impl Fn(&str) -> Option<i32>,
+) -> Result<Par, InterpreterError> {
     let parsed = parsed(term, span)?;
-    if !parsed.holes.is_empty() {
-        return Err(error(
-            term.selector.name,
-            term.ty.path,
-            "a term with holes outside a pattern is not yet supported: its stored form depends on the values the holes take at run time",
-            span,
-        ));
+    if parsed.holes.is_empty() {
+        return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
     }
-    Ok(reflect_stored_value(&parsed.theory, &parsed.term))
+    let reflected = reflected_pattern(term, span, &parsed)?;
+    let mut indices = Vec::new();
+    for (name, _) in &reflected.hole_bindings {
+        indices.push(variable(name).ok_or_else(|| {
+            error(
+                term.selector.name,
+                term.ty.path,
+                format!("hole `{name}` names no variable bound to a term"),
+                span,
+            )
+        })?);
+    }
+    let rewrite = Rewrite {
+        fill: Fill::Variables {
+            indices: &indices,
+            depth,
+        },
+        ground: ground_marker(&parsed.theory, true),
+        not_ground: ground_marker(&parsed.theory, false),
+    };
+    Ok(rewrite.node(&reflected.pattern).0)
 }
 
-/// The stored form of a term pattern: the pattern, and the variable each
-/// free-variable level of it binds, in level order from zero.
+/// One variable a term pattern binds, in the order of the pattern's
+/// free-variable levels.
+pub struct PatternVariable {
+    /// The name to bind. For the first appearance of a hole it is the hole's
+    /// name; for a later appearance of the same hole it is a name no program
+    /// can write.
+    pub name: String,
+    /// For a later appearance: the hole's name, whose value this one must
+    /// equal for the pattern to match.
+    pub must_equal: Option<String>,
+}
+
+/// The stored form of a term pattern: the pattern, with its free variables
+/// numbered from `first_level`, and the variables it binds in level order.
 pub fn receive_pattern(
     term: &ForeignTerm<'_>,
     span: SourceSpan,
-) -> Result<(Par, Vec<String>), InterpreterError> {
+    first_level: i32,
+) -> Result<(Par, Vec<PatternVariable>), InterpreterError> {
     let parsed = parsed(term, span)?;
-    let holes: Vec<FltHole> = parsed.holes.iter().map(FltHole::new).collect();
-    let FltPatternReflection {
-        pattern,
-        free_count,
-        hole_bindings,
-        linearity_guards,
-    } = reflect_receive_pattern(&parsed.theory, &parsed.term, &holes).map_err(|why| {
-        error(
-            term.selector.name,
-            term.ty.path,
-            format!("the term pattern has no stored form: {why}"),
-            span,
-        )
-    })?;
-    if !linearity_guards.is_empty() {
-        return Err(error(
-            term.selector.name,
-            term.ty.path,
-            "a hole that appears more than once in a term pattern is not yet supported",
-            span,
-        ));
-    }
-    let mut by_level: Vec<(i32, String)> = hole_bindings
-        .into_iter()
-        .map(|(name, level)| (level, name))
+    let reflected = reflected_pattern(term, span, &parsed)?;
+    let mut first_seen: Vec<&str> = Vec::new();
+    let variables = reflected
+        .hole_bindings
+        .iter()
+        .map(|(name, level)| {
+            if first_seen.contains(&name.as_str()) {
+                PatternVariable {
+                    name: format!("{name}#{level}"),
+                    must_equal: Some(name.clone()),
+                }
+            } else {
+                first_seen.push(name);
+                PatternVariable {
+                    name: name.clone(),
+                    must_equal: None,
+                }
+            }
+        })
         .collect();
-    by_level.sort();
-    let in_order = by_level
+    let pattern = if first_level == 0 || reflected.free_count == 0 {
+        reflected.pattern
+    } else {
+        let rewrite = Rewrite {
+            fill: Fill::Shift(first_level),
+            ground: ground_marker(&parsed.theory, true),
+            not_ground: ground_marker(&parsed.theory, false),
+        };
+        rewrite.node(&reflected.pattern).0
+    };
+    Ok((pattern, variables))
+}
+
+/// The pattern reflection of a parsed term, checked: its free variables are
+/// numbered from zero in the order of `hole_bindings`, one for each
+/// appearance of a hole.
+fn reflected_pattern(
+    term: &ForeignTerm<'_>,
+    span: SourceSpan,
+    parsed: &Parsed,
+) -> Result<FltPatternReflection, InterpreterError> {
+    let holes: Vec<FltHole> = parsed.holes.iter().map(FltHole::new).collect();
+    let reflected =
+        reflect_receive_pattern(&parsed.theory, &parsed.term, &holes).map_err(|why| {
+            error(
+                term.selector.name,
+                term.ty.path,
+                format!("the term has no stored form with its holes: {why}"),
+                span,
+            )
+        })?;
+    let in_order = reflected
+        .hole_bindings
         .iter()
         .enumerate()
-        .all(|(index, (level, _))| *level == index as i32);
-    if !in_order || by_level.len() as i32 != free_count {
+        .all(|(index, (_, level))| *level == index as i32);
+    if !in_order || reflected.hole_bindings.len() as i32 != reflected.free_count {
         return Err(error(
             term.selector.name,
             term.ty.path,
-            "the term pattern's free variables are not numbered from zero, one per hole",
+            "the term's holes are not numbered from zero, one for each appearance",
             span,
         ));
     }
-    Ok((
-        pattern,
-        by_level.into_iter().map(|(_, name)| name).collect(),
-    ))
+    Ok(reflected)
+}
+
+// ---- rewriting a reflected pattern ----
+
+/// What takes the place of a pattern's free variables.
+enum Fill<'f> {
+    /// The same free variables, each level raised by this much: a second
+    /// term pattern in one receive.
+    Shift(i32),
+    /// Bound variables, by level: a term in use. `depth` is the depth of the
+    /// scope the term stands in.
+    Variables { indices: &'f [i32], depth: i32 },
+}
+
+/// Whether a node carries the ground marker, as its parent needs to know it.
+enum Ground {
+    Known(bool),
+    /// Ground exactly when each of these variables is bound to a value that
+    /// carries the ground marker.
+    When(Vec<i32>),
+}
+
+struct Rewrite<'f> {
+    fill: Fill<'f>,
+    ground: Par,
+    not_ground: Par,
+}
+
+const STACK_RED_ZONE: usize = 128 * 1024;
+const STACK_GROW_SIZE: usize = 1024 * 1024;
+
+impl Rewrite<'_> {
+    fn node(&self, par: &Par) -> (Par, Ground) {
+        stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || self.node_at(par))
+    }
+
+    fn node_at(&self, par: &Par) -> (Par, Ground) {
+        use models::rhoapi::expr::ExprInstance;
+        use models::rhoapi::var::VarInstance;
+        use models::rust::utils::{new_boundvar_par, new_freevar_par, union};
+
+        let instance = match par.exprs.as_slice() {
+            [expr] => expr.expr_instance.as_ref(),
+            _ => None,
+        };
+        match instance {
+            Some(ExprInstance::EVarBody(var)) => {
+                let level = match var.v.as_ref().and_then(|v| v.var_instance.as_ref()) {
+                    Some(VarInstance::FreeVar(level)) => *level,
+                    _ => return (par.clone(), Ground::Known(false)),
+                };
+                match &self.fill {
+                    Fill::Shift(by) => (
+                        new_freevar_par(level + by, Vec::new()),
+                        Ground::Known(false),
+                    ),
+                    Fill::Variables { indices, .. } => {
+                        let index = indices[level as usize];
+                        (
+                            new_boundvar_par(
+                                index,
+                                models::create_bit_vector(&[index as usize]),
+                                false,
+                            ),
+                            Ground::When(vec![index]),
+                        )
+                    }
+                }
+            }
+            Some(ExprInstance::EListBody(list)) => {
+                // A marked subtree without holes is already in its stored
+                // form and carries its own marker: it is not walked.
+                match list.ps.get(1) {
+                    Some(marker) if marker == &self.ground => {
+                        return (par.clone(), Ground::Known(true))
+                    }
+                    Some(marker) if marker == &self.not_ground => {
+                        return (par.clone(), Ground::Known(false))
+                    }
+                    _ => {}
+                }
+                // Above a hole the reflection left a wildcard where a marked
+                // node's marker goes. Anything else here is an unmarked node.
+                let marked = list.ps.get(1).is_some_and(is_wildcard);
+                let first_child = if marked { 2 } else { 1 };
+                let mut elements: Vec<Par> = list.ps[..first_child.min(list.ps.len())].to_vec();
+                let mut all_ground = Ground::Known(true);
+                for child in list.ps.iter().skip(first_child) {
+                    let (child, ground) = self.node(child);
+                    all_ground = match (all_ground, ground) {
+                        (Ground::Known(false), _) | (_, Ground::Known(false)) => {
+                            Ground::Known(false)
+                        }
+                        (Ground::Known(true), other) | (other, Ground::Known(true)) => other,
+                        (Ground::When(mut left), Ground::When(right)) => {
+                            left.extend(right);
+                            Ground::When(left)
+                        }
+                    };
+                    elements.push(child);
+                }
+                match &self.fill {
+                    Fill::Shift(_) => {
+                        let mut shifted = par.clone();
+                        if let Some(ExprInstance::EListBody(list)) =
+                            shifted.exprs[0].expr_instance.as_mut()
+                        {
+                            list.ps = elements;
+                        }
+                        (shifted, Ground::Known(false))
+                    }
+                    Fill::Variables { depth, .. } => {
+                        // A node is ground when all its children are,
+                        // marked or not: an unmarked node has no marker to
+                        // show it, but the node above it still counts it.
+                        let ground = all_ground;
+                        if marked {
+                            elements[1] = match &ground {
+                                Ground::Known(true) => self.ground.clone(),
+                                Ground::Known(false) => self.not_ground.clone(),
+                                Ground::When(variables) => self.marker_when(variables, *depth),
+                            };
+                        }
+                        let locally_free = elements.iter().fold(Vec::new(), |free, element| {
+                            union(free, element.locally_free.clone())
+                        });
+                        let mut built = par.clone();
+                        built.locally_free = locally_free.clone();
+                        built.connective_used = false;
+                        if let Some(ExprInstance::EListBody(list)) =
+                            built.exprs[0].expr_instance.as_mut()
+                        {
+                            list.ps = elements;
+                            list.locally_free = locally_free;
+                            list.connective_used = false;
+                        }
+                        (built, ground)
+                    }
+                }
+            }
+            _ => (par.clone(), Ground::Known(false)),
+        }
+    }
+
+    /// The marker of a node that is ground exactly when every one of
+    /// `variables` is bound to a ground value:
+    ///
+    /// ```text
+    /// {true: ^gnd, false: ^nog}.get(v1.slice(1, 2) == [^gnd] and v2.slice(1, 2) == [^gnd] ..)
+    /// ```
+    ///
+    /// `slice` and not `nth`: a value too short to have a marker gives the
+    /// empty list, which is not `[^gnd]`, and so counts as not ground.
+    fn marker_when(&self, variables: &[i32], depth: i32) -> Par {
+        use models::rhoapi::expr::ExprInstance;
+        use models::rhoapi::{EAnd, EEq, EMethod, Expr};
+        use models::rust::utils::{
+            new_boundvar_par, new_elist_par, new_emap_par, new_gbool_par, new_gint_par,
+            new_key_value_pair,
+        };
+
+        use crate::rust::interpreter::util::prepend_expr;
+
+        let expression = |instance: ExprInstance| {
+            prepend_expr(
+                Par::default(),
+                Expr {
+                    expr_instance: Some(instance),
+                },
+                depth,
+            )
+        };
+        let just_ground = new_elist_par(
+            vec![self.ground.clone()],
+            Vec::new(),
+            false,
+            None,
+            Vec::new(),
+            false,
+        );
+        let mut distinct: Vec<i32> = variables.to_vec();
+        distinct.sort_unstable();
+        distinct.dedup();
+        let mut all: Option<Par> = None;
+        for index in distinct {
+            let variable =
+                new_boundvar_par(index, models::create_bit_vector(&[index as usize]), false);
+            let locally_free = variable.locally_free.clone();
+            let marker_of = expression(ExprInstance::EMethodBody(EMethod {
+                method_name: "slice".to_string(),
+                target: Some(variable),
+                arguments: vec![
+                    new_gint_par(1, Vec::new(), false),
+                    new_gint_par(2, Vec::new(), false),
+                ],
+                locally_free,
+                connective_used: false,
+            }));
+            let is_ground = expression(ExprInstance::EEqBody(EEq {
+                p1: Some(marker_of),
+                p2: Some(just_ground.clone()),
+            }));
+            all = Some(match all {
+                None => is_ground,
+                Some(so_far) => expression(ExprInstance::EAndBody(EAnd {
+                    p1: Some(so_far),
+                    p2: Some(is_ground),
+                })),
+            });
+        }
+        let condition = all.expect("a node above a hole has a variable");
+        let locally_free = condition.locally_free.clone();
+        let markers = new_emap_par(
+            vec![
+                new_key_value_pair(new_gbool_par(true, Vec::new(), false), self.ground.clone()),
+                new_key_value_pair(
+                    new_gbool_par(false, Vec::new(), false),
+                    self.not_ground.clone(),
+                ),
+            ],
+            Vec::new(),
+            false,
+            None,
+            Vec::new(),
+            false,
+        );
+        expression(ExprInstance::EMethodBody(EMethod {
+            method_name: "get".to_string(),
+            target: Some(markers),
+            arguments: vec![condition],
+            locally_free,
+            connective_used: false,
+        }))
+    }
+}
+
+fn is_wildcard(par: &Par) -> bool {
+    use models::rhoapi::expr::ExprInstance;
+    use models::rhoapi::var::VarInstance;
+    matches!(
+        par.exprs.as_slice(),
+        [expr] if matches!(
+            &expr.expr_instance,
+            Some(ExprInstance::EVarBody(var)) if matches!(
+                var.v.as_ref().and_then(|v| v.var_instance.as_ref()),
+                Some(VarInstance::Wildcard(_))
+            )
+        )
+    )
+}
+
+// ---- repeated holes ----
+
+thread_local! {
+    /// While the patterns of one receive are being normalized: the pairs of
+    /// variables that must be equal for it to fire, one pair for each later
+    /// appearance of a hole. `None` outside that.
+    static MUST_BE_EQUAL: RefCell<Option<Vec<(String, String)>>> = const { RefCell::new(None) };
+}
+
+/// Normalize the patterns of one receive with `f`, and return with its
+/// result the pairs of variables that must be equal for the receive to fire.
+pub fn collecting_equalities<R>(f: impl FnOnce() -> R) -> (R, Vec<(String, String)>) {
+    let outer = MUST_BE_EQUAL.with(|cell| cell.replace(Some(Vec::new())));
+    let result = f();
+    let pairs = MUST_BE_EQUAL
+        .with(|cell| cell.replace(outer))
+        .unwrap_or_default();
+    (result, pairs)
+}
+
+/// Record that `first` and `later` must be equal. `false`: no receive is
+/// collecting, so the pattern stands somewhere a condition cannot be put.
+pub fn must_be_equal(first: &str, later: &str) -> bool {
+    MUST_BE_EQUAL.with(|cell| match cell.borrow_mut().as_mut() {
+        Some(pairs) => {
+            pairs.push((first.to_string(), later.to_string()));
+            true
+        }
+        None => false,
+    })
 }

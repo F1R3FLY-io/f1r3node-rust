@@ -598,30 +598,48 @@ fn normalize_foreign_term(
         source_span: span,
     };
     if input.bound_map_chain.depth() == 0 {
-        let value = theory_check::stored_value(term, span)?;
+        // A value. Each hole names a variable in scope, bound to a term.
+        let scope = &input.bound_map_chain;
+        let value =
+            theory_check::stored_value(term, span, scope.depth() as i32, |hole| {
+                match scope.get(hole) {
+                    Some(crate::rust::interpreter::compiler::exports::BoundContext {
+                        index,
+                        typ: VarSort::ProcSort,
+                        ..
+                    }) => Some(index as i32),
+                    _ => None,
+                }
+            })?;
         return Ok(ProcVisitOutputs {
             par: concatenate_pars(input.par, value),
             free_map: input.free_map,
         });
     }
-    let (pattern, holes) = theory_check::receive_pattern(term, span)?;
-    if !holes.is_empty() && input.free_map.count_no_wildcards() != 0 {
-        // The stored pattern numbers its variables from zero. A second
-        // pattern in the same receive would need them renumbered.
-        return Err(refused(
-            "a term pattern with holes after another pattern that binds variables, in one \
-             receive, is not yet supported"
-                .to_string(),
-        ));
-    }
+    // A pattern. Its variables are numbered on from those the patterns
+    // before it in the same receive have bound.
+    let first_level = input.free_map.next_level as i32;
+    let (pattern, variables) = theory_check::receive_pattern(term, span, first_level)?;
     let mut free_map = input.free_map;
-    for hole in holes {
-        if free_map.get(&hole).is_some() {
+    for variable in variables {
+        if free_map.get(&variable.name).is_some() {
             return Err(refused(format!(
-                "hole `{hole}` is bound twice in one pattern"
+                "hole `{}` is bound by two patterns of one receive",
+                variable.name
             )));
         }
-        free_map = free_map.put_span((hole, VarSort::ProcSort, span));
+        if let Some(first) = &variable.must_equal {
+            // A later appearance of a hole: the receive fires only if this
+            // value equals the first one. The receive adds that to its
+            // condition; anywhere else there is no condition to add it to.
+            if !theory_check::must_be_equal(first, &variable.name) {
+                return Err(refused(format!(
+                    "hole `{first}` appears more than once in a term pattern outside a receive, \
+                     which is not yet supported"
+                )));
+            }
+        }
+        free_map = free_map.put_span((variable.name, VarSort::ProcSort, span));
     }
     Ok(ProcVisitOutputs {
         par: concatenate_pars(input.par, pattern),
