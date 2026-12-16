@@ -511,12 +511,12 @@ pub async fn assemble_casper(
     )
     .await?;
     let dag = block_dag_storage.get_representation()?;
-    runtime_manager.vote_tally().rebuild(
-        &dag,
-        dag.block_number_unsafe(&dag.last_finalized_block())?
-            .saturating_sub(chain_parameters.leaky_bucket.retention_window_blocks)
-            .max(0),
-    )?;
+    let votes_from = dag
+        .block_number_unsafe(&dag.last_finalized_block())?
+        .saturating_sub(chain_parameters.leaky_bucket.retention_window_blocks)
+        .max(0);
+    runtime_manager.vote_tally().rebuild(&dag, votes_from)?;
+    runtime_manager.accusations().rebuild(&dag, votes_from)?;
 
     let finalized_bond_cache =
         FinalizedBondCache::from_storage(&block_dag_storage, validator_id.as_ref())?;

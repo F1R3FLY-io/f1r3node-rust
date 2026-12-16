@@ -1796,12 +1796,19 @@ impl Validate {
                 Err(ex) => return Either::Left(BlockError::from_validation_error(ex)),
             }
         }
-        let slashable = match floor_ctx_slot.as_ref() {
+        let (slashable, floor_number) = match floor_ctx_slot.as_ref() {
             Some(ctx) => match runtime_manager.slashable_stakes(&ctx.floor_state).await {
-                Ok(slashable) => slashable,
+                Ok(slashable) => (slashable, ctx.floor.block_number),
                 Err(ex) => return Either::Left(BlockError::from_validation_error(ex)),
             },
-            None => HashMap::new(),
+            None => (HashMap::new(), 0),
+        };
+        let leaky_bucket = &s.chain().leaky_bucket;
+        let judge = crate::rust::economics::dishonest_vote::Judge {
+            dag: s.dag(),
+            floor_number,
+            reach: leaky_bucket.evidence_reach_blocks,
+            reward: &leaky_bucket.reward,
         };
         Self::route_slash_validation_outcome(
             block,
@@ -1810,6 +1817,7 @@ impl Validate {
                 &slashable,
                 &s.shard_conf().shard_name,
                 s.chain_id(),
+                &judge,
             ),
         )
     }

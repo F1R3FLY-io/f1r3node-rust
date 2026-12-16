@@ -629,7 +629,7 @@ async fn a_slash_cites_the_blocks_where_the_validator_s_chains_part() {
                 commitment_hash(&evidence.first),
                 commitment_hash(&evidence.second),
             ]),
-            SlashEvidence::LyingCommitment(_) => None,
+            SlashEvidence::LyingCommitment(_) | SlashEvidence::DishonestVote(_) => None,
         })
         .collect();
     let mut parting = [a1.block_hash.clone(), b1.block_hash.clone()];

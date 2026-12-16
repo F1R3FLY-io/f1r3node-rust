@@ -9,7 +9,6 @@ use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresenta
 use models::rust::block::state_hash::StateHash;
 
 use super::bucket_view::{BucketView, Observation};
-use super::reward::fresh_in;
 use crate::rust::errors::CasperError;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
@@ -51,28 +50,11 @@ fn observe_held(
             if metadata.is_invalid() || metadata.settled_history || metadata.parents.is_empty() {
                 continue;
             }
-            let mut parents = Vec::with_capacity(metadata.parents.len());
-            for parent in &metadata.parents {
-                match dag.lookup(parent)? {
-                    Some(parent) => parents.push(parent),
-                    None => break,
-                }
-            }
-            if parents.len() != metadata.parents.len() {
-                continue;
-            }
-            let fresh = match fresh_in(
-                dag,
-                &metadata.sender,
-                &metadata.justifications,
-                metadata.block_number,
-                view.params().reward.previous_reach,
-            ) {
-                Ok(fresh) => fresh,
+            match Observation::read(dag, &metadata, view.params().reward.previous_reach) {
+                Ok(observation) => view.observe(&observation),
                 Err(CasperError::BlockNotHeld(..)) => continue,
                 Err(error) => return Err(error),
-            };
-            view.observe(&Observation::of(&metadata, &parents, fresh));
+            }
         }
     }
     Ok(())

@@ -39,7 +39,6 @@ new
   test_a_rejoin_after_grace_is_refused,
   test_grace_expiry_slashes_bonded_and_quarantined_validators,
   test_the_epoch_close_drops_freezes_the_window_has_passed,
-  test_a_dishonest_voter_is_slashed_on_the_systems_authority,
   test_only_the_system_records_votes
 in {
   rl!(`rho:system:pos`, *PoSCh) |
@@ -80,7 +79,6 @@ in {
         ("a rejoin after grace is refused", *test_a_rejoin_after_grace_is_refused),
         ("grace expiry slashes bonded and quarantined validators", *test_grace_expiry_slashes_bonded_and_quarantined_validators),
         ("the epoch close drops freezes the window has passed", *test_the_epoch_close_drops_freezes_the_window_has_passed),
-        ("a dishonest voter is slashed on the system's authority", *test_a_dishonest_voter_is_slashed_on_the_systems_authority),
         ("only the system records votes", *test_only_the_system_records_votes)
       ]
     ) |
@@ -1040,43 +1038,6 @@ in {
             }
           }
           }
-        }
-      }
-    } |
-
-    // The voter is the validator the epoch-close test ejected, still bonded and
-    // the only one ejected.
-    contract test_a_dishonest_voter_is_slashed_on_the_systems_authority(rhoSpec, _, ackCh) = {
-      new ejectedCh, forgedCh, firstCh, secondCh, bondsCh, activeCh, historyCh in {
-        @PoS!("getEjectedValidators", *ejectedCh) |
-        for (@ejected <- ejectedCh) {
-          match ejected.keys().toList() { [voter] => {
-          @PoS!("slashDishonestVoter", voter, "not a token", *forgedCh) |
-          for (@forged <- forgedCh) {
-            @PoS!("slashDishonestVoter", voter, sysAuthToken, *firstCh) |
-            for (@first <- firstCh) {
-              @PoS!("slashDishonestVoter", voter, sysAuthToken, *secondCh) |
-              for (@second <- secondCh) {
-                @PoS!("getBonds", *bondsCh) |
-                @PoS!("getActiveValidators", *activeCh) |
-                @PoS!("getFreezeHistory", *historyCh) |
-                for (@bonds <- bondsCh & @active <- activeCh & @history <- historyCh) {
-                  rhoSpec!("assertMany",
-                    [
-                      (((false, "Invalid AuthToken"), "==", forged), "only the system may slash a voter"),
-                      (((true, Nil), "==", first), "the system slashes"),
-                      ((0n, "==", bonds.get(voter)), "the voter's bond goes"),
-                      ((false, "==", active.contains(voter)), "and so does its seat"),
-                      ((false, "==", history.contains(voter)), "and its freezes"),
-                      (((true, Nil), "==", second), "a second slash finds nothing left and still succeeds")
-                    ],
-                    *ackCh
-                  )
-                }
-              }
-            }
-          }
-          }}
         }
       }
     } |

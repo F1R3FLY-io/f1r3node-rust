@@ -838,27 +838,6 @@ in {
                   }
                 }
               } |
-              // Slashes a validator whose nay on an overflow claim its own
-              // signed ancestry proved it owed. Validation checks the
-              // evidence; the contract only needs the system's authority.
-              contract PoS(@"slashDishonestVoter", @accused, @sysAuthToken, returnCh) = {
-                new isValidTokenCh, processCh, forfeitedCh in {
-                  sysAuthTokenOps!("check", sysAuthToken, *isValidTokenCh) |
-                  for (@isValid <- isValidTokenCh) {
-                    if (isValid) {
-                      runMVar!(*stateCh, *processCh, *returnCh) |
-                      for (@state, resultCh <- processCh) {
-                        forfeitStake!(accused, state, *forfeitedCh) |
-                        for (@forfeited <- forfeitedCh) {
-                          resultCh!(forfeited, (true, Nil))
-                        }
-                      }
-                    } else {
-                      returnCh!((false, "Invalid AuthToken"))
-                    }
-                  }
-                }
-              } |
               // Applies the outcomes block validation found at the block's
               // floor, then the grace expiries the floor has reached, then the
               // claims whose deadline the floor has reached undecided. A passed

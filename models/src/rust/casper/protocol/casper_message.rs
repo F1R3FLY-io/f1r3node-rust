@@ -1593,6 +1593,7 @@ pub struct EquivocationEvidence {
 pub enum SlashEvidence {
     Equivocation(EquivocationEvidence),
     LyingCommitment(Box<LyingCommitmentEvidence>),
+    DishonestVote(Box<DishonestVoteEvidence>),
 }
 
 impl SlashEvidence {
@@ -1601,6 +1602,36 @@ impl SlashEvidence {
         match self {
             Self::Equivocation(evidence) => &evidence.first,
             Self::LyingCommitment(evidence) => &evidence.block.block,
+            Self::DishonestVote(evidence) => &evidence.vote_block,
+        }
+    }
+}
+
+/// A nay on an overflow claim that the voter's own validated history
+/// contradicts: the block carrying it, and the claim. A judge reads the rest
+/// from the blocks it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DishonestVoteEvidence {
+    pub vote_block: BlockCommitment,
+    pub claim: ClaimId,
+}
+
+impl DishonestVoteEvidence {
+    pub fn from_proto(proto: DishonestVoteEvidenceProto) -> Result<Self, String> {
+        Ok(Self {
+            vote_block: BlockCommitment::from_proto(
+                proto
+                    .vote_block
+                    .ok_or("dishonest-vote evidence has no vote block")?,
+            )?,
+            claim: ClaimId::from_proto(proto.claim.ok_or("dishonest-vote evidence has no claim")?)?,
+        })
+    }
+
+    pub fn to_proto(&self) -> DishonestVoteEvidenceProto {
+        DishonestVoteEvidenceProto {
+            vote_block: Some(self.vote_block.to_proto()),
+            claim: Some(self.claim.to_proto()),
         }
     }
 }
@@ -2080,22 +2111,22 @@ impl SystemDeployData {
                     slash.second.is_some(),
                     slash.first_link.is_some(),
                     slash.second_link.is_some(),
-                ];
-                let evidence = match slash.lie {
-                    Some(lie) if pair.iter().all(|present| !present) => {
-                        SlashEvidence::LyingCommitment(Box::new(
-                            LyingCommitmentEvidence::from_proto(lie)?,
-                        ))
-                    }
-                    Some(_) => {
-                        return Err("A slash carries both an equivocation and a lie".to_string())
-                    }
-                    None => SlashEvidence::Equivocation(EquivocationEvidence {
+                ]
+                .contains(&true);
+                let evidence = match (slash.lie, slash.dishonest_vote) {
+                    (None, None) => SlashEvidence::Equivocation(EquivocationEvidence {
                         first: commitment(slash.first)?,
                         second: commitment(slash.second)?,
                         first_link: link(slash.first_link)?,
                         second_link: link(slash.second_link)?,
                     }),
+                    (Some(lie), None) if !pair => SlashEvidence::LyingCommitment(Box::new(
+                        LyingCommitmentEvidence::from_proto(lie)?,
+                    )),
+                    (None, Some(vote)) if !pair => SlashEvidence::DishonestVote(Box::new(
+                        DishonestVoteEvidence::from_proto(vote)?,
+                    )),
+                    _ => return Err("A slash carries more than one kind of evidence".to_string()),
                 };
                 Ok(Self::Slash {
                     evidence: Box::new(evidence),
@@ -2160,6 +2191,7 @@ impl SystemDeployData {
                         first_link: Some(evidence.first_link.to_proto()),
                         second_link: Some(evidence.second_link.to_proto()),
                         lie: None,
+                        dishonest_vote: None,
                     },
                     SlashEvidence::LyingCommitment(lie) => SlashSystemDeployDataProto {
                         issuer_public_key: issuer_public_key.bytes.into(),
@@ -2168,6 +2200,16 @@ impl SystemDeployData {
                         first_link: None,
                         second_link: None,
                         lie: Some(lie.to_proto()),
+                        dishonest_vote: None,
+                    },
+                    SlashEvidence::DishonestVote(vote) => SlashSystemDeployDataProto {
+                        issuer_public_key: issuer_public_key.bytes.into(),
+                        first: None,
+                        second: None,
+                        first_link: None,
+                        second_link: None,
+                        lie: None,
+                        dishonest_vote: Some(vote.to_proto()),
                     },
                 })),
             },
@@ -3443,6 +3485,15 @@ mod tests {
             }),
             lie(Contradiction::Cited(link(6).previous)),
             lie(Contradiction::Finalized(vec![commitment(7), commitment(8)])),
+            SlashEvidence::DishonestVote(Box::new(DishonestVoteEvidence {
+                vote_block: commitment(10),
+                claim: ClaimId {
+                    family: ClaimFamily::Overflow,
+                    target: Bytes::from(vec![0x06; 65]),
+                    opened_at: 4,
+                    proposer: Bytes::from(vec![0x07; 65]),
+                },
+            })),
         ] {
             let slash = SystemDeployData::create_slash(evidence, PublicKey::from_bytes(b"issuer"));
             assert_eq!(
@@ -3454,10 +3505,29 @@ mod tests {
             lie(Contradiction::Finalized(Vec::new())),
             PublicKey::from_bytes(b"issuer"),
         ));
+        let mut lie_and_vote = both.clone();
         if let Some(SystemDeploy::SlashSystemDeploy(slash)) = both.system_deploy.as_mut() {
             slash.first = Some(commitment(1).to_proto());
         }
         assert!(SystemDeployData::from_proto(both).is_err());
+        if let Some(SystemDeploy::SlashSystemDeploy(slash)) = lie_and_vote.system_deploy.as_mut() {
+            slash.dishonest_vote = Some(DishonestVoteEvidenceProto {
+                vote_block: Some(commitment(10).to_proto()),
+                claim: Some(
+                    ClaimId {
+                        family: ClaimFamily::Overflow,
+                        target: Bytes::from(vec![0x06; 65]),
+                        opened_at: 4,
+                        proposer: Bytes::from(vec![0x07; 65]),
+                    }
+                    .to_proto(),
+                ),
+            });
+        }
+        assert!(
+            SystemDeployData::from_proto(lie_and_vote).is_err(),
+            "a slash carries one kind of evidence"
+        );
 
         let recorded = HandoffRecord {
             epoch: 3,

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
 use casper::rust::block_status::{BlockError, InvalidBlock};
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
+use casper::rust::economics::dishonest_vote::{Accusations, Judge};
 use casper::rust::errors::CasperError;
 use casper::rust::slashing_authorization::{
     authorized_slash_candidates, checked_base_seq, checked_next_seq,
@@ -59,6 +60,29 @@ fn snapshot(fixture: &DetectorFixture) -> CasperSnapshot {
             active_validators: Vec::new(),
         },
     }
+}
+
+/// The slashes a proposer holding `fixture`'s blocks and no nay issues
+/// against `stakes`.
+fn candidates(
+    fixture: &DetectorFixture,
+    stakes: &HashMap<Bytes, BigInt>,
+) -> Result<Vec<AuthorizedSlashCandidate>, CasperError> {
+    let snapshot = snapshot(fixture);
+    let reward = snapshot.on_chain_state.chain.leaky_bucket.reward;
+    let judge = Judge {
+        dag: &snapshot.dag,
+        floor_number: 0,
+        reach: 0,
+        reward: &reward,
+    };
+    authorized_slash_candidates(
+        &snapshot,
+        &fixture.block_store,
+        stakes,
+        &Accusations::new(),
+        &judge,
+    )
 }
 
 /// `validators`, each holding stake a slash can take.
@@ -151,12 +175,7 @@ async fn every_held_equivocation_of_a_bonded_offender_is_a_candidate_whatever_it
     let (a, b) = (signed(&offender, 3, 1), signed(&offender, 3, 2));
     hold(&fixture, &a, &b);
 
-    let candidates = authorized_slash_candidates(
-        &snapshot(&fixture),
-        &fixture.block_store,
-        &stakes(&[public(&offender)]),
-    )
-    .expect("candidates");
+    let candidates = candidates(&fixture, &stakes(&[public(&offender)])).expect("candidates");
 
     assert_eq!(candidates, vec![AuthorizedSlashCandidate {
         offender: public(&offender),
@@ -174,12 +193,7 @@ async fn an_offender_with_several_equivocations_is_one_candidate() {
     hold(&fixture, &a3, &b3);
     hold(&fixture, &a5, &b5);
 
-    let candidates = authorized_slash_candidates(
-        &snapshot(&fixture),
-        &fixture.block_store,
-        &stakes(&[public(&offender)]),
-    )
-    .expect("candidates");
+    let candidates = candidates(&fixture, &stakes(&[public(&offender)])).expect("candidates");
 
     let lowest = if b3.block_hash < b5.block_hash {
         evidence(&a3, &b3)
@@ -219,12 +233,7 @@ async fn a_slash_cites_the_pair_where_the_offender_s_chains_part() {
         "the higher pair's stored equivocation has the lowest hash"
     );
 
-    let candidates = authorized_slash_candidates(
-        &snapshot(&fixture),
-        &fixture.block_store,
-        &stakes(&[public(&offender)]),
-    )
-    .expect("candidates");
+    let candidates = candidates(&fixture, &stakes(&[public(&offender)])).expect("candidates");
 
     assert_eq!(candidates, vec![AuthorizedSlashCandidate {
         offender: public(&offender),
@@ -303,12 +312,7 @@ async fn a_stored_pair_a_receiver_would_refuse_is_never_issued() {
         })
         .expect("insert");
 
-    let candidates = authorized_slash_candidates(
-        &snapshot(&fixture),
-        &fixture.block_store,
-        &stakes(&[public(&offender)]),
-    )
-    .expect("candidates");
+    let candidates = candidates(&fixture, &stakes(&[public(&offender)])).expect("candidates");
 
     assert!(candidates.is_empty(), "issued {candidates:?}");
 }
@@ -319,9 +323,7 @@ async fn an_offender_holding_no_stake_is_no_candidate() {
     let offender = key(0x11);
     hold(&fixture, &signed(&offender, 3, 1), &signed(&offender, 3, 2));
 
-    let candidates =
-        authorized_slash_candidates(&snapshot(&fixture), &fixture.block_store, &stakes(&[]))
-            .expect("candidates");
+    let candidates = candidates(&fixture, &stakes(&[])).expect("candidates");
 
     assert!(candidates.is_empty());
 }
@@ -333,7 +335,17 @@ fn received(block: &BlockMessage, stakes: &[(Bytes, i64)]) -> Result<(), CasperE
         .iter()
         .map(|(validator, stake)| (validator.clone(), BigInt::from(*stake)))
         .collect();
-    validate_received_slash_deploys(block, &slashable, "root", &CHAIN)
+    let dag = crate::util::rholang::resources::new_key_value_dag_representation();
+    let reward = casper::rust::chain_parameters::ChainParameters::unset()
+        .leaky_bucket
+        .reward;
+    let judge = Judge {
+        dag: &dag,
+        floor_number: 0,
+        reach: 0,
+        reward: &reward,
+    };
+    validate_received_slash_deploys(block, &slashable, "root", &CHAIN, &judge)
 }
 
 #[test]

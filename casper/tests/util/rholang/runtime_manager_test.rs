@@ -4322,6 +4322,8 @@ async fn chain_parameters_round_trip_through_genesis() {
                 claim_deadline_blocks: 9,
                 // The parent depth plus the longest look-back, the lifespan here.
                 retention_window_blocks: 21 + 70,
+                // The window less two parent depths and one.
+                evidence_reach_blocks: 21 + 70 - 2 * 21 - 1,
                 vote_list_bound: NonZeroU32::new(5).expect("positive"),
                 reward: RewardParams {
                     reward_rate_ppm: 1_234_567,

@@ -3,9 +3,9 @@
 //! hide them: the recovery commitments a block must restate are read from its
 //! sender's previous block and a validator's earlier recoveries from its own
 //! chain, both at any depth, so recovery statements are kept as long as the
-//! DAG keeps the block. Votes are read only to rebuild a node's vote tally
-//! from a retention window below its last finalized block, and are pruned
-//! below it.
+//! DAG keeps the block. Votes are read to rebuild a node's vote tally and to
+//! judge a nay, both within a retention window below the last finalized
+//! block, and are pruned below it.
 //!
 //! A key is the kind of its row, the block number big-endian so rows of a
 //! kind sort by height, then the block hash.
@@ -140,6 +140,28 @@ impl StatementIndex {
             .store
             .get_one(&Self::key(RECOVERY, block_number, block_hash)?)?
         {
+            Some(bytes) => Self::decode(&bytes),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// The votes of the block `block_hash` at `block_number`. An error when
+    /// votes at that height are pruned.
+    pub fn votes_of(
+        &self,
+        block_number: i64,
+        block_hash: &BlockHash,
+    ) -> Result<Vec<Statement>, KvStoreError> {
+        let key = Self::key(VOTES, block_number, block_hash)?;
+        if self
+            .pruned_below()?
+            .is_some_and(|pruned| Self::height_of(&key) < pruned)
+        {
+            return Err(KvStoreError::InvalidArgument(format!(
+                "the votes of block {block_number} are pruned"
+            )));
+        }
+        match self.store.get_one(&key)? {
             Some(bytes) => Self::decode(&bytes),
             None => Ok(Vec::new()),
         }
@@ -303,6 +325,10 @@ mod tests {
             (above.block_hash.clone(), vec![vote(6, false)]),
         ]);
         assert_eq!(index.votes_from(0).unwrap().len(), 3);
+        assert_eq!(index.votes_of(12, &block.block_hash).unwrap(), vec![vote(
+            4, true
+        )]);
+        assert_eq!(index.votes_of(13, &plain.block_hash).unwrap(), vec![]);
 
         assert_eq!(index.prune_votes_below(256).unwrap(), 2);
         assert_eq!(index.prune_votes_below(100).unwrap(), 0);
@@ -313,6 +339,10 @@ mod tests {
         assert!(
             index.votes_from(255).is_err(),
             "votes are not read from below the pruned height"
+        );
+        assert!(
+            index.votes_of(12, &block.block_hash).is_err(),
+            "nor is a pruned block's"
         );
         assert_eq!(index.commitments_of(11, &below.block_hash).unwrap(), vec![
             commitment(8)

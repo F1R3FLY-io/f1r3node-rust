@@ -3,14 +3,17 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
+use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::FreezeInterval;
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
+use shared::rust::store::key_value_store::MissingBlockContext;
 use shared::rust::token_amount::TokenAmount;
 
 use super::claims::{ClaimRecord, ClaimTerms};
-use super::reward::{compute_reward, Committee, ParentFact, RewardParams, PPM};
+use super::reward::{compute_reward, fresh_in, Committee, ParentFact, RewardParams, PPM};
+use crate::rust::errors::CasperError;
 use crate::rust::rholang::runtime::FloorState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +32,9 @@ pub struct LeakyBucketParams {
     /// How far below the finalized floor a block can still be judged. The
     /// view keeps the blocks it observed back to there.
     pub retention_window_blocks: i64,
+    /// How far below a judging block's floor a nay's evidence counts the
+    /// claimant's blocks.
+    pub evidence_reach_blocks: i64,
     /// Most votes one block may carry.
     pub vote_list_bound: NonZeroU32,
     pub reward: RewardParams,
@@ -405,6 +411,48 @@ impl Observation {
             fresh,
         }
     }
+
+    /// What the held block `block` contributes, its parents and its sender's
+    /// previous block read from `dag`. A block this node does not hold is
+    /// `BlockNotHeld`.
+    pub fn read(
+        dag: &KeyValueDagRepresentation,
+        block: &BlockMetadata,
+        previous_reach: i64,
+    ) -> Result<Self, CasperError> {
+        let parents = block
+            .parents
+            .iter()
+            .map(|parent| {
+                dag.lookup(parent)?.ok_or_else(|| {
+                    CasperError::BlockNotHeld(
+                        parent.clone(),
+                        MissingBlockContext::new("observed block parent"),
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, CasperError>>()?;
+        let fresh = fresh_in(
+            dag,
+            &block.sender,
+            &block.justifications,
+            block.block_number,
+            previous_reach,
+        )?;
+        Ok(Self::of(block, &parents, fresh))
+    }
+
+    /// The reward the block earns its sender.
+    pub fn reward(&self, params: &RewardParams) -> BigInt {
+        compute_reward(
+            &self.committee,
+            &self.sender,
+            &self.fresh,
+            &self.parents,
+            self.block_number,
+            params,
+        )
+    }
 }
 
 /// One observed block as the buckets need it.
@@ -653,14 +701,7 @@ impl BucketView {
         if committee.is_empty() {
             return;
         }
-        let reward = compute_reward(
-            &observation.committee,
-            &observation.sender,
-            &observation.fresh,
-            &observation.parents,
-            observation.block_number,
-            &self.params.reward,
-        );
+        let reward = observation.reward(&self.params.reward);
 
         let mut state = self.state.lock();
         if observation.block_number >= state.tip.height {

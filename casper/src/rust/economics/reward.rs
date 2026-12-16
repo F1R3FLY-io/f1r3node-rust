@@ -567,6 +567,40 @@ mod tests {
         );
     }
 
+    /// A block acknowledging every other member at the shipped rate earns
+    /// more than its proposer's stake, and so spills whatever its bucket held,
+    /// only once the committee holds one over the rate in members: from 1,588
+    /// at 630 ppm. A hundred members never spill; two thousand spill a
+    /// quarter of the stake and more.
+    #[test]
+    fn the_shipped_rate_spills_past_the_stake_only_in_large_committees() {
+        let member = |index: usize| {
+            let mut key = vec![0x04; models::rust::validator::LENGTH];
+            key[1..3].copy_from_slice(&(index as u16).to_be_bytes());
+            Bytes::from(key)
+        };
+        let stake = BigInt::from(1_000);
+        let spill_ppm_of_stake = |members: usize| {
+            let committee: Committee = (0..members)
+                .map(|index| (member(index), stake.clone()))
+                .collect();
+            let others: Vec<Validator> = (1..members).map(member).collect();
+            let earned = compute_reward(
+                &committee,
+                &member(0),
+                &others,
+                &[parent(1, 9), parent(2, 9)],
+                10,
+                &at_rate(630),
+            );
+            (earned - &stake * PPM) * PPM / (&stake * PPM)
+        };
+        assert!(spill_ppm_of_stake(100) < zero());
+        assert!(spill_ppm_of_stake(1_587) < zero());
+        assert!(spill_ppm_of_stake(1_588) > zero());
+        assert_eq!(spill_ppm_of_stake(2_000), BigInt::from(260_000));
+    }
+
     #[test]
     fn an_empty_committee_earns_nothing() {
         let params = at_rate(630);

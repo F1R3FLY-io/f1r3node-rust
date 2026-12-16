@@ -1,12 +1,15 @@
 //! Authorization of `Slash` system deploys.
 //!
-//! A slash carries its own evidence: two blocks one sender signed at one
-//! sequence number, each with the previous block it names and its recovery
-//! statements. The proposer and every receiver apply the same rule to
-//! it, and the rule reads only the evidence and the stake a slash can take
-//! at the block's floor, its bonds and any stake in quarantine, so honest
-//! nodes reach the same verdict whatever order they saw the equivocation in
-//! and whichever of its blocks they hold.
+//! An equivocation or a false recovery commitment carries its own evidence:
+//! two blocks one sender signed at one sequence number, each with the
+//! previous block it names and its recovery statements, or the committing
+//! block with the chains that contradict it. The rule for them reads only the
+//! evidence and the stake a slash can take at the block's floor, its bonds and
+//! any stake in quarantine, so honest nodes reach the same verdict whatever
+//! order they saw the equivocation in and whichever of its blocks they hold.
+//! A dishonest nay names its block and claim, and the rule also reads the
+//! voter's history those name, which a node missing it fetches before
+//! judging.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -16,14 +19,15 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Contradiction, EquivocationEvidence, LinkedBlock, LyingCommitmentEvidence,
-    ProcessedSystemDeploy, SlashEvidence, Statement, SystemDeployData,
+    BlockMessage, Contradiction, DishonestVoteEvidence, EquivocationEvidence, LinkedBlock,
+    LyingCommitmentEvidence, ProcessedSystemDeploy, SlashEvidence, Statement, SystemDeployData,
 };
 use models::rust::validator::{self, Validator};
 use num_bigint::BigInt;
 use shared::rust::store::key_value_store::KvStoreError;
 
 use crate::rust::casper::CasperSnapshot;
+use crate::rust::economics::dishonest_vote::{proves_nay, Accusations, Judge};
 use crate::rust::errors::CasperError;
 use crate::rust::util::proto_util;
 use crate::rust::validate::Validate;
@@ -40,6 +44,8 @@ pub enum SlashAuthError {
     NotAnEquivocation { reason: &'static str },
     #[error("slash evidence is not a false recovery commitment: {reason}")]
     NotALie { reason: &'static str },
+    #[error("slash evidence is not a dishonest vote: {reason}")]
+    NotADishonestVote { reason: &'static str },
     #[error("slash deploy target {validator} holds no stake a slash can take")]
     NothingToSlash { validator: String },
     #[error("duplicate slash deploy target in block (validator {validator})")]
@@ -289,19 +295,52 @@ pub fn liar_proven_by(
     Ok(block.sender.clone())
 }
 
+/// The validator `evidence` proves cast a dishonest nay on the chain
+/// `chain_id` of shard `shard_id`: its block, signed by the voter and held by
+/// this node, carries a nay on the overflow claim that the voter's own
+/// validated history contradicts, as `judge` counts it. A block this node
+/// does not hold is `BlockNotHeld`.
+pub fn dishonest_voter_proven_by(
+    evidence: &DishonestVoteEvidence,
+    shard_id: &str,
+    chain_id: &[u8],
+    judge: &Judge,
+) -> Result<Validator, CasperError> {
+    let reject = |reason| Err(SlashAuthError::NotADishonestVote { reason }.into());
+    let block = &evidence.vote_block;
+    if block.shard_id != shard_id || block.header.chain_id != chain_id {
+        return reject("the block belongs to another shard or chain");
+    }
+    if block.sender.len() != validator::LENGTH {
+        return reject("the sender is not a validator key");
+    }
+    let hash = proto_util::commitment_hash(block);
+    if !Validate::commitment_signature(block, &hash) {
+        return reject("the block is not signed by its sender");
+    }
+    match proves_nay(judge, &hash, &evidence.claim)? {
+        Ok(()) => Ok(block.sender.clone()),
+        Err(reason) => reject(reason),
+    }
+}
+
 /// The validator `evidence` proves offended on the chain `chain_id` of shard
-/// `shard_id`, by either kind of evidence.
+/// `shard_id`, by any kind of evidence, a dishonest nay as `judge` counts it.
 pub fn offender_proven_by(
     evidence: &SlashEvidence,
     shard_id: &str,
     chain_id: &[u8],
-) -> Result<Validator, SlashAuthError> {
-    match evidence {
+    judge: &Judge,
+) -> Result<Validator, CasperError> {
+    Ok(match evidence {
         SlashEvidence::Equivocation(evidence) => {
-            equivocator_proven_by(evidence, shard_id, chain_id)
+            equivocator_proven_by(evidence, shard_id, chain_id)?
         }
-        SlashEvidence::LyingCommitment(evidence) => liar_proven_by(evidence, shard_id, chain_id),
-    }
+        SlashEvidence::LyingCommitment(evidence) => liar_proven_by(evidence, shard_id, chain_id)?,
+        SlashEvidence::DishonestVote(evidence) => {
+            dishonest_voter_proven_by(evidence, shard_id, chain_id, judge)?
+        }
+    })
 }
 
 /// The evidence for the equivocation `invalid` is stored with: the pair of
@@ -350,15 +389,27 @@ fn evidence_for(
 /// holds evidence against and `slashable` holds stake for, with evidence
 /// every receiver authorizes. An equivocation goes first, the one recorded on
 /// the lowest block hash, so every node holding the same equivocations issues
-/// the same slashes; else the false recovery commitment recorded against it.
+/// the same slashes; else the false recovery commitment recorded against it;
+/// else the oldest of its nays among `accusations` that `judge` proves
+/// dishonest, while this node still holds that nay's block.
 pub fn authorized_slash_candidates(
     snapshot: &CasperSnapshot,
     block_store: &KeyValueBlockStore,
     slashable: &HashMap<Validator, BigInt>,
+    accusations: &Accusations,
+    judge: &Judge,
 ) -> Result<Vec<AuthorizedSlashCandidate>, CasperError> {
     let shard_id = &snapshot.on_chain_state.shard_conf.shard_name;
-    let authorized =
-        |evidence: &SlashEvidence| offender_proven_by(evidence, shard_id, &snapshot.chain_id);
+    let authorized = |evidence: &SlashEvidence, offender: &Validator| match offender_proven_by(
+        evidence,
+        shard_id,
+        &snapshot.chain_id,
+        judge,
+    ) {
+        Ok(proven) => Ok(proven == *offender),
+        Err(CasperError::SlashAuth(_)) => Ok(false),
+        Err(error) => Err(error),
+    };
     let offenders: BTreeSet<&Validator> = slashable.keys().collect();
     let mut candidates = Vec::new();
     for offender in offenders {
@@ -370,16 +421,37 @@ pub fn authorized_slash_candidates(
                 continue;
             };
             let equivocation = SlashEvidence::Equivocation(found);
-            if authorized(&equivocation).as_ref() == Ok(offender) {
+            if authorized(&equivocation, offender)? {
                 evidence = Some(equivocation);
                 break;
             }
         }
         if evidence.is_none() {
-            evidence = block_store
-                .lie_of(offender)?
-                .map(|lie| SlashEvidence::LyingCommitment(Box::new(lie)))
-                .filter(|lie| authorized(lie).as_ref() == Ok(offender));
+            if let Some(lie) = block_store.lie_of(offender)? {
+                let lie = SlashEvidence::LyingCommitment(Box::new(lie));
+                if authorized(&lie, offender)? {
+                    evidence = Some(lie);
+                }
+            }
+        }
+        if evidence.is_none() {
+            if let Some(nay) = accusations.proven_against(judge, offender)? {
+                match block_store.get(&nay.vote_block)? {
+                    Some(vote_block) => {
+                        let vote = SlashEvidence::DishonestVote(Box::new(DishonestVoteEvidence {
+                            vote_block: proto_util::block_commitment(&vote_block),
+                            claim: nay.claim,
+                        }));
+                        if authorized(&vote, offender)? {
+                            evidence = Some(vote);
+                        }
+                    }
+                    None => tracing::warn!(
+                        "No slash for the dishonest nay in {}: this node no longer holds its block",
+                        hex::encode(&nay.vote_block)
+                    ),
+                }
+            }
         }
         if let Some(evidence) = evidence {
             candidates.push(AuthorizedSlashCandidate {
@@ -392,8 +464,8 @@ pub fn authorized_slash_candidates(
 }
 
 /// Every succeeded `Slash` system deploy in `block` must be issued by the
-/// block's sender, carry evidence that proves an equivocation or a false
-/// recovery commitment on the chain
+/// block's sender, carry evidence that proves an equivocation, a false
+/// recovery commitment or a dishonest nay, as `judge` counts it, on the chain
 /// `chain_id` of shard `shard_id`, target a validator `slashable` holds stake
 /// for, and be the block's only slash of that validator. Any violation
 /// rejects the block as `InvalidBlock::UnauthorizedSlashDeploy`.
@@ -402,6 +474,7 @@ pub fn validate_received_slash_deploys(
     slashable: &HashMap<Validator, BigInt>,
     shard_id: &str,
     chain_id: &[u8],
+    judge: &Judge,
 ) -> Result<(), CasperError> {
     let mut slashed = HashSet::new();
     for system_deploy in &block.body.system_deploys {
@@ -425,7 +498,7 @@ pub fn validate_received_slash_deploys(
             }
             .into());
         }
-        let offender = offender_proven_by(evidence, shard_id, chain_id)?;
+        let offender = offender_proven_by(evidence, shard_id, chain_id, judge)?;
         if !slashable
             .get(&offender)
             .is_some_and(|stake| *stake > BigInt::from(0))

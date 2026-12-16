@@ -2034,7 +2034,20 @@ async fn prepare_slashing_deploys(
         .slashable_stakes(&floor_ctx.floor_state)
         .await?;
 
-    let slash_candidates = authorized_slash_candidates(casper_snapshot, block_store, &slashable)?;
+    let leaky_bucket = &casper_snapshot.on_chain_state.chain.leaky_bucket;
+    let judge = crate::rust::economics::dishonest_vote::Judge {
+        dag: &casper_snapshot.dag,
+        floor_number: floor_ctx.floor.block_number,
+        reach: leaky_bucket.evidence_reach_blocks,
+        reward: &leaky_bucket.reward,
+    };
+    let slash_candidates = authorized_slash_candidates(
+        casper_snapshot,
+        block_store,
+        &slashable,
+        runtime_manager.accusations(),
+        &judge,
+    )?;
 
     // `authorized_slash_candidates` issues at most one slash per offender.
     // Enforce the
@@ -3579,7 +3592,10 @@ pub async fn create_with_progress(
                 &floor_state.claims,
             )
             .await?;
-        votes = owed(
+        // A nay this block's own history proves dishonest is never cast: the
+        // view behind it credits less than the history shows, so it backs
+        // the claim instead.
+        for record in owed(
             &floor_state.claims,
             &recorded,
             &own,
@@ -3588,15 +3604,32 @@ pub async fn create_with_progress(
         )
         .into_iter()
         .take(chain.leaky_bucket.vote_list_bound.get() as usize)
-        .map(|record| {
-            let yea = proposal.votes_yea(record);
-            Statement::Vote {
+        {
+            let mut yea = proposal.votes_yea(record);
+            if let Some(nay) = testimony(record, yea, &knowledge) {
+                let claimant_latest = cited
+                    .iter()
+                    .find(|justification| justification.validator == record.claim.target)
+                    .map(|justification| &justification.latest_block_hash);
+                yea = crate::rust::economics::dishonest_vote::contradicted(
+                    &casper_snapshot.dag,
+                    crate::rust::economics::dishonest_vote::Testimony {
+                        voter: &own,
+                        cited: claimant_latest,
+                        previous: own_latest.as_ref(),
+                    },
+                    &record.claim.target,
+                    &nay,
+                    chain.leaky_bucket.evidence_reach_blocks,
+                    &chain.leaky_bucket.reward,
+                )?;
+            }
+            votes.push(Statement::Vote {
                 claim: record.claim.clone(),
                 yea,
                 testimony: testimony(record, yea, &knowledge),
-            }
-        })
-        .collect();
+            });
+        }
         if !votes.is_empty() {
             system_deploys_converted.push(SystemDeployEnum::RecordVotes(RecordVotesDeploy {
                 voter: validator_identity.public_key.clone(),

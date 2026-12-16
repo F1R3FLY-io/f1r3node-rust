@@ -11,6 +11,7 @@
 
 pub mod bucket_view;
 pub mod claims;
+pub mod dishonest_vote;
 pub mod rebuild;
 pub mod reward;
 pub mod vote_tally;

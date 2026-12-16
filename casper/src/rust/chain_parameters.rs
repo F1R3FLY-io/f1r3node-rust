@@ -82,6 +82,7 @@ impl ChainParameters {
                 eject_observation_blocks: in_range("ejectObservationBlocks", 1, i64::MAX)? as u64,
                 claim_deadline_blocks: basis.claim_deadline_blocks(),
                 retention_window_blocks: basis.block_retention_window(),
+                evidence_reach_blocks: basis.evidence_reach(),
                 vote_list_bound: NonZeroU32::new(
                     in_range("voteListBound", 1, i64::from(u32::MAX))? as u32,
                 )
@@ -136,6 +137,16 @@ impl WindowBasis {
     /// block holds.
     pub fn previous_block_reach(&self) -> i64 { i64::from(self.max_parent_depth) + 1 }
 
+    /// How far below a judging block's floor a nay's evidence counts the
+    /// claimant's blocks. A node that can judge a block holds its floor, so
+    /// its anchor is at most a parent depth above that floor, and it holds
+    /// the retention window below the anchor; each block counted also needs
+    /// its parents and its sender's previous block, a parent depth and one
+    /// further down.
+    pub fn evidence_reach(&self) -> i64 {
+        self.block_retention_window() - 2 * i64::from(self.max_parent_depth) - 1
+    }
+
     /// A validator that votes and then unbonds must stay slashable through
     /// the grace of any ejection it voted on and for as long as evidence
     /// against it can still be checked, with an epoch of margin.
@@ -165,6 +176,7 @@ impl ChainParameters {
                 eject_observation_blocks: 0,
                 claim_deadline_blocks: 0,
                 retention_window_blocks: 0,
+                evidence_reach_blocks: 0,
                 vote_list_bound: NonZeroU32::MIN,
                 reward: RewardParams {
                     reward_rate_ppm: 0,
@@ -233,6 +245,7 @@ mod tests {
                 eject_observation_blocks: 60,
                 claim_deadline_blocks: 10_000,
                 retention_window_blocks: 10_015,
+                evidence_reach_blocks: 10_015 - 2 * 15 - 1,
                 vote_list_bound: NonZeroU32::new(32).expect("positive"),
                 reward: RewardParams {
                     reward_rate_ppm: 630,
@@ -292,6 +305,11 @@ mod tests {
         assert_eq!(basis(15, 50, 10_000).block_retention_window(), 10_015);
         assert_eq!(basis(15, 500, 100).block_retention_window(), 515);
         assert_eq!(basis(15, 50, 700).block_retention_window(), 715);
+        assert_eq!(
+            basis(25, 300, 10_000).evidence_reach(),
+            9_974,
+            "the window less a parent depth for the judge and one for what it reads"
+        );
     }
 
     /// Grace, then the retention window, then an epoch of margin; the shortest

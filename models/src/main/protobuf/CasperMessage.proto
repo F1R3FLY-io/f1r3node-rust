@@ -443,6 +443,14 @@ message SlashSystemDeployDataProto {
   EvidenceLinkProto firstLink      = 6 [(scalapb.field).no_box = true];
   EvidenceLinkProto secondLink     = 7 [(scalapb.field).no_box = true];
   LyingCommitmentEvidenceProto lie = 8;
+  DishonestVoteEvidenceProto dishonestVote = 9;
+}
+
+// A nay on an overflow claim that the voter's own validated history
+// contradicts: the block carrying it, and the claim.
+message DishonestVoteEvidenceProto {
+  BlockCommitmentProto voteBlock = 1;
+  ClaimIdProto claim             = 2;
 }
 
 // A block whose new recovery commitment names a block of its target below a

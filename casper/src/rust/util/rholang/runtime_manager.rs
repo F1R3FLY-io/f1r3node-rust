@@ -287,6 +287,9 @@ pub struct RuntimeManager {
     votes_root: Arc<std::sync::OnceLock<Par>>,
     /// The votes each floor's state records, as this node has read them.
     vote_tally: Arc<crate::rust::economics::vote_tally::VoteTally>,
+    /// The nays on overflow claims this node holds, which its proposer may
+    /// prove dishonest.
+    accusations: Arc<crate::rust::economics::dishonest_vote::Accusations>,
     /// Cache for merged parent post-state computation keyed by parent-set snapshot context.
     pub parents_post_state_cache:
         Arc<BoundedCache<ParentsPostStateCacheKey, ParentsPostStateCacheVal>>,
@@ -1222,6 +1225,11 @@ impl RuntimeManager {
     /// records may have changed since an earlier floor.
     pub fn vote_tally(&self) -> &crate::rust::economics::vote_tally::VoteTally { &self.vote_tally }
 
+    /// The nays on overflow claims this node holds.
+    pub fn accusations(&self) -> &crate::rust::economics::dishonest_vote::Accusations {
+        &self.accusations
+    }
+
     /// The votes the state of the finalized block `floor`, numbered
     /// `floor_number` with post-state `floor_state`, records on each of
     /// `open`, the claims open there.
@@ -1803,6 +1811,7 @@ impl RuntimeManager {
             committees_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             votes_root: Arc::default(),
             vote_tally: Arc::default(),
+            accusations: Arc::default(),
             parents_post_state_cache: Arc::new(BoundedCache::new(
                 Self::MAX_PARENTS_POST_STATE_CACHE_ENTRIES,
             )),
