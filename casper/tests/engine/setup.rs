@@ -115,17 +115,24 @@ pub struct TestFixture {
 }
 
 impl TestFixture {
-    pub async fn new() -> Self { Self::build(false).await }
+    pub async fn new() -> Self { Self::build(false, None).await }
 
     /// A fixture whose genesis state lives in an RSpace scope no other test
     /// shares, for tests that prune history.
-    pub async fn with_own_rspace() -> Self { Self::build(true).await }
+    pub async fn with_own_rspace() -> Self { Self::build(true, None).await }
 
-    async fn build(own_rspace: bool) -> Self {
+    pub async fn at_protocol(protocol_version: Option<i64>) -> Self {
+        Self::build(false, protocol_version).await
+    }
+
+    async fn build(own_rspace: bool, protocol_version: Option<i64>) -> Self {
         // Scala: val params @ (_, _, genesisParams) = GenesisBuilder.buildGenesisParameters()
         let mut genesis_builder = GenesisBuilder::new();
-        let genesis_parameters_tuple =
+        let mut genesis_parameters_tuple =
             GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+        if let Some(version) = protocol_version {
+            genesis_parameters_tuple.2.version = version;
+        }
         let (_, _, genesis_params) = genesis_parameters_tuple.clone();
 
         // Scala: val context = GenesisBuilder.buildGenesis(params)
@@ -417,6 +424,7 @@ impl TestFixture {
             // their own genesis block with an empty bundle.
             Vec::new(),
             None,
+            genesis_params.version,
             transport_layer.clone(),
             Arc::new(rp_conf.clone()),
         )
@@ -599,6 +607,8 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
             native_token_name: "F1R3CAP".to_string(),
             native_token_symbol: "F1R3".to_string(),
             native_token_decimals: 8,
+            protocol_version: casper::rust::casper_conf::default_protocol_version(),
+            allow_pending_protocol: false,
         },
         genesis_ceremony: GenesisCeremony {
             required_signatures: 0,
@@ -625,11 +635,39 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         enable_cold_gc_bookkeeping: false,
         enable_cold_gc_sweep: false,
         enable_strict_missing_leaf: false,
+        rejection_search_cap_from_height: None,
+        rejection_search_group_branch_cap:
+            casper::rust::casper_conf::default_rejection_search_group_branch_cap(),
+        v6_retained_records: casper::rust::casper_conf::default_v6_retained_records(),
+        v6_conservation_audit_interval:
+            casper::rust::casper_conf::default_v6_conservation_audit_interval(),
+        offer_rejection_log_capacity:
+            casper::rust::casper_conf::default_offer_rejection_log_capacity(),
+        offer_rejection_reason_bytes:
+            casper::rust::casper_conf::default_offer_rejection_reason_bytes(),
         synchrony_recovery_stall_window: Duration::from_secs(60),
         synchrony_recovery_cooldown: Duration::from_secs(20),
         synchrony_recovery_max_bypasses: 2,
         synchrony_finalized_baseline_enabled: true,
         synchrony_finalized_baseline_max_distance: 2048,
         max_user_deploys_per_block: 128,
+        finalizer_oracle_cache_justifications:
+            casper::rust::casper_conf::default_finalizer_oracle_cache_justifications(),
+        finalizer_oracle_cache_self_justifications:
+            casper::rust::casper_conf::default_finalizer_oracle_cache_self_justifications(),
+        finalizer_oracle_cache_ancestors:
+            casper::rust::casper_conf::default_finalizer_oracle_cache_ancestors(),
+        finalizer_timeout_reruns: casper::rust::casper_conf::default_finalizer_timeout_reruns(),
+        finalizer_derivation_budget: casper::rust::casper_conf::default_finalizer_derivation_budget(
+        ),
+        finalizer_step_backstop: casper::rust::casper_conf::default_finalizer_step_backstop(),
+        finalizer_cursor_max_invalidations:
+            casper::rust::casper_conf::default_finalizer_cursor_max_invalidations(),
+        deploy_pool_blocks_of_backlog:
+            casper::rust::casper_conf::default_deploy_pool_blocks_of_backlog(),
+        proposal_pacing_floor_distance:
+            casper::rust::casper_conf::default_proposal_pacing_floor_distance(),
+        v6_execution_lag_threshold: casper::rust::casper_conf::default_v6_execution_lag_threshold(),
+        v6_fallback_distance: casper::rust::casper_conf::default_v6_fallback_distance(),
     }
 }
