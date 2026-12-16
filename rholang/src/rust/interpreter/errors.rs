@@ -110,6 +110,13 @@ pub enum InterpreterError {
         source_span: rholang_parser::SourceSpan,
     },
 
+    /// `<|K|> phi` or `<|K; r|> phi`: a modal condition parses, but nothing
+    /// checks it yet, so the program is refused. `kernel` is `K` as written.
+    ModalConditionNotYetChecked {
+        kernel: String,
+        source_span: rholang_parser::SourceSpan,
+    },
+
     /// The sort check: a typed channel carries terms of its theory only and
     /// every other channel carries rho terms only. `rule` is the number of
     /// the rule violated (1 to 5, then 6: a typed channel bound to a URI,
@@ -441,6 +448,17 @@ impl fmt::Display for InterpreterError {
                     f,
                     "Foreign-language term {}:{} (at {}): foreign-language terms are not yet checked.",
                     selector, ty, source_span
+                )
+            }
+
+            InterpreterError::ModalConditionNotYetChecked {
+                kernel,
+                source_span,
+            } => {
+                write!(
+                    f,
+                    "Modal condition <|{}|> (at {}): modal conditions are not yet checked.",
+                    kernel, source_span
                 )
             }
 
@@ -795,6 +813,16 @@ mod tests {
                 },
                 format!(
                     "Foreign-language term lambda:SystemF.Term (at {}): foreign-language terms are not yet checked.",
+                    s
+                ),
+            ),
+            (
+                InterpreterError::ModalConditionNotYetChecked {
+                    kernel: "a | b".to_string(),
+                    source_span: s,
+                },
+                format!(
+                    "Modal condition <|a | b|> (at {}): modal conditions are not yet checked.",
                     s
                 ),
             ),

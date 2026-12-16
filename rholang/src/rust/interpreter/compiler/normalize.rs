@@ -236,6 +236,15 @@ fn normalize_ann_proc_level<'ast>(
             })
         }
 
+        // A modal condition is syntax only for now: its kernel is text of a
+        // theory, and the checker that reads it is not wired. Every position
+        // it can occur in is normalized through here, so this one arm
+        // refuses them all.
+        Proc::Modality(modality) => Err(InterpreterError::ModalConditionNotYetChecked {
+            kernel: modality.kernel.to_string(),
+            source_span: proc.span,
+        }),
+
         Proc::Nil => Ok(ProcVisitOutputs {
             par: input.par.clone(),
             free_map: input.free_map.clone(),

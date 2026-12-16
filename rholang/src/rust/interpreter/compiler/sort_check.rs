@@ -1423,6 +1423,7 @@ fn parts_of<'a>(proc: &'a Proc<'a>, parts: &mut Parts<'a>) {
             parts.procs(args);
         }
         Proc::UnaryExp { arg, .. } => parts.proc(arg),
+        Proc::Modality(modality) => parts.proc(&modality.body),
         Proc::BinaryExp { left, right, .. } => {
             parts.proc(left);
             parts.proc(right);
