@@ -1299,7 +1299,7 @@ jobs:
     name: Coverage Summary
     needs: [build_base, test, test_casper]
     if: >-
-      always()
+      !cancelled()
       && github.event_name == 'pull_request'
       && needs.test.result != 'skipped'
       && needs.test_casper.result != 'skipped'
@@ -1352,7 +1352,7 @@ jobs:
     needs: [test_casper, coverage_summary]
     # Skip (rather than fail) when the shards never ran — e.g. Static Checks failed —
     # matching how the former single `Test (casper)` leg reported.
-    if: always() && needs.test_casper.result != 'skipped'
+    if: needs.test_casper.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1413,7 +1413,7 @@ jobs:
   integration_tests_amd64:
     name: Integration Gate (amd64)
     needs: [build_base, pipeline]
-    if: always() && needs.pipeline.result != 'skipped'
+    if: needs.pipeline.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1460,7 +1460,7 @@ jobs:
   integration_tests_arm64:
     name: Integration Gate (arm64)
     needs: [build_base, pipeline]
-    if: always() && needs.pipeline.result != 'skipped'
+    if: needs.pipeline.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

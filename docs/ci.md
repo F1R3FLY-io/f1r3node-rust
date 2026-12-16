@@ -172,6 +172,16 @@ The Integration Pipeline waits for Static Checks and Script Tests. A failed inex
 
 The Integration Pipeline does not wait for Soak Harness Tests. That job tests only the casper-soak tool, which the pipeline does not run, and it takes approximately 18 minutes. The merge queues and the release jobs still require it.
 
+### Workflow cancellation
+
+When GitHub cancels a workflow run, Coverage Summary, Test Gate (casper), and both Integration Gate jobs stop or skip.
+The same rule applies to the integration gates for pull requests from forks.
+For example, the `ci-heavy` label can trigger a replacement run before the first run produces coverage files.
+
+The gates use `!cancelled()` to check the workflow run.
+If the run stays active, a failed test still reaches its gate.
+Missing required coverage, a cancelled Casper shard, or a cancelled integration test still fails the corresponding check.
+
 ### Unit tests and coverage
 
 Each Test job runs the tests of its crate one time, under `cargo llvm-cov`, with `.github/scripts/run-crate-tests.sh`. The job writes the line coverage of that run as an lcov file and uploads it as the `coverage-<crate>` artifact. The two casper shards upload `coverage-casper-1` and `coverage-casper-2`. The job writes the report before the doctests run, so doctests do not count toward coverage.
