@@ -154,7 +154,7 @@ Claim:
 {
   "artifact": {
     "path": "casper/src/rust/util/rholang/interpreter_util.rs",
-    "commit": "2740f2c042fefcc8b8b88e092c79bf82e1517034",
+    "commit": "ab431e72c08e09ab6cd42b42844786feb9db4a4b",
     "commit_is_base": true,
     "working_tree": true
   },
@@ -166,7 +166,7 @@ Claim:
     "kind": "proof-and-regression",
     "ref": "casper/tests/merging/floor_fallback_spec.rs",
     "counterexample": null,
-    "detail": "The old key returned the previous merge base after a parent swap. Both orders now match fresh computation. The direct merge and floor fallback use distinct entries. TLC checked 36 pairs of orders.",
+    "detail": "A main-parent swap uses a separate entry and matches a fresh merge. A secondary swap returns a marker from the cached result. Evicting that entry made the marker assertion fail. TLC checked all 36 order pairs.",
     "red_exit": 101,
     "formal_red_exit": 12,
     "green_exit": 0,
@@ -176,22 +176,22 @@ Claim:
     "construction_assumptions": 0
   },
   "previous_record": {
-    "commit": "2740f2c042fefcc8b8b88e092c79bf82e1517034",
-    "sha256": "719cb054013b58d44f8a1229dd5d4120f53770fa074c590ffba04a804a5a8e9d"
+    "commit": "ab431e72c08e09ab6cd42b42844786feb9db4a4b",
+    "sha256": "6b7a05b4e311cac8d0cd8559fde59be258abceea7ac5457907fe198f1e735af2"
   },
-  "verified_at": "2026-12-16T03:36:05Z",
+  "verified_at": "2026-12-16T04:00:35Z",
   "schema": "cbc-claim/v1",
-  "verification_id": "20c51802-4887-4c94-aba2-280de69c1b6a",
+  "verification_id": "d58586b1-4206-42fa-8dc7-e104552152c1",
   "inputs": {
     "artifact": "casper/src/rust/util/rholang/interpreter_util.rs",
     "source_sha256": "2ee139435bb7b08518ba7cb7bdcbb49576e82cef4e49034479e37e90f44793cc",
     "claim": {
       "path": "docs/claims/casper-parent-state-cache.md",
-      "sha256": "58d8e0957aabcf51219e011a7ef9ab63780a3aa188c3074c03264b13bd906587"
+      "sha256": "2071abe362639327bf6fdb87795b60b5a9389c1dc968bc266c0b71ac95f07878"
     }
   },
   "evidence_files": {
-    "casper/tests/merging/floor_fallback_spec.rs": "ca54a09a25dee041e2832d1454e88b8a6c2f91e5d096f3c9660636376447ed09"
+    "casper/tests/merging/floor_fallback_spec.rs": "1e4bd33e469fa3d1074698628850d7f8f19b13087bf06dc94399c59e3451c9ef"
   }
 }
 ```

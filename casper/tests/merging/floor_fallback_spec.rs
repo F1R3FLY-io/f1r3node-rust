@@ -9,7 +9,9 @@ use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::interpreter_util::{
     compute_deploys_checkpoint, compute_parents_post_state,
 };
-use casper::rust::util::rholang::runtime_manager::{MergedPreState, RuntimeManager};
+use casper::rust::util::rholang::runtime_manager::{
+    MergedPreState, ParentsPostStateCacheKey, RuntimeManager,
+};
 use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::signed::Signed;
@@ -307,7 +309,7 @@ async fn a_merge_re_based_on_the_floor_keeps_the_floors_holder_of_a_name_seed() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn cached_merge_respects_the_main_parent_in_both_orders() {
+async fn changing_the_main_parent_misses_but_reordering_secondary_parents_hits_the_cache() {
     let mut chain = Chain::new().await;
     let genesis = chain.genesis.clone();
     let left = chain
@@ -340,14 +342,38 @@ async fn cached_merge_respects_the_main_parent_in_both_orders() {
         cache.clear();
         let prior = chain.merge(&[second, first, &other]).await;
         assert_eq!(prior.merge_base.as_ref(), Some(&second.block_hash));
-        let cached = chain.merge(&[first, second, &other]).await;
-        assert_eq!(cached.merge_base, fresh.merge_base);
-        assert_eq!(cached.state, fresh.state);
-        assert_eq!(cached.applied_from_scope, fresh.applied_from_scope);
-        assert_eq!(cached.rejected_user, fresh.rejected_user);
-        assert_eq!(cache.len(), 2);
+        let swapped = chain.merge(&[first, second, &other]).await;
+        assert_eq!(swapped.merge_base, fresh.merge_base);
+        assert_eq!(swapped.state, fresh.state);
+        assert_eq!(swapped.applied_from_scope, fresh.applied_from_scope);
+        assert_eq!(swapped.rejected_user, fresh.rejected_user);
+        assert_eq!(
+            cache.len(),
+            2,
+            "different main parents need separate entries"
+        );
 
-        let reordered = chain.merge(&[first, &other, second]).await;
+        let mut secondary = vec![second.block_hash.clone(), other.block_hash.clone()];
+        secondary.sort();
+        let key = ParentsPostStateCacheKey {
+            main_parent_hash: first.block_hash.clone(),
+            sorted_secondary_parent_hashes: secondary,
+            snapshot_lfb_hash: genesis.block_hash.clone(),
+            sorted_latest_messages: Vec::new(),
+            buffer_populated: false,
+        };
+        let mut marked = (*cache.get(&key).expect("entry for the new main parent")).clone();
+        let marker = Bytes::from_static(b"cache-only marker");
+        assert!(marked.applied_from_scope.insert(marker.clone()));
+        chain
+            .runtime_manager
+            .put_cached_parents_post_state(key, marked);
+
+        let mut reordered = chain.merge(&[first, &other, second]).await;
+        assert!(
+            reordered.applied_from_scope.remove(&marker),
+            "reordering secondary parents must return the cached result"
+        );
         assert_eq!(reordered.merge_base, fresh.merge_base);
         assert_eq!(reordered.state, fresh.state);
         assert_eq!(reordered.applied_from_scope, fresh.applied_from_scope);
