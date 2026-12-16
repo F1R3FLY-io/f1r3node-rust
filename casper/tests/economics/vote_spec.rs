@@ -181,7 +181,7 @@ async fn a_block_records_the_votes_it_carries() {
         )])
         .await
         .expect("vote records");
-    assert_eq!(recorded, vec![vec![(i64::from(voting.seq_num), false)]]);
+    assert_eq!(recorded, vec![Some((i64::from(voting.seq_num), false))]);
 }
 
 /// Two validators' votes recorded in sibling blocks both survive the block
@@ -228,8 +228,8 @@ async fn votes_recorded_in_sibling_blocks_both_survive_their_merge() {
         .await
         .expect("vote records");
     assert_eq!(recorded, vec![
-        vec![(i64::from(first.seq_num), votes(&first)[0].1)],
-        vec![(i64::from(second.seq_num), votes(&second)[0].1)],
+        Some((i64::from(first.seq_num), votes(&first)[0].1)),
+        Some((i64::from(second.seq_num), votes(&second)[0].1)),
     ]);
 }
 

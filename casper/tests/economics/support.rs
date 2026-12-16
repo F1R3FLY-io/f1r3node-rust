@@ -308,6 +308,12 @@ pub async fn admit_except(nodes: &mut [TestNode], skip: usize, block: &BlockMess
     }
 }
 
+/// Whether `verdict` refuses the block, on any ground: a forged system
+/// deploy is refused by replay before any rule on its contents runs.
+pub fn refused(verdict: &Either<BlockError, ValidBlock>) -> bool {
+    matches!(verdict, Either::Left(_))
+}
+
 pub fn invalid_statement(verdict: &Either<BlockError, ValidBlock>) -> bool {
     matches!(
         verdict,

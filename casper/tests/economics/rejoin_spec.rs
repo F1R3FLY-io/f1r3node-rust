@@ -10,7 +10,7 @@ use shared::rust::token_amount::TokenAmount;
 
 use super::support::{
     admit_everywhere, admit_except, call_pos, create, create_by_own_view, finding_drained,
-    identity, invalid_statement, lightest, network, open_ejection, own_view, resigned,
+    identity, invalid_statement, lightest, network, open_ejection, own_view, refused, resigned,
     resolution_of, state_of,
 };
 use crate::helper::test_node::TestNode;
@@ -161,7 +161,7 @@ async fn an_ejected_validator_is_slashed_when_its_grace_ends() {
     }
     let withheld = resigned(&nodes[sender], &withheld);
     let verdict = nodes[judge].add_block(withheld).await.expect("process");
-    assert!(invalid_statement(&verdict), "withheld: {verdict:?}");
+    assert!(refused(&verdict), "withheld: {verdict:?}");
 
     admit_except(&mut nodes, judge, &expiring).await;
     let state = state_of(&nodes[sender], &expiring).await;
@@ -181,12 +181,11 @@ async fn an_ejected_validator_is_slashed_when_its_grace_ends() {
     );
 }
 
-/// A block that slashes an ejected validator as its floor passes the
-/// validator's grace still carries the grace expiry its floor requires; the
-/// slash runs first and closes the ejection, so the contract passes over the
-/// expiry, and the block is valid everywhere.
+/// A block that must slash an ejected validator as its floor passes the
+/// validator's grace slashes it and expires nothing: the slash closes the
+/// ejection, and the block is built and judged valid everywhere.
 #[tokio::test]
-async fn a_block_slashing_an_ejected_validator_as_its_grace_ends_passes_over_the_expiry() {
+async fn a_block_slashing_an_ejected_validator_as_its_grace_ends_is_built_and_valid() {
     let mut nodes = network(4, |pos| {
         pos.epoch_length = 10;
         for validator in pos.validators.iter_mut() {
@@ -242,8 +241,8 @@ async fn a_block_slashing_an_ejected_validator_as_its_grace_ends_passes_over_the
         "the block slashes the target"
     );
     assert!(
-        resolution_of(&slashing).is_some_and(|data| grace_expires(data, &target_key)),
-        "the block still carries the expiry its floor requires"
+        !resolution_of(&slashing).is_some_and(|data| grace_expires(data, &target_key)),
+        "the slash leaves no grace to expire"
     );
     admit_except(&mut nodes, target, &slashing).await;
     let state = state_of(&nodes[proposer], &slashing).await;

@@ -7,8 +7,8 @@ use models::rust::validator::Validator;
 use rspace_plus_plus::rspace::history::Either;
 
 use super::support::{
-    admit_everywhere, create, create_by_own_view, finding_drained, identity, invalid_statement,
-    lightest, network, open_ejection, own_view, resigned, resolution_of, state_of,
+    admit_everywhere, admit_except, create, create_by_own_view, finding_drained, identity,
+    lightest, network, open_ejection, own_view, refused, resigned, resolution_of, state_of,
 };
 use crate::helper::test_node::TestNode;
 
@@ -48,6 +48,16 @@ async fn decide_a_claim(backed: bool, adjust: impl FnOnce(&mut ProofOfStake)) ->
         admit_everywhere(&mut nodes, &block).await;
     }
     panic!("the claim resolves once a floor shows the votes");
+}
+
+async fn state_of_hash(
+    node: &TestNode,
+    hash: &prost::bytes::Bytes,
+) -> std::sync::Arc<casper::rust::rholang::runtime::FloorState> {
+    node.runtime_manager
+        .floor_state(hash)
+        .await
+        .expect("state read")
 }
 
 fn sender_of(nodes: &[TestNode], block: &BlockMessage) -> usize {
@@ -163,7 +173,7 @@ async fn a_claim_the_committee_backs_ejects_its_target() {
     ] {
         let forged = with_resolution(&nodes, &resolving, resolution);
         let verdict = nodes[judge].add_block(forged).await.expect("process");
-        assert!(invalid_statement(&verdict), "{case}: {verdict:?}");
+        assert!(refused(&verdict), "{case}: {verdict:?}");
     }
 
     admit_everywhere(std::slice::from_mut(&mut nodes[sender]), &resolving).await;
@@ -225,55 +235,57 @@ async fn a_claim_the_committee_rejects_clears_its_slot() {
     );
 }
 
-/// Every block whose floor decides a claim carries that decision, so a block
-/// above the one that applied it, on a floor that still records the claim,
-/// carries it again; the contract passes over the claim it no longer records,
-/// and the state is as the first block left it. Once the floor has the
-/// resolving block, blocks carry no resolution, and one that carries an
-/// empty, a stale or a failed resolution is invalid.
+/// A claim is resolved by one block: the block above it, whose pre-state no
+/// longer holds the claim, carries no resolution though its floor still
+/// decides it. The claim's vote records, one per member while it was open, go
+/// with it. A block that carries an empty, a stale or a failed resolution is
+/// refused.
 #[tokio::test]
-async fn a_resolution_repeated_on_its_floor_changes_nothing() {
+async fn a_claim_is_resolved_by_one_block_and_its_vote_records_go_with_it() {
     let Decided {
         mut nodes,
+        claim,
         resolving,
         ..
     } = decide_a_claim(true, |_| {}).await;
+    let sender = sender_of(&nodes, &resolving);
+    let open = state_of_hash(&nodes[sender], &resolving.body.state.pre_state_hash).await;
+    let members: Vec<(ClaimId, Validator)> = open
+        .claims
+        .iter()
+        .find(|record| record.claim == claim)
+        .expect("the pre-state holds the claim open")
+        .electorate
+        .iter()
+        .map(|bond| (claim.clone(), bond.validator.clone()))
+        .collect();
+    let before = nodes[sender]
+        .runtime_manager
+        .vote_records_held(&resolving.body.state.pre_state_hash, &members)
+        .await
+        .expect("vote records");
+    assert!(
+        before.iter().all(|count| *count == 1),
+        "an open claim keeps one record per member: {before:?}"
+    );
     admit_everywhere(&mut nodes, &resolving).await;
-    let resolved = state_of(&nodes[0], &resolving).await;
+    let after = nodes[sender]
+        .runtime_manager
+        .vote_records_held(&resolving.body.state.post_state_hash, &members)
+        .await
+        .expect("vote records");
+    assert!(
+        after.iter().all(|count| *count == 0),
+        "a resolved claim keeps none: {after:?}"
+    );
     let applied = resolution_of(&resolving).expect("resolving").clone();
 
-    let proposer = (sender_of(&nodes, &resolving) + 1) % nodes.len();
-    let repeating = create_by_own_view(&mut nodes[proposer]).await;
-    let decided = |data: &SystemDeployData| -> Vec<(ClaimId, ClaimOutcome)> {
-        resolutions(data)
-            .iter()
-            .map(|resolution| (resolution.claim.clone(), resolution.outcome))
-            .collect()
-    };
-    assert_eq!(
-        resolution_of(&repeating).map(decided),
-        Some(decided(&applied)),
-        "the block above carries the same decision"
+    let proposer = (sender + 1) % nodes.len();
+    let quiet = create_by_own_view(&mut nodes[proposer]).await;
+    assert!(
+        resolution_of(&quiet).is_none(),
+        "the block above carries no resolution"
     );
-    admit_everywhere(&mut nodes, &repeating).await;
-    let repeated = state_of(&nodes[0], &repeating).await;
-    assert_eq!(
-        (&repeated.claims, &repeated.grace_ends, &repeated.freezes),
-        (&resolved.claims, &resolved.grace_ends, &resolved.freezes),
-        "the repeat changes nothing"
-    );
-
-    let mut quiet = None;
-    for round in 0..40 {
-        let index = (proposer + 1 + round) % nodes.len();
-        let block = create_by_own_view(&mut nodes[index]).await;
-        if resolution_of(&block).is_none() {
-            quiet = Some(block);
-            break;
-        }
-        admit_everywhere(&mut nodes, &block).await;
-    }
-    let quiet = quiet.expect("once the floor has the resolution, none is required");
     let sender = sender_of(&nodes, &quiet);
     let (judge, forged_judge) = ((sender + 1) % nodes.len(), (sender + 2) % nodes.len());
     let verdict = nodes[judge]
@@ -306,7 +318,7 @@ async fn a_resolution_repeated_on_its_floor_changes_nothing() {
             .add_block(forged)
             .await
             .expect("process");
-        assert!(invalid_statement(&verdict), "{case}: {verdict:?}");
+        assert!(refused(&verdict), "{case}: {verdict:?}");
     }
     let failed = with_resolution(
         &nodes,
@@ -321,6 +333,89 @@ async fn a_resolution_repeated_on_its_floor_changes_nothing() {
         !matches!(verdict, Ok(Either::Right(ValidBlock::Valid))),
         "a failed system-deploy record does not pass: {verdict:?}"
     );
+}
+
+/// A slash closes the ejection proceedings open against its validator and
+/// drops the claim's vote records with it, so no block resolves the claim;
+/// votes an earlier floor still shows owed on it are cast and passed over, and
+/// every block stays valid.
+#[tokio::test]
+async fn a_slash_closes_the_claim_against_its_validator() {
+    let mut nodes = network(4, |_| {}).await;
+    let target_index = lightest(&nodes);
+    let target = identity(&nodes[target_index]);
+    let opener = (target_index + 1) % nodes.len();
+    let (opening, claims) = open_ejection(&mut nodes, opener, std::slice::from_ref(&target)).await;
+    let claim = claims[0].clone();
+    let members: Vec<(ClaimId, Validator)> = state_of(&nodes[opener], &opening)
+        .await
+        .claims
+        .iter()
+        .find(|record| record.claim == claim)
+        .expect("the claim is open")
+        .electorate
+        .iter()
+        .map(|bond| (claim.clone(), bond.validator.clone()))
+        .collect();
+
+    let first = create_by_own_view(&mut nodes[target_index]).await;
+    let shard_id = nodes[target_index].genesis.shard_id.clone();
+    let second = nodes[target_index]
+        .create_block_unsafe(&[casper::rust::util::construct_deploy::basic_deploy_data(
+            7,
+            None,
+            Some(shard_id),
+        )
+        .expect("deploy")])
+        .await
+        .expect("block creation");
+    for (index, node) in nodes.iter_mut().enumerate() {
+        if index == target_index {
+            continue;
+        }
+        let verdict = node.add_block(first.clone()).await.expect("process");
+        assert!(matches!(verdict, Either::Right(ValidBlock::Valid)));
+        let verdict = node.add_block(second.clone()).await.expect("process");
+        assert!(refused(&verdict), "the second twin: {verdict:?}");
+    }
+
+    let slashing = create_by_own_view(&mut nodes[opener]).await;
+    let slashed: Vec<Validator> = casper::rust::util::proto_util::slash_evidence_senders(
+        casper::rust::util::proto_util::slash_evidence(&slashing),
+    )
+    .into_values()
+    .collect();
+    assert_eq!(slashed, vec![target.clone()]);
+    admit_except(&mut nodes, target_index, &slashing).await;
+    let after = state_of(&nodes[opener], &slashing).await;
+    assert!(
+        !after.claims.iter().any(|record| record.claim == claim),
+        "the slash closes the claim"
+    );
+    let held = nodes[opener]
+        .runtime_manager
+        .vote_records_held(&slashing.body.state.post_state_hash, &members)
+        .await
+        .expect("vote records");
+    assert!(
+        held.iter().all(|count| *count == 0),
+        "and drops its vote records: {held:?}"
+    );
+
+    for round in 0..12 {
+        let proposer = (opener + round) % nodes.len();
+        if proposer == target_index {
+            continue;
+        }
+        let block = create_by_own_view(&mut nodes[proposer]).await;
+        assert!(
+            !resolution_of(&block).is_some_and(|data| resolutions(data)
+                .iter()
+                .any(|resolution| resolution.claim == claim)),
+            "no block resolves the closed claim"
+        );
+        admit_except(&mut nodes, target_index, &block).await;
+    }
 }
 
 /// Every member votes in its next block, so a claim the whole committee

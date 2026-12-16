@@ -2,7 +2,7 @@
 //! is read from state once, and a later floor only where a vote may have
 //! landed since.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
@@ -15,19 +15,10 @@ use super::claims::ClaimRecord;
 use crate::rust::errors::CasperError;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
-/// Every vote a state records on each claim, by voter, as
-/// (sequence number, yea).
-pub type Recorded = HashMap<ClaimId, HashMap<Validator, Vec<(i64, bool)>>>;
-
-/// The vote `records` count for one voter: the one cast in its latest block,
-/// a nay before a yea of the same sequence number, so twins resolve alike on
-/// every node.
-pub fn counted_vote(records: &[(i64, bool)]) -> Option<bool> {
-    records
-        .iter()
-        .max_by_key(|(sequence, yea)| (*sequence, !*yea))
-        .map(|(_, yea)| *yea)
-}
+/// The vote a state records on each claim, by each voter that has voted, as
+/// (sequence number of the block that cast it, yea). A record keeps the vote
+/// of the latest block that cast one.
+pub type Recorded = HashMap<ClaimId, HashMap<Validator, (i64, bool)>>;
 
 /// How many floors' records are kept.
 const FLOORS_KEPT: usize = 64;
@@ -35,8 +26,8 @@ const FLOORS_KEPT: usize = 64;
 #[derive(Default)]
 struct State {
     /// The sequence numbers of the blocks this node admitted that vote on a
-    /// claim, by claim and voter, each with how many such blocks it holds.
-    cast: HashMap<ClaimId, HashMap<Validator, BTreeMap<i64, u32>>>,
+    /// claim, by claim and voter.
+    cast: HashMap<ClaimId, HashMap<Validator, BTreeSet<i64>>>,
     /// Recent floors' records, by floor number.
     floors: BTreeMap<i64, (BlockHash, Arc<Recorded>)>,
 }
@@ -72,14 +63,13 @@ impl VoteTally {
         let mut state = self.state.lock();
         for statement in statements {
             if let Statement::Vote { claim, .. } = statement {
-                *state
+                state
                     .cast
                     .entry(claim.clone())
                     .or_default()
                     .entry(sender.clone())
                     .or_default()
-                    .entry(sequence)
-                    .or_default() += 1;
+                    .insert(sequence);
             }
         }
     }
@@ -90,9 +80,10 @@ impl VoteTally {
     ///
     /// A floor's records are those of the highest floor below it it was
     /// derived from, read again only where a block this node holds cast a
-    /// vote they do not show: finalized blocks are each other's ancestors,
-    /// so nothing else on those channels can have changed. A claim the
-    /// earlier floor did not have open is read for its whole electorate.
+    /// vote later than the one they show: finalized blocks are each other's
+    /// ancestors, and a record only ever takes a later vote, so nothing else
+    /// on those channels can have changed. A claim the earlier floor did not
+    /// have open is read for its whole electorate.
     pub async fn at(
         &self,
         runtime_manager: &RuntimeManager,
@@ -120,14 +111,11 @@ impl VoteTally {
                     Some(prior) => {
                         recorded.insert(record.claim.clone(), prior.clone());
                         let cast = state.cast.get(&record.claim);
-                        for (voter, blocks) in cast.into_iter().flatten() {
-                            let landed = prior.get(voter);
-                            let pending = blocks.iter().any(|(sequence, count)| {
-                                *count > 1
-                                    || !landed.is_some_and(|records| {
-                                        records.iter().any(|(at, _)| at == sequence)
-                                    })
-                            });
+                        for (voter, sequences) in cast.into_iter().flatten() {
+                            let landed = prior.get(voter).map(|(sequence, _)| *sequence);
+                            let pending = sequences
+                                .last()
+                                .is_some_and(|latest| landed.is_none_or(|landed| landed < *latest));
                             if pending {
                                 keys.push((record.claim.clone(), voter.clone()));
                             }
@@ -148,15 +136,14 @@ impl VoteTally {
         };
 
         let read = runtime_manager.recorded_votes(floor_state, &keys).await?;
-        for ((claim, voter), records) in keys.into_iter().zip(read) {
+        for ((claim, voter), vote) in keys.into_iter().zip(read) {
             let votes = recorded
                 .get_mut(&claim)
                 .expect("every key names a claim open at the floor");
-            if records.is_empty() {
-                votes.remove(&voter);
-            } else {
-                votes.insert(voter, records);
-            }
+            match vote {
+                Some(vote) => votes.insert(voter, vote),
+                None => votes.remove(&voter),
+            };
         }
         let recorded = Arc::new(recorded);
 

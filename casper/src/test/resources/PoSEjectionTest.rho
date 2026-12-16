@@ -81,7 +81,7 @@ in {
         ("grace expiry slashes bonded and quarantined validators", *test_grace_expiry_slashes_bonded_and_quarantined_validators),
         ("the epoch close drops freezes the window has passed", *test_the_epoch_close_drops_freezes_the_window_has_passed),
         ("a dishonest voter is slashed on the system's authority", *test_a_dishonest_voter_is_slashed_on_the_systems_authority),
-        ("only the system records votes, each on its claim and voter's own channel", *test_only_the_system_records_votes)
+        ("only the system records votes", *test_only_the_system_records_votes)
       ]
     ) |
 
@@ -314,7 +314,7 @@ in {
                           [
                             ((false, "==", openOk), "the claim holds its slot in a block past its deadline"),
                             (("Ejection proceedings are already open against this validator.", "==", openMessage), "the refusal names the open claim"),
-                            (((true, Nil), "==", early), "an expiry from a floor inside the deadline is passed over"),
+                            (((false, "A claim expiry names no claim whose deadline its floor has reached."), "==", early), "a floor inside the deadline cannot expire it"),
                             (((true, Nil), "==", expired), "a floor at the deadline expires it"),
                             (((true, Nil), "==", second), "and frees the slot for a new claim")
                           ],
@@ -621,9 +621,8 @@ in {
       }
     } |
 
-    // The contract cannot see the tally, so it trusts the outcome; a
-    // resolution not naming the claim open at this block was applied by an
-    // earlier block on the same floor, and is passed over.
+    // The contract cannot see the tally, so it trusts the outcome; what it can
+    // check is that the claim named is the one open at this block.
     contract test_a_resolution_must_name_an_open_claim(rhoSpec, _, ackCh) = {
       new validatorsCh, blockCh, goneCh, openedCh, wrongCh, ejectedCh, evidenceCh in {
         seatedValidators!(*validatorsCh) |
@@ -642,10 +641,11 @@ in {
                   for (@ejected <- ejectedCh & @evidence <- evidenceCh) {
                     rhoSpec!("assertMany",
                       [
-                        (((true, Nil), "==", (goneOk, goneMessage)), "a resolution of a claim already resolved is passed over"),
-                        ((true, "==", wrongOk), "so is one naming another opening of the claim"),
-                        ((false, "==", ejected.contains(validators.nth(2))), "a passed-over resolution ejects nobody"),
-                        (evidence.contains(validators.nth(2)), "and leaves the open claim in place")
+                        ((false, "==", goneOk), "a resolution of a claim already resolved is refused"),
+                        (("A resolution names no claim open at this block.", "==", goneMessage), "the refusal names the claim"),
+                        ((false, "==", wrongOk), "a resolution naming another opening of the claim is refused"),
+                        ((false, "==", ejected.contains(validators.nth(2))), "a refused resolution ejects nobody"),
+                        (evidence.contains(validators.nth(2)), "a refused resolution leaves the open claim in place")
                       ],
                       *ackCh
                     )
@@ -889,8 +889,8 @@ in {
               for (@ejected <- ejectedCh) {
                 rhoSpec!("assertMany",
                   [
-                    (((true, Nil), "==", result), "an expiry of a grace still running is passed over"),
-                    (ejected.contains(validators.nth(2)), "and leaves the ejection in place")
+                    (((false, "A grace expiry names no ejection whose grace has ended."), "==", result), "a grace still running cannot be expired"),
+                    (ejected.contains(validators.nth(2)), "the refused expiry leaves the ejection in place")
                   ],
                   *ackCh
                 )
@@ -1085,24 +1085,18 @@ in {
       new forgedCh, recordedCh, forgedRootCh, rootCh in {
         @PoS!("recordVotes", "not a token", "voter".toByteArray(), 7, [("eject", "target".toByteArray(), 3, "opener".toByteArray(), true)], *forgedCh) |
         @PoS!("getVotesRoot", "not a token", *forgedRootCh) |
-        for (@forged <- forgedCh & @forgedRoot <- forgedRootCh) {
-          @PoS!("recordVotes", sysAuthToken, "voter".toByteArray(), 7, [("eject", "target".toByteArray(), 3, "opener".toByteArray(), true)], *recordedCh) |
-          for (@recorded <- recordedCh) {
-            @PoS!("getVotesRoot", sysAuthToken, *rootCh) |
-            for (@root <- rootCh) {
-              for (@vote <<- @(root, "eject", "target".toByteArray(), 3, "opener".toByteArray(), "voter".toByteArray())) {
-                rhoSpec!("assertMany",
-                  [
-                    (((false, "Invalid system auth token"), "==", forged), "only the system may record votes"),
-                    ((Nil, "==", forgedRoot), "only the system is handed the votes root"),
-                    (((true, Nil), "==", recorded), "the system records a vote"),
-                    (((7, true), "==", vote), "the vote sits on its claim and voter's own channel")
-                  ],
-                  *ackCh
-                )
-              }
-            }
-          }
+        @PoS!("recordVotes", sysAuthToken, "voter".toByteArray(), 7, [("eject", "target".toByteArray(), 3, "opener".toByteArray(), true)], *recordedCh) |
+        @PoS!("getVotesRoot", sysAuthToken, *rootCh) |
+        for (@forged <- forgedCh & @forgedRoot <- forgedRootCh & @recorded <- recordedCh & @root <- rootCh) {
+          rhoSpec!("assertMany",
+            [
+              (((false, "Invalid system auth token"), "==", forged), "only the system may record votes"),
+              ((Nil, "==", forgedRoot), "only the system is handed the votes root"),
+              ((true, "==", root != Nil), "the system is handed it"),
+              (((true, Nil), "==", recorded), "a vote on a claim not open is passed over")
+            ],
+            *ackCh
+          )
         }
       }
     }

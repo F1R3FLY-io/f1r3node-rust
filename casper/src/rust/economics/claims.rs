@@ -6,15 +6,15 @@ use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresenta
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Bond, ClaimId, ClaimOutcome, ClaimResolution, OverflowTestimony, Statement,
-    SystemDeployData,
+    BlockMessage, Bond, ClaimFamily, ClaimId, ClaimOutcome, ClaimResolution, OverflowTestimony,
+    Statement, SystemDeployData,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
 use shared::rust::token_amount::TokenAmount;
 
 use super::bucket_view::{Knowledge, LeakyBucketParams};
-use super::vote_tally::{counted_vote, Recorded};
+use super::vote_tally::Recorded;
 use crate::rust::errors::CasperError;
 use crate::rust::rholang::runtime::FloorState;
 use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
@@ -304,7 +304,7 @@ pub fn resolutions(
             |voter| {
                 votes
                     .and_then(|votes| votes.get(voter))
-                    .and_then(|records| counted_vote(records))
+                    .map(|(_, yea)| *yea)
             },
         ) else {
             continue;
@@ -342,22 +342,40 @@ fn sequence_at(
 }
 
 /// What a block whose floor is `floor`, holding `state` and recording
-/// `recorded`, must resolve: the claims whose tally crossed there, the
-/// ejected validators whose grace that floor has passed, and the claims whose
-/// deadline it has reached undecided. Nothing when it must resolve nothing.
+/// `recorded`, must resolve of what its own pre-state `pre_state` still holds
+/// open: the claims whose tally crossed at the floor, the ejected validators
+/// whose grace that floor has passed, and the claims whose deadline it has
+/// reached undecided. What a block below has already applied is not applied
+/// again, and nothing the block's own slashes of `slashed_here` close first:
+/// their ejections, graces and rejoins. Nothing when it must resolve nothing.
+#[allow(clippy::too_many_arguments)]
 pub fn required_resolution(
     dag: &KeyValueDagRepresentation,
     floor: &FloorView,
     state: &FloorState,
     recorded: &Recorded,
+    pre_state: &FloorState,
+    slashed_here: &HashSet<Validator>,
     claim_deadline: i64,
     threshold: FtThreshold,
 ) -> Result<Option<SystemDeployData>, CasperError> {
-    let resolutions = resolutions(dag, &state.claims, floor, recorded, threshold)?;
+    let still_open = |claim: &ClaimId| {
+        pre_state.claims.iter().any(|record| record.claim == *claim)
+            && !(claim.family != ClaimFamily::Overflow && slashed_here.contains(&claim.target))
+    };
+    let mut resolutions = resolutions(dag, &state.claims, floor, recorded, threshold)?;
+    resolutions.retain(|resolution| still_open(&resolution.claim));
     let mut grace_expiries: Vec<Validator> = state
         .grace_ends
         .iter()
-        .filter(|(_, grace_end)| *grace_end < floor.number)
+        .filter(|(validator, grace_end)| {
+            *grace_end < floor.number
+                && !slashed_here.contains(validator)
+                && pre_state
+                    .grace_ends
+                    .iter()
+                    .any(|(ejected, _)| ejected == validator)
+        })
         .map(|(validator, _)| validator.clone())
         .collect();
     grace_expiries.sort();
@@ -366,6 +384,7 @@ pub fn required_resolution(
         .iter()
         .filter(|record| {
             record.claim.opened_at.saturating_add(claim_deadline) <= floor.number
+                && still_open(&record.claim)
                 && !resolutions
                     .iter()
                     .any(|resolution| resolution.claim == record.claim)

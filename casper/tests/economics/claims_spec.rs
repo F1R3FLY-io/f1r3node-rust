@@ -71,11 +71,11 @@ fn ejection(target: u8) -> ClaimRecord {
 
 /// A floor numbered `floor_number` whose state records `records`, the bonds
 /// and withdrawers given, every bonded validator active, `grace_ends`, and
-/// each of `votes` on the first of `records`: a voter and the records of its
-/// votes, as (sequence number, yea).
+/// each of `votes` on the first of `records`, a voter and whether it backs
+/// the claim.
 struct Scene<'a> {
     records: Vec<ClaimRecord>,
-    votes: Vec<(u8, Vec<(i64, bool)>)>,
+    votes: Vec<(u8, bool)>,
     floor_number: i64,
     bonds: &'a [(u8, i64)],
     withdrawers: &'a [(u8, i64)],
@@ -132,7 +132,7 @@ impl Scene<'_> {
                     first.claim.clone(),
                     self.votes
                         .iter()
-                        .map(|(voter, records)| (validator(*voter), records.clone()))
+                        .map(|(voter, yea)| (validator(*voter), (1, *yea)))
                         .collect(),
                 )
             }))
@@ -159,6 +159,8 @@ impl Scene<'_> {
             &view,
             &state,
             &recorded,
+            &state,
+            &std::collections::HashSet::new(),
             DEADLINE,
             FtThreshold::from_ppm(THRESHOLD_PPM),
         )
@@ -178,14 +180,6 @@ impl Scene<'_> {
     }
 }
 
-/// Each of `votes` recorded once, at sequence number 1.
-fn once(votes: &[(u8, bool)]) -> Vec<(u8, Vec<(i64, bool)>)> {
-    votes
-        .iter()
-        .map(|(voter, yea)| (*voter, vec![(1, *yea)]))
-        .collect()
-}
-
 fn yeas(voters: &[u8]) -> Vec<(u8, bool)> { voters.iter().map(|v| (*v, true)).collect() }
 
 fn nays(voters: &[u8]) -> Vec<(u8, bool)> { voters.iter().map(|v| (*v, false)).collect() }
@@ -201,7 +195,7 @@ async fn a_claim_is_decided_only_at_the_finality_bar() {
         (nays(&[1, 2, 3]), Some(ClaimOutcome::Fail)),
     ] {
         let scene = Scene {
-            votes: once(&votes),
+            votes: votes.clone(),
             ..Scene::default()
         };
         assert_eq!(scene.outcome().await, expected, "{votes:?}");
@@ -228,7 +222,7 @@ async fn a_slashed_voter_is_dropped_and_an_unbonded_one_is_not() {
         ),
     ] {
         let scene = Scene {
-            votes: once(&votes),
+            votes: votes.to_vec(),
             bonds,
             withdrawers,
             ..Scene::default()
@@ -264,7 +258,7 @@ async fn a_member_that_left_without_voting_is_dropped() {
         (&split[..], &[(1, 1), (2, 1)][..], &[][..], None),
     ] {
         let scene = Scene {
-            votes: once(votes),
+            votes: votes.to_vec(),
             bonds,
             withdrawers,
             ..Scene::default()
@@ -273,34 +267,14 @@ async fn a_member_that_left_without_voting_is_dropped() {
     }
 }
 
-/// Only the electorate frozen into the claim votes on it, and a voter that
-/// cast its vote more than once counts by its latest block; twins of one
-/// sequence number count as a nay.
+/// Only the electorate frozen into the claim votes on it.
 #[tokio::test]
-async fn only_the_electorate_votes_and_a_voters_latest_vote_counts() {
+async fn a_vote_from_outside_the_electorate_counts_for_nothing() {
     let outsider = Scene {
-        votes: once(&[(1, true), (2, true), (4, true)]),
+        votes: vec![(1, true), (2, true), (4, true)],
         ..Scene::default()
     };
     assert_eq!(outsider.outcome().await, None);
-    let changed = Scene {
-        votes: vec![
-            (1, vec![(1, true)]),
-            (2, vec![(1, true)]),
-            (3, vec![(4, true), (2, false)]),
-        ],
-        ..Scene::default()
-    };
-    assert_eq!(changed.outcome().await, Some(ClaimOutcome::Pass));
-    let twins = Scene {
-        votes: vec![
-            (1, vec![(1, true)]),
-            (2, vec![(1, true)]),
-            (3, vec![(3, true), (3, false)]),
-        ],
-        ..Scene::default()
-    };
-    assert_eq!(twins.outcome().await, None);
 }
 
 /// A floor decides a claim whenever its tally crosses, before the deadline
@@ -319,7 +293,7 @@ async fn a_claim_expires_only_at_its_deadline_and_undecided() {
     let votes = yeas(&[1, 2, 3]);
     let at = |floor_number: i64| Scene {
         records: vec![decided.clone(), undecided.clone()],
-        votes: once(&votes),
+        votes: votes.clone(),
         floor_number,
         ..Scene::default()
     };
@@ -407,7 +381,7 @@ async fn a_rejoin_passes_only_at_a_floor_within_its_grace() {
     let votes = yeas(&[1, 2, 3]);
     let at = |floor_number: i64| Scene {
         records: vec![rejoin.clone()],
-        votes: once(&votes),
+        votes: votes.clone(),
         floor_number,
         ..Scene::default()
     };

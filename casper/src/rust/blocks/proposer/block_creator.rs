@@ -3625,6 +3625,12 @@ pub async fn create_with_progress(
             &floor,
             &floor_state,
             &recorded,
+            &*runtime_manager.floor_state(&merge_pre_info.state).await?,
+            &system_deploys_converted
+                .iter()
+                .filter_map(|deploy| deploy.as_slash())
+                .map(|slash| slash.evidence.cited().sender.clone())
+                .collect(),
             chain.leaky_bucket.claim_deadline_blocks,
             FtThreshold::from_ppm(chain.fault_tolerance_threshold_ppm),
         )? {

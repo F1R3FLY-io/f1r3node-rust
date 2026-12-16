@@ -1676,51 +1676,74 @@ impl RuntimeOps {
         ])
     }
 
-    /// Every vote this runtime's state records for each of `keys`, a claim and
-    /// a voter, as (sequence number, yea), read from the channels PoS writes
-    /// under `root` without running Rholang.
+    /// How many records this runtime's state holds for each of `keys`, a
+    /// claim and a voter, under `root`.
+    pub async fn vote_records_held(&self, root: &Par, keys: &[(ClaimId, Validator)]) -> Vec<usize> {
+        let mut held = Vec::with_capacity(keys.len());
+        for (claim, voter) in keys {
+            held.push(
+                self.runtime
+                    .get_data(&Self::vote_channel(root, claim, voter))
+                    .await
+                    .len(),
+            );
+        }
+        held
+    }
+
+    /// The vote this runtime's state records for each of `keys`, a member of
+    /// an open claim's electorate and that claim, as (sequence number of the
+    /// block that cast it, yea), or none while the member has not voted. Read
+    /// from the channels PoS writes under `root`, without running Rholang. An
+    /// open claim holds exactly one record per member.
     pub async fn recorded_votes(
         &self,
         root: &Par,
         keys: &[(ClaimId, Validator)],
-    ) -> Result<Vec<Vec<(i64, bool)>>, CasperError> {
+    ) -> Result<Vec<Option<(i64, bool)>>, CasperError> {
         let mut recorded = Vec::with_capacity(keys.len());
         for (claim, voter) in keys {
-            let mut votes = Vec::new();
-            for datum in self
+            let malformed = |detail: &str| {
+                CasperError::RuntimeError(format!(
+                    "the vote record on {claim:?} by {} {detail}",
+                    PrettyPrinter::build_string_bytes(voter)
+                ))
+            };
+            let data = self
                 .runtime
                 .get_data(&Self::vote_channel(root, claim, voter))
-                .await
-            {
-                let malformed = || {
-                    CasperError::RuntimeError(format!(
-                        "a vote record on {claim:?} by {} is malformed",
-                        PrettyPrinter::build_string_bytes(voter)
-                    ))
-                };
-                let [sent] = datum.a.pars.as_slice() else {
-                    return Err(malformed());
-                };
-                let Some(ExprInstance::ETupleBody(tuple)) =
-                    sent.exprs.first().and_then(|e| e.expr_instance.as_ref())
-                else {
-                    return Err(malformed());
-                };
-                let field = |index: usize| {
-                    tuple
-                        .ps
-                        .get(index)
-                        .and_then(|par| par.exprs.first())
-                        .and_then(|e| e.expr_instance.as_ref())
-                };
-                let (Some(ExprInstance::GInt(sequence)), Some(ExprInstance::GBool(yea))) =
-                    (field(0), field(1))
-                else {
-                    return Err(malformed());
-                };
-                votes.push((*sequence, *yea));
+                .await;
+            let [datum] = data.as_slice() else {
+                return Err(malformed(&format!(
+                    "is held {} times, where an open claim holds it once",
+                    data.len()
+                )));
+            };
+            let [sent] = datum.a.pars.as_slice() else {
+                return Err(malformed("is malformed"));
+            };
+            if *sent == Par::default() {
+                recorded.push(None);
+                continue;
             }
-            recorded.push(votes);
+            let Some(ExprInstance::ETupleBody(tuple)) =
+                sent.exprs.first().and_then(|e| e.expr_instance.as_ref())
+            else {
+                return Err(malformed("is malformed"));
+            };
+            let field = |index: usize| {
+                tuple
+                    .ps
+                    .get(index)
+                    .and_then(|par| par.exprs.first())
+                    .and_then(|e| e.expr_instance.as_ref())
+            };
+            let (Some(ExprInstance::GInt(sequence)), Some(ExprInstance::GBool(yea))) =
+                (field(0), field(1))
+            else {
+                return Err(malformed("is malformed"));
+            };
+            recorded.push(Some((*sequence, *yea)));
         }
         Ok(recorded)
     }

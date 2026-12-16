@@ -1237,23 +1237,38 @@ impl RuntimeManager {
             .await
     }
 
-    /// Every vote `hash` records for each of `keys`, a claim and a voter, as
-    /// (sequence number, yea), read straight from the channels PoS writes.
+    /// The vote `hash` records for each of `keys`, a member of an open claim's
+    /// electorate and that claim, as (sequence number, yea), or none while it
+    /// has not voted; read straight from the channels PoS writes.
     pub async fn recorded_votes(
         &self,
         hash: &StateHash,
         keys: &[(ClaimId, Validator)],
-    ) -> Result<Vec<Vec<(i64, bool)>>, CasperError> {
-        let runtime = self.spawn_runtime(hash).await?;
-        let mut ops = RuntimeOps::new(runtime);
-        let root = match self.votes_root.get() {
-            Some(root) => root.clone(),
-            None => {
-                let root = ops.votes_root(hash).await?;
-                self.votes_root.get_or_init(|| root).clone()
-            }
-        };
+    ) -> Result<Vec<Option<(i64, bool)>>, CasperError> {
+        let (ops, root) = self.vote_reader(hash).await?;
         ops.recorded_votes(&root, keys).await
+    }
+
+    /// How many vote records `hash` holds for each of `keys`.
+    pub async fn vote_records_held(
+        &self,
+        hash: &StateHash,
+        keys: &[(ClaimId, Validator)],
+    ) -> Result<Vec<usize>, CasperError> {
+        let (ops, root) = self.vote_reader(hash).await?;
+        Ok(ops.vote_records_held(&root, keys).await)
+    }
+
+    async fn vote_reader(&self, hash: &StateHash) -> Result<(RuntimeOps, Par), CasperError> {
+        let mut ops = RuntimeOps::new(self.spawn_runtime(hash).await?);
+        if let Some(root) = self.votes_root.get() {
+            return Ok((ops, root.clone()));
+        }
+        let root = ops.votes_root(hash).await?;
+        let root = self.votes_root.get_or_init(|| root).clone();
+        // The root query ran in that runtime; the votes are read from `hash`
+        // as it stands.
+        Ok((RuntimeOps::new(self.spawn_runtime(hash).await?), root))
     }
 
     pub async fn handoff_records(

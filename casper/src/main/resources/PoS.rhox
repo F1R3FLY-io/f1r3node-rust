@@ -205,7 +205,8 @@ in {
           for (@initialCommittee  <- initialActiveCh;
                @(true, _) <- moveInitialBondCh) {
             new stateCh, handoffRecordCh, votesRoot, pendingRewardsInitializedCh, rewardsInfo, calTotalActiveBonds, calTotalBonds,
-                accumulateSndNum, accumulateFstOfSndArg, accumulateItemInState, forfeitStake in {
+                accumulateSndNum, accumulateFstOfSndArg, accumulateItemInState, forfeitStake,
+                openVotes, closeVotes, closeClaimVotes in {
               // Initializes PoS state structure.
               stateCh!({
                 // Map[PublicKey, Int] - each validator stake
@@ -670,6 +671,7 @@ in {
                       } else if (state.get("overflowClaims").contains(userPk)) {
                         resultCh!(state, (false, "An overflow claim is already open for this validator."))
                       } else {
+                        openVotes!("overflow", userPk, blockNumber, userPk, electorate) |
                         resultCh!(
                           state.set("overflowClaims",
                             state.get("overflowClaims").set(userPk, {
@@ -709,6 +711,7 @@ in {
                         } else if (state.get("pendingRejoins").contains(userPk)) {
                           resultCh!(state, (false, "A rejoin is already open for this validator."))
                         } else {
+                          openVotes!("rejoin", userPk, blockNumber, userPk, ejection.get("ejectionSnapshot")) |
                           resultCh!(
                             state.set("pendingRejoins",
                               state.get("pendingRejoins").set(userPk, {
@@ -770,6 +773,7 @@ in {
                         } else if (state.get("ejectionEvidence").contains(target)) {
                           resultCh!(state, (false, "Ejection proceedings are already open against this validator."))
                         } else {
+                          openVotes!("eject", target, blockNumber, userPk, electorate) |
                           resultCh!(
                             state.set("ejectionEvidence",
                               state.get("ejectionEvidence").set(target, {
@@ -805,6 +809,8 @@ in {
                     for (@transferred <- transferredCh) {
                       match transferred {
                         (true, _) => {
+                          closeClaimVotes!("eject", target, current) |
+                          closeClaimVotes!("rejoin", target, current) |
                           if (current.get("allBonds").contains(target)) {
                             bondsCh!(current.get("allBonds").set(target, 0n))
                           } else {
@@ -867,11 +873,10 @@ in {
               // claim is decided whenever its floor's tally crosses and expires
               // only once its floor reaches the deadline undecided. The tally
               // is not visible here, so every resolution is trusted as to its
-              // outcome. Blocks on one floor all carry what that floor decides,
-              // so an entry that no longer names a recorded claim (a rejoin
-              // within its grace), a grace that has ended, or a claim whose
-              // deadline its floor has reached was applied by an earlier block
-              // and is passed over.
+              // outcome and checked only to name a recorded claim, a rejoin
+              // within its grace; every grace expiry to name a grace that has
+              // ended; and every claim expiry a claim whose deadline its floor
+              // has reached. Closing a claim drops its vote records.
               contract PoS(@"resolveClaims", @resolutions, @graceExpiries,
                            @claimExpiries, @floorHash, @floorNumber,
                            @sysAuthToken, returnCh) = {
@@ -891,9 +896,9 @@ in {
                         getBlockData!(*blockDataCh) |
                         for (@state, resultCh   <- processCh &
                              @blockNumber, _, _ <- blockDataCh) {
-                          @ListOps!("fold", resolutions, [], *namesOpenClaim, *checkedCh) |
-                          @ListOps!("fold", graceExpiries, [], *namesEndedGrace, *endedCh) |
-                          @ListOps!("fold", claimExpiries, [], *namesLapsedClaim, *lapsedCh) |
+                          @ListOps!("fold", resolutions, true, *namesOpenClaim, *checkedCh) |
+                          @ListOps!("fold", graceExpiries, true, *namesEndedGrace, *endedCh) |
+                          @ListOps!("fold", claimExpiries, true, *namesLapsedClaim, *lapsedCh) |
                           contract recordOf(@claim, retCh) = {
                             match claim.get("family") {
                               "eject"    => retCh!(state.get("ejectionEvidence").get(claim.get("target")))
@@ -902,76 +907,62 @@ in {
                               _          => retCh!(Nil)
                             }
                           } |
-                          contract namesLapsedClaim(@claim, @kept, retCh) = {
+                          contract namesLapsedClaim(@claim, @acc, retCh) = {
                             new recordCh in {
                               recordOf!(claim, *recordCh) |
                               for (@record <- recordCh) {
                                 match record {
-                                  Nil => retCh!(kept)
-                                  _ => {
-                                    if (record.get("proposer") == claim.get("proposer") and
-                                        record.get("openedAt") == claim.get("openedAt") and
-                                        record.get("openedAt") + $$claimDeadlineBlocks$$ <= floorNumber) {
-                                      retCh!(kept ++ [claim])
-                                    } else {
-                                      retCh!(kept)
-                                    }
-                                  }
+                                  Nil => retCh!(false)
+                                  _ => retCh!(
+                                    acc and
+                                    record.get("proposer") == claim.get("proposer") and
+                                    record.get("openedAt") == claim.get("openedAt") and
+                                    record.get("openedAt") + $$claimDeadlineBlocks$$ <= floorNumber
+                                  )
                                 }
                               }
                             }
                           } |
-                          contract namesOpenClaim(@resolution, @kept, retCh) = {
+                          contract namesOpenClaim(@resolution, @acc, retCh) = {
                             match (resolution.get("family"),
                                    state.get("ejectionEvidence").get(resolution.get("target")),
                                    state.get("pendingRejoins").get(resolution.get("target")),
-                                   state.get("ejectedValidators").get(resolution.get("target")),
-                                   state.get("overflowClaims").get(resolution.get("target"))) {
-                              ("eject", Nil, _, _, _) => retCh!(kept)
-                              ("eject", record, _, _, _) => {
-                                if (record.get("proposer") == resolution.get("proposer") and
-                                    record.get("openedAt") == resolution.get("openedAt")) {
-                                  retCh!(kept ++ [resolution])
-                                } else {
-                                  retCh!(kept)
+                                   state.get("ejectedValidators").get(resolution.get("target"))) {
+                              ("eject", Nil, _, _) => retCh!(false)
+                              ("eject", record, _, _) => retCh!(
+                                acc and
+                                record.get("proposer") == resolution.get("proposer") and
+                                record.get("openedAt") == resolution.get("openedAt")
+                              )
+                              ("rejoin", _, Nil, _) => retCh!(false)
+                              ("rejoin", _, _, Nil) => retCh!(false)
+                              ("rejoin", _, record, ejection) => retCh!(
+                                acc and
+                                record.get("proposer") == resolution.get("proposer") and
+                                record.get("openedAt") == resolution.get("openedAt") and
+                                floorNumber <= ejection.get("graceEnd")
+                              )
+                              ("overflow", _, _, _) => {
+                                match state.get("overflowClaims").get(resolution.get("target")) {
+                                  Nil => retCh!(false)
+                                  record => retCh!(
+                                    acc and
+                                    record.get("proposer") == resolution.get("proposer") and
+                                    record.get("openedAt") == resolution.get("openedAt")
+                                  )
                                 }
                               }
-                              ("rejoin", _, Nil, _, _) => retCh!(kept)
-                              ("rejoin", _, _, Nil, _) => retCh!(kept)
-                              ("rejoin", _, record, ejection, _) => {
-                                if (record.get("proposer") == resolution.get("proposer") and
-                                    record.get("openedAt") == resolution.get("openedAt") and
-                                    floorNumber <= ejection.get("graceEnd")) {
-                                  retCh!(kept ++ [resolution])
-                                } else {
-                                  retCh!(kept)
-                                }
-                              }
-                              ("overflow", _, _, _, Nil) => retCh!(kept)
-                              ("overflow", _, _, _, record) => {
-                                if (record.get("proposer") == resolution.get("proposer") and
-                                    record.get("openedAt") == resolution.get("openedAt")) {
-                                  retCh!(kept ++ [resolution])
-                                } else {
-                                  retCh!(kept)
-                                }
-                              }
-                              _ => retCh!(kept)
+                              _ => retCh!(false)
                             }
                           } |
-                          contract namesEndedGrace(@target, @kept, retCh) = {
+                          contract namesEndedGrace(@target, @acc, retCh) = {
                             match state.get("ejectedValidators").get(target) {
-                              Nil => retCh!(kept)
-                              ejection => {
-                                if (ejection.get("graceEnd") < floorNumber) {
-                                  retCh!(kept ++ [target])
-                                } else {
-                                  retCh!(kept)
-                                }
-                              }
+                              Nil => retCh!(false)
+                              ejection => retCh!(acc and ejection.get("graceEnd") < floorNumber)
                             }
                           } |
                           contract applyResolution(@resolution, @current, retCh) = {
+                            closeClaimVotes!(resolution.get("family"), resolution.get("target"), current) |
                             match (resolution.get("family"), resolution.get("target"), resolution.get("passed")) {
                               ("eject", target, true) => {
                                 retCh!(current
@@ -1152,6 +1143,7 @@ in {
                             }
                           } |
                           contract expireClaim(@claim, @current, retCh) = {
+                            closeClaimVotes!(claim.get("family"), claim.get("target"), current) |
                             match (claim.get("family"), claim.get("target")) {
                               ("overflow", target) => {
                                 chargeFailedClaim!(target,
@@ -1166,14 +1158,22 @@ in {
                               }
                             }
                           } |
-                          for (@open <- checkedCh & @ended <- endedCh & @lapsed <- lapsedCh) {
-                            @ListOps!("fold", open, state, *applyResolution, *resolvedCh) |
-                            for (@resolved <- resolvedCh) {
-                              @ListOps!("fold", ended, resolved, *forfeitStake, *expiredCh) |
-                              for (@expired <- expiredCh) {
-                                @ListOps!("fold", lapsed, expired, *expireClaim, *lapsedOutCh) |
-                                for (@lapsedOut <- lapsedOutCh) {
-                                  resultCh!(lapsedOut, (true, Nil))
+                          for (@allOpen <- checkedCh & @allEnded <- endedCh & @allLapsed <- lapsedCh) {
+                            if (not allOpen) {
+                              resultCh!(state, (false, "A resolution names no claim open at this block."))
+                            } else if (not allEnded) {
+                              resultCh!(state, (false, "A grace expiry names no ejection whose grace has ended."))
+                            } else if (not allLapsed) {
+                              resultCh!(state, (false, "A claim expiry names no claim whose deadline its floor has reached."))
+                            } else {
+                              @ListOps!("fold", resolutions, state, *applyResolution, *resolvedCh) |
+                              for (@resolved <- resolvedCh) {
+                                @ListOps!("fold", graceExpiries, resolved, *forfeitStake, *expiredCh) |
+                                for (@expired <- expiredCh) {
+                                  @ListOps!("fold", claimExpiries, expired, *expireClaim, *lapsedOutCh) |
+                                  for (@lapsedOut <- lapsedOutCh) {
+                                    resultCh!(lapsedOut, (true, Nil))
+                                  }
                                 }
                               }
                             }
@@ -1272,25 +1272,108 @@ in {
                     }
                   }
                 } |
+                // A claim keeps one vote record per member of its electorate, each
+                // on its own channel, so votes of different voters never touch one
+                // channel. A record holds Nil until its member's vote is recorded.
+                contract openVotes(@family, @target, @openedAt, @proposer, @electorate) = {
+                  new each in {
+                    contract each(@members) = {
+                      match members {
+                        [member ...rest] => {
+                          @(*votesRoot, family, target, openedAt, proposer, member)!(Nil) |
+                          each!(rest)
+                        }
+                        _ => Nil
+                      }
+                    } |
+                    each!(electorate.keys().toList())
+                  }
+                } |
+                contract closeVotes(@family, @target, @record, @electorate) = {
+                  new each in {
+                    contract each(@members) = {
+                      match members {
+                        [member ...rest] => {
+                          for (_ <- @(*votesRoot, family, target, record.get("openedAt"), record.get("proposer"), member)) {
+                            Nil
+                          } |
+                          each!(rest)
+                        }
+                        _ => Nil
+                      }
+                    } |
+                    each!(electorate.keys().toList())
+                  }
+                } |
+                // Drops the vote records of the claim of `family` against `target`
+                // that `state` records, if it records one.
+                contract closeClaimVotes(@family, @target, @state) = {
+                  match (family,
+                         state.get("ejectionEvidence").get(target),
+                         state.get("pendingRejoins").get(target),
+                         state.get("ejectedValidators").get(target),
+                         state.get("overflowClaims").get(target)) {
+                    ("eject", Nil, _, _, _) => Nil
+                    ("eject", record, _, _, _) => closeVotes!("eject", target, record, record.get("electorate"))
+                    ("rejoin", _, Nil, _, _) => Nil
+                    ("rejoin", _, _, Nil, _) => Nil
+                    ("rejoin", _, record, ejection, _) => closeVotes!("rejoin", target, record, ejection.get("ejectionSnapshot"))
+                    ("overflow", _, _, _, Nil) => Nil
+                    ("overflow", _, _, _, record) => closeVotes!("overflow", target, record, record.get("electorate"))
+                    _ => Nil
+                  }
+                } |
                 // Private method which records `votes`, cast by `voter` in its block
-                // with sequence number `sequence`, each on its claim and voter's own
-                // channel, so votes of different voters never touch one channel. A
-                // vote cast again adds a record; the highest sequence number counts.
+                // with sequence number `sequence`, each in place of the voter's
+                // record on that claim unless that record comes from a later
+                // block, which a merge can land first. A vote on a claim no longer
+                // open here is passed over: a block's floor can show a claim its
+                // pre-state has closed.
                 contract PoS(@"recordVotes", @sysAuthToken, @voter, @sequence, @votes, ackCh) = {
                   new isValidTokenCh, each in {
                     sysAuthTokenOps!("check", sysAuthToken, *isValidTokenCh) |
                     for (@isValid <- isValidTokenCh) {
                       if (isValid) {
-                        contract each(@remaining) = {
-                          match remaining {
-                            [(family, target, openedAt, proposer, yea) ...rest] => {
-                              @(*votesRoot, family, target, openedAt, proposer, voter)!((sequence, yea)) |
-                              each!(rest)
+                        for (@state <<- stateCh) {
+                          contract each(@remaining) = {
+                            match remaining {
+                              [(family, target, openedAt, proposer, yea) ...rest] => {
+                                new recordCh in {
+                                  match family {
+                                    "eject"    => recordCh!(state.get("ejectionEvidence").get(target))
+                                    "rejoin"   => recordCh!(state.get("pendingRejoins").get(target))
+                                    "overflow" => recordCh!(state.get("overflowClaims").get(target))
+                                    _          => recordCh!(Nil)
+                                  } |
+                                  for (@record <- recordCh) {
+                                    match record {
+                                      Nil => Nil
+                                      _ => {
+                                        if (record.get("openedAt") == openedAt and record.get("proposer") == proposer) {
+                                          for (@held <- @(*votesRoot, family, target, openedAt, proposer, voter)) {
+                                            match held {
+                                              (heldSequence, _) => {
+                                                if (heldSequence < sequence) {
+                                                  @(*votesRoot, family, target, openedAt, proposer, voter)!((sequence, yea))
+                                                } else {
+                                                  @(*votesRoot, family, target, openedAt, proposer, voter)!(held)
+                                                }
+                                              }
+                                              _ => @(*votesRoot, family, target, openedAt, proposer, voter)!((sequence, yea))
+                                            }
+                                          }
+                                        }
+                                      }
+                                    } |
+                                    each!(rest)
+                                  }
+                                }
+                              }
+                              _ => ackCh!((true, Nil))
                             }
-                            _ => ackCh!((true, Nil))
-                          }
-                        } |
-                        each!(votes)
+                          } |
+                          each!(votes)
+                        }
                       } else {
                         ackCh!((false, "Invalid system auth token"))
                       }

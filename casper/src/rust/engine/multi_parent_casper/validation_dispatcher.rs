@@ -321,8 +321,8 @@ async fn run_validation_steps(
 /// block carrying either needs a finalized floor; a handoff or record must be
 /// one that floor calls for; every block keeps its sender's live recovery
 /// commitments and makes only true ones; every block with a floor casts
-/// exactly the votes it owes there and resolves exactly what that floor
-/// decides of its claims; a recovery must hold.
+/// exactly the votes it owes there and records exactly the votes it casts; a
+/// recovery must hold.
 async fn statement_fault(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
@@ -364,64 +364,26 @@ async fn statement_fault(
     if let Some(fault) = recovery::commitments_fault(block, snapshot.dag(), chain.epoch_length)? {
         return Ok(Some(fault));
     }
-    let required_resolution = match floor {
-        Some(floor) => {
-            let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
-            let recorded = this
-                .runtime_manager
-                .recorded_at(
-                    &floor.floor.hash,
-                    floor.floor.block_number,
-                    &floor.floor_state,
-                    &state.claims,
-                )
-                .await?;
-            if let Some(fault) = crate::rust::economics::claims::vote_fault(
-                block,
-                &state,
+    if let Some(floor) = floor {
+        let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
+        let recorded = this
+            .runtime_manager
+            .recorded_at(
+                &floor.floor.hash,
                 floor.floor.block_number,
-                &recorded,
-                &chain.leaky_bucket,
-            ) {
-                return Ok(Some(fault));
-            }
-            crate::rust::economics::claims::required_resolution(
-                snapshot.dag(),
-                &crate::rust::economics::claims::FloorView::new(
-                    &snapshot.dag().lookup_unsafe(&floor.floor.hash)?,
-                    &state,
-                ),
-                &state,
-                &recorded,
-                chain.leaky_bucket.claim_deadline_blocks,
-                crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    chain.fault_tolerance_threshold_ppm,
-                ),
-            )?
+                &floor.floor_state,
+                &state.claims,
+            )
+            .await?;
+        if let Some(fault) = crate::rust::economics::claims::vote_fault(
+            block,
+            &state,
+            floor.floor.block_number,
+            &recorded,
+            &chain.leaky_bucket,
+        ) {
+            return Ok(Some(fault));
         }
-        None => None,
-    };
-    let carried: Vec<&SystemDeployData> = block
-        .body
-        .system_deploys
-        .iter()
-        .filter_map(|deploy| match deploy {
-            ProcessedSystemDeploy::Succeeded {
-                system_deploy: data @ SystemDeployData::ResolveClaims { .. },
-                ..
-            } => Some(data),
-            _ => None,
-        })
-        .collect();
-    let resolves_as_required = match (&required_resolution, carried.as_slice()) {
-        (None, []) => true,
-        (Some(required), [carried]) => required == *carried,
-        _ => false,
-    };
-    if !resolves_as_required {
-        return Ok(Some(
-            "its claim resolutions are not those its floor calls for",
-        ));
     }
     let votes = crate::rust::economics::claims::recorded_votes(&block.body.statements);
     let records: Vec<&Vec<_>> = block
@@ -466,6 +428,74 @@ async fn statement_fault(
         ),
         chain.epoch_length,
     )
+}
+
+/// Why `block`'s claim resolution is wrong, if it is: it must resolve exactly
+/// what its floor decides of the claims its own pre-state still holds open,
+/// in one deploy that succeeded, or resolve nothing. Judged once replay has
+/// shown the pre-state the block names is its parents' merge.
+async fn resolution_fault(
+    this: &MultiParentCasperImpl,
+    block: &BlockMessage,
+    snapshot: &dyn BlockValidationContext,
+    floor: Option<&crate::rust::finality::floor_context::FloorContext>,
+) -> Result<Option<&'static str>, CasperError> {
+    let chain = snapshot.chain();
+    let required = match floor {
+        Some(floor) => {
+            let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
+            let recorded = this
+                .runtime_manager
+                .recorded_at(
+                    &floor.floor.hash,
+                    floor.floor.block_number,
+                    &floor.floor_state,
+                    &state.claims,
+                )
+                .await?;
+            let pre_state = this
+                .runtime_manager
+                .floor_state(&block.body.state.pre_state_hash)
+                .await?;
+            crate::rust::economics::claims::required_resolution(
+                snapshot.dag(),
+                &crate::rust::economics::claims::FloorView::new(
+                    &snapshot.dag().lookup_unsafe(&floor.floor.hash)?,
+                    &state,
+                ),
+                &state,
+                &recorded,
+                &pre_state,
+                &proto_util::slash_evidence_senders(proto_util::slash_evidence(block))
+                    .into_values()
+                    .collect(),
+                chain.leaky_bucket.claim_deadline_blocks,
+                crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                    chain.fault_tolerance_threshold_ppm,
+                ),
+            )?
+        }
+        None => None,
+    };
+    let carried: Vec<&SystemDeployData> = block
+        .body
+        .system_deploys
+        .iter()
+        .filter_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy: data @ SystemDeployData::ResolveClaims { .. },
+                ..
+            } => Some(data),
+            _ => None,
+        })
+        .collect();
+    let resolves_as_required = match (&required, carried.as_slice()) {
+        (None, []) => true,
+        (Some(required), [carried]) => required == *carried,
+        _ => false,
+    };
+    Ok((!resolves_as_required)
+        .then_some("its claim resolutions are not those its floor calls for of its open claims"))
 }
 
 async fn validate_contents(
@@ -588,6 +618,19 @@ async fn validate_contents(
             return Ok(Either::Left(BlockError::Invalid(
                 InvalidBlock::InvalidTransaction,
             )));
+        }
+        match resolution_fault(this, block, &*snapshot, floor_ctx.as_ref()).await {
+            Ok(None) => {}
+            Ok(Some(fault)) => {
+                tracing::warn!(
+                    "Block {} is invalid: {fault}.",
+                    PrettyPrinter::build_string_bytes(&block.block_hash)
+                );
+                return Ok(Either::Left(BlockError::Invalid(
+                    InvalidBlock::InvalidStatement,
+                )));
+            }
+            Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
         }
         (Some(t2), Some(t3))
     } else {
