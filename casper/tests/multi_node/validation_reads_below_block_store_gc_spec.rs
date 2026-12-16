@@ -257,29 +257,42 @@ async fn a_block_citing_a_lagging_floor_parent_is_judged_after_block_store_gc() 
         walk_floor
     );
 
+    let held_before_gc: Vec<BlockHash> = nodes[X]
+        .casper
+        .block_dag()
+        .await
+        .expect("dag")
+        .topo_sort(0, None)
+        .expect("topo sort")
+        .into_iter()
+        .flatten()
+        .filter(|hash| nodes[X].block_store.get(hash).unwrap().is_some())
+        .collect();
+
     run_block_store_gc(&nodes[X]).await;
+
+    let removed = held_before_gc
+        .iter()
+        .filter(|hash| nodes[X].block_store.get(hash).unwrap().is_none())
+        .count();
+    assert!(removed > 0, "X's block-store GC must have removed bodies");
 
     let reads = settled_probe_reads(&nodes[X], &b).await;
     let deleted_reads: Vec<(i64, String)> = reads
         .iter()
-        .filter(|(_, hash)| {
-            nodes[X].block_store.get(hash).unwrap().is_none()
-                && nodes[Z].block_store.get(hash).unwrap().is_some()
-        })
+        .filter(|(_, hash)| nodes[X].block_store.get(hash).unwrap().is_none())
         .map(|(height, hash)| (*height, hex::encode(&hash[..5])))
         .collect();
     assert!(
-        !deleted_reads.is_empty(),
-        "GC on X must have removed a body the settled-floor probe reads; probe reads heights {:?}, \
-         walk bound {walk_floor}, X's GC line {}",
-        reads.iter().map(|(height, _)| *height).collect::<Vec<_>>(),
+        deleted_reads.is_empty(),
+        "X's block-store GC removed bodies the settled-floor probe reads for B: {deleted_reads:?}; \
+         walk bound {walk_floor}, latest-floor GC line {}",
         x_anchor - horizon
     );
 
     let verdict = nodes[X].add_block(b.clone()).await.expect("process");
     assert!(
         matches!(verdict, Either::Right(ValidBlock::Valid)),
-        "X must judge B valid after its own block-store GC; got {verdict:?}; \
-         bodies GC removed from the settled-floor probe's reads: {deleted_reads:?}"
+        "X must judge B valid after its own block-store GC; got {verdict:?}"
     );
 }
