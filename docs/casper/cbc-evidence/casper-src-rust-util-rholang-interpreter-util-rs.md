@@ -1,5 +1,7 @@
 # CbC Evidence: casper/src/rust/util/rholang/interpreter_util.rs
 
+## PR299-REJECTION-COUNTS
+
 - **Status:** waived
 - **Adapter:** waiver
 - **Commit:** eac5665a0
@@ -38,7 +40,11 @@ Claim:
 
 ---
 
-## 2026-08-27 — CLAIM-FINALITY-001 (settled-effect probe batching)
+## History of CLAIM-FINALITY-001
+
+The first two records describe earlier revisions. The last record covers the name-seed scan.
+
+### 2026-08-27 — CLAIM-FINALITY-001 (settled-effect probe batching)
 
 - **Status:** discharged
 - **Adapter:** agentic
@@ -49,7 +55,7 @@ Claim:
 
 > CLAIM-FINALITY-001 (docs/claims/settled-effect-probe-equivalence.md): the merge's `sig_settled_in_base` and `sig_settled_in_floor` probes answer by membership in lazily built applied-sig sets whose construction is the reference walk batched (C2), so every probe verdict is unchanged.
 
-```json
+```text
 {
   "schema": "cbc-claim/v1",
   "claim_id": "CLAIM-FINALITY-001",
@@ -73,7 +79,7 @@ Claim:
 
 ---
 
-## 2026-11-25 — CLAIM-FINALITY-001 (base probe follows the merge base)
+### 2026-11-25 — CLAIM-FINALITY-001 (base probe follows the merge base)
 
 - **Status:** discharged
 - **Adapter:** agentic
@@ -84,7 +90,7 @@ Claim:
 
 > CLAIM-FINALITY-001 (docs/claims/settled-effect-probe-equivalence.md): `sig_settled_in_base` and the name-seed scan walk the state lineage of the merge base, the block whose state the merge builds on, so a merge that falls back to the floor drops no work of the main parent's lineage without a rejection record.
 
-```json
+```text
 {
   "schema": "cbc-claim/v1",
   "claim_id": "CLAIM-FINALITY-001",
@@ -138,5 +144,54 @@ Claim:
     "detail": "X and Y share a name seed; X lands in the floor F and Y in a sibling S of F. Merging S as the main parent with a child of F re-bases on F. With the main parent as the scan base, the scan misses F's X, the merge applies Y on top of it, and the test fails; with the merge base, the merge keeps X as the seed's holder and drops Y, and the test passes. The settled-sig half is covered by a_merge_re_based_on_the_floor_accounts_for_the_main_parents_work."
   },
   "verified_at": "2026-11-25T16:00:19Z"
+}
+```
+
+
+## Claim CLAIM-CASPER-PARENT-CACHE-001
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/util/rholang/interpreter_util.rs",
+    "commit": "2740f2c042fefcc8b8b88e092c79bf82e1517034",
+    "commit_is_base": true,
+    "working_tree": true
+  },
+  "claim_id": "CLAIM-CASPER-PARENT-CACHE-001",
+  "claim": "Equal parent state cache keys preserve the main parent, the multiset of secondary hashes and the snapshot and buffer context.",
+  "adapter": "rocq-tlc-rust",
+  "status": "discharged",
+  "evidence": {
+    "kind": "proof-and-regression",
+    "ref": "casper/tests/merging/floor_fallback_spec.rs",
+    "counterexample": null,
+    "detail": "The old key returned the previous merge base after a parent swap. Both orders now match fresh computation. The direct merge and floor fallback use distinct entries. TLC checked 36 pairs of orders.",
+    "red_exit": 101,
+    "formal_red_exit": 12,
+    "green_exit": 0,
+    "formal_green_exit": 0,
+    "invariant": "Inv_CacheMatchesFresh",
+    "construction": "parent_state_key_sound",
+    "construction_assumptions": 0
+  },
+  "previous_record": {
+    "commit": "2740f2c042fefcc8b8b88e092c79bf82e1517034",
+    "sha256": "719cb054013b58d44f8a1229dd5d4120f53770fa074c590ffba04a804a5a8e9d"
+  },
+  "verified_at": "2026-12-16T03:36:05Z",
+  "schema": "cbc-claim/v1",
+  "verification_id": "20c51802-4887-4c94-aba2-280de69c1b6a",
+  "inputs": {
+    "artifact": "casper/src/rust/util/rholang/interpreter_util.rs",
+    "source_sha256": "2ee139435bb7b08518ba7cb7bdcbb49576e82cef4e49034479e37e90f44793cc",
+    "claim": {
+      "path": "docs/claims/casper-parent-state-cache.md",
+      "sha256": "58d8e0957aabcf51219e011a7ef9ab63780a3aa188c3074c03264b13bd906587"
+    }
+  },
+  "evidence_files": {
+    "casper/tests/merging/floor_fallback_spec.rs": "ca54a09a25dee041e2832d1454e88b8a6c2f91e5d096f3c9660636376447ed09"
+  }
 }
 ```

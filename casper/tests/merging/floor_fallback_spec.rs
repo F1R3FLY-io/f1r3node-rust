@@ -295,6 +295,8 @@ async fn a_merge_re_based_on_the_floor_keeps_the_floors_holder_of_a_name_seed() 
         .unwrap();
     dag.put_cached_floor(s.block_hash.clone(), p.block_hash.clone())
         .unwrap();
+    let direct = chain.merge(&[&child, &s]).await;
+    assert_eq!(direct.merge_base.as_ref(), Some(&child.block_hash));
     let merged = chain.merge(&[&s, &child]).await;
 
     assert_eq!(merged.merge_base.as_ref(), Some(&f.block_hash));
@@ -302,4 +304,54 @@ async fn a_merge_re_based_on_the_floor_keeps_the_floors_holder_of_a_name_seed() 
     assert!(chain.holds(&merged.state, "ns-c").await);
     assert!(!merged.applied_from_scope.contains(&y_sig));
     assert!(!chain.holds(&merged.state, "ns-y").await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cached_merge_respects_the_main_parent_in_both_orders() {
+    let mut chain = Chain::new().await;
+    let genesis = chain.genesis.clone();
+    let left = chain
+        .block(
+            &[&genesis],
+            vec![deploy(r#"@"left"!(1)"#, &chain.vault(0))],
+            1,
+        )
+        .await;
+    let right = chain
+        .block(
+            &[&genesis],
+            vec![deploy(r#"@"right"!(2)"#, &chain.vault(1))],
+            1,
+        )
+        .await;
+    let other = chain
+        .block(
+            &[&genesis],
+            vec![deploy(r#"@"other"!(3)"#, &chain.vault(2))],
+            1,
+        )
+        .await;
+
+    for (first, second) in [(&left, &right), (&right, &left)] {
+        let cache = &chain.runtime_manager.parents_post_state_cache;
+        cache.clear();
+        let fresh = chain.merge(&[first, second, &other]).await;
+        assert_eq!(fresh.merge_base.as_ref(), Some(&first.block_hash));
+        cache.clear();
+        let prior = chain.merge(&[second, first, &other]).await;
+        assert_eq!(prior.merge_base.as_ref(), Some(&second.block_hash));
+        let cached = chain.merge(&[first, second, &other]).await;
+        assert_eq!(cached.merge_base, fresh.merge_base);
+        assert_eq!(cached.state, fresh.state);
+        assert_eq!(cached.applied_from_scope, fresh.applied_from_scope);
+        assert_eq!(cached.rejected_user, fresh.rejected_user);
+        assert_eq!(cache.len(), 2);
+
+        let reordered = chain.merge(&[first, &other, second]).await;
+        assert_eq!(reordered.merge_base, fresh.merge_base);
+        assert_eq!(reordered.state, fresh.state);
+        assert_eq!(reordered.applied_from_scope, fresh.applied_from_scope);
+        assert_eq!(reordered.rejected_user, fresh.rejected_user);
+        assert_eq!(cache.len(), 2);
+    }
 }
