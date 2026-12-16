@@ -488,6 +488,8 @@ struct ViewState {
     /// The observed blocks not yet pruned, in the order this node accepted
     /// them, which is not their number order.
     log: VecDeque<Logged>,
+    /// One map per distinct committee the log holds.
+    committees: HashSet<Arc<BTreeMap<Validator, BigInt>>>,
     /// What the latest reconciled floor records.
     known: Knowledge,
     /// The closed freezes the reconciled floors have recorded, kept while the
@@ -666,9 +668,13 @@ impl BucketView {
             state.tip.committee = committee.keys().cloned().collect();
         }
 
-        let committee = match state.log.back() {
-            Some(last) if *last.committee == committee => last.committee.clone(),
-            _ => Arc::new(committee),
+        let committee = match state.committees.get(&committee) {
+            Some(shared) => shared.clone(),
+            None => {
+                let shared = Arc::new(committee);
+                state.committees.insert(shared.clone());
+                shared
+            }
         };
         let block = Logged {
             number: observation.block_number,
@@ -817,6 +823,9 @@ impl BucketView {
                 }
             }
         }
+        state
+            .committees
+            .retain(|committee| Arc::strong_count(committee) > 1);
     }
 
     /// What this view decides under the latest floor it reconciled.
@@ -952,6 +961,43 @@ mod tests {
         fn tracked(&self) -> usize { self.state.lock().live.len() }
 
         fn logged(&self) -> usize { self.state.lock().log.len() }
+
+        /// How many committee maps the log holds.
+        fn committee_maps(&self) -> usize {
+            let state = self.state.lock();
+            let mut maps: Vec<*const BTreeMap<Validator, BigInt>> = state
+                .log
+                .iter()
+                .map(|block| Arc::as_ptr(&block.committee))
+                .collect();
+            maps.sort();
+            maps.dedup();
+            maps.len()
+        }
+    }
+
+    /// Blocks of two committees admitted interleaved, as blocks either side
+    /// of an epoch boundary are, share one map per committee.
+    #[test]
+    fn interleaved_committees_share_one_map_each() {
+        let view = BucketView::new(fast());
+        let before = [(1, 10), (2, 10)];
+        let after = [(1, 10), (2, 10), (3, 10)];
+        for number in 1..=20 {
+            let committee: &[(u8, i64)] = if number % 2 == 0 { &before } else { &after };
+            view.observe(&observation(number, 1, &[2], committee));
+        }
+        assert_eq!(view.logged(), 20);
+        assert_eq!(view.committee_maps(), 2);
+
+        let past_window = 21 + view.params().retention_window_blocks;
+        view.reconcile(&floor(bonds(&after), vec![]), past_window);
+        assert_eq!(view.logged(), 0);
+        assert_eq!(
+            view.state.lock().committees.len(),
+            0,
+            "pruned maps are released"
+        );
     }
 
     /// An observer outside every committee in these tests.
