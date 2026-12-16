@@ -1111,6 +1111,32 @@ curl -X POST http://localhost:40405/api/propose
 | `503` | Propose refused until the node catches up (`missing_block`, `floor_distance_hold`) |
 | `503` | The node may not sign a block yet (`not_ready`, reason `history_incomplete`, `behind_network`, `own_block_pending` or `recovering`) |
 
+#### `GET /api/validator-liveness`
+
+Report how this node sees the liveness of every validator. The response has four parts:
+
+| Field | Content |
+|-------|---------|
+| `params` | The leaky-bucket parameters of the chain, including the retention window and the evidence reach of a dishonest-vote slash |
+| `localView` | This node's bucket for each validator: capacity, level, threshold, drained state, consecutive blocks below the threshold, overflow and amount paid. It also gives the committee at the highest block and the slashed validators. |
+| `decision` | What this node would offer and vote in its next block. A node without a validator identity omits it. |
+| `finalizedState` | What this node's last finalized block records: bonds, active validators, stake in withdrawal quarantine, open claims with their electorate and terms, ejected validators with the end of their grace, freezes and overflow paid |
+
+The local view depends on which blocks this node accepted, and in what order, so two nodes can report different levels for the same validator. The finalized state is the same on every node that holds the same last finalized block.
+
+Validators are hex public keys. Bucket levels, thresholds, overflow and shortfall are in millionths of a bond unit, as decimal strings, because they can exceed 64 bits.
+
+**Parameters:** None
+
+```bash
+curl http://localhost:40405/api/validator-liveness
+```
+
+| Status | Condition |
+|--------|-----------|
+| `200` | The liveness report |
+| `500` | Casper is not available yet, or the finalized state could not be read |
+
 ### Local mempool operator API
 
 Set `api-server.mempool-admin-socket` in the HOCON configuration to an absolute Unix socket path in a private directory. The `run --api-mempool-admin-socket <path>` flag overrides that setting.

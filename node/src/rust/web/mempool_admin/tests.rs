@@ -26,6 +26,13 @@ impl AdminWebApi for Admin {
             _ => unreachable!("the handler should reject invalid input"),
         })
     }
+
+    async fn validator_liveness(
+        &self,
+    ) -> eyre::Result<crate::rust::api::serde_types::validator_liveness::ValidatorLivenessResponse>
+    {
+        unreachable!()
+    }
 }
 
 #[tokio::test]

@@ -40,11 +40,11 @@ pub struct LeakyBucketParams {
     pub reward: RewardParams,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 impl LeakyBucketParams {
     /// The shipped genesis values, read through the chain's own checks, on a
     /// chain of parent depth 25, deploy lifespan 300 and epoch 10 000.
-    pub(crate) fn shipped() -> Self {
+    pub fn shipped() -> Self {
         let genesis = crate::rust::genesis::contracts::proof_of_stake::LeakyBucketGenesis::SHIPPED;
         crate::rust::chain_parameters::ChainParameters::checked(|name| {
             Ok(BigInt::from(match name {
