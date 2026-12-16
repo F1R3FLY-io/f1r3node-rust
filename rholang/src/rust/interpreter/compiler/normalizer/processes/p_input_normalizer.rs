@@ -467,6 +467,18 @@ pub fn normalize_p_input<'ast>(
                 .collect()
         }
 
+        // A term pattern in which a hole appears more than once (T-3e) asks
+        // that the values of its appearances be equal. The pairs are
+        // collected here and joined to the receive's condition below.
+        #[cfg(feature = "f1r3lang-ddl")]
+        let (processed_patterns, hole_equalities) = {
+            use crate::rust::interpreter::compiler::theory_check;
+            let (processed, pairs) = theory_check::collecting_equalities(|| {
+                process_patterns(patterns, input.clone(), env, parser)
+            });
+            (processed?, pairs)
+        };
+        #[cfg(not(feature = "f1r3lang-ddl"))]
         let processed_patterns = process_patterns(patterns, input.clone(), env, parser)?;
         let processed_sources = process_sources(sources, input.clone(), env, parser)?;
         let (sources_par, sources_free, sources_locally_free, sources_connective_used) =
@@ -532,6 +544,8 @@ pub fn normalize_p_input<'ast>(
         // the guard against the same scope as the body — the merged-bind
         // free map has been absorbed into bound_map_chain, so guard and
         // body see the same de Bruijn levels.
+        #[cfg(feature = "f1r3lang-ddl")]
+        let scope_of_condition = body_env.clone();
         let guard_result = match receipts[0].guard.as_ref().map(|g| g) {
             Some(guard) => Some(normalize_ann_proc(
                 guard,
@@ -564,13 +578,73 @@ pub fn normalize_p_input<'ast>(
         let bind_count = receive_binds_free_map.count_no_wildcards();
 
         let guard_par = guard_result.as_ref().map(|gr| gr.par.clone());
-        let guard_locally_free = guard_result
+        // Each repeated hole adds `first == later` to the condition, in
+        // front of the program's own `where`, in the same scope. The
+        // condition is evaluated and priced as any other.
+        #[cfg(feature = "f1r3lang-ddl")]
+        let guard_par = {
+            use models::rhoapi::expr::ExprInstance;
+            use models::rhoapi::{EAnd, EEq, Expr};
+            use models::rust::utils::new_boundvar_par;
+
+            use crate::rust::interpreter::util::prepend_expr;
+
+            let depth = scope_of_condition.depth() as i32;
+            let expression = |instance: ExprInstance| {
+                prepend_expr(
+                    Par::default(),
+                    Expr {
+                        expr_instance: Some(instance),
+                    },
+                    depth,
+                )
+            };
+            let mut condition: Option<Par> = None;
+            for (first, later) in &hole_equalities {
+                let variable = |name: &str| {
+                    scope_of_condition.get(name).map(|bound| {
+                        new_boundvar_par(
+                            bound.index as i32,
+                            models::create_bit_vector(&[bound.index]),
+                            false,
+                        )
+                    })
+                };
+                let (Some(first), Some(later)) = (variable(first), variable(later)) else {
+                    return Err(InterpreterError::BugFoundError(format!(
+                        "repeated hole `{first}` is not in the scope of its receive's condition"
+                    )));
+                };
+                let equal = expression(ExprInstance::EEqBody(EEq {
+                    p1: Some(first),
+                    p2: Some(later),
+                }));
+                condition = Some(match condition {
+                    None => equal,
+                    Some(so_far) => expression(ExprInstance::EAndBody(EAnd {
+                        p1: Some(so_far),
+                        p2: Some(equal),
+                    })),
+                });
+            }
+            match (condition, guard_par) {
+                (Some(equalities), Some(written)) => {
+                    Some(expression(ExprInstance::EAndBody(EAnd {
+                        p1: Some(equalities),
+                        p2: Some(written),
+                    })))
+                }
+                (Some(equalities), None) => Some(equalities),
+                (None, written) => written,
+            }
+        };
+        let guard_locally_free = guard_par
             .as_ref()
-            .map(|gr| gr.par.locally_free.clone())
+            .map(|guard| guard.locally_free.clone())
             .unwrap_or_default();
-        let guard_connective_used = guard_result
+        let guard_connective_used = guard_par
             .as_ref()
-            .map(|gr| gr.par.connective_used)
+            .map(|guard| guard.connective_used)
             .unwrap_or(false);
 
         Ok(ProcVisitOutputs {

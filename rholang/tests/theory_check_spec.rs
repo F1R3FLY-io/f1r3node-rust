@@ -393,20 +393,173 @@ async fn a_term_with_a_variable_has_no_stored_form_yet() {
     assert!(problem.contains("native variable"), "{problem}");
 }
 
-// ---- what the first cut does not do ----
+// ---- T-3e: holes in use, repeated holes, several patterns ----
 
 #[tokio::test]
-async fn a_term_in_use_with_holes_and_a_repeated_hole_are_refused_by_name() {
+async fn a_term_in_use_with_holes_is_built_from_the_values_of_its_holes() {
+    let (result, counts) = run(
+        r#"new s : SystemF, built : SystemF, nested : SystemF, twice : SystemF in {
+             s!(SystemF:Term`x y`) |
+             for( @SystemF:Term`${f} ${a}` <- s ){
+               built!(SystemF:Term`${a} ${f}`) |
+               nested!(SystemF:Term`(lam x. ${f}) (${a} ${f})`) |
+               let u = SystemF:Term`${f} ${f}` in { twice!(u) } |
+               if (SystemF:Term`${a} ${f}` == SystemF:Term`y x`) { @"equal to y x"!(true) } |
+               if (SystemF:Term`${a} ${f}` != SystemF:Term`x y`) { @"not x y"!(true) } |
+               match SystemF:Term`(lam x. ${a}) ${f}` {
+                 SystemF:Term`(lam x. ${b}) x` => { @"matched"!(true) | built!(b) }
+               }
+             } |
+             for( @SystemF:Term`y x` <- built ){ @"built y x"!(true) } |
+             for( @SystemF:Term`y` <- built ){ @"b is y"!(true) } |
+             for( @SystemF:Term`(lam x. x) (y x)` <- nested ){ @"nested"!(true) } |
+             for( @SystemF:Term`x x` <- twice ){ @"twice"!(true) }
+           }"#,
+        i64::MAX,
+        &[
+            "built y x",
+            "b is y",
+            "nested",
+            "twice",
+            "equal to y x",
+            "not x y",
+            "matched",
+        ],
+    )
+    .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, [1, 1, 1, 1, 1, 1, 1]);
+}
+
+#[tokio::test]
+async fn a_hole_that_names_no_term_variable_is_refused() {
+    // the sort check refuses it first, by rule 4
     let (result, _) = run(
-        "new s : SystemF in { for( @SystemF:Term`${f} y` <- s ){ s!(SystemF:Term`${f} x`) } }",
+        "new s : SystemF in { s!(SystemF:Term`${nobody} x`) }",
         i64::MAX,
         &[],
     )
     .await;
-    assert!(theory_error(&result).2.contains("holes outside a pattern"));
+    match result.errors.as_slice() {
+        [InterpreterError::ParserError(message)] => {
+            assert!(message.contains("Sort error (rule 4)"), "{message}")
+        }
+        other => panic!("expected the sort error, got {other:?}"),
+    }
+}
 
+#[tokio::test]
+async fn a_repeated_hole_fires_only_when_its_appearances_are_equal() {
+    let (result, counts) = run(
+        r#"new s : SystemF, got : SystemF in {
+             s!(SystemF:Term`x y`) | s!(SystemF:Term`y y`) |
+             for( @SystemF:Term`${f} ${f}` <- s ){ @"fired"!(true) | got!(f) } |
+             for( @SystemF:Term`y` <- got ){ @"f is y"!(true) } |
+             for( @SystemF:Term`x` <- got ){ @"f is x"!(true) }
+           }"#,
+        i64::MAX,
+        &["fired", "f is y", "f is x"],
+    )
+    .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, [1, 1, 0]);
+
+    // with nothing equal on the channel it never fires
+    let (result, counts) = run(
+        r#"new s : SystemF in {
+             s!(SystemF:Term`x y`) | s!(SystemF:Term`y x`) |
+             for( @SystemF:Term`${f} ${f}` <- s ){ @"fired"!(true) }
+           }"#,
+        i64::MAX,
+        &["fired"],
+    )
+    .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, [0]);
+
+    // three appearances, deeper in the term
+    let (result, counts) = run(
+        r#"new s : SystemF in {
+             s!(SystemF:Term`(lam x. (x y)) ((x y) (x y))`) |
+             s!(SystemF:Term`(lam x. (x y)) ((x y) (y x))`) |
+             for( @SystemF:Term`(lam x. ${g}) (${g} ${g})` <- s ){ @"fired"!(true) }
+           }"#,
+        i64::MAX,
+        &["fired"],
+    )
+    .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, [1]);
+}
+
+#[tokio::test]
+async fn a_repeated_hole_joins_the_programs_own_condition() {
+    for (condition, fires) in [
+        ("f == SystemF:Term`y`", 1),
+        ("f == SystemF:Term`x`", 0),
+        ("f != SystemF:Term`x`", 1),
+    ] {
+        let source = format!(
+            r#"new s : SystemF in {{
+                 s!(SystemF:Term`y y`) | s!(SystemF:Term`x y`) |
+                 for( @SystemF:Term`${{f}} ${{f}}` <- s where {condition} ){{ @"fired"!(true) }}
+               }}"#
+        );
+        let (result, counts) = run(&source, i64::MAX, &["fired"]).await;
+        assert!(result.errors.is_empty(), "{condition}: {:?}", result.errors);
+        assert_eq!(counts, [fires], "{condition}");
+    }
+}
+
+#[tokio::test]
+async fn several_term_patterns_with_holes_in_one_receive_each_bind_their_own() {
+    let (result, counts) = run(
+        r#"new s : SystemF, ga : SystemF, gb : SystemF, gc : SystemF in {
+             s!(SystemF:Term`y x`, SystemF:Term`x y`, SystemF:Term`(lam x. y) x`) |
+             for( @SystemF:Term`${a} x`, @SystemF:Term`${b} y`, @SystemF:Term`(lam x. ${c}) ${d}` <- s ){
+               ga!(a) | gb!(b) | gc!(SystemF:Term`${c} ${d}`)
+             } |
+             for( @SystemF:Term`y` <- ga ){ @"a is y"!(true) } |
+             for( @SystemF:Term`x` <- gb ){ @"b is x"!(true) } |
+             for( @SystemF:Term`y x` <- gc ){ @"c d is y x"!(true) }
+           }"#,
+        i64::MAX,
+        &["a is y", "b is x", "c d is y x"],
+    )
+    .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, [1, 1, 1]);
+
+    // a join: each bind numbers its own variables
+    let (result, counts) = run(
+        r#"new s : SystemF, t : SystemF, g : SystemF in {
+             s!(SystemF:Term`y x`) | t!(SystemF:Term`x y`) |
+             for( @SystemF:Term`${a} x` <- s & @SystemF:Term`${b} y` <- t ){ g!(SystemF:Term`${a} ${b}`) } |
+             for( @SystemF:Term`y x` <- g ){ @"joined"!(true) }
+           }"#,
+        i64::MAX,
+        &["joined"],
+    )
+    .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, [1]);
+
+    // one hole name in two patterns of one receive is refused
     let (result, _) = run(
-        "new s : SystemF in { for( @SystemF:Term`${f} ${f}` <- s ){ Nil } }",
+        "new s : SystemF in { for( @SystemF:Term`${a} x`, @SystemF:Term`${a} y` <- s ){ Nil } }",
+        i64::MAX,
+        &[],
+    )
+    .await;
+    assert!(theory_error(&result).2.contains("bound by two patterns"));
+}
+
+// ---- what is still refused ----
+
+#[tokio::test]
+async fn a_repeated_hole_outside_a_receive_is_refused_by_name() {
+    let (result, _) = run(
+        "match SystemF:Term`x x` { SystemF:Term`${f} ${f}` => Nil }",
         i64::MAX,
         &[],
     )
@@ -496,6 +649,21 @@ async fn deploys_with_terms_play_and_replay_to_the_same_cost_and_state_root() {
             .to_string(),
             10_000_000,
         ),
+        // T-3e: a term built from its holes, a repeated hole with a
+        // condition, and two term patterns in one receive
+        (
+            r#"new s : SystemF, t : SystemF in {
+                 s!(SystemF:Term`y y`) | s!(SystemF:Term`x y`) |
+                 for( @SystemF:Term`${f} ${f}` <- s where f == SystemF:Term`y` ){
+                   t!(SystemF:Term`(lam x. ${f}) ${f}`, SystemF:Term`${f} x`)
+                 } |
+                 for( @SystemF:Term`(lam x. ${c}) ${d}`, @SystemF:Term`${e} x` <- t ){
+                   if (SystemF:Term`${c} ${d}` == SystemF:Term`${e} ${e}`) { @"third"!(true) }
+                 }
+               }"#
+            .to_string(),
+            10_000_000,
+        ),
     ];
 
     let mut results = Vec::new();
@@ -548,7 +716,7 @@ async fn deploys_with_terms_play_and_replay_to_the_same_cost_and_state_root() {
     }
 
     // the deploys did on the leader what they were written to do
-    for index in [0, 1, 2, 3, 7] {
+    for index in [0, 1, 2, 3, 7, 8] {
         assert!(
             results[index].errors.is_empty(),
             "deploy {index}: {:?}",
@@ -572,7 +740,14 @@ async fn deploys_with_terms_play_and_replay_to_the_same_cost_and_state_root() {
         [InterpreterError::OutOfPhlogistonsError]
     ));
     for runtime in [&leader, &follower] {
-        for channel in ["fired", "f is lam x. x", "arg is y", "plain", "second"] {
+        for channel in [
+            "fired",
+            "f is lam x. x",
+            "arg is y",
+            "plain",
+            "second",
+            "third",
+        ] {
             assert_eq!(data_at(runtime, channel).await.len(), 1, "{channel}");
         }
         for channel in ["f is y", "arg is lam x. x"] {

@@ -155,3 +155,18 @@ checked" refusals stand exactly as before.
     Rholang as well (612 against 602), which is how that rig behaves and
     not something the theory check does, so the test uses the per-deploy
     rig the existing cost tests use.
+
+## Rulings of 2026-12-16
+
+25. **The conversion allowance stands** as built: 34 work and 162 bytes on
+    the body's bytes plus one.
+26. **Logged, no change: a rule with no literal.** A theory rule that
+    consumes no bytes of its own (`Up . a:Atom |- a : Term`) adds a
+    constructor without adding a byte, so a term of such a theory can hold
+    more than one constructor per byte and be refused by the per-byte
+    allowance though it is well formed. Not measured. **To re-measure on
+    System F once binders are in**: a binder adds a leaf to the stored form
+    (`[^dynamic-binder]`) for no extra byte of body.
+27. **Logged, no change: the parser image cache is never emptied.** One per
+    process, keyed by the stored value's hash. A node keeps the parser of
+    every theory it has ever looked up, for the life of the process.

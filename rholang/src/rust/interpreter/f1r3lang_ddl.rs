@@ -510,6 +510,13 @@ pub fn template_ground_term(
     ))
 }
 
+/// The marker a stored node of `theory` carries at index 1: ground (`^gnd`)
+/// or not (`^nog`). For the theory check (T-3e), which decides the marker of
+/// a term built at run time from the values its holes take.
+pub fn ground_marker(theory: &InstalledTheory, is_ground: bool) -> Par {
+    mettail_rholang_codegen::ground_marker_tag_par(&theory.label, is_ground)
+}
+
 pub fn reflect_stored_value(theory: &InstalledTheory, term: &GroundTerm) -> Par {
     reflect_ground_term_par(term, &theory.label)
 }
