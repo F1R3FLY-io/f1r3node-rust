@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use mettail_elab::canonical::{value_to_core, RhoValue};
+use mettail_elab::canonical::{value_to_core, value_to_presentation, RhoValue};
 
 use mettail_grammar_core::{
     CategoryId, DefaultRuntimeHost, GrammarCoreV1, InstalledLanguageGrant,
@@ -47,8 +47,8 @@ use mettail_prattail::runtime_backend::{
 };
 use mettail_prattail::wpda_owned::backend::SharedWpdaRuntimeFactory;
 use mettail_rholang_codegen::{
-    dynamic_syntax_to_ground_term_with_budget, reflect_flt_pattern, reflect_ground_term_par,
-    ReflectedCodecBudget,
+    dynamic_syntax_to_ground_term_with_binders, reflect_flt_pattern, reflect_ground_term_par,
+    BinderScope, BinderTable, ReflectedCodecBudget,
 };
 use models::rhoapi::Par;
 
@@ -75,6 +75,7 @@ pub struct InstalledTheory {
     table: InstalledLanguageTable,
     grant: InstalledLanguageGrant,
     grammar: GrammarCoreV1,
+    binders: BinderTable,
     label: String,
 }
 
@@ -117,10 +118,27 @@ pub fn language_tag_label(language: &ElaboratedLanguage) -> String {
 }
 
 pub fn install_theory(language: &ElaboratedLanguage) -> Result<InstalledTheory, String> {
-    install_grammar(language.grammar_core.clone(), language_tag_label(language))
+    install_grammar(
+        language.grammar_core.clone(),
+        mettail_elab::binder_scopes(&language.presentation),
+        language_tag_label(language),
+    )
 }
 
-fn install_grammar(grammar: GrammarCoreV1, label: String) -> Result<InstalledTheory, String> {
+fn install_grammar(
+    grammar: GrammarCoreV1,
+    scopes: Vec<(String, String, String)>,
+    label: String,
+) -> Result<InstalledTheory, String> {
+    let scopes: Vec<BinderScope> = scopes
+        .into_iter()
+        .map(|(constructor, binder, body)| BinderScope {
+            constructor,
+            binder,
+            body,
+        })
+        .collect();
+    let binders = BinderTable::new(&grammar, &scopes).map_err(|error| error.to_string())?;
     let image = compile_parser_image(&grammar).map_err(|error| format!("{error:?}"))?;
     let table = InstalledLanguageTable::with_runtime_factory(Arc::new(SharedWpdaRuntimeFactory));
     let grant = table
@@ -138,6 +156,7 @@ fn install_grammar(grammar: GrammarCoreV1, label: String) -> Result<InstalledThe
         table,
         grant,
         grammar,
+        binders,
         label,
     })
 }
@@ -390,7 +409,10 @@ pub fn stored_theory_image(theory: &StoredTheory) -> Result<InstalledTheory, Str
         return Err("the stored value does not have the stored hash".to_string());
     }
     let grammar = value_to_core(&value).map_err(|error| format!("{error:?}"))?;
-    install_grammar(grammar, theory_tag_label(&theory.hash))
+    let scopes = value_to_presentation(&value)
+        .map(|(_, presentation)| mettail_elab::binder_scopes(&presentation))
+        .unwrap_or_default();
+    install_grammar(grammar, scopes, theory_tag_label(&theory.hash))
 }
 
 #[derive(Default)]
@@ -470,10 +492,11 @@ pub fn template_ground_term(
     let mut cancelled = || false;
     let mut budget =
         ReflectedCodecBudget::new(&mut work, allowance.work, allowance.bytes, &mut cancelled);
-    let term = dynamic_syntax_to_ground_term_with_budget(
+    let term = dynamic_syntax_to_ground_term_with_binders(
         &parse.syntax,
         &theory.grammar,
         hole_names,
+        &theory.binders,
         &mut budget,
     )
     .map_err(|error| error.to_string())?;
