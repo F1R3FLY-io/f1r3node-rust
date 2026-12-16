@@ -13,8 +13,8 @@ use casper::rust::rholang::runtime::FloorState;
 use casper::rust::util::construct_deploy;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, ClaimFamily, ClaimId, DeployData, OverflowTestimony, ProcessedSystemDeploy,
-    Statement, SystemDeployData,
+    BlockMessage, ClaimFamily, ClaimId, DeployData, DishonestVoteEvidence, OverflowTestimony,
+    ProcessedSystemDeploy, SlashEvidence, Statement, SystemDeployData,
 };
 use models::rust::validator::Validator;
 use rspace_plus_plus::rspace::history::Either;
@@ -327,6 +327,188 @@ pub async fn state_of(node: &TestNode, block: &BlockMessage) -> Arc<FloorState> 
         .floor_state(&block.body.state.post_state_hash)
         .await
         .expect("post-state read")
+}
+
+/// Shipped values pay so little at four validators that no block spills; this
+/// rate makes a block that acknowledges every other member spill.
+pub const SPILLING_RATE_PPM: i64 = 2_666_667;
+
+/// `node`'s own view, except that it finds no overflow owed, so it would
+/// refuse every overflow claim.
+pub fn finding_no_overflow(node: &TestNode) -> LeakyBucketDecision {
+    let own = own_view(node);
+    Arc::new(move |knowledge| LeakyBucketProposal {
+        overflow: Default::default(),
+        ..own(knowledge)
+    })
+}
+
+/// `block`, just created by `node` and carrying only its votes and its close,
+/// with a nay on `claim` in place of its vote there, and its state computed as
+/// a proposer casting that nay would compute it. No honest proposer signs it:
+/// its own check backs a claim its history proves.
+pub async fn casting_nay(
+    node: &mut TestNode,
+    block: &BlockMessage,
+    claim: &ClaimId,
+) -> BlockMessage {
+    use std::collections::BTreeMap;
+
+    use casper::rust::economics::bucket_view::Knowledge;
+    use casper::rust::economics::claims::{recorded_votes, testimony};
+    use casper::rust::finality::floor_context::FloorContext;
+    use casper::rust::safety::clique_oracle::FtThreshold;
+    use casper::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
+    use casper::rust::util::rholang::costacc::record_votes_deploy::RecordVotesDeploy;
+    use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
+    use casper::rust::util::rholang::{interpreter_util, system_deploy_util};
+    use rholang::rust::interpreter::system_processes::BlockData;
+
+    assert!(
+        block.body.deploys.is_empty()
+            && block.body.system_deploys.iter().all(|deploy| matches!(
+                deploy,
+                ProcessedSystemDeploy::Succeeded {
+                    system_deploy: SystemDeployData::RecordVotes { .. }
+                        | SystemDeployData::CloseBlockSystemDeployData {
+                            handoff_record: None
+                        },
+                    ..
+                }
+            )),
+        "the block carries only its votes and its close"
+    );
+    let snapshot = node.casper.get_snapshot().await.expect("snapshot");
+    let parents: Vec<BlockMessage> = block
+        .header
+        .parents_hash_list
+        .iter()
+        .map(|parent| {
+            node.block_store
+                .get(parent)
+                .expect("store")
+                .expect("parent")
+        })
+        .collect();
+    let latest_messages: BTreeMap<Validator, _> = block
+        .justifications
+        .iter()
+        .map(|justification| {
+            (
+                justification.validator.clone(),
+                justification.latest_block_hash.clone(),
+            )
+        })
+        .collect();
+    let floor_ctx = FloorContext::derive(
+        &snapshot.dag,
+        &node.block_store,
+        &block.header.parents_hash_list,
+        &latest_messages,
+        FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm),
+    )
+    .await
+    .expect("floor");
+    assert_eq!(
+        Some(&floor_ctx.floor.hash),
+        block
+            .body
+            .state
+            .floor
+            .as_ref()
+            .map(|floor| &floor.floor_hash)
+    );
+    let floor_state = node
+        .runtime_manager
+        .floor_state(&floor_ctx.floor_state)
+        .await
+        .expect("floor state");
+    let record = floor_state
+        .claims
+        .iter()
+        .find(|record| record.claim == *claim)
+        .expect("the claim is open at the floor");
+    let knowledge = Knowledge::of(&floor_state, floor_ctx.floor.block_number);
+    let mut statements = block.body.statements.clone();
+    for statement in statements.iter_mut() {
+        if let Statement::Vote {
+            claim: voted,
+            yea,
+            testimony: carried,
+        } = statement
+        {
+            if voted == claim {
+                *yea = false;
+                *carried = testimony(record, false, &knowledge);
+            }
+        }
+    }
+
+    let identity = node.validator_id_opt.clone().expect("validator");
+    let checkpoint = interpreter_util::compute_deploys_checkpoint(
+        &mut node.block_store,
+        parents,
+        Vec::new(),
+        vec![
+            SystemDeployEnum::RecordVotes(RecordVotesDeploy {
+                voter: identity.public_key.clone(),
+                sequence: block.seq_num,
+                votes: recorded_votes(&statements),
+                initial_rand: system_deploy_util::generate_record_votes_deploy_random_seed(
+                    block.sender.clone(),
+                    block.seq_num,
+                ),
+            }),
+            SystemDeployEnum::Close(CloseBlockDeploy {
+                initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
+                    identity.public_key.clone(),
+                    block.seq_num,
+                ),
+                handoff_record: None,
+            }),
+        ],
+        &snapshot,
+        &node.runtime_manager,
+        BlockData {
+            time_stamp: block.header.timestamp,
+            block_number: block.body.state.block_number,
+            sender: identity.public_key.clone(),
+            seq_num: block.seq_num,
+            committee: block.body.state.bonds.clone(),
+        },
+        snapshot.invalid_blocks.clone(),
+        Some(&node.rejected_deploy_buffer),
+        Some(&floor_ctx),
+        Some(&block.sender),
+    )
+    .await
+    .expect("checkpoint");
+    let mut lying = block.clone();
+    lying.body.state.pre_state_hash = checkpoint.pre_state_hash;
+    lying.body.state.post_state_hash = checkpoint.post_state_hash;
+    lying.body.system_deploys = checkpoint.system_deploys;
+    lying.body.statements = statements;
+    identity.sign_block(&lying)
+}
+
+/// The dishonest-vote slashes `block` carries: the vote block and claim each
+/// names.
+pub fn dishonest_votes(block: &BlockMessage) -> Vec<DishonestVoteEvidence> {
+    block
+        .body
+        .system_deploys
+        .iter()
+        .filter_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy: SystemDeployData::Slash { evidence, .. },
+                ..
+            } => match evidence.as_ref() {
+                SlashEvidence::DishonestVote(vote) => Some(vote.as_ref().clone()),
+                SlashEvidence::Equivocation(_) | SlashEvidence::LyingCommitment(_) => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
 
 /// `block` with `votes` in place of the votes it carries, recording them in

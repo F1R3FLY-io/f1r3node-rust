@@ -2757,3 +2757,155 @@ async fn an_anchor_proof_stops_at_the_witnesses_that_first_hold_a_quorum() {
         everyone.len()
     );
 }
+
+/// The validator casts a nay its own blocks prove dishonest, which only one
+/// peer receives, then loses its volume and signing record and recovers
+/// through the others, which never held that nay. The recovery reuses the
+/// nay's sequence number, so the nay stands on the line the recovery left
+/// behind, and the peer holding it still slashes it: a recovery is no shelter
+/// for a dishonest vote. A peer judging that slash waits for the nay's block
+/// first, and once it holds it, accepts the slash.
+#[tokio::test]
+async fn a_dishonest_nay_its_validators_recovery_left_behind_is_still_slashed() {
+    use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
+    use casper::rust::util::proto_util::block_commitment;
+    use models::rust::casper::protocol::casper_message::{
+        ClaimFamily, ClaimId, DishonestVoteEvidence, Statement,
+    };
+
+    use crate::economics::support::{
+        call_pos, casting_nay, create, create_by_own_view, dishonest_votes, finding_no_overflow,
+        fund_validators, state_of, SPILLING_RATE_PPM,
+    };
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let mut parameters = equal(4);
+    fund_validators(&mut parameters.2);
+    parameters.2.proof_of_stake.leaky_bucket.reward_rate_ppm = SPILLING_RATE_PPM;
+    let (_, mut nodes, mut restored, lost) = restored_with(&record, parameters, 4, 1).await;
+    let mut restored = restored.remove(0);
+    admit(&mut restored, &lost).await;
+    let (claimant, accuser) = (1, 2);
+    let voter_key = lost.sender.clone();
+    let claimant_key = identity(&nodes[claimant]).public_key.bytes.clone();
+
+    for _ in 0..3 {
+        for proposer in [1, 2, 3, VALIDATOR] {
+            let block = if proposer == VALIDATOR {
+                signed_by_validator(&nodes[VALIDATOR], &record).await
+            } else {
+                nodes[proposer]
+                    .create_block_unsafe(&[])
+                    .await
+                    .expect("block creation")
+            };
+            for (index, node) in nodes.iter_mut().enumerate() {
+                if !(index == VALIDATOR && proposer == VALIDATOR) {
+                    admit(node, &block).await;
+                }
+            }
+            admit(&mut restored, &block).await;
+        }
+    }
+    let claiming = call_pos(&mut nodes, claimant, "claimOverflow", &["10n"]).await;
+    admit(&mut restored, &claiming).await;
+    let claim = ClaimId {
+        family: ClaimFamily::Overflow,
+        target: claimant_key.clone(),
+        opened_at: claiming.body.state.block_number,
+        proposer: claimant_key.clone(),
+    };
+    assert!(
+        state_of(&nodes[claimant], &claiming)
+            .await
+            .claims
+            .iter()
+            .any(|record| record.claim == claim),
+        "the claim opens"
+    );
+
+    let mut voting = None;
+    for _ in 0..20 {
+        let decision = finding_no_overflow(&nodes[VALIDATOR]);
+        let block = create(&mut nodes[VALIDATOR], decision).await;
+        if block.body.statements.iter().any(
+            |statement| matches!(statement, Statement::Vote { claim: voted, .. } if *voted == claim),
+        ) {
+            voting = Some(block);
+            break;
+        }
+        for proposer in [1, 2, 3] {
+            let block = nodes[proposer]
+                .create_block_unsafe(&[])
+                .await
+                .expect("block creation");
+            for node in nodes.iter_mut() {
+                admit(node, &block).await;
+            }
+            admit(&mut restored, &block).await;
+        }
+    }
+    let voting = voting.expect("the validator comes to owe a vote on the claim");
+    let nay = casting_nay(&mut nodes[VALIDATOR], &voting, &claim).await;
+    admit(&mut nodes[accuser], &nay).await;
+
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    for committer in [1, 3] {
+        commit(&mut nodes, committer, &intent, &mut [&mut restored]).await;
+    }
+    let recovery = propose(&restored, &directory.path().join("record-of-a-new-volume"))
+        .await
+        .block_message_opt
+        .expect("the committers hold a quorum");
+    assert_eq!(
+        recovery.seq_num, nay.seq_num,
+        "the recovery reuses the nay's sequence number"
+    );
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
+    let dag = nodes[accuser]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag");
+    assert_eq!(
+        dag.recovered_side(
+            ChainEnd::held(&dag.lookup_unsafe(&nay.block_hash).expect("held")),
+            ChainEnd::held(&dag.lookup_unsafe(&recovery.block_hash).expect("held")),
+        )
+        .expect("lines"),
+        Some(Side::Second),
+        "the nay stands on the line the recovery left behind"
+    );
+
+    let accusing = create_by_own_view(&mut nodes[accuser]).await;
+    assert_eq!(
+        dishonest_votes(&accusing),
+        vec![DishonestVoteEvidence {
+            vote_block: block_commitment(&nay),
+            claim,
+        }],
+        "the peer holding the nay slashes it"
+    );
+    assert_eq!(
+        nodes[3].add_block(accusing.clone()).await.expect("process"),
+        Either::Left(casper::rust::block_status::BlockError::MissingBlocks),
+        "a peer that never received the nay waits for it before judging the slash"
+    );
+    admit(&mut nodes[1], &nay).await;
+    admit(&mut nodes[1], &accusing).await;
+    admit(&mut nodes[accuser], &accusing).await;
+    assert!(
+        state_of(&nodes[1], &accusing)
+            .await
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == voter_key && bond.stake.is_zero()),
+        "the validator's bond is slashed"
+    );
+}

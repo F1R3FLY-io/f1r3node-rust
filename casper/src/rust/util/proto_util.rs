@@ -1284,17 +1284,17 @@ pub fn get_rholang_deploy_params(dd: &Signed<DeployData>) -> DeployParameters {
     DeployParameters { user_id }
 }
 
+/// The blocks a node holds before it judges `b`: its parents, its
+/// justifications, and the vote block of each dishonest-vote slash it
+/// carries, which judging that slash reads.
 pub fn dependencies_hashes_of(b: &BlockMessage) -> Vec<BlockHash> {
-    let missing_parents: HashSet<BlockHash> = parent_hashes(b).into_iter().collect();
-    let missing_justifications: HashSet<BlockHash> = b
-        .justifications
-        .iter()
-        .map(|j| j.latest_block_hash.clone())
-        .collect();
-
-    (missing_parents.union(&missing_justifications))
-        .cloned()
-        .collect()
+    let mut dependencies: HashSet<BlockHash> = parent_hashes(b).into_iter().collect();
+    dependencies.extend(b.justifications.iter().map(|j| j.latest_block_hash.clone()));
+    dependencies.extend(slash_evidence(b).filter_map(|evidence| match evidence {
+        SlashEvidence::DishonestVote(vote) => Some(commitment_hash(&vote.vote_block)),
+        SlashEvidence::Equivocation(_) | SlashEvidence::LyingCommitment(_) => None,
+    }));
+    dependencies.into_iter().collect()
 }
 
 /// The invalid-blocks map (cited block hash -> offender) the PoS slash deploys
