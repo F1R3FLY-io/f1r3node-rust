@@ -152,7 +152,7 @@ if [[ "$SOAK_PR" == true ]]; then
     TLC_WORKERS=2
 fi
 
-POST_FIX_CONFIGS+=(casper_soak/MC_CasperSoakHarness)
+POST_FIX_CONFIGS+=(casper_soak/MC_CasperSoakHarness finalized_floor/MC_ParentStateCache)
 
 if [[ "${RUN_EXHAUSTIVE_TLA:-0}" == "1" ]]; then
     POST_FIX_CONFIGS+=(
@@ -190,6 +190,7 @@ fi
 # <subdir>/<config>:<invariant>. Each must exit 12 with exactly that invariant;
 # scripts/ci/test-check-tla-invariants.sh reads this list rather than copying it.
 NEGATIVE_CONTROLS=(
+    finalized_floor/MC_ParentStateCache_pre_fix:Inv_CacheMatchesFresh
     chain_quarantine/MC_ChainQuarantine_local_pre_fix:Inv_ChainResponse
     chain_quarantine/MC_ChainQuarantine_adoption_pre_fix:Inv_Adoption
     chain_quarantine/MC_ChainQuarantine_invalid_pre_fix:Inv_FailClosed
@@ -390,6 +391,9 @@ for check in "${POST_FIX_CONFIGS[@]}" "${NEGATIVE_CONTROLS[@]}"; do
         workers=1
     elif [[ "${entry%%/*}" == heartbeat_wake ]]; then
         model=HeartbeatWake
+        workers=1
+    elif [[ "$entry" == finalized_floor/MC_ParentStateCache* ]]; then
+        model=ParentStateCache
         workers=1
     fi
     if [[ ! -f "$dir/$model.tla" || ! -f "$dir/$cfg.cfg" ]]; then
