@@ -27,10 +27,10 @@ path = "src/bin/scaling_report.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "529a472d5581bf08a62b179dba63009068e325fc", optional = true }
-mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "529a472d5581bf08a62b179dba63009068e325fc", optional = true }
-mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "529a472d5581bf08a62b179dba63009068e325fc", optional = true }
-mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "529a472d5581bf08a62b179dba63009068e325fc", optional = true }
+mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "358fda77b3b4adb1b716926198bef29736238f22", optional = true }
+mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "358fda77b3b4adb1b716926198bef29736238f22", optional = true }
+mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "358fda77b3b4adb1b716926198bef29736238f22", optional = true }
+mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "358fda77b3b4adb1b716926198bef29736238f22", optional = true }
 crypto = { path = "../crypto" }
 models = { path = "../models" }
 rho-pure-eval = { path = "../rho-pure-eval" }
@@ -103,7 +103,7 @@ rand = { workspace = true }
 [features]
 # f1r3lang DDL parser and elaborator (Module/Theory declarations), the installed-language
 # table, the runtime parser backend and the reflection of a parsed term to a Par, all from
-# mettail-rust. Off by default. No charging, storage or system process is attached yet.
+# mettail-rust, and the rho:f1r3lang:theory:install system process. Off by default. No charging.
 f1r3lang-ddl = [
 	"dep:mettail-elab",
 	"dep:mettail-grammar-core",

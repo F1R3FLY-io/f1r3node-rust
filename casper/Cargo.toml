@@ -81,6 +81,8 @@ default = []
 # deploy keys and the default-key fallback in util/construct_deploy.rs.
 # Production builds keep it off, so those keys are never compiled in.
 test-utils = ["block-storage/test-internals"]
+# Forwards the f1r3lang DDL feature of the rholang crate: the theory install process.
+f1r3lang-ddl = ["rholang/f1r3lang-ddl"]
 schnorr_secp256k1_experimental = [
     "crypto/schnorr_secp256k1_experimental",
     "models/schnorr_secp256k1_experimental",

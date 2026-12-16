@@ -33,9 +33,27 @@ pub fn normalize_p_new<'ast>(
     // A typed declaration (`new s : Theory in ...`) is syntax only for now.
     // Nothing checks a channel against its theory yet, so refuse the program
     // instead of running it as though the annotation were absent.
+    //
+    // With the theory check active (T-3d) a typed declaration whose theory
+    // and type exist is accepted, and the channel is an ordinary name from
+    // here on: the sort check has already held every use of it to its theory.
+    #[cfg(feature = "f1r3lang-ddl")]
+    let theory_checked = {
+        use crate::rust::interpreter::compiler::theory_check;
+        let active = theory_check::is_active();
+        if active {
+            for theory in decls.iter().filter_map(|decl| decl.theory) {
+                theory_check::declared_channel(&theory)?;
+            }
+        }
+        active
+    };
+    #[cfg(not(feature = "f1r3lang-ddl"))]
+    let theory_checked = false;
     if let Some((decl, theory)) = decls
         .iter()
         .find_map(|decl| decl.theory.map(|theory| (decl, theory)))
+        .filter(|_| !theory_checked)
     {
         return Err(InterpreterError::TypedChannelNotYetChecked {
             channel: decl.id.name.to_string(),
@@ -454,11 +472,6 @@ mod tests {
                 "s",
                 "SystemF.Term",
             ),
-            (
-                "new out : SystemF(`rho:io:stdout`) in { Nil }",
-                "out",
-                "SystemF",
-            ),
             ("new a in { new s : SystemF in { Nil } }", "s", "SystemF"),
         ] {
             match Compiler::source_to_adt(source) {
@@ -474,6 +487,19 @@ mod tests {
                 }
                 other => panic!("`{source}` should be refused as a typed channel, got {other:?}"),
             }
+        }
+
+        // a typed channel that is also bound to a URI is still refused with
+        // the channel and theory named; since T-3a's second round the sort
+        // check refuses it first (a typed channel may not be bound to a URI)
+        match Compiler::source_to_adt("new out : SystemF(`rho:io:stdout`) in { Nil }") {
+            Err(InterpreterError::SortError {
+                rule: 6,
+                channel,
+                theory,
+                ..
+            }) => assert_eq!((channel.as_str(), theory.as_str()), ("out", "SystemF")),
+            other => panic!("a typed channel bound to a URI should be refused, got {other:?}"),
         }
 
         let refusal = Compiler::source_to_adt("new s : SystemF in { Nil }").unwrap_err();

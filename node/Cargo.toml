@@ -7,7 +7,7 @@ publish = false
 [features]
 default = []
 # Build the node with the f1r3lang DDL parser linked in.
-f1r3lang-ddl = ["rholang/f1r3lang-ddl"]
+f1r3lang-ddl = ["rholang/f1r3lang-ddl", "casper/f1r3lang-ddl"]
 schnorr_secp256k1_experimental = [
     "crypto/schnorr_secp256k1_experimental",
     "casper/schnorr_secp256k1_experimental",
