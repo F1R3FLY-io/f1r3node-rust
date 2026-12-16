@@ -41,7 +41,9 @@ impl CommitteeHandoffIndex {
                 Statement::CommitteeHandoff { epoch, .. } => Some(
                     Self::key(*epoch, &block.sender).map(|key| (key, block.block_hash.to_vec())),
                 ),
-                Statement::RecoveryCommitment { .. } | Statement::Recovery { .. } => None,
+                Statement::RecoveryCommitment { .. }
+                | Statement::Recovery { .. }
+                | Statement::Vote { .. } => None,
             })
             .collect()
     }

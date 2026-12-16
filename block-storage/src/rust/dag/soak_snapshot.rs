@@ -1046,8 +1046,7 @@ impl DetachedDagSnapshot {
             lifecycle: Arc::new(RwLock::new(DeployLifecycleTables::in_memory())),
             carrier_index: Arc::new(RwLock::new(CarrierIndex::in_memory())),
             committee_handoffs: super::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
-            recovery_commitments:
-                super::recovery_commitment_index::RecoveryCommitmentIndex::in_memory(),
+            statements: super::statement_index::StatementIndex::in_memory(),
         };
 
         let block_rows: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());

@@ -405,6 +405,7 @@ async fn create_allow_empty(node: &mut TestNode) -> BlockCreatorResult {
         &node.runtime_manager,
         &mut node.block_store,
         casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .expect("block creation")

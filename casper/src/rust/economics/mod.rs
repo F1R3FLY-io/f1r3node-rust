@@ -10,5 +10,6 @@
 //! accepted, so they are this node's opinion rather than shared state.
 
 pub mod bucket_view;
+pub mod claims;
 pub mod rebuild;
 pub mod reward;

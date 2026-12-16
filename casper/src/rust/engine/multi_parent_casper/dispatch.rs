@@ -65,6 +65,10 @@ impl Casper for MultiParentCasperImpl {
         })
     }
 
+    fn bucket_view(&self) -> Arc<crate::rust::economics::bucket_view::BucketView> {
+        self.bucket_view.clone()
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         super::block_admission::admit_dag_contains(self, hash)
     }

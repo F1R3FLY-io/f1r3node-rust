@@ -128,7 +128,7 @@ pub fn committers(
         }
         let cited = dag.lookup_unsafe(&justification.latest_block_hash)?;
         let commitment = dag
-            .recovery_commitments
+            .statements
             .commitments_of(cited.block_number, &justification.latest_block_hash)?
             .into_iter()
             .find_map(|statement| match statement {
@@ -287,7 +287,7 @@ pub fn recovery_fault(
             break;
         }
         let recovered_here = dag
-            .recovery_commitments
+            .statements
             .commitments_of(meta.block_number, &meta.block_hash)?
             .iter()
             .any(|statement| matches!(statement, Statement::Recovery { .. }));
@@ -335,7 +335,7 @@ fn fulfilled(
             return Ok(false);
         }
         let recovered_here = dag
-            .recovery_commitments
+            .statements
             .commitments_of(meta.block_number, &meta.block_hash)?
             .iter()
             .any(|statement| {
@@ -883,7 +883,7 @@ pub fn commitments_fault(
     let previous = match cited_latest(block, &block.sender, dag)? {
         Some((previous, _)) => {
             let number = dag.lookup_unsafe(&previous)?.block_number;
-            dag.recovery_commitments.commitments_of(number, &previous)?
+            dag.statements.commitments_of(number, &previous)?
         }
         None => Vec::new(),
     };
@@ -1009,10 +1009,7 @@ pub fn cite_committed(
         return Ok(());
     }
     let number = dag.lookup_unsafe(&own_latest)?.block_number;
-    for statement in dag
-        .recovery_commitments
-        .commitments_of(number, &own_latest)?
-    {
+    for statement in dag.statements.commitments_of(number, &own_latest)? {
         let Statement::RecoveryCommitment {
             target,
             latest_hash,
@@ -1069,7 +1066,7 @@ pub fn owed_commitments(
     let previous = match own_latest.filter(|hash| *hash != genesis) {
         Some(hash) => {
             let number = dag.lookup_unsafe(hash)?.block_number;
-            dag.recovery_commitments.commitments_of(number, hash)?
+            dag.statements.commitments_of(number, hash)?
         }
         None => Vec::new(),
     };

@@ -28,6 +28,7 @@ use crate::rust::blocks::proposer::propose_result::{
     NotReadyReason, ProposeFailure, ProposeResult,
 };
 use crate::rust::casper::{Casper, CasperSnapshot};
+use crate::rust::economics::bucket_view::LeakyBucketDecision;
 use crate::rust::engine::multi_parent_casper::created_event;
 use crate::rust::errors::CasperError;
 use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
@@ -159,6 +160,7 @@ pub trait BlockCreator {
         validator_identity: &ValidatorIdentity,
         dummy_deploy_opt: Option<(PrivateKey, String)>,
         selection: DeploySelection,
+        decision: LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError>;
 }
 
@@ -437,6 +439,11 @@ where
         };
 
         let step_start = std::time::Instant::now();
+        let decision = casper
+            .bucket_view()
+            .decision(prost::bytes::Bytes::copy_from_slice(
+                &self.validator.public_key.bytes,
+            ));
         let block_result = self
             .block_creator
             .create_block(
@@ -444,6 +451,7 @@ where
                 &self.validator,
                 self.dummy_deploy_opt.clone(),
                 selection,
+                decision,
             )
             .await?;
         let create_ms = step_start.elapsed().as_millis();
@@ -974,7 +982,7 @@ impl ProductionBlockCreator {
 impl BlockCreator for ProductionBlockCreator {
     #[tracing::instrument(
         level = "info",
-        skip(self, casper_snapshot, validator_identity, dummy_deploy_opt)
+        skip(self, casper_snapshot, validator_identity, dummy_deploy_opt, decision)
     )]
     async fn create_block(
         &mut self,
@@ -982,6 +990,7 @@ impl BlockCreator for ProductionBlockCreator {
         validator_identity: &ValidatorIdentity,
         dummy_deploy_opt: Option<(PrivateKey, String)>,
         selection: DeploySelection,
+        decision: LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError> {
         block_creator::create_with_progress(
             casper_snapshot,
@@ -992,6 +1001,7 @@ impl BlockCreator for ProductionBlockCreator {
             &self.runtime_manager,
             &mut self.block_store,
             selection,
+            decision,
             &mut self.finality_progress,
             &mut self.handoff_memory,
         )

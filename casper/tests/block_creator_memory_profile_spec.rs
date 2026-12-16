@@ -288,6 +288,7 @@ async fn run_block_creator_create_memory_profile() {
                 &runtime_manager,
                 &mut block_store,
                 casper::rust::blocks::proposer::proposer::DeploySelection::Standard,
+                casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
             ),
         )
         .await

@@ -35,6 +35,8 @@ use tracing;
 use crate::rust::blocks::proposer::propose_result::{BlockCreatorResult, NotReadyReason};
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::committee_handoff;
+use crate::rust::economics::bucket_view::{Knowledge, LeakyBucketDecision};
+use crate::rust::economics::claims::{testimony, VoteHistory, Voter};
 use crate::rust::errors::CasperError;
 use crate::rust::finality::block_facts::{held_block_facts, BlockFacts};
 use crate::rust::finality::floor_context::{FloorContext, RetryGateBasis};
@@ -3009,6 +3011,7 @@ pub async fn create(
     runtime_manager: &RuntimeManager,
     block_store: &mut KeyValueBlockStore,
     selection: super::proposer::DeploySelection,
+    decision: LeakyBucketDecision,
 ) -> Result<BlockCreatorResult, CasperError> {
     create_with_progress(
         casper_snapshot,
@@ -3019,6 +3022,7 @@ pub async fn create(
         runtime_manager,
         block_store,
         selection,
+        decision,
         &mut FinalityProgress::default(),
         &mut HandoffMemory::default(),
     )
@@ -3036,6 +3040,7 @@ pub async fn create_with_progress(
     runtime_manager: &RuntimeManager,
     block_store: &mut KeyValueBlockStore,
     selection: super::proposer::DeploySelection,
+    decision: LeakyBucketDecision,
     finality_progress: &mut FinalityProgress,
     handoff_memory: &mut HandoffMemory,
 ) -> Result<BlockCreatorResult, CasperError> {
@@ -3770,10 +3775,38 @@ pub async fn create_with_progress(
         }
     }
     let commitments = owed.restated.into_iter().chain(owed.made);
+    // The block is judged against its own floor, so it votes on what that
+    // floor records.
+    let floor_state = runtime_manager.floor_state(&ctx.floor_state).await?;
+    let knowledge = Knowledge::of(&floor_state, ctx.floor.block_number);
+    let proposal = decision(&knowledge);
+    let leaky_bucket = &casper_snapshot.on_chain_state.chain.leaky_bucket;
+    let votes: Vec<Statement> = VoteHistory::new(&casper_snapshot.dag)
+        .owed(
+            &floor_state.claims,
+            &Voter {
+                validator: &own,
+                last_own_block: own_latest.as_ref(),
+                block_number: block_data.block_number,
+            },
+            leaky_bucket.claim_deadline_blocks,
+        )?
+        .into_iter()
+        .take(leaky_bucket.vote_list_bound.get() as usize)
+        .map(|record| {
+            let yea = proposal.votes_yea(record);
+            Statement::Vote {
+                claim: record.claim.clone(),
+                yea,
+                testimony: testimony(record, yea, &knowledge),
+            }
+        })
+        .collect();
     let statements: Vec<Statement> = statements
         .into_iter()
         .chain(commitments)
         .chain(recovery)
+        .chain(votes)
         .collect();
 
     let casper_version = casper_snapshot.on_chain_state.shard_conf.casper_version;

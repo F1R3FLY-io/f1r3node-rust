@@ -249,6 +249,7 @@ async fn a_stale_based_rejecting_merge_never_becomes_the_floor_over_the_settled_
             &runtime_manager,
             &mut nodes[2].block_store,
             casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty,
+            casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
         )
         .await
         .expect("create sibling contender branch");

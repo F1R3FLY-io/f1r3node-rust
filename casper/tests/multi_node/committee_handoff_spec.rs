@@ -31,7 +31,9 @@ fn handoffs(block: &BlockMessage) -> Vec<(i64, Bytes)> {
                 epoch,
                 committee_root,
             } => Some((*epoch, committee_root.clone())),
-            Statement::RecoveryCommitment { .. } | Statement::Recovery { .. } => None,
+            Statement::RecoveryCommitment { .. }
+            | Statement::Recovery { .. }
+            | Statement::Vote { .. } => None,
         })
         .collect()
 }

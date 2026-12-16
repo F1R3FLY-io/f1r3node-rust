@@ -306,7 +306,9 @@ fn commitments(block: &BlockMessage) -> Vec<(Bytes, Bytes, i32)> {
                 latest_seq,
                 ..
             } => Some((target.clone(), latest_hash.clone(), *latest_seq)),
-            Statement::CommitteeHandoff { .. } | Statement::Recovery { .. } => None,
+            Statement::CommitteeHandoff { .. }
+            | Statement::Recovery { .. }
+            | Statement::Vote { .. } => None,
         })
         .collect()
 }
@@ -869,6 +871,7 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
         &nodes[4].runtime_manager.clone(),
         &mut nodes[4].block_store.clone(),
         DeploySelection::StandardAllowEmpty,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .expect("create")

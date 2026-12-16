@@ -336,6 +336,9 @@ impl Casper for AttachedCasper {
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
         panic!("observer invoked the production snapshot")
     }
+    fn bucket_view(&self) -> std::sync::Arc<casper::rust::economics::bucket_view::BucketView> {
+        panic!("observer invoked consensus")
+    }
     fn dag_contains(&self, _: &BlockHash) -> Result<bool, CasperError> {
         panic!("observer invoked consensus")
     }

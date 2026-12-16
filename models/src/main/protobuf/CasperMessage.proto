@@ -615,7 +615,54 @@ message StatementProto {
     CommitteeHandoffProto committeeHandoff     = 1;
     RecoveryCommitmentProto recoveryCommitment = 2;
     RecoveryProto recovery                     = 3;
+    VoteProto vote                             = 4;
   }
+}
+
+enum ClaimFamilyProto {
+  CLAIM_FAMILY_UNSPECIFIED = 0;
+  CLAIM_FAMILY_EJECT       = 1;
+  CLAIM_FAMILY_REJOIN      = 2;
+  CLAIM_FAMILY_OVERFLOW    = 3;
+}
+
+// A claim recorded in PoS state: its family, its target, the block number it
+// was opened at and the validator that opened it.
+message ClaimIdProto {
+  ClaimFamilyProto family = 1;
+  bytes target            = 2;
+  int64 openedAt          = 3;
+  bytes proposer          = 4;
+}
+
+// The proposer's vote on a claim open at its block's floor.
+message VoteProto {
+  ClaimIdProto claim               = 1;
+  bool yea                         = 2;
+  // Carried by a nay on an overflow claim, and by no other vote.
+  OverflowTestimonyProto testimony = 3;
+}
+
+// What a nay on an overflow claim was decided under: the claim's amount, and
+// what the voting block's floor records of the claimant.
+message OverflowTestimonyProto {
+  bytes amount                         = 1;
+  int64 floorNumber                    = 2;
+  bytes claimedTotal                   = 3;
+  repeated FreezeIntervalProto freezes = 4;
+}
+
+// An ejection's freeze over block numbers, closed by the rejoin that paid,
+// and over the frozen validator's own blocks above `fromSequence`.
+message FreezeIntervalProto {
+  int64 from         = 1;
+  RejoinProto rejoin = 2;
+  int64 fromSequence = 3;
+}
+
+message RejoinProto {
+  int64 at    = 1;
+  bytes topup = 2;
 }
 
 // A recovering validator's first block after a restore: it continues above

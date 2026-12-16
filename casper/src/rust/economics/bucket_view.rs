@@ -9,6 +9,7 @@ use models::rust::validator::Validator;
 use num_bigint::BigInt;
 use shared::rust::token_amount::TokenAmount;
 
+use super::claims::{ClaimRecord, ClaimTerms};
 use super::reward::{compute_reward, Committee, ParentFact, RewardParams, PPM};
 use crate::rust::rholang::runtime::FloorState;
 
@@ -85,6 +86,9 @@ impl Knowledge {
                 .collect(),
         }
     }
+
+    /// The number of the block whose state this is.
+    pub fn floor_number(&self) -> i64 { self.floor_number }
 
     /// A validator the state records no ejection for has never been frozen.
     pub fn freezes_of(&self, validator: &Validator) -> &[FreezeInterval] {
@@ -286,6 +290,46 @@ pub struct LeakyBucketProposal {
     pub shortfall: HashMap<Validator, BigInt>,
     /// Overflow less what has been paid, in units of `1 / PPM` of a bond unit.
     pub overflow: HashMap<Validator, BigInt>,
+}
+
+/// Decides a block's votes from what its floor's state records.
+pub type LeakyBucketDecision = Arc<dyn Fn(&Knowledge) -> LeakyBucketProposal + Send + Sync>;
+
+#[cfg(any(test, feature = "test-utils"))]
+impl LeakyBucketProposal {
+    /// Finds nobody drained, every bucket full and no overflow owed.
+    pub fn abstaining() -> Self {
+        Self {
+            ejection_offers: Vec::new(),
+            drained: HashSet::new(),
+            shortfall: HashMap::new(),
+            overflow: HashMap::new(),
+        }
+    }
+
+    /// This proposal, whatever the floor records.
+    pub fn fixed(self) -> LeakyBucketDecision { Arc::new(move |_| self.clone()) }
+}
+
+impl LeakyBucketProposal {
+    pub fn votes_yea(&self, record: &ClaimRecord) -> bool {
+        let zero = BigInt::from(0);
+        match &record.terms {
+            ClaimTerms::Eject => self.drained.contains(&record.claim.target),
+            ClaimTerms::Rejoin { topup, .. } => {
+                // A validator with no bucket here is full, as a new entry
+                // starts (`BucketEntry::full`).
+                let shortfall = self.shortfall.get(&record.claim.target).unwrap_or(&zero);
+                topup.as_bigint() * PPM >= *shortfall
+            }
+            ClaimTerms::Overflow { amount } => {
+                // A validator with no bucket here has earned nothing in this
+                // view, as a new entry starts with no overflow.
+                let overflow = self.overflow.get(&record.claim.target).unwrap_or(&zero);
+                *overflow >= amount.as_bigint() * PPM
+            }
+        }
+    }
 }
 
 /// The view as it stands: every tracked bucket under the latest reconciled
@@ -512,6 +556,12 @@ impl BucketView {
     }
 
     pub fn params(&self) -> &LeakyBucketParams { &self.params }
+
+    /// The decision this view makes for `own`'s proposals.
+    pub fn decision(self: &Arc<Self>, own: Validator) -> LeakyBucketDecision {
+        let view = self.clone();
+        Arc::new(move |knowledge| view.proposal_at(&own, knowledge))
+    }
 
     /// Starts the view at `floor`, the state of block `floor_number`, for a
     /// node that will observe the blocks it holds from `credited_from` up. A
@@ -942,6 +992,7 @@ mod tests {
             withdrawers,
             freezes: Vec::new(),
             claimed: Vec::new(),
+            claims: Vec::new(),
         }
     }
 

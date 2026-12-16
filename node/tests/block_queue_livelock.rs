@@ -462,6 +462,10 @@ impl Casper for StubCasper {
         self.ingest.need(hash).await
     }
 
+    fn bucket_view(&self) -> std::sync::Arc<casper::rust::economics::bucket_view::BucketView> {
+        unimplemented!("block ingest does not propose")
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         Ok(self.dag.contains(hash)?)
     }

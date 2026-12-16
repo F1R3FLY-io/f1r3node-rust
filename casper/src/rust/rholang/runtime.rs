@@ -23,8 +23,8 @@ use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, FreezeInterval, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
-    Rejoin, SystemDeployData,
+    Bond, ClaimFamily, ClaimId, DeployData, Event, FreezeInterval, HandoffRecord, ProcessedDeploy,
+    ProcessedSystemDeploy, Rejoin, SystemDeployData,
 };
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::normalizer_env::normalizer_env_from_deploy;
@@ -58,6 +58,7 @@ use rspace_plus_plus::rspace::merger::merging_logic::{MergeType, NumberChannelsE
 use shared::rust::token_amount::TokenAmount;
 
 use crate::rust::chain_parameters::ChainParameters;
+use crate::rust::economics::claims::{ClaimRecord, ClaimTerms};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     BLOCK_PLAY_DEPLOY_EVALUATE_TIME_METRIC, BLOCK_PLAY_DEPLOY_PRECHARGE_TIME_METRIC,
@@ -113,6 +114,9 @@ pub struct FloorState {
     /// Each validator that has been paid overflow, the total paid, and the
     /// payments still inside the retention window.
     pub claimed: Vec<Claimed>,
+    /// Claims recorded in the state, each until a block resolves or expires
+    /// it.
+    pub claims: Vec<ClaimRecord>,
 }
 
 impl FloorState {
@@ -207,6 +211,32 @@ impl RecordMap {
             return Ok(None);
         }
         self.amount(name, bad).map(Some)
+    }
+
+    fn validator(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Validator, CasperError> {
+        match self.field(name).as_ref().map(|par| par.exprs.as_slice()) {
+            Some(
+                [Expr {
+                    expr_instance: Some(ExprInstance::GByteArray(bytes)),
+                }],
+            ) => Ok(Validator::from(bytes.clone())),
+            other => Err(bad(&format!("expected a byte-array {name}, got {other:?}"))),
+        }
+    }
+
+    fn bonds(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<Bond>, CasperError> {
+        match self.field(name) {
+            Some(bonds) => RuntimeOps::to_bond_vec(bonds),
+            None => Err(bad(&format!("record has no {name}"))),
+        }
     }
 }
 
@@ -1767,17 +1797,27 @@ impl RuntimeOps {
                 detail
             ))
         };
-        let [bonds, active_validators, withdrawers, freezes, claimed] =
+        let [bonds, active_validators, withdrawers, freezes, claimed, evidence, rejoins, ejected, overflow] =
             match result.exprs.as_slice() {
                 [Expr {
                     expr_instance: Some(ExprInstance::ETupleBody(tuple)),
                 }] => match tuple.ps.as_slice() {
-                    [bonds, active, withdrawers, freezes, claimed] => {
-                        [bonds, active, withdrawers, freezes, claimed]
+                    [bonds, active, withdrawers, freezes, claimed, evidence, rejoins, ejected, overflow] => {
+                        [
+                            bonds,
+                            active,
+                            withdrawers,
+                            freezes,
+                            claimed,
+                            evidence,
+                            rejoins,
+                            ejected,
+                            overflow,
+                        ]
                     }
                     other => {
                         return Err(bad(&format!(
-                            "expected a 5-tuple, got {} elements",
+                            "expected a 9-tuple, got {} elements",
                             other.len()
                         )))
                     }
@@ -1790,7 +1830,72 @@ impl RuntimeOps {
             withdrawers: Self::to_quarantined_vec(withdrawers.clone())?,
             freezes: Self::to_freezes(freezes, &bad)?,
             claimed: Self::to_claimed(claimed, &bad)?,
+            claims: Self::to_claim_records(evidence, rejoins, ejected, overflow, &bad)?,
         })
+    }
+
+    /// Ejection claims from `evidence`, rejoin claims from `rejoins` and
+    /// overflow claims from `overflow`. A rejoin is voted on by the electorate
+    /// that ejected its target and can pass only within that ejection's grace,
+    /// both read from `ejected`.
+    fn to_claim_records(
+        evidence: &Par,
+        rejoins: &Par,
+        ejected: &Par,
+        overflow: &Par,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<ClaimRecord>, CasperError> {
+        let ejections: HashMap<Validator, RecordMap> =
+            Self::to_records(ejected, bad)?.into_iter().collect();
+        let mut claims = Vec::new();
+        for (target, record) in Self::to_records(evidence, bad)? {
+            claims.push(ClaimRecord {
+                claim: ClaimId {
+                    family: ClaimFamily::Eject,
+                    opened_at: record.int("openedAt", bad)?,
+                    proposer: record.validator("proposer", bad)?,
+                    target,
+                },
+                electorate: record.bonds("electorate", bad)?,
+                terms: ClaimTerms::Eject,
+            });
+        }
+        for (target, record) in Self::to_records(rejoins, bad)? {
+            let ejection = ejections.get(&target).ok_or_else(|| {
+                bad(&format!(
+                    "a rejoin is open for {}, which is not ejected",
+                    hex::encode(&target)
+                ))
+            })?;
+            claims.push(ClaimRecord {
+                claim: ClaimId {
+                    family: ClaimFamily::Rejoin,
+                    opened_at: record.int("openedAt", bad)?,
+                    proposer: record.validator("proposer", bad)?,
+                    target,
+                },
+                electorate: ejection.bonds("ejectionSnapshot", bad)?,
+                terms: ClaimTerms::Rejoin {
+                    topup: record.amount("topup", bad)?,
+                    grace_end: ejection.int("graceEnd", bad)?,
+                },
+            });
+        }
+        for (target, record) in Self::to_records(overflow, bad)? {
+            claims.push(ClaimRecord {
+                claim: ClaimId {
+                    family: ClaimFamily::Overflow,
+                    opened_at: record.int("openedAt", bad)?,
+                    proposer: record.validator("proposer", bad)?,
+                    target,
+                },
+                electorate: record.bonds("electorate", bad)?,
+                terms: ClaimTerms::Overflow {
+                    amount: record.amount("amount", bad)?,
+                },
+            });
+        }
+        Ok(claims)
     }
 
     fn floor_state_query_par() -> &'static Par {
@@ -1799,7 +1904,8 @@ impl RuntimeOps {
             Compiler::source_to_adt(
                 r#"
                   new return, rl(`rho:registry:lookup`), poSCh,
-                      bondsCh, activeCh, withdrawersCh, freezesCh, claimedCh in {
+                      bondsCh, activeCh, withdrawersCh, freezesCh, claimedCh,
+                      evidenceCh, rejoinsCh, ejectedCh, overflowCh in {
                     rl!(`rho:system:pos`, *poSCh) |
                     for(@(_, PoS) <- poSCh) {
                       @PoS!("getBonds", *bondsCh) |
@@ -1807,10 +1913,17 @@ impl RuntimeOps {
                       @PoS!("getWithdrawers", *withdrawersCh) |
                       @PoS!("getFreezeHistory", *freezesCh) |
                       @PoS!("getClaimedOverflow", *claimedCh) |
+                      @PoS!("getEjectionEvidence", *evidenceCh) |
+                      @PoS!("getPendingRejoins", *rejoinsCh) |
+                      @PoS!("getEjectedValidators", *ejectedCh) |
+                      @PoS!("getOverflowClaims", *overflowCh) |
                       for (@bonds <- bondsCh & @active <- activeCh &
                            @withdrawers <- withdrawersCh & @freezes <- freezesCh &
-                           @claimed <- claimedCh) {
-                        return!((bonds, active, withdrawers, freezes, claimed))
+                           @claimed <- claimedCh & @evidence <- evidenceCh &
+                           @rejoins <- rejoinsCh & @ejected <- ejectedCh &
+                           @overflow <- overflowCh) {
+                        return!((bonds, active, withdrawers, freezes, claimed,
+                                 evidence, rejoins, ejected, overflow))
                       }
                     }
                   }

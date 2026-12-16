@@ -274,6 +274,12 @@ impl Casper for NoOpsCasperEffect {
         ))
     }
 
+    fn bucket_view(&self) -> Arc<casper::rust::economics::bucket_view::BucketView> {
+        Arc::new(casper::rust::economics::bucket_view::BucketView::new(
+            self.chain.leaky_bucket,
+        ))
+    }
+
     fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
 
     fn state_root_recorded(

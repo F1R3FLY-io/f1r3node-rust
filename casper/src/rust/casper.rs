@@ -156,6 +156,10 @@ pub trait Casper {
     /// Defaulted to a no-op so effect mocks need no block ingest.
     async fn request_block_from_peers(&self, _hash: BlockHash) -> Result<(), CasperError> { Ok(()) }
 
+    /// This node's view of every committee member's earning capacity, which
+    /// decides its votes.
+    fn bucket_view(&self) -> Arc<crate::rust::economics::bucket_view::BucketView>;
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
 
     /// Whether this node once recorded the state at `root`, held or since
@@ -976,6 +980,12 @@ pub mod test_helpers {
     impl Casper for TestCasperWithSnapshot {
         async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
             Ok(self.snapshot.clone())
+        }
+
+        fn bucket_view(&self) -> Arc<crate::rust::economics::bucket_view::BucketView> {
+            Arc::new(crate::rust::economics::bucket_view::BucketView::new(
+                self.snapshot.on_chain_state.chain.leaky_bucket,
+            ))
         }
 
         fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }

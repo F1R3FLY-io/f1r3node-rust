@@ -559,6 +559,7 @@ async fn a_view_lagging_its_finalized_frontier_slashes_and_peers_accept() {
         &nodes[1].runtime_manager,
         &mut nodes[1].block_store.clone(),
         DeploySelection::Standard,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .expect("block creation")

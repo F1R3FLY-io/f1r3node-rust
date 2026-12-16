@@ -1,30 +1,10 @@
 use casper::rust::casper::MultiParentCasper;
 use casper::rust::util::mergeable_channels_gc::{collect_garbage, GcHorizon, GcSweep};
-use models::rust::casper::protocol::casper_message::BlockMessage;
 use prost::bytes::Bytes;
-use rspace_plus_plus::rspace::history::Either;
 
+use super::support::admit_everywhere;
 use crate::helper::test_node::{ShardOverrides, TestNode};
 use crate::util::genesis_builder::GenesisBuilder;
-
-/// Every node that does not hold `block` admits it, then runs a finalizer
-/// cycle.
-async fn admit_everywhere(nodes: &mut [TestNode], block: &BlockMessage) {
-    for node in nodes.iter_mut() {
-        if !node.contains(&block.block_hash) {
-            let verdict = node
-                .add_block(block.clone())
-                .await
-                .expect("block processing");
-            assert!(
-                matches!(verdict, Either::Right(_)),
-                "block #{} is valid, got {verdict:?}",
-                block.body.state.block_number
-            );
-        }
-        node.casper.finalize().await.expect("finalization");
-    }
-}
 
 /// A node restarts and rebuilds its view from the blocks its DAG records: it
 /// decides exactly what it decided before. Block-store GC has collected the

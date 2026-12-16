@@ -22,13 +22,15 @@ use models::rust::casper::protocol::casper_message::{BlockMessage, Statement};
 use prost::bytes::Bytes;
 use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 
-use super::recovery_commitment_index::RecoveryCommitmentIndex;
+use super::statement_index::StatementIndex;
 
 /// The id of the recovery among `statements`, if they carry one.
 pub fn recovery_id_of(statements: &[Statement]) -> Option<&Bytes> {
     statements.iter().find_map(|statement| match statement {
         Statement::Recovery { recovery_id, .. } => Some(recovery_id),
-        Statement::CommitteeHandoff { .. } | Statement::RecoveryCommitment { .. } => None,
+        Statement::CommitteeHandoff { .. }
+        | Statement::RecoveryCommitment { .. }
+        | Statement::Vote { .. } => None,
     })
 }
 
@@ -89,7 +91,7 @@ impl ChainEnd {
 
     pub fn hash(&self) -> &BlockHash { &self.hash }
 
-    fn recovery(&self, index: &RecoveryCommitmentIndex) -> Result<Option<Bytes>, KvStoreError> {
+    fn recovery(&self, index: &StatementIndex) -> Result<Option<Bytes>, KvStoreError> {
         match &self.recovery {
             Recovery::Carried(carried) => Ok(carried.clone()),
             Recovery::Indexed => {
@@ -106,7 +108,7 @@ pub fn twin_of(
     block: &BlockMessage,
     held: Vec<BlockHash>,
     lookup: impl Fn(&BlockHash) -> Result<Option<BlockMetadata>, KvStoreError>,
-    index: &RecoveryCommitmentIndex,
+    index: &StatementIndex,
 ) -> Result<Option<BlockHash>, KvStoreError> {
     let mut twins = Vec::new();
     for hash in held.into_iter().filter(|hash| *hash != block.block_hash) {
@@ -137,7 +139,7 @@ pub fn takes_slot(
     block: &BlockMessage,
     slot: &BlockMetadata,
     lookup: impl Fn(&BlockHash) -> Result<Option<BlockMetadata>, KvStoreError>,
-    index: &RecoveryCommitmentIndex,
+    index: &StatementIndex,
 ) -> Result<bool, KvStoreError> {
     if slot.sender != block.sender {
         return Ok(block.seq_num >= slot.sequence_number);
@@ -235,7 +237,7 @@ pub fn recovered_side(
     first: ChainEnd,
     second: ChainEnd,
     lookup: impl Fn(&BlockHash) -> Result<Option<BlockMetadata>, KvStoreError>,
-    index: &RecoveryCommitmentIndex,
+    index: &StatementIndex,
 ) -> Result<Option<Side>, KvStoreError> {
     let Some([first_steps, second_steps]) = walk_to_meeting(first, second, lookup)? else {
         return Ok(None);
@@ -262,7 +264,7 @@ mod tests {
 
     struct Held {
         blocks: HashMap<BlockHash, BlockMetadata>,
-        index: RecoveryCommitmentIndex,
+        index: StatementIndex,
     }
 
     impl Held {
@@ -349,7 +351,7 @@ mod tests {
         let s3 = recovering(10, 3, Some(&b2), Some(9), 40);
         let mut held = Held {
             blocks: HashMap::new(),
-            index: RecoveryCommitmentIndex::in_memory(),
+            index: StatementIndex::in_memory(),
         };
         for block in [&b1, &b2, &x3, &x4, &r3, &r4, &t3, &s3] {
             held.hold(block, false);
@@ -437,7 +439,7 @@ mod tests {
         let r5 = block(7, 5, Some(&r4), false);
         let mut full = Held {
             blocks: HashMap::new(),
-            index: RecoveryCommitmentIndex::in_memory(),
+            index: StatementIndex::in_memory(),
         };
         for block in [&b1, &b2, &x3, &x4, &r3, &r4] {
             full.hold(block, false);
@@ -453,7 +455,7 @@ mod tests {
 
         let mut window = Held {
             blocks: HashMap::new(),
-            index: RecoveryCommitmentIndex::in_memory(),
+            index: StatementIndex::in_memory(),
         };
         window.hold(&x4, false);
         match takes_slot(
@@ -479,14 +481,14 @@ mod tests {
         let r4 = block(6, 4, Some(&r3), false);
         let mut full = Held {
             blocks: HashMap::new(),
-            index: RecoveryCommitmentIndex::in_memory(),
+            index: StatementIndex::in_memory(),
         };
         for block in [&b1, &b2, &x3, &x4, &r3, &r4] {
             full.hold(block, false);
         }
         let mut window = Held {
             blocks: HashMap::new(),
-            index: RecoveryCommitmentIndex::in_memory(),
+            index: StatementIndex::in_memory(),
         };
         for block in [&x4, &r4] {
             window.hold(block, false);

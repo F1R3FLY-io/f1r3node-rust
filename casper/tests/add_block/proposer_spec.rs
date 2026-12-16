@@ -132,6 +132,7 @@ impl BlockCreator for SelectionRecordingBlockCreator {
         _: &ValidatorIdentity,
         _: Option<(PrivateKey, String)>,
         selection: casper::rust::blocks::proposer::proposer::DeploySelection,
+        _: casper::rust::economics::bucket_view::LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError> {
         *self.0.lock().unwrap() = Some(selection);
         use models::rust::block_implicits::get_random_block_default;
@@ -152,6 +153,7 @@ impl BlockCreator for TestBlockCreator {
         _: &ValidatorIdentity,
         _: Option<(PrivateKey, String)>,
         _: casper::rust::blocks::proposer::proposer::DeploySelection,
+        _: casper::rust::economics::bucket_view::LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError> {
         use models::rust::block_implicits::get_random_block_default;
         Ok(BlockCreatorResult::Created(

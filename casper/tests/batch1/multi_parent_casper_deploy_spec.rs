@@ -1232,6 +1232,7 @@ mod deploy_pool_limits {
                 &node.runtime_manager,
                 &mut store,
                 DeploySelection::StandardAllowEmpty,
+                casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
             )
             .await
             .unwrap() else {

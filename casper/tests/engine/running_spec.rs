@@ -151,6 +151,10 @@ mod tests {
             self.inner.get_snapshot().await
         }
 
+        fn bucket_view(&self) -> std::sync::Arc<casper::rust::economics::bucket_view::BucketView> {
+            self.inner.bucket_view()
+        }
+
         fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
             self.inner.dag_contains(hash)
         }

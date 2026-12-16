@@ -318,7 +318,8 @@ async fn run_validation_steps(
 /// Why `block`'s statements or handoff record are invalid, if they are: a
 /// block carrying either needs a finalized floor; a handoff or record must be
 /// one that floor calls for; every block keeps its sender's live recovery
-/// commitments and makes only true ones; a recovery must hold.
+/// commitments and makes only true ones; every block with a floor casts
+/// exactly the votes it owes there; a recovery must hold.
 async fn statement_fault(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
@@ -359,6 +360,18 @@ async fn statement_fault(
     }
     if let Some(fault) = recovery::commitments_fault(block, snapshot.dag(), chain.epoch_length)? {
         return Ok(Some(fault));
+    }
+    if let Some(floor) = floor {
+        let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
+        if let Some(fault) = crate::rust::economics::claims::vote_fault(
+            block,
+            snapshot.dag(),
+            &state,
+            floor.floor.block_number,
+            &chain.leaky_bucket,
+        )? {
+            return Ok(Some(fault));
+        }
     }
     if !block
         .body

@@ -512,6 +512,10 @@ mod tests {
             ))
         }
 
+        fn bucket_view(&self) -> Arc<crate::rust::economics::bucket_view::BucketView> {
+            unimplemented!("judge does not read the bucket view")
+        }
+
         fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
 
         fn state_root_recorded(&self, _root: &Blake2b256Hash) -> Result<bool, CasperError> {

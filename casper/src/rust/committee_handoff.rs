@@ -659,7 +659,9 @@ pub async fn handoff_fault(
         Statement::CommitteeHandoff { epoch, .. } => {
             committees.handoff(*epoch).as_ref() != Some(statement)
         }
-        Statement::RecoveryCommitment { .. } | Statement::Recovery { .. } => false,
+        Statement::RecoveryCommitment { .. }
+        | Statement::Recovery { .. }
+        | Statement::Vote { .. } => false,
     }) {
         return Ok(Some(
             "its committee handoff is not one its finalized floor calls for",

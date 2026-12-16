@@ -1194,6 +1194,13 @@ pub enum Statement {
         recovered_to: ByteString,
         unheard: Vec<Unheard>,
     },
+    /// The sender's vote on a claim open at the block's floor.
+    Vote {
+        claim: ClaimId,
+        yea: bool,
+        /// Carried by a nay on an overflow claim, and by no other vote.
+        testimony: Option<OverflowTestimony>,
+    },
 }
 
 /// The kinds of statement, in the order a block's statements root commits
@@ -1203,13 +1210,15 @@ pub enum StatementKind {
     CommitteeHandoff,
     RecoveryCommitment,
     Recovery,
+    Vote,
 }
 
 impl StatementKind {
-    pub const ALL: [StatementKind; 3] = [
+    pub const ALL: [StatementKind; 4] = [
         StatementKind::CommitteeHandoff,
         StatementKind::RecoveryCommitment,
         StatementKind::Recovery,
+        StatementKind::Vote,
     ];
 
     /// Whether slash evidence reads statements of this kind, so that an
@@ -1217,7 +1226,7 @@ impl StatementKind {
     pub fn read_by_evidence(self) -> bool {
         match self {
             StatementKind::RecoveryCommitment | StatementKind::Recovery => true,
-            StatementKind::CommitteeHandoff => false,
+            StatementKind::CommitteeHandoff | StatementKind::Vote => false,
         }
     }
 }
@@ -1228,6 +1237,7 @@ impl Statement {
             Statement::CommitteeHandoff { .. } => StatementKind::CommitteeHandoff,
             Statement::RecoveryCommitment { .. } => StatementKind::RecoveryCommitment,
             Statement::Recovery { .. } => StatementKind::Recovery,
+            Statement::Vote { .. } => StatementKind::Vote,
         }
     }
 
@@ -1256,6 +1266,17 @@ impl Statement {
                     .into_iter()
                     .map(Unheard::from_proto)
                     .collect::<Result<Vec<_>, String>>()?,
+            }),
+            Some(statement_proto::Statement::Vote(vote)) => Ok(Statement::Vote {
+                claim: ClaimId::from_proto(
+                    vote.claim
+                        .ok_or_else(|| "Vote without a claim".to_string())?,
+                )?,
+                yea: vote.yea,
+                testimony: vote
+                    .testimony
+                    .map(OverflowTestimony::from_proto)
+                    .transpose()?,
             }),
             None => Err("Statement without a kind".to_string()),
         }
@@ -1300,6 +1321,17 @@ impl Statement {
                     recovery_id: recovery_id.clone(),
                     recovered_to: recovered_to.clone(),
                     unheard: unheard.iter().map(Unheard::to_proto).collect(),
+                })),
+            },
+            Statement::Vote {
+                claim,
+                yea,
+                testimony,
+            } => StatementProto {
+                statement: Some(statement_proto::Statement::Vote(VoteProto {
+                    claim: Some(claim.to_proto()),
+                    yea: *yea,
+                    testimony: testimony.as_ref().map(OverflowTestimony::to_proto),
                 })),
             },
         }
@@ -2506,6 +2538,126 @@ impl FreezeInterval {
         before_rejoin
             && (self.from <= number
                 || own_sequence.is_some_and(|sequence| sequence > self.from_sequence))
+    }
+
+    fn from_proto(proto: FreezeIntervalProto) -> Result<Self, String> {
+        Ok(Self {
+            from: proto.from,
+            from_sequence: proto.from_sequence,
+            rejoin: proto
+                .rejoin
+                .map(|rejoin| {
+                    Ok::<_, String>(Rejoin {
+                        at: rejoin.at,
+                        topup: TokenAmount::from_wire(&rejoin.topup)?,
+                    })
+                })
+                .transpose()?,
+        })
+    }
+
+    fn to_proto(&self) -> FreezeIntervalProto {
+        FreezeIntervalProto {
+            from: self.from,
+            from_sequence: self.from_sequence,
+            rejoin: self.rejoin.as_ref().map(|rejoin| RejoinProto {
+                at: rejoin.at,
+                topup: rejoin.topup.to_wire().to_vec().into(),
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ClaimFamily {
+    Eject,
+    Rejoin,
+    Overflow,
+}
+
+impl ClaimFamily {
+    fn from_proto(family: i32) -> Result<Self, String> {
+        match ClaimFamilyProto::try_from(family) {
+            Ok(ClaimFamilyProto::ClaimFamilyEject) => Ok(ClaimFamily::Eject),
+            Ok(ClaimFamilyProto::ClaimFamilyRejoin) => Ok(ClaimFamily::Rejoin),
+            Ok(ClaimFamilyProto::ClaimFamilyOverflow) => Ok(ClaimFamily::Overflow),
+            Ok(ClaimFamilyProto::ClaimFamilyUnspecified) | Err(_) => {
+                Err(format!("Unknown claim family {family}"))
+            }
+        }
+    }
+
+    fn to_proto(self) -> i32 {
+        match self {
+            ClaimFamily::Eject => ClaimFamilyProto::ClaimFamilyEject as i32,
+            ClaimFamily::Rejoin => ClaimFamilyProto::ClaimFamilyRejoin as i32,
+            ClaimFamily::Overflow => ClaimFamilyProto::ClaimFamilyOverflow as i32,
+        }
+    }
+}
+
+/// A claim recorded in PoS state, named by its family, its target, the block
+/// number it was opened at and the validator that opened it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClaimId {
+    pub family: ClaimFamily,
+    pub target: ByteString,
+    pub opened_at: i64,
+    pub proposer: ByteString,
+}
+
+impl ClaimId {
+    pub fn from_proto(proto: ClaimIdProto) -> Result<Self, String> {
+        Ok(Self {
+            family: ClaimFamily::from_proto(proto.family)?,
+            target: proto.target,
+            opened_at: proto.opened_at,
+            proposer: proto.proposer,
+        })
+    }
+
+    pub fn to_proto(&self) -> ClaimIdProto {
+        ClaimIdProto {
+            family: self.family.to_proto(),
+            target: self.target.clone(),
+            opened_at: self.opened_at,
+            proposer: self.proposer.clone(),
+        }
+    }
+}
+
+/// What a nay on an overflow claim was decided under: the claim's amount, and
+/// what the voting block's floor records of the claimant — its total paid and
+/// its freezes, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverflowTestimony {
+    pub amount: TokenAmount,
+    pub floor_number: i64,
+    pub claimed_total: TokenAmount,
+    pub freezes: Vec<FreezeInterval>,
+}
+
+impl OverflowTestimony {
+    fn from_proto(proto: OverflowTestimonyProto) -> Result<Self, String> {
+        Ok(Self {
+            amount: TokenAmount::from_wire(&proto.amount)?,
+            floor_number: proto.floor_number,
+            claimed_total: TokenAmount::from_wire(&proto.claimed_total)?,
+            freezes: proto
+                .freezes
+                .into_iter()
+                .map(FreezeInterval::from_proto)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    fn to_proto(&self) -> OverflowTestimonyProto {
+        OverflowTestimonyProto {
+            amount: self.amount.to_wire().to_vec().into(),
+            floor_number: self.floor_number,
+            claimed_total: self.claimed_total.to_wire().to_vec().into(),
+            freezes: self.freezes.iter().map(FreezeInterval::to_proto).collect(),
+        }
     }
 }
 

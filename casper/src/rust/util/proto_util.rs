@@ -2540,7 +2540,7 @@ mod merkle_block_hash_tests {
         // pre/post state hashes, sender = 33 zero bytes, timestamp =
         // 1_700_000_000_000, version = 1, shard_id = "test-shard",
         // sig_algorithm = "secp256k1".
-        const EXPECTED: &str = "84737f0e0af0a2ff8b2edc7c4cf437900e881e058e652badc36ff46148882df9";
+        const EXPECTED: &str = "0ab9ef838084011aea085623f944d03c1f9114fb8deb8365b652e08a0adcdffe";
         assert_eq!(hex, EXPECTED, "block-hash recipe changed");
     }
 
@@ -2637,8 +2637,18 @@ mod merkle_block_hash_tests {
             epoch: 2,
             committee_root: Bytes::from(vec![12; 32]),
         };
+        let vote = Statement::Vote {
+            claim: models::rust::casper::protocol::casper_message::ClaimId {
+                family: models::rust::casper::protocol::casper_message::ClaimFamily::Eject,
+                target: Bytes::from(vec![13; 65]),
+                opened_at: 4,
+                proposer: Bytes::from(vec![14; 65]),
+            },
+            yea: true,
+            testimony: None,
+        };
         let mut block = linked_block(Bytes::from(vec![7; 65]));
-        block.body.statements = vec![handoff, commitment.clone(), recovery.clone()];
+        block.body.statements = vec![handoff, commitment.clone(), vote, recovery.clone()];
         let committed = block_commitment(&block);
 
         let link = evidence_link(&block).expect("a linked block");
@@ -2662,7 +2672,7 @@ mod merkle_block_hash_tests {
     /// dropped from or reordered in the preimage changes it.
     #[test]
     fn hash_block_populated_golden_hex() {
-        const EXPECTED: &str = "faced642956137cceaa958d41ac4118c4cd2cdad4319d843ed660e0c291c7aec";
+        const EXPECTED: &str = "9a1f87b5fa2f4a3b705a5c52b555ba2014baa98ec86f3bf0273b96d17d57c096";
         assert_eq!(
             hex::encode(hash_block(&populated_block())),
             EXPECTED,

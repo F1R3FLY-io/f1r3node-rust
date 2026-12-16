@@ -276,6 +276,7 @@ async fn recovery_empty_and_disabled_ordinary_admission_skip_full_pool_reads() {
         &runtime_manager,
         &mut block_store,
         casper::rust::blocks::proposer::proposer::DeploySelection::RecoveryEmpty,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await;
     assert_eq!(decoded_pool_deploys(&snapshotter), 0);
@@ -1262,6 +1263,7 @@ async fn should_remove_block_expired_deploys_while_keeping_valid_ones() {
         &runtime_manager,
         &mut block_store.clone(),
         casper::rust::blocks::proposer::proposer::DeploySelection::Standard,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await;
 
@@ -1381,6 +1383,7 @@ async fn should_remove_both_block_expired_and_time_expired_deploys() {
         &runtime_manager,
         &mut block_store.clone(),
         casper::rust::blocks::proposer::proposer::DeploySelection::Standard,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await;
 
@@ -1484,6 +1487,7 @@ async fn should_remove_expired_deploys_from_rejected_deploy_buffer() {
         &runtime_manager,
         &mut block_store.clone(),
         casper::rust::blocks::proposer::proposer::DeploySelection::Standard,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await;
 

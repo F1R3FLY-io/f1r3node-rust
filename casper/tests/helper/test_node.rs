@@ -187,6 +187,11 @@ impl TestNode {
             } else {
                 casper::rust::blocks::proposer::proposer::DeploySelection::Standard
             },
+            self.casper
+                .bucket_view
+                .decision(prost::bytes::Bytes::copy_from_slice(
+                    &validator.public_key.bytes,
+                )),
         )
         .await
     }
