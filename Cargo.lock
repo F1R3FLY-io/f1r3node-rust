@@ -211,7 +211,7 @@ dependencies = [
 [[package]]
 name = "ascent_syntax_export"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "ascent_base",
  "derive-syn-parse",
@@ -266,7 +266,7 @@ dependencies = [
 [[package]]
 name = "ast"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "ascent_syntax_export",
  "blake3",
@@ -1905,7 +1905,7 @@ checksum = "77c90badedccf4105eca100756a0b1289e191f6fcbdadd3cee1d2f614f97da8f"
 [[package]]
 name = "dovetail"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "mettail-semantic-key",
  "rigail",
@@ -3888,7 +3888,7 @@ dependencies = [
 [[package]]
 name = "mettail-elab"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "blake3",
  "mettail-grammar-core",
@@ -3902,7 +3902,7 @@ dependencies = [
 [[package]]
 name = "mettail-grammar-core"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "blake3",
  "mettail-semantic-key",
@@ -3917,9 +3917,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mettail-oslf-image"
+version = "0.1.0"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
+dependencies = [
+ "blake3",
+ "mettail-elab",
+]
+
+[[package]]
 name = "mettail-semantic-key"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "lru",
  "rustc-hash",
@@ -4832,7 +4841,7 @@ dependencies = [
 [[package]]
 name = "prattail"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "ast",
  "blake3",
@@ -5721,6 +5730,7 @@ dependencies = [
  "metrics 0.23.1",
  "mettail-elab",
  "mettail-grammar-core",
+ "mettail-oslf-image",
  "models",
  "num-bigint",
  "num-integer",
@@ -5762,7 +5772,7 @@ dependencies = [
 [[package]]
 name = "rholang-codegen"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "ast",
  "blake3",
@@ -5813,7 +5823,7 @@ dependencies = [
 [[package]]
 name = "rigail"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "num-complex 0.4.6",
  "serde",
@@ -5972,7 +5982,7 @@ dependencies = [
 [[package]]
 name = "runtime"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=90de6e36a01868863ebfe5132cc923612ee19001#90de6e36a01868863ebfe5132cc923612ee19001"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=a413e789f14eccc280a5f028011b1a538acff8e4#a413e789f14eccc280a5f028011b1a538acff8e4"
 dependencies = [
  "indexmap 2.14.0",
  "mettail-grammar-core",
