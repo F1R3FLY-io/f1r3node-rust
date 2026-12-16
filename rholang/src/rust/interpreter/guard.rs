@@ -5,12 +5,14 @@ use models::rhoapi::{
 };
 use prost::Message;
 use rho_pure_eval::{Collections, Env as PureEnv, EvalError, Meter, Stopped, Work};
+use rspace_plus_plus::rspace::guard_pass::{GuardVerdict, GuardWork};
 
 use super::accounting::costs::{
     boolean_and_cost, boolean_or_cost, collection_eval_cost, comparison_cost, division_cost,
     equality_check_cost, modulo_cost, multiplication_cost, string_comparison_cost,
     subtraction_cost, sum_cost, var_eval_cost, Cost,
 };
+use super::accounting::membrane::MembraneMeter;
 use super::accounting::rev_stack::region::signature_owner_among;
 use super::accounting::rev_stack::seal;
 use super::accounting::rev_stack::{RevStackError, WalletOwner};
@@ -263,6 +265,51 @@ pub fn payer(continuation: &TaggedContinuation) -> Result<Option<WalletOwner>, R
     }
 }
 
+pub fn budget(
+    continuation: &TaggedContinuation,
+    meter: Option<&MembraneMeter>,
+) -> Result<Option<i64>, RevStackError> {
+    let (Some(meter), Some(record)) = (meter, seal::of_continuation(continuation)?) else {
+        return Ok(None);
+    };
+    let price = record.price();
+    if price == 0 || !meter.gates(&record) {
+        return Ok(None);
+    }
+    let Some(owner) = payer(continuation)? else {
+        return Ok(None);
+    };
+    let phlo = seal::purse_of(&owner)
+        .iter()
+        .map(|wallet| meter.available(wallet) / price)
+        .min()
+        .unwrap_or(0);
+    Ok(Some(i64::try_from(phlo).unwrap_or(i64::MAX)))
+}
+
+pub fn charges(continuation: &TaggedContinuation) -> bool {
+    continuation.guard_collections && of_continuation(continuation).is_some()
+}
+
+pub fn work(
+    continuation: &TaggedContinuation,
+    matched: &[ListParWithRandom],
+    budget: i64,
+) -> Option<GuardWork> {
+    if !charges(continuation) {
+        return None;
+    }
+    let decision = decide(continuation, matched, &Cost::create(budget, "guard budget"))?;
+    Some(GuardWork {
+        verdict: match decision.verdict {
+            Verdict::Holds => GuardVerdict::Holds,
+            Verdict::DoesNotHold => GuardVerdict::DoesNotHold,
+            Verdict::Undecided => GuardVerdict::Undecided,
+        },
+        phlo: decision.cost.value,
+    })
+}
+
 fn as_bool(par: &Par) -> Option<bool> {
     let only_exprs = par.sends.is_empty()
         && par.receives.is_empty()
@@ -290,7 +337,20 @@ mod tests {
     use models::rhoapi::var::VarInstance;
     use models::rhoapi::{EEq, EVar, Expr, GPrivate, GUnforgeable, Var};
 
+    use std::sync::Arc;
+
+    use models::rhoapi::BindPattern;
+    use models::rust::utils::new_freevar_par;
+    use rspace_plus_plus::rspace::guard_pass::{pass, Outcome};
+    use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+    use rspace_plus_plus::rspace::internal::Datum;
+    use rspace_plus_plus::rspace::r#match::Match;
+    use rspace_plus_plus::rspace::trace::event::Produce;
+
     use super::*;
+    use crate::rust::interpreter::matcher::r#match::Matcher;
+    use crate::rust::interpreter::accounting::membrane::Funding;
+    use crate::rust::interpreter::accounting::rev_stack::seal::{Origin, SealKind, SealRecord};
 
     fn int(n: i64) -> Par {
         Par::default().with_exprs(vec![Expr {
@@ -346,6 +406,7 @@ mod tests {
             guard,
             seal: None,
             guard_collections: false,
+            starved: false,
         }
     }
 
@@ -456,5 +517,203 @@ mod tests {
         assert!(stopped.cost.value <= short.value);
         let exact = decide(&continuation, &datum(1), &full.cost).unwrap();
         assert_eq!(exact, full);
+    }
+
+    struct Limits(Vec<(WalletOwner, u64)>);
+
+    impl Funding for Limits {
+        fn gates(&self, record: &SealRecord) -> bool {
+            record.owner != WalletOwner::Unforgeable(vec![9; 32])
+        }
+
+        fn limit(&self, wallet: &WalletOwner) -> u64 {
+            self.0
+                .iter()
+                .find(|(owner, _)| owner == wallet)
+                .map_or(0, |(_, limit)| *limit)
+        }
+    }
+
+    fn wallet(id: u8) -> WalletOwner { WalletOwner::Unforgeable(vec![id; 32]) }
+
+    fn sealed_by(owner: u8, price: u64, guard: Par) -> TaggedContinuation {
+        let record = SealRecord::new(wallet(owner), SealKind::Process, Origin {
+            envelope: vec![9; 64],
+            signers: vec![wallet(1)],
+            phlo_price: price,
+            phlo_limit: 0,
+        });
+        TaggedContinuation {
+            tagged_cont: None,
+            guard: Some(guard),
+            seal: Some(record.to_proto()),
+            guard_collections: true,
+            starved: false,
+        }
+    }
+
+    fn meter(limits: &[(u8, u64)]) -> Arc<MembraneMeter> {
+        MembraneMeter::play(Arc::new(Limits(
+            limits.iter().map(|(id, limit)| (wallet(*id), *limit)).collect(),
+        )))
+    }
+
+    #[test]
+    fn the_budget_of_an_undecorated_guard_is_what_the_enclosing_seal_holds_over_the_price() {
+        let continuation = sealed_by(5, 3, equals(bound(0), int(1)));
+        let funded = meter(&[(5, 100), (7, 1_000)]);
+        assert_eq!(budget(&continuation, Some(&funded)), Ok(Some(33)));
+    }
+
+    #[test]
+    fn the_budget_of_a_sealed_guard_is_what_its_own_seal_holds_over_the_price() {
+        let guard = sealed_guard(equals(bound(0), int(1)), named(private(7)));
+        let continuation = sealed_by(5, 3, guard);
+        let funded = meter(&[(5, 100), (7, 1_000)]);
+        assert_eq!(budget(&continuation, Some(&funded)), Ok(Some(333)));
+    }
+
+    #[test]
+    fn what_the_run_already_holds_comes_off_the_budget() {
+        let continuation = sealed_by(5, 3, equals(bound(0), int(1)));
+        let funded = meter(&[(5, 100)]);
+        assert!(funded.hold(&[(wallet(5).canonical_bytes(), 40)].into_iter().collect()));
+        assert_eq!(budget(&continuation, Some(&funded)), Ok(Some(20)));
+    }
+
+    #[test]
+    fn at_price_zero_the_budget_has_no_bound_even_for_an_empty_wallet() {
+        let continuation = sealed_by(5, 0, equals(bound(0), int(1)));
+        let empty = meter(&[]);
+        assert_eq!(budget(&continuation, Some(&empty)), Ok(None));
+    }
+
+    #[test]
+    fn an_empty_wallet_at_a_price_gives_an_empty_budget() {
+        let continuation = sealed_by(5, 3, equals(bound(0), int(1)));
+        let empty = meter(&[]);
+        assert_eq!(budget(&continuation, Some(&empty)), Ok(Some(0)));
+    }
+
+    #[test]
+    fn without_a_meter_or_a_seal_record_or_a_gate_the_budget_has_no_bound() {
+        let continuation = sealed_by(5, 3, equals(bound(0), int(1)));
+        assert_eq!(budget(&continuation, None), Ok(None));
+        let unsealed = TaggedContinuation {
+            seal: None,
+            ..continuation.clone()
+        };
+        assert_eq!(budget(&unsealed, Some(&meter(&[]))), Ok(None));
+        let ungated = sealed_by(9, 3, equals(bound(0), int(1)));
+        assert_eq!(budget(&ungated, Some(&meter(&[]))), Ok(None));
+    }
+
+    #[test]
+    fn only_a_guard_marked_for_the_new_protocol_version_is_charged() {
+        let marked = sealed_by(5, 3, equals(bound(0), int(1)));
+        let legacy = TaggedContinuation {
+            guard_collections: false,
+            starved: false,
+            ..marked.clone()
+        };
+        assert!(charges(&marked));
+        assert!(!charges(&legacy));
+        assert!(!charges(&waiting(None)));
+        assert_eq!(work(&legacy, &datum(1), 1_000), None);
+        let done = work(&marked, &datum(1), 1_000).unwrap();
+        assert_eq!(done.verdict, GuardVerdict::Holds);
+        assert!(done.phlo > 0);
+        let stopped = work(&marked, &datum(1), done.phlo - 1).unwrap();
+        assert_eq!(stopped.verdict, GuardVerdict::Undecided);
+        assert!(stopped.phlo < done.phlo);
+    }
+
+    fn bind() -> BindPattern {
+        BindPattern {
+            patterns: vec![new_freevar_par(0, Vec::new())],
+            remainder: None,
+            free_count: 1,
+        }
+    }
+
+    fn stored(value: i64, byte: u8) -> Datum<ListParWithRandom> {
+        Datum {
+            a: datum(value).remove(0),
+            persist: false,
+            source: Produce::new(
+                Blake2b256Hash::from_bytes(vec![0; 32]),
+                Blake2b256Hash::from_bytes(vec![byte; 32]),
+                false,
+            ),
+            size: 1,
+        }
+    }
+
+    fn arrival_pass(continuation: &TaggedContinuation, funded: &MembraneMeter) -> Outcome {
+        let data = [stored(1, 1), stored(2, 2), stored(3, 3)];
+        pass(
+            &Matcher,
+            &["c"],
+            &[bind()],
+            continuation,
+            &[&data],
+            None,
+            budget(continuation, Some(funded)).unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn one_check() -> i64 {
+        let continuation = sealed_by(5, 1, equals(bound(0), int(1)));
+        work(&continuation, &datum(1), i64::MAX).unwrap().phlo
+    }
+
+    #[test]
+    fn at_price_zero_no_receive_is_starved_whatever_the_wallet_holds() {
+        let continuation = sealed_by(5, 0, equals(bound(0), int(1)));
+        let outcome = arrival_pass(&continuation, &meter(&[]));
+        assert_eq!(outcome.candidates, 3);
+        assert_eq!(outcome.phlo, 3 * one_check());
+        assert!(!outcome.starved);
+    }
+
+    #[test]
+    fn a_funded_receive_is_charged_for_every_new_candidate_and_is_not_starved() {
+        let continuation = sealed_by(5, 2, equals(bound(0), int(1)));
+        let enough = 2 * 3 * one_check() as u64;
+        let outcome = arrival_pass(&continuation, &meter(&[(5, enough)]));
+        assert_eq!(outcome.phlo, 3 * one_check());
+        assert!(!outcome.starved);
+    }
+
+    #[test]
+    fn an_underfunded_receive_is_drained_for_the_work_done_and_starved() {
+        let continuation = sealed_by(5, 2, equals(bound(0), int(1)));
+        let short = 2 * (3 * one_check() - 1) as u64;
+        let outcome = arrival_pass(&continuation, &meter(&[(5, short)]));
+        assert!(outcome.starved);
+        assert!(outcome.phlo >= 2 * one_check());
+        assert!(outcome.phlo < 3 * one_check());
+        assert!(2 * outcome.phlo as u64 <= short);
+    }
+
+    #[test]
+    fn an_arrival_at_an_empty_wallet_does_no_guard_work_and_charges_nothing() {
+        let continuation = sealed_by(5, 2, equals(bound(0), int(1)));
+        let outcome = arrival_pass(&continuation, &meter(&[]));
+        assert_eq!(outcome.phlo, 0);
+        assert!(outcome.starved);
+    }
+
+    #[test]
+    fn the_matcher_marks_and_clears_starvation_and_holds_a_starved_receive_back() {
+        let waiting = sealed_by(5, 2, equals(bound(0), int(1)));
+        assert!(!Matcher.is_starved(&waiting));
+        assert!(Matcher.admits_waiting(&waiting));
+        let starved = Matcher.marked_starved(&waiting, true).unwrap();
+        assert!(Matcher.is_starved(&starved));
+        assert!(!Matcher.admits_waiting(&starved));
+        assert_ne!(starved, waiting);
+        assert_eq!(Matcher.marked_starved(&starved, false).unwrap(), waiting);
     }
 }

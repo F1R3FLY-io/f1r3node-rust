@@ -909,6 +909,7 @@ impl DebruijnInterpreter {
             let continuation = TaggedContinuation {
                 tagged_cont: Some(TaggedCont::ParBody(body.clone())),
                 guard_collections: guard.is_some() && self.new_protocol_version(),
+                starved: false,
                 guard: guard.clone(),
                 seal: self.continuation_seal(&body)?,
             };
@@ -960,6 +961,7 @@ impl DebruijnInterpreter {
                 seal: self.continuation_seal(&body)?,
                 tagged_cont: Some(TaggedCont::ParBody(body)),
                 guard_collections: guard.is_some() && self.new_protocol_version(),
+                starved: false,
                 guard,
             },
             persistent,
@@ -1443,6 +1445,19 @@ impl DebruijnInterpreter {
             0,
             &env.shift(receive.bind_count),
         )?;
+
+        if subst_guard.is_some() && self.new_protocol_version() && seal::current().is_none() {
+            let mut printer = super::pretty_printer::PrettyPrinter::new();
+            let names = binds
+                .iter()
+                .map(|(_, channel)| printer.build_channel_string(channel))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(InterpreterError::ReduceError(format!(
+                "a guarded receive on {names} is refused: it is outside every seal, so its \
+                 guard has no payer"
+            )));
+        }
 
         self.consume(
             binds,

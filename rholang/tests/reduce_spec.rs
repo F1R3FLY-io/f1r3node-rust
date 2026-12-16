@@ -92,6 +92,7 @@ fn check_continuation(
                 guard: None,
                 seal: None,
                 guard_collections: false,
+                starved: false,
             },
             false,
             BTreeSet::new(),

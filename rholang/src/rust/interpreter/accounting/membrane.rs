@@ -86,6 +86,16 @@ impl MembraneMeter {
 
     pub fn is_replay(&self) -> bool { self.replay }
 
+    pub fn available(&self, wallet: &WalletOwner) -> RevAmount {
+        let held = self
+            .held
+            .lock()
+            .ok()
+            .and_then(|held| held.get(&wallet.canonical_bytes()).copied())
+            .unwrap_or(0);
+        self.funding.limit(wallet).saturating_sub(held)
+    }
+
     pub fn attribution(&self) -> (Duration, u64) {
         (
             Duration::from_nanos(self.attribution_ns.load(Ordering::Relaxed)),

@@ -10,6 +10,7 @@
  * @tparam A A type representing data and match result
  * @tparam K A type representing continuations (used by check_commit)
  */
+use super::guard_pass::GuardWork;
 use super::search_charge::GuardSize;
 
 pub trait Match<P, A, K>: Send + Sync {
@@ -38,4 +39,12 @@ pub trait Match<P, A, K>: Send + Sync {
     fn check_commit(&self, _k: &K, _matched: &[A]) -> bool { true }
 
     fn admits_waiting(&self, _k: &K) -> bool { true }
+
+    fn charges_guard(&self, _k: &K) -> bool { false }
+
+    fn is_starved(&self, _k: &K) -> bool { false }
+
+    fn marked_starved(&self, _k: &K, _starved: bool) -> Option<K> { None }
+
+    fn guard_work(&self, _k: &K, _matched: &[A], _budget: i64) -> Option<GuardWork> { None }
 }

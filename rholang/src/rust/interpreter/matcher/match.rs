@@ -8,6 +8,7 @@ use rspace_plus_plus::rspace::search_charge::GuardSize;
 
 use super::exports::*;
 use crate::rust::interpreter::guard;
+use rspace_plus_plus::rspace::guard_pass::GuardWork;
 use super::fold_match::FoldMatch;
 use super::spatial_matcher::SpatialMatcherContext;
 
@@ -76,6 +77,28 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
     fn pattern_size(&self, pattern: &BindPattern) -> usize { pattern.encoded_len() }
 
     fn data_size(&self, data: &ListParWithRandom) -> usize { data_size(data) }
+
+    fn charges_guard(&self, k: &TaggedContinuation) -> bool { guard::charges(k) }
+
+    fn admits_waiting(&self, k: &TaggedContinuation) -> bool { !k.starved }
+
+    fn is_starved(&self, k: &TaggedContinuation) -> bool { k.starved }
+
+    fn marked_starved(&self, k: &TaggedContinuation, starved: bool) -> Option<TaggedContinuation> {
+        Some(TaggedContinuation {
+            starved,
+            ..k.clone()
+        })
+    }
+
+    fn guard_work(
+        &self,
+        k: &TaggedContinuation,
+        matched: &[ListParWithRandom],
+        budget: i64,
+    ) -> Option<GuardWork> {
+        guard::work(k, matched, budget)
+    }
 
     fn guard_size(&self, k: &TaggedContinuation) -> Option<GuardSize> {
         let whole = k.guard.as_ref()?;
