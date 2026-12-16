@@ -13,6 +13,7 @@ and the proof and execution evidence is cataloged in
 |---|---|
 | `FinalizedFloor.tla` | deterministic floor walk, merge cap, and no lost parent write |
 | `FinalizedFloorScan.tla` | complete parent-band scan |
+| [`ParentStateCache.tla`](ParentStateCache.tla) | merge-base selection after a parent reorder |
 | `FinalizerProgress.tla` | complete candidate search and restart-safe progress |
 | `AccountableFinality.tla` | exact weighted asynchronous certificate support and accountable conflicts |
 | `StateLineageFinality.tla` | causal certificate, state certificate, and committed-effect lineage |
@@ -23,6 +24,23 @@ and the proof and execution evidence is cataloged in
 | `LatestMessageCoverage.tla` | exact worklist refinement of pairwise supporter reachability |
 | `SnapshotFloorMaterialization.tla` | complete provenance closure before snapshot selection |
 | `HeartbeatFinalityBackpressure.tla` | bounded asynchronous recovery admission and rotating leadership |
+
+## Parent state cache
+
+[CLAIM-CASPER-PARENT-CACHE-001](../../../docs/claims/casper-parent-state-cache.md)
+covers every nonempty parent list that reaches the cache. The first hash
+selects the main parent. If its state lineage excludes the
+[finalized floor](../../../docs/casper/GLOSSARY.md#finalized-floor), the merge
+uses the floor as its base. A cache hit must preserve that choice.
+
+TLC pairs all six orders of three distinct parents at one fixed
+[consensus snapshot](../../../docs/Glossary.md#consensus-snapshot).
+Parent 1 requires floor 0. Parents 2 and 3 each supply their own base.
+The [old key](MC_ParentStateCache_pre_fix.cfg) violates
+`Inv_CacheMatchesFresh` for `[1,2,3]` followed by `[2,1,3]`.
+The [current key](MC_ParentStateCache.cfg) passes all 36 pairs.
+These bounds apply only to TLC. The claim requires an unbounded proof.
+Maintainer review is pending.
 
 ## Parallel-validator contract
 

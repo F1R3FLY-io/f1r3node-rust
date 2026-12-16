@@ -1369,11 +1369,12 @@ pub async fn compute_parents_post_state(
                 }
             }
 
-            let mut parent_hashes_for_key: Vec<BlockHash> =
-                parents.iter().map(|p| p.block_hash.clone()).collect();
-            parent_hashes_for_key.sort();
+            let main_parent_hash = parent_hashes[0].clone();
+            let mut sorted_secondary_parent_hashes = parent_hashes[1..].to_vec();
+            sorted_secondary_parent_hashes.sort();
             let cache_key = super::runtime_manager::ParentsPostStateCacheKey {
-                sorted_parent_hashes: parent_hashes_for_key,
+                main_parent_hash: main_parent_hash.clone(),
+                sorted_secondary_parent_hashes,
                 snapshot_lfb_hash: s.last_finalized_block().clone(),
                 // BTreeMap iteration is key-ordered, so this is deterministic.
                 sorted_latest_messages: latest_messages
@@ -1389,13 +1390,13 @@ pub async fn compute_parents_post_state(
                 tracing::debug!(
                     target: "f1r3fly.casper.compute_parents_post_state.cache",
                     "compute_parents_post_state cache hit: parents={}, rejected_deploys={}",
-                    cache_key.sorted_parent_hashes.len(),
+                    parents.len(),
                     cached.rejected_user.len()
                 );
                 tracing::debug!(
                     target: "f1r3fly.casper.compute_parents_post_state.timing",
                     "compute_parents_post_state timing: path=cache_hit, parents={}, cache_lookup_ms={}, total_ms={}",
-                    cache_key.sorted_parent_hashes.len(),
+                    parents.len(),
                     cache_lookup_elapsed.as_millis(),
                     total_started.elapsed().as_millis()
                 );
@@ -1521,7 +1522,6 @@ pub async fn compute_parents_post_state(
             // The floor is still derived — it is the finality clock, the bonds
             // committee, and the validity-window key — it is just no longer the
             // base.
-            let main_parent_hash = parent_hashes[0].clone();
             let main_parent_block = block_store.get(&main_parent_hash)?.ok_or_else(|| {
                 CasperError::RuntimeError(format!(
                     "main parent {} not in block store (DAG/store desync)",
