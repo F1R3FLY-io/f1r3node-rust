@@ -327,4 +327,29 @@ if SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-report" RUN_ID=12 RUN_ATT
 fi
 grep -q "SOAK_SERIES must be" "$TMP/bad-series.log"
 
+mkdir -p "$TMP/interrupted"
+printf 'interrupted_iteration: iteration 49 has no committed outcome. Writer termination is unconfirmed.\n' >"$TMP/interrupted/early-exit.txt"
+for failures in 1 2; do
+	jq --argjson count "$failures" '.iterations=49 | .failures=$count | .failure_rate=($count/49)' \
+		"$TMP/failed/summary.json" >"$TMP/interrupted/summary.json"
+	SOAK_DIR="$TMP/interrupted" OUT_DIR="$TMP/interrupted-report" "$ROOT/scripts/bench/aggregate-perf-report.sh"
+	jq -e --argjson failed "$((failures - 1))" '
+	  .run.status == "incomplete" and .run.interrupted_iteration == 49
+	  and .passive.iterations == 48 and .passive.failures == $failed
+	  and .passive.failure_rate == ($failed / 48)
+	' "$TMP/interrupted-report/weekly-summary.json" >/dev/null
+	jq -e --argjson failed "$((failures - 1))" '
+	  .verdict == "incomplete" and (.failures | length) == $failed
+	  and (.warnings | any(contains("Iteration 49")))
+	' "$TMP/interrupted-report/verdict.json" >/dev/null
+	jq -e '.message == "incomplete"' "$TMP/interrupted-report/badge.json" >/dev/null
+done
+
+mkdir -p "$TMP/inflight"
+printf 'ITERATIONS=1\nINFLIGHT_ITERATION=1\nFAILURES=0\n' >"$TMP/inflight/.soak-state"
+jq '.failures=0 | .failure_rate=0' "$TMP/failed/summary.json" >"$TMP/inflight/summary.json"
+SOAK_DIR="$TMP/inflight" OUT_DIR="$TMP/inflight-report" "$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.run.status == "incomplete" and .passive.iterations == 0 and .passive.failure_rate == null' \
+	"$TMP/inflight-report/weekly-summary.json" >/dev/null
+
 printf 'soak report verdict tests passed\n'

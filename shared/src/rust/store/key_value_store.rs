@@ -174,8 +174,10 @@ impl Clone for Box<dyn KeyValueStore> {
 
 /// Which accessor asked for a block that is not held, plus — when captured at
 /// the storage boundary — the caller backtrace. `Display` owns the separator,
-/// so accessors are bare names. Equality compares the accessor only.
-#[derive(Debug, Clone)]
+/// so accessors are bare names, and is the only place the backtrace is
+/// printed: `Debug` reaches one-line verdict logs, so it reports only whether
+/// one was captured. Equality compares the accessor only.
+#[derive(Clone)]
 pub struct MissingBlockContext {
     accessor: &'static str,
     backtrace: Option<std::sync::Arc<std::backtrace::Backtrace>>,
@@ -205,6 +207,15 @@ impl MissingBlockContext {
 
 impl PartialEq for MissingBlockContext {
     fn eq(&self, other: &Self) -> bool { self.accessor == other.accessor }
+}
+
+impl std::fmt::Debug for MissingBlockContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("MissingBlockContext")
+            .field("accessor", &self.accessor)
+            .field("backtrace_captured", &self.backtrace.is_some())
+            .finish()
+    }
 }
 
 impl std::fmt::Display for MissingBlockContext {

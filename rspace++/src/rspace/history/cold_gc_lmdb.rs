@@ -61,6 +61,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use shared::rust::store::key_value_store::{KeyValueStore, SCAN_PAGE_LIMIT_MAX};
+use shared::rust::store::lmdb_key_value_store::batched_mutate;
 
 use crate::rspace::errors::HistoryError;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -69,6 +70,8 @@ use crate::rspace::history::cold_gc::{
     leaves_from_roots_strict,
 };
 use crate::rspace::history::prune_guard::PruneGuard;
+
+const INIT_INCOMPLETE_KEY: &[u8] = b"cold-gc/init-incomplete";
 
 /// LMDB-backed [`ColdGc`]. Three pieces of state:
 ///
@@ -93,6 +96,7 @@ pub struct LmdbColdGc {
     refcount_store: Arc<dyn KeyValueStore>,
     retention_set_store: Arc<dyn KeyValueStore>,
     prune_guard: Arc<PruneGuard>,
+    sweep_mu: Mutex<()>,
     /// Serialises `on_checkpoint`, `on_expire`, and
     /// `advance_retention` so their get+put windows on the refcount
     /// and retention-set stores are not interleaved.
@@ -108,6 +112,7 @@ impl LmdbColdGc {
             refcount_store,
             retention_set_store,
             prune_guard: Arc::new(PruneGuard::new()),
+            sweep_mu: Mutex::new(()),
             mu: Mutex::new(()),
         }
     }
@@ -115,13 +120,17 @@ impl LmdbColdGc {
     /// Read-modify-write a batch of refcount updates. `delta` is applied
     /// to the current value of each key; if the result is zero the key
     /// is removed from the backing store. Caller holds `self.mu`.
-    fn apply_delta(&self, hashes: &[Blake2b256Hash], delta: i64) -> Result<(), HistoryError> {
+    fn delta_changes(
+        &self,
+        hashes: &[Blake2b256Hash],
+        delta: i64,
+    ) -> Result<(Vec<(Vec<u8>, Vec<u8>)>, Vec<Vec<u8>>), HistoryError> {
         // Deduplicate: a single root cannot contribute more than once to
         // a given leaf's refcount, so a leaf appearing multiple times in
         // the input (through the walk's internal dedup already does
         // this, but belt-and-suspenders) still counts for one.
         if hashes.is_empty() {
-            return Ok(());
+            return Ok((Vec::new(), Vec::new()));
         }
         let keys: Vec<Vec<u8>> = hashes.iter().map(|h| h.bytes()).collect();
         let current = self.refcount_store.get(&keys).map_err(HistoryError::from)?;
@@ -153,6 +162,11 @@ impl LmdbColdGc {
             }
         }
 
+        Ok((puts, deletes))
+    }
+
+    fn apply_delta(&self, hashes: &[Blake2b256Hash], delta: i64) -> Result<(), HistoryError> {
+        let (puts, deletes) = self.delta_changes(hashes, delta)?;
         if !puts.is_empty() {
             self.refcount_store.put(puts).map_err(HistoryError::from)?;
         }
@@ -162,6 +176,34 @@ impl LmdbColdGc {
                 .map_err(HistoryError::from)?;
         }
         Ok(())
+    }
+
+    fn apply_delta_with_root(
+        &self,
+        root: &Blake2b256Hash,
+        hashes: &[Blake2b256Hash],
+        delta: i64,
+        retain: bool,
+    ) -> Result<(), HistoryError> {
+        let (puts, deletes) = self.delta_changes(hashes, delta)?;
+        let root_key = root.bytes();
+        let root_puts = if retain {
+            vec![(root_key.clone(), Vec::new())]
+        } else {
+            Vec::new()
+        };
+        let root_deletes = if retain { Vec::new() } else { vec![root_key] };
+        batched_mutate(
+            vec![
+                (self.refcount_store.as_ref(), puts),
+                (self.retention_set_store.as_ref(), root_puts),
+            ],
+            vec![
+                (self.refcount_store.as_ref(), deletes),
+                (self.retention_set_store.as_ref(), root_deletes),
+            ],
+        )
+        .map_err(HistoryError::from)
     }
 }
 
@@ -214,20 +256,7 @@ impl ColdGc for LmdbColdGc {
         if already_recorded {
             return Ok(());
         }
-        if !leaves.is_empty() {
-            let hashes: Vec<Blake2b256Hash> = leaves.into_iter().collect();
-            self.apply_delta(&hashes, 1)?;
-        }
-        // Record the committed root even when it has no leaves — a
-        // future `advance_retention` that does NOT include this root
-        // must still call on_expire so the invariant
-        // `refcount[H] = |{retained R : H ∈ leaves(R)}|` holds (the
-        // retention "roots that have been committed and not yet
-        // retired via advance_retention").
-        self.retention_set_store
-            .put(vec![(new_root.bytes(), Vec::new())])
-            .map_err(HistoryError::from)?;
-        Ok(())
+        self.apply_delta_with_root(new_root, &leaves.into_iter().collect::<Vec<_>>(), 1, true)
     }
 
     fn on_expire(
@@ -258,6 +287,7 @@ impl ColdGc for LmdbColdGc {
         pinned_roots: &[Blake2b256Hash],
         history_store: &dyn KeyValueStore,
     ) -> Result<Vec<Blake2b256Hash>, HistoryError> {
+        let _sweep_guard = self.sweep_mu.lock().unwrap_or_else(PoisonError::into_inner);
         // Dedupe the caller's set so a duplicated root hash cannot
         // produce two increments. `compute_gc_retention_roots` dedupes
         // today, but we do not want to rely on that invariant from
@@ -294,6 +324,11 @@ impl ColdGc for LmdbColdGc {
         // is non-empty when we get here; the init pass is skipped.
         let (previous, retiring_candidates, do_init_pass) = {
             let _guard = self.mu.lock().unwrap_or_else(PoisonError::into_inner);
+            let init_incomplete = self
+                .retention_set_store
+                .get_one(&INIT_INCOMPLETE_KEY.to_vec())
+                .map_err(HistoryError::from)?
+                .is_some();
             let retention_empty = self
                 .retention_set_store
                 .scan_page(None, 1)
@@ -306,35 +341,41 @@ impl ColdGc for LmdbColdGc {
                 .map_err(HistoryError::from)?
                 .rows
                 .is_empty();
-            if retention_empty && refcount_empty && !new_set.is_empty() {
-                (HashSet::new(), Vec::new(), true)
-            } else {
-                let mut retiring: Vec<Blake2b256Hash> = Vec::new();
-                let mut previous: HashSet<Blake2b256Hash> = HashSet::new();
-                let mut cursor: Option<Vec<u8>> = None;
-                loop {
-                    let page = self
-                        .retention_set_store
-                        .scan_page(cursor.as_deref(), SCAN_PAGE_LIMIT_MAX)
-                        .map_err(HistoryError::from)?;
-                    if page.rows.is_empty() {
-                        break;
+            let do_init_pass =
+                init_incomplete || (retention_empty && refcount_empty && !new_set.is_empty());
+            if do_init_pass && !init_incomplete {
+                self.retention_set_store
+                    .put(vec![(INIT_INCOMPLETE_KEY.to_vec(), Vec::new())])
+                    .map_err(HistoryError::from)?;
+            }
+            let mut retiring: Vec<Blake2b256Hash> = Vec::new();
+            let mut previous: HashSet<Blake2b256Hash> = HashSet::new();
+            let mut cursor: Option<Vec<u8>> = None;
+            loop {
+                let page = self
+                    .retention_set_store
+                    .scan_page(cursor.as_deref(), SCAN_PAGE_LIMIT_MAX)
+                    .map_err(HistoryError::from)?;
+                if page.rows.is_empty() {
+                    break;
+                }
+                for (key, _) in &page.rows {
+                    if key == INIT_INCOMPLETE_KEY {
+                        continue;
                     }
-                    for (key, _) in &page.rows {
-                        let h = Blake2b256Hash::from_bytes(key.clone());
-                        previous.insert(h.clone());
-                        // Issue #1225: exclude pinned roots from retiring.
-                        if !new_set.contains(&h) && !pinned_set.contains(&h) {
-                            retiring.push(h);
-                        }
-                    }
-                    match page.next {
-                        Some(next) => cursor = Some(next),
-                        None => break,
+                    let h = Blake2b256Hash::from_bytes(key.clone());
+                    previous.insert(h.clone());
+                    // Issue #1225: exclude pinned roots from retiring.
+                    if !new_set.contains(&h) && !pinned_set.contains(&h) {
+                        retiring.push(h);
                     }
                 }
-                (previous, retiring, false)
+                match page.next {
+                    Some(next) => cursor = Some(next),
+                    None => break,
+                }
             }
+            (previous, retiring, do_init_pass)
         };
 
         if do_init_pass {
@@ -345,49 +386,40 @@ impl ColdGc for LmdbColdGc {
             // because on a brand-new-flag-flip node, no on_checkpoint
             // has run under bookkeeping yet, so the pinned root's
             // refcount is still absent.
-            let mut per_root_leaves: Vec<(Blake2b256Hash, Vec<Blake2b256Hash>)> =
-                Vec::with_capacity(new_set.len());
             for root in &new_set {
-                let leaves = leaves_from_roots(history_store, &[root.clone()])?;
-                if !leaves.is_empty() {
-                    per_root_leaves.push((root.clone(), leaves.into_iter().collect()));
+                if previous.contains(root) {
+                    continue;
                 }
-            }
-            let _guard = self.mu.lock().unwrap_or_else(PoisonError::into_inner);
-            for (_root, hashes) in &per_root_leaves {
-                self.apply_delta(hashes, 1)?;
-            }
-            let inserts: Vec<(Vec<u8>, Vec<u8>)> =
-                new_set.iter().map(|h| (h.bytes(), Vec::new())).collect();
-            if !inserts.is_empty() {
-                self.retention_set_store
-                    .put(inserts)
-                    .map_err(HistoryError::from)?;
+                let leaves = leaves_from_roots(history_store, &[root.clone()])?;
+                let _guard = self.mu.lock().unwrap_or_else(PoisonError::into_inner);
+                let already_recorded = self
+                    .retention_set_store
+                    .get_one(&root.bytes())
+                    .map_err(HistoryError::from)?
+                    .is_some();
+                if already_recorded {
+                    continue;
+                }
+                self.apply_delta_with_root(root, &leaves.into_iter().collect::<Vec<_>>(), 1, true)?;
             }
             tracing::info!(
                 target: "f1r3.trace.cold_gc",
                 retained_roots = new_set.len(),
                 "cold-GC init pass complete: refcounts seeded for existing retained roots"
             );
-            return Ok(Vec::new());
         }
 
         let retiring = retiring_candidates;
 
-        // Phase 2: walk each retiring and entering root WITHOUT the
-        // mutex. Per-root failures on retiring are logged and skipped
-        // so one bad walk does not stall every subsequent pass;
-        // entering failures propagate because they indicate a trie
-        // whose root we're trying to add but can't resolve.
-        let mut retiring_leaves: Vec<(Blake2b256Hash, Vec<Blake2b256Hash>)> =
-            Vec::with_capacity(retiring.len());
         for root in &retiring {
-            match leaves_from_roots(history_store, &[root.clone()]) {
-                Ok(leaves) if !leaves.is_empty() => {
-                    retiring_leaves.push((root.clone(), leaves.into_iter().collect()));
-                }
-                Ok(_) => {}
+            let leaves = leaves_from_roots(history_store, &[root.clone()]);
+            let _guard = self.mu.lock().unwrap_or_else(PoisonError::into_inner);
+            let hashes: Vec<_> = match leaves {
+                Ok(leaves) => leaves.into_iter().collect(),
                 Err(e) => {
+                    if do_init_pass {
+                        return Err(e);
+                    }
                     tracing::warn!(
                         target: "f1r3.trace.cold_gc",
                         error = %e,
@@ -395,8 +427,10 @@ impl ColdGc for LmdbColdGc {
                         "advance_retention: retiring-root walk failed; its refcount contribution \
                          will not be decremented. Audit comparator will surface the drift."
                     );
+                    Vec::new()
                 }
-            }
+            };
+            self.apply_delta_with_root(root, &hashes, -1, false)?;
         }
 
         // Phase 2b: roots entering the retention set. In the ordinary
@@ -408,45 +442,12 @@ impl ColdGc for LmdbColdGc {
         // restore the contribution its earlier `on_expire`-equivalent
         // took away. Pinned roots are excluded (issue #1225): their
         // leaves are already +1'd by the host's `on_checkpoint`.
-        let entering: Vec<Blake2b256Hash> = new_set
+        for root in new_set
             .iter()
-            .filter(|h| !previous.contains(h) && !pinned_set.contains(h))
-            .cloned()
-            .collect();
-        let mut entering_leaves: Vec<(Blake2b256Hash, Vec<Blake2b256Hash>)> =
-            Vec::with_capacity(entering.len());
-        for root in &entering {
+            .filter(|h| !do_init_pass && !previous.contains(h) && !pinned_set.contains(h))
+        {
             let leaves = leaves_from_roots(history_store, &[root.clone()])?;
-            if !leaves.is_empty() {
-                entering_leaves.push((root.clone(), leaves.into_iter().collect()));
-            }
-        }
-
-        // Phase 3: re-acquire the mutex and apply deltas + swap
-        // retention-set store contents. Concurrent on_checkpoint may
-        // have landed a root in retention_set_store between the Phase
-        // 1 scan and here; its root is neither in our retiring nor
-        // entering list (we computed them from the Phase 1 snapshot),
-        // so we do not double-touch. For each entering root, we
-        // re-check retention_set_store: if on_checkpoint has recorded
-        // it in the gap (possible when an operator's retention replay
-        // happens to coincide with a fresh commit), skip our +1 to
-        // avoid double-counting.
-        let _guard = self.mu.lock().unwrap_or_else(PoisonError::into_inner);
-
-        for (root, hashes) in &retiring_leaves {
-            if let Err(e) = self.apply_delta(hashes, -1) {
-                tracing::warn!(
-                    target: "f1r3.trace.cold_gc",
-                    error = %e,
-                    root = %root,
-                    "advance_retention: refcount decrement failed"
-                );
-            }
-        }
-
-        let mut entering_to_record: Vec<Blake2b256Hash> = Vec::with_capacity(entering.len());
-        for (root, hashes) in &entering_leaves {
+            let _guard = self.mu.lock().unwrap_or_else(PoisonError::into_inner);
             let already_recorded = self
                 .retention_set_store
                 .get_one(&root.bytes())
@@ -455,42 +456,12 @@ impl ColdGc for LmdbColdGc {
             if already_recorded {
                 continue;
             }
-            self.apply_delta(hashes, 1)?;
-            entering_to_record.push(root.clone());
-        }
-        // Zero-leaf entering roots still need their retention-set
-        // entry recorded so the next pass does not re-process them.
-        for root in &entering {
-            if entering_to_record.contains(root) {
-                continue;
-            }
-            let has_leaves = entering_leaves.iter().any(|(r, _)| r == root);
-            if has_leaves {
-                continue;
-            }
-            let already_recorded = self
-                .retention_set_store
-                .get_one(&root.bytes())
-                .map_err(HistoryError::from)?
-                .is_some();
-            if !already_recorded {
-                entering_to_record.push(root.clone());
-            }
+            self.apply_delta_with_root(root, &leaves.into_iter().collect::<Vec<_>>(), 1, true)?;
         }
 
-        if !retiring.is_empty() {
-            let retiring_keys: Vec<Vec<u8>> = retiring.iter().map(|h| h.bytes()).collect();
+        if do_init_pass {
             self.retention_set_store
-                .delete(retiring_keys)
-                .map_err(HistoryError::from)?;
-        }
-        if !entering_to_record.is_empty() {
-            let entering_kvs: Vec<(Vec<u8>, Vec<u8>)> = entering_to_record
-                .iter()
-                .map(|h| (h.bytes(), Vec::new()))
-                .collect();
-            self.retention_set_store
-                .put(entering_kvs)
+                .delete(vec![INIT_INCOMPLETE_KEY.to_vec()])
                 .map_err(HistoryError::from)?;
         }
 
@@ -518,6 +489,9 @@ impl ColdGc for LmdbColdGc {
                 break;
             }
             for (key, _) in &page.rows {
+                if key == INIT_INCOMPLETE_KEY {
+                    continue;
+                }
                 retention_set.push(Blake2b256Hash::from_bytes(key.clone()));
             }
             match page.next {
@@ -613,6 +587,18 @@ impl ColdGc for LmdbColdGc {
     }
 
     fn sweep(&self, cold_store: &dyn KeyValueStore) -> Result<SweepReport, HistoryError> {
+        let _sweep_guard = self.sweep_mu.lock().unwrap_or_else(PoisonError::into_inner);
+        if self
+            .retention_set_store
+            .get_one(&INIT_INCOMPLETE_KEY.to_vec())
+            .map_err(HistoryError::from)?
+            .is_some()
+        {
+            return Ok(SweepReport {
+                skipped_preconditions_not_met: true,
+                ..SweepReport::default()
+            });
+        }
         // Precondition. An empty retention set means either a fresh
         // node that has never committed, or a node that enabled the
         // bookkeeping flag but has not yet run its init pass. In

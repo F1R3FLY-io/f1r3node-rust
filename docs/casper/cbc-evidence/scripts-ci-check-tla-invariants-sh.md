@@ -209,3 +209,49 @@ This record moved from `docs/cbc-evidence/scripts-ci-check-tla-invariants-sh.md`
   }
 }
 ```
+
+
+## Claim CLAIM-CASPER-PARENT-CACHE-001
+
+```json
+{
+  "artifact": {
+    "path": "scripts/ci/check-tla-invariants.sh",
+    "commit": "ab431e72c08e09ab6cd42b42844786feb9db4a4b",
+    "commit_is_base": true,
+    "working_tree": true
+  },
+  "claim_id": "CLAIM-CASPER-PARENT-CACHE-001",
+  "claim": "Both TLC tiers check the fixed key and require the old key to violate Inv_CacheMatchesFresh with a trace and exit code 12.",
+  "adapter": "tlc-and-gate-fixture",
+  "status": "discharged",
+  "evidence": {
+    "kind": "gate-regression",
+    "ref": "scripts/ci/test-check-tla-invariants.sh",
+    "counterexample": null,
+    "detail": "The workflow fixture checked both configurations in the PR and full tiers. The PR suite passed 22 positive configurations and all 113 expected violations. The old key failed on the second state.",
+    "invariant": "Inv_CacheMatchesFresh",
+    "formal_red_exit": 12,
+    "formal_green_exit": 0,
+    "green_exit": 0
+  },
+  "previous_record": {
+    "commit": "ab431e72c08e09ab6cd42b42844786feb9db4a4b",
+    "sha256": "962c2011f24a6daaba2add1eca072f9cb554948c951329830a7bd4ee88532dc4"
+  },
+  "verified_at": "2026-12-16T04:03:18Z",
+  "schema": "cbc-claim/v1",
+  "verification_id": "b209bb56-9d85-4d4d-a488-3a511b5ae90f",
+  "inputs": {
+    "artifact": "scripts/ci/check-tla-invariants.sh",
+    "source_sha256": "cf94ed5aee66bfd160738e3086c72b659e7c6260b871ebfd93eda23cd69bee9f",
+    "claim": {
+      "path": "docs/claims/casper-parent-state-cache.md",
+      "sha256": "2071abe362639327bf6fdb87795b60b5a9389c1dc968bc266c0b71ac95f07878"
+    }
+  },
+  "evidence_files": {
+    "scripts/ci/test-check-tla-invariants.sh": "0611bc9b953d85dcf3240a14e1ee868b43b46262aa8b333db82b95d83a151167"
+  }
+}
+```
