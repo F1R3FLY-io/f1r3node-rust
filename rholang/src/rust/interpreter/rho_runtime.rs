@@ -887,6 +887,7 @@ where
             guard: None,
             seal: None,
             guard_collections: false,
+            starved: false,
         };
 
         for space in &mut spaces {

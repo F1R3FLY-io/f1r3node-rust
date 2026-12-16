@@ -259,6 +259,7 @@ impl PartialEq for TaggedContinuation {
             && self.guard == other.guard
             && self.seal == other.seal
             && self.guard_collections == other.guard_collections
+            && self.starved == other.starved
     }
 }
 
@@ -271,6 +272,9 @@ impl Hash for TaggedContinuation {
         }
         if self.guard_collections {
             self.guard_collections.hash(state);
+        }
+        if self.starved {
+            (self.guard_collections, self.starved).hash(state);
         }
     }
 }

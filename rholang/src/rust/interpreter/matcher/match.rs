@@ -80,6 +80,17 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
 
     fn charges_guard(&self, k: &TaggedContinuation) -> bool { guard::charges(k) }
 
+    fn admits_waiting(&self, k: &TaggedContinuation) -> bool { !k.starved }
+
+    fn is_starved(&self, k: &TaggedContinuation) -> bool { k.starved }
+
+    fn marked_starved(&self, k: &TaggedContinuation, starved: bool) -> Option<TaggedContinuation> {
+        Some(TaggedContinuation {
+            starved,
+            ..k.clone()
+        })
+    }
+
     fn guard_work(
         &self,
         k: &TaggedContinuation,

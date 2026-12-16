@@ -42,5 +42,9 @@ pub trait Match<P, A, K>: Send + Sync {
 
     fn charges_guard(&self, _k: &K) -> bool { false }
 
+    fn is_starved(&self, _k: &K) -> bool { false }
+
+    fn marked_starved(&self, _k: &K, _starved: bool) -> Option<K> { None }
+
     fn guard_work(&self, _k: &K, _matched: &[A], _budget: i64) -> Option<GuardWork> { None }
 }

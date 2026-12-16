@@ -344,6 +344,7 @@ mod tests {
     use rspace_plus_plus::rspace::guard_pass::{pass, Outcome};
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
     use rspace_plus_plus::rspace::internal::Datum;
+    use rspace_plus_plus::rspace::r#match::Match;
     use rspace_plus_plus::rspace::trace::event::Produce;
 
     use super::*;
@@ -405,6 +406,7 @@ mod tests {
             guard,
             seal: None,
             guard_collections: false,
+            starved: false,
         }
     }
 
@@ -546,6 +548,7 @@ mod tests {
             guard: Some(guard),
             seal: Some(record.to_proto()),
             guard_collections: true,
+            starved: false,
         }
     }
 
@@ -610,6 +613,7 @@ mod tests {
         let marked = sealed_by(5, 3, equals(bound(0), int(1)));
         let legacy = TaggedContinuation {
             guard_collections: false,
+            starved: false,
             ..marked.clone()
         };
         assert!(charges(&marked));
@@ -699,5 +703,17 @@ mod tests {
         let outcome = arrival_pass(&continuation, &meter(&[]));
         assert_eq!(outcome.phlo, 0);
         assert!(outcome.starved);
+    }
+
+    #[test]
+    fn the_matcher_marks_and_clears_starvation_and_holds_a_starved_receive_back() {
+        let waiting = sealed_by(5, 2, equals(bound(0), int(1)));
+        assert!(!Matcher.is_starved(&waiting));
+        assert!(Matcher.admits_waiting(&waiting));
+        let starved = Matcher.marked_starved(&waiting, true).unwrap();
+        assert!(Matcher.is_starved(&starved));
+        assert!(!Matcher.admits_waiting(&starved));
+        assert_ne!(starved, waiting);
+        assert_eq!(Matcher.marked_starved(&starved, false).unwrap(), waiting);
     }
 }

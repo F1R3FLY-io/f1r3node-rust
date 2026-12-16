@@ -18,6 +18,7 @@ const BIND_EXTENSION: u8 = 2;
 const GUARD_PRESENT: u8 = 1;
 const SEAL_PRESENT: u8 = 2;
 const GUARD_COLLECTIONS: u8 = 4;
+const STARVED: u8 = 8;
 const DATUM_SEALED: u64 = 1 << 63;
 
 struct EmptyBytes;
@@ -280,6 +281,8 @@ struct TaggedContinuationFields {
     guard: Option<Par>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     guard_collections: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    starved: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seal: Option<SealRecordProto>,
     tagged_cont: Option<TaggedCont>,
@@ -291,6 +294,7 @@ impl Serialize for TaggedContinuation {
             return TaggedContinuationFields {
                 guard: self.guard.clone(),
                 guard_collections: self.guard_collections,
+                starved: self.starved,
                 seal: self.seal.clone(),
                 tagged_cont: self.tagged_cont.clone(),
             }
@@ -305,6 +309,9 @@ impl Serialize for TaggedContinuation {
         }
         if self.guard_collections {
             tag |= GUARD_COLLECTIONS;
+        }
+        if self.starved {
+            tag |= STARVED;
         }
         let mut tuple = serializer.serialize_tuple(4)?;
         tuple.serialize_element(&tag)?;
@@ -330,7 +337,7 @@ impl<'de> Visitor<'de> for BinaryTaggedContinuation {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<TaggedContinuation, A::Error> {
         let tag: u8 = next(&mut seq, 0)?;
-        if tag & !(GUARD_PRESENT | SEAL_PRESENT | GUARD_COLLECTIONS) != 0 {
+        if tag & !(GUARD_PRESENT | SEAL_PRESENT | GUARD_COLLECTIONS | STARVED) != 0 {
             return Err(de::Error::custom(format!(
                 "unknown TaggedContinuation tag {tag:#x}"
             )));
@@ -351,6 +358,7 @@ impl<'de> Visitor<'de> for BinaryTaggedContinuation {
             guard,
             seal,
             guard_collections: tag & GUARD_COLLECTIONS != 0,
+            starved: tag & STARVED != 0,
         })
     }
 }
@@ -364,6 +372,7 @@ impl<'de> Deserialize<'de> for TaggedContinuation {
                 guard: f.guard,
                 seal: f.seal,
                 guard_collections: f.guard_collections,
+                starved: f.starved,
             })
         } else {
             deserializer.deserialize_tuple(4, BinaryTaggedContinuation)
@@ -502,6 +511,7 @@ mod tests {
             guard,
             seal,
             guard_collections: false,
+            starved: false,
         }
     }
 
@@ -543,6 +553,28 @@ mod tests {
     }
 
     #[test]
+    fn the_starved_mark_round_trips_and_costs_no_byte() {
+        let waiting = TaggedContinuation {
+            guard_collections: true,
+            ..continuation(Some(small(2)), None)
+        };
+        let starved = TaggedContinuation {
+            starved: true,
+            ..waiting.clone()
+        };
+        let waiting_bytes = bincode::serialize(&waiting).unwrap();
+        let starved_bytes = bincode::serialize(&starved).unwrap();
+        assert_ne!(waiting_bytes, starved_bytes);
+        assert_eq!(waiting_bytes.len(), starved_bytes.len());
+        let back: TaggedContinuation = bincode::deserialize(&starved_bytes).unwrap();
+        assert_eq!(back, starved);
+        assert_ne!(back, waiting);
+        let json = serde_json::to_string(&starved).unwrap();
+        let from_json: TaggedContinuation = serde_json::from_str(&json).unwrap();
+        assert_eq!(from_json, starved);
+    }
+
+    #[test]
     fn a_sealed_continuation_round_trips_and_differs_from_the_unsealed_one() {
         let seal = SealRecordProto {
             owner: vec![2; 33],
@@ -566,7 +598,7 @@ mod tests {
             );
         }
         let mut bytes = bincode::serialize(&continuation(None, None)).unwrap();
-        bytes[0] = 8;
+        bytes[0] = 16;
         assert!(bincode::deserialize::<TaggedContinuation>(&bytes).is_err());
     }
 

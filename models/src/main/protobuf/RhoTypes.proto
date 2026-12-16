@@ -98,6 +98,7 @@ message TaggedContinuation {
   Par guard = 3;
   SealRecordProto seal = 4;
   bool guard_collections = 5;
+  bool starved = 6;
 }
 
 message SealOrigin {

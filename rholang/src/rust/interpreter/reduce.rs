@@ -909,6 +909,7 @@ impl DebruijnInterpreter {
             let continuation = TaggedContinuation {
                 tagged_cont: Some(TaggedCont::ParBody(body.clone())),
                 guard_collections: guard.is_some() && self.new_protocol_version(),
+                starved: false,
                 guard: guard.clone(),
                 seal: self.continuation_seal(&body)?,
             };
@@ -960,6 +961,7 @@ impl DebruijnInterpreter {
                 seal: self.continuation_seal(&body)?,
                 tagged_cont: Some(TaggedCont::ParBody(body)),
                 guard_collections: guard.is_some() && self.new_protocol_version(),
+                starved: false,
                 guard,
             },
             persistent,
