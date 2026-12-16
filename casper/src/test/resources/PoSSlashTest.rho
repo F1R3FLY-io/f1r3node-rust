@@ -157,7 +157,7 @@ in {
                                     ((false, "==", ejected.contains(v.nth(1))), "the ejection is closed"),
                                     ((false, "==", rejoins.contains(v.nth(1))), "and so is the open rejoin"),
                                     ((false, "==", history.contains(v.nth(1))), "and its freezes are dropped"),
-                                    (((false, "A resolution names no claim open at this block."), "==", result), "a resolution of that rejoin is refused"),
+                                    (((true, Nil), "==", result), "a resolution of that rejoin is passed over"),
                                     ((before, "==", after), "and nothing is debited")
                                   ],
                                   *ackCh
@@ -269,7 +269,7 @@ in {
                             [
                               (((true, Nil), "==", slashResult), "the slash succeeds"),
                               ((false, "==", evidence.contains(v.nth(3))), "the open proceedings are closed"),
-                              (((false, "A resolution names no claim open at this block."), "==", result), "so they cannot pass"),
+                              (((true, Nil), "==", result), "a resolution of them is passed over"),
                               ((false, "==", ejected.contains(v.nth(3))), "and the validator is not ejected"),
                               (((false, "Only an ejected validator may rejoin."), "==", rejoinResult), "nor can it rejoin")
                             ],

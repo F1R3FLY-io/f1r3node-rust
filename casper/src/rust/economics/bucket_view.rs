@@ -993,6 +993,7 @@ mod tests {
             freezes: Vec::new(),
             claimed: Vec::new(),
             claims: Vec::new(),
+            grace_ends: Vec::new(),
         }
     }
 

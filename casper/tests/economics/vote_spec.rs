@@ -7,37 +7,10 @@ use models::rust::casper::protocol::casper_message::{BlockMessage, ClaimId};
 use rspace_plus_plus::rspace::history::Either;
 
 use super::support::{
-    admit_everywhere, create, create_by_own_view, finding_drained, fund_validators, identity,
-    open_ejection, own_view, resigned, votes, with_votes,
+    admit_everywhere, create, create_by_own_view, finding_drained, identity, invalid_statement,
+    network, open_ejection, own_view, resigned, votes, with_votes,
 };
 use crate::helper::test_node::TestNode;
-use crate::util::genesis_builder::GenesisBuilder;
-
-async fn network(
-    size: usize,
-    vote_list_bound: Option<i64>,
-    epoch_length: Option<i32>,
-) -> Vec<TestNode> {
-    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(size));
-    fund_validators(&mut parameters.2);
-    if let Some(bound) = vote_list_bound {
-        parameters.2.proof_of_stake.leaky_bucket.vote_list_bound = bound;
-    }
-    if let Some(epoch_length) = epoch_length {
-        parameters.2.proof_of_stake.epoch_length = epoch_length;
-    }
-    let genesis = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(parameters))
-        .await
-        .expect("genesis");
-    let mut nodes = TestNode::create_network(genesis, size, Some(0.0), None, None, None)
-        .await
-        .expect("network");
-    for node in nodes.iter_mut() {
-        node.allow_empty_blocks = true;
-    }
-    nodes
-}
 
 /// Proposes in turn, every node by its own view and `voter` by `decision`,
 /// admitting each block everywhere, until `voter` creates a block that carries
@@ -63,20 +36,13 @@ async fn until_voting(
     panic!("validator {voter} never came to owe a vote");
 }
 
-fn invalid_statement(verdict: &Either<BlockError, ValidBlock>) -> bool {
-    matches!(
-        verdict,
-        Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement))
-    )
-}
-
 /// Every member of a claim's electorate owes one vote on it once the claim is
 /// open at its block's floor, the target and the opener included, and owes it
 /// once: one of its blocks carries it and no other repeats it. The vote is
 /// the proposer's own view of the target.
 #[tokio::test]
 async fn each_member_votes_once_and_votes_its_view() {
-    let mut nodes = network(3, None, None).await;
+    let mut nodes = network(3, |_| {}).await;
     let target = identity(&nodes[2]);
     let (_, claims) = open_ejection(&mut nodes, 0, std::slice::from_ref(&target)).await;
     let claim = &claims[0];
@@ -109,7 +75,7 @@ async fn each_member_votes_once_and_votes_its_view() {
 /// already voted on each invalidate it.
 #[tokio::test]
 async fn a_block_casts_exactly_the_votes_it_owes() {
-    let mut nodes = network(3, None, None).await;
+    let mut nodes = network(3, |_| {}).await;
     let target = identity(&nodes[2]);
     let (_, claims) = open_ejection(&mut nodes, 0, std::slice::from_ref(&target)).await;
     let claim = claims[0].clone();
@@ -150,7 +116,7 @@ async fn a_block_casts_exactly_the_votes_it_owes() {
 /// ordered by target.
 #[tokio::test]
 async fn the_vote_bound_takes_the_oldest_claims_first() {
-    let mut nodes = network(3, Some(1), None).await;
+    let mut nodes = network(3, |pos| pos.leaky_bucket.vote_list_bound = 1).await;
     let targets = [identity(&nodes[1]), identity(&nodes[2])];
     let (_, mut claims) = open_ejection(&mut nodes, 0, &targets).await;
     claims.sort();
@@ -175,7 +141,7 @@ async fn the_vote_bound_takes_the_oldest_claims_first() {
 /// that branch alike.
 #[tokio::test]
 async fn a_vote_counts_on_its_branch_whichever_twin_arrived_first() {
-    let mut nodes = network(3, None, None).await;
+    let mut nodes = network(3, |_| {}).await;
     let target = identity(&nodes[2]);
     let (_, claims) = open_ejection(&mut nodes, 0, std::slice::from_ref(&target)).await;
     let claim = claims[0].clone();
@@ -221,7 +187,7 @@ async fn a_vote_counts_on_its_branch_whichever_twin_arrived_first() {
 #[tokio::test]
 async fn a_late_block_is_judged_the_same_however_far_the_floor_has_moved() {
     // The claim deadline is an epoch, so a short one keeps the window short.
-    let mut nodes = network(4, None, Some(20)).await;
+    let mut nodes = network(4, |pos| pos.epoch_length = 20).await;
     let target = identity(&nodes[1]);
     let (_, claims) = open_ejection(&mut nodes, 0, std::slice::from_ref(&target)).await;
     let claim = claims[0].clone();

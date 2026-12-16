@@ -312,7 +312,7 @@ in {
                           [
                             ((false, "==", openOk), "the claim holds its slot in a block past its deadline"),
                             (("Ejection proceedings are already open against this validator.", "==", openMessage), "the refusal names the open claim"),
-                            (((false, "A claim expiry names no claim whose deadline its floor has reached."), "==", early), "a floor inside the deadline cannot expire it"),
+                            (((true, Nil), "==", early), "an expiry from a floor inside the deadline is passed over"),
                             (((true, Nil), "==", expired), "a floor at the deadline expires it"),
                             (((true, Nil), "==", second), "and frees the slot for a new claim")
                           ],
@@ -619,8 +619,9 @@ in {
       }
     } |
 
-    // The contract cannot see the tally, so it trusts the outcome; what it can
-    // check is that the claim named is the one open at this block.
+    // The contract cannot see the tally, so it trusts the outcome; a
+    // resolution not naming the claim open at this block was applied by an
+    // earlier block on the same floor, and is passed over.
     contract test_a_resolution_must_name_an_open_claim(rhoSpec, _, ackCh) = {
       new validatorsCh, blockCh, goneCh, openedCh, wrongCh, ejectedCh, evidenceCh in {
         seatedValidators!(*validatorsCh) |
@@ -639,11 +640,10 @@ in {
                   for (@ejected <- ejectedCh & @evidence <- evidenceCh) {
                     rhoSpec!("assertMany",
                       [
-                        ((false, "==", goneOk), "a resolution of a claim already resolved is refused"),
-                        (("A resolution names no claim open at this block.", "==", goneMessage), "the refusal names the claim"),
-                        ((false, "==", wrongOk), "a resolution naming another opening of the claim is refused"),
-                        ((false, "==", ejected.contains(validators.nth(2))), "a refused resolution ejects nobody"),
-                        (evidence.contains(validators.nth(2)), "a refused resolution leaves the open claim in place")
+                        (((true, Nil), "==", (goneOk, goneMessage)), "a resolution of a claim already resolved is passed over"),
+                        ((true, "==", wrongOk), "so is one naming another opening of the claim"),
+                        ((false, "==", ejected.contains(validators.nth(2))), "a passed-over resolution ejects nobody"),
+                        (evidence.contains(validators.nth(2)), "and leaves the open claim in place")
                       ],
                       *ackCh
                     )
@@ -887,8 +887,8 @@ in {
               for (@ejected <- ejectedCh) {
                 rhoSpec!("assertMany",
                   [
-                    (((false, "A grace expiry names no ejection whose grace has ended."), "==", result), "a grace still running cannot be expired"),
-                    (ejected.contains(validators.nth(2)), "the refused expiry leaves the ejection in place")
+                    (((true, Nil), "==", result), "an expiry of a grace still running is passed over"),
+                    (ejected.contains(validators.nth(2)), "and leaves the ejection in place")
                   ],
                   *ackCh
                 )

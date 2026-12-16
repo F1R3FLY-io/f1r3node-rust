@@ -467,7 +467,7 @@ in {
               for (@ejected <- ejectedCh) {
                 rhoSpec!("assertMany",
                   [
-                    (((false, "A grace expiry names no ejection whose grace has ended."), "==", result), "a grace the floor has not passed cannot be expired"),
+                    (((true, Nil), "==", result), "an expiry of a grace the floor has not passed is passed over"),
                     (ejected.contains(v.nth(3)), "the ejection stands")
                   ],
                   *ackCh

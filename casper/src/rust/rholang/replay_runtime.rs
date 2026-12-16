@@ -648,6 +648,45 @@ impl ReplayRuntimeOps {
                 Ok(map)
             }
 
+            SystemDeployData::ResolveClaims {
+                resolutions,
+                grace_expiries,
+                expiries,
+                floor_hash,
+                floor_number,
+            } => {
+                let mut resolve_deploy =
+                    crate::rust::util::rholang::costacc::resolve_claims_deploy::ResolveClaimsDeploy {
+                        resolutions: resolutions.clone(),
+                        grace_expiries: grace_expiries.clone(),
+                        expiries: expiries.clone(),
+                        floor_hash: floor_hash.clone(),
+                        floor_number: *floor_number,
+                        pk: block_data.sender.clone(),
+                        initial_rand:
+                            system_deploy_util::generate_resolve_claims_deploy_random_seed(
+                                block_data.sender.bytes.clone(),
+                                block_data.seq_num,
+                            ),
+                    };
+
+                self.rig_system_deploy(processed_system_deploy).await?;
+                let (_, eval_result) = self
+                    .replay_system_deploy_internal(&mut resolve_deploy, &None)
+                    .await?;
+
+                self.discard_event_log("resolve-claims-system-deploy", false)
+                    .await;
+
+                let map = self
+                    .runtime_ops
+                    .get_number_channels_data(&eval_result.mergeable)
+                    .await?;
+                self.check_replay_data_with_fix(eval_result.errors.is_empty())
+                    .await?;
+                Ok(map)
+            }
+
             SystemDeployData::Empty => Err(CasperError::ReplayFailure(
                 ReplayFailure::internal_error("Expected system deploy".to_string()),
             )),

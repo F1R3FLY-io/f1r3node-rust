@@ -36,13 +36,16 @@ use crate::rust::blocks::proposer::propose_result::{BlockCreatorResult, NotReady
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::committee_handoff;
 use crate::rust::economics::bucket_view::{Knowledge, LeakyBucketDecision};
-use crate::rust::economics::claims::{testimony, VoteHistory, Voter};
+use crate::rust::economics::claims::{
+    required_resolution, testimony, FloorView, VoteHistory, Voter,
+};
 use crate::rust::errors::CasperError;
 use crate::rust::finality::block_facts::{held_block_facts, BlockFacts};
 use crate::rust::finality::floor_context::{FloorContext, RetryGateBasis};
 use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::slashing_authorization::{authorized_slash_candidates, checked_next_seq};
 use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
+use crate::rust::util::rholang::costacc::resolve_claims_deploy::ResolveClaimsDeploy;
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
@@ -3553,6 +3556,44 @@ pub async fn create_with_progress(
 
     for slash_deploy in slashing_deploys {
         system_deploys_converted.push(SystemDeployEnum::Slash(slash_deploy));
+    }
+
+    // What the block's floor decides of the claims it records.
+    if let Some(ctx) = floor_ctx.as_ref() {
+        let chain = &casper_snapshot.on_chain_state.chain;
+        let floor_state = runtime_manager.floor_state(&ctx.floor_state).await?;
+        let floor = FloorView::new(
+            &casper_snapshot.dag.lookup_unsafe(&ctx.floor.hash)?,
+            &floor_state,
+        );
+        if let Some(
+            models::rust::casper::protocol::casper_message::SystemDeployData::ResolveClaims {
+                resolutions,
+                grace_expiries,
+                expiries,
+                floor_hash,
+                floor_number,
+            },
+        ) = required_resolution(
+            &casper_snapshot.dag,
+            &floor,
+            &floor_state,
+            chain.leaky_bucket.claim_deadline_blocks,
+            FtThreshold::from_ppm(chain.fault_tolerance_threshold_ppm),
+        )? {
+            system_deploys_converted.push(SystemDeployEnum::ResolveClaims(ResolveClaimsDeploy {
+                resolutions,
+                grace_expiries,
+                expiries,
+                floor_hash,
+                floor_number,
+                pk: validator_identity.public_key.clone(),
+                initial_rand: system_deploy_util::generate_resolve_claims_deploy_random_seed(
+                    Bytes::copy_from_slice(&validator_identity.public_key.bytes),
+                    next_seq_num,
+                ),
+            }));
+        }
     }
 
     // Add the actual close block deploy

@@ -1,21 +1,64 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::blocks::proposer::block_creator;
 use casper::rust::blocks::proposer::propose_result::BlockCreatorResult;
 use casper::rust::blocks::proposer::proposer::DeploySelection;
 use casper::rust::casper::{Casper, MultiParentCasper};
 use casper::rust::economics::bucket_view::{LeakyBucketDecision, LeakyBucketProposal};
+use casper::rust::genesis::contracts::proof_of_stake::ProofOfStake;
 use casper::rust::genesis::genesis::Genesis;
+use casper::rust::rholang::runtime::FloorState;
 use casper::rust::util::construct_deploy;
+use crypto::rust::signatures::signed::Signed;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, ClaimFamily, ClaimId, OverflowTestimony, Statement,
+    BlockMessage, ClaimFamily, ClaimId, DeployData, OverflowTestimony, ProcessedSystemDeploy,
+    Statement, SystemDeployData,
 };
 use models::rust::validator::Validator;
 use rspace_plus_plus::rspace::history::Either;
 
 use crate::helper::block_util::resign_block;
 use crate::helper::test_node::TestNode;
+use crate::util::genesis_builder::GenesisBuilder;
+
+/// A network of `size` funded validators that may propose empty blocks, its
+/// genesis proof-of-stake parameters changed by `adjust`.
+pub async fn network(size: usize, adjust: impl FnOnce(&mut ProofOfStake)) -> Vec<TestNode> {
+    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(size));
+    fund_validators(&mut parameters.2);
+    adjust(&mut parameters.2.proof_of_stake);
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("genesis");
+    let mut nodes = TestNode::create_network(genesis, size, Some(0.0), None, None, None)
+        .await
+        .expect("network");
+    for node in nodes.iter_mut() {
+        node.allow_empty_blocks = true;
+    }
+    nodes
+}
+
+/// The node of the validator with the least stake.
+pub fn lightest(nodes: &[TestNode]) -> usize {
+    let bonds = &nodes[0].genesis.body.state.bonds;
+    nodes
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, node)| {
+            bonds
+                .iter()
+                .find(|bond| bond.validator == identity(node))
+                .expect("every node is bonded at genesis")
+                .stake
+                .clone()
+        })
+        .map(|(index, _)| index)
+        .expect("a network has nodes")
+}
 
 /// Funds every genesis validator's vault, which the default genesis leaves
 /// empty, so validators can pay for their own deploys.
@@ -126,6 +169,60 @@ pub fn finding_drained(node: &TestNode, drained: &[Validator]) -> LeakyBucketDec
     })
 }
 
+/// A deploy signed by `node`'s key that calls the PoS `method` with the
+/// deployer's identity, then `arguments`.
+pub fn pos_deploy(
+    node: &TestNode,
+    method: &str,
+    arguments: &[&str],
+    timestamp: i64,
+) -> Signed<DeployData> {
+    let arguments: String = arguments
+        .iter()
+        .map(|argument| format!(", {argument}"))
+        .collect();
+    construct_deploy::source_deploy(
+        format!(
+            r#"new rl(`rho:registry:lookup`), posCh, deployerId(`rho:system:deployerId`), ret in {{
+                 rl!(`rho:system:pos`, *posCh) |
+                 for (@(_, pos) <- posCh) {{
+                   @pos!("{method}", *deployerId{arguments}, *ret)
+                 }}
+               }}"#
+        ),
+        timestamp,
+        Some(500_000),
+        None,
+        Some(
+            node.validator_id_opt
+                .as_ref()
+                .expect("validator")
+                .private_key
+                .clone(),
+        ),
+        None,
+        Some(node.genesis.shard_id.clone()),
+    )
+    .expect("PoS deploy")
+}
+
+/// A block from `caller` whose one deploy calls the PoS `method`, admitted
+/// everywhere.
+pub async fn call_pos(
+    nodes: &mut [TestNode],
+    caller: usize,
+    method: &str,
+    arguments: &[&str],
+) -> BlockMessage {
+    let deploy = pos_deploy(&nodes[caller], method, arguments, 1);
+    let block = nodes[caller]
+        .create_block_unsafe(&[deploy])
+        .await
+        .expect("block creation");
+    admit_everywhere(nodes, &block).await;
+    block
+}
+
 /// A block from `opener`, admitted everywhere, whose deploy opens ejection
 /// proceedings against `target`, and the claim it opens.
 pub async fn open_ejection(
@@ -133,35 +230,16 @@ pub async fn open_ejection(
     opener: usize,
     targets: &[Validator],
 ) -> (BlockMessage, Vec<ClaimId>) {
-    let shard_id = nodes[opener].genesis.shard_id.clone();
-    let key = nodes[opener]
-        .validator_id_opt
-        .as_ref()
-        .expect("validator")
-        .private_key
-        .clone();
     let deploys: Vec<_> = targets
         .iter()
         .enumerate()
         .map(|(index, target)| {
-            construct_deploy::source_deploy(
-                format!(
-                    r#"new rl(`rho:registry:lookup`), posCh, deployerId(`rho:system:deployerId`), ret in {{
-                         rl!(`rho:system:pos`, *posCh) |
-                         for (@(_, pos) <- posCh) {{
-                           @pos!("ejectValidator", *deployerId, "{}".hexToBytes(), *ret)
-                         }}
-                       }}"#,
-                    hex::encode(target)
-                ),
+            pos_deploy(
+                &nodes[opener],
+                "ejectValidator",
+                &[&format!(r#""{}".hexToBytes()"#, hex::encode(target))],
                 1 + index as i64,
-                Some(500_000),
-                None,
-                Some(key.clone()),
-                None,
-                Some(shard_id.clone()),
             )
-            .expect("ejection deploy")
         })
         .collect();
     let block = nodes[opener]
@@ -169,11 +247,7 @@ pub async fn open_ejection(
         .await
         .expect("block creation");
     admit_everywhere(nodes, &block).await;
-    let opened = nodes[opener]
-        .runtime_manager
-        .floor_state(&block.body.state.post_state_hash)
-        .await
-        .expect("post-state");
+    let opened = state_of(&nodes[opener], &block).await;
     let claims: Vec<ClaimId> = targets
         .iter()
         .map(|target| ClaimId {
@@ -207,6 +281,46 @@ pub fn votes(block: &BlockMessage) -> Vec<(ClaimId, bool, Option<OverflowTestimo
             _ => None,
         })
         .collect()
+}
+
+/// The claim resolution `block` carries, if it carries one.
+pub fn resolution_of(block: &BlockMessage) -> Option<&SystemDeployData> {
+    block
+        .body
+        .system_deploys
+        .iter()
+        .find_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy: data @ SystemDeployData::ResolveClaims { .. },
+                ..
+            } => Some(data),
+            _ => None,
+        })
+}
+
+/// Every node but `skip` admits `block` as valid, then runs a finalizer
+/// cycle.
+pub async fn admit_except(nodes: &mut [TestNode], skip: usize, block: &BlockMessage) {
+    for (index, node) in nodes.iter_mut().enumerate() {
+        if index != skip {
+            admit_everywhere(std::slice::from_mut(node), block).await;
+        }
+    }
+}
+
+pub fn invalid_statement(verdict: &Either<BlockError, ValidBlock>) -> bool {
+    matches!(
+        verdict,
+        Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement))
+    )
+}
+
+/// What `block`'s post-state records, as `node` reads it.
+pub async fn state_of(node: &TestNode, block: &BlockMessage) -> Arc<FloorState> {
+    node.runtime_manager
+        .floor_state(&block.body.state.post_state_hash)
+        .await
+        .expect("post-state read")
 }
 
 /// `block` with `votes` in place of the votes it carries.

@@ -346,10 +346,26 @@ impl From<CloseBlockSystemDeployDataSerde> for CloseBlockSystemDeployDataProto {
     }
 }
 
+/// What a block's floor decided of the claims its state records: the claims
+/// resolved, the graces expired and the claims expired, as its protobuf
+/// encoding.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ResolveClaimsSystemDeployDataSerde {
+    #[serde(
+        rename = "resolution",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub resolution: Option<models::casper::ResolveClaimsSystemDeployDataProto>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub enum SystemDeployDataSerde {
     SlashSystemDeploy(SlashSystemDeployDataSerde),
     CloseBlockSystemDeploy(CloseBlockSystemDeployDataSerde),
+    ResolveClaimsSystemDeploy(ResolveClaimsSystemDeployDataSerde),
 }
 
 impl From<SystemDeployDataProto> for SystemDeployDataSerde {
@@ -363,6 +379,13 @@ impl From<SystemDeployDataProto> for SystemDeployDataSerde {
                     close,
                 ),
             ) => Self::CloseBlockSystemDeploy(close.into()),
+            Some(
+                models::casper::system_deploy_data_proto::SystemDeploy::ResolveClaimsSystemDeploy(
+                    resolve,
+                ),
+            ) => Self::ResolveClaimsSystemDeploy(ResolveClaimsSystemDeployDataSerde {
+                resolution: Some(resolve),
+            }),
             None => Self::CloseBlockSystemDeploy(CloseBlockSystemDeployDataSerde {
                 handoff_record: None,
             }),
@@ -382,6 +405,9 @@ impl From<SystemDeployDataSerde> for SystemDeployDataProto {
                 models::casper::system_deploy_data_proto::SystemDeploy::CloseBlockSystemDeploy(
                     close.into(),
                 ),
+            ),
+            SystemDeployDataSerde::ResolveClaimsSystemDeploy(resolve) => resolve.resolution.map(
+                models::casper::system_deploy_data_proto::SystemDeploy::ResolveClaimsSystemDeploy,
             ),
         };
         Self { system_deploy }

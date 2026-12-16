@@ -14,7 +14,9 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 };
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::casper::protocol::casper_message::{
+    BlockMessage, ProcessedSystemDeploy, SystemDeployData,
+};
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
@@ -319,7 +321,8 @@ async fn run_validation_steps(
 /// block carrying either needs a finalized floor; a handoff or record must be
 /// one that floor calls for; every block keeps its sender's live recovery
 /// commitments and makes only true ones; every block with a floor casts
-/// exactly the votes it owes there; a recovery must hold.
+/// exactly the votes it owes there and resolves exactly what that floor
+/// decides of its claims; a recovery must hold.
 async fn statement_fault(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
@@ -361,17 +364,54 @@ async fn statement_fault(
     if let Some(fault) = recovery::commitments_fault(block, snapshot.dag(), chain.epoch_length)? {
         return Ok(Some(fault));
     }
-    if let Some(floor) = floor {
-        let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
-        if let Some(fault) = crate::rust::economics::claims::vote_fault(
-            block,
-            snapshot.dag(),
-            &state,
-            floor.floor.block_number,
-            &chain.leaky_bucket,
-        )? {
-            return Ok(Some(fault));
+    let required_resolution = match floor {
+        Some(floor) => {
+            let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
+            if let Some(fault) = crate::rust::economics::claims::vote_fault(
+                block,
+                snapshot.dag(),
+                &state,
+                floor.floor.block_number,
+                &chain.leaky_bucket,
+            )? {
+                return Ok(Some(fault));
+            }
+            crate::rust::economics::claims::required_resolution(
+                snapshot.dag(),
+                &crate::rust::economics::claims::FloorView::new(
+                    &snapshot.dag().lookup_unsafe(&floor.floor.hash)?,
+                    &state,
+                ),
+                &state,
+                chain.leaky_bucket.claim_deadline_blocks,
+                crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                    chain.fault_tolerance_threshold_ppm,
+                ),
+            )?
         }
+        None => None,
+    };
+    let carried: Vec<&SystemDeployData> = block
+        .body
+        .system_deploys
+        .iter()
+        .filter_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy: data @ SystemDeployData::ResolveClaims { .. },
+                ..
+            } => Some(data),
+            _ => None,
+        })
+        .collect();
+    let resolves_as_required = match (&required_resolution, carried.as_slice()) {
+        (None, []) => true,
+        (Some(required), [carried]) => required == *carried,
+        _ => false,
+    };
+    if !resolves_as_required {
+        return Ok(Some(
+            "its claim resolutions are not those its floor calls for",
+        ));
     }
     if !block
         .body

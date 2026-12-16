@@ -1,18 +1,22 @@
 //! Claims recorded in PoS state, and the votes cast on them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use models::rust::block_hash::BlockHash;
+use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Bond, ClaimId, OverflowTestimony, Statement,
+    BlockMessage, Bond, ClaimId, ClaimOutcome, ClaimResolution, OverflowTestimony, Statement,
+    SystemDeployData,
 };
 use models::rust::validator::Validator;
+use num_bigint::BigInt;
 use shared::rust::token_amount::TokenAmount;
 
 use super::bucket_view::{Knowledge, LeakyBucketParams};
 use crate::rust::errors::CasperError;
 use crate::rust::rholang::runtime::FloorState;
+use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClaimRecord {
@@ -213,6 +217,239 @@ pub fn vote_fault(
         return Ok(Some("it withholds a vote it owes"));
     }
     Ok(None)
+}
+
+/// What a finalized floor shows: each validator's latest block in its view,
+/// who has been slashed by it, who holds a seat on its committee, and what its
+/// state records of the buckets.
+pub struct FloorView {
+    pub hash: BlockHash,
+    pub number: i64,
+    pub knowledge: Knowledge,
+    latest: HashMap<Validator, BlockHash>,
+    slashed: HashSet<Validator>,
+    seated: HashSet<Validator>,
+}
+
+impl FloorView {
+    /// A slashed validator keeps its key with no stake, in the bonds or, if
+    /// it was unbonding, among the withdrawers; a validator that unbonded
+    /// honestly keeps its stake there until paid out.
+    pub fn new(floor: &BlockMetadata, state: &FloorState) -> Self {
+        let mut latest: HashMap<Validator, BlockHash> = floor
+            .justifications
+            .iter()
+            .map(|justification| {
+                (
+                    justification.validator.clone(),
+                    justification.latest_block_hash.clone(),
+                )
+            })
+            .collect();
+        latest.insert(floor.sender.clone(), floor.block_hash.clone());
+        let slashed = state
+            .bonds
+            .iter()
+            .chain(state.withdrawers.iter())
+            .filter(|bond| bond.stake.is_zero())
+            .map(|bond| bond.validator.clone())
+            .collect();
+        let seated = state
+            .committee()
+            .filter(|bond| !bond.stake.is_zero())
+            .map(|bond| bond.validator.clone())
+            .collect();
+        Self {
+            hash: floor.block_hash.clone(),
+            number: floor.block_number,
+            knowledge: Knowledge::of(state, floor.block_number),
+            latest,
+            slashed,
+            seated,
+        }
+    }
+}
+
+impl ClaimRecord {
+    /// Whether a block whose floor is at `floor_number` may resolve this
+    /// claim. Votes count once a floor shows them, so the tally decides
+    /// whenever it crosses, however far past the deadline the floor lies; a
+    /// rejoin may pass only at a floor within its grace.
+    pub fn is_decidable_at(&self, floor_number: i64) -> bool {
+        match self.terms {
+            ClaimTerms::Eject | ClaimTerms::Overflow { .. } => true,
+            ClaimTerms::Rejoin { grace_end, .. } => floor_number <= grace_end,
+        }
+    }
+}
+
+fn counted<'e>(
+    electorate: &'e [Bond],
+    slashed: &'e HashSet<Validator>,
+) -> impl Iterator<Item = &'e Bond> {
+    electorate
+        .iter()
+        .filter(move |bond| !bond.stake.is_zero() && !slashed.contains(&bond.validator))
+}
+
+/// The outcome `vote_of` gives a claim with `electorate`, decided as
+/// finality decides: it passes when its yea stake clears the fault-tolerance
+/// threshold over the counted electorate, and fails when its nay stake does.
+/// A voter in `slashed` counts in neither the votes nor the electorate. A
+/// member outside `seated` that has not voted counts for nothing either: it
+/// holds no seat, so it can never vote.
+pub fn tally(
+    electorate: &[Bond],
+    slashed: &HashSet<Validator>,
+    seated: &HashSet<Validator>,
+    threshold: FtThreshold,
+    vote_of: impl Fn(&Validator) -> Option<bool>,
+) -> Option<ClaimOutcome> {
+    let (mut total, mut yea, mut nay) = (BigInt::from(0), BigInt::from(0), BigInt::from(0));
+    for bond in counted(electorate, slashed) {
+        let stake = bond.stake.as_bigint();
+        match vote_of(&bond.validator) {
+            Some(true) => yea += stake,
+            Some(false) => nay += stake,
+            None if seated.contains(&bond.validator) => {}
+            None => continue,
+        }
+        total += stake;
+    }
+    let decides = |side: &BigInt| {
+        ft_decides_exact(
+            side.clone(),
+            side.clone(),
+            total.clone(),
+            threshold.num,
+            threshold.den,
+            false,
+        )
+    };
+    if decides(&yea) {
+        Some(ClaimOutcome::Pass)
+    } else if decides(&nay) {
+        Some(ClaimOutcome::Fail)
+    } else {
+        None
+    }
+}
+
+impl VoteHistory<'_> {
+    /// The outcome the votes visible at `floor` give each claim that floor may
+    /// decide, oldest claim first, per [`tally`].
+    pub fn resolutions(
+        &self,
+        records: &[ClaimRecord],
+        floor: &FloorView,
+        threshold: FtThreshold,
+    ) -> Result<Vec<ClaimResolution>, CasperError> {
+        let mut open: Vec<&ClaimRecord> = records
+            .iter()
+            .filter(|record| record.is_decidable_at(floor.number))
+            .collect();
+        open.sort_by(oldest_first);
+
+        let mut claims_by_voter: HashMap<Validator, Vec<&ClaimId>> = HashMap::new();
+        for record in &open {
+            for bond in counted(&record.electorate, &floor.slashed) {
+                claims_by_voter
+                    .entry(bond.validator.clone())
+                    .or_default()
+                    .push(&record.claim);
+            }
+        }
+        let mut votes: HashMap<(&ClaimId, Validator), bool> = HashMap::new();
+        for (voter, claims) in claims_by_voter {
+            let Some(latest) = floor.latest.get(&voter) else {
+                continue;
+            };
+            for (claim, yea) in self.votes_at_or_below(&voter, latest, claims)? {
+                votes.insert((claim, voter.clone()), yea);
+            }
+        }
+
+        let mut resolutions = Vec::new();
+        for record in open {
+            let Some(outcome) = tally(
+                &record.electorate,
+                &floor.slashed,
+                &floor.seated,
+                threshold,
+                |voter| votes.get(&(&record.claim, voter.clone())).copied(),
+            ) else {
+                continue;
+            };
+            let mut resolution = ClaimResolution {
+                claim: record.claim.clone(),
+                outcome,
+                from_sequence: None,
+            };
+            if resolution.freezes_target() {
+                resolution.from_sequence = Some(self.sequence_at(&resolution.claim.target, floor)?);
+            }
+            resolutions.push(resolution);
+        }
+        Ok(resolutions)
+    }
+
+    /// `validator`'s sequence number in its latest block at `floor`, or 0 if
+    /// the floor holds no block of its own: its slot then holds genesis or
+    /// another sender's block, and every block it signs is above 0.
+    fn sequence_at(&self, validator: &Validator, floor: &FloorView) -> Result<i64, CasperError> {
+        let Some(latest) = floor.latest.get(validator) else {
+            return Ok(0);
+        };
+        let metadata = self.dag.lookup_unsafe(latest)?;
+        Ok(if metadata.sender == *validator {
+            i64::from(metadata.sequence_number)
+        } else {
+            0
+        })
+    }
+}
+
+/// What a block whose floor is `floor`, holding `state`, must resolve: the
+/// claims whose tally crossed there, the ejected validators whose grace that
+/// floor has passed, and the claims whose deadline it has reached undecided.
+/// Nothing when it must resolve nothing.
+pub fn required_resolution(
+    dag: &KeyValueDagRepresentation,
+    floor: &FloorView,
+    state: &FloorState,
+    claim_deadline: i64,
+    threshold: FtThreshold,
+) -> Result<Option<SystemDeployData>, CasperError> {
+    let resolutions = VoteHistory::new(dag).resolutions(&state.claims, floor, threshold)?;
+    let mut grace_expiries: Vec<Validator> = state
+        .grace_ends
+        .iter()
+        .filter(|(_, grace_end)| *grace_end < floor.number)
+        .map(|(validator, _)| validator.clone())
+        .collect();
+    grace_expiries.sort();
+    let mut expiries: Vec<ClaimId> = state
+        .claims
+        .iter()
+        .filter(|record| {
+            record.claim.opened_at.saturating_add(claim_deadline) <= floor.number
+                && !resolutions
+                    .iter()
+                    .any(|resolution| resolution.claim == record.claim)
+        })
+        .map(|record| record.claim.clone())
+        .collect();
+    expiries.sort();
+    if resolutions.is_empty() && grace_expiries.is_empty() && expiries.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(SystemDeployData::ResolveClaims {
+        resolutions,
+        grace_expiries,
+        expiries,
+        floor_hash: floor.hash.clone(),
+        floor_number: floor.number,
+    }))
 }
 
 /// What a vote on `record` must carry under the floor `knowledge` records:

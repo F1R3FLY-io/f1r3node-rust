@@ -1967,7 +1967,80 @@ pub enum SystemDeployData {
     CloseBlockSystemDeployData {
         handoff_record: Option<HandoffRecord>,
     },
+    /// The claims whose tally crossed at the block's floor, the ejected
+    /// validators whose grace that floor has passed, and the claims whose
+    /// deadline that floor has reached undecided.
+    ResolveClaims {
+        resolutions: Vec<ClaimResolution>,
+        grace_expiries: Vec<ByteString>,
+        expiries: Vec<ClaimId>,
+        floor_hash: ByteString,
+        floor_number: i64,
+    },
     Empty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClaimOutcome {
+    Pass,
+    Fail,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimResolution {
+    pub claim: ClaimId,
+    pub outcome: ClaimOutcome,
+    /// For a passed ejection, and only for one: the target's last sequence
+    /// number at the floor the ejection passed at, from which its freeze
+    /// covers its own blocks.
+    pub from_sequence: Option<i64>,
+}
+
+impl ClaimResolution {
+    /// Whether this resolution must carry `from_sequence`.
+    pub fn freezes_target(&self) -> bool {
+        self.claim.family == ClaimFamily::Eject && self.outcome == ClaimOutcome::Pass
+    }
+
+    fn from_proto(proto: ClaimResolutionProto) -> Result<Self, String> {
+        let outcome = match ClaimOutcomeProto::try_from(proto.outcome) {
+            Ok(ClaimOutcomeProto::ClaimOutcomePass) => ClaimOutcome::Pass,
+            Ok(ClaimOutcomeProto::ClaimOutcomeFail) => ClaimOutcome::Fail,
+            Ok(ClaimOutcomeProto::ClaimOutcomeUnspecified) | Err(_) => {
+                return Err(format!("Unknown claim outcome {}", proto.outcome))
+            }
+        };
+        let resolution = Self {
+            claim: ClaimId::from_proto(
+                proto
+                    .claim
+                    .ok_or_else(|| "A claim resolution names no claim".to_string())?,
+            )?,
+            outcome,
+            from_sequence: proto.from_sequence.map(|sequence| sequence.value),
+        };
+        if resolution.freezes_target() != resolution.from_sequence.is_some() {
+            return Err(format!(
+                "a claim resolution carries a sequence number exactly when it passes an \
+                 ejection: {resolution:?}"
+            ));
+        }
+        Ok(resolution)
+    }
+
+    fn to_proto(&self) -> ClaimResolutionProto {
+        let outcome = match self.outcome {
+            ClaimOutcome::Pass => ClaimOutcomeProto::ClaimOutcomePass,
+            ClaimOutcome::Fail => ClaimOutcomeProto::ClaimOutcomeFail,
+        };
+        ClaimResolutionProto {
+            claim: Some(self.claim.to_proto()),
+            outcome: outcome as i32,
+            from_sequence: self
+                .from_sequence
+                .map(|value| SequenceNumberProto { value }),
+        }
+    }
 }
 
 impl SystemDeployData {
@@ -2033,6 +2106,23 @@ impl SystemDeployData {
                         .transpose()?,
                 })
             }
+            system_deploy_data_proto::SystemDeploy::ResolveClaimsSystemDeploy(resolve) => {
+                Ok(Self::ResolveClaims {
+                    resolutions: resolve
+                        .resolutions
+                        .into_iter()
+                        .map(ClaimResolution::from_proto)
+                        .collect::<Result<Vec<_>, String>>()?,
+                    grace_expiries: resolve.grace_expiries,
+                    expiries: resolve
+                        .expiries
+                        .into_iter()
+                        .map(ClaimId::from_proto)
+                        .collect::<Result<Vec<_>, String>>()?,
+                    floor_hash: resolve.floor_hash,
+                    floor_number: resolve.floor_number,
+                })
+            }
         }
     }
 
@@ -2065,6 +2155,23 @@ impl SystemDeployData {
                 system_deploy: Some(SystemDeploy::CloseBlockSystemDeploy(
                     CloseBlockSystemDeployDataProto {
                         handoff_record: handoff_record.as_ref().map(HandoffRecord::to_proto),
+                    },
+                )),
+            },
+            Self::ResolveClaims {
+                resolutions,
+                grace_expiries,
+                expiries,
+                floor_hash,
+                floor_number,
+            } => SystemDeployDataProto {
+                system_deploy: Some(SystemDeploy::ResolveClaimsSystemDeploy(
+                    ResolveClaimsSystemDeployDataProto {
+                        resolutions: resolutions.iter().map(ClaimResolution::to_proto).collect(),
+                        grace_expiries,
+                        expiries: expiries.iter().map(ClaimId::to_proto).collect(),
+                        floor_hash,
+                        floor_number,
                     },
                 )),
             },
@@ -3350,6 +3457,56 @@ mod tests {
             assert_eq!(
                 SystemDeployData::from_proto(SystemDeployData::to_proto(close.clone())).unwrap(),
                 close
+            );
+        }
+
+        let claim = |family| ClaimId {
+            family,
+            target: Bytes::from(vec![0x06; 65]),
+            opened_at: 4,
+            proposer: Bytes::from(vec![0x07; 65]),
+        };
+        let resolve = |resolutions| SystemDeployData::ResolveClaims {
+            resolutions,
+            grace_expiries: vec![Bytes::from(vec![0x08; 65])],
+            expiries: vec![claim(ClaimFamily::Overflow)],
+            floor_hash: Bytes::from(vec![0x09; 32]),
+            floor_number: 12,
+        };
+        let resolved = resolve(vec![
+            ClaimResolution {
+                claim: claim(ClaimFamily::Eject),
+                outcome: ClaimOutcome::Pass,
+                from_sequence: Some(0),
+            },
+            ClaimResolution {
+                claim: claim(ClaimFamily::Rejoin),
+                outcome: ClaimOutcome::Fail,
+                from_sequence: None,
+            },
+        ]);
+        assert_eq!(
+            SystemDeployData::from_proto(SystemDeployData::to_proto(resolved.clone())).unwrap(),
+            resolved
+        );
+        for unfrozen in [
+            ClaimResolution {
+                claim: claim(ClaimFamily::Eject),
+                outcome: ClaimOutcome::Pass,
+                from_sequence: None,
+            },
+            ClaimResolution {
+                claim: claim(ClaimFamily::Eject),
+                outcome: ClaimOutcome::Fail,
+                from_sequence: Some(3),
+            },
+        ] {
+            assert!(
+                SystemDeployData::from_proto(SystemDeployData::to_proto(resolve(vec![
+                    unfrozen.clone()
+                ])))
+                .is_err(),
+                "{unfrozen:?}"
             );
         }
 

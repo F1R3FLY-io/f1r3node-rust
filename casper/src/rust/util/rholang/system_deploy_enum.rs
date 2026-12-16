@@ -1,12 +1,14 @@
 // Enum wrapper for heterogeneous system deploys
 
 use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
+use crate::rust::util::rholang::costacc::resolve_claims_deploy::ResolveClaimsDeploy;
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 
 /// Enum to hold different types of system deploys in a homogeneous collection
 #[derive(Clone)]
 pub enum SystemDeployEnum {
     Slash(SlashDeploy),
+    ResolveClaims(ResolveClaimsDeploy),
     Close(CloseBlockDeploy),
 }
 

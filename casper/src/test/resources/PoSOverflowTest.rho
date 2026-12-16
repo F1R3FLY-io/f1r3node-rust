@@ -367,7 +367,7 @@ in {
                       for (@bonds <- bondsCh & @claims <- claimsCh) {
                         rhoSpec!("assertMany",
                           [
-                            (((false, "A claim expiry names no claim whose deadline its floor has reached."), "==", earlyResult), "a floor inside the deadline cannot expire it, though the block is past it"),
+                            (((true, Nil), "==", earlyResult), "an expiry from a floor inside the deadline is passed over, though the block is past it"),
                             (((true, Nil), "==", result), "a floor at the deadline expires it"),
                             ((false, "==", claims.contains(v.nth(2))), "the slot is cleared"),
                             ((before.get(v.nth(2)) / 2n, "==", bonds.get(v.nth(2))), "and half the bond is burned, rounded up")

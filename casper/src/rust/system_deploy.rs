@@ -8,6 +8,8 @@ pub const SLASH_MARKER: u8 = 0x01;
 pub const CLOSE_BLOCK_MARKER: u8 = 0x02;
 /// Marker for empty/heartbeat system deploys
 pub const HEARTBEAT_MARKER: u8 = 0x03;
+/// Marker for claim-resolution system deploys
+pub const RESOLVE_CLAIMS_MARKER: u8 = 0x05;
 
 /// System deploy ID length (32-byte hash + 1-byte marker)
 pub const SYSTEM_DEPLOY_ID_LEN: usize = 33;
@@ -17,13 +19,15 @@ use prost::bytes::Bytes;
 
 /// Detect if a deploy ID is a system deploy ID.
 /// System deploy IDs are 33 bytes: [32-byte blockHash][1-byte marker]
-/// Markers: 0x01 (slash), 0x02 (close block), 0x03 (empty/heartbeat)
+/// Markers: 0x01 (slash), 0x02 (close block), 0x03 (empty/heartbeat),
+/// 0x05 (resolve claims)
 pub fn is_system_deploy_id(id: &Bytes) -> bool {
     id.len() == SYSTEM_DEPLOY_ID_LEN && {
         let last_byte = id[32];
         last_byte == SLASH_MARKER
             || last_byte == CLOSE_BLOCK_MARKER
             || last_byte == HEARTBEAT_MARKER
+            || last_byte == RESOLVE_CLAIMS_MARKER
     }
 }
 
@@ -40,7 +44,7 @@ pub fn is_slash_deploy_id(id: &Bytes) -> bool {
 pub fn is_consensus_action(processed: &ProcessedSystemDeploy) -> bool {
     match processed {
         ProcessedSystemDeploy::Succeeded { system_deploy, .. } => match system_deploy {
-            SystemDeployData::Slash { .. } => true,
+            SystemDeployData::Slash { .. } | SystemDeployData::ResolveClaims { .. } => true,
             SystemDeployData::CloseBlockSystemDeployData { .. } | SystemDeployData::Empty => false,
         },
         ProcessedSystemDeploy::Failed { .. } => false,
@@ -53,7 +57,9 @@ pub fn is_bookkeeping(processed: &ProcessedSystemDeploy) -> bool {
     match processed {
         ProcessedSystemDeploy::Succeeded { system_deploy, .. } => match system_deploy {
             SystemDeployData::CloseBlockSystemDeployData { .. } => true,
-            SystemDeployData::Slash { .. } | SystemDeployData::Empty => false,
+            SystemDeployData::Slash { .. }
+            | SystemDeployData::ResolveClaims { .. }
+            | SystemDeployData::Empty => false,
         },
         ProcessedSystemDeploy::Failed { .. } => false,
     }

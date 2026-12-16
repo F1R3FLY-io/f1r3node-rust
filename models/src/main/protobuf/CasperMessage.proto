@@ -575,7 +575,37 @@ message SystemDeployDataProto{
   oneof systemDeploy{
     SlashSystemDeployDataProto slashSystemDeploy = 1;
     CloseBlockSystemDeployDataProto closeBlockSystemDeploy = 2;
+    ResolveClaimsSystemDeployDataProto resolveClaimsSystemDeploy = 3;
   }
+}
+
+enum ClaimOutcomeProto {
+  CLAIM_OUTCOME_UNSPECIFIED = 0;
+  CLAIM_OUTCOME_PASS        = 1;
+  CLAIM_OUTCOME_FAIL        = 2;
+}
+
+message ClaimResolutionProto {
+  ClaimIdProto claim               = 1;
+  ClaimOutcomeProto outcome        = 2;
+  // Set on a passed ejection only: the target's last sequence number at the
+  // floor the ejection passed at.
+  SequenceNumberProto fromSequence = 3;
+}
+
+message SequenceNumberProto {
+  int64 value = 1;
+}
+
+// The claims whose tally crossed at the block's floor, the ejected
+// validators whose grace that floor has passed, and the claims whose
+// deadline that floor has reached undecided, with that floor.
+message ResolveClaimsSystemDeployDataProto {
+  repeated ClaimResolutionProto resolutions = 1;
+  repeated bytes graceExpiries              = 2;
+  repeated ClaimIdProto expiries            = 3;
+  bytes floorHash                           = 4;
+  int64 floorNumber                         = 5;
 }
 
 message ProcessedSystemDeployProto {

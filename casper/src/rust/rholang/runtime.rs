@@ -115,6 +115,8 @@ pub struct FloorState {
     /// Claims recorded in the state, each until a block resolves or expires
     /// it.
     pub claims: Vec<ClaimRecord>,
+    /// Each ejected validator and the last floor block of its grace.
+    pub grace_ends: Vec<(Validator, i64)>,
 }
 
 impl FloorState {
@@ -389,6 +391,12 @@ impl RuntimeOps {
                     mut slash_deploy,
                 ) => {
                     self.play_system_deploy(&current_hash, &mut slash_deploy)
+                        .await?
+                }
+                crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum::ResolveClaims(
+                    mut resolve_deploy,
+                ) => {
+                    self.play_system_deploy(&current_hash, &mut resolve_deploy)
                         .await?
                 }
                 crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum::Close(
@@ -1786,6 +1794,10 @@ impl RuntimeOps {
             freezes: Self::to_freezes(freezes, &bad)?,
             claimed: Self::to_claimed(claimed, &bad)?,
             claims: Self::to_claim_records(evidence, rejoins, ejected, overflow, &bad)?,
+            grace_ends: Self::to_records(ejected, &bad)?
+                .into_iter()
+                .map(|(validator, ejection)| Ok((validator, ejection.int("graceEnd", &bad)?)))
+                .collect::<Result<_, CasperError>>()?,
         })
     }
 
