@@ -258,6 +258,12 @@ Targets with the source validator retain their existing policy. Other PRs into t
 
 After this fix reaches `dev`, the normal promotion workflow can transfer its policy into `ca-canary`. No separate policy-only PR or force push is required. An existing sync needs the updated CI workflow in its head before it can use this behavior.
 
+#### Sync commit identity
+
+For a [dev sync](#dev-sync), the promotion app can create one empty commit on the selected `dev` commit. The [Commit Policy job](../.github/workflows/ci.yml) checks the app identity on the pull request and the GitHub signature verification result for that commit. The branch suffix must match the shared `dev` commit. The sync commit must have that single parent, the same tree, and the expected sync message.
+
+The exemption covers only that commit. The [identity checker](../.github/scripts/check-commit-trailers.sh) accepts the same commit in later transfers without granting general trust to the app email. Denied identities and forbidden trailers still fail. The rules for human authors and `ci-maintainers` stay the same.
+
 #### Maintainer author identities
 
 Active members of `@F1R3FLY-io/ci-maintainers` can author PR commits without a separate identity registry.
@@ -469,21 +475,13 @@ The app is the pull request author. The user who started the workflow can theref
 
 Do not open a promotion with head `dev`. The repository deletes the head branch of a merged pull request. GitHub then retargets every open pull request based on that branch to the base of the merged pull request. Two promotions from `dev` moved every open `dev` pull request to `master` (2026-10-04 and 2026-10-09). The `Promotion Source` check rejects a pull request from `dev` to `master`.
 
-### Concurrent promotion and dev sync
-
-`just promote` and `just ca-sync` can select the same Git commit on `dev`. Mergify cannot evaluate both pull requests while their head SHAs match.
-
-Each command checks the other temporary branches after it creates its own branch. If another transfer uses the same SHA, the command removes its unused branch and saves the request under `ci/pending-dev/<operation>/<SHA>/<login>`. This branch preserves the original `dev` commit.
-
-The [Promote and Back-merge workflow](../.github/workflows/promote-and-backmerge.yml) retries pending requests when promotion or sync CI finishes. An hourly run covers missed events. When the other head changes or its pull request closes, the next retry can open the waiting pull request. The workflow removes the request after success or if the target already contains the commit. Normal CI, review, and [merge queue requirements](#mergify) apply.
-
 ## Back-merge from master to dev
 
 After a `hotfix/` pull request merges into `master`, merge `master` back into `dev`. Run `just backmerge` to open the back-merge pull request. The command runs `.github/scripts/open-backmerge-pr.sh`. It creates a temporary `backmerge/master-<12-character SHA>` branch at the `origin/master` commit. It then opens the pull request to `dev` with your `gh` login. If `dev` already contains `master`, the command does nothing.
 
 The rulesets require an up-to-date head. After the script opens the pull request, it comments `@Mergifyio update` on the URL that `gh pr create` printed. When `dev` has commits that `master` does not have, Mergify merges `dev` into the branch. The required checks thus run on the merged result before the queue. The queue runs them again only if `dev` changes before the merge. The `ca-backmerge` and `ca-sync` commands use the same script and do the same.
 
-The `mergify[bot]` merge commit already has a ratified identity. The promotion app identity does not, so the script does not create the merge commit itself. If the comment fails, the script prints a warning. Post the comment by hand.
+Mergify creates the merge commit with its existing ratified identity. The [sync commit exemption](#sync-commit-identity) does not apply to merge commits. If the comment fails, the script prints a warning. Post the comment by hand.
 
 By default, Mergify accepts `update` from a sender with write permission, or from the author of a fork pull request. The promotion app has no repository role, and its pull requests do not come from a fork. The `commands_restrictions` rule in `.mergify.yml` therefore also accepts `update` from the promotion app on its own pull requests. The head must be a `backmerge/master-*`, `backmerge/ca-release-*`, or `ca/sync-dev-*` branch. Mergify reads this rule from `master`.
 
@@ -544,6 +542,8 @@ The heavy pipeline and the soaks use the `oci-credentials` environment. It must 
 Only `dev` and `master` publish without reviewer approval, through `protected-branch-image-publish`. A push to `ca-release` and a `ca-v*` tag publish through `ephemeral-launch`, so each publication waits for one of its required reviewers. `check-workflow-invariants.sh` enforces this rule.
 
 ### Dev sync
+
+The [sync script](../.github/scripts/open-backmerge-pr.sh) creates one empty commit through the GitHub API before it opens the pull request. The commit has the same tree as the selected `dev` commit and has that commit as its only parent. The branch name and pull request description identify the source commit. The promotion and sync can run concurrently with different head SHAs. If GitHub cannot create the distinct commit, the command stops before it creates the branch.
 
 `dev` reaches the release train only through an occasional sync. A maintainer runs `just ca-sync`. The command opens a pull request from `dev` into `ca-canary` with the `ci-heavy` label. Its `ca/` head puts it in the `ca-item` queue, which uses the existing CI and review requirements. A merge into `ca-canary` does not require a soak. `ca-release` gets `dev` code only through a promotion from `ca-canary`.
 

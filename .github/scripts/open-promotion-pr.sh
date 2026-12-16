@@ -25,41 +25,6 @@
 # names that user and asks a different ci-maintainer to approve.
 set -euo pipefail
 
-dev_snapshot() {
-	if [ -n "${DEV_TRANSFER_SHA:-}" ]; then
-		[[ "$DEV_TRANSFER_SHA" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$DEV_TRANSFER_SHA" "$remote/dev" ||
-			{ echo "ERROR: the requested commit is outside the fetched dev history." >&2; exit 1; }
-		sha="$DEV_TRANSFER_SHA"
-	fi
-}
-
-check_dev_head() {
-	local operation="$1" actor="$2" heads oid ref other state pending
-	trap 'gh api -X DELETE "repos/$repo/git/refs/heads/$branch" >/dev/null' EXIT
-	heads="$(git ls-remote --heads "$remote" 'refs/heads/promote/[0-9]*' 'refs/heads/ca/sync-dev-*')"
-	while read -r oid ref; do
-		other="${ref#refs/heads/}"
-		[[ "$oid" = "$sha" && "$other" != "$branch" ]] || continue
-		[[ "$other" =~ ^(promote/[0-9]+-[0-9]+|ca/sync-dev-[0-9a-f]{12})$ ]] || continue
-		state="$(gh pr list --repo "$repo" --head "$other" --state all --limit 1 --json state --jq '.[0].state // empty')"
-		case "$state" in
-			CLOSED|MERGED) continue ;;
-			OPEN) if [[ "$other" == "$prefix"* ]]; then echo "$other already covers ${sha:0:12}."; exit 0; fi ;;
-		esac
-		echo "$other also uses dev at ${sha:0:12}."
-		[ -z "${DEV_TRANSFER_SHA:-}" ] || exit 75
-		actor="${actor:-$(gh api user --jq .login)}"
-		pending="ci/pending-dev/$operation/$sha/${actor%"[bot]"}"
-		gh api "repos/$repo/git/refs" -f ref="refs/heads/$pending" -f sha="$sha" >/dev/null ||
-			[ "$(gh api "repos/$repo/git/ref/heads/$pending" --jq .object.sha)" = "$sha" ]
-		echo "Queued $pending for automatic retry."
-		exit 0
-	done <<<"$heads"
-	trap - EXIT
-}
-
-if [ "${BASH_SOURCE[0]}" != "$0" ]; then return; fi
-
 source_branch="${PROMOTE_SOURCE:-dev}"
 target_branch="${PROMOTE_TARGET:-master}"
 case "$source_branch:$target_branch" in
@@ -88,12 +53,6 @@ if [ -n "${PROMOTE_TRIGGERED_BY:-}" ]; then
 	review="
 
 @$PROMOTE_TRIGGERED_BY started this promotion. A different member of @F1R3FLY-io/ci-maintainers approves it."
-	if [ -n "${DEV_TRANSFER_SHA:-}" ]; then
-		creator="created by the Promote and Back-merge workflow from a pending request that names @$PROMOTE_TRIGGERED_BY"
-		review="
-
-A different member of @F1R3FLY-io/ci-maintainers approves this promotion."
-	fi
 fi
 
 visible_text() {
@@ -136,7 +95,6 @@ stamp="${PROMOTE_TIMESTAMP:-$(date -u +%Y%m%d-%H%M%S)}"
 
 git fetch --quiet "$remote" "$source_branch" "$target_branch"
 sha="$(git rev-parse "$remote/$source_branch")"
-if [ "$source_branch" = dev ]; then dev_snapshot; fi
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: $remote/$source_branch does not resolve to a commit." >&2; exit 2; }
 
 if git merge-base --is-ancestor "$sha" "$remote/$target_branch"; then
@@ -181,7 +139,6 @@ fi
 
 branch="$prefix$stamp"
 gh api "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$sha" >/dev/null
-if [ "$source_branch" = dev ]; then check_dev_head promote "${PROMOTE_TRIGGERED_BY:-}"; fi
 echo "Created $branch at ${sha:0:9} ($remote/$source_branch, $count commits not on $target_branch)."
 
 if ! gh pr create --repo "$repo" --base "$target_branch" --head "$branch" --label ci-heavy \

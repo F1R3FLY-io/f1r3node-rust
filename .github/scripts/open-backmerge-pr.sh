@@ -4,7 +4,7 @@
 #
 #   master -> dev            `just backmerge`, branch backmerge/master-<sha>
 #   ca-release -> ca-canary  `just ca-backmerge`, branch backmerge/ca-release-<sha>
-#   dev -> ca-canary         `just ca-sync`, branch ca/sync-dev-<sha>, the dev sync
+#   dev -> ca-canary         `just ca-sync`, branch ca/sync-dev-<sha>, a child of dev with the same tree
 #
 # BACKMERGE_SOURCE and BACKMERGE_TARGET select the back-merge. They default to
 # master and dev, and any other pair is refused. The ca-release -> ca-canary
@@ -51,10 +51,7 @@ if [ -n "${BACKMERGE_TRIGGERED_BY:-}" ]; then
 	review="
 
 @$BACKMERGE_TRIGGERED_BY started this $kind."
-	if [ "$kind" = sync ] && [ -n "${DEV_TRANSFER_SHA:-}" ]; then
-		creator="created by the Promote and Back-merge workflow from a pending request that names @$BACKMERGE_TRIGGERED_BY"
-		review=""
-	elif [ "$source_branch:$target_branch" != ca-release:ca-canary ]; then
+	if [ "$source_branch:$target_branch" != ca-release:ca-canary ]; then
 		review="$review A different member of @F1R3FLY-io/ci-maintainers approves it."
 	else
 		creator="created by the Release Train Daily Back-merge workflow for @$BACKMERGE_TRIGGERED_BY"
@@ -90,10 +87,6 @@ stamp="${BACKMERGE_TIMESTAMP:-$(date -u +%Y%m%d-%H%M%S)}"
 
 git fetch --quiet "$remote" "$target_branch" "$source_branch"
 sha="$(git rev-parse "$remote/$source_branch")"
-if [ "$kind" = sync ]; then
-	source "$(dirname "${BASH_SOURCE[0]}")/open-promotion-pr.sh"
-	dev_snapshot
-fi
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: $remote/$source_branch does not resolve to a commit." >&2; exit 2; }
 
 if git merge-base --is-ancestor "$sha" "$remote/$target_branch"; then
@@ -104,19 +97,12 @@ fi
 # One open pull request of each kind at a time. A second pull request would
 # merge the same source commits twice and split the review.
 open_filter="[.[] | select(.headRefName | startswith(\"$prefix\")) | \"#\\(.number)\"] | join(\" \")"
-if [ "$kind" = sync ] && [ -n "${DEV_TRANSFER_SHA:-}" ]; then
-	open_filter='.[] | .headRefName | select(startswith("ca/sync-dev-"))'
-fi
 if ! open_prs="$(gh pr list --repo "$repo" --base "$target_branch" --state open --json number,headRefName \
 	--jq "$open_filter")"; then
 	echo "ERROR: the open pull requests to $target_branch could not be listed." >&2
 	exit 1
 fi
 if [ -n "$open_prs" ]; then
-	if [ "$kind" = sync ] && [ -n "${DEV_TRANSFER_SHA:-}" ]; then
-		grep -Fxq "ca/sync-dev-${sha:0:12}" <<<"$open_prs" || exit 75
-		exit 0
-	fi
 	echo "A $kind pull request is already open: $open_prs. Merge or close it, then run $recipe again."
 	exit 0
 fi
@@ -126,12 +112,21 @@ count="$(git rev-list --count "$remote/$target_branch..$sha")"
 # commit, also a concurrent one, then fails at branch creation instead of
 # opening a second pull request.
 branch="$prefix$source_branch-${sha:0:12}"
-if ! gh api "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$sha" >/dev/null; then
+head_sha="$sha"
+if [ "$kind" = sync ]; then
+	tree="$(git rev-parse "$sha^{tree}")"
+	head_sha="$(gh api "repos/$repo/git/commits" -f "message=chore(ci): sync dev $sha into ca-canary" \
+		-f "tree=$tree" -f "parents[]=$sha" |
+		jq -er --arg parent "$sha" --arg tree "$tree" '
+			select(.tree.sha == $tree and [.parents[].sha] == [$parent]) |
+			.sha | select(. != $parent and test("^[0-9a-f]{40}$"))')" ||
+		{ echo "ERROR: could not create a distinct sync commit with the dev tree." >&2; exit 1; }
+fi
+if ! gh api "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$head_sha" >/dev/null; then
 	echo "ERROR: $branch was not created. If the branch exists, a $kind of this $source_branch commit is already in progress." >&2
 	exit 1
 fi
-if [ "$kind" = sync ]; then check_dev_head ca-sync "${BACKMERGE_TRIGGERED_BY:-}"; fi
-echo "Created $branch at ${sha:0:9} ($remote/$source_branch, $count commits not on $target_branch)."
+echo "Created $branch at ${head_sha:0:9} ($remote/$source_branch, $count commits not on $target_branch)."
 
 if ! pr_url="$(gh pr create --repo "$repo" --base "$target_branch" --head "$branch" ${labels[@]+"${labels[@]}"} \
 	--title "$title $source_branch into $target_branch ($stamp)" \
