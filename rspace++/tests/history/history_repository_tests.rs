@@ -960,6 +960,55 @@ async fn a_root_committed_while_the_cold_sweep_scans_keeps_its_leaves() {
     );
 }
 
+#[tokio::test]
+async fn a_root_repinned_after_the_pass_snapshot_keeps_its_cold_leaves() {
+    use rspace_plus_plus::rspace::history::radix_tree::{Item, empty_node, encode, hash_node};
+
+    let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaf_store.clone();
+    let history = repo.history_kv_store.clone();
+    let guard = repo.prune_guard.clone();
+    let shared = Blake2b256Hash::from_bytes(vec![0x11; 32]);
+    let first_only = Blake2b256Hash::from_bytes(vec![0x22; 32]);
+    let second_only = Blake2b256Hash::from_bytes(vec![0x33; 32]);
+    let root_with = |unique: &Blake2b256Hash| {
+        let mut node = empty_node();
+        node[0] = Item::Leaf {
+            prefix: vec![0],
+            value: shared.bytes(),
+        };
+        node[1] = Item::Leaf {
+            prefix: vec![1],
+            value: unique.bytes(),
+        };
+        let hash = hash_node(&node);
+        history.put(vec![(hash.0.clone(), encode(&node))]).unwrap();
+        Blake2b256Hash::from_bytes(hash.0)
+    };
+    let first = root_with(&first_only);
+    let second = root_with(&second_only);
+    for leaf in [&shared, &first_only, &second_only] {
+        leaf_store.put_one(leaf.bytes(), vec![1]).unwrap();
+    }
+
+    let pass = repo.begin_prune_pass();
+    assert!(pass.pinned.is_empty());
+    {
+        let _writer = guard.enter_write();
+        guard.pin(first.clone());
+    }
+    let report = repo
+        .prune_history_atomic_in_pass(std::slice::from_ref(&second), &pass, ColdSweep::Delete)
+        .unwrap();
+
+    assert!(guard.pinned_snapshot().contains(&first));
+    assert_eq!(report.cold_deleted, 0);
+    for leaf in [&shared, &first_only, &second_only] {
+        assert!(leaf_store.get_one(&leaf.bytes()).unwrap().is_some());
+    }
+}
+
 type Repository = Box<dyn HistoryRepository<String, String, String, String> + Send + Sync>;
 
 struct ColdGcStores {
