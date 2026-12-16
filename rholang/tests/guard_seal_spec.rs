@@ -31,10 +31,14 @@ fn deployer_env(key: &[u8]) -> HashMap<String, Par> {
 }
 
 async fn run(runtime: &RhoRuntimeImpl, source: &str) -> Vec<InterpreterError> {
+    run_as(runtime, source, &ALICE).await
+}
+
+async fn run_as(runtime: &RhoRuntimeImpl, source: &str, deployer: &[u8]) -> Vec<InterpreterError> {
     runtime
         .set_deploy_data(DeployData {
             timestamp: 1,
-            deployer_id: PublicKey::from_bytes(&ALICE),
+            deployer_id: PublicKey::from_bytes(deployer),
             deploy_id: vec![1],
             cosigners: vec![],
             phlo_price: 0,
@@ -383,4 +387,44 @@ fn a_legacy_guard_passes_a_collection_through_and_does_no_work_for_it() {
     assert_eq!(legacy.verdict, Verdict::DoesNotHold);
     assert_eq!(current.verdict, Verdict::Holds);
     assert!(legacy.cost.value < current.cost.value);
+}
+
+async fn outside_every_seal(source: &'static str, recorded: bool) -> (Vec<InterpreterError>, bool) {
+    let mut outcome = None;
+    let slot = &mut outcome;
+    with_runtime("guard-no-payer-", |runtime| async move {
+        runtime.set_seal_records(recorded);
+        let errors = run_as(&runtime, source, &[]).await;
+        let fired = !data_at(&runtime, "fired").await.is_empty();
+        *slot = Some((errors, fired));
+    })
+    .await;
+    outcome.expect("the runtime ran")
+}
+
+const GUARDED: &str = r#"@"c"!(1) | for(@r <- @"c" where r == 1) { @"fired"!(true) }"#;
+const UNGUARDED: &str = r#"@"c"!(1) | for(@r <- @"c") { @"fired"!(true) }"#;
+
+#[tokio::test]
+async fn under_the_new_protocol_a_guarded_receive_outside_every_seal_is_refused_by_name() {
+    let (errors, fired) = outside_every_seal(GUARDED, true).await;
+    assert!(!fired);
+    let text = format!("{errors:?}");
+    assert!(text.contains("a guarded receive on"), "{text}");
+    assert!(text.contains(r#"@{\"c\"}"#) || text.contains("\"c\""), "{text}");
+    assert!(text.contains("outside every seal"), "{text}");
+}
+
+#[tokio::test]
+async fn an_unguarded_receive_outside_every_seal_is_not_refused() {
+    let (errors, fired) = outside_every_seal(UNGUARDED, true).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(fired);
+}
+
+#[tokio::test]
+async fn on_a_legacy_runtime_a_guarded_receive_outside_every_seal_is_not_refused() {
+    let (errors, fired) = outside_every_seal(GUARDED, false).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(fired);
 }
