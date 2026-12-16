@@ -5,7 +5,7 @@ use models::rhoapi::{
 };
 use prost::Message;
 use rho_pure_eval::{Collections, Env as PureEnv, EvalError, Meter, Stopped, Work};
-use rspace_plus_plus::rspace::guard_pass::{GuardVerdict, GuardWork};
+use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardVerdict, GuardWork};
 
 use super::accounting::costs::{
     boolean_and_cost, boolean_or_cost, collection_eval_cost, comparison_cost, division_cost,
@@ -13,6 +13,9 @@ use super::accounting::costs::{
     subtraction_cost, sum_cost, var_eval_cost, Cost,
 };
 use super::accounting::membrane::MembraneMeter;
+use super::accounting::rev_stack::seal::{SealKind, SealRecord};
+use super::accounting::_cost;
+use super::storage::charging_rspace::is_reissue;
 use super::accounting::rev_stack::region::signature_owner_among;
 use super::accounting::rev_stack::seal;
 use super::accounting::rev_stack::{RevStackError, WalletOwner};
@@ -287,6 +290,63 @@ pub fn budget(
     Ok(Some(i64::try_from(phlo).unwrap_or(i64::MAX)))
 }
 
+tokio::task_local! {
+    static LEDGER: _cost;
+}
+
+pub async fn accounted<F: std::future::Future>(cost: _cost, operation: F) -> F::Output {
+    LEDGER.scope(cost, operation).await
+}
+
+pub fn payer_record(continuation: &TaggedContinuation) -> Result<Option<SealRecord>, RevStackError> {
+    let Some(record) = seal::of_continuation(continuation)? else {
+        return Ok(None);
+    };
+    let Some(owner) = payer(continuation)? else {
+        return Ok(None);
+    };
+    if owner == record.owner {
+        return Ok(Some(record));
+    }
+    Ok(Some(SealRecord::new(
+        owner,
+        SealKind::Process,
+        record.origin.clone(),
+    )))
+}
+
+pub fn arrival_budget(continuation: &TaggedContinuation) -> GuardBudget {
+    if is_reissue() {
+        return GuardBudget::NotAnArrival;
+    }
+    match budget(continuation, seal::meter().as_deref()) {
+        Ok(None) => GuardBudget::Unbounded,
+        Ok(Some(phlo)) => GuardBudget::Phlo(phlo),
+        Err(_) => GuardBudget::Phlo(0),
+    }
+}
+
+pub fn charge(continuation: &TaggedContinuation, phlo: i64) -> bool {
+    let Ok(Some(record)) = payer_record(continuation) else {
+        return false;
+    };
+    if let Some(meter) = seal::meter() {
+        let price = record.price();
+        if price > 0 && meter.gates(&record) {
+            let owed = (phlo.max(0) as u64).saturating_mul(price);
+            let needs = seal::purse_of(&record.owner)
+                .iter()
+                .map(|wallet| (wallet.canonical_bytes(), owed))
+                .collect();
+            if !meter.hold(&needs) {
+                return false;
+            }
+        }
+    }
+    let _ = LEDGER.try_with(|cost| cost.comm_ledger().on_work_of(Some(&record), phlo));
+    true
+}
+
 pub fn charges(continuation: &TaggedContinuation) -> bool {
     continuation.guard_collections && of_continuation(continuation).is_some()
 }
@@ -350,7 +410,7 @@ mod tests {
     use super::*;
     use crate::rust::interpreter::matcher::r#match::Matcher;
     use crate::rust::interpreter::accounting::membrane::Funding;
-    use crate::rust::interpreter::accounting::rev_stack::seal::{Origin, SealKind, SealRecord};
+    use crate::rust::interpreter::accounting::rev_stack::seal::Origin;
 
     fn int(n: i64) -> Par {
         Par::default().with_exprs(vec![Expr {
@@ -656,7 +716,7 @@ mod tests {
             &["c"],
             &[bind()],
             continuation,
-            &[&data],
+            &[data.iter().collect()],
             None,
             budget(continuation, Some(funded)).unwrap(),
         )
