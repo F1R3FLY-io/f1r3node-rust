@@ -4771,7 +4771,7 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
 
     let conf = mergeable_channels_gc::GcHorizon {
         max_parent_depth: 3,
-        deploy_lifespan: 0,
+        retention_window: 3,
         mergeable_channels_gc_depth_buffer: 1,
         enable_block_store_gc: false,
     };

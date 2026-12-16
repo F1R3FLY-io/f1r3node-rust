@@ -1453,12 +1453,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         let depth_buffer = self.casper_shard_conf.mergeable_channels_gc_depth_buffer;
         // The windows are sized by the shard's rules, not this node's
         // configuration: they must hold what every block it judges reads.
-        // Compute the LFS lower bound: take the lower (= older floor) of
-        // (a) deploy_lifespan window and (b) forward-horizon parent reach.
-        // See `rspace_history_horizon::lfs_min_block_number` for the rule
-        // and `casper/tests/util/rspace_history_horizon_test.rs` plus the
-        // module's `#[cfg(test)] mod tests` for the spec. Genesis has nothing
-        // below it.
+        // Genesis has nothing below it.
         let rules = if block.header.parents_hash_list.is_empty() {
             None
         } else {
@@ -1469,8 +1464,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             Some(rules) => (
                 crate::rust::util::rspace_history_horizon::lfs_min_block_number(
                     start_block_number,
-                    rules.deploy_lifespan,
-                    rules.max_parent_depth,
+                    rules.leaky_bucket.retention_window_blocks,
                     depth_buffer,
                 ),
                 // How deep rspace state and the mergeable replay reach.
@@ -1489,7 +1483,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // the window here — before a single block is requested — is the only
         // chance to do it: the requester accepts a block only if its height
         // clears this bound. Genesis commits none and is its own floor.
-        let min_block_number_for_deploy_lifespan = match &block.body.state.floor {
+        let min_block_number = match &block.body.state.floor {
             Some(floor) => crate::rust::util::rspace_history_horizon::lfs_seeded_min_block_number(
                 unseeded_min_block_number,
                 floor.floor_number,
@@ -1501,7 +1495,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         tracing::info!(
             "request_approved_state: start (block {}, min_height {}, state_min_height {}, unseeded_min_height {}, floor committed {})",
             PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true),
-            min_block_number_for_deploy_lifespan,
+            min_block_number,
             min_state_block_number,
             unseeded_min_block_number,
             block.body.state.floor.is_some()
@@ -1555,7 +1549,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 response_message_rx,
                 block_pruned_rx,
                 self.block_message_queue_pending.clone(),
-                min_block_number_for_deploy_lifespan,
+                min_block_number,
                 lfs_request_timeout,
                 &mut block_requester,
             ),

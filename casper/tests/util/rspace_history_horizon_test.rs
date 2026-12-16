@@ -5,7 +5,7 @@
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use block_storage::rust::test::indexed_block_dag_storage::IndexedBlockDagStorage;
 use casper::rust::util::rspace_history_horizon::{
-    compute_forward_horizon_roots, compute_gc_retention_roots, lfs_min_block_number,
+    compute_forward_horizon_roots, compute_gc_retention_roots, lfs_min_state_block_number,
 };
 use models::rust::casper::protocol::casper_message::{BlockMessage, Bond};
 use prost::bytes::Bytes;
@@ -417,16 +417,12 @@ async fn single_parent_pre_state_dedupes_against_parent_post_state() {
 
 /// The root set must cover every block the joiner RESETS to during LFS.
 ///
-/// `initializing::request_approved_state` runs the horizon sync and then
-/// `replay_blocks_for_mergeable_channels(_, min_block_number_for_deploy_lifespan)`,
-/// which topo-sorts from `lfs_min_block_number` upward and replays each block;
+/// `initializing::request_approved_state` syncs the roots from the state
+/// floor up and then replays every block from that floor upward;
 /// `replay_single_block` resets rspace history to that block's pre-state. A
-/// root absent from the synced set fails `validate_root`, so
-/// Casper never initialises and the node hangs below Running.
-///
-/// The two bounds disagree whenever `deploy_lifespan` exceeds
-/// `max_parent_depth + depth_buffer` — the live shard ran 50 against 25, and
-/// block #44's pre-state (produced at #41, an empty run) was never fetched.
+/// root absent from the synced set fails `validate_root`, so Casper never
+/// initialises and the node hangs below Running. A block's pre-state may be
+/// produced below the floor, as block #44's was at #41 by an empty run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn horizon_roots_must_cover_every_block_the_replay_resets_to() {
     with_storage(|mut block_store, mut block_dag_storage| async move {
@@ -439,15 +435,8 @@ async fn horizon_roots_must_cover_every_block_the_replay_resets_to() {
         let lfb = chain.last().unwrap().clone();
         let lfb_height = lfb.body.state.block_number;
 
-        let deploy_lifespan: i64 = 30;
         let (mpd, buffer) = (5i32, 3i32);
-
-        let replay_floor = lfs_min_block_number(lfb_height, deploy_lifespan, mpd, buffer);
-        let horizon_floor = lfb_height - (mpd as i64) - (buffer as i64);
-        assert!(
-            replay_floor < horizon_floor,
-            "staging: lifespan bound must be the older floor ({replay_floor} vs {horizon_floor})"
-        );
+        let replay_floor = lfs_min_state_block_number(lfb_height, mpd, buffer);
 
         let dag = block_dag_storage
             .get_representation()
@@ -475,9 +464,8 @@ async fn horizon_roots_must_cover_every_block_the_replay_resets_to() {
 
         assert!(
             missing.is_empty(),
-            "replay resets to blocks from #{replay_floor} up, but the horizon only \
-             covers from #{horizon_floor} up — {} roots the replay needs were never \
-             synced: {:?}",
+            "replay resets to blocks from #{replay_floor} up — {} roots the replay \
+             needs were never synced: {:?}",
             missing.len(),
             &missing[..missing.len().min(8)]
         );

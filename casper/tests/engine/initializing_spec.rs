@@ -1658,9 +1658,10 @@ async fn genesis_epoch_length(fixture: &TestFixture) -> i32 {
         .epoch_length
 }
 
-/// A joiner fetches the history its shard's rules read: a block 40 below the
-/// anchor, inside the restore window its pinned genesis's parameters give,
-/// has its parent requested.
+/// A joiner fetches the history its shard's rules read: a block the retention
+/// window its pinned genesis's parameters give still covers, deeper than the
+/// parent depth, gc buffer and deploy lifespan reach, has its parent
+/// requested.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_joiner_sizes_its_restore_window_by_its_shards_parameters() {
     use casper::rust::engine::engine::Engine;
@@ -1697,13 +1698,24 @@ async fn a_joiner_sizes_its_restore_window_by_its_shards_parameters() {
         block.body.state.bonds = genesis.body.state.bonds.clone();
         block
     };
-    // The shard's window reaches its parent depth, gc buffer and deploy
-    // lifespan below the anchor.
-    let anchor_number = 100;
+    let chain = fixture
+        .runtime_manager
+        .chain_parameters(&genesis.body.state.post_state_hash)
+        .await
+        .expect("genesis holds the chain parameters");
+    let buffer = i64::from(fixture.casper_shard_conf.mergeable_channels_gc_depth_buffer);
+    let lifespan_reach = i64::from(chain.max_parent_depth) + buffer + chain.deploy_lifespan;
+    let window = chain.leaky_bucket.retention_window_blocks + buffer;
+    assert!(
+        lifespan_reach + 1 < window,
+        "the shard's epoch makes its retention window deeper than its deploy lifespan"
+    );
+    let depth = lifespan_reach + 1;
+    let anchor_number = window + 10;
     let below_parent = Bytes::from(vec![0xab; 32]);
     let parent = fixture
         .validator_id
-        .sign_block(&block_at(anchor_number - 40, vec![below_parent.clone()]));
+        .sign_block(&block_at(anchor_number - depth, vec![below_parent.clone()]));
     let mut anchor = block_at(anchor_number, vec![parent.block_hash.clone()]);
     anchor.body.state.floor = Some(FinalizedFloor {
         floor_hash: Bytes::from(vec![0xcd; 32]),
@@ -1810,7 +1822,8 @@ async fn a_joiner_sizes_its_restore_window_by_its_shards_parameters() {
     InitializingSpec::after_each(&fixture);
     assert!(
         fetched_below,
-        "a block 40 below the anchor is inside the shard's window, so its parent is fetched"
+        "a block {depth} below the anchor is inside the shard's retention window, so its \
+         parent is fetched"
     );
 }
 

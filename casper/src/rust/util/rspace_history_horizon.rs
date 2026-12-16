@@ -187,46 +187,20 @@ pub(crate) fn compute_forward_horizon_roots_cached(
     Ok(roots)
 }
 
-/// Compute the LFS lower-bound block number for joiner-side block download.
-///
-/// `lfs_block_requester::stream` clamps how far back from LFB it will accept
-/// blocks during sync. The bound has two contributing constraints:
-///
-///   1. `deploy_lifespan` — blocks within this window of LFB carry deploys
-///      that may still be reproposable (the original Scala-era reason).
-///   2. `max_parent_depth + mergeable_channels_gc_depth_buffer` — the
-///      forward-horizon: any block within this window of LFB may still be
-///      legitimately referenced as a parent by an upcoming proposal, so the
-///      joiner needs its DAG metadata even if it's older than
-///      `deploy_lifespan` from LFB.
-///
-/// The two COMPOSE — they are not alternatives, and taking the lower of them
-/// (as this did) stops short. The forward-horizon bounds how far below LFB a
-/// block's PARENTS may sit and still be legal; the deploy-lifespan window is
-/// measured from a block's own parents, not from LFB, because that is where
-/// `Validate::block_summary`'s expiry scan starts:
-///
-/// ```text
-/// earliest_block_number = max_block_number(parents) + 1 - deploy_lifespan
-/// ```
-///
-/// So judging the deepest block this node may legally be asked to judge reads
-/// `max_parent_depth + depth_buffer + deploy_lifespan` below LFB. A joiner
-/// restored at 99 with the test-shard geometry held from 49 and had to scan to
-/// 47 to judge a block at 98 — a legal sibling of its own anchor, not stale
-/// history — and the walk running off the end became an `InvalidTransaction`
-/// record against that block's proposer.
-///
-/// Negative results clamp to 0 (genesis) so the bound is always a valid
-/// block number.
+/// The lowest block number a joiner restored at `start_block_number`
+/// downloads: the chain's retention window below it, the history every rule
+/// reads to judge the deepest block this node may be asked to judge, widened
+/// by the node's gc depth buffer for the floor moving on, clamped to genesis.
+/// `lfs_block_requester::stream` accepts no block below it.
 pub fn lfs_min_block_number(
     start_block_number: i64,
-    deploy_lifespan: i64,
-    max_parent_depth: i32,
+    retention_window: i64,
     depth_buffer: i32,
 ) -> i64 {
-    let parent_reach = (max_parent_depth as i64) + (depth_buffer as i64);
-    std::cmp::max(0, start_block_number - parent_reach - deploy_lifespan)
+    std::cmp::max(
+        0,
+        start_block_number - retention_window - i64::from(depth_buffer),
+    )
 }
 
 /// Lower the LFS download floor so the responder's floor seed is usable.
@@ -449,24 +423,19 @@ mod tests {
         assert_eq!(lfs_seeded_min_block_number(37, 0, 0), 0);
     }
 
-    /// The two windows COMPOSE; they are not alternatives.
-    ///
-    /// The forward horizon says how far below the anchor a block's PARENTS may
-    /// sit and still be legal. The deploy-lifespan window says how far below a
-    /// block's own parents its expiry scan reads. So judging the deepest block
-    /// this node may legally be asked to judge reaches the SUM of the two below
-    /// the anchor. Taking their minimum stops short, and stops short silently:
-    /// the walk runs off the end of the held history and the block's proposer
-    /// collects the blame for it.
+    /// The block window is the retention window and the buffer below the
+    /// anchor. The retention window already holds a parent depth and the
+    /// longest look-back below it, so a deep block's own expiry scan stays
+    /// inside.
     #[test]
-    fn the_window_covers_a_deep_block_s_own_expiry_scan() {
-        // The geometry that failed live (anchor 99, test shard): the old rule
-        // gave 49, and block #98's expiry scan read down to #47.
-        assert_eq!(lfs_min_block_number(99, 50, 15, 10), 24);
-        // Node defaults: 100 + 10 of parent reach, then 50 of expiry below it.
-        assert_eq!(lfs_min_block_number(200, 50, 100, 10), 40);
-        // No buffer -> pure max_parent_depth plus the lifespan.
-        assert_eq!(lfs_min_block_number(300, 50, 200, 0), 50);
+    fn the_window_is_the_retention_window_and_the_buffer() {
+        // The test-shard geometry: a parent depth of 15 and a lifespan of 50.
+        // Block #98's expiry scan reads down to #47.
+        assert_eq!(lfs_min_block_number(99, 15 + 50, 10), 24);
+        // No buffer.
+        assert_eq!(lfs_min_block_number(300, 250, 0), 50);
+        // Shipped values: a parent depth of 25 and an epoch of 10 000.
+        assert_eq!(lfs_min_block_number(20_000, 10_025, 10), 9_965);
     }
 
     /// The state window and the block window are not the same window.
@@ -481,7 +450,7 @@ mod tests {
     #[test]
     fn the_state_window_stops_at_the_parent_reach() {
         // Anchor 109 on the test-shard geometry: blocks to 34, state to 84.
-        assert_eq!(lfs_min_block_number(109, 50, 15, 10), 34);
+        assert_eq!(lfs_min_block_number(109, 15 + 50, 10), 34);
         assert_eq!(lfs_min_state_block_number(109, 15, 10), 84);
         // Node defaults.
         assert_eq!(lfs_min_state_block_number(200, 100, 10), 90);
@@ -491,8 +460,8 @@ mod tests {
 
     #[test]
     fn min_block_number_clamps_to_zero_at_genesis() {
-        assert_eq!(lfs_min_block_number(10, 50, 100, 10), 0);
-        assert_eq!(lfs_min_block_number(10, 5, 100, 10), 0);
+        assert_eq!(lfs_min_block_number(10, 150, 10), 0);
+        assert_eq!(lfs_min_block_number(10, 5, 10), 0);
     }
 
     /// Issue #1157: the retention window a reader enforces must be the same

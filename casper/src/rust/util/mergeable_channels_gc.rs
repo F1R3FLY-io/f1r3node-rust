@@ -20,8 +20,9 @@ pub use job::{collect_garbage, GcProgress, GcSweep};
 pub struct GcHorizon {
     /// The chain's parent depth.
     pub max_parent_depth: i32,
-    /// The chain's deploy lifespan.
-    pub deploy_lifespan: i64,
+    /// The chain's retention window: how far below a block a node must hold
+    /// history to judge it.
+    pub retention_window: i64,
     /// This node's margin beyond the parent depth.
     pub mergeable_channels_gc_depth_buffer: i32,
     /// Whether this node deletes a collected block's body with its mergeable
@@ -33,9 +34,23 @@ impl GcHorizon {
     pub fn of(conf: &CasperShardConf, chain: &ChainParameters) -> Self {
         Self {
             max_parent_depth: chain.max_parent_depth,
-            deploy_lifespan: chain.deploy_lifespan,
+            retention_window: chain.leaky_bucket.retention_window_blocks,
             mergeable_channels_gc_depth_buffer: conf.mergeable_channels_gc_depth_buffer,
             enable_block_store_gc: conf.enable_block_store_gc,
+        }
+    }
+
+    /// How far below the floor a block must sit before it is collected. Its
+    /// mergeable data is read only by merges, which no honest block bases
+    /// deeper than the parent depth; its body is read by every node judging a
+    /// block, the retention window below it, and by a node restoring that
+    /// window from this one. The buffer allows for the floor moving on.
+    pub fn collection_depth(&self) -> i64 {
+        let buffer = i64::from(self.mergeable_channels_gc_depth_buffer);
+        if self.enable_block_store_gc {
+            self.retention_window + buffer
+        } else {
+            i64::from(self.max_parent_depth) + buffer
         }
     }
 }
@@ -102,26 +117,13 @@ fn reaches_ancestor_check(
     //    strictly more conservative: the floor never leads the tip, so this can
     //    only delete less than before, never more.
     //
-    // When body-store GC is enabled the allowance widens by `deploy_lifespan`.
-    // Validation of a block proposed from a stale view (`compute_parents_post_state`)
-    // reads block bodies down to `block_floor - deploy_lifespan`
-    // (`settled_sigs_of_lineage` and the `scope_prior_rejection_counts` walk
-    // in `interpreter_util.rs`), where `block_floor` comes from the block's
-    // frozen justification snapshot. The caller folds the stale-view floor
-    // into `pass.floor` already; we just need the window to reach past the
-    // walk edge, otherwise `reaches_ancestor_check` lets through blocks a
-    // restarted-but-stale validator's return block still needs the bodies for.
+    // With body-store GC enabled the caller folds the lowest stale-view floor
+    // into `floor`, since validation of a block proposed from a stale view
+    // reads bodies below its own frozen floor.
     let block_meta = dag.lookup_unsafe(block_hash)?;
     let depth_from_floor = floor.block_number - block_meta.block_number;
-    let max_allowed_depth = (horizon.max_parent_depth as i64)
-        + (horizon.mergeable_channels_gc_depth_buffer as i64)
-        + if horizon.enable_block_store_gc {
-            horizon.deploy_lifespan
-        } else {
-            0
-        };
 
-    if depth_from_floor <= max_allowed_depth {
+    if depth_from_floor <= horizon.collection_depth() {
         return Ok(false);
     }
 
@@ -827,11 +829,11 @@ mod tests {
         .build()
     }
 
-    /// max_allowed_depth = max_parent_depth + gc buffer = 4.
+    /// Collection depth = max_parent_depth + gc buffer = 4.
     pub(super) fn conf() -> GcHorizon {
         GcHorizon {
             max_parent_depth: 3,
-            deploy_lifespan: 0,
+            retention_window: 3,
             mergeable_channels_gc_depth_buffer: 1,
             enable_block_store_gc: false,
         }
@@ -941,6 +943,31 @@ mod tests {
             !is_safe_to_delete_at_floor(&dag, &hash(6), &floor_at(10), &conf)
                 .expect("safety check"),
             "block 6 is exactly the 4-block allowance below the floor — retained",
+        );
+    }
+
+    /// With bodies collected too, a block is kept while the retention window
+    /// and the buffer below the floor still reach it, however far past the
+    /// parent depth it sits: a node judging a block reads it, and a node
+    /// restoring that window fetches it from here.
+    #[test]
+    fn a_body_is_kept_for_the_retention_window() {
+        let dag = linear_chain_dag();
+        let conf = GcHorizon {
+            enable_block_store_gc: true,
+            retention_window: 8,
+            ..conf()
+        };
+        assert!(
+            !is_safe_to_delete_at_floor(&dag, &hash(11), &floor_at(20), &conf)
+                .expect("safety check"),
+            "block 11 is 9 below the floor at 20: past the parent depth and \
+             buffer, inside the retention window of 8 and buffer of 1",
+        );
+        assert!(
+            is_safe_to_delete_at_floor(&dag, &hash(10), &floor_at(20), &conf)
+                .expect("safety check"),
+            "block 10 is 10 below the floor, past the retention window and buffer",
         );
     }
 

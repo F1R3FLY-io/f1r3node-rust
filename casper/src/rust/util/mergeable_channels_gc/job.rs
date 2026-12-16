@@ -151,32 +151,7 @@ fn start_pass(
     let Some(floor) = cached_floor(&preliminary)? else {
         return Ok(None);
     };
-    // The deepest block an honest validator can legally be asked to
-    // judge sits at `max_parent_depth + depth_buffer + deploy_lifespan`
-    // below LFB — see the derivation in
-    // `rspace_history_horizon.rs:lfs_min_block_number`:
-    // `Validate::block_summary`'s expiry scan starts from
-    // `max_block_number(parents) + 1 - deploy_lifespan`, with the
-    // parents themselves `max_parent_depth` behind, and the buffer
-    // widens the window to tolerate concurrent floor advancement. The
-    // mergeable-only GC survived with the narrower `max_parent_depth +
-    // depth_buffer` because mergeable channels are a per-block state
-    // entry, not read by scan walks. Body pruning is not: the
-    // proposer's prior-rejection walk (interpreter_util.rs:1709) and
-    // every walk that fetches a block body across the deploy-lifespan
-    // window reach this deeper floor. Pruning inside the window stalls
-    // the chain ("last state: Pending, rejection_count=0" deploys in
-    // CI). Scale the body prune horizon to match the deepest honest
-    // walk when body-store GC is enabled; keep the narrower
-    // mergeable-only depth when it is off so the mergeable-channel
-    // behavior does not regress.
-    let citation_depth =
-        i64::from(conf.max_parent_depth) + i64::from(conf.mergeable_channels_gc_depth_buffer);
-    let depth = if conf.enable_block_store_gc {
-        citation_depth + conf.deploy_lifespan
-    } else {
-        citation_depth
-    };
+    let depth = conf.collection_depth();
     // Body-GC anchors on the lowest view floor any active validator still
     // carries, not on the local LFB. See `stale_view_floor` for the
     // derivation. Mergeable-only passes keep the local LFB — merges run
@@ -1747,7 +1722,7 @@ mod tests {
             .unwrap();
         let mut conf = super::super::tests::conf();
         conf.enable_block_store_gc = true;
-        conf.deploy_lifespan = 4;
+        conf.retention_window = 7;
         let active: HashMap<Validator, BlockHash> = [
             (a.clone().into(), a30.clone()),
             (d.clone().into(), d_block(10)),
@@ -1776,17 +1751,17 @@ mod tests {
                 break;
             }
         }
-        // D's view floor is at a_block(5); validation of D's next block
-        // walks state-lineage down to a_block(5) - deploy_lifespan = 1,
-        // and the lowest body D's walk could still read is a_block(1).
-        // Anchoring body-GC on the local LFB at height 30 would admit
-        // a_block(8) (depth 22, well past the narrow max_allowed_depth of
-        // 4), and that is exactly the block the walk needs.
+        // D's view floor is at a_block(5); a node judging D's next block
+        // reads bodies down to the retention window below that floor, which
+        // reaches a_block(1). Anchoring body-GC on the local LFB at height
+        // 30 would admit a_block(8) (depth 22, well past the narrow
+        // mergeable-only depth of 4), and that is exactly a block the
+        // judgement reads.
         assert!(
             !deleted.contains(&a_block(8)),
-            "a_block(8) sits inside D's view walk window (D's cached floor \
-             = a_block(5), deploy_lifespan = 4); validation of D's return \
-             block reads its body"
+            "a_block(8) sits inside D's view window (D's cached floor = \
+             a_block(5), retention window 7); judging D's return block reads \
+             its body"
         );
         // Also guard the edge of the walk's lowest reach.
         assert!(
