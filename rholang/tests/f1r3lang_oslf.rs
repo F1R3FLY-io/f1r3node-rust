@@ -8,12 +8,15 @@ use mettail_oslf_image::{
     classify, Checker, Condition, Sort, SyntacticEngine, Term, Tier, TypedVariable,
     Verdict as Checked, Written,
 };
+use models::rhoapi::expr::ExprInstance::ETupleBody;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
+use models::rust::utils::new_etuple_par;
 use prost::Message;
 use rholang::rust::interpreter::accounting::costs::{
     boolean_and_cost, boolean_or_cost, match_steps_cost, Cost,
 };
 use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
+use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, parse_term_template, reflect_receive_pattern, reflect_stored_value,
@@ -21,11 +24,12 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
     ReflectionAllowance, RuntimeTemplatePiece,
 };
 use rholang::rust::interpreter::f1r3lang_oslf::{
-    is_where_guard, recognise, reflect_term, stored_term, Formulae, LogicImages, NodeSchedule,
-    TheoryLogic, WhereGuard,
+    is_where_guard, lower_where, recognise, reflect_term, stored_term, where_guard_tag,
+    BoundVariable, Formulae, LogicImages, NodeSchedule, Span, SurfaceCondition, SurfaceMatches,
+    SurfacePiece, SurfaceTemplate, TheoryLogic, WhereGuard, WhereTheory,
 };
 use rholang::rust::interpreter::f1r3lang_theory_store::{lookup_theory, StoredTheory};
-use rholang::rust::interpreter::guard::{Decide, Decision, Verdict};
+use rholang::rust::interpreter::guard::{Decide, Decision, Expressions, Verdict};
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
 use rholang::rust::interpreter::rho_runtime::{create_rho_runtime, RhoRuntime, RhoRuntimeImpl};
@@ -504,12 +508,37 @@ async fn a_where_guard_is_ground_data_read_back_exactly() {
 
     assert!(!is_where_guard(&RhoBoolean::create_par(true)));
     assert_eq!(recognise(&RhoBoolean::create_par(true)), None);
-    let pair = RhoTuple2::create_par((
-        RhoString::create_par("mettail-oslf-where/1".to_string()),
-        RhoBoolean::create_par(true),
-    ));
-    assert!(is_where_guard(&pair));
-    assert_eq!(recognise(&pair), None);
+
+    let ETupleBody(parts) = guard.exprs[0].expr_instance.clone().expect("a tuple") else {
+        panic!("a tuple")
+    };
+    assert_eq!(parts.ps[0], where_guard_tag());
+    assert_eq!(parts.ps[0].unforgeables.len(), 1);
+    let mut written_by_hand = parts.ps.clone();
+    written_by_hand[0] = RhoString::create_par("mettail-oslf-where/1".to_string());
+    let by_hand = new_etuple_par(written_by_hand);
+    assert!(!is_where_guard(&by_hand));
+    assert_eq!(recognise(&by_hand), None);
+    let subject = [i.stored("Pattern", ".*"), i.stored("NFrames", "nNil")];
+    assert_eq!(
+        i.decide(&by_hand, &subject, AMPLE),
+        decided(Verdict::Undecided, 0)
+    );
+    let as_expression =
+        Expressions::default().decide(&by_hand, &subject, &Cost::create(AMPLE, "budget"));
+    assert_eq!(as_expression.verdict, Verdict::DoesNotHold);
+    assert_eq!(i.decide(&guard, &subject, AMPLE).verdict, Verdict::Holds);
+
+    let compiled = Compiler::source_to_adt(
+        r#"for (@x <- @"c" where ("mettail-oslf-where/1", x, x, 0, [], x)) { Nil }"#,
+    )
+    .expect("the source compiles");
+    let source_guard = compiled.receives[0]
+        .condition
+        .as_ref()
+        .expect("the receive has a guard");
+    assert!(!is_where_guard(source_guard));
+    assert_eq!(recognise(source_guard), None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -737,4 +766,338 @@ async fn no_decision_at_no_cost_when_the_guard_cannot_be_checked() {
     let pattern = i.stored("Pattern", ".|.");
     let twice = i.guard(0, &[], "Pattern", pat("(PAlt P P)"));
     assert_eq!(i.decide(&twice, &[pattern], AMPLE), no_decision);
+}
+
+const AT: Span = Span { start: 0, end: 0 };
+
+fn text(text: &str) -> SurfacePiece {
+    SurfacePiece::Text(text.to_string())
+}
+
+fn local(name: &str, sort: &str) -> SurfacePiece {
+    SurfacePiece::Local {
+        name: name.to_string(),
+        sort: sort.to_string(),
+    }
+}
+
+fn value(name: &str) -> SurfacePiece {
+    SurfacePiece::Value {
+        name: name.to_string(),
+    }
+}
+
+fn wildcard() -> SurfacePiece {
+    SurfacePiece::Wildcard { condition: None }
+}
+
+fn template_at(sort: &str, pieces: Vec<SurfacePiece>, span: Span) -> SurfaceTemplate {
+    SurfaceTemplate {
+        theory: NAME.to_string(),
+        sort: sort.to_string(),
+        pieces,
+        span,
+    }
+}
+
+fn template(sort: &str, pieces: Vec<SurfacePiece>) -> SurfaceCondition {
+    SurfaceCondition::Template(template_at(sort, pieces, AT))
+}
+
+fn modality(context: Option<Vec<SurfacePiece>>, body: SurfaceCondition) -> SurfaceCondition {
+    SurfaceCondition::Modality {
+        context: context.map(|pieces| template_at("Computation", pieces, AT)),
+        threshold: None,
+        body: Box::new(body),
+        span: AT,
+    }
+}
+
+fn bound() -> Vec<BoundVariable> {
+    [
+        ("p", "Pattern"),
+        ("k", "NFrames"),
+        ("c", "Computation"),
+        ("flag", "Bool"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(index, (name, sort))| BoundVariable {
+        name: name.to_string(),
+        sort: sort.to_string(),
+        index,
+    })
+    .collect()
+}
+
+impl Installed {
+    fn lower(&self, subject: &str, condition: SurfaceCondition) -> Result<Par, (Span, String)> {
+        let theory = WhereTheory {
+            name: NAME,
+            hash: self.theory.hash,
+            parser: &self.parser,
+            logic: &self.logic,
+        };
+        let matches = SurfaceMatches {
+            subject: subject.to_string(),
+            condition,
+            span: Span { start: 10, end: 90 },
+        };
+        match lower_where(&theory, &bound(), &matches) {
+            Ok(lowered) => {
+                let read = recognise(&lowered.guard).expect("the lowered guard reads");
+                assert_eq!(read.written, lowered.written);
+                Ok(lowered.guard)
+            }
+            Err(error) => Err((error.span, error.message)),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parsed_condition_lowers_to_the_guard_written_by_hand() {
+    let i = installed().await;
+    let candidate = [
+        i.stored("Pattern", ".*"),
+        i.stored("NFrames", "nAltLeft((?!),nNil)"),
+        i.stored("Computation", "nullableCore(nEval((),nNil))"),
+    ];
+
+    let lowered = i
+        .lower(
+            "c",
+            template(
+                "Computation",
+                vec![
+                    text("nullableCore(nEval("),
+                    local("q", "Pattern"),
+                    text(","),
+                    wildcard(),
+                    text("))"),
+                ],
+            ),
+        )
+        .expect("example 1 lowers");
+    assert_eq!(
+        lowered,
+        i.guard(2, &[], "Computation", pat("(NullableCore (NEval q _))"))
+    );
+    assert_eq!(
+        i.decide(&lowered, &candidate, AMPLE).verdict,
+        Verdict::Holds
+    );
+
+    let enabled = vec![text("nEval("), SurfacePiece::ContextHole, text(",nNil)")];
+    let lowered = i
+        .lower("p", modality(Some(enabled), SurfaceCondition::True(AT)))
+        .expect("example 2 lowers");
+    assert_eq!(
+        lowered,
+        i.guard(0, &[], "Pattern", dia("(NEval [] (NNil))", Condition::True))
+    );
+    assert_eq!(i.tier(&lowered, &candidate), Tier::E);
+    assert_eq!(
+        i.decide(&lowered, &candidate, AMPLE).verdict,
+        Verdict::Holds
+    );
+
+    let context = vec![
+        text("nEval("),
+        SurfacePiece::ContextHole,
+        text(","),
+        value("k"),
+        text(")"),
+    ];
+    let body = template(
+        "Computation",
+        vec![text("nReturn(yes,"), value("k"), text(")")],
+    );
+    let lowered = i
+        .lower("p", modality(Some(context), body))
+        .expect("example 3 lowers");
+    assert_eq!(
+        lowered,
+        i.guard(
+            0,
+            &[("k", "NFrames", 1)],
+            "Pattern",
+            dia("(NEval [] k)", pat("(NReturn (BTrue) k)"))
+        )
+    );
+    assert_eq!(
+        i.decide(&lowered, &candidate, AMPLE).verdict,
+        Verdict::Holds
+    );
+
+    let step = template(
+        "Computation",
+        vec![
+            text("nullableCore(nReturn("),
+            local("b", "Bool"),
+            text(",nNil))"),
+        ],
+    );
+    let done = template("Computation", vec![text("nDone("), wildcard(), text(")")]);
+    let lowered = i
+        .lower(
+            "c",
+            SurfaceCondition::And(
+                Box::new(modality(None, step)),
+                Box::new(SurfaceCondition::Not(Box::new(done), AT)),
+                AT,
+            ),
+        )
+        .expect("example 4 lowers");
+    let by_hand =
+        Condition::tau(pat("(NullableCore (NReturn b (NNil)))")).and(pat("(NDone _)").not());
+    assert_eq!(lowered, i.guard(2, &[], "Computation", by_hand));
+    assert_eq!(
+        i.decide(&lowered, &candidate, AMPLE).verdict,
+        Verdict::Holds
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_condition_that_cannot_be_checked_is_refused_with_its_span() {
+    let i = installed().await;
+    let whole = Span { start: 10, end: 90 };
+    let inner = Span { start: 30, end: 40 };
+    let refused = |subject: &str, condition: SurfaceCondition| {
+        i.lower(subject, condition)
+            .expect_err("the condition is refused")
+    };
+    let mentions = |(span, message): (Span, String), at: Span, word: &str| {
+        assert_eq!(span, at, "{message}");
+        assert!(
+            message.contains(word),
+            "`{message}` does not mention `{word}`"
+        );
+    };
+
+    mentions(refused("z", SurfaceCondition::True(AT)), whole, "not bound");
+    mentions(
+        refused("c", template("Pattern", vec![text(".*")])),
+        whole,
+        "R-SYN-2",
+    );
+    let condition_hole = SurfacePiece::Wildcard {
+        condition: Some(Box::new(modality(None, SurfaceCondition::True(AT)))),
+    };
+    mentions(
+        refused(
+            "p",
+            template("Pattern", vec![condition_hole, text("|"), wildcard()]),
+        ),
+        whole,
+        "PAlt",
+    );
+    let enabled = vec![text("nEval("), SurfacePiece::ContextHole, text(",nNil)")];
+    let graded = SurfaceCondition::Modality {
+        context: Some(template_at("Computation", enabled, AT)),
+        threshold: Some("1/2".to_string()),
+        body: Box::new(SurfaceCondition::True(AT)),
+        span: AT,
+    };
+    mentions(refused("p", graded), whole, "R-SYN-6");
+    let no_schema = SurfaceCondition::Modality {
+        context: Some(template_at(
+            "Computation",
+            vec![text("doneBool("), SurfacePiece::ContextHole, text(")")],
+            AT,
+        )),
+        threshold: None,
+        body: Box::new(SurfaceCondition::True(AT)),
+        span: AT,
+    };
+    mentions(refused("flag", no_schema), whole, "schema");
+    let ill_sorted_hole = vec![text("nDone("), SurfacePiece::ContextHole, text(")")];
+    mentions(
+        refused(
+            "p",
+            modality(Some(ill_sorted_hole), SurfaceCondition::True(AT)),
+        ),
+        AT,
+        "parse",
+    );
+    mentions(
+        refused(
+            "p",
+            template(
+                "Pattern",
+                vec![local("q", "Pattern"), text("|"), local("q", "Pattern")],
+            ),
+        ),
+        whole,
+        "twice",
+    );
+
+    let at = |pieces: Vec<SurfacePiece>, sort: &str| {
+        SurfaceCondition::Template(template_at(sort, pieces, inner))
+    };
+    mentions(
+        refused("p", at(vec![text("nEval(")], "Computation")),
+        inner,
+        "parse",
+    );
+    mentions(
+        refused("p", at(vec![text(".*")], "Regex")),
+        inner,
+        "not a sort",
+    );
+    mentions(
+        refused("p", at(vec![value("z")], "Pattern")),
+        inner,
+        "not bound",
+    );
+    mentions(
+        refused("p", at(vec![local("k", "NFrames")], "NFrames")),
+        inner,
+        "bound by the receive",
+    );
+    mentions(
+        refused("p", at(vec![SurfacePiece::ContextHole], "Pattern")),
+        inner,
+        "R-SYN-7",
+    );
+    let mut other = template_at("Pattern", vec![text(".*")], inner);
+    other.theory = "Monoid".to_string();
+    mentions(
+        refused("p", SurfaceCondition::Template(other)),
+        inner,
+        "Monoid",
+    );
+    let two_holes = SurfaceCondition::Modality {
+        context: Some(template_at(
+            "Computation",
+            vec![
+                text("nEval("),
+                SurfacePiece::ContextHole,
+                text(","),
+                SurfacePiece::ContextHole,
+                text(")"),
+            ],
+            inner,
+        )),
+        threshold: None,
+        body: Box::new(SurfaceCondition::True(AT)),
+        span: AT,
+    };
+    mentions(refused("p", two_holes), inner, "exactly one");
+    let wild = SurfaceCondition::Modality {
+        context: Some(template_at(
+            "Computation",
+            vec![
+                text("nEval("),
+                SurfacePiece::ContextHole,
+                text(","),
+                wildcard(),
+                text(")"),
+            ],
+            inner,
+        )),
+        threshold: None,
+        body: Box::new(SurfaceCondition::True(AT)),
+        span: AT,
+    };
+    mentions(refused("p", wild), inner, "no wildcard");
 }

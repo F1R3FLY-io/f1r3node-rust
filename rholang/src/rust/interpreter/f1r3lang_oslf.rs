@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use mettail_elab::canonical::RhoValue;
 use mettail_grammar_core::DynamicValue;
 use mettail_oslf_image::{
-    generate, Checker, CostSchedule, Engine, Literal, LogicDeclaration, LogicImage, Matching,
-    ResolvedLabel, Sorted, SortedCondition, Term, Verdict as Checked, Written,
+    generate, Checker, Condition, CostSchedule, Engine, Label, Literal, LogicDeclaration,
+    LogicImage, Matching, ResolvedLabel, Sort, Sorted, SortedCondition, Term, TypedVariable,
+    Verdict as Checked, Written,
 };
 use mettail_rholang_codegen::{
     decode_dynamic_native_label, encode_dynamic_native_label, is_ground_marker_par,
@@ -17,6 +18,7 @@ use mettail_rholang_codegen::{
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::Par;
+use models::rust::rholang::implicits::GPrivateBuilder;
 use models::rust::utils::{new_boundvar_par, new_etuple_par};
 use prost::Message;
 
@@ -24,7 +26,10 @@ use super::accounting::cost_accounting::CostAccounting;
 use super::accounting::costs::{boolean_and_cost, boolean_or_cost, match_steps_cost, Cost};
 use super::accounting::rev_stack::CellStore;
 use super::env::Env;
-use super::f1r3lang_ddl::theory_tag_label;
+use super::f1r3lang_ddl::{
+    category, parse_term_template, template_ground_term, theory_tag_label, InstalledTheory,
+    ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
+};
 use super::f1r3lang_theory_store::{stored_theory, StoredTheory};
 use super::guard::{Decide, Decision, Verdict};
 use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
@@ -467,7 +472,7 @@ impl WhereGuard {
     pub fn to_par(&self) -> Par {
         let index = |index: usize| RhoNumber::create_par(index as i64);
         new_etuple_par(vec![
-            RhoString::create_par(WHERE_GUARD_TAG.to_string()),
+            where_guard_tag(),
             RhoByteArray::create_par(self.theory.to_vec()),
             RhoByteArray::create_par(self.image.to_vec()),
             index(self.subject),
@@ -495,18 +500,21 @@ fn index_of(par: &Par) -> Option<usize> {
     RhoNumber::unapply(par).and_then(|index| usize::try_from(index).ok())
 }
 
+pub fn where_guard_tag() -> Par {
+    GPrivateBuilder::new_par_from_string(WHERE_GUARD_TAG.to_string())
+}
+
 pub fn is_where_guard(guard: &Par) -> bool {
     tuple(guard)
         .and_then(|parts| parts.first())
-        .and_then(RhoString::unapply)
-        .is_some_and(|tag| tag == WHERE_GUARD_TAG)
+        .is_some_and(|tag| tag == &where_guard_tag())
 }
 
 pub fn recognise(guard: &Par) -> Option<WhereGuard> {
     let [tag, theory, image, subject, captures, written] = tuple(guard)? else {
         return None;
     };
-    if RhoString::unapply(tag)? != WHERE_GUARD_TAG {
+    if tag != &where_guard_tag() {
         return None;
     }
     let captures = RhoList::unapply(captures)?
@@ -610,4 +618,449 @@ impl Decide for Formulae<'_> {
             cost: Cost::create(i64::try_from(cost).unwrap_or(i64::MAX), "where condition"),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceMatches {
+    pub subject: String,
+    pub condition: SurfaceCondition,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SurfaceCondition {
+    True(Span),
+    Not(Box<SurfaceCondition>, Span),
+    And(Box<SurfaceCondition>, Box<SurfaceCondition>, Span),
+    Or(Box<SurfaceCondition>, Box<SurfaceCondition>, Span),
+    Implies(Box<SurfaceCondition>, Box<SurfaceCondition>, Span),
+    Template(SurfaceTemplate),
+    Modality {
+        context: Option<SurfaceTemplate>,
+        threshold: Option<String>,
+        body: Box<SurfaceCondition>,
+        span: Span,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceTemplate {
+    pub theory: String,
+    pub sort: String,
+    pub pieces: Vec<SurfacePiece>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SurfacePiece {
+    Text(String),
+    Local {
+        name: String,
+        sort: String,
+    },
+    Value {
+        name: String,
+    },
+    Wildcard {
+        condition: Option<Box<SurfaceCondition>>,
+    },
+    ContextHole,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundVariable {
+    pub name: String,
+    pub sort: String,
+    pub index: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhereError {
+    pub span: Span,
+    pub message: String,
+}
+
+pub struct WhereTheory<'a> {
+    pub name: &'a str,
+    pub hash: [u8; 32],
+    pub parser: &'a InstalledTheory,
+    pub logic: &'a TheoryLogic,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoweredWhere {
+    pub guard: Par,
+    pub written: Vec<u8>,
+}
+
+const TEMPLATE_ALLOWANCE: ReflectionAllowance = ReflectionAllowance {
+    work: 1 << 20,
+    bytes: 1 << 20,
+};
+
+const UNSORTED_HOLES: usize = 3;
+
+fn size(term: &Term) -> usize {
+    match term {
+        Term::Apply(_, arguments) => 1 + arguments.iter().map(size).sum::<usize>(),
+        _ => 1,
+    }
+}
+
+const WILDCARD_MARK: &str = "#w";
+const CONDITION_MARK: &str = "#c";
+const CONTEXT_MARK: &str = "#hole";
+
+fn ground_to_term(ground: &GroundTerm) -> Option<Term> {
+    if ground.coll_type.is_some() {
+        return None;
+    }
+    if ground.constructor == FREE_VAR_REFLECT_LABEL {
+        return match ground.children.as_slice() {
+            [name] if name.children.is_empty() => Some(Term::Variable(name.constructor.clone())),
+            _ => None,
+        };
+    }
+    if let Some(literal) = label_literal(&ground.constructor) {
+        return ground.children.is_empty().then_some(Term::Literal(literal));
+    }
+    if ground.constructor.starts_with('^') {
+        return None;
+    }
+    ground
+        .children
+        .iter()
+        .map(ground_to_term)
+        .collect::<Option<Vec<_>>>()
+        .map(|children| Term::Apply(ground.constructor.clone(), children))
+}
+
+struct Lowering<'a> {
+    theory: &'a WhereTheory<'a>,
+    bound: &'a [BoundVariable],
+    used: Vec<&'a BoundVariable>,
+}
+
+struct ReadTemplate {
+    term: Term,
+    conditions: Vec<Condition>,
+}
+
+impl<'a> Lowering<'a> {
+    fn template(
+        &mut self,
+        template: &SurfaceTemplate,
+        context: Option<Option<&str>>,
+    ) -> Result<ReadTemplate, WhereError> {
+        let refuse = |message: String| WhereError {
+            span: template.span,
+            message,
+        };
+        if template.theory != self.theory.name {
+            return Err(refuse(format!(
+                "the template is of theory {}, and the condition is over {}",
+                template.theory, self.theory.name
+            )));
+        }
+        let sort = |name: &str| {
+            category(self.theory.parser, name)
+                .ok_or_else(|| refuse(format!("{name} is not a sort of {}", self.theory.name)))
+        };
+        let mut pieces = Vec::new();
+        let mut holes = Vec::new();
+        let mut names = BTreeMap::new();
+        let mut conditions = Vec::new();
+        let mut context_holes = 0;
+        for piece in &template.pieces {
+            let (name, category) = match piece {
+                SurfacePiece::Text(text) => {
+                    pieces.push(RuntimeTemplatePiece::Text(text.clone()));
+                    continue;
+                }
+                SurfacePiece::Local { name, sort: of } => {
+                    if self.bound.iter().any(|bound| &bound.name == name) {
+                        return Err(refuse(format!(
+                            "{name} is bound by the receive; write ${{{name}}} for its value"
+                        )));
+                    }
+                    (name.clone(), Some(sort(of)?))
+                }
+                SurfacePiece::Value { name } => {
+                    let bound = self
+                        .bound
+                        .iter()
+                        .find(|bound| &bound.name == name)
+                        .ok_or_else(|| refuse(format!("{name} is not bound by the receive")))?;
+                    if !self.used.iter().any(|used| used.name == bound.name) {
+                        self.used.push(bound);
+                    }
+                    (name.clone(), Some(sort(&bound.sort)?))
+                }
+                SurfacePiece::Wildcard { .. } if context.is_some() => {
+                    return Err(refuse("a context has no wildcard (R-SYN-7)".to_string()));
+                }
+                SurfacePiece::Wildcard { condition: None } => {
+                    (format!("{WILDCARD_MARK}{}", holes.len()), None)
+                }
+                SurfacePiece::Wildcard {
+                    condition: Some(condition),
+                } => {
+                    conditions.push(self.condition(condition, None)?);
+                    (format!("{CONDITION_MARK}{}", conditions.len() - 1), None)
+                }
+                SurfacePiece::ContextHole if context.is_some() => {
+                    context_holes += 1;
+                    let of = match context.flatten() {
+                        Some(of) => Some(sort(of)?),
+                        None => None,
+                    };
+                    (CONTEXT_MARK.to_string(), of)
+                }
+                SurfacePiece::ContextHole => {
+                    return Err(refuse(
+                        "the mark [] is written in the context of a modality only (R-SYN-7)"
+                            .to_string(),
+                    ));
+                }
+            };
+            let id = holes.len() as u32;
+            pieces.push(RuntimeTemplatePiece::Hole(id));
+            holes.push(RuntimeTemplateHole { id, category });
+            names.insert(id, name);
+        }
+        if context.is_some() && context_holes != 1 {
+            return Err(refuse(format!(
+                "a context has exactly one [] and this one has {context_holes} (R-SYN-7)"
+            )));
+        }
+        let root = sort(&template.sort)?;
+        let read = |holes: &[RuntimeTemplateHole]| {
+            let parse = parse_term_template(self.theory.parser, root, &pieces, holes)?;
+            let (ground, _) =
+                template_ground_term(self.theory.parser, &parse, &names, TEMPLATE_ALLOWANCE)?;
+            ground_to_term(&ground).ok_or_else(|| "it is not a first-order term".to_string())
+        };
+        let open: Vec<usize> = (0..holes.len())
+            .filter(|index| holes[*index].category.is_none())
+            .collect();
+        let term = match read(&holes) {
+            Ok(term) => term,
+            Err(error) if open.is_empty() => {
+                return Err(refuse(format!("the template does not parse: {error}")));
+            }
+            Err(_) if open.len() > UNSORTED_HOLES => {
+                return Err(refuse(format!(
+                    "the template has more than {UNSORTED_HOLES} holes with no sort"
+                )));
+            }
+            Err(error) => {
+                let sorts: Vec<_> = self
+                    .theory
+                    .logic
+                    .image
+                    .sorts
+                    .iter()
+                    .filter_map(|name| category(self.theory.parser, name))
+                    .collect();
+                let mut readings: Vec<Term> = Vec::new();
+                let mut choice = vec![0usize; open.len()];
+                'assignments: loop {
+                    let mut sorted = holes.clone();
+                    for (at, index) in open.iter().enumerate() {
+                        sorted[*index].category = Some(sorts[choice[at]]);
+                    }
+                    if let Ok(term) = read(&sorted) {
+                        if !readings.contains(&term) {
+                            readings.push(term);
+                        }
+                    }
+                    for digit in choice.iter_mut() {
+                        *digit += 1;
+                        if *digit < sorts.len() {
+                            continue 'assignments;
+                        }
+                        *digit = 0;
+                    }
+                    break;
+                }
+                let least = readings.iter().map(size).min();
+                let mut smallest = readings.iter().filter(|term| Some(size(term)) == least);
+                match (smallest.next(), smallest.next()) {
+                    (Some(term), None) => term.clone(),
+                    (None, _) => {
+                        return Err(refuse(format!("the template does not parse: {error}")));
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(refuse(
+                            "the template reads in more than one way; a hole has no sort"
+                                .to_string(),
+                        ));
+                    }
+                }
+            }
+        };
+        Ok(ReadTemplate { term, conditions })
+    }
+
+    fn condition(
+        &mut self,
+        condition: &SurfaceCondition,
+        at: Option<&str>,
+    ) -> Result<Condition, WhereError> {
+        let mut two = |left: &SurfaceCondition, right: &SurfaceCondition| {
+            Ok::<_, WhereError>((
+                Box::new(self.condition(left, at)?),
+                Box::new(self.condition(right, at)?),
+            ))
+        };
+        match condition {
+            SurfaceCondition::True(_) => Ok(Condition::True),
+            SurfaceCondition::Not(body, _) => {
+                Ok(Condition::Not(Box::new(self.condition(body, at)?)))
+            }
+            SurfaceCondition::And(left, right, _) => {
+                two(left, right).map(|(left, right)| Condition::And(left, right))
+            }
+            SurfaceCondition::Or(left, right, _) => {
+                two(left, right).map(|(left, right)| Condition::Or(left, right))
+            }
+            SurfaceCondition::Implies(left, right, _) => {
+                two(left, right).map(|(left, right)| Condition::Implies(left, right))
+            }
+            SurfaceCondition::Template(template) => {
+                let read = self.template(template, None)?;
+                Ok(structural(&read.term, &read.conditions))
+            }
+            SurfaceCondition::Modality {
+                context,
+                threshold,
+                body,
+                ..
+            } => {
+                let (label, reducts) = match context {
+                    None => (Label::Tau, at),
+                    Some(template) => {
+                        let read = self.template(template, Some(at))?;
+                        (
+                            Label::Context(mark_hole(&read.term)),
+                            Some(template.sort.as_str()),
+                        )
+                    }
+                };
+                let body = Box::new(self.condition(body, reducts)?);
+                Ok(match threshold {
+                    None => Condition::Diamond(label, body),
+                    Some(threshold) => Condition::Graded(label, threshold.clone(), body),
+                })
+            }
+        }
+    }
+}
+
+fn mark_hole(term: &Term) -> Term {
+    match term {
+        Term::Variable(name) if name == CONTEXT_MARK => Term::Hole,
+        Term::Apply(label, arguments) => {
+            Term::Apply(label.clone(), arguments.iter().map(mark_hole).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn has_condition_hole(term: &Term) -> bool {
+    match term {
+        Term::Variable(name) => name.starts_with(CONDITION_MARK),
+        Term::Apply(_, arguments) => arguments.iter().any(has_condition_hole),
+        _ => false,
+    }
+}
+
+fn plain_wildcards(term: &Term) -> Term {
+    match term {
+        Term::Variable(name) if name.starts_with(WILDCARD_MARK) => Term::Variable("_".to_string()),
+        Term::Apply(label, arguments) => Term::Apply(
+            label.clone(),
+            arguments.iter().map(plain_wildcards).collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn structural(term: &Term, conditions: &[Condition]) -> Condition {
+    match term {
+        Term::Variable(name) if name.starts_with(CONDITION_MARK) => name[CONDITION_MARK.len()..]
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| conditions.get(index).cloned())
+            .unwrap_or(Condition::True),
+        Term::Variable(name) if name.starts_with(WILDCARD_MARK) => Condition::True,
+        Term::Apply(label, arguments) if has_condition_hole(term) => Condition::Construct(
+            label.clone(),
+            arguments
+                .iter()
+                .map(|argument| structural(argument, conditions))
+                .collect(),
+        ),
+        other => Condition::Pattern(plain_wildcards(other)),
+    }
+}
+
+pub fn lower_where(
+    theory: &WhereTheory<'_>,
+    bound: &[BoundVariable],
+    matches: &SurfaceMatches,
+) -> Result<LoweredWhere, WhereError> {
+    let refuse = |message: String| WhereError {
+        span: matches.span,
+        message,
+    };
+    let subject = bound
+        .iter()
+        .find(|variable| variable.name == matches.subject)
+        .ok_or_else(|| refuse(format!("{} is not bound by the receive", matches.subject)))?;
+    let mut lowering = Lowering {
+        theory,
+        bound,
+        used: Vec::new(),
+    };
+    let condition = lowering.condition(&matches.condition, Some(&subject.sort))?;
+    let named = |sort: &str| Sort::Named(sort.to_string());
+    let written = Written {
+        sort: named(&subject.sort),
+        captures: lowering
+            .used
+            .iter()
+            .map(|variable| TypedVariable {
+                name: variable.name.clone(),
+                sort: named(&variable.sort),
+            })
+            .collect(),
+        condition,
+    };
+    let sorted = written
+        .sorted(&theory.logic.image)
+        .map_err(|error| refuse(error.to_string()))?;
+    if let Some(shape) = unserved(&theory.logic.image, &sorted) {
+        return Err(refuse(format!("the node does not check {shape}")));
+    }
+    let written = written.canonical_bytes();
+    let guard = WhereGuard {
+        theory: theory.hash,
+        image: theory.logic.digest,
+        subject: subject.index,
+        captures: lowering
+            .used
+            .iter()
+            .map(|variable| (variable.name.clone(), variable.index))
+            .collect(),
+        written: written.clone(),
+    }
+    .to_par();
+    Ok(LoweredWhere { guard, written })
 }
