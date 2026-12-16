@@ -531,6 +531,13 @@ fn settle_blocking(
         if let Err(e) = dag.prune_carriers_below(cutoff) {
             tracing::warn!("carrier-index prune failed (retention only): {}", e);
         }
+        // A restarted node rebuilds its vote tally from the same height.
+        if let Err(e) = dag
+            .statements
+            .prune_votes_below(lfb_height - ctx.chain.leaky_bucket.retention_window_blocks)
+        {
+            tracing::warn!("vote prune failed (retention only): {}", e);
+        }
         let expired_through = lfb_height.saturating_sub(ctx.chain.deploy_lifespan);
         if let Err(error) = ctx.deploy_storage.prune_local_evictions(expired_through) {
             tracing::warn!(%error, "Local deploy eviction marker cleanup failed");

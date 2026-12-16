@@ -167,8 +167,8 @@ pub fn rnode_db_mapping(
             dag_storage_env_config(),
         ),
         (
-            // The recovery commitments each held block carries.
-            Db::new("recovery-commitments-v1".to_string(), None),
+            // The recovery statements and votes each held block carries.
+            Db::new("statements-v1".to_string(), None),
             dag_storage_env_config(),
         ),
         (

@@ -34,7 +34,7 @@ pub const EXCLUDED_STORES: [&str; 8] = [
     "carrier-index-seeds",
     "carrier-index-meta",
     "committee-handoffs-v1",
-    "recovery-commitments-v1",
+    "statements-v1",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1100,7 +1100,7 @@ mod tests {
             "carrier-index-seeds",
             "carrier-index-meta",
             "committee-handoffs-v1",
-            "recovery-commitments-v1",
+            "statements-v1",
             "genesis-hash",
             "blocks",
             "blocks-approved",

@@ -368,8 +368,9 @@ async fn a_vote_counts_on_its_branch_whichever_twin_arrived_first() {
 }
 
 /// A block that reaches a node late is judged as it would have been on time,
-/// however far the node's finalized floor has moved: what the block owed is
-/// read from its own floor's state, far below the node's.
+/// however far the node's finalized floor has moved and however many votes the
+/// node has pruned below it: what the block owed is read from its own floor's
+/// state, far below the node's.
 #[tokio::test]
 async fn a_late_block_is_judged_the_same_however_far_the_floor_has_moved() {
     // The claim deadline is an epoch, so a short one keeps the window short.
@@ -411,6 +412,16 @@ async fn a_late_block_is_judged_the_same_however_far_the_floor_has_moved() {
     assert!(
         passed,
         "the floor moves a retention window past the late block's vote"
+    );
+    assert!(
+        nodes[0]
+            .block_dag_storage
+            .get_representation()
+            .expect("dag")
+            .statements
+            .votes_from(voted.body.state.block_number)
+            .is_err(),
+        "votes a retention window below the floor are pruned"
     );
 
     let verdict = nodes[0].add_block(late_block).await.expect("process");

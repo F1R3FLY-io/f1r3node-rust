@@ -52,7 +52,7 @@ impl VoteTally {
     /// Notes the votes of every block `dag` holds numbered `from` or above,
     /// as a node restarted or restored holds them.
     pub fn rebuild(&self, dag: &KeyValueDagRepresentation, from: i64) -> Result<(), CasperError> {
-        for (hash, statements) in dag.statements.rows_from(from)? {
+        for (hash, statements) in dag.statements.votes_from(from)? {
             let block = dag.lookup_unsafe(&hash)?;
             self.note(&block.sender, i64::from(block.sequence_number), &statements);
         }

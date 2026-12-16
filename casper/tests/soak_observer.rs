@@ -58,7 +58,7 @@ const STORES: [&str; 21] = [
     "carrier-index-seeds",
     "carrier-index-meta",
     "committee-handoffs-v1",
-    "recovery-commitments-v1",
+    "statements-v1",
     "genesis-hash",
     "blocks",
     "blocks-approved",

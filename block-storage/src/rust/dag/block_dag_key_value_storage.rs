@@ -58,7 +58,7 @@ use super::committee_handoff_index::CommitteeHandoffIndex;
 use super::dag_gc_store::DagGcStore;
 use super::dag_history_index::{DagHistoryIndex, HistoryPage};
 use super::dag_persistence::{
-    DagPersistence, CARRIERS, COMMITTEE_HANDOFFS, LIFECYCLE_EVENTS, RECOVERY_COMMITMENTS,
+    DagPersistence, CARRIERS, COMMITTEE_HANDOFFS, LIFECYCLE_EVENTS, STATEMENTS,
     SEED_CARRIERS,
 };
 use super::deploy_lifecycle_types::{
@@ -1766,7 +1766,7 @@ impl BlockDagKeyValueStorage {
         );
 
         let committee_handoffs_kv_store = kvm.store("committee-handoffs-v1".to_string()).await?;
-        let statements_kv_store = kvm.store("recovery-commitments-v1".to_string()).await?;
+        let statements_kv_store = kvm.store("statements-v1".to_string()).await?;
         let genesis_hash_kv_store = kvm.store("genesis-hash".to_string()).await?;
         let genesis_hash_db: KeyValueTypedStoreImpl<String, BlockHashSerde> =
             KeyValueTypedStoreImpl::new(genesis_hash_kv_store.clone());
@@ -1795,7 +1795,7 @@ impl BlockDagKeyValueStorage {
         atomic_stores.push(lifecycle_events_kv_store);
         debug_assert_eq!(atomic_stores.len(), COMMITTEE_HANDOFFS);
         atomic_stores.push(committee_handoffs_kv_store.clone());
-        debug_assert_eq!(atomic_stores.len(), RECOVERY_COMMITMENTS);
+        debug_assert_eq!(atomic_stores.len(), STATEMENTS);
         atomic_stores.push(statements_kv_store.clone());
         let membership_store = atomic_stores[4].clone();
         let persistence = Arc::new(DagPersistence::new(
@@ -2540,7 +2540,7 @@ impl BlockDagKeyValueStorage {
                     self.statements
                         .rows(block)?
                         .into_iter()
-                        .map(|(key, value)| (RECOVERY_COMMITMENTS, key, value)),
+                        .map(|(key, value)| (STATEMENTS, key, value)),
                 );
             } else {
                 self.statements.record(block)?;
@@ -2914,7 +2914,7 @@ mod tests {
         "carrier-index-seeds",
         "carrier-index-meta",
         "committee-handoffs-v1",
-        "recovery-commitments-v1",
+        "statements-v1",
         "genesis-hash",
         "dag-membership-v1",
         "dag-height-v1",

@@ -514,7 +514,8 @@ pub async fn assemble_casper(
     runtime_manager.vote_tally().rebuild(
         &dag,
         dag.block_number_unsafe(&dag.last_finalized_block())?
-            .saturating_sub(chain_parameters.leaky_bucket.retention_window_blocks),
+            .saturating_sub(chain_parameters.leaky_bucket.retention_window_blocks)
+            .max(0),
     )?;
 
     let finalized_bond_cache =
