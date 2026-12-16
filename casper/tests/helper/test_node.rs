@@ -1174,62 +1174,26 @@ impl TestNode {
             ..CasperShardConf::new()
         };
 
-        let finalized_bond_cache =
-            casper::rust::engine::multi_parent_casper::FinalizedBondCache::from_storage(
-                &block_dag_storage,
-                validator_id_opt.as_ref(),
+        let casper = Arc::new(
+            casper::rust::casper::assemble_casper(
+                ingest_handle.clone(),
+                event_publisher.clone(),
+                Arc::new(runtime_manager.clone()),
+                estimator.clone(),
+                block_store.clone(),
+                block_dag_storage.clone(),
+                deploy_storage.clone(),
+                rejected_deploy_buffer.clone(),
+                validator_id_opt.clone(),
+                None,
+                shard_conf,
+                chain_parameters,
+                genesis.clone(),
+                casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
             )
-            .unwrap();
-        let finalization = casper::rust::engine::multi_parent_casper::FinalizationContext {
-            observer: std::sync::Arc::new(std::sync::OnceLock::new()),
-            finalized_bond_cache: finalized_bond_cache.clone(),
-            block_dag_storage: block_dag_storage.clone(),
-            block_store: block_store.clone(),
-            runtime_manager: Arc::new(runtime_manager.clone()),
-            event_publisher: event_publisher.clone(),
-            divergence_monitor: std::sync::Arc::new(
-                casper::rust::engine::multi_parent_casper::DivergenceMonitor::default(),
-            ),
-            deploy_storage: deploy_storage.clone(),
-            shard_conf,
-            chain: chain_parameters.clone(),
-            effective_anchor: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0)),
-        };
-        let casper_impl = MultiParentCasperImpl {
-            observer: finalization.observer.clone(),
-            divergence_monitor: finalization.divergence_monitor.clone(),
-            ingest: ingest_handle.clone(),
-            event_publisher: event_publisher.clone(),
-            runtime_manager: finalization.runtime_manager.clone(),
-            estimator: estimator.clone(),
-            block_store: block_store.clone(),
-            block_dag_storage: block_dag_storage.clone(),
-            deploy_storage: deploy_storage.clone(),
-            rejected_deploy_buffer: rejected_deploy_buffer.clone(),
-            validator_id: validator_id_opt.clone(),
-            signing_record: None,
-            finalized_bond_cache,
-            casper_shard_conf: finalization.shard_conf.clone(),
-            chain_parameters,
-            approved_block: genesis.clone(),
-            effective_anchor: finalization.effective_anchor.clone(),
-            finalizer: casper::rust::engine::multi_parent_casper::Finalizer::start(finalization),
-            heartbeat_signal_ref: casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
-            deploys_in_scope_cache: std::sync::Arc::new(parking_lot::Mutex::new(None)),
-            active_validators_cache: std::sync::Arc::new(tokio::sync::Mutex::new(
-                std::collections::HashMap::new(),
-            )),
-            judged_twins: std::sync::Arc::new(
-                casper::rust::util::bounded_cache::BoundedCache::new(
-                    MultiParentCasperImpl::MAX_JUDGED_TWINS,
-                ),
-            ),
-            committee_exit_proofs: std::sync::Arc::new(dashmap::DashMap::new()),
-            pending_deploys_view: std::sync::Arc::new(parking_lot::Mutex::new(None)),
-            pending_deploys_refresh: std::sync::Arc::new(tokio::sync::Mutex::new(())),
-        };
-
-        let casper = Arc::new(casper_impl);
+            .await
+            .expect("a casper over the node's stores"),
+        );
 
         // Create Running engine
 

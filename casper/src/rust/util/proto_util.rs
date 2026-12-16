@@ -1378,6 +1378,7 @@ mod fork_choice_b1_repro_tests {
             block_number: num,
             sequence_number: num as i32,
             equivocates: None,
+            settled_history: false,
             directly_finalized: false,
             finalized: false,
             fault_tolerance_value: 0.0,

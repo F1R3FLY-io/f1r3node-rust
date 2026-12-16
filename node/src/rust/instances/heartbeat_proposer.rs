@@ -1671,6 +1671,7 @@ mod tests {
                 block_number,
                 sequence_number: block_number as i32,
                 equivocates: None,
+                settled_history: false,
                 directly_finalized: finalized,
                 finalized,
                 fault_tolerance_value: 1.0,

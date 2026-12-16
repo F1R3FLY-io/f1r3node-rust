@@ -725,11 +725,11 @@ pub async fn floor_committee(
     runtime_manager: &RuntimeManager,
     floor_state: &StateHash,
 ) -> Result<Vec<Bond>, CasperError> {
-    let floor_bonds = runtime_manager.compute_bonds(floor_state).await?;
-    let active = runtime_manager.get_active_validators(floor_state).await?;
-    Ok(floor_bonds
-        .into_iter()
-        .filter(|bond| active.contains(&bond.validator))
+    Ok(runtime_manager
+        .floor_state(floor_state)
+        .await?
+        .committee()
+        .cloned()
         .collect())
 }
 
@@ -1735,6 +1735,7 @@ mod frontier_determinism_tests {
             block_number: num,
             sequence_number: num as i32,
             equivocates: None,
+            settled_history: false,
             directly_finalized: false,
             finalized: false,
             fault_tolerance_value: 0.0,
@@ -2332,6 +2333,7 @@ mod frontier_determinism_tests {
             block_number: num,
             sequence_number: num as i32,
             equivocates: None,
+            settled_history: false,
             directly_finalized: false,
             finalized: false,
             fault_tolerance_value: 0.0,

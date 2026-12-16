@@ -2474,6 +2474,41 @@ impl Bond {
     }
 }
 
+/// One ejection's freeze: over block numbers from the floor the ejection
+/// passed at through the block that paid its rejoin, or open while the
+/// validator is still ejected; and over the frozen validator's own blocks
+/// above `from_sequence`, its last sequence number at that floor, however
+/// low their numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FreezeInterval {
+    pub from: i64,
+    pub from_sequence: i64,
+    pub rejoin: Option<Rejoin>,
+}
+
+/// A paid rejoin: the block that paid it and the topup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rejoin {
+    pub at: i64,
+    pub topup: TokenAmount,
+}
+
+impl FreezeInterval {
+    /// Whether the freeze covers a block numbered `number`, for the frozen
+    /// validator's bucket. `own_sequence` is the block's sequence number when
+    /// the frozen validator sent it: a block it built on old parents after
+    /// the freeze began carries a low number, but not a low sequence number.
+    pub fn covers(&self, number: i64, own_sequence: Option<i64>) -> bool {
+        let before_rejoin = self
+            .rejoin
+            .as_ref()
+            .is_none_or(|rejoin| number <= rejoin.at);
+        before_rejoin
+            && (self.from <= number
+                || own_sequence.is_some_and(|sequence| sequence > self.from_sequence))
+    }
+}
+
 // Last finalized state
 
 pub struct StoreNodeKey {

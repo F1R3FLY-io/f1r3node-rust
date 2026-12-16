@@ -53,7 +53,7 @@ use crate::rust::metrics_constants::{
     RUNTIME_SPAWN_REPLAY_TIME_METRIC, RUNTIME_SPAWN_TIME_METRIC,
 };
 use crate::rust::rholang::replay_runtime::ReplayRuntimeOps;
-use crate::rust::rholang::runtime::{ExploratoryCost, RuntimeOps};
+use crate::rust::rholang::runtime::{ExploratoryCost, FloorState, RuntimeOps};
 use crate::rust::util::bounded_cache::BoundedCache;
 use crate::rust::util::rholang::interpreter_util::MAX_PARENT_MERGE_SCOPE_BLOCKS;
 use crate::rust::util::rholang::replay_cache::{
@@ -280,6 +280,7 @@ pub struct RuntimeManager {
     pub active_validators_cache: Arc<BoundedCache<StateHash, Vec<Validator>>>,
     pub bonds_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
     pub quarantined_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
+    pub floor_state_cache: Arc<BoundedCache<StateHash, FloorState>>,
     pub recorded_epochs_cache: Arc<BoundedCache<StateHash, std::collections::BTreeSet<i64>>>,
     pub committees_cache: Arc<BoundedCache<StateHash, std::collections::BTreeMap<i64, Vec<Bond>>>>,
     /// Cache for merged parent post-state computation keyed by parent-set snapshot context.
@@ -1181,6 +1182,19 @@ impl RuntimeManager {
         Ok(computed)
     }
 
+    /// Cached per state hash: block creation, validation and finalization all
+    /// read the same floors. Only a successful read is memoized.
+    pub async fn floor_state(&self, hash: &StateHash) -> Result<Arc<FloorState>, CasperError> {
+        if let Some(cached) = self.floor_state_cache.get(hash) {
+            return Ok(cached);
+        }
+        let runtime = self.spawn_runtime(hash).await?;
+        let computed = Arc::new(RuntimeOps::new(runtime).get_floor_state(hash).await?);
+        self.floor_state_cache
+            .insert(hash.clone(), computed.clone());
+        Ok(computed)
+    }
+
     pub async fn current_committee(&self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
         let runtime = self.spawn_runtime(hash).await?;
         RuntimeOps::new(runtime).current_committee(hash).await
@@ -1727,6 +1741,7 @@ impl RuntimeManager {
             )),
             bonds_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             quarantined_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            floor_state_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             recorded_epochs_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             committees_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             parents_post_state_cache: Arc::new(BoundedCache::new(

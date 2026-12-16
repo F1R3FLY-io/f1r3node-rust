@@ -466,6 +466,7 @@ async fn lag_past_the_height_threshold_still_mints_recovery() {
                 block_number: number,
                 sequence_number: number as i32,
                 equivocates: None,
+                settled_history: false,
                 directly_finalized: finalized,
                 finalized,
                 fault_tolerance_value: 1.0,

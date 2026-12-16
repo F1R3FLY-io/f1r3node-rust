@@ -143,6 +143,7 @@ pub fn dag_with_parents(
                     block_number: number,
                     sequence_number: 1,
                     equivocates: None,
+                    settled_history: false,
                     directly_finalized: false,
                     finalized: false,
                     fault_tolerance_value: 0.0,

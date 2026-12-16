@@ -23,8 +23,8 @@ use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
-    SystemDeployData,
+    Bond, DeployData, Event, FreezeInterval, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
+    Rejoin, SystemDeployData,
 };
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::normalizer_env::normalizer_env_from_deploy;
@@ -97,6 +97,128 @@ fn exploratory_key_pair() -> &'static (PrivateKey, PublicKey) {
 pub struct ExploratoryCost {
     pub cost: u64,
     pub charges: u64,
+}
+
+/// The PoS facts read from a finalized floor's state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloorState {
+    pub bonds: Vec<Bond>,
+    pub active_validators: Vec<Validator>,
+    /// Validators whose bond has left `allBonds` for the unbonding quarantine
+    /// but has not yet been paid out, with the stake they still hold.
+    pub withdrawers: Vec<Bond>,
+    /// Each validator's ejections still inside the retention window, oldest
+    /// first.
+    pub freezes: Vec<(Validator, Vec<FreezeInterval>)>,
+    /// Each validator that has been paid overflow, the total paid, and the
+    /// payments still inside the retention window.
+    pub claimed: Vec<Claimed>,
+}
+
+impl FloorState {
+    /// The floor's committee: the bonds of the active validators.
+    pub fn committee(&self) -> impl Iterator<Item = &Bond> {
+        self.bonds
+            .iter()
+            .filter(|bond| self.active_validators.contains(&bond.validator))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Claimed {
+    pub validator: Validator,
+    pub total: TokenAmount,
+    pub payments: Vec<Payment>,
+}
+
+/// One paid overflow claim: the block that paid it and the amount.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Payment {
+    pub at: i64,
+    pub amount: TokenAmount,
+}
+
+/// The fields of one record in a PoS state map.
+struct RecordMap(SortedParMap);
+
+impl RecordMap {
+    fn of(par: &Par, bad: &impl Fn(&str) -> CasperError) -> Result<Self, CasperError> {
+        match par.exprs.as_slice() {
+            [Expr {
+                expr_instance: Some(ExprInstance::EMapBody(map)),
+            }] => Ok(Self(ParMapTypeMapper::emap_to_par_map(map.clone()).ps)),
+            other => Err(bad(&format!("expected a record, got {other:?}"))),
+        }
+    }
+
+    fn field(&self, name: &str) -> Option<Par> {
+        self.0
+            .ps
+            .get(&Par::default().with_exprs(vec![Expr {
+                expr_instance: Some(ExprInstance::GString(name.to_string())),
+            }]))
+            .cloned()
+    }
+
+    fn int(&self, name: &str, bad: &impl Fn(&str) -> CasperError) -> Result<i64, CasperError> {
+        match self.field(name).as_ref().map(|par| par.exprs.as_slice()) {
+            Some(
+                [Expr {
+                    expr_instance: Some(ExprInstance::GInt(value)),
+                }],
+            ) => Ok(*value),
+            other => Err(bad(&format!("expected an integer {name}, got {other:?}"))),
+        }
+    }
+
+    fn optional_int(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Option<i64>, CasperError> {
+        match self.field(name).as_ref().map(|par| par.exprs.as_slice()) {
+            Some([]) => Ok(None),
+            Some(
+                [Expr {
+                    expr_instance: Some(ExprInstance::GInt(value)),
+                }],
+            ) => Ok(Some(*value)),
+            other => Err(bad(&format!(
+                "expected an integer or Nil {name}, got {other:?}"
+            ))),
+        }
+    }
+
+    fn amount(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<TokenAmount, CasperError> {
+        token_amount(self.field(name).as_ref()).map_err(|detail| bad(&format!("{name}: {detail}")))
+    }
+
+    fn optional_amount(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Option<TokenAmount>, CasperError> {
+        let field = self.field(name);
+        if field.as_ref().is_some_and(|par| par.exprs.is_empty()) {
+            return Ok(None);
+        }
+        self.amount(name, bad).map(Some)
+    }
+}
+
+fn token_amount(par: Option<&Par>) -> Result<TokenAmount, String> {
+    match par.map(|par| par.exprs.as_slice()) {
+        Some(
+            [Expr {
+                expr_instance: Some(ExprInstance::GBigInt(bytes)),
+            }],
+        ) => TokenAmount::new(bytes_to_bigint(bytes)),
+        other => Err(format!("expected a token amount, got {other:?}")),
+    }
 }
 
 pub struct RuntimeOps {
@@ -1630,6 +1752,193 @@ impl RuntimeOps {
                 pars.len()
             ))),
         }
+    }
+
+    /// Everything a finalized floor's state is consulted for, read in one
+    /// evaluation: most of an exploratory read's cost is fixed.
+    pub async fn get_floor_state(&mut self, hash: &StateHash) -> Result<FloorState, CasperError> {
+        let result = self
+            .single_result(Self::floor_state_query_par(), hash)
+            .await?;
+        let bad = |detail: &str| {
+            CasperError::RuntimeError(format!(
+                "the floor state query returned an invalid value in state {}: {}",
+                PrettyPrinter::build_string_bytes(hash),
+                detail
+            ))
+        };
+        let [bonds, active_validators, withdrawers, freezes, claimed] =
+            match result.exprs.as_slice() {
+                [Expr {
+                    expr_instance: Some(ExprInstance::ETupleBody(tuple)),
+                }] => match tuple.ps.as_slice() {
+                    [bonds, active, withdrawers, freezes, claimed] => {
+                        [bonds, active, withdrawers, freezes, claimed]
+                    }
+                    other => {
+                        return Err(bad(&format!(
+                            "expected a 5-tuple, got {} elements",
+                            other.len()
+                        )))
+                    }
+                },
+                other => return Err(bad(&format!("expected a tuple, got {other:?}"))),
+            };
+        Ok(FloorState {
+            bonds: Self::to_bond_vec(bonds.clone())?,
+            active_validators: Self::to_validator_vec(active_validators.clone())?,
+            withdrawers: Self::to_quarantined_vec(withdrawers.clone())?,
+            freezes: Self::to_freezes(freezes, &bad)?,
+            claimed: Self::to_claimed(claimed, &bad)?,
+        })
+    }
+
+    fn floor_state_query_par() -> &'static Par {
+        static QUERY: OnceLock<Par> = OnceLock::new();
+        QUERY.get_or_init(|| {
+            Compiler::source_to_adt(
+                r#"
+                  new return, rl(`rho:registry:lookup`), poSCh,
+                      bondsCh, activeCh, withdrawersCh, freezesCh, claimedCh in {
+                    rl!(`rho:system:pos`, *poSCh) |
+                    for(@(_, PoS) <- poSCh) {
+                      @PoS!("getBonds", *bondsCh) |
+                      @PoS!("getActiveValidators", *activeCh) |
+                      @PoS!("getWithdrawers", *withdrawersCh) |
+                      @PoS!("getFreezeHistory", *freezesCh) |
+                      @PoS!("getClaimedOverflow", *claimedCh) |
+                      for (@bonds <- bondsCh & @active <- activeCh &
+                           @withdrawers <- withdrawersCh & @freezes <- freezesCh &
+                           @claimed <- claimedCh) {
+                        return!((bonds, active, withdrawers, freezes, claimed))
+                      }
+                    }
+                  }
+                "#,
+            )
+            .expect("Failed to compile floor state query source")
+        })
+    }
+
+    /// A PoS state map keyed by validator whose values are records.
+    fn to_records(
+        map: &Par,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<(Validator, RecordMap)>, CasperError> {
+        let entries = match map.exprs.as_slice() {
+            [Expr {
+                expr_instance: Some(ExprInstance::EMapBody(map)),
+            }] => ParMapTypeMapper::emap_to_par_map(map.clone()).ps,
+            other => return Err(bad(&format!("expected a map, got {other:?}"))),
+        };
+        entries
+            .map_iter(|(key, record)| {
+                let validator = match key.exprs.as_slice() {
+                    [Expr {
+                        expr_instance: Some(ExprInstance::GByteArray(bytes)),
+                    }] => Validator::from(bytes.clone()),
+                    other => return Err(bad(&format!("expected a byte-array key, got {other:?}"))),
+                };
+                Ok((validator, RecordMap::of(record, bad)?))
+            })
+            .into_iter()
+            .collect()
+    }
+
+    /// Each validator's freezes, keyed in state by the floor each ejection
+    /// passed at and carrying the validator's sequence number there; a freeze
+    /// its rejoin closed carries the paying block and the topup.
+    fn to_freezes(
+        history: &Par,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<(Validator, Vec<FreezeInterval>)>, CasperError> {
+        Self::to_records(history, bad)?
+            .into_iter()
+            .map(|(validator, by_floor)| {
+                let mut intervals = by_floor
+                    .0
+                    .map_iter(|(from, record)| {
+                        let from = match from.exprs.as_slice() {
+                            [Expr {
+                                expr_instance: Some(ExprInstance::GInt(from)),
+                            }] => *from,
+                            other => {
+                                return Err(bad(&format!(
+                                    "expected an integer ejection floor, got {other:?}"
+                                )))
+                            }
+                        };
+                        let record = RecordMap::of(record, bad)?;
+                        let closing = (
+                            record.optional_int("to", bad)?,
+                            record.optional_amount("topup", bad)?,
+                        );
+                        let rejoin = match closing {
+                            (Some(at), Some(topup)) => Some(Rejoin { at, topup }),
+                            (None, None) => None,
+                            _ => {
+                                return Err(bad(&format!(
+                                    "a freeze closes with both its block and its topup, got \
+                                     {closing:?}"
+                                )))
+                            }
+                        };
+                        Ok(FreezeInterval {
+                            from,
+                            from_sequence: record.int("fromSequence", bad)?,
+                            rejoin,
+                        })
+                    })
+                    .into_iter()
+                    .collect::<Result<Vec<_>, CasperError>>()?;
+                intervals.sort_by_key(|interval| interval.from);
+                Ok((validator, intervals))
+            })
+            .collect()
+    }
+
+    fn to_claimed(
+        claimed: &Par,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<Claimed>, CasperError> {
+        Self::to_records(claimed, bad)?
+            .into_iter()
+            .map(|(validator, record)| {
+                let payments = match record
+                    .field("payments")
+                    .as_ref()
+                    .map(|par| par.exprs.as_slice())
+                {
+                    Some(
+                        [Expr {
+                            expr_instance: Some(ExprInstance::EMapBody(map)),
+                        }],
+                    ) => ParMapTypeMapper::emap_to_par_map(map.clone())
+                        .ps
+                        .map_iter(|(at, amount)| {
+                            match (at.exprs.as_slice(), token_amount(Some(amount))) {
+                                (
+                                    [Expr {
+                                        expr_instance: Some(ExprInstance::GInt(at)),
+                                    }],
+                                    Ok(amount),
+                                ) => Ok(Payment { at: *at, amount }),
+                                (at, amount) => Err(bad(&format!(
+                                    "expected a payment by block, got {at:?} => {amount:?}"
+                                ))),
+                            }
+                        })
+                        .into_iter()
+                        .collect::<Result<Vec<_>, CasperError>>()?,
+                    other => return Err(bad(&format!("expected a payments map, got {other:?}"))),
+                };
+                Ok(Claimed {
+                    validator,
+                    total: record.amount("total", bad)?,
+                    payments,
+                })
+            })
+            .collect()
     }
 
     fn activate_validator_query_source() -> String {

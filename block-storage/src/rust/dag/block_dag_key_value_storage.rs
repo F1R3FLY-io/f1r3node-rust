@@ -2560,7 +2560,10 @@ impl BlockDagKeyValueStorage {
                 drop(carrier.take());
             }
 
-            let block_metadata = BlockMetadata::from_block(block, equivocates, None, None);
+            let block_metadata = BlockMetadata {
+                settled_history,
+                ..BlockMetadata::from_block(block, equivocates, None, None)
+            };
             let mut latest_to_publish = HashMap::new();
             let latest_started = std::time::Instant::now();
 

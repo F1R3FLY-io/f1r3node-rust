@@ -328,6 +328,7 @@ message BlockMetadataInternal {
   float faultToleranceValue                  = 11;// cached normalized FT at finalization time
   bytes mergeBase                            = 12;// recorded state parent (BlockProto body mergeBase); empty = header-derivable
   bytes equivocates                          = 13;// the sender's other block at this block's seqNum; empty unless the block is an equivocation
+  bool settledHistory                        = 14;// admitted unjudged below the anchor; its bonds were never checked
 }
 
 message HeaderProto {

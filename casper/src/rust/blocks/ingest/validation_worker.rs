@@ -262,6 +262,12 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
         metrics::counter!(verdict_metric, "source" => BLOCK_PROCESSOR_METRICS_SOURCE).increment(1);
         let outcome = match &status {
             Either::Right(_) => {
+                if let Some(missing) = self.unheld_acceptance_dependency(block)? {
+                    return Ok((
+                        Either::Left(BlockError::Undecidable(missing.clone())),
+                        WorkOutcome::AwaitingBlock(missing),
+                    ));
+                }
                 casper.handle_valid_block(block).await?;
                 self.announcer.announce(block);
                 WorkOutcome::Settled
@@ -337,6 +343,27 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
                 invalid_sender: *invalid == InvalidBlock::InvalidSender,
             }
         })
+    }
+
+    /// The first block that accepting `block` reads and the DAG does not hold:
+    /// a parent, or its sender's previous block. A block that does not fit its
+    /// main parent's bonds is judged on its main parent alone, so either can
+    /// still be missing once it is found valid.
+    fn unheld_acceptance_dependency(
+        &self,
+        block: &BlockMessage,
+    ) -> Result<Option<BlockHash>, CasperError> {
+        let previous = block
+            .justifications
+            .iter()
+            .find(|justification| justification.validator == block.sender)
+            .map(|justification| &justification.latest_block_hash);
+        for dependency in block.header.parents_hash_list.iter().chain(previous) {
+            if !self.dag.contains(dependency)? {
+                return Ok(Some(dependency.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// Admit `block` unjudged as settled history, or report that it does not
@@ -468,13 +495,16 @@ mod tests {
     use crate::rust::block_status::ValidBlock;
     use crate::rust::casper::{CasperSnapshot, DeployError};
 
-    struct StorageFailingCasper {
+    /// Returns `verdict` for every block and fails the test if the verdict's
+    /// effects are carried out.
+    struct VerdictCasper {
         anchor: BlockMessage,
         dag: BlockDagKeyValueStorage,
+        verdict: fn() -> Either<BlockError, ValidBlock>,
     }
 
     #[async_trait]
-    impl Casper for StorageFailingCasper {
+    impl Casper for VerdictCasper {
         async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
             Ok(CasperSnapshot::new(
                 self.dag.get_representation()?,
@@ -512,9 +542,7 @@ mod tests {
         async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
             Ok(IncomingValidation {
                 dag: self.dag.get_representation()?,
-                verdict: Ok(Either::Left(BlockError::BlockException(
-                    CasperError::KvStoreError(KvStoreError::IoError("disk read failed".into())),
-                ))),
+                verdict: Ok((self.verdict)()),
             })
         }
 
@@ -532,7 +560,7 @@ mod tests {
             &self,
             _block: &BlockMessage,
         ) -> Result<KeyValueDagRepresentation, CasperError> {
-            panic!("a storage failure is not a valid verdict")
+            panic!("the block was handled as valid")
         }
 
         fn handle_invalid_block(
@@ -541,9 +569,17 @@ mod tests {
             _status: &InvalidBlock,
             _dag: &KeyValueDagRepresentation,
         ) -> Result<KeyValueDagRepresentation, CasperError> {
-            panic!("a storage failure must not record the block as invalid")
+            panic!("the block was recorded as invalid")
         }
     }
+
+    fn storage_failure() -> Either<BlockError, ValidBlock> {
+        Either::Left(BlockError::BlockException(CasperError::KvStoreError(
+            KvStoreError::IoError("disk read failed".into()),
+        )))
+    }
+
+    fn accepted() -> Either<BlockError, ValidBlock> { Either::Right(ValidBlock::Valid) }
 
     fn block(number: i64) -> BlockMessage {
         get_random_block(
@@ -564,8 +600,15 @@ mod tests {
         )
     }
 
-    #[tokio::test]
-    async fn a_storage_failure_during_validation_is_retried_not_judged_invalid() {
+    /// A validation worker over a DAG holding only an anchor, and a casper
+    /// that judges every block `verdict`.
+    async fn judged_by(
+        verdict: fn() -> Either<BlockError, ValidBlock>,
+    ) -> (
+        Validation<TransportLayerStub>,
+        Arc<dyn Casper + Send + Sync>,
+        BlockMessage,
+    ) {
         let mut manager = InMemoryStoreManager::new();
         let dag = BlockDagKeyValueStorage::new(&mut manager).await.unwrap();
         let block_store = KeyValueBlockStore::create_from_kvm(&mut manager)
@@ -593,7 +636,17 @@ mod tests {
             create_rp_conf_ask(local, None, None),
             None,
         );
-        let casper: Arc<dyn Casper + Send + Sync> = Arc::new(StorageFailingCasper { anchor, dag });
+        let casper: Arc<dyn Casper + Send + Sync> = Arc::new(VerdictCasper {
+            anchor: anchor.clone(),
+            dag,
+            verdict,
+        });
+        (validation, casper, anchor)
+    }
+
+    #[tokio::test]
+    async fn a_storage_failure_during_validation_is_retried_not_judged_invalid() {
+        let (validation, casper, _) = judged_by(storage_failure).await;
         let received = block(1);
 
         assert!(matches!(
@@ -604,6 +657,34 @@ mod tests {
             validation.validate(casper, &received).await,
             WorkOutcome::Failed
         );
+    }
+
+    /// Accepting a block runs effects that read its parents and its sender's
+    /// previous block, so an accepted block waits for whichever of them the
+    /// DAG does not hold instead of being handled without it.
+    #[tokio::test]
+    async fn an_accepted_block_waits_for_a_dependency_the_dag_does_not_hold() {
+        let (validation, casper, anchor) = judged_by(accepted).await;
+        let absent = BlockHash::from(vec![9u8; 32]);
+
+        let mut unheld_parent = block(1);
+        unheld_parent.header.parents_hash_list = vec![anchor.block_hash.clone(), absent.clone()];
+        let mut unheld_previous = block(1);
+        unheld_previous.header.parents_hash_list = vec![anchor.block_hash.clone()];
+        unheld_previous.justifications = vec![
+            models::rust::casper::protocol::casper_message::Justification {
+                validator: unheld_previous.sender.clone(),
+                latest_block_hash: absent.clone(),
+            },
+        ];
+
+        for received in [unheld_parent, unheld_previous] {
+            let (verdict, outcome) = validation.judge(casper.clone(), &received).await.unwrap();
+            assert!(
+                matches!(&verdict, Either::Left(BlockError::Undecidable(missing)) if *missing == absent)
+            );
+            assert_eq!(outcome, WorkOutcome::AwaitingBlock(absent.clone()));
+        }
     }
 
     #[test]

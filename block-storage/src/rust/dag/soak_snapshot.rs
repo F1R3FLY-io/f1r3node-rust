@@ -255,7 +255,7 @@ fn preflight_metadata(
         1 => wire.bytes()?,
         _ => return Err(malformed("The metadata pair tag is invalid.")),
     }
-    wire.take(6)?;
+    wire.take(7)?;
     wire.bytes()?;
     if !wire.0.is_empty() {
         return Err(malformed("The metadata record has trailing bytes."));

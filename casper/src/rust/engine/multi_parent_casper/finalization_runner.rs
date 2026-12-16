@@ -203,6 +203,7 @@ pub struct FinalizationContext {
     pub divergence_monitor: Arc<DivergenceMonitor>,
     pub deploy_storage: Arc<KeyValueDeployStorage>,
     pub finalized_bond_cache: super::bond_cache::FinalizedBondCache,
+    pub bucket_view: Arc<crate::rust::economics::bucket_view::BucketView>,
     pub shard_conf: CasperShardConf,
     pub chain: crate::rust::chain_parameters::ChainParameters,
     pub effective_anchor: Arc<AtomicI64>,
@@ -763,6 +764,37 @@ async fn adopt(
         effect_started.elapsed().as_millis()
     );
     ctx.divergence_monitor.on_advance();
+    // Each reconcile is complete against its floor's state, so one that fails
+    // is made good by the next adoption; failing here would stall finality.
+    if let Err(error) = reconcile_bucket_view(ctx, new_lfb).await {
+        tracing::error!(
+            target: "f1r3fly.casper.economics",
+            lfb = %PrettyPrinter::build_string_bytes(&new_lfb.hash),
+            %error,
+            "bucket view not reconciled at the adopted floor"
+        );
+    }
+    Ok(())
+}
+
+/// Brings the bucket view into line with the adopted floor's state: the only
+/// point at which this node learns that a bond has left the system or that a
+/// freeze or payment was recorded.
+async fn reconcile_bucket_view(
+    ctx: &FinalizationContext,
+    floor: &crate::rust::finality::floor::Floor,
+) -> Result<(), CasperError> {
+    let block = ctx.block_store.get(&floor.hash)?.ok_or_else(|| {
+        CasperError::RuntimeError(format!(
+            "the adopted floor {} has no body in the block store",
+            PrettyPrinter::build_string_bytes(&floor.hash)
+        ))
+    })?;
+    let state = ctx
+        .runtime_manager
+        .floor_state(&block.body.state.post_state_hash)
+        .await?;
+    ctx.bucket_view.reconcile(&state, floor.block_number);
     Ok(())
 }
 

@@ -220,6 +220,8 @@ pub trait Casper {
         post_state_hash: Bytes,
     ) -> Result<Either<BlockError, ValidBlock>, CasperError>;
 
+    /// The DAG must hold `block`'s parents and its sender's previous block:
+    /// accepting it reads them.
     async fn handle_valid_block(
         &self,
         block: &BlockMessage,
@@ -455,6 +457,56 @@ pub async fn hash_set_casper(
         }
     }
 
+    assemble_casper(
+        ingest,
+        event_publisher,
+        runtime_manager,
+        estimator,
+        block_store,
+        block_dag_storage,
+        Arc::new(deploy_storage),
+        rejected_deploy_buffer,
+        validator_id,
+        signing_record,
+        casper_shard_conf,
+        chain_parameters,
+        approved_block,
+        heartbeat_signal_ref,
+    )
+    .await
+}
+
+/// A running casper over the node's stores, judging blocks by
+/// `chain_parameters`. Its in-memory state is rebuilt from what the stores
+/// hold, so this is also how a node restarts.
+#[allow(clippy::too_many_arguments)]
+pub async fn assemble_casper(
+    ingest: IngestHandle,
+    event_publisher: F1r3flyEvents,
+    runtime_manager: Arc<RuntimeManager>,
+    estimator: Estimator,
+    block_store: KeyValueBlockStore,
+    block_dag_storage: BlockDagKeyValueStorage,
+    deploy_storage: Arc<KeyValueDeployStorage>,
+    rejected_deploy_buffer: Arc<Mutex<KeyValueRejectedDeployBuffer>>,
+    validator_id: Option<ValidatorIdentity>,
+    signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
+    casper_shard_conf: CasperShardConf,
+    chain_parameters: ChainParameters,
+    approved_block: BlockMessage,
+    heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
+) -> Result<MultiParentCasperImpl, CasperError> {
+    let bucket_view = Arc::new(crate::rust::economics::bucket_view::BucketView::new(
+        chain_parameters.leaky_bucket,
+    ));
+    crate::rust::economics::rebuild::rebuild(
+        &bucket_view,
+        &block_dag_storage.get_representation()?,
+        &consensus_state_hash(&block_dag_storage, &block_store)?,
+        &runtime_manager,
+    )
+    .await?;
+
     let finalized_bond_cache =
         FinalizedBondCache::from_storage(&block_dag_storage, validator_id.as_ref())?;
     // Effective anchor: whichever is higher — the approved block's height
@@ -473,6 +525,7 @@ pub async fn hash_set_casper(
     let finalization = crate::rust::engine::multi_parent_casper::FinalizationContext {
         observer: Arc::new(std::sync::OnceLock::new()),
         finalized_bond_cache: finalized_bond_cache.clone(),
+        bucket_view: bucket_view.clone(),
         block_dag_storage,
         block_store,
         runtime_manager,
@@ -480,7 +533,7 @@ pub async fn hash_set_casper(
         divergence_monitor: Arc::new(
             crate::rust::engine::multi_parent_casper::DivergenceMonitor::default(),
         ),
-        deploy_storage: Arc::new(deploy_storage),
+        deploy_storage,
         shard_conf: casper_shard_conf,
         chain: chain_parameters.clone(),
         effective_anchor: effective_anchor.clone(),
@@ -496,6 +549,7 @@ pub async fn hash_set_casper(
         block_dag_storage: finalization.block_dag_storage.clone(),
         deploy_storage: finalization.deploy_storage.clone(),
         rejected_deploy_buffer,
+        bucket_view,
         validator_id,
         signing_record,
         finalized_bond_cache,

@@ -94,6 +94,9 @@ pub struct MultiParentCasperImpl {
     /// happen synchronously inside the proposer (block_creator) and
     /// validator (validate.rs::repeat_deploy) — never across `.await`.
     pub rejected_deploy_buffer: Arc<Mutex<KeyValueRejectedDeployBuffer>>,
+    /// This node's leaky-bucket view of every committee member's earning
+    /// capacity: fed by block admission, reconciled at each adopted floor.
+    pub bucket_view: Arc<crate::rust::economics::bucket_view::BucketView>,
     pub validator_id: Option<ValidatorIdentity>,
     /// The last block the validator key signed on each chain, kept off the
     /// data directory; `None` on a node without a validator key.

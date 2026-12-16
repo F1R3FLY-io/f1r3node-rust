@@ -256,6 +256,20 @@ pub(crate) async fn admit_handle_valid_block(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
 ) -> Result<KeyValueDagRepresentation, CasperError> {
+    let dag = this.block_dag_storage.get_representation()?;
+    let parents = block
+        .header
+        .parents_hash_list
+        .iter()
+        .map(|parent| dag.lookup_unsafe(parent))
+        .collect::<Result<Vec<_>, _>>()?;
+    let fresh = crate::rust::economics::reward::fresh_in(
+        &dag,
+        &block.sender,
+        &block.justifications,
+        block.body.state.block_number,
+        this.bucket_view.params().reward.previous_reach,
+    )?;
     // User deploys are intentionally NOT purged from pending storage on mere
     // DAG acceptance. They are retained until the finalizer writes their
     // terminal verdict, so an accepted-but-orphaned deploy can be re-proposed
@@ -273,6 +287,12 @@ pub(crate) async fn admit_handle_valid_block(
         );
     }
     record_dag_cardinality_metrics(&updated_dag);
+    this.bucket_view
+        .observe(&crate::rust::economics::bucket_view::Observation::of(
+            &updated_dag.lookup_unsafe(&block.block_hash)?,
+            &parents,
+            fresh,
+        ));
 
     // A block of this node's validator in the DAG answers the recovery
     // intents its commitments are for.
