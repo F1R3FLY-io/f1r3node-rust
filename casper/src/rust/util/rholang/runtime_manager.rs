@@ -1796,7 +1796,7 @@ impl RuntimeManager {
     }
 
     /// Variant of [`create_with_history_config`][Self::create_with_history_config]
-    /// that wires the issue #1225 `strict_missing_leaf` flag from
+    /// that wires the `strict_missing_leaf` flag from
     /// `casper.enable_strict_missing_leaf`.
     pub fn create_with_history_config_and_strict_missing_leaf(
         store: RSpaceStore,

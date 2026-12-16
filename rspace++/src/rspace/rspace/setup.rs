@@ -105,7 +105,7 @@ where
     }
 
     /// Variant of [`create_with_replay`][Self::create_with_replay] that
-    /// wires the issue #1225 `strict_missing_leaf` flag.
+    /// wires the `strict_missing_leaf` flag.
     pub fn create_with_replay_and_strict_missing_leaf(
         store: RSpaceStore,
         matcher: Arc<Box<dyn Match<P, A, K>>>,

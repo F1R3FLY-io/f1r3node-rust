@@ -47,7 +47,7 @@
 (*   `WriterCommit`              `batched_put` inside `checkpoint_writer`  *)
 (*   `SweepBeginPass`            `PruneGuard::begin_pass`                  *)
 (*   `SweepQuiesceAndSnapshot`   Initial exclusive-held pin snapshot in    *)
-(*                                 `prune_history_atomic`                  *)
+(*                                 `begin_prune_pass`                      *)
 (*   `SweepMarkFromSeed`         Lock-free initial DFS in                  *)
 (*                                 `atomic_prune_via_store_batched`        *)
 (*   `SweepBatch`                One iteration of the per-page loop:       *)

@@ -749,14 +749,6 @@ where
         PrunePass { pass, pinned }
     }
 
-    fn prune_history_atomic(
-        &self,
-        retained_roots: &[Blake2b256Hash],
-    ) -> Result<HistoryPruneResult, HistoryError> {
-        let pass = self.begin_prune_pass();
-        self.prune_history_atomic_in_pass(retained_roots, &pass, ColdSweep::Count)
-    }
-
     fn prune_history_atomic_in_pass(
         &self,
         retained_roots: &[Blake2b256Hash],
@@ -905,8 +897,10 @@ const SWEEP_PAGE: usize = 1024;
 
 /// Scan `store` a page at a time without a lock; for each page take the
 /// exclusive side, DFS any pin that appeared since the last page into
-/// `mark`, and delete (or, without `delete`, only count) the page's keys
-/// `live` rejects.
+/// `mark`, and delete the page's keys `live` rejects. Without `delete`, or
+/// once the mark has reached a node the history store does not hold, those
+/// keys are only counted: an incomplete mark cannot tell what lies below
+/// the missing node.
 fn sweep_unmarked(
     store: &dyn KeyValueStore,
     history: &dyn KeyValueStore,
@@ -946,7 +940,7 @@ fn sweep_unmarked(
             .filter(|key| !live(mark, &Blake2b256Hash::from_bytes(key.clone())))
             .collect();
         counts.unreferenced += unreferenced.len();
-        if delete && !unreferenced.is_empty() {
+        if delete && mark.missing_nodes == 0 && !unreferenced.is_empty() {
             counts.deleted += store
                 .delete(unreferenced)
                 .map_err(|e| HistoryError::RadixTreeError(RadixTreeError::KvStoreError(e)))?;

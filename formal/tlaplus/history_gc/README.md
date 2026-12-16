@@ -19,7 +19,7 @@ including the specific interleavings that produced the pre-fix defects.
 | `WriterPin` | `PruneGuard::pin` from `do_checkpoint` |
 | `WriterCommit` | `batched_put` inside `checkpoint_writer` — writes `subtree \ writerSnapshot` atomically (content-addressed skipping) |
 | `SweepBeginPass` | `PruneGuard::begin_pass` |
-| `SweepQuiesceAndSnapshot` | Initial exclusive-held pin snapshot in `prune_history_atomic` (the brief quiesce that forces in-flight writers to commit before we read pins) |
+| `SweepQuiesceAndSnapshot` | Initial exclusive-held pin snapshot in `begin_prune_pass` (the brief quiesce that forces in-flight writers to commit before we read pins) |
 | `SweepMarkFromSeed` | Lock-free initial DFS in `atomic_prune_via_store_batched` |
 | `SweepBatch` | One iteration of the per-page loop: scan page, acquire exclusive, re-snapshot pins, walk new pins, delete |
 | `SweepColdBatch` | One page of `sweep_unmarked` over the leaf store: acquire exclusive, re-snapshot pins, walk new pins, delete cold keys no marked node names |
@@ -89,7 +89,10 @@ What the model deliberately omits (covered by the Rust test suite instead):
 - Age-based pin eviction and the `PIN_RETENTION_PASSES` constant
   — covered by `prune_guard::tests::begin_pass_evicts_pins_older_than_retention`
   and the end-to-end test
-  `prune_history_atomic::pin_is_evicted_after_retention_window_and_its_subtree_is_swept`.
+  `prune_pass::pin_is_evicted_after_retention_window_and_its_subtree_is_swept`.
+- A store that lacks a node a live root reaches. The pass then deletes
+  nothing from either store — covered by
+  `prune_pass::a_pass_whose_mark_reaches_a_missing_node_deletes_nothing`.
 - The LRU cap on `PINNED_ROOTS_CAP` — covered by the dedicated unit tests
   in `prune_guard.rs`.
 - Multi-pass behaviour across `begin_pass` ticks — single-pass is enough

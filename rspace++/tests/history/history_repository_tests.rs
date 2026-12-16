@@ -1426,17 +1426,20 @@ impl TrieImporter for EmptyImporter {
     fn set_root(&self, _key: &KeyHash) { todo!() }
 }
 
-// --- prune_history_atomic -------------------------------------------------
+// --- prune pass -----------------------------------------------------------
 
-/// The atomic prune covers mark + sweep in one pass against the
-/// backing store. These tests pin the per-node correctness of
-/// `HistoryRepositoryImpl::prune_history_atomic` — the pre-#1045-fix
-/// code did mark and sweep in two separate steps, which admitted the
-/// race that could delete a new block's just-written trie nodes.
-mod prune_history_atomic {
+mod prune_pass {
+    use rspace_plus_plus::rspace::history::history_repository::HistoryPruneResult;
     use rspace_plus_plus::rspace::history::radix_tree::{Item, empty_node, encode, hash_node};
 
     use super::*;
+
+    fn prune<R>(repo: &R, retained_roots: &[Blake2b256Hash]) -> HistoryPruneResult
+    where R: HistoryRepository<String, String, String, String> + ?Sized {
+        let pass = repo.begin_prune_pass();
+        repo.prune_history_atomic_in_pass(retained_roots, &pass, ColdSweep::Count)
+            .expect("atomic prune")
+    }
 
     fn put_node(
         store: &Arc<dyn KeyValueStore>,
@@ -1489,9 +1492,7 @@ mod prune_history_atomic {
         let root_b = put_node(&history_store, &pointer_node(4, leaf_b.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
-        let result = repo
-            .prune_history_atomic(std::slice::from_ref(&root_a))
-            .expect("atomic prune");
+        let result = prune(&repo, std::slice::from_ref(&root_a));
 
         assert_eq!(result.marked, 3, "root_a + child_a + leaf_a");
         assert_eq!(result.swept, 2, "root_b and leaf_b are unreachable");
@@ -1518,9 +1519,7 @@ mod prune_history_atomic {
         let root_b = put_node(&history_store, &pointer_node(1, shared.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
-        let result = repo
-            .prune_history_atomic(&[root_a.clone(), root_b.clone()])
-            .expect("atomic prune");
+        let result = prune(&repo, &[root_a.clone(), root_b.clone()]);
 
         assert_eq!(result.marked, 3, "root_a, root_b, and shared counted once each");
         assert_eq!(result.swept, 0);
@@ -1547,9 +1546,7 @@ mod prune_history_atomic {
         let root = put_node(&history_store, &pointer_node(0, phantom_child));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
-        let result = repo
-            .prune_history_atomic(std::slice::from_ref(&root))
-            .expect("prune must tolerate a missing subtree, not panic");
+        let result = prune(&repo, std::slice::from_ref(&root));
 
         // The walk marks the root AND the phantom child hash (so a later
         // root referencing the same phantom short-circuits), but only the
@@ -1557,6 +1554,44 @@ mod prune_history_atomic {
         assert_eq!(result.marked, 2);
         assert_eq!(result.swept, 0);
         assert!(history_store.get_one(&root.bytes()).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_pass_whose_mark_reaches_a_missing_node_deletes_nothing() {
+        let history_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+        let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+        let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+        let writer = Arc::new(KvCheckpointWriter {
+            history: history_store.clone(),
+            roots: roots_store.clone(),
+        });
+
+        let datum_key = vec![0xaa; 32];
+        let below_missing = put_node(&history_store, &leaf_node(0, vec![0x01], datum_key.clone()));
+        let (missing, _) = hash_node(&pointer_node(1, below_missing.bytes()));
+        let root = put_node(&history_store, &pointer_node(2, missing));
+        leaf_store.put_one(datum_key.clone(), vec![0x99]).unwrap();
+
+        let mut repo = empty_repository_over(history_store.clone(), roots_store, writer);
+        repo.leaf_store = leaf_store.clone();
+        let pass = repo.begin_prune_pass();
+        let result = repo
+            .prune_history_atomic_in_pass(std::slice::from_ref(&root), &pass, ColdSweep::Delete)
+            .expect("atomic prune");
+
+        assert_eq!(result.missing_nodes, 1);
+        assert_eq!(
+            (result.swept, result.cold_deleted),
+            (0, 0),
+            "a mark that stops at a missing node cannot tell what lies below it"
+        );
+        assert!(
+            history_store
+                .get_one(&below_missing.bytes())
+                .unwrap()
+                .is_some()
+        );
+        assert!(leaf_store.get_one(&datum_key).unwrap().is_some());
     }
 
     #[test]
@@ -1576,7 +1611,7 @@ mod prune_history_atomic {
         let n2 = put_node(&history_store, &pointer_node(1, n1.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
-        let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(&repo, &[]);
 
         assert_eq!(result.marked, 0);
         assert_eq!(result.swept, 2);
@@ -1589,7 +1624,7 @@ mod prune_history_atomic {
     /// This is the issue-#1061 race cause (2a): a block's new state root
     /// has been written to the trie store but the DAG has not yet caught
     /// up, so the casper-side `compute_gc_retention_roots` walk misses it.
-    /// `do_checkpoint` pins the new root; `prune_history_atomic` reads the
+    /// `do_checkpoint` pins the new root; the pass reads the
     /// pinned snapshot and marks it before sweeping.
     #[test]
     fn pinned_root_from_checkpoint_survives_sweep_with_unrelated_caller_set() {
@@ -1612,9 +1647,7 @@ mod prune_history_atomic {
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
         repo.prune_guard.pin(pinned_root.clone());
 
-        let result = repo
-            .prune_history_atomic(std::slice::from_ref(&dag_root))
-            .expect("atomic prune");
+        let result = prune(&repo, std::slice::from_ref(&dag_root));
 
         // Both subtrees survive: the caller supplied dag_root and the
         // pinned FIFO supplied pinned_root. The mark set covers all 4
@@ -1665,7 +1698,7 @@ mod prune_history_atomic {
         // Caller supplies no retention roots; only the pinned FIFO can
         // save the new state. Pre-#1061 the write would be swept and
         // the subsequent read would fail.
-        let result = next_repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(next_repo.as_ref(), &[]);
         assert!(
             result.marked >= 1,
             "pinned new root must mark at least itself (got {} marked)",
@@ -1732,7 +1765,7 @@ mod prune_history_atomic {
 
         // End-to-end: a sweep with an empty caller set sees the pin and
         // keeps the root.
-        let result = reset_repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(reset_repo.as_ref(), &[]);
         assert_eq!(result.marked, 1);
         assert_eq!(result.swept, 0);
         assert!(history_store.get_one(&empty.bytes()).unwrap().is_some());
@@ -1767,7 +1800,7 @@ mod prune_history_atomic {
         repo.prune_guard.pin(new_root.clone());
 
         // Caller supplies no roots — only the pinned FIFO retains.
-        let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(&repo, &[]);
 
         // The pinned new_root marks itself and the shared leaf; dead_root
         // is swept.
@@ -1818,7 +1851,7 @@ mod prune_history_atomic {
         // tolerant to small changes in the retention constant.
         let mut evicted_pass: Option<usize> = None;
         for pass in 1..=6 {
-            let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+            let result = prune(&repo, &[]);
             if history_store
                 .get_one(&doomed_root.bytes())
                 .unwrap()
@@ -1867,20 +1900,15 @@ mod prune_history_atomic {
         for _ in 0..8 {
             // Simulate a writer / replay pinning this same root every pass.
             repo.prune_guard.pin(root.clone());
-            let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+            let result = prune(&repo, &[]);
             assert_eq!(result.swept, 0, "refreshed pin must retain its subtree");
             assert!(history_store.get_one(&root.bytes()).unwrap().is_some());
             assert!(history_store.get_one(&leaf.bytes()).unwrap().is_some());
         }
     }
 
-    /// Issue #1098: `prune_history_atomic` returns the new observability
-    /// counters so the casper-side driver can log them. This test does
-    /// not assert exact values beyond basic shape — the unit tests on
-    /// `PruneGuard::begin_pass` and the batched sweep cover the exact
-    /// arithmetic.
     #[test]
-    fn prune_history_atomic_reports_pin_and_batch_counters() {
+    fn a_pass_reports_pin_and_batch_counters() {
         let history_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
         let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
         let writer = Arc::new(KvCheckpointWriter {
@@ -1894,7 +1922,7 @@ mod prune_history_atomic {
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
         repo.prune_guard.pin(root.clone());
 
-        let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(&repo, &[]);
         assert_eq!(result.marked, 2);
         assert_eq!(result.swept, 0);
         assert_eq!(result.pins_initial, 1);

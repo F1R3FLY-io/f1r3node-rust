@@ -186,18 +186,8 @@ pub struct CasperConf {
     )]
     pub enable_history_pruning: bool,
 
-    /// Delete `rspace/cold` entries that no live trie node references,
-    /// in place, on every history-pruning pass (issue #1181). The pass
-    /// marks the cold leaves of the trie nodes it retains; entries
-    /// outside that mark are unreferenced. When off, the pass still
-    /// counts them (`rspace_cold_gc.unreferenced`) without deleting, so
-    /// operators can watch what a sweep would remove before enabling it.
-    /// LMDB does not shrink the file — reclaimed pages are reused by
-    /// future writes, so cold stops growing unboundedly but the on-disk
-    /// footprint is set by the high-water mark.
-    ///
-    /// Shipped default off. Has no effect without
-    /// `enable-history-pruning`.
+    /// A cold entry is unreferenced when no trie node the history pass
+    /// retains holds its key as a leaf value.
     #[serde(
         rename = "enable-cold-gc-sweep",
         default = "default_enable_cold_gc_sweep"

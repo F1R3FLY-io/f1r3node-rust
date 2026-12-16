@@ -10,7 +10,7 @@
 //! reclaim existing disk.
 //!
 //! The mark-and-sweep itself lives in the rspace++ layer as
-//! `HistoryRepository::prune_history_atomic`, which runs the whole pass
+//! `HistoryRepository::prune_history_atomic_in_pass`, which runs the whole pass
 //! against the backing store. Concurrency against runtime writers is
 //! enforced on two levels: the rspace++ `PruneGuard` serialises every
 //! content-addressed write window against the sweep, and the sweep unions
@@ -40,7 +40,8 @@
 //!    live trie nodes and the cold leaves they reference, and sweeps the
 //!    trie-node env and then the cold store, taking the sweep's exclusive
 //!    lock in short bursts. Unreferenced cold entries are deleted when
-//!    `enable-cold-gc-sweep` is on and only counted otherwise.
+//!    `enable-cold-gc-sweep` is on and only counted otherwise. A mark that
+//!    reaches a trie node this node does not hold deletes nothing.
 //!
 //! ## Scope
 //!
@@ -351,8 +352,8 @@ pub fn prune_history_once(
         tracing::warn!(
             target: "f1r3.trace.history_gc",
             missing_nodes = pruned.missing_nodes,
-            "history GC: the mark walk reached trie nodes this node does not hold; the cold \
-             entries only their subtrees reference count as unreferenced"
+            "history GC: the mark walk reached trie nodes this node does not hold; the pass \
+             deletes nothing once its mark is incomplete"
         );
     }
     // Issue #1098: expose the pinned-roots view so operators can see
@@ -454,12 +455,12 @@ mod tests {
 
     /// The mark walk inside the atomic prune reaches the retained root and
     /// its descendants, and only those. Covered end-to-end through
-    /// `HistoryRepositoryImpl::prune_history_atomic` via the helper below
+    /// `HistoryRepositoryImpl::prune_history_atomic_in_pass` via the helper below
     /// — the rspace++ crate's own tests cover the atomic prune in
     /// isolation; this test pins the casper-side contract.
     #[test]
     fn mark_walk_contract_matches_reachability() {
-        // The walk is exercised via `prune_history_atomic` in the rspace++
+        // The walk is exercised via `prune_history_atomic_in_pass` in the rspace++
         // test suite. This unit-level test is a sanity check against the
         // seeded-store shape — a change that renames fields on `Item` or
         // changes the serialization contract would fail here before it

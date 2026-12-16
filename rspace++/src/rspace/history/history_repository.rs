@@ -72,10 +72,7 @@ pub trait HistoryRepository<C: Clone, P: Clone, A: Clone, K: Clone>: Send + Sync
     /// held.
     fn root_recorded(&self, root: &Blake2b256Hash) -> Result<bool, HistoryError>;
 
-    /// Raw access to the LMDB-backed trie-node store. Used by rspace-history
-    /// pruning (issue #923, Option D) to walk every node hash in the env
-    /// via `scan_page` + `delete`, after a mark walk from each retained
-    /// root has built the reachable-hash set. Exposes trie nodes only —
+    /// Raw access to the trie-node store. Exposes trie nodes only —
     /// cold-store datums/continuations and the roots store are separate
     /// environments and not accessible here.
     fn history_store(&self) -> Arc<dyn KeyValueStore>;
@@ -89,42 +86,19 @@ pub trait HistoryRepository<C: Clone, P: Clone, A: Clone, K: Clone>: Send + Sync
     /// [`prune_history_atomic_in_pass`][Self::prune_history_atomic_in_pass].
     fn begin_prune_pass(&self) -> PrunePass;
 
-    /// Atomic mark-and-sweep of the trie-node store against `retained_roots`.
-    ///
-    /// One-shot form of [`begin_prune_pass`][Self::begin_prune_pass] and
-    /// [`prune_history_atomic_in_pass`][Self::prune_history_atomic_in_pass]
-    /// that counts unreferenced cold entries without deleting them.
-    ///
-    /// Issue #1061: the implementation holds the rspace-level `PruneGuard`
-    /// exclusive side in short bursts so no runtime `do_checkpoint` or
-    /// `reset` can run its content-addressed `contains` + `put` window
-    /// while the sweep is deleting. Pre-#1061 the helper leaned on LMDB
-    /// per-write serialisation alone and lost nodes to the race between
-    /// the writer's `contains` check (which skips keys already in the
-    /// store) and its subsequent `put`.
-    ///
-    /// `retained_roots` is the caller-supplied set of roots whose subtrees
-    /// MUST survive. The implementation unions this with its `PruneGuard`
-    /// pinned-roots snapshot (recently-committed checkpoints + recent
-    /// reset targets) before the mark walk, so roots a writer committed
-    /// before the DAG caught up also survive. The casper-side caller
-    /// (`prune_history_once`) builds the caller set from
-    /// `compute_gc_retention_roots` plus the empty root.
-    ///
-    /// Returns a pair of counters so operators can see the pass's work.
-    fn prune_history_atomic(
-        &self,
-        retained_roots: &[Blake2b256Hash],
-    ) -> Result<HistoryPruneResult, HistoryError>;
-
     /// Atomic mark-and-sweep against `retained_roots` using the pin view
     /// captured by [`begin_prune_pass`][Self::begin_prune_pass].
     ///
-    /// Same mark + sweep contract as
-    /// [`prune_history_atomic`][Self::prune_history_atomic]. After the
-    /// trie-node sweep, the cold leaf store is swept against the leaves
-    /// the same mark reached: `cold` decides whether unreferenced cold
-    /// entries are deleted or only counted.
+    /// The mark unions `retained_roots` with the pass's pinned roots
+    /// (recent checkpoints and reset targets), so a root a writer committed
+    /// before the DAG reached it survives. The sweep holds the `PruneGuard`
+    /// exclusive side only in short bursts, which keeps `do_checkpoint` and
+    /// `reset` out of their content-addressed `contains` + `put` window
+    /// while it deletes. After the trie-node sweep, the cold leaf store is
+    /// swept against the leaves the same mark reached: `cold` decides
+    /// whether unreferenced cold entries are deleted or only counted. A
+    /// pass whose mark reaches a trie node the store does not hold deletes
+    /// nothing from either store.
     fn prune_history_atomic_in_pass(
         &self,
         retained_roots: &[Blake2b256Hash],
@@ -175,8 +149,8 @@ pub struct HistoryPruneResult {
     /// executed. A high count with low per-batch stalls is the shape the
     /// #1098 fix aims for; the pre-fix code held one long batch instead.
     pub batches: usize,
-    /// Trie nodes the mark walk reached but the store does not hold. The
-    /// cold entries only their subtrees reference count as unreferenced.
+    /// Trie nodes the mark walk reached but the store does not hold. Once
+    /// non-zero, the pass deletes nothing from either store.
     pub missing_nodes: usize,
     /// Cold entries scanned.
     pub cold_scanned: usize,
