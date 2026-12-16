@@ -4472,6 +4472,17 @@ tasks:
       - "Manual runs use separate concurrency groups and runner labels. They keep their artifacts without updating the scheduled dashboards."
       - "Retries keep the original routing. Release train gates keep their dedicated groups."
       - "Reports distinguish an interrupted iteration from a failed test. An interrupted run cannot pass."
+  - id: TASK-012-37
+    title: "Prevent cancelled CI runs from reporting gate failures"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/ci-cancelled-job-gate-handling
+    claimed_by: codex-session-ci-gates
+    claimed_at: 2026-12-16T00:44:22Z
+    notes: "Runs 49675548626 and 49675322612 reported gate failures after cancellation. See [workflow cancellation](ci.md#workflow-cancellation)."
+    acceptance:
+      - "The workflow tests check that cancellation stops the coverage, Casper, and integration gates, including the integration gates for forks."
+      - "On active runs, missing required coverage and failed test results still fail their checks."
 ---
 ```
 
