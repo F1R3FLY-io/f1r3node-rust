@@ -36,3 +36,44 @@
   }
 }
 ```
+
+
+## Claim CLAIM-PROTOCOL-7-ADOPTION-001
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/casper.rs",
+    "commit": "827c848418824b6e28b94d83befb299a48eb7e7b",
+    "commit_is_base": true,
+    "working_tree": true
+  },
+  "claim": "Normal startup adopts the approved version and sets the Protocol 7 policy limits.",
+  "adapter": "tlc-rocq-rust-binding",
+  "status": "discharged",
+  "evidence": {
+    "kind": "verification-report",
+    "ref": "docs/cbc-evidence/protocol-7-pr-1118.md"
+  },
+  "tiers": {
+    "refutation": "recorded",
+    "construction": "recorded",
+    "binding": "recorded"
+  },
+  "verified_at": "2026-12-03T15:55:59Z",
+  "claim_id": "CLAIM-PROTOCOL-7-ADOPTION-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "634c8f50-c743-4a5b-8432-00803c27805c",
+  "inputs": {
+    "artifact": "casper/src/rust/casper.rs",
+    "source_sha256": "383519451db749a64c30ccfdc2d6e8a0ffea1565b6105ce34d4c7f2d73fc19ae",
+    "claim": {
+      "path": "docs/claims/protocol-7-adoption.md",
+      "sha256": "b041519602548ee976dd61c6bf27a59445a61aff685f95471da44de13d70a2e3"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/protocol-7-pr-1118.md": "7ebddb6e79af66bd6e0ddcbc680d32fa43f5cf5ba241f5c6bc8ecc5bec709788"
+  }
+}
+```
