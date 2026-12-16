@@ -174,13 +174,17 @@ The Integration Pipeline does not wait for Soak Harness Tests. That job tests on
 
 ### Workflow cancellation
 
-When GitHub cancels a workflow run, Coverage Summary, Test Gate (casper), and both Integration Gate jobs stop or skip.
-The same rule applies to the integration gates for pull requests from forks.
-For example, the `ci-heavy` label can trigger a replacement run before the first run produces coverage files.
+A new pull request revision or a `ci-heavy` rerun can cancel a workflow before the tests finish.
+With `always()`, four jobs could still run and report failures caused by that cancellation.
 
-The gates use `!cancelled()` to check the workflow run.
-If the run stays active, a failed test still reaches its gate.
-Missing required coverage, a cancelled Casper shard, or a cancelled integration test still fails the corresponding check.
+- Coverage Summary found no coverage files because the test jobs stopped before upload.
+- Test Gate (casper) treated the cancelled shard matrix as a test failure.
+- Integration Gate (amd64) and Integration Gate (arm64) reported failures for cancelled tests on their respective architectures.
+
+These jobs now use `!cancelled()` so they stop or skip when GitHub cancels the workflow.
+The integration gates for pull requests from forks use the same condition.
+The gates still evaluate failed dependencies while the workflow remains active.
+They reject missing required coverage, a cancelled Casper shard, or a failed integration test.
 
 ### Unit tests and coverage
 
@@ -311,6 +315,10 @@ Membership is captured for each CI attempt. A rerun reads a new snapshot.
 GitHub documents the [team API permissions](https://docs.github.com/en/rest/teams/members#list-team-members) and [workflow run events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
 
 ### Script Tests
+
+The release workflow tests check that this job runs both the pre-push hook tests and the stack CI gate tests.
+They separately check that the local pre-push hook runs the stack CI gate tests.
+Contributors can skip local hooks, so the local check alone cannot ensure that GitHub runs both suites.
 
 The job runs these script tests:
 
