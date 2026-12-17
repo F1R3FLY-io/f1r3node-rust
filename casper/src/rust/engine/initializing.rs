@@ -900,6 +900,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                                 peer_floor,
                                 our_latest_height = our_latest,
                                 required_height = required,
+                                max_parent_depth = shard.max_parent_depth,
+                                deploy_lifespan = shard.deploy_lifespan,
                                 enable_block_store_gc = shard.enable_block_store_gc,
                                 enable_history_pruning = shard.enable_history_pruning,
                                 "Startup horizon probe: stored state is within window. \
@@ -932,6 +934,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                             peer_floor,
                             our_latest_height = our_latest,
                             required_height = required,
+                            max_parent_depth = shard.max_parent_depth,
+                            deploy_lifespan = shard.deploy_lifespan,
                             enable_block_store_gc = shard.enable_block_store_gc,
                             enable_history_pruning = shard.enable_history_pruning,
                             "Startup horizon probe: stored state is below peers' GC horizon. \

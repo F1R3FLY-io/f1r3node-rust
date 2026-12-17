@@ -672,6 +672,40 @@ pub fn launcher_with_heartbeat(
     heartbeat_signal: HeartbeatSignalRef,
     deploy_wake: bool,
 ) -> CasperLaunchImpl<TransportLayerStub> {
+    build_launcher(
+        fixture,
+        rp_conf,
+        engine_cell,
+        heartbeat_signal,
+        deploy_wake,
+        minimal_casper_conf(),
+    )
+}
+
+pub fn launcher_with_conf(
+    fixture: &TestFixture,
+    rp_conf: RPConf,
+    engine_cell: Arc<EngineCell>,
+    conf: casper::rust::casper_conf::CasperConf,
+) -> CasperLaunchImpl<TransportLayerStub> {
+    build_launcher(
+        fixture,
+        rp_conf,
+        engine_cell,
+        new_heartbeat_signal_ref(),
+        false,
+        conf,
+    )
+}
+
+fn build_launcher(
+    fixture: &TestFixture,
+    rp_conf: RPConf,
+    engine_cell: Arc<EngineCell>,
+    heartbeat_signal: HeartbeatSignalRef,
+    deploy_wake: bool,
+    conf: casper::rust::casper_conf::CasperConf,
+) -> CasperLaunchImpl<TransportLayerStub> {
     CasperLaunchImpl::new(
         fixture.transport_layer.clone(),
         rp_conf,
@@ -687,7 +721,7 @@ pub fn launcher_with_heartbeat(
         fixture.runtime_manager.clone(),
         fixture.estimator.clone(),
         fixture.ingest.clone(),
-        minimal_casper_conf(),
+        conf,
         true,
         true,
         heartbeat_signal,

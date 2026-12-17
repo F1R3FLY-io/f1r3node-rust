@@ -21,7 +21,10 @@ use prost::Message;
 use rspace_plus_plus::rspace::history::Either;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 
-use crate::engine::setup::{launcher, launcher_with_heartbeat, stored_approved_block, TestFixture};
+use crate::engine::setup::{
+    launcher, launcher_with_conf, launcher_with_heartbeat, minimal_casper_conf,
+    stored_approved_block, TestFixture,
+};
 use crate::helper::test_node::{ShardOverrides, TestNode};
 use crate::util::genesis_builder::GenesisBuilder;
 
@@ -213,6 +216,74 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
     if let Err(err) = resumed {
         panic!("the node cannot resume from its stored approved block: {err:?}");
     }
+}
+
+#[tokio::test]
+async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
+    use models::rust::casper::protocol::casper_message::{
+        ApprovedBlock, CasperMessage, FinalizedFloorSeed,
+    };
+    use shared::rust::tracing_init::EventCapture;
+
+    const WITHIN: &str = "Startup horizon probe: stored state is within window";
+    const BELOW: &str = "Startup horizon probe: stored state is below peers' GC horizon";
+
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+    let fixture = TestFixture::new().await;
+    stored_approved_block(&fixture);
+    let bootstrap = PeerNode {
+        id: NodeIdentifier {
+            key: Bytes::from_static(b"another-bootstrap"),
+        },
+        endpoint: Endpoint::new("rnode.bootstrap".to_string(), 40400, 40404),
+    };
+    let mut rp_conf = fixture.rp_conf_ask.clone();
+    rp_conf.bootstrap = Some(bootstrap.clone());
+    fixture.transport_layer.reset();
+    fixture
+        .transport_layer
+        .set_responses(|_peer, _protocol| Ok(()));
+    let mut conf = minimal_casper_conf();
+    conf.enable_block_store_gc = true;
+    conf.max_parent_depth = 100;
+    let engine_cell = Arc::new(EngineCell::init());
+    let launch = launcher_with_conf(&fixture, rp_conf, engine_cell.clone(), conf);
+    tokio::time::timeout(Duration::from_secs(60), launch.launch())
+        .await
+        .expect("launch returns")
+        .expect("launch succeeds");
+
+    let floor = FinalizedFloorSeed {
+        floor_hash: fixture.genesis.block_hash.clone(),
+        floor_number: 100,
+        frontier_hash: fixture.genesis.block_hash.clone(),
+        frontier_number: 100,
+    };
+    let approved = CasperMessage::ApprovedBlock(ApprovedBlock {
+        candidate: fixture.approved_block_candidate.clone(),
+        sigs: vec![],
+        floor_seed: Some(floor),
+    });
+    let initializing = engine_cell.get().await;
+    let restore = tokio::spawn(async move { initializing.handle(bootstrap, approved).await });
+    let decided = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if !capture.with_message(WITHIN).is_empty() || !capture.with_message(BELOW).is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    restore.abort();
+
+    assert!(decided.is_ok(), "the horizon probe made no decision");
+    assert!(
+        capture.with_message(WITHIN).is_empty() && !capture.with_message(BELOW).is_empty(),
+        "with the chain's max-parent-depth of 15 the peer floor at 100 leaves this node's latest \
+         block below the window; a local max-parent-depth of 100 must not decide it"
+    );
 }
 
 #[tokio::test]
