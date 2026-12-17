@@ -9,7 +9,8 @@ use rspace_plus_plus::rspace::history::cold_store::{
 use rspace_plus_plus::rspace::history::history_repository::HistoryRepositoryInstances;
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::history::radix_tree::{
-    ExportData, ExportDataSettings, Item, empty_node, hash_node, sequential_export, try_decode,
+    ExportByteLimit, ExportData, ExportDataSettings, Item, empty_node, hash_node,
+    sequential_export, sequential_export_within, try_decode,
 };
 use rspace_plus_plus::rspace::hot_store::{HotStoreInstances, HotStoreState};
 use rspace_plus_plus::rspace::r#match::Match;
@@ -677,10 +678,11 @@ async fn pages_of_every_take_carry_every_data_value() {
     let root = state_with_large_values(&space1).await;
     let start_path = vec![(root.clone(), None)];
     let node_count = exporter1
-        .get_page_layout(start_path.clone(), 0, 10_000)
+        .get_nodes(start_path.clone(), 0, 10_000)
         .unwrap()
-        .node_keys
-        .len() as i32;
+        .iter()
+        .filter(|node| !node.is_leaf)
+        .count() as i32;
     let (_, data) =
         RSpaceExporterItems::get_history_and_data(exporter1.clone(), start_path, 0, 10_000)
             .unwrap();
@@ -930,16 +932,7 @@ fn export_settings() -> ExportDataSettings {
     }
 }
 
-fn empty_export() -> ExportData {
-    ExportData {
-        node_prefixes: Vec::new(),
-        node_keys: Vec::new(),
-        node_values: Vec::new(),
-        leaf_prefixes: Vec::new(),
-        leaf_values: Vec::new(),
-        leaves_before_node: Vec::new(),
-    }
-}
+fn empty_export() -> ExportData { ExportData::default() }
 
 fn reader(store: &NodeStore) -> NodeReader {
     let store = store.clone();
@@ -1019,6 +1012,98 @@ fn an_export_from_an_unknown_path_or_a_missing_node_is_an_error() {
         export(&store, None),
         Err(RadixTreeError::MissingNode { ptr }) if ptr.bytes() == root
     ));
+}
+
+fn leaf_data_of(leaf: &ByteVector) -> ByteVector {
+    vec![leaf[0]; 64 + (leaf[1] as usize % 8) * 300]
+}
+
+#[test]
+fn a_byte_bounded_page_reads_each_item_once_and_equals_the_plain_page_of_its_take() {
+    let (root, store) = radix_tree_of(2_000);
+    let mut expected = empty_export();
+    depth_first(&root, Vec::new(), &store, &mut expected);
+    let item_bytes = |values: &[ByteVector]| -> u64 {
+        values
+            .iter()
+            .map(|value| value.len() as u64 + STORE_ITEM_OVERHEAD_BYTES)
+            .sum()
+    };
+
+    for max_bytes in [1, 4_000, 40_000, u64::MAX] {
+        for take in [1, 2, 7, 64, 100_000] {
+            let mut joined = empty_export();
+            let mut last_prefix = None;
+            loop {
+                let node_reads = std::cell::RefCell::new(HashMap::<ByteVector, usize>::new());
+                let mut leaf_reads = HashMap::<ByteVector, usize>::new();
+                let (page, next) = sequential_export_within(
+                    root.clone(),
+                    last_prefix.clone(),
+                    0,
+                    take,
+                    |key: &ByteVector| {
+                        *node_reads.borrow_mut().entry(key.clone()).or_default() += 1;
+                        Ok(store.get(key).cloned())
+                    },
+                    export_settings(),
+                    ExportByteLimit {
+                        max_bytes,
+                        item_overhead: STORE_ITEM_OVERHEAD_BYTES,
+                        read_leaf_data: Box::new(|keys: &[ByteVector]| {
+                            for key in keys {
+                                *leaf_reads.entry(key.clone()).or_default() += 1;
+                            }
+                            Ok(keys.iter().map(|key| Some(leaf_data_of(key))).collect())
+                        }),
+                    },
+                )
+                .unwrap();
+                let case = format!("budget {max_bytes}, take {take}, page from {last_prefix:?}");
+                assert!(node_reads.borrow().values().all(|reads| *reads == 1), "{case}");
+                assert!(leaf_reads.values().all(|reads| *reads == 1), "{case}");
+
+                let page_take = page.page_take.unwrap_or(take);
+                assert!((1..=take).contains(&page_take), "{case}");
+                let (plain, plain_next) = sequential_export(
+                    root.clone(),
+                    last_prefix.clone(),
+                    0,
+                    page_take,
+                    reader(&store),
+                    export_settings(),
+                )
+                .unwrap();
+                assert_eq!(page.node_keys, plain.node_keys, "{case}");
+                assert_eq!(page.leaf_values, plain.leaf_values, "{case}");
+                assert_eq!(next, plain_next, "{case}");
+                let data: Vec<ByteVector> = page.leaf_data.iter().flatten().cloned().collect();
+                assert_eq!(
+                    data,
+                    page.leaf_values
+                        .iter()
+                        .map(leaf_data_of)
+                        .collect::<Vec<_>>(),
+                    "{case}"
+                );
+                if page.node_keys.len() > 1 {
+                    assert!(
+                        item_bytes(&page.node_values) + item_bytes(&data) <= max_bytes,
+                        "{case}"
+                    );
+                }
+
+                joined.node_keys.extend(page.node_keys);
+                joined.leaf_values.extend(page.leaf_values);
+                if next.is_none() {
+                    break;
+                }
+                last_prefix = next;
+            }
+            assert_eq!(joined.node_keys, expected.node_keys, "budget {max_bytes}, take {take}");
+            assert_eq!(joined.leaf_values, expected.leaf_values, "budget {max_bytes}, take {take}");
+        }
+    }
 }
 
 #[test]

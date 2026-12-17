@@ -33,19 +33,21 @@ pub trait TrieExporter {
     // Get data values / from leaf nodes in the trie
     fn get_data_items(&self, keys: Vec<KeyHash>) -> Result<Vec<(KeyHash, Value)>, KvStoreError>;
 
-    fn get_page_layout(
+    fn get_page_within(
         &self,
         start_path: NodePath,
         skip: i32,
         take: i32,
-    ) -> Result<PageLayout, RadixTreeError>;
+        max_bytes: u64,
+    ) -> Result<Option<ExportedPage>, RadixTreeError>;
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PageLayout {
-    pub node_keys: Vec<KeyHash>,
-    pub leaf_keys: Vec<KeyHash>,
-    pub leaves_before_node: Vec<usize>,
+pub struct ExportedPage {
+    pub history: Vec<(KeyHash, Value)>,
+    pub data: Vec<(KeyHash, Value)>,
+    pub last_path: NodePath,
+    pub page_take: Option<i32>,
 }
 
 #[derive(Clone)]

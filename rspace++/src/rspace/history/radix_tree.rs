@@ -1,6 +1,6 @@
 // See rspace/src/main/scala/coop/rchain/rspace/history/RadixTree.scala
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use dashmap::DashMap;
@@ -304,32 +304,74 @@ fn byte_to_int(b: u8) -> usize { b as usize & 0xff }
  * @param leafPrefixes Leaf prefixes
  * @param leafValues Leaf values (it's pointer for data in datastore)
  */
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ExportData {
     pub node_prefixes: Vec<ByteVector>,
     pub node_keys: Vec<ByteVector>,
     pub node_values: Vec<ByteVector>,
     pub leaf_prefixes: Vec<ByteVector>,
     pub leaf_values: Vec<ByteVector>,
-    pub leaves_before_node: Vec<usize>,
+    pub leaf_data: Vec<Option<ByteVector>>,
+    pub page_take: Option<i32>,
 }
 
-impl ExportData {
-    fn new(
-        node_prefixes: Vec<ByteVector>,
-        node_keys: Vec<ByteVector>,
-        node_values: Vec<ByteVector>,
-        leaf_prefixes: Vec<ByteVector>,
-        leaf_values: Vec<ByteVector>,
-    ) -> Self {
-        ExportData {
-            node_prefixes,
-            node_keys,
-            node_values,
-            leaf_prefixes,
-            leaf_values,
-            leaves_before_node: Vec::new(),
+pub type LeafDataReader<'a> =
+    Box<dyn FnMut(&[ByteVector]) -> Result<Vec<Option<ByteVector>>, RadixTreeError> + 'a>;
+
+pub struct ExportByteLimit<'a> {
+    pub max_bytes: u64,
+    pub item_overhead: u64,
+    pub read_leaf_data: LeafDataReader<'a>,
+}
+
+struct PageBudget<'a> {
+    limit: ExportByteLimit<'a>,
+    seen: HashSet<(ByteVector, bool)>,
+    bytes: u64,
+    nodes: Vec<(ByteVector, usize)>,
+}
+
+impl PageBudget<'_> {
+    fn item_cost(&mut self, key: &ByteVector, is_leaf: bool, value: Option<&ByteVector>) -> u64 {
+        match value {
+            Some(value) if self.seen.insert((key.clone(), is_leaf)) => {
+                value.len() as u64 + self.limit.item_overhead
+            }
+            _ => 0,
         }
+    }
+
+    fn read_pending_leaves(&mut self, exp_data: &mut ExportData) -> Result<u64, RadixTreeError> {
+        let keys = &exp_data.leaf_values[exp_data.leaf_data.len()..];
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        let values = (self.limit.read_leaf_data)(keys)?;
+        if values.len() != keys.len() {
+            return Err(RadixTreeError::KeyNotFound(format!(
+                "Export error: {} data values read for {} leaves.",
+                values.len(),
+                keys.len()
+            )));
+        }
+        let cost = keys
+            .iter()
+            .zip(values.iter())
+            .map(|(key, value)| self.item_cost(key, true, value.as_ref()))
+            .sum();
+        exp_data.leaf_data.extend(values);
+        Ok(cost)
+    }
+
+    fn cut(&self, exp_data: &mut ExportData, keep: usize) -> ByteVector {
+        let (prefix, leaves) = self.nodes[keep - 1].clone();
+        exp_data.node_prefixes.truncate(keep);
+        exp_data.node_keys.truncate(keep);
+        exp_data.node_values.truncate(keep);
+        exp_data.leaf_prefixes.truncate(leaves);
+        exp_data.leaf_values.truncate(leaves);
+        exp_data.leaf_data.truncate(leaves);
+        prefix
     }
 }
 
@@ -392,6 +434,52 @@ pub(crate) fn sequential_export_with_lookup(
     get_node_data_from_store: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
     settings: ExportDataSettings,
 ) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
+    export_pages(
+        root_hash,
+        last_prefix,
+        skip_size,
+        take_size,
+        get_node_data_from_store,
+        settings,
+        None,
+    )
+}
+
+pub fn sequential_export_within(
+    root_hash: ByteVector,
+    last_prefix: Option<ByteVector>,
+    skip_size: i32,
+    take_size: i32,
+    get_node_data_from_store: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
+    settings: ExportDataSettings,
+    limit: ExportByteLimit<'_>,
+) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
+    let settings = ExportDataSettings {
+        flag_node_keys: true,
+        flag_node_values: true,
+        flag_leaf_values: true,
+        ..settings
+    };
+    export_pages(
+        root_hash,
+        last_prefix,
+        skip_size,
+        take_size,
+        get_node_data_from_store,
+        settings,
+        Some(limit),
+    )
+}
+
+fn export_pages(
+    root_hash: ByteVector,
+    last_prefix: Option<ByteVector>,
+    skip_size: i32,
+    take_size: i32,
+    get_node_data_from_store: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
+    settings: ExportDataSettings,
+    limit: Option<ExportByteLimit<'_>>,
+) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
     struct NodeData {
         prefix: ByteVector,
         decoded: Node,
@@ -409,7 +497,13 @@ pub(crate) fn sequential_export_with_lookup(
         )));
     }
 
-    let mut exp_data = ExportData::new(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut exp_data = ExportData::default();
+    let mut budget = limit.map(|limit| PageBudget {
+        limit,
+        seen: HashSet::new(),
+        bytes: 0,
+        nodes: Vec::new(),
+    });
 
     let Some(root_node_ser) = get_node_data_from_store(&root_hash)? else {
         return Err(RadixTreeError::MissingNode {
@@ -465,7 +559,11 @@ pub(crate) fn sequential_export_with_lookup(
         if skip > 0 {
             skip -= 1;
         } else {
-            exp_data.leaves_before_node.push(leaf_count);
+            if let Some(budget) = budget.as_mut() {
+                let cost = budget.item_cost(&root_hash, false, Some(&root_node_ser));
+                budget.bytes = budget.bytes.saturating_add(cost);
+                budget.nodes.push((Vec::new(), leaf_count));
+            }
             if settings.flag_node_prefixes {
                 exp_data.node_prefixes.push(Vec::new());
             }
@@ -480,7 +578,7 @@ pub(crate) fn sequential_export_with_lookup(
     }
 
     while let Some(current) = path.last_mut() {
-        if (skip, take) == (0, 0) {
+        if (skip, take) == (0, 0) && budget.as_ref().is_none_or(|budget| budget.nodes.is_empty()) {
             return Ok((exp_data, Some(current.prefix.clone())));
         }
 
@@ -520,6 +618,12 @@ pub(crate) fn sequential_export_with_lookup(
                 }
             }
             Item::NodePtr { prefix, ptr } => {
+                if (skip, take) == (0, 0) {
+                    if let Some(budget) = budget.as_ref() {
+                        let cursor = budget.cut(&mut exp_data, budget.nodes.len());
+                        return Ok((exp_data, Some(cursor)));
+                    }
+                }
                 let Some(child_ser) = get_node_data_from_store(ptr)? else {
                     return Err(RadixTreeError::MissingNode {
                         ptr: Blake2b256Hash::from_bytes(ptr.clone()),
@@ -531,7 +635,20 @@ pub(crate) fn sequential_export_with_lookup(
                 if skip > 0 {
                     skip -= 1;
                 } else {
-                    exp_data.leaves_before_node.push(leaf_count);
+                    if let Some(budget) = budget.as_mut() {
+                        let cost = budget
+                            .read_pending_leaves(&mut exp_data)?
+                            .saturating_add(budget.item_cost(ptr, false, Some(&child_ser)));
+                        let bytes = budget.bytes.saturating_add(cost);
+                        if !budget.nodes.is_empty() && bytes > budget.limit.max_bytes {
+                            let keep = budget.nodes.len();
+                            let cursor = budget.cut(&mut exp_data, keep);
+                            exp_data.page_take = Some(keep as i32);
+                            return Ok((exp_data, Some(cursor)));
+                        }
+                        budget.bytes = bytes;
+                        budget.nodes.push((child_prefix.clone(), leaf_count));
+                    }
                     if settings.flag_node_prefixes {
                         exp_data.node_prefixes.push(child_prefix.clone());
                     }
@@ -552,6 +669,25 @@ pub(crate) fn sequential_export_with_lookup(
         }
     }
 
+    let Some(mut budget) = budget else {
+        return Ok((exp_data, None));
+    };
+    let emitted = budget.nodes.len();
+    if take == 0 && emitted > 0 {
+        if emitted > 1 {
+            let cursor = budget.cut(&mut exp_data, emitted - 1);
+            exp_data.page_take = Some(emitted as i32 - 1);
+            return Ok((exp_data, Some(cursor)));
+        }
+        let cursor = budget.cut(&mut exp_data, emitted);
+        return Ok((exp_data, Some(cursor)));
+    }
+    let trailing = budget.read_pending_leaves(&mut exp_data)?;
+    if emitted > 1 && budget.bytes.saturating_add(trailing) > budget.limit.max_bytes {
+        let cursor = budget.cut(&mut exp_data, emitted - 1);
+        exp_data.page_take = Some(emitted as i32 - 1);
+        return Ok((exp_data, Some(cursor)));
+    }
     Ok((exp_data, None))
 }
 

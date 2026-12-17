@@ -6,7 +6,7 @@ use crate::rspace::errors::RadixTreeError;
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::history::instances::radix_history::RadixHistory;
 use crate::rspace::shared::trie_exporter::{
-    KeyHash, NodePath, PageLayout, TrieExporter, TrieNode, Value,
+    ExportedPage, KeyHash, NodePath, TrieExporter, TrieNode, Value,
 };
 use crate::rspace::state::rspace_exporter::{RSpaceExporter, RSpaceExporterInstance};
 
@@ -70,17 +70,28 @@ impl TrieExporter for RSpaceExporterImpl {
         self.get_items(self.source_history_store.clone(), keys)
     }
 
-    fn get_page_layout(
+    fn get_page_within(
         &self,
         start_path: NodePath,
         skip: i32,
         take: i32,
-    ) -> Result<PageLayout, RadixTreeError> {
+        max_bytes: u64,
+    ) -> Result<Option<ExportedPage>, RadixTreeError> {
         let source_trie_store = RadixHistory::create_store(self.source_history_store.clone());
+        let source_value_store = self.source_value_store.clone();
 
-        RSpaceExporterInstance::try_page_layout_with_lookup(start_path, skip, take, |key| {
-            source_trie_store.get_one(key).map_err(RadixTreeError::from)
-        })
+        RSpaceExporterInstance::try_export_page_with_lookup(
+            start_path,
+            skip,
+            take,
+            max_bytes,
+            |key| source_trie_store.get_one(key).map_err(RadixTreeError::from),
+            move |keys| {
+                source_value_store
+                    .get(&keys.to_vec())
+                    .map_err(RadixTreeError::KvStoreError)
+            },
+        )
     }
 
     fn get_data_items(
