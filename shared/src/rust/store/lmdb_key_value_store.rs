@@ -230,6 +230,7 @@ impl KeyValueStore for LmdbKeyValueStore {
 
 /// One store's worth of key/value pairs to write, paired with the store to write them to.
 pub type StoreWrite<'a> = (&'a dyn KeyValueStore, Vec<(ByteBuffer, ByteBuffer)>);
+pub type StoreDelete<'a> = (&'a dyn KeyValueStore, Vec<ByteBuffer>);
 
 type LmdbStoreWrite<'a> = (&'a LmdbKeyValueStore, &'a Vec<(ByteBuffer, ByteBuffer)>);
 
@@ -292,6 +293,62 @@ pub fn batched_put(writes: Vec<StoreWrite<'_>>) -> Result<(), KvStoreError> {
         }
         Ok(())
     }
+}
+
+pub fn batched_mutate(
+    writes: Vec<StoreWrite<'_>>,
+    deletes: Vec<StoreDelete<'_>>,
+) -> Result<(), KvStoreError> {
+    let any_lmdb = writes
+        .iter()
+        .map(|(store, _)| *store)
+        .chain(deletes.iter().map(|(store, _)| *store))
+        .any(|store| store.as_any().is::<LmdbKeyValueStore>());
+    let lmdb_stores: Option<Vec<&LmdbKeyValueStore>> = writes
+        .iter()
+        .map(|(store, _)| store.as_any().downcast_ref::<LmdbKeyValueStore>())
+        .chain(
+            deletes
+                .iter()
+                .map(|(store, _)| store.as_any().downcast_ref::<LmdbKeyValueStore>()),
+        )
+        .collect();
+    if let Some(stores) = lmdb_stores {
+        if stores
+            .windows(2)
+            .all(|pair| Arc::ptr_eq(&pair[0].env, &pair[1].env))
+        {
+            if let Some(first) = stores.first() {
+                let mut txn = first.env.write_txn()?;
+                for (store, keys) in &deletes {
+                    let db = store.as_any().downcast_ref::<LmdbKeyValueStore>().unwrap();
+                    for key in keys {
+                        db.db.delete(&mut txn, key)?;
+                    }
+                }
+                for (store, pairs) in &writes {
+                    let db = store.as_any().downcast_ref::<LmdbKeyValueStore>().unwrap();
+                    for (key, value) in pairs {
+                        db.db.put(&mut txn, key, value)?;
+                    }
+                }
+                txn.commit()?;
+                return Ok(());
+            }
+        }
+    }
+    if any_lmdb {
+        return Err(KvStoreError::InvalidArgument(
+            "batched_mutate requires one shared LMDB environment".into(),
+        ));
+    }
+    for (store, keys) in deletes {
+        store.delete(keys)?;
+    }
+    for (store, pairs) in writes {
+        store.put(pairs)?;
+    }
+    Ok(())
 }
 
 impl LmdbKeyValueStore {
@@ -474,6 +531,63 @@ mod batched_put_tests {
 
         assert_eq!(a.get_one(&b"k1".to_vec()).unwrap(), Some(b"v1".to_vec()));
         assert_eq!(b.get_one(&b"k2".to_vec()).unwrap(), Some(b"v2".to_vec()));
+    }
+
+    #[test]
+    fn failed_second_store_write_rolls_back_first_store() {
+        let env = open_env();
+        let refcounts = open_store(&env, "refcounts");
+        let retained = open_store(&env, "retained");
+        let result = batched_mutate(
+            vec![
+                (&refcounts, vec![(b"leaf".to_vec(), b"1".to_vec())]),
+                (&retained, vec![(vec![0xAA; 1024], Vec::new())]),
+            ],
+            Vec::new(),
+        );
+        assert!(result.is_err());
+        assert_eq!(refcounts.get_one(&b"leaf".to_vec()).unwrap(), None);
+        assert!(retained.to_map().unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_write_rolls_back_prior_delete() {
+        let env = open_env();
+        let refcounts = open_store(&env, "refcounts");
+        let retained = open_store(&env, "retained");
+        refcounts.put_one(b"leaf".to_vec(), b"1".to_vec()).unwrap();
+        retained.put_one(b"root".to_vec(), Vec::new()).unwrap();
+        let result = batched_mutate(
+            vec![(&retained, vec![(vec![0xAA; 1024], Vec::new())])],
+            vec![(&refcounts, vec![b"leaf".to_vec()])],
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            refcounts.get_one(&b"leaf".to_vec()).unwrap(),
+            Some(b"1".to_vec())
+        );
+        assert_eq!(
+            retained.get_one(&b"root".to_vec()).unwrap(),
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn cross_env_mutation_rejects_before_writing() {
+        let env_a = open_env();
+        let env_b = open_env();
+        let refcounts = open_store(&env_a, "refcounts");
+        let retained = open_store(&env_b, "retained");
+        let result = batched_mutate(
+            vec![
+                (&refcounts, vec![(b"leaf".to_vec(), b"1".to_vec())]),
+                (&retained, vec![(b"root".to_vec(), Vec::new())]),
+            ],
+            Vec::new(),
+        );
+        assert!(result.is_err());
+        assert_eq!(refcounts.get_one(&b"leaf".to_vec()).unwrap(), None);
+        assert_eq!(retained.get_one(&b"root".to_vec()).unwrap(), None);
     }
 
     #[test]

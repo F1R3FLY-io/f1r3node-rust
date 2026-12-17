@@ -652,6 +652,73 @@ mod tests {
     }
 
     #[test]
+    fn run_port_flags_override_config_only_when_supplied() {
+        let defaults = crate::rust::configuration::EMBEDDED_DEFAULTS;
+        let custom = r#"
+            protocol-server.port = 20400
+            peers-discovery.port = 20404
+            api-server {
+                port-grpc-external = 20401
+                port-grpc-internal = 20402
+                port-http = 20403
+                port-admin-http = 20405
+            }
+        "#;
+        let load = |custom: &str| -> NodeConf {
+            hocon::HoconLoader::new()
+                .load_str(defaults)
+                .unwrap()
+                .load_str(custom)
+                .unwrap()
+                .resolve()
+                .unwrap()
+        };
+        let ports = |config: &NodeConf| {
+            (
+                config.protocol_server.port,
+                config.peers_discovery.port,
+                config.api_server.port_grpc_external,
+                config.api_server.port_grpc_internal,
+                config.api_server.port_http,
+                config.api_server.port_admin_http,
+            )
+        };
+
+        let mut configured = load(custom);
+        configured.override_config_values(Options::try_parse_from(["rnode", "run"]).unwrap());
+        assert_eq!(
+            ports(&configured),
+            (20400, 20404, 20401, 20402, 20403, 20405)
+        );
+
+        let mut defaulted = load("");
+        defaulted.override_config_values(Options::try_parse_from(["rnode", "run"]).unwrap());
+        assert_eq!(
+            ports(&defaulted),
+            (40400, 40404, 40401, 40402, 40403, 40405)
+        );
+
+        let mut overridden = load(custom);
+        overridden.override_config_values(
+            Options::try_parse_from([
+                "rnode",
+                "run",
+                "--protocol-port=30400",
+                "--discovery-port=30404",
+                "--api-port-grpc-external=30401",
+                "--api-port-grpc-internal=30402",
+                "--api-port-http=30403",
+                "--api-port-admin-http=30405",
+            ])
+            .unwrap(),
+        );
+        assert_eq!(
+            ports(&overridden),
+            (30400, 30404, 30401, 30402, 30403, 30405)
+        );
+    }
+
+    #[test]
     fn test_cli_options_override_defaults() {
         // Create CLI options that mirror the Scala test
         let options = Options {
@@ -841,6 +908,7 @@ mod tests {
             },
             storage: crate::rust::configuration::model::Storage {
                 data_dir: PathBuf::from("/var/lib/rnode"),
+                cold_store_compression: false,
                 file_io_provisioning: Default::default(),
                 cli_oracle_static_files: Vec::new(),
                 cli_oracle_static_dirs: Vec::new(),
