@@ -33,8 +33,9 @@ on:
         type: string
       duration:
         description: >-
-          Select a legacy schedule window or an explicit campaign stage.
-          The campaign baseline requires 86400 workload seconds.
+          Select a legacy window (daily-24h runs for 22 hours, weekend-60h for 60 hours)
+          or a campaign stage. The campaign baseline requires 86400 workload seconds.
+          Manual runs without a gate keep reports in artifacts and leave scheduled dashboards unchanged.
         required: true
         default: daily-24h
         type: choice
@@ -84,8 +85,8 @@ on:
         type: string
       restart_of_run_id:
         description: >-
-          Candidate restart mode only: run id of the original candidate soak
-          this run continues. The schedule gate verifies that run's
+          Run ID of the original soak. Scheduled retries inherit its slot.
+          For a candidate restart the schedule gate verifies the original
           soak-window artifact (same candidate_tag, retry_attempt 0, and
           end_epoch equal to window_end_epoch) before it accepts the restart.
         required: false
@@ -117,8 +118,9 @@ on:
           ca-item soaks a ca/ pull request head for 22h and posts
           "Soak Gate (22h)". ca-release soaks a ca-release commit for 60h and
           posts "Soak Gate (60h)". target_ref must be a commit SHA. A gate run
-          has its own concurrency group and runner label, and it publishes no
-          dashboard series.
+          has its own concurrency group and runner label. A ca-item run
+          publishes no dashboard series. A ca-release run publishes the
+          ca-release series.
         required: false
         default: ""
         type: string
@@ -534,11 +536,14 @@ jobs:
       # dashboard instead of being silently masked by the cron fallback — the
       # 2026-08-04..11 outage went unnoticed for a week exactly this way.
       trigger_source: ${{ steps.resolve.outputs.trigger_source }}
+      manual_group: ${{ steps.resolve.outputs.manual_group }}
       slot_delay_seconds: ${{ steps.resolve.outputs.slot_delay_seconds }}
       # weekend | daily. Selects which published series this run appends to;
       # the two are kept in separate files so the week-over-week regression
       # gate never compares a 22h daily against a 60h weekend baseline.
       kind: ${{ steps.resolve.outputs.kind }}
+      publish_series: ${{ steps.resolve.outputs.publish_series }}
+      publish_suffix: ${{ steps.resolve.outputs.publish_suffix }}
       # Epoch second the run's window ends at. retry_within_window anchors a
       # restarted run to this instant so it conforms to the original slot.
       end_epoch: ${{ steps.resolve.outputs.end_epoch }}
@@ -1177,9 +1182,47 @@ jobs:
               exit 1
             fi
           fi
+          manual_group=""
+          if [ "$trigger_source" = manual ] && [ -z "${INPUT_GATE:-}" ]; then
+            manual_group="manual-$GITHUB_RUN_ID"
+            if [ -n "$INPUT_WINDOW_END" ] && [ -z "${INPUT_CANDIDATE_TAG:-}" ] &&
+               [ "${GITHUB_ACTOR:-}" = 'github-actions[bot]' ] && [[ "${INPUT_RESTART_OF_RUN_ID:-}" =~ ^[1-9][0-9]*$ ]]; then
+              original_slot=$((INPUT_WINDOW_END - window_nominal))
+              parent_api="repos/$GITHUB_REPOSITORY/actions/runs/$INPUT_RESTART_OF_RUN_ID"
+              expected_target=dev
+              [ "$kind" != weekend ] || expected_target=master
+              if ! parent="$(gh api "$parent_api")"; then
+                echo "::warning::Cannot verify the original soak. Keep this retry isolated from scheduled runs."
+              elif [ "$target_ref" = "$expected_target" ] &&
+                jq -e --arg ref "$GITHUB_REF_NAME" --arg title "Merge Recovery Soak [scheduled:$original_slot]" '
+                  .path == ".github/workflows/merge-recovery-soak.yml" and .head_branch == $ref
+                  and (.event == "schedule" or (.event == "workflow_dispatch" and .display_title == $title))
+                ' <<<"$parent" >/dev/null; then
+                if gh api "$parent_api/jobs?per_page=100" |
+                  jq -e --arg expected "Restart Failed Soak In Window [$kind:$INPUT_WINDOW_END]" '
+                    any(.jobs[]; .name == $expected and
+                      (.status == "in_progress" or .conclusion == "success"))
+                  ' >/dev/null; then
+                  manual_group=""
+                else
+                  echo "::warning::Cannot confirm the scheduled retry window. Keep this retry isolated."
+                fi
+              fi
+            fi
+          fi
+          publish_series="$kind"
+          publish_suffix=""
+          [ "$kind" != "daily" ] || publish_suffix="-daily"
+          if [ "${INPUT_GATE:-}" = "ca-release" ]; then
+            publish_series="ca-release"
+            publish_suffix="-ca-release"
+          fi
           {
             echo "should_run=$should_run"
+            echo "manual_group=$manual_group"
             echo "duration_seconds=$duration_seconds"
+            echo "publish_series=$publish_series"
+            echo "publish_suffix=$publish_suffix"
             echo "target_ref=$target_ref"
             echo "target_sha=$target_sha"
             echo "trigger_source=${trigger_source:-manual}"
@@ -1437,12 +1480,8 @@ jobs:
     # this; a hung launch job would not.
     timeout-minutes: ${{ needs.schedule_gate.outputs.preflight_only == 'true' && 30 || 60 }}
     # The label the soak runner registers under, and the soak job's runs-on.
-    # Every daily and weekend run shares f1r3fly-rust-soak, because at most
-    # one of each runs at a time. Release train gate runs (issue #791) run in
-    # parallel, one per pull request, so each one gets a label of its own run.
-    # Otherwise one gate run's soak job could start on another run's VM.
     env:
-      SOAK_LABEL: ${{ needs.schedule_gate.outputs.gate != '' && format('f1r3fly-rust-soak-run-{0}', github.run_id) || 'f1r3fly-rust-soak' }}
+      SOAK_LABEL: ${{ needs.schedule_gate.outputs.manual_group && format('f1r3fly-rust-soak-{0}', needs.schedule_gate.outputs.manual_group) || needs.schedule_gate.outputs.gate != '' && format('f1r3fly-rust-soak-run-{0}', github.run_id) || 'f1r3fly-rust-soak' }}
     outputs:
       runner_label: ${{ steps.label.outputs.runner_label }}
     concurrency:
@@ -1456,7 +1495,7 @@ jobs:
       # each ca/ pull request has its own group, so item soaks run in
       # parallel, and ca-release has one group. A newer soak of the same pull
       # request or of ca-release replaces the older one.
-      group: merge-recovery-soak-${{ needs.schedule_gate.outputs.preflight_only == 'true' && format('preflight-only-{0}', github.run_id) || needs.schedule_gate.outputs.gate == 'ca-item' && format('ca-item-{0}', needs.schedule_gate.outputs.gate_pr) || needs.schedule_gate.outputs.gate == 'ca-release' && 'ca-release' || needs.schedule_gate.outputs.kind }}
+      group: merge-recovery-soak-${{ needs.schedule_gate.outputs.preflight_only == 'true' && format('preflight-only-{0}', github.run_id) || needs.schedule_gate.outputs.gate == 'ca-item' && format('ca-item-{0}', needs.schedule_gate.outputs.gate_pr) || needs.schedule_gate.outputs.gate == 'ca-release' && 'ca-release' || needs.schedule_gate.outputs.manual_group || needs.schedule_gate.outputs.kind }}
       cancel-in-progress: true
     steps:
       - name: Record the soak runner label
@@ -1782,7 +1821,7 @@ jobs:
           rm -rf ~/.oci
 
   retry_within_window:
-    name: Restart Failed Soak In Window
+    name: Restart Failed Soak In Window [${{ needs.schedule_gate.outputs.kind }}:${{ needs.schedule_gate.outputs.end_epoch }}]
     needs: [schedule_gate, launch_runner, soak]
     # Restart only on infrastructure death: the launch never delivered a
     # runner, or the soak job ended without reaching its completion marker
@@ -1896,12 +1935,7 @@ jobs:
       instance_id: ${{ steps.selftag.outputs.instance_id }}
       preflight: ${{ steps.integration_preflight.outputs.result }}
       telemetry_reset: ${{ steps.reset_telemetry.outcome }}
-      # pass, regress, or empty. soak_gate_finalize reads it.
       verdict: ${{ steps.verdict.outputs.verdict }}
-    # actions: write is needed only so a segment can dispatch the checkpoint
-    # publish workflow. Without it `gh workflow run` is rejected and — because
-    # that dispatch is deliberately fail-soft — checkpoints would silently
-    # never publish while the soak still reported success.
     permissions:
       contents: read
       actions: write
@@ -1919,13 +1953,15 @@ jobs:
       # Same preflight-only carve-out as the launch job: a per-run group so
       # a diagnostic preflight and the scheduled series never cancel each
       # other.
-      group: merge-recovery-soak-${{ needs.schedule_gate.outputs.preflight_only == 'true' && format('preflight-only-{0}', github.run_id) || needs.schedule_gate.outputs.gate == 'ca-item' && format('ca-item-{0}', needs.schedule_gate.outputs.gate_pr) || needs.schedule_gate.outputs.gate == 'ca-release' && 'ca-release' || needs.schedule_gate.outputs.kind }}
+      group: merge-recovery-soak-${{ needs.schedule_gate.outputs.preflight_only == 'true' && format('preflight-only-{0}', github.run_id) || needs.schedule_gate.outputs.gate == 'ca-item' && format('ca-item-{0}', needs.schedule_gate.outputs.gate_pr) || needs.schedule_gate.outputs.gate == 'ca-release' && 'ca-release' || needs.schedule_gate.outputs.manual_group || needs.schedule_gate.outputs.kind }}
       cancel-in-progress: true
     # A composite action cannot read the vars context, so the soak-segment
     # action inherits this value from the job. The node I/O sampler
     # (scripts/bench/sample-node-io.sh, issue #24) runs only when the
     # repository variable SOAK_IO_DIAGNOSTICS is 1.
     env:
+      SOAK_CHECKPOINT_FUNCTION_ID: ${{ vars.SOAK_CHECKPOINT_FUNCTION_ID }}
+      SOAK_MANUAL_GROUP: ${{ needs.schedule_gate.outputs.manual_group }}
       SOAK_IO_DIAGNOSTICS: ${{ vars.SOAK_IO_DIAGNOSTICS == '1' && '1' || '0' }}
     steps:
       - name: Record soak job start
@@ -2443,7 +2479,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak segment 2
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success')) && needs.schedule_gate.outputs.checkpoint_2 != ''
@@ -2470,7 +2505,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak segment 3
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success')) && needs.schedule_gate.outputs.checkpoint_3 != ''
@@ -2497,7 +2531,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak segment 4
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success')) && needs.schedule_gate.outputs.checkpoint_4 != ''
@@ -2524,7 +2557,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak segment 5
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success')) && needs.schedule_gate.outputs.checkpoint_5 != ''
@@ -2551,7 +2583,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       - name: Soak final segment
         if: always() && needs.schedule_gate.outputs.preflight_only != 'true' && (needs.schedule_gate.outputs.canary == 'true' || needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (steps.integration_preflight.outputs.result == 'passed' && steps.reset_telemetry.outcome == 'success'))
@@ -2591,7 +2622,6 @@ jobs:
           node_repo_dir: ${{ github.workspace }}/node-under-test
           system_integration_dir: ${{ github.workspace }}/system-integration
           node_image: ${{ env.DOCKER_IMAGE_NAME }}:latest
-          gh_token: ${{ github.token }}
 
       # Runs for dailies too. The aggregator needs no benchmark segments — it
       # emits the passive rollup with a null `active` block — and without this
@@ -2607,28 +2637,37 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           SOAK_KIND: ${{ needs.schedule_gate.outputs.kind }}
+          SOAK_SERIES: ${{ needs.schedule_gate.outputs.publish_series }}
           DURATION_SECONDS: ${{ steps.capacity.outputs.remaining_seconds || steps.integration_preflight.outputs.remaining_seconds || needs.schedule_gate.outputs.duration_seconds }}
           RETRY_ATTEMPT: ${{ needs.schedule_gate.outputs.retry_attempt }}
           WINDOW_SECONDS: ${{ needs.schedule_gate.outputs.kind == 'weekend' && '216000' || '79200' }}
           DASHBOARD_URL: https://f1r3fly-io.github.io/f1r3node-rust/
-          # Non-empty value must be the truthy branch: GitHub treats '' as
-          # false, so `kind == 'weekend' && '' || '-daily'` would yield
-          # '-daily' for BOTH series.
-          SERIES_SUFFIX: ${{ needs.schedule_gate.outputs.kind == 'daily' && '-daily' || '' }}
+          SERIES_SUFFIX: ${{ needs.schedule_gate.outputs.publish_suffix }}
+          BASELINE_LOOKUP_REQUIRED: ${{ needs.schedule_gate.outputs.gate == '' && 'true' || 'false' }}
         run: |
           # Cache-busted so the week-over-week deltas are not computed against
           # a stale CDN copy. Unlike the history fetch this stays soft: a 60h
           # soak's report is worth more than its baseline comparison, so a
           # miss degrades to "no baseline" rather than discarding the run —
-          # but a non-404 miss is warned about, since a silently absent
-          # baseline makes the verdict look clean.
+          # but a non-404 miss is recorded as a failed lookup, distinct from
+          # a bootstrap run, since a silently absent baseline makes the
+          # verdict look clean. It fails the verdict, except for a release
+          # train gate soak of a ca-* branch, where it is a warning.
           cb="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           # Compared against the same series only. A daily measured against a
           # 60h weekend baseline would flag a regression purely because the
           # spans differ.
-          base_code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
-            -o /tmp/soak-history.json \
-            "${DASHBOARD_URL}data/history${SERIES_SUFFIX}.json?cb=${cb}")" || base_code=000
+          base_code=000
+          for attempt in 1 2 3 4 5; do
+            base_code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
+              -o /tmp/soak-history.json \
+              "${DASHBOARD_URL}data/history${SERIES_SUFFIX}.json?cb=${cb}-${attempt}")" || base_code=000
+            case "$base_code" in
+              200|404) break ;;
+            esac
+            [ "$attempt" -eq 5 ] || sleep "$((attempt * 15))"
+          done
+          export BASELINE_LOOKUP=failed
           case "$base_code" in
             200)
               if jq -e 'type == "array"' /tmp/soak-history.json >/dev/null 2>&1; then
@@ -2644,14 +2683,19 @@ jobs:
                   /tmp/soak-history.json > /tmp/soak-baseline.json
                 if [ -s /tmp/soak-baseline.json ]; then
                   export BASELINE_JSON=/tmp/soak-baseline.json
+                  BASELINE_LOOKUP=found
                 else
                   echo "no completed baseline yet (bootstrap run)"
+                  BASELINE_LOOKUP=bootstrap
                 fi
               else
                 echo "::warning::published history is not a JSON array; verdict computed without week-over-week comparison"
               fi
               ;;
-            404) echo "no published baseline yet (bootstrap run)" ;;
+            404)
+              echo "no published baseline yet (bootstrap run)"
+              BASELINE_LOOKUP=bootstrap
+              ;;
             *)   echo "::warning::baseline fetch failed (HTTP ${base_code}); verdict computed without week-over-week comparison" ;;
           esac
           ci-control/scripts/bench/aggregate-perf-report.sh
@@ -2660,14 +2704,24 @@ jobs:
       - name: Record the soak verdict
         id: verdict
         if: always() && steps.aggregate.outcome == 'success'
+        env:
+          SOAK_KIND: ${{ needs.schedule_gate.outputs.kind }}
         shell: bash -euo pipefail {0}
         run: |
           verdict="$(jq -r '.verdict // ""' /tmp/merge-recovery-soak/report/verdict.json 2>/dev/null || true)"
           case "$verdict" in
-            pass|regress) ;;
+            pass|regress|incomplete) ;;
             *) verdict="" ;;
           esac
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          if [ "$verdict" = incomplete ]; then
+            echo "::error::The soak ended with an interrupted iteration. See the run report."
+            exit 1
+          fi
+          if [ -n "$SOAK_MANUAL_GROUP" ] && [ "$SOAK_KIND" = weekend ] && [ "$verdict" != pass ]; then
+            echo "::error::Manual weekend soak did not pass. See the run report."
+            exit 1
+          fi
 
       - name: Fetch docs link sweep result (advisory)
         if: always() && needs.schedule_gate.outputs.kind == 'weekend'
@@ -2760,6 +2814,7 @@ jobs:
       always() &&
       needs.schedule_gate.outputs.candidate_tag != '' &&
       needs.schedule_gate.outputs.kind == 'weekend' &&
+      needs.soak.outputs.verdict != 'incomplete' &&
       needs.soak.outputs.completed == 'true' &&
       needs.soak.outputs.preflight == 'passed'
     runs-on: ubuntu-latest
@@ -3035,13 +3090,13 @@ jobs:
   perf_report:
     name: Publish Soak Dashboard
     needs: [schedule_gate, soak]
-    # Both series publish. Gating this on run_benchmarks made it weekend-only,
+    # Each series publishes. Gating this on run_benchmarks made it weekend-only,
     # so the dashboard's Daily tab had no producer and nightly results expired
     # with the artifact.
-    # A release train gate run (issue #791) publishes no series: its numbers
-    # belong to a pull request or a ca-release commit, and its result is the
-    # Soak Gate status.
-    if: needs.schedule_gate.outputs.should_run == 'true' && needs.schedule_gate.outputs.canary != 'true' && needs.schedule_gate.outputs.preflight_only != 'true' && needs.schedule_gate.outputs.gate == '' && (needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (needs.soak.outputs.preflight == 'passed' && needs.soak.outputs.telemetry_reset == 'success')) && !cancelled()
+    # A ca-item gate run (issue #791) publishes no series: its numbers belong
+    # to a pull request, and its result is the Soak Gate status. A ca-release
+    # gate run publishes the ca-release series.
+    if: needs.schedule_gate.outputs.should_run == 'true' && needs.schedule_gate.outputs.canary != 'true' && needs.schedule_gate.outputs.preflight_only != 'true' && needs.schedule_gate.outputs.manual_group == '' && needs.soak.outputs.verdict != 'incomplete' && (needs.schedule_gate.outputs.gate == '' || needs.schedule_gate.outputs.gate == 'ca-release') && (needs.schedule_gate.outputs.skip_integration_preflight == 'true' || (needs.soak.outputs.preflight == 'passed' && needs.soak.outputs.telemetry_reset == 'success')) && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -3111,9 +3166,7 @@ jobs:
         shell: bash -euo pipefail {0}
         env:
           DASHBOARD_URL: https://f1r3fly-io.github.io/f1r3node-rust/
-          # See the note on the aggregate step: the non-empty value has to be
-          # the truthy branch, because GitHub treats '' as false.
-          SERIES_SUFFIX: ${{ needs.schedule_gate.outputs.kind == 'daily' && '-daily' || '' }}
+          SERIES_SUFFIX: ${{ needs.schedule_gate.outputs.publish_suffix }}
           # Weekend runs once a week, so its series stays small on its own.
           # Dailies land up to four a week and would grow without bound, so the
           # series is trimmed to roughly half a year of runs.
@@ -3125,7 +3178,7 @@ jobs:
           cp -r ci-control/.github/dashboard/. site/
           # Pages is the only durable store for these series — soak artifacts
           # expire after 14 days — and a Pages deploy replaces the whole site.
-          # So this job must republish BOTH series, not just its own: a daily
+          # So this job must republish EVERY series, not just its own: a daily
           # run that uploaded only daily files would delete the weekend series
           # outright. Every published file is therefore fetched and carried
           # forward, and only this run's own series is overwritten below.
@@ -3136,12 +3189,14 @@ jobs:
           # CDN serving a copy older than the last publish, which would drop
           # intervening runs.
           cb="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          for f in history.json latest-summary.json latest-verdict.json latest-report.md \
-                   history-daily.json latest-summary-daily.json latest-verdict-daily.json \
-                   latest-report-daily.md \
-                   badge-soak.json badge-soak-daily.json \
-                   badge-stability.json badge-stability-daily.json \
-                   badge-perf.json badge-perf-daily.json; do
+          series_suffixes=("" "-daily" "-ca-release")
+          carried=()
+          for s in "${series_suffixes[@]}"; do
+            carried+=("history${s}.json" "latest-summary${s}.json" "latest-verdict${s}.json" \
+              "latest-report${s}.md" "badge-soak${s}.json" "badge-stability${s}.json" \
+              "badge-perf${s}.json")
+          done
+          for f in "${carried[@]}"; do
             code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
               -o "site/data/${f}" "${DASHBOARD_URL}data/${f}?cb=${cb}")" || code=000
             case "$code" in
@@ -3163,7 +3218,7 @@ jobs:
           # <name>.svg tokens are accepted, so a poisoned manifest cannot
           # traverse paths, and every fetched body must look like an SVG (a
           # CDN error page served with 200 must not become a chart).
-          for m in charts-manifest-weekend.json charts-manifest-daily.json; do
+          for m in charts-manifest-weekend.json charts-manifest-daily.json charts-manifest-ca-release.json; do
             code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
               -o "site/data/${m}" "${DASHBOARD_URL}data/${m}?cb=${cb}")" || code=000
             case "$code" in
@@ -3223,18 +3278,16 @@ jobs:
           # replaced by an error page breaks the dashboard tab that reads it
           # and, for a summary, becomes the baseline the next run compares
           # against.
-          for f in history.json history-daily.json; do
+          for s in "${series_suffixes[@]}"; do
+            f="history${s}.json"
             [ -e "site/data/${f}" ] || continue
             jq -e 'type == "array"' "site/data/${f}" >/dev/null 2>&1 || {
               echo "::error::published ${f} is not a JSON array; refusing to replace it"
               exit 1
             }
           done
-          for f in latest-summary.json latest-verdict.json \
-                   latest-summary-daily.json latest-verdict-daily.json \
-                   badge-soak.json badge-soak-daily.json \
-                   badge-stability.json badge-stability-daily.json \
-                   badge-perf.json badge-perf-daily.json; do
+          for f in "${carried[@]}"; do
+            case "$f" in history*|*.md) continue ;; esac
             [ -e "site/data/${f}" ] || continue
             jq -e 'type == "object"' "site/data/${f}" >/dev/null 2>&1 || {
               echo "::error::published ${f} is not a JSON object; refusing to republish it"
@@ -3248,7 +3301,7 @@ jobs:
           # rather than that they are absent — and accepting it would publish a
           # site with that series' tab silently emptied. An empty history is
           # the legitimate bootstrap case and stays permitted.
-          for s in "" "-daily"; do
+          for s in "${series_suffixes[@]}"; do
             h="site/data/history${s}.json"
             [ -e "$h" ] && [ "$(jq 'length' "$h" 2>/dev/null || echo 0)" -gt 0 ] || continue
             for f in "latest-summary${s}.json" "latest-verdict${s}.json"; do
@@ -3305,8 +3358,8 @@ jobs:
         # Chart SVGs are cosmetic the same way badges are: a render failure
         # must never block the publish that makes soak history durable, so
         # this step may fail while the deploy proceeds — the SVGs carried
-        # forward from the previous publish then stand. Both series are
-        # re-rendered because both histories were just fetched fresh.
+        # forward from the previous publish then stand. Every series is
+        # re-rendered because every history was just fetched fresh.
         continue-on-error: true
         shell: bash -euo pipefail {0}
         run: |
@@ -3334,9 +3387,10 @@ jobs:
           }
           render "" weekend
           render "-daily" daily
+          render "-ca-release" ca-release
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         with:
           path: site
 
@@ -3753,6 +3807,7 @@ jobs:
           DURATION_SECONDS: ${{ needs.schedule_gate.outputs.duration_seconds }}
           SOAK_KIND: ${{ needs.schedule_gate.outputs.kind }}
           PREFLIGHT_ONLY: ${{ needs.schedule_gate.outputs.preflight_only }}
+          SOAK_VERDICT: ${{ needs.soak.outputs.verdict }}
           RETRY_ATTEMPT: ${{ needs.schedule_gate.outputs.retry_attempt }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DASHBOARD_URL: https://f1r3fly-io.github.io/f1r3node-rust/
@@ -3786,6 +3841,9 @@ jobs:
             */failure/*|*/cancelled/*) what="soak $SOAK_RESULT" ;;
             *)                     what="report/verdict stage $DASHBOARD_RESULT" ;;
           esac
+          if [ "$SOAK_VERDICT" = incomplete ]; then
+            what="incomplete soak (interrupted iteration)"
+          fi
           title="F1R3FLY soak alert ($kind): $what — $(date -u +%F)"
           body="Merge Recovery Soak did not complete cleanly: $what.
 
