@@ -1530,6 +1530,7 @@ mod tests {
         let channel_hash = Blake2b256Hash::from_bytes(vec![1]);
 
         let produce1 = Produce {
+            guard_charges: vec![],
             channel_hash: channel_hash.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![10]),
@@ -1539,6 +1540,7 @@ mod tests {
         };
 
         let consume1 = Consume {
+            guard_charges: vec![],
             channel_hashes: vec![channel_hash.clone()].into_iter().collect(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![20]),
@@ -1577,6 +1579,7 @@ mod tests {
 
         // Create test data
         let produce1 = Produce {
+            guard_charges: vec![],
             channel_hash: ch1.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![10]),
@@ -1586,6 +1589,7 @@ mod tests {
         };
 
         let produce2 = Produce {
+            guard_charges: vec![],
             channel_hash: ch2.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![11]),
@@ -1616,6 +1620,7 @@ mod tests {
 
         // Create a consume that includes ch2 in its channel_hashes
         let consume_for_comm = Consume {
+            guard_charges: vec![],
             channel_hashes: vec![ch1.clone(), ch2.clone()].into_iter().collect(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![22]),
@@ -1638,6 +1643,7 @@ mod tests {
         let ch = Blake2b256Hash::from_bytes(vec![1]);
 
         let produce_linear = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![10]),
@@ -1647,6 +1653,7 @@ mod tests {
         };
 
         let produce_persistent = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: true,
             hash: Blake2b256Hash::from_bytes(vec![11]),
@@ -1656,6 +1663,7 @@ mod tests {
         };
 
         let produce_peek = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![12]),
@@ -1665,6 +1673,7 @@ mod tests {
         };
 
         let consume = Consume {
+            guard_charges: vec![],
             channel_hashes: vec![ch.clone()].into_iter().collect(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![20]),
@@ -1701,6 +1710,7 @@ mod tests {
         let ch = Blake2b256Hash::from_bytes(vec![1]);
 
         let produce_linear = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![10]),
@@ -1710,6 +1720,7 @@ mod tests {
         };
 
         let produce_linear2 = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![11]),
@@ -1719,6 +1730,7 @@ mod tests {
         };
 
         let produce_persistent = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: true,
             hash: Blake2b256Hash::from_bytes(vec![12]),
@@ -1728,12 +1740,14 @@ mod tests {
         };
 
         let consume = Consume {
+            guard_charges: vec![],
             channel_hashes: vec![ch.clone()].into_iter().collect(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![20]),
         };
 
         let consume2 = Consume {
+            guard_charges: vec![],
             channel_hashes: vec![ch.clone()].into_iter().collect(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![21]),
@@ -1771,6 +1785,7 @@ mod tests {
 
         // Local produce
         let local_produce = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![10]),
@@ -1781,6 +1796,7 @@ mod tests {
 
         // External produce that is consumed
         let external_produce = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![11]),
@@ -1791,6 +1807,7 @@ mod tests {
 
         // Persistent external - shouldn't count as "affected"
         let persistent_external = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: true,
             hash: Blake2b256Hash::from_bytes(vec![12]),
@@ -1801,18 +1818,21 @@ mod tests {
 
         // Set up similar consumes
         let local_consume = Consume {
+            guard_charges: vec![],
             channel_hashes: vec![ch.clone()].into_iter().collect(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![20]),
         };
 
         let external_consume = Consume {
+            guard_charges: vec![],
             channel_hashes: vec![ch.clone()].into_iter().collect(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![21]),
         };
 
         let persistent_ext_consume = Consume {
+            guard_charges: vec![],
             channel_hashes: vec![ch.clone()].into_iter().collect(),
             persistent: true,
             hash: Blake2b256Hash::from_bytes(vec![22]),
@@ -1853,6 +1873,7 @@ mod tests {
 
         // Produce that's copied by peek in x and created in y
         let p1 = Produce {
+            guard_charges: vec![],
             channel_hash: ch1.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![10]),
@@ -1863,6 +1884,7 @@ mod tests {
 
         // Produce that's copied by peek in both but not created in either
         let p2 = Produce {
+            guard_charges: vec![],
             channel_hash: ch2.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![11]),
@@ -1911,6 +1933,7 @@ mod tests {
         let mut e = EventLogIndex::empty();
         let ch = Blake2b256Hash::from_bytes(vec![1]);
         let p = Produce {
+            guard_charges: vec![],
             channel_hash: ch.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![1]),
@@ -1939,6 +1962,7 @@ mod tests {
     ) -> EventLogIndex {
         let mut e = EventLogIndex::empty();
         e.produces_consumed.0.insert(Produce {
+            guard_charges: vec![],
             channel_hash: channel.clone(),
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![consumed_seed]),
@@ -1947,6 +1971,7 @@ mod tests {
             failed: false,
         });
         e.produces_linear.0.insert(Produce {
+            guard_charges: vec![],
             channel_hash: channel,
             persistent: false,
             hash: Blake2b256Hash::from_bytes(vec![emitted_seed]),
@@ -2322,6 +2347,7 @@ mod conflict_reason_and_event_indexed_tests {
 
     fn mk_consume(id: u8, persistent: bool) -> Consume {
         Consume {
+            guard_charges: vec![],
             channel_hashes: vec![mk_hash(id)],
             hash: mk_hash(100 + id),
             persistent,

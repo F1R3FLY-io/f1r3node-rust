@@ -8,7 +8,7 @@ use rspace_plus_plus::rspace::search_charge::GuardSize;
 
 use super::exports::*;
 use crate::rust::interpreter::guard;
-use rspace_plus_plus::rspace::guard_pass::GuardWork;
+use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardWork};
 use super::fold_match::FoldMatch;
 use super::spatial_matcher::SpatialMatcherContext;
 
@@ -81,6 +81,10 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
     fn charges_guard(&self, k: &TaggedContinuation) -> bool { guard::charges(k) }
 
     fn admits_waiting(&self, k: &TaggedContinuation) -> bool { !k.starved }
+
+    fn guard_budget(&self, k: &TaggedContinuation) -> GuardBudget { guard::arrival_budget(k) }
+
+    fn guard_charge(&self, k: &TaggedContinuation, phlo: i64) -> bool { guard::charge(k, phlo) }
 
     fn is_starved(&self, k: &TaggedContinuation) -> bool { k.starved }
 

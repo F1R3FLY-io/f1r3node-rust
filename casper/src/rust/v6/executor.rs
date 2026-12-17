@@ -1388,6 +1388,7 @@ mod tests {
 
     fn produce() -> ProduceEvent {
         ProduceEvent {
+            guard_charges: vec![],
             channels_hash: Default::default(),
             hash: Default::default(),
             persistent: false,
@@ -1400,6 +1401,7 @@ mod tests {
 
     fn consume() -> ConsumeEvent {
         ConsumeEvent {
+            guard_charges: vec![],
             channels_hashes: Vec::new(),
             hash: Default::default(),
             persistent: false,

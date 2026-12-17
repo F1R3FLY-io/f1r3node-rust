@@ -285,6 +285,7 @@ mod tests {
         pd.deploy_log.push(
             models::rust::casper::protocol::casper_message::Event::Consume(
                 models::rust::casper::protocol::casper_message::ConsumeEvent {
+                    guard_charges: vec![],
                     channels_hashes: vec![],
                     hash: Bytes::new(),
                     persistent: false,

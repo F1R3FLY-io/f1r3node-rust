@@ -24,6 +24,13 @@ pub struct Outcome {
 
 pub const UNBOUNDED: Option<i64> = None;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuardBudget {
+    NotAnArrival,
+    Unbounded,
+    Phlo(i64),
+}
+
 struct Matched<A> {
     hash: Blake2b256Hash,
     index: usize,
@@ -35,7 +42,7 @@ pub fn pass<P, A: Clone, K, C: PartialEq>(
     channels: &[C],
     patterns: &[P],
     continuation: &K,
-    data: &[&[Datum<A>]],
+    data: &[Vec<&Datum<A>>],
     arrived: Option<(&C, &Blake2b256Hash)>,
     budget: Option<i64>,
 ) -> Option<Outcome> {
@@ -133,6 +140,8 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    fn on(data: &[Datum<i64>]) -> Vec<&Datum<i64>> { data.iter().collect() }
     use crate::rspace::trace::event::Produce;
 
     struct Toy {
@@ -205,7 +214,7 @@ mod tests {
     fn a_receive_without_a_charged_guard_does_no_pass() {
         let toy = Toy::costing(1);
         let data = [datum(1, 1)];
-        assert_eq!(pass(&toy, &["c"], &[0], &None, &[&data], None, UNBOUNDED), None);
+        assert_eq!(pass(&toy, &["c"], &[0], &None, &[on(&data)], None, UNBOUNDED), None);
         assert!(toy.seen().is_empty());
     }
 
@@ -213,7 +222,7 @@ mod tests {
     fn an_arriving_receive_runs_every_candidate_in_data_hash_order_with_no_early_stop() {
         let toy = Toy::costing(3);
         let data = [datum(30, 3), datum(10, 1), datum(20, 2)];
-        let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[&data], None, UNBOUNDED);
+        let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, UNBOUNDED);
         assert_eq!(
             outcome,
             Some(Outcome {
@@ -229,7 +238,7 @@ mod tests {
     fn data_the_pattern_refuses_are_not_candidates() {
         let toy = Toy::costing(1);
         let data = [datum(5, 1), datum(50, 2)];
-        let outcome = pass(&toy, &["c"], &[10], &GUARDED, &[&data], None, UNBOUNDED).unwrap();
+        let outcome = pass(&toy, &["c"], &[10], &GUARDED, &[on(&data)], None, UNBOUNDED).unwrap();
         assert_eq!(outcome.candidates, 1);
         assert_eq!(toy.seen(), vec![vec![50]]);
     }
@@ -245,7 +254,7 @@ mod tests {
             &["c", "d"],
             &[0, 0],
             &GUARDED,
-            &[&left, &right],
+            &[on(&left), on(&right)],
             Some((&"d", &arrived)),
             UNBOUNDED,
         )
@@ -260,7 +269,7 @@ mod tests {
         let left = [datum(1, 1)];
         let right: [Datum<i64>; 0] = [];
         let outcome =
-            pass(&toy, &["c", "d"], &[0, 0], &GUARDED, &[&left, &right], None, UNBOUNDED).unwrap();
+            pass(&toy, &["c", "d"], &[0, 0], &GUARDED, &[on(&left), on(&right)], None, UNBOUNDED).unwrap();
         assert_eq!(
             outcome,
             Outcome {
@@ -276,7 +285,7 @@ mod tests {
         let toy = Toy::costing(1);
         let data = [datum(1, 1), datum(2, 2)];
         let outcome =
-            pass(&toy, &["c", "c"], &[0, 0], &GUARDED, &[&data, &data], None, UNBOUNDED).unwrap();
+            pass(&toy, &["c", "c"], &[0, 0], &GUARDED, &[on(&data), on(&data)], None, UNBOUNDED).unwrap();
         assert_eq!(outcome.candidates, 2);
         assert_eq!(toy.seen(), vec![vec![1, 2], vec![2, 1]]);
     }
@@ -285,7 +294,7 @@ mod tests {
     fn an_exhausted_budget_stops_the_pass_charges_the_work_done_and_starves() {
         let toy = Toy::costing(4);
         let data = [datum(10, 1), datum(20, 2), datum(30, 3)];
-        let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[&data], None, Some(10)).unwrap();
+        let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, Some(10)).unwrap();
         assert_eq!(
             outcome,
             Outcome {
@@ -301,7 +310,7 @@ mod tests {
     fn a_budget_that_exactly_covers_the_work_does_not_starve() {
         let toy = Toy::costing(4);
         let data = [datum(10, 1), datum(20, 2)];
-        let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[&data], None, Some(8)).unwrap();
+        let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, Some(8)).unwrap();
         assert_eq!(
             outcome,
             Outcome {
@@ -317,7 +326,7 @@ mod tests {
         let toy = Toy::costing(4);
         let data = [datum(10, 1), datum(20, 2)];
         for budget in [0, -5] {
-            let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[&data], None, Some(budget)).unwrap();
+            let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, Some(budget)).unwrap();
             assert_eq!(
                 outcome,
                 Outcome {
@@ -336,7 +345,7 @@ mod tests {
         let data = [datum(10, 1)];
         let arrived = hash(9);
         let outcome =
-            pass(&toy, &["c"], &[0], &GUARDED, &[&data], Some((&"c", &arrived)), Some(0)).unwrap();
+            pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], Some((&"c", &arrived)), Some(0)).unwrap();
         assert_eq!(
             outcome,
             Outcome {
@@ -351,7 +360,7 @@ mod tests {
     fn an_unbounded_budget_never_starves() {
         let toy = Toy::costing(i64::MAX / 4);
         let data: Vec<Datum<i64>> = (1..=8).map(|n| datum(n, n as u8)).collect();
-        let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[&data], None, UNBOUNDED).unwrap();
+        let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, UNBOUNDED).unwrap();
         assert_eq!(outcome.candidates, 8);
         assert!(!outcome.starved);
     }
@@ -376,7 +385,7 @@ mod tests {
             }
         }
         let data = [datum(10, 1)];
-        let outcome = pass(&Greedy, &["c"], &[0], &GUARDED, &[&data], None, Some(7)).unwrap();
+        let outcome = pass(&Greedy, &["c"], &[0], &GUARDED, &[on(&data)], None, Some(7)).unwrap();
         assert_eq!(outcome.phlo, 7);
         assert!(outcome.starved);
     }
