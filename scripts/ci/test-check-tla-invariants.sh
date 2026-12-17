@@ -238,6 +238,7 @@ checked >"$WORK/full"
 run_gate gate-pr || fail 'The PR-tier gate failed with the fixture.'
 checked >"$WORK/pr"
 for config in "$ROOT"/formal/tlaplus/casper_soak/MC_CasperSoakHarness*.cfg \
+    "$ROOT"/formal/tlaplus/finalized_floor/MC_ParentStateCache{,_pre_fix}.cfg \
     "$ROOT"/formal/tlaplus/node_observation/MC_*.cfg \
     "$ROOT"/formal/tlaplus/heartbeat_wake/*.cfg \
     "$ROOT"/formal/tlaplus/report_capture/*.cfg; do

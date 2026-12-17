@@ -576,6 +576,7 @@ jobs:
           fi
           ratification=(--ratified-from "$BASE_SHA")
           ratified_revisions=("$BASE_SHA")
+          source_bases=
           if [ -n "$source_branch" ] || git show "${BASE_SHA}:.github/scripts/commit-policy-source.sh" > "$source_validator" 2>/dev/null; then
             source_bases="$(bash "$source_validator")"
             while IFS= read -r source_sha; do
@@ -602,6 +603,20 @@ jobs:
               cp .github/scripts/commit-policy-exemptions.sh "$exemptions"
           fi
           bash "$exemptions" > "$exempt"
+          if [ "$BASE_REF" = ca-canary ] && [ "$PR_AUTHOR" = 'f1r3node-promotion[bot]' ] &&
+            [ "$PR_AUTHOR_TYPE" = Bot ] && [[ "$source_bases" =~ ^[0-9a-f]{40}$ ]] &&
+            [ "$HEAD_REF" = "ca/sync-dev-${source_bases:0:12}" ]; then
+            marker="$(git rev-list --first-parent --reverse "$source_bases..$HEAD_SHA" | sed -n '1p')"
+            if [ -n "$marker" ] && [ "$(git show -s --format=%P "$marker")" = "$source_bases" ] &&
+              [ "$(git show -s --format=%T "$marker")" = "$(git show -s --format=%T "$source_bases")" ] &&
+              [ "$(git show -s --format=%B "$marker")" = "chore(ci): sync dev $source_bases into ca-canary" ]; then
+              verified="$(gh api "repos/$GITHUB_REPOSITORY/commits/$marker" --jq '
+                select(.author.login == "f1r3node-promotion[bot]" and .author.type == "Bot" and
+                       .commit.verification.verified == true) | .sha')"
+              [ "$verified" = "$marker" ] || { echo '::error::Unverified sync commit.'; exit 1; }
+              echo "$marker" >> "$exempt"
+            fi
+          fi
           denied="$RUNNER_TEMP/denied-identities.txt"
           checker="$RUNNER_TEMP/check-commit-trailers.sh"
           if [ -n "$source_branch" ]; then
@@ -710,6 +725,12 @@ jobs:
       - name: Verify commit trailer check
         shell: bash -euo pipefail {0}
         run: .github/scripts/test-check-commit-trailers.sh
+
+      - name: Verify cold-store compression scripts
+        shell: bash -euo pipefail {0}
+        run: |
+          bash scripts/ci/test-check-cold-store-compression.sh
+          bash scripts/validation/test-cold-store-compression-helpers.sh
 
       - name: Verify fork cleanup trust configuration
         shell: bash -euo pipefail {0}
@@ -1293,7 +1314,7 @@ jobs:
     name: Coverage Summary
     needs: [build_base, test, test_casper]
     if: >-
-      always()
+      !cancelled()
       && github.event_name == 'pull_request'
       && needs.test.result != 'skipped'
       && needs.test_casper.result != 'skipped'
@@ -1346,7 +1367,7 @@ jobs:
     needs: [test_casper, coverage_summary]
     # Skip (rather than fail) when the shards never ran — e.g. Static Checks failed —
     # matching how the former single `Test (casper)` leg reported.
-    if: always() && needs.test_casper.result != 'skipped'
+    if: needs.test_casper.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1407,7 +1428,7 @@ jobs:
   integration_tests_amd64:
     name: Integration Gate (amd64)
     needs: [build_base, pipeline]
-    if: always() && needs.pipeline.result != 'skipped'
+    if: needs.pipeline.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1454,7 +1475,7 @@ jobs:
   integration_tests_arm64:
     name: Integration Gate (arm64)
     needs: [build_base, pipeline]
-    if: always() && needs.pipeline.result != 'skipped'
+    if: needs.pipeline.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

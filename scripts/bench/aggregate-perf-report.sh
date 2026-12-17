@@ -191,6 +191,20 @@ if [ -s "$SOAK_DIR/summary.json" ]; then
 	PASSIVE_FILE="$SOAK_DIR/summary.json"
 fi
 
+interrupted=null
+counted=false
+if grep -q '^interrupted_iteration:' "$SOAK_DIR/early-exit.txt" 2>/dev/null; then
+	interrupted="$(sed -nE 's/^interrupted_iteration: iteration ([1-9][0-9]*) .*/\1/p' "$SOAK_DIR/early-exit.txt")"
+	counted=true
+elif grep -qx 'INFLIGHT_ITERATION=1' "$SOAK_DIR/.soak-state" 2>/dev/null; then
+	interrupted="$(sed -nE 's/^ITERATIONS=([1-9][0-9]*)$/\1/p' "$SOAK_DIR/.soak-state")"
+fi
+if [ "$interrupted" != null ]; then
+	[[ "$interrupted" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid interrupted iteration" >&2; exit 2; }
+	SOAK_STATUS=incomplete
+	BASELINE_JSON=""
+fi
+
 BASELINE_FILE="$NULL_JSON"
 if [ -n "$BASELINE_JSON" ] && [ -s "$BASELINE_JSON" ]; then
 	BASELINE_FILE="$BASELINE_JSON"
@@ -212,12 +226,19 @@ jq -n \
 	--argjson duration "$DURATION_SECONDS" \
 	--argjson retry_attempt "$RETRY_ATTEMPT" \
 	--argjson window "$WINDOW_SECONDS" \
+	--argjson interrupted "$interrupted" \
+	--argjson counted "$counted" \
 	--argjson protection_breach "$PROTECTION_BREACH" \
 	--arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
 	--arg status "$SOAK_STATUS" \
 	'
   def median: sort | if length == 0 then null else .[(length - 1) / 2 | floor] end;
-  ($passive_file[0]) as $passive
+  ($passive_file[0] | if $interrupted != null and .iterations == $interrupted then
+      .iterations -= 1
+      | if $counted and .failures > 0 then .failures -= 1 else . end
+      | .failure_rate = (if .iterations > 0 then .failures / .iterations else null end)
+      | .iterations_per_hour = (if .elapsed_seconds > 0 then (.iterations * 360000 / .elapsed_seconds | floor) / 100 else null end)
+    else . end) as $passive
   | ($segments[0]) as $segs
   | ($segs | map(select(.ok == true))) as $ok
   | {
@@ -249,6 +270,7 @@ jq -n \
         restarted: ($retry_attempt > 0),
         retry_attempt: $retry_attempt,
         status: $status,
+        interrupted_iteration: $interrupted,
         protection_breach: $protection_breach,
         # Seconds actually soaked so far, against the run
         # budget — lets the dashboard show progress on a checkpoint.
@@ -363,13 +385,14 @@ jq -n \
       # tab for 14 hours while every iteration failed. The verdict stays
       # in_progress (a checkpoint is still not a release-gate result);
       # consumers read .failures for the provisional state.
-      verdict: (if $status == "in_progress" then "in_progress"
+      verdict: (if $status != "complete" then $status
                 elif ($failures | length) > 0 then "regress" else "pass" end),
       status: $status,
-      bootstrap: ($status != "in_progress" and $baseline == null and $baseline_lookup != "failed"),
-      baseline_lookup: (if $status == "in_progress" then null else $baseline_lookup end),
-      failures: (if $status == "in_progress" then $midrun_failures else $failures end),
-      warnings: (if $status == "in_progress" then [] else $warnings end),
+      bootstrap: ($status == "complete" and $baseline == null and $baseline_lookup != "failed"),
+      baseline_lookup: (if $status == "complete" then $baseline_lookup else null end),
+      failures: (if $status == "complete" then $failures else $midrun_failures end),
+      warnings: (if $status == "incomplete" then ["Iteration \($current.run.interrupted_iteration) was interrupted before the harness recorded its outcome."]
+                 elif $status == "in_progress" then [] else $warnings end),
       thresholds: $thresholds,
       run: $current.run,
       baseline_run: ($baseline.run // null)
@@ -407,12 +430,14 @@ jq \
                 | if $e == null or $t == null then "in progress"
                   else "\($e)h/\($t)h" end)
                + (if (.failures | length) > 0 then " · failing" else "" end))
+       elif .verdict == "incomplete" then "incomplete"
        elif .verdict == "regress" then "regress"
        elif .bootstrap then "pass · no baseline"
        else "pass" end),
     color:
       (if .verdict == "in_progress"
          then (if (.failures | length) > 0 then "orange" else "lightgrey" end)
+       elif .verdict == "incomplete" then "orange"
        elif .verdict == "regress" then "red"
        elif .bootstrap then "yellowgreen"
        else "brightgreen" end)
@@ -434,7 +459,7 @@ jq \
 	'
   ($verdict_file[0]) as $verdict
   | (.passive // null) as $p
-  | ($verdict.verdict == "in_progress") as $partial
+  | ($verdict.status != "complete") as $partial
   | if $p == null or (($p.iterations // 0) == 0)
     then {schemaVersion: 1, label: "stability", message: "no data", color: "lightgrey"}
     else (((1 - ($p.failure_rate // 0)) * 1000 | round) / 10) as $pct

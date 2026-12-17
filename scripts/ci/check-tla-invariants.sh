@@ -120,6 +120,7 @@ POST_FIX_CONFIGS=(
     node_observation/MC_DisplayProjection
     scope_trapped_gc/MC_ScopeTrappedGC
     below_horizon_recovery/MC_BelowHorizonRecovery
+    cold_store_compression/MC_ColdStoreCompression
     justification_history/MC_JustificationHistory
     heartbeat_wake/HeartbeatWake
     report_capture/ReportCapture
@@ -146,13 +147,14 @@ if [[ "$SOAK_PR" == true ]]; then
         node_observation/MC_BoundedCapture
         node_observation/MC_PairedForkChoice
         node_observation/MC_DisplayProjection
+        cold_store_compression/MC_ColdStoreCompression
         heartbeat_wake/HeartbeatWake
         report_capture/ReportCapture
     )
     TLC_WORKERS=2
 fi
 
-POST_FIX_CONFIGS+=(casper_soak/MC_CasperSoakHarness)
+POST_FIX_CONFIGS+=(casper_soak/MC_CasperSoakHarness finalized_floor/MC_ParentStateCache)
 
 if [[ "${RUN_EXHAUSTIVE_TLA:-0}" == "1" ]]; then
     POST_FIX_CONFIGS+=(
@@ -190,6 +192,7 @@ fi
 # <subdir>/<config>:<invariant>. Each must exit 12 with exactly that invariant;
 # scripts/ci/test-check-tla-invariants.sh reads this list rather than copying it.
 NEGATIVE_CONTROLS=(
+    finalized_floor/MC_ParentStateCache_pre_fix:Inv_CacheMatchesFresh
     chain_quarantine/MC_ChainQuarantine_local_pre_fix:Inv_ChainResponse
     chain_quarantine/MC_ChainQuarantine_adoption_pre_fix:Inv_Adoption
     chain_quarantine/MC_ChainQuarantine_invalid_pre_fix:Inv_FailClosed
@@ -293,6 +296,11 @@ NEGATIVE_CONTROLS=(
     casper_soak/MC_CasperSoakHarness_control_unsafe:ControlVerdictExact
     scope_trapped_gc/MC_ScopeTrappedGC_payload_leak_pre_fix:Inv_N_NeverInParkedData
     scope_trapped_gc/MC_ScopeTrappedGC_body_mention_pre_fix:Inv_N_NeverInParkedBodyOnForgeable
+    cold_store_compression/MC_ColdStoreCompression_integrity_unsafe:CorruptionRefused
+    cold_store_compression/MC_ColdStoreCompression_export_unsafe:CanonicalExport
+    cold_store_compression/MC_ColdStoreCompression_delete_unsafe:ReplacementPreserved
+    cold_store_compression/MC_ColdStoreCompression_budget_unsafe:BudgetBounded
+    cold_store_compression/MC_ColdStoreCompression_release_unsafe:BudgetAccounted
     justification_history/MC_JustificationHistory_local_latest_unsafe:HistoryRelative
     heartbeat_wake/BypassCooldown:CooldownProtectsPending
     heartbeat_wake/RecheckDespiteLag:RecheckRequiresPendingCooldown
@@ -309,7 +317,7 @@ NEGATIVE_CONTROLS=(
 # directories that is absent from NEGATIVE_CONTROLS is a broken registration,
 # not a manual control. Other areas keep manual controls until they opt in
 # (docs/formal-verification.md).
-REGISTERED_CONTROL_AREAS=(carrier_index deploy_storage soak_disk casper_soak node_observation scope_trapped_gc chain_quarantine)
+REGISTERED_CONTROL_AREAS=(carrier_index deploy_storage soak_disk casper_soak node_observation scope_trapped_gc cold_store_compression chain_quarantine)
 for entry in "${POST_FIX_CONFIGS[@]}"; do
     area="${entry%%/*}"
     printf '%s\n' "${REGISTERED_CONTROL_AREAS[@]}" | grep -Fx "$area" >/dev/null || continue
@@ -393,6 +401,9 @@ for check in "${POST_FIX_CONFIGS[@]}" "${NEGATIVE_CONTROLS[@]}"; do
         workers=1
     elif [[ "${entry%%/*}" == report_capture ]]; then
         model=ReportCapture
+        workers=1
+    elif [[ "$entry" == finalized_floor/MC_ParentStateCache* ]]; then
+        model=ParentStateCache
         workers=1
     fi
     if [[ ! -f "$dir/$model.tla" || ! -f "$dir/$cfg.cfg" ]]; then
