@@ -1118,7 +1118,7 @@ Report how this node sees the liveness of every validator. The response has four
 | Field | Content |
 |-------|---------|
 | `params` | The leaky-bucket parameters of the chain, including the retention window and the evidence reach of a dishonest-vote slash |
-| `localView` | This node's bucket for each validator: capacity, level, threshold, drained state, consecutive blocks below the threshold, overflow and amount paid. It also gives the committee at the highest block and the slashed validators. |
+| `localView` | This node's bucket for each validator: capacity, level, threshold, drained state, consecutive blocks below the threshold, overflow and amount paid. It also gives the committee at the highest block, the ejection claims open at the last floor this node reconciled, and the slashed validators. |
 | `decision` | What this node would offer and vote in its next block. A node without a validator identity omits it. |
 | `finalizedState` | What this node's last finalized block records: bonds, active validators, stake in withdrawal quarantine, open claims with their electorate and terms, ejected validators with the end of their grace, freezes and overflow paid |
 

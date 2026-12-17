@@ -1,5 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/blocks/proposer/Proposer.scala
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
@@ -117,6 +118,7 @@ pub trait StakeChecker {
     async fn check_enough_base_stake(
         &self,
         casper_snapshot: &CasperSnapshot,
+        ejected: &HashSet<Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError>;
 }
 
@@ -438,6 +440,13 @@ where
             CheckProposeConstraintsResult::Success => DeploySelection::StandardAllowEmpty,
         };
 
+        if let Err(error) = casper.request_ejections(casper_snapshot).await {
+            tracing::warn!(
+                target: "f1r3fly.casper.economics",
+                %error,
+                "ejections not requested this proposal"
+            );
+        }
         let step_start = std::time::Instant::now();
         let decision = casper
             .bucket_view()
@@ -586,9 +595,11 @@ where
                         CheckProposeConstraintsFailure::NotReady(reason),
                     ));
                 }
+                let ejected = casper.bucket_view().ejected();
                 // Run both async checks in parallel
                 let (stake_result, height_result) = tokio::join!(
-                    self.stake_checker.check_enough_base_stake(casper_snapshot),
+                    self.stake_checker
+                        .check_enough_base_stake(casper_snapshot, &ejected),
                     self.height_checker.check_finalized_height(casper_snapshot)
                 );
 
@@ -930,8 +941,9 @@ impl StakeChecker for ProductionStakeChecker {
     async fn check_enough_base_stake(
         &self,
         casper_snapshot: &CasperSnapshot,
+        ejected: &HashSet<Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
-        synchrony_constraint_checker::check(casper_snapshot, &self.validator).await
+        synchrony_constraint_checker::check(casper_snapshot, &self.validator, ejected).await
     }
 }
 

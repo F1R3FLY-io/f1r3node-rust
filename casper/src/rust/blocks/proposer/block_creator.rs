@@ -3531,6 +3531,43 @@ pub async fn create_with_progress(
         }
         kept
     };
+    // A block's bonds are its floor committee, which its deploys read as
+    // `rho:block:committee`, so they are fixed before any deploy plays.
+    let block_bonds: Option<Vec<Bond>> = match (floor_committee, floor_ctx.as_ref()) {
+        (Some(committee), _) => Some(committee),
+        (None, Some(ctx)) => Some(
+            crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
+                .await?,
+        ),
+        (None, None) => None,
+    };
+    // The contract refuses an ejection request whose sender this block's
+    // committee does not seat, so this validator's own requests wait for a
+    // block that seats it.
+    let user_deploys: HashSet<Signed<DeployData>> = match &block_bonds {
+        Some(bonds)
+            if !bonds
+                .iter()
+                .any(|bond| bond.validator == own && !bond.stake.is_zero()) =>
+        {
+            let (held, kept): (Vec<_>, Vec<_>) = user_deploys.into_iter().partition(|deploy| {
+                deploy.pk.bytes.as_ref() == own.as_ref()
+                    && crate::rust::engine::multi_parent_casper::ejection_requests::is_ejection_request(
+                        &deploy.data.term,
+                    )
+            });
+            if !held.is_empty() {
+                tracing::info!(
+                    target: "f1r3fly.casper.economics",
+                    held = held.len(),
+                    block_number = next_block_num,
+                    "own ejection requests held back: this block's committee does not seat its proposer"
+                );
+            }
+            kept.into_iter().collect()
+        }
+        _ => user_deploys,
+    };
     let has_user_or_dummy_deploys = !user_deploys.is_empty() || !dummy_deploys.is_empty();
 
     // Check if we have any new work to process.
@@ -3699,16 +3736,9 @@ pub async fn create_with_progress(
             .iter()
             .filter_map(|sd| sd.as_slash().map(|s| &s.evidence)),
     );
-    // A block's bonds are its floor committee, which its deploys read as
-    // `rho:block:committee`, so they are fixed before any deploy plays. A
-    // snapshot with no derivable floor cannot package bonds.
+    // A snapshot with no derivable floor cannot package bonds.
     let ctx = floor_ctx.as_ref().ok_or_else(no_floor_for_bonds)?;
-    let block_bonds: Vec<Bond> = match floor_committee {
-        Some(committee) => committee,
-        None => {
-            crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state).await?
-        }
-    };
+    let block_bonds = block_bonds.ok_or_else(no_floor_for_bonds)?;
     let block_data = BlockData {
         time_stamp: now_millis,
         block_number: next_block_num,

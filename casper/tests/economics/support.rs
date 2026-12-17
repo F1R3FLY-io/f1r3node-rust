@@ -153,6 +153,26 @@ pub async fn create_by_own_view(node: &mut TestNode) -> BlockMessage {
     create(node, decision).await
 }
 
+/// A block from `node` built as its proposer builds one: it first asks for
+/// the ejection its view offers, then votes by its own view.
+pub async fn propose_by_own_view(node: &mut TestNode) -> BlockMessage {
+    let snapshot = node.casper.get_snapshot().await.expect("snapshot");
+    node.casper
+        .request_ejections(&snapshot)
+        .await
+        .expect("ejection requests");
+    create_by_own_view(node).await
+}
+
+/// Admits to `node`'s pool its request to eject one of `targets`.
+pub async fn request_ejections(node: &TestNode, targets: &[Validator]) {
+    let snapshot = node.casper.get_snapshot().await.expect("snapshot");
+    node.casper
+        .request_ejections_of(&snapshot, targets)
+        .await
+        .expect("ejection requests");
+}
+
 /// `node`'s own view, as its proposer decides.
 pub fn own_view(node: &TestNode) -> LeakyBucketDecision {
     node.casper.bucket_view.decision(identity(node))

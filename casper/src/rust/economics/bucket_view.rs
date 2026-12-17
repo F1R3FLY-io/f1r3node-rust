@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use models::rust::block_metadata::BlockMetadata;
-use models::rust::casper::protocol::casper_message::FreezeInterval;
+use models::rust::casper::protocol::casper_message::{ClaimFamily, FreezeInterval};
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
 use shared::rust::store::key_value_store::MissingBlockContext;
@@ -349,6 +349,8 @@ pub struct ViewSnapshot {
     pub tip_committee: Vec<Validator>,
     /// In identity order.
     pub buckets: Vec<BucketSnapshot>,
+    /// Each target with its claim's opening block, in identity order.
+    pub open_ejection_claims: Vec<(Validator, i64)>,
     /// In identity order.
     pub slashed: Vec<Validator>,
 }
@@ -550,6 +552,9 @@ struct ViewState {
     /// still lists one is not let back into the view.
     slashed: HashSet<Validator>,
     tip: Tip,
+    /// The target and opening block of each ejection claim the latest
+    /// reconciled floor holds open.
+    ejection_claims: BTreeMap<Validator, i64>,
 }
 
 /// Where the view's credit begins: the first block number it observes, and
@@ -685,8 +690,31 @@ impl BucketView {
             tip_height: state.tip.height,
             tip_committee,
             buckets,
+            open_ejection_claims: state
+                .ejection_claims
+                .iter()
+                .map(|(target, opened_at)| (target.clone(), *opened_at))
+                .collect(),
             slashed,
         }
+    }
+
+    /// Whether the latest reconciled floor holds an ejection claim against
+    /// `target` open.
+    pub fn ejection_claim_open(&self, target: &Validator) -> bool {
+        self.state.lock().ejection_claims.contains_key(target)
+    }
+
+    /// Validators ejected as of the latest reconciled floor.
+    pub fn ejected(&self) -> HashSet<Validator> {
+        let state = self.state.lock();
+        state
+            .known
+            .freezes
+            .keys()
+            .filter(|validator| state.known.is_ejected(validator))
+            .cloned()
+            .collect()
     }
 
     /// Folds one accepted block in: every member's bucket drains by one
@@ -839,6 +867,12 @@ impl BucketView {
             }
         }
         state.known = knowledge;
+        state.ejection_claims = floor
+            .claims
+            .iter()
+            .filter(|record| record.claim.family == ClaimFamily::Eject)
+            .map(|record| (record.claim.target.clone(), record.claim.opened_at))
+            .collect();
 
         let keep_from = floor_number.saturating_sub(window);
         let uncredited_through = state.uncredited_through();
@@ -1216,6 +1250,50 @@ mod tests {
             view.status_of(&validator(2)).is_none(),
             "a zero-stake bond has left the system"
         );
+    }
+
+    /// The view knows the ejection claims and ejections its latest floor
+    /// records, and forgets a claim once a later floor no longer holds it.
+    #[test]
+    fn reconcile_tracks_the_floors_open_ejection_claims_and_ejections() {
+        use models::rust::casper::protocol::casper_message::ClaimId;
+        let claim = |family: ClaimFamily, target: u8, opened_at: i64| ClaimRecord {
+            claim: ClaimId {
+                family,
+                target: validator(target),
+                opened_at,
+                proposer: validator(1),
+            },
+            electorate: bonds(&[(1, 100)]),
+            terms: match family {
+                ClaimFamily::Eject => ClaimTerms::Eject,
+                _ => ClaimTerms::Overflow { amount: stake(1) },
+            },
+        };
+        let committee = [(1, 100), (2, 100), (3, 100), (4, 100)];
+        let view = BucketView::new(fast());
+        view.reconcile(
+            &FloorState {
+                claims: vec![
+                    claim(ClaimFamily::Eject, 2, 7),
+                    claim(ClaimFamily::Overflow, 3, 8),
+                ],
+                ..frozen_floor(&committee, 4, &[open_from(5)])
+            },
+            9,
+        );
+
+        assert!(view.ejection_claim_open(&validator(2)));
+        assert!(!view.ejection_claim_open(&validator(3)), "not an ejection");
+        assert_eq!(view.snapshot().open_ejection_claims, vec![(
+            validator(2),
+            7
+        )]);
+        assert_eq!(view.ejected(), HashSet::from([validator(4)]));
+
+        view.reconcile(&frozen_floor(&committee, 4, &[closed(5, 10, 1)]), 11);
+        assert!(!view.ejection_claim_open(&validator(2)), "resolved");
+        assert!(view.ejected().is_empty(), "rejoined");
     }
 
     /// An unbonding validator is retained through quarantine: its bond has

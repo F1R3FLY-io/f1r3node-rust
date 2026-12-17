@@ -1495,6 +1495,10 @@ mod router_tests {
         assert_eq!(bucket["threshold"], "300000000");
         assert_eq!(bucket["drained"], true);
         assert_eq!(bucket["blocksBelowThreshold"], 61);
+        assert_eq!(
+            json["localView"]["openEjectionClaims"][0],
+            serde_json::json!({ "target": validator(2), "openedAt": 42 })
+        );
         assert_eq!(json["decision"]["ejectionOffers"][0], validator(2));
         assert_eq!(json["decision"]["shortfall"][0]["amount"], "970000000");
         assert!(json["params"]["thetaEjectPpm"].is_u64());

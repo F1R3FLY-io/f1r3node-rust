@@ -69,6 +69,15 @@ impl Casper for MultiParentCasperImpl {
         self.bucket_view.clone()
     }
 
+    async fn request_ejections(&self, snapshot: &CasperSnapshot) -> Result<(), CasperError> {
+        let Some(identity) = self.validator_id.as_ref() else {
+            return Ok(());
+        };
+        let own = Bytes::copy_from_slice(&identity.public_key.bytes);
+        let offers = self.bucket_view.proposal(&own).ejection_offers;
+        self.request_ejections_of(snapshot, &offers).await
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         super::block_admission::admit_dag_contains(self, hash)
     }

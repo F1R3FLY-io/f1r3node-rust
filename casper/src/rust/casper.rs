@@ -160,6 +160,13 @@ pub trait Casper {
     /// decides its votes.
     fn bucket_view(&self) -> Arc<crate::rust::economics::bucket_view::BucketView>;
 
+    /// Admits to this node's pool its request to eject a validator its view
+    /// offers, building on `snapshot`. A casper without a deploy pool asks
+    /// for nothing.
+    async fn request_ejections(&self, _snapshot: &CasperSnapshot) -> Result<(), CasperError> {
+        Ok(())
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
 
     /// Whether this node once recorded the state at `root`, held or since
@@ -561,6 +568,7 @@ pub async fn assemble_casper(
         deploy_storage: finalization.deploy_storage.clone(),
         rejected_deploy_buffer,
         bucket_view,
+        ejection_requests: Arc::new(parking_lot::Mutex::new(Default::default())),
         validator_id,
         signing_record,
         finalized_bond_cache,

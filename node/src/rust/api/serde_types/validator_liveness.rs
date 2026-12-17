@@ -44,7 +44,15 @@ pub struct LocalView {
     pub tip_height: i64,
     pub tip_committee: Vec<String>,
     pub buckets: Vec<Bucket>,
+    pub open_ejection_claims: Vec<OpenEjectionClaim>,
     pub slashed: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenEjectionClaim {
+    pub target: String,
+    pub opened_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -150,8 +158,9 @@ pub struct Freeze {
     pub topup: Option<String>,
 }
 
-/// A report with one of everything: a drained bucket, a rejoin claim, an
-/// ejected validator in grace, and a withdrawal in quarantine.
+/// A report with one of everything: a drained bucket, an open ejection
+/// claim, a rejoin claim, an ejected validator in grace, and a withdrawal in
+/// quarantine.
 #[cfg(test)]
 pub(crate) fn sample() -> ValidatorLiveness {
     use std::collections::{HashMap, HashSet};
@@ -189,6 +198,7 @@ pub(crate) fn sample() -> ValidatorLiveness {
                 paid: big(0),
                 ejected: false,
             }],
+            open_ejection_claims: vec![(v(2), 42)],
             slashed: vec![],
         },
         decision: Some(LeakyBucketProposal {
@@ -359,6 +369,14 @@ impl From<&ValidatorLiveness> for ValidatorLivenessResponse {
                         overflow: bucket.overflow.to_string(),
                         paid: bucket.paid.to_string(),
                         ejected: bucket.ejected,
+                    })
+                    .collect(),
+                open_ejection_claims: view
+                    .open_ejection_claims
+                    .iter()
+                    .map(|(target, opened_at)| OpenEjectionClaim {
+                        target: key(target),
+                        opened_at: *opened_at,
                     })
                     .collect(),
                 slashed: keys(&view.slashed),

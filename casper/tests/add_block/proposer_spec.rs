@@ -85,6 +85,7 @@ impl StakeChecker for AlwaysNotEnoughBlocksStakeChecker {
     async fn check_enough_base_stake(
         &self,
         _: &CasperSnapshot,
+        _: &std::collections::HashSet<models::rust::validator::Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
         Ok(CheckProposeConstraintsResult::not_enough_new_block())
     }
@@ -105,6 +106,7 @@ impl StakeChecker for OkProposeConstraintStakeChecker {
     async fn check_enough_base_stake(
         &self,
         _: &CasperSnapshot,
+        _: &std::collections::HashSet<models::rust::validator::Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
         Ok(CheckProposeConstraintsResult::success())
     }
