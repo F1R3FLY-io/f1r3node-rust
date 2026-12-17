@@ -2325,4 +2325,294 @@ mod tests {
             "a tenth of the bond lifts it from the threshold to full"
         );
     }
+
+    fn reward_of(view: &BucketView, observation: &Observation) -> u128 {
+        small(&observation.reward(&view.params().reward))
+    }
+
+    /// The published bound `Cum_W(V) − C(W) − ClaimedOverflow_W` is not a
+    /// lower bound on what an honest view holds: the bucket refills as often
+    /// as it drains, so over time it absorbs far more than `C(W)`. Here a
+    /// member earns less each turn than it drains between turns, so its
+    /// overflow stays nothing while that bound grows.
+    #[test]
+    fn the_cumulative_bound_exceeds_an_honest_view_once_drain_absorbs_the_reward() {
+        let committee = [(1u8, 1_000i64), (2, 1_000), (3, 1_000), (4, 1_000)];
+        // 20 a turn against 4 drains of 10 between turns. Every member enters
+        // full, so the member proposes only once it has drained below that.
+        let view = with_rate(rate_paying_four(20));
+        let mut cum = 0u128;
+        for number in 1..=400i64 {
+            let sender = ((number + 1) % 4 + 1) as u8;
+            let block = observation(number, sender, &[1, 2, 3, 4], &committee);
+            if sender == 2 {
+                cum += reward_of(&view, &block);
+            }
+            view.observe(&block);
+        }
+        let capacity = 1_000u128 * PPM as u128;
+        let bound = cum - capacity;
+        let overflow = view.status_of(&validator(2)).expect("tracked").overflow;
+        assert_eq!(overflow, 0, "the honest view holds no overflow");
+        assert!(bound > 0, "yet the bound claims {bound} of it");
+    }
+
+    /// A reward above `(1 − θ) · C(W)` need not lift an empty bucket past the
+    /// threshold: from empty, crossing `θ · C` takes `θ · C`.
+    #[test]
+    fn a_reward_above_the_complement_need_not_lift_an_empty_bucket_past_the_threshold() {
+        let committee = [(1u8, 1_000i64), (2, 1_000), (3, 1_000), (4, 1_000)];
+        let view = with_rate(rate_paying_four(500));
+        for number in 1..=150i64 {
+            let sender = [1u8, 3, 4][number as usize % 3];
+            view.observe(&observation(number, sender, &[1, 3, 4], &committee));
+        }
+        assert_eq!(
+            view.status_of(&validator(2)).expect("tracked").level,
+            0,
+            "the silent member has drained to nothing"
+        );
+        let block = observation(151, 2, &[1, 3, 4], &committee);
+        let reward = reward_of(&view, &block);
+        view.observe(&block);
+
+        let capacity = 1_000u128 * PPM as u128;
+        let theta = view.params().theta_eject_ppm as u128;
+        assert!(
+            reward * PPM as u128 > (PPM as u128 - theta) * capacity,
+            "the reward clears (1 − θ) · C"
+        );
+        assert!(
+            drained(&view, &validator(2)),
+            "yet the honest view still finds it drained, so its yea is honest"
+        );
+    }
+
+    /// A frozen view credits nothing from W's blocks, so a bound summing every
+    /// W-block regardless claims overflow the view never held.
+    #[test]
+    fn a_bound_over_every_w_block_counts_blocks_a_frozen_view_never_credits() {
+        let committee = [(1u8, 1_000i64), (2, 1_000), (3, 1_000), (4, 1_000)];
+        let view = with_rate(rate_paying_four(500));
+        view.reconcile(&frozen_floor(&committee, 2, &[open_from(0)]), 0);
+        let mut cum = 0u128;
+        for number in 1..=40i64 {
+            let sender = (number % 4 + 1) as u8;
+            let block = observation(number, sender, &[1, 2, 3, 4], &committee);
+            if sender == 2 {
+                cum += reward_of(&view, &block);
+            }
+            view.observe(&block);
+        }
+        let capacity = 1_000u128 * PPM as u128;
+        assert_eq!(view.status_of(&validator(2)).expect("tracked").overflow, 0);
+        assert!(
+            cum > capacity,
+            "the bound claims {} for a view that credited nothing",
+            cum - capacity
+        );
+    }
+
+    /// A fresh W-block's reward cannot prove a yea on ejecting W dishonest,
+    /// whatever its size: the view keeps draining with every block it accepts
+    /// before voting, and nothing bounds how many it accepts. Here a reward
+    /// that alone fills the bucket is followed by twenty blocks from the rest,
+    /// and the honest view finds W drained.
+    #[test]
+    fn any_fresh_reward_drains_away_before_the_vote() {
+        let committee = [(1u8, 1_000i64), (2, 1_000), (3, 1_000), (4, 1_000)];
+        let view = with_rate(rate_paying_four(5_000));
+        let block = observation(1, 2, &[1, 2, 3, 4], &committee);
+        let reward = reward_of(&view, &block);
+        view.observe(&block);
+        let capacity = 1_000u128 * PPM as u128;
+        assert!(reward >= capacity, "the reward alone fills the bucket");
+        for number in 2..=21i64 {
+            let sender = [1u8, 3, 4][number as usize % 3];
+            view.observe(&observation(number, sender, &[1, 2, 3, 4], &committee));
+        }
+        assert!(
+            drained(&view, &validator(2)),
+            "an honest view votes yea on ejecting W after W's fresh block"
+        );
+    }
+
+    /// The bound a nay is slashed on sums blocks of the claimant that the
+    /// voter's view credited, a subset of every block it observed. Summed over
+    /// every observed block, it still never exceeds what the view holds.
+    mod strict_bound {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        const W: u8 = 2;
+
+        #[derive(Clone, Debug)]
+        struct Block {
+            sender: u8,
+            parents: Vec<u8>,
+            w_stake: i64,
+        }
+
+        /// What the floor records at one stage: the first `starts` freezes are
+        /// known, the first `ends` of them with their rejoins, and `claimed`
+        /// has been paid.
+        #[derive(Clone, Copy, Debug)]
+        struct Stage {
+            starts: usize,
+            ends: usize,
+            claimed: i64,
+        }
+
+        fn known(intervals: &[FreezeInterval], stage: Stage) -> Vec<FreezeInterval> {
+            intervals
+                .iter()
+                .take(stage.starts)
+                .enumerate()
+                .map(|(index, interval)| FreezeInterval {
+                    from: interval.from,
+                    from_sequence: interval.from_sequence,
+                    rejoin: if index < stage.ends {
+                        interval.rejoin.clone()
+                    } else {
+                        None
+                    },
+                })
+                .collect()
+        }
+
+        fn stage_floor(intervals: &[FreezeInterval], stage: Stage) -> FloorState {
+            let base = [(1u8, 1_000i64), (W, 1_000), (3, 700), (4, 1_300)];
+            FloorState {
+                claimed: vec![Claimed {
+                    validator: validator(W),
+                    total: stake(stage.claimed),
+                    payments: Vec::new(),
+                }],
+                ..frozen_floor(&base, W, &known(intervals, stage))
+            }
+        }
+
+        fn intervals() -> impl Strategy<Value = Vec<FreezeInterval>> {
+            prop::collection::vec((1i64..80, 0i64..40, 0i64..3_000), 0..4).prop_map(|raw| {
+                let mut from = 0;
+                raw.into_iter()
+                    .map(|(gap, length, topup)| {
+                        from += gap;
+                        let at = from + length;
+                        let interval = closed(from, at, topup);
+                        from = at + 1;
+                        interval
+                    })
+                    .collect()
+            })
+        }
+
+        fn blocks(count: usize) -> impl Strategy<Value = Vec<Block>> {
+            prop::collection::vec(
+                (1u8..=4, prop::collection::vec(1u8..=4, 0..4), 1i64..2_000).prop_map(
+                    |(sender, parents, w_stake)| Block {
+                        sender,
+                        parents,
+                        w_stake,
+                    },
+                ),
+                count,
+            )
+        }
+
+        /// What happens between admissions: nothing, the floor advancing a
+        /// stage, or a payment.
+        #[derive(Clone, Copy, Debug)]
+        enum Between {
+            Nothing,
+            Advance,
+            Pay(i64),
+        }
+
+        fn between() -> impl Strategy<Value = Between> {
+            prop_oneof![
+                6 => Just(Between::Nothing),
+                2 => Just(Between::Advance),
+                1 => (0i64..3_000).prop_map(Between::Pay),
+            ]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 4096, .. ProptestConfig::default() })]
+
+            /// The bound — `Σ max(0, R(P) − C_P(W))` over the W-blocks a
+            /// floor's freezes leave uncovered, less all W was ever paid by
+            /// that floor — never exceeds the overflow an honest view holds
+            /// under that same floor, whatever it drained, in whatever order
+            /// it accepted the blocks, and however far its own floor lags or
+            /// leads the one asked about.
+            #[test]
+            fn the_strict_bound_never_exceeds_an_honest_view_under_the_same_floor(
+                rate in prop_oneof![0u64..30_000, 0u64..6_000_000],
+                intervals in intervals(),
+                block_list in blocks(200),
+                order in Just((1i64..=200).collect::<Vec<_>>()).prop_shuffle(),
+                gaps in prop::collection::vec(between(), 200),
+                asked in prop::collection::vec(0usize..64, 200),
+            ) {
+                let view = with_rate(rate);
+                let mut stages = vec![Stage { starts: 0, ends: 0, claimed: 0 }];
+                view.reconcile(&stage_floor(&intervals, stages[0]), 0);
+                let mut observed: Vec<(i64, Observation)> = Vec::new();
+                for (step, number) in order.iter().enumerate() {
+                    let current = *stages.last().expect("a stage");
+                    match gaps[step] {
+                        Between::Nothing => {}
+                        Between::Advance => {
+                            let next = if current.ends < current.starts {
+                                Stage { ends: current.ends + 1, ..current }
+                            } else if current.starts < intervals.len() {
+                                Stage { starts: current.starts + 1, ..current }
+                            } else {
+                                current
+                            };
+                            stages.push(next);
+                            view.reconcile(&stage_floor(&intervals, next), 0);
+                        }
+                        Between::Pay(amount) => {
+                            let next = Stage { claimed: current.claimed + amount, ..current };
+                            stages.push(next);
+                            view.reconcile(&stage_floor(&intervals, next), 0);
+                        }
+                    }
+                    let block = &block_list[*number as usize - 1];
+                    let base = [(1u8, 1_000i64), (3, 700), (4, 1_300)];
+                    let mut committee = base.to_vec();
+                    committee.push((W, block.w_stake));
+                    let observation = observation(*number, block.sender, &block.parents, &committee);
+                    view.observe(&observation);
+                    observed.push((block.w_stake, observation));
+
+                    let stage = stages[asked[step] % stages.len()];
+                    let frozen = known(&intervals, stage);
+                    let spill: u128 = observed
+                        .iter()
+                        .filter(|(_, obs)| obs.sender == validator(W))
+                        .filter(|(_, obs)| {
+                            !frozen.iter().any(|interval| {
+                                interval.covers(obs.block_number, Some(obs.sequence_number))
+                            })
+                        })
+                        .map(|(w_stake, obs)| {
+                            reward_of(&view, obs).saturating_sub(*w_stake as u128 * PPM as u128)
+                        })
+                        .sum();
+                    let bound = spill.saturating_sub(stage.claimed as u128 * PPM as u128);
+                    let holds = view
+                        .proposal_at(&validator(OBSERVER), &Knowledge::of(&stage_floor(&intervals, stage), 0))
+                        .overflow
+                        .get(&validator(W))
+                        .map(small)
+                        .unwrap_or(0);
+                    prop_assert!(bound <= holds, "bound {} over overflow {}", bound, holds);
+                }
+            }
+        }
+    }
 }
