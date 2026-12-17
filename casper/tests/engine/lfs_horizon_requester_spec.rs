@@ -12,6 +12,8 @@ use models::rust::casper::protocol::casper_message::StoreItemsMessage;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
+use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
+use rspace_plus_plus::rspace::state::instances::rspace_exporter_store::RSpaceExporterStore;
 use tokio::sync::mpsc;
 
 use crate::engine::runtime_state_requester_spec::{
@@ -649,4 +651,82 @@ async fn a_lost_response_is_asked_again_with_backoff() {
     assert!(error.is_none(), "sync failed: {:?}", error);
     assert!(final_state.expect("a final state").is_finished());
     assert!(has_root(&root).unwrap());
+}
+
+fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreItemsMessage {
+    let exporter = Arc::new(RSpaceExporterStore::create(
+        store.history.clone(),
+        store.cold.clone(),
+    ));
+    let page = RSpaceExporterItems::get_history_and_data_within(
+        exporter,
+        start_path.clone(),
+        0,
+        PAGE_SIZE,
+        4 << 20,
+    )
+    .expect("the server holds the path");
+    let bytes = |items: Vec<(Blake2b256Hash, Vec<u8>)>| {
+        items
+            .into_iter()
+            .map(|(key, value)| (key, Bytes::from(value)))
+            .collect()
+    };
+    StoreItemsMessage {
+        start_path: start_path.clone(),
+        last_path: page.history.last_path,
+        history_items: bytes(page.history.items),
+        data_items: bytes(page.data.items),
+        page_take: page.page_take.unwrap_or(0),
+    }
+}
+
+#[tokio::test]
+async fn data_that_a_byte_bounded_chunk_leaves_out_is_asked_for_at_its_last_path() {
+    let fixture = TestFixture::new().await;
+    let root = genesis_root(&fixture);
+    let honest = export_chunks(&fixture.rspace_store, &root, EXPORT_PAGE).unwrap();
+
+    let store = private_store().await;
+    let (importer, has_root) = importer_and_has_root(&store);
+    for chunk in &honest {
+        importer.set_history_items(
+            chunk
+                .history_items
+                .iter()
+                .map(|(key, bytes)| (key.clone(), bytes.to_vec()))
+                .collect(),
+        );
+    }
+
+    let ops = RecordingOps::default();
+    let (items_tx, items_rx) = mpsc::channel(64);
+    let run = drive(
+        vec![root.clone()],
+        &store,
+        ops.clone(),
+        items_rx,
+        Duration::from_secs(10),
+        Duration::from_secs(60),
+    )
+    .await;
+    let server = fixture.rspace_store.clone();
+    let truncated = Arc::new(Mutex::new(0usize));
+    let counted = truncated.clone();
+    serve(&fixture.rspace_store, &ops, items_tx, move |page| {
+        let bounded = byte_bounded_page(&server, &page.start_path);
+        *counted.lock().unwrap() += usize::from(bounded.page_take != 0);
+        vec![bounded]
+    });
+
+    let (final_state, error) = tokio::time::timeout(Duration::from_secs(30), run)
+        .await
+        .expect("the horizon sync ends")
+        .unwrap();
+    assert!(error.is_none(), "sync failed: {:?}", error);
+    assert!(final_state.expect("a final state").is_finished());
+    assert!(has_root(&root).unwrap());
+    assert!(*truncated.lock().unwrap() > 0, "no chunk was truncated");
+    let imported = export_chunks(&store, &root, EXPORT_PAGE).unwrap();
+    assert_eq!(items_in(&imported), items_in(&honest));
 }

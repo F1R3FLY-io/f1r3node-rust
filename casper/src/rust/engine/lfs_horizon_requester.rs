@@ -118,6 +118,14 @@ impl Requests {
         self.wanted.insert(path, wanted);
     }
 
+    fn add_data(&mut self, path: StatePartPath, kind: Option<u8>, data: HashSet<Blake2b256Hash>) {
+        if let Some(Wanted::Data { data: wanted, .. }) = self.wanted.get_mut(&path) {
+            wanted.extend(data);
+            return;
+        }
+        self.add(path, Wanted::Data { kind, data });
+    }
+
     fn add_nodes(&mut self, nodes: Vec<Blake2b256Hash>) {
         for node in nodes {
             self.add(vec![(node.clone(), None)], Wanted::Node(node));
@@ -176,6 +184,7 @@ impl Requests {
 
 struct ValidPage {
     path: StatePartPath,
+    last_path: StatePartPath,
     wanted: Wanted,
     history_items: StoreItems,
     data_items: StoreItems,
@@ -260,6 +269,7 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                 };
                 let page = ValidPage {
                     path: start_path,
+                    last_path,
                     wanted,
                     history_items: bytes(history_items),
                     data_items: bytes(data_items),
@@ -269,7 +279,7 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                         &page.history_items,
                         &page.data_items,
                         page.path.clone(),
-                        &last_path,
+                        &page.last_path,
                         take,
                         0,
                         kind,
@@ -303,23 +313,34 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
         let mut history_items = Vec::new();
         let mut data_items = Vec::new();
         let mut nodes = Vec::new();
+        let mut continued = Vec::new();
         for page in pages {
             match page.wanted {
                 Wanted::Node(node) => nodes.push(node),
-                Wanted::Data { data, .. } => {
+                Wanted::Data { kind, data } => {
                     let received: HashSet<&Blake2b256Hash> =
                         page.data_items.iter().map(|(hash, _)| hash).collect();
-                    if let Some(absent) = data.iter().find(|hash| !received.contains(hash)) {
-                        return Err(CasperError::RuntimeError(format!(
-                            "LFS forward-horizon: a valid chunk does not carry the leaf {}",
-                            absent
-                        )));
+                    let absent: HashSet<Blake2b256Hash> = data
+                        .into_iter()
+                        .filter(|hash| !received.contains(hash))
+                        .collect();
+                    if let Some(leaf) = absent.iter().next() {
+                        if page.last_path.len() <= 1 {
+                            return Err(CasperError::RuntimeError(format!(
+                                "LFS forward-horizon: a valid chunk does not carry the leaf {}",
+                                leaf
+                            )));
+                        }
+                        continued.push((page.last_path, kind, absent));
                     }
                 }
             }
             self.requests.imported(&page.path);
             history_items.extend(page.history_items);
             data_items.extend(page.data_items);
+        }
+        for (path, kind, data) in continued {
+            self.requests.add_data(path, kind, data);
         }
 
         let walk = self.walk.clone();
