@@ -607,13 +607,13 @@ enum ClaimOutcomeProto {
 message ClaimResolutionProto {
   ClaimIdProto claim               = 1;
   ClaimOutcomeProto outcome        = 2;
-  // Set on a passed ejection only: the target's last sequence number at the
-  // floor the ejection passed at.
-  SequenceNumberProto fromSequence = 3;
+  // Set on a passed ejection only: the target's last block at the floor the
+  // ejection passed at, empty when that floor holds none.
+  FreezeStartProto fromHash = 3;
 }
 
-message SequenceNumberProto {
-  int64 value = 1;
+message FreezeStartProto {
+  bytes hash = 1;
 }
 
 // The claims whose tally crossed at the block's floor, the ejected
@@ -702,11 +702,11 @@ message OverflowTestimonyProto {
 }
 
 // An ejection's freeze over block numbers, closed by the rejoin that paid,
-// and over the frozen validator's own blocks above `fromSequence`.
+// and over the frozen validator's own blocks off its chain below `fromHash`.
 message FreezeIntervalProto {
   int64 from         = 1;
   RejoinProto rejoin = 2;
-  int64 fromSequence = 3;
+  bytes fromHash     = 3;
 }
 
 message RejoinProto {

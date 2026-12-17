@@ -171,7 +171,7 @@ in {
 
     contract ejectionPassed(@target, @openedAt, @proposer, retCh) = {
       resolve!([{"family": "eject", "target": target, "openedAt": openedAt,
-                 "proposer": proposer, "passed": true, "fromSequence": 7}], [], openedAt, *retCh)
+                 "proposer": proposer, "passed": true, "fromHash": "07".hexToBytes()}], [], openedAt, *retCh)
     } |
 
     contract rejoinPassed(@target, @openedAt, retCh) = {

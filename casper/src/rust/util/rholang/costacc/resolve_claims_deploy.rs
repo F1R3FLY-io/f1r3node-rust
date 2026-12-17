@@ -86,10 +86,10 @@ impl ResolveClaimsDeploy {
                         self.mk_deployer_id(&PublicKey::from_bytes(&resolution.claim.target));
                     fields.insert(string_par("payer"), payer);
                 }
-                if let Some(from_sequence) = resolution.from_sequence {
+                if let Some(from_hash) = &resolution.from_hash {
                     fields.insert(
-                        string_par("fromSequence"),
-                        new_gint_par(from_sequence, Vec::new(), false),
+                        string_par("fromHash"),
+                        new_gbytearray_par(from_hash.to_vec(), Vec::new(), false),
                     );
                 }
                 map_par(fields)

@@ -3619,7 +3619,14 @@ pub async fn create_with_progress(
     if let Some(ctx) = floor_ctx.as_ref() {
         let chain = &casper_snapshot.on_chain_state.chain;
         let floor_state = runtime_manager.floor_state(&ctx.floor_state).await?;
-        let knowledge = Knowledge::of(&floor_state, ctx.floor.block_number);
+        let knowledge = Knowledge::read(
+            &casper_snapshot.dag,
+            &floor_state,
+            ctx.floor.block_number,
+            ctx.floor
+                .block_number
+                .saturating_sub(chain.leaky_bucket.retention_window_blocks),
+        )?;
         let proposal = decision(&knowledge);
         let recorded = runtime_manager
             .recorded_at(

@@ -1519,8 +1519,8 @@ mod router_tests {
         assert_eq!(
             finalized["freezes"][0]["intervals"],
             serde_json::json!([
-                { "from": 10, "fromSequence": 4, "rejoinedAt": 20, "topup": "5" },
-                { "from": 30, "fromSequence": 9, "rejoinedAt": null, "topup": null }
+                { "from": 10, "fromHash": "04".repeat(32), "rejoinedAt": 20, "topup": "5" },
+                { "from": 30, "fromHash": "", "rejoinedAt": null, "topup": null }
             ])
         );
     }

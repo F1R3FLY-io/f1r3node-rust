@@ -216,19 +216,27 @@ impl RecordMap {
         self.amount(name, bad).map(Some)
     }
 
-    fn validator(
+    fn bytes(
         &self,
         name: &str,
         bad: &impl Fn(&str) -> CasperError,
-    ) -> Result<Validator, CasperError> {
+    ) -> Result<prost::bytes::Bytes, CasperError> {
         match self.field(name).as_ref().map(|par| par.exprs.as_slice()) {
             Some(
                 [Expr {
                     expr_instance: Some(ExprInstance::GByteArray(bytes)),
                 }],
-            ) => Ok(Validator::from(bytes.clone())),
+            ) => Ok(prost::bytes::Bytes::from(bytes.clone())),
             other => Err(bad(&format!("expected a byte-array {name}, got {other:?}"))),
         }
+    }
+
+    fn validator(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Validator, CasperError> {
+        self.bytes(name, bad)
     }
 
     fn bonds(
@@ -2086,7 +2094,7 @@ impl RuntimeOps {
                         };
                         Ok(FreezeInterval {
                             from,
-                            from_sequence: record.int("fromSequence", bad)?,
+                            from_hash: record.bytes("fromHash", bad)?,
                             rejoin,
                         })
                     })

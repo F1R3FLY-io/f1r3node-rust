@@ -801,7 +801,15 @@ async fn reconcile_bucket_view(
         .runtime_manager
         .floor_state(&block.body.state.post_state_hash)
         .await?;
-    ctx.bucket_view.reconcile(&state, floor.block_number);
+    let knowledge = crate::rust::economics::bucket_view::Knowledge::read(
+        &ctx.block_dag_storage.get_representation()?,
+        &state,
+        floor.block_number,
+        floor
+            .block_number
+            .saturating_sub(ctx.bucket_view.params().retention_window_blocks),
+    )?;
+    ctx.bucket_view.reconcile(&state, knowledge);
     Ok(())
 }
 

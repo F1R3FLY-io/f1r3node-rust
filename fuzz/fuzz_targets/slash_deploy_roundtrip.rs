@@ -59,7 +59,7 @@ struct TestimonyInput {
     amount: [u8; 32],
     floor_number: i64,
     claimed_total: [u8; 32],
-    freezes: Vec<(i64, i64, Option<(i64, [u8; 32])>)>,
+    freezes: Vec<(i64, Vec<u8>, Option<(i64, [u8; 32])>)>,
 }
 
 impl TestimonyInput {
@@ -71,9 +71,9 @@ impl TestimonyInput {
             freezes: self
                 .freezes
                 .into_iter()
-                .map(|(from, from_sequence, rejoin)| FreezeInterval {
+                .map(|(from, from_hash, rejoin)| FreezeInterval {
                     from,
-                    from_sequence,
+                    from_hash: from_hash.into(),
                     rejoin: rejoin.map(|(at, topup)| Rejoin {
                         at,
                         topup: amount(topup),

@@ -8,7 +8,7 @@
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use models::rust::block::state_hash::StateHash;
 
-use super::bucket_view::{BucketView, Observation};
+use super::bucket_view::{BucketView, Knowledge, Observation};
 use crate::rust::errors::CasperError;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
@@ -26,7 +26,8 @@ pub async fn rebuild(
     let from = floor_number
         .saturating_sub(view.params().retention_window_blocks)
         .max(0);
-    view.begin(&floor, floor_number, from);
+    let knowledge = Knowledge::read(dag, &floor, floor_number, from)?;
+    view.begin(&floor, knowledge, from);
     observe_held(view, dag, from)
 }
 

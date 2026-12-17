@@ -4,6 +4,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
+use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{ClaimFamily, FreezeInterval};
 use models::rust::validator::Validator;
@@ -70,17 +71,51 @@ impl LeakyBucketParams {
     }
 }
 
+/// For each freeze, by the block it starts from, the frozen validator's
+/// blocks on its chain below that block.
+type Chains = HashMap<BlockHash, Arc<HashSet<BlockHash>>>;
+
+/// `from_hash` and the blocks below it on its sender's own chain, each the
+/// previous block of the one above, down to those numbered `lowest`. Empty
+/// for an empty `from_hash`. A block this node does not hold is
+/// `BlockNotHeld`.
+pub fn recorded_chain(
+    dag: &KeyValueDagRepresentation,
+    from_hash: &BlockHash,
+    lowest: i64,
+) -> Result<HashSet<BlockHash>, CasperError> {
+    let mut chain = HashSet::new();
+    let mut cursor = (!from_hash.is_empty()).then(|| from_hash.clone());
+    while let Some(hash) = cursor {
+        let block = dag.lookup(&hash)?.ok_or_else(|| {
+            CasperError::BlockNotHeld(
+                hash.clone(),
+                MissingBlockContext::new("a block on a frozen validator's recorded chain"),
+            )
+        })?;
+        if block.block_number < lowest {
+            break;
+        }
+        chain.insert(hash.clone());
+        cursor = dag.self_justification(&hash)?;
+    }
+    Ok(chain)
+}
+
 /// What one floor's state records about the buckets: each validator's
-/// freezes, oldest first, and the overflow it has been paid in all.
+/// freezes, oldest first, and the overflow it has been paid in all; and,
+/// when read with the DAG, the recorded chain of each freeze.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Knowledge {
     floor_number: i64,
     freezes: HashMap<Validator, Vec<FreezeInterval>>,
     claimed_total: HashMap<Validator, TokenAmount>,
+    chains: Chains,
 }
 
 impl Knowledge {
-    /// What `floor`, the state of block `floor_number`, records.
+    /// What `floor`, the state of block `floor_number`, records, without the
+    /// recorded chains a view needs to apply its freezes.
     pub fn of(floor: &FloorState, floor_number: i64) -> Self {
         Self {
             floor_number,
@@ -90,7 +125,26 @@ impl Knowledge {
                 .iter()
                 .map(|claimed| (claimed.validator.clone(), claimed.total.clone()))
                 .collect(),
+            chains: Chains::new(),
         }
+    }
+
+    /// What `floor` records, with the recorded chain of each of its freezes
+    /// read from `dag` down to the blocks numbered `lowest`.
+    pub fn read(
+        dag: &KeyValueDagRepresentation,
+        floor: &FloorState,
+        floor_number: i64,
+        lowest: i64,
+    ) -> Result<Self, CasperError> {
+        let mut knowledge = Self::of(floor, floor_number);
+        for interval in floor.freezes.iter().flat_map(|(_, intervals)| intervals) {
+            let chain = recorded_chain(dag, &interval.from_hash, lowest)?;
+            knowledge
+                .chains
+                .insert(interval.from_hash.clone(), Arc::new(chain));
+        }
+        Ok(knowledge)
     }
 
     /// The number of the block whose state this is.
@@ -378,9 +432,8 @@ pub struct BucketSnapshot {
 /// committee on the block's floor.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Observation {
+    pub block_hash: BlockHash,
     pub sender: Validator,
-    /// The sender's sequence number for this block.
-    pub sequence_number: i64,
     pub block_number: i64,
     pub committee: Committee,
     pub parents: Vec<ParentFact>,
@@ -395,8 +448,8 @@ impl Observation {
     /// block, which outlives its body.
     pub fn of(block: &BlockMetadata, parents: &[BlockMetadata], fresh: Vec<Validator>) -> Self {
         Self {
+            block_hash: block.block_hash.clone(),
             sender: block.sender.clone(),
-            sequence_number: i64::from(block.sequence_number),
             block_number: block.block_number,
             committee: block
                 .weight_map
@@ -459,9 +512,9 @@ impl Observation {
 
 /// One observed block as the buckets need it.
 struct Logged {
+    hash: BlockHash,
     number: i64,
     sender: Validator,
-    sequence_number: i64,
     /// Positive stakes only.
     committee: Arc<BTreeMap<Validator, BigInt>>,
     reward: BigInt,
@@ -478,15 +531,21 @@ impl LeakyBucketParams {
         validator: &Validator,
         block: &Logged,
         freezes: &[FreezeInterval],
+        chains: &Chains,
         uncredited_through: i64,
     ) {
         let Some(capacity) = block.committee.get(validator) else {
             return;
         };
-        let own_sequence = (block.sender == *validator).then_some(block.sequence_number);
-        let frozen = freezes
-            .iter()
-            .any(|interval| interval.covers(block.number, own_sequence));
+        let frozen = freezes.iter().any(|interval| {
+            let own_on_chain = (block.sender == *validator).then(|| {
+                chains
+                    .get(&interval.from_hash)
+                    .expect("a view holds the recorded chain of every freeze it applies")
+                    .contains(&block.hash)
+            });
+            interval.covers(block.number, own_on_chain)
+        });
         let entry = match entry {
             Some(entry) => {
                 entry.refill(freezes, block.number, uncredited_through);
@@ -546,6 +605,8 @@ struct ViewState {
     /// validator holds stake, so a freeze the epoch sweep drops still covers
     /// its blocks, including one admitted late.
     remembered: HashMap<Validator, Vec<FreezeInterval>>,
+    /// The recorded chain of each freeze in `known` and `remembered`.
+    chains: Chains,
     baseline: Baseline,
     /// Validators a floor has shown slashed: their key holds no stake, and
     /// it stays in the bonds so it can never bond again. A late block that
@@ -592,11 +653,19 @@ impl ViewState {
         params: &LeakyBucketParams,
         validator: &Validator,
         freezes: &[FreezeInterval],
+        chains: &Chains,
     ) -> Option<BucketEntry> {
         let uncredited_through = self.uncredited_through();
         let mut entry = self.base.get(validator).cloned();
         for block in &self.log {
-            params.step(&mut entry, validator, block, freezes, uncredited_through);
+            params.step(
+                &mut entry,
+                validator,
+                block,
+                freezes,
+                chains,
+                uncredited_through,
+            );
         }
         entry
     }
@@ -618,15 +687,15 @@ impl BucketView {
         Arc::new(move |knowledge| view.proposal_at(&own, knowledge))
     }
 
-    /// Starts the view at `floor`, the state of block `floor_number`, for a
-    /// node that will observe the blocks it holds from `credited_from` up. A
-    /// view that is never begun credits from block 0 with nothing paid
-    /// before it, as a node starting from genesis does.
+    /// Starts the view at `floor`, which `knowledge` reads, for a node that
+    /// will observe the blocks it holds from `credited_from` up. A view that
+    /// is never begun credits from block 0 with nothing paid before it, as a
+    /// node starting from genesis does.
     ///
     /// The floor records every payment made at or above `credited_from`, since
     /// the epoch sweep drops one only once it lies a retention window below
     /// the sweeping block, and `credited_from` is no further below the floor.
-    pub fn begin(&self, floor: &FloorState, floor_number: i64, credited_from: i64) {
+    pub fn begin(&self, floor: &FloorState, knowledge: Knowledge, credited_from: i64) {
         let paid_before = floor
             .claimed
             .iter()
@@ -644,7 +713,7 @@ impl BucketView {
             credited_from,
             paid_before,
         };
-        self.reconcile(floor, floor_number);
+        self.reconcile(floor, knowledge);
     }
 
     /// The view as it stands, with every rejoin the floor records applied.
@@ -746,9 +815,9 @@ impl BucketView {
             }
         };
         let block = Logged {
+            hash: observation.block_hash.clone(),
             number: observation.block_number,
             sender: observation.sender.clone(),
-            sequence_number: observation.sequence_number,
             committee,
             reward,
         };
@@ -758,6 +827,7 @@ impl BucketView {
             live,
             known,
             remembered,
+            chains,
             slashed,
             ..
         } = &mut *state;
@@ -768,6 +838,7 @@ impl BucketView {
                 validator,
                 &block,
                 &effective(known, remembered, validator, window),
+                chains,
                 uncredited_through,
             );
             if let Some(entry) = entry {
@@ -777,8 +848,8 @@ impl BucketView {
         state.log.push_back(block);
     }
 
-    /// Brings the view into line with the finalized floor's state, block
-    /// `floor_number`.
+    /// Brings the view into line with the finalized floor's state `floor`,
+    /// which `knowledge` reads with its freezes' recorded chains.
     ///
     /// Drops every entry whose validator no longer holds a bond in the system,
     /// keeping those that do: seated, unseated-but-bonded, and unbonding in
@@ -790,7 +861,7 @@ impl BucketView {
     /// A validator whose freezes the floor records differently from before is
     /// rebuilt from the log, so a freeze covers the same blocks whenever this
     /// node learns of it.
-    pub fn reconcile(&self, floor: &FloorState, floor_number: i64) {
+    pub fn reconcile(&self, floor: &FloorState, knowledge: Knowledge) {
         let in_play: HashSet<&Validator> = floor
             .bonds
             .iter()
@@ -798,7 +869,7 @@ impl BucketView {
             .filter(|bond| !bond.stake.is_zero())
             .map(|bond| &bond.validator)
             .collect();
-        let knowledge = Knowledge::of(floor, floor_number);
+        let floor_number = knowledge.floor_number;
         let window = self.params.retention_window_blocks;
 
         let mut state = self.state.lock();
@@ -832,6 +903,9 @@ impl BucketView {
         state
             .remembered
             .retain(|validator, _| in_play.contains(validator));
+        for (from_hash, chain) in &knowledge.chains {
+            state.chains.insert(from_hash.clone(), chain.clone());
+        }
 
         let rebuilt: Vec<(Validator, Option<BucketEntry>)> = state
             .live
@@ -842,7 +916,7 @@ impl BucketView {
                     || {
                         (
                             validator.clone(),
-                            state.replay(&self.params, validator, &freezes),
+                            state.replay(&self.params, validator, &freezes, &state.chains),
                         )
                     },
                 )
@@ -867,6 +941,17 @@ impl BucketView {
             }
         }
         state.known = knowledge;
+        let applied: HashSet<BlockHash> = state
+            .known
+            .freezes
+            .values()
+            .chain(state.remembered.values())
+            .flatten()
+            .map(|interval| interval.from_hash.clone())
+            .collect();
+        state
+            .chains
+            .retain(|from_hash, _| applied.contains(from_hash));
         state.ejection_claims = floor
             .claims
             .iter()
@@ -881,6 +966,7 @@ impl BucketView {
                 base,
                 known,
                 remembered,
+                chains,
                 slashed,
                 ..
             } = &mut *state;
@@ -891,6 +977,7 @@ impl BucketView {
                     validator,
                     &block,
                     &effective(known, remembered, validator, window),
+                    chains,
                     uncredited_through,
                 );
                 if let Some(entry) = entry {
@@ -923,6 +1010,10 @@ impl BucketView {
         let state = self.state.lock();
         let uncredited_through = state.uncredited_through();
         let retention = self.params.retention_window_blocks;
+        let mut chains = state.chains.clone();
+        for (from_hash, chain) in &knowledge.chains {
+            chains.insert(from_hash.clone(), chain.clone());
+        }
         let entries: Vec<(&Validator, BucketEntry)> = state
             .live
             .iter()
@@ -933,9 +1024,11 @@ impl BucketView {
                 {
                     live.clone()
                 } else {
-                    state.replay(&self.params, validator, &freezes).expect(
-                        "a tracked validator is rebuilt from the base and log that built it",
-                    )
+                    state
+                        .replay(&self.params, validator, &freezes, &chains)
+                        .expect(
+                            "a tracked validator is rebuilt from the base and log that built it",
+                        )
                 };
                 entry.refill(&freezes, i64::MAX, uncredited_through);
                 (validator, entry)
@@ -1066,7 +1159,7 @@ mod tests {
         assert_eq!(view.committee_maps(), 2);
 
         let past_window = 21 + view.params().retention_window_blocks;
-        view.reconcile(&floor(bonds(&after), vec![]), past_window);
+        view.settle(&floor(bonds(&after), vec![]), past_window);
         assert_eq!(view.logged(), 0);
         assert_eq!(
             view.state.lock().committees.len(),
@@ -1130,12 +1223,62 @@ mod tests {
         }
     }
 
-    /// Observations carry their block number as their sequence number, so a
-    /// freeze from `from` holds the validator's sequence at `from - 1`.
+    /// The hash of a test block: its number, sender and sequence number.
+    fn obs_hash(number: i64, sender: u8, sequence: i64) -> BlockHash {
+        Bytes::from(
+            [
+                number.to_le_bytes().as_slice(),
+                &[sender],
+                &sequence.to_le_bytes(),
+            ]
+            .concat(),
+        )
+    }
+
+    /// A freeze's start, unique per opening block in these tests.
+    fn freeze_start(from: i64) -> BlockHash { Bytes::from(from.to_le_bytes().to_vec()) }
+
+    /// `validator`'s chain below a freeze from `from`: its blocks numbered
+    /// below `from`, each carrying its number as its sequence number, as
+    /// `observation` builds them.
+    fn chain_below(validator: &Validator, from: i64) -> HashSet<BlockHash> {
+        (0..from)
+            .map(|number| obs_hash(number, validator[0], number))
+            .collect()
+    }
+
+    /// What `floor`, the state of block `number`, records, with the chain
+    /// below each of its freezes as `chain_below` builds it.
+    fn knowing(floor: &FloorState, number: i64) -> Knowledge {
+        let mut knowledge = Knowledge::of(floor, number);
+        for (validator, intervals) in &floor.freezes {
+            for interval in intervals {
+                let chain = Arc::new(chain_below(validator, interval.from));
+                if let Some(other) = knowledge
+                    .chains
+                    .insert(interval.from_hash.clone(), chain.clone())
+                {
+                    assert_eq!(other, chain, "two freezes in one test share a start");
+                }
+            }
+        }
+        knowledge
+    }
+
+    impl BucketView {
+        fn settle(&self, floor: &FloorState, number: i64) {
+            self.reconcile(floor, knowing(floor, number));
+        }
+
+        fn start(&self, floor: &FloorState, number: i64, credited_from: i64) {
+            self.begin(floor, knowing(floor, number), credited_from);
+        }
+    }
+
     fn open_from(from: i64) -> FreezeInterval {
         FreezeInterval {
             from,
-            from_sequence: from - 1,
+            from_hash: freeze_start(from),
             rejoin: None,
         }
     }
@@ -1143,7 +1286,7 @@ mod tests {
     fn closed(from: i64, at: i64, topup: i64) -> FreezeInterval {
         FreezeInterval {
             from,
-            from_sequence: from - 1,
+            from_hash: freeze_start(from),
             rejoin: Some(Rejoin {
                 at,
                 topup: stake(topup),
@@ -1173,8 +1316,8 @@ mod tests {
         committee: &[(u8, i64)],
     ) -> Observation {
         Observation {
+            block_hash: obs_hash(number, sender, number),
             sender: validator(sender),
-            sequence_number: number,
             block_number: number,
             committee: committee
                 .iter()
@@ -1243,7 +1386,7 @@ mod tests {
         view.observe(&observation(1, 1, &[1], &[(1, 100), (2, 100)]));
         assert_eq!(view.tracked(), 2);
 
-        view.reconcile(&floor(bonds(&[(1, 100), (2, 0)]), vec![]), 0);
+        view.settle(&floor(bonds(&[(1, 100), (2, 0)]), vec![]), 0);
 
         assert!(view.status_of(&validator(1)).is_some(), "still bonded");
         assert!(
@@ -1272,7 +1415,7 @@ mod tests {
         };
         let committee = [(1, 100), (2, 100), (3, 100), (4, 100)];
         let view = BucketView::new(fast());
-        view.reconcile(
+        view.settle(
             &FloorState {
                 claims: vec![
                     claim(ClaimFamily::Eject, 2, 7),
@@ -1291,7 +1434,7 @@ mod tests {
         )]);
         assert_eq!(view.ejected(), HashSet::from([validator(4)]));
 
-        view.reconcile(&frozen_floor(&committee, 4, &[closed(5, 10, 1)]), 11);
+        view.settle(&frozen_floor(&committee, 4, &[closed(5, 10, 1)]), 11);
         assert!(!view.ejection_claim_open(&validator(2)), "resolved");
         assert!(view.ejected().is_empty(), "rejoined");
     }
@@ -1304,13 +1447,13 @@ mod tests {
         let view = BucketView::new(fast());
         view.observe(&observation(1, 1, &[1], &[(1, 100), (2, 100)]));
 
-        view.reconcile(&floor(bonds(&[(1, 100)]), bonds(&[(2, 100)])), 0);
+        view.settle(&floor(bonds(&[(1, 100)]), bonds(&[(2, 100)])), 0);
         assert!(
             view.status_of(&validator(2)).is_some(),
             "a quarantined withdrawer keeps its entry"
         );
 
-        view.reconcile(&floor(bonds(&[(1, 100)]), vec![]), 0);
+        view.settle(&floor(bonds(&[(1, 100)]), vec![]), 0);
         assert!(
             view.status_of(&validator(2)).is_none(),
             "the payout completed, so the bond has left the system"
@@ -1326,7 +1469,7 @@ mod tests {
         let before = view.status_of(&validator(2)).expect("tracked");
 
         view.observe(&observation(2, 1, &[1], &[(1, 100)]));
-        view.reconcile(&floor(bonds(&[(1, 100), (2, 100)]), vec![]), 0);
+        view.settle(&floor(bonds(&[(1, 100), (2, 100)]), vec![]), 0);
 
         let after = view.status_of(&validator(2)).expect("still tracked");
         assert_eq!(
@@ -1820,7 +1963,7 @@ mod tests {
     fn an_ejected_validators_bucket_is_frozen() {
         let view = draining_second_member();
         let before = view.status_of(&validator(2)).expect("tracked");
-        view.reconcile(&frozen_floor(&TRIO, 2, &[open_from(71)]), 71);
+        view.settle(&frozen_floor(&TRIO, 2, &[open_from(71)]), 71);
         for number in 72..=200i64 {
             view.observe(&producing(number, &TRIO));
         }
@@ -1834,14 +1977,39 @@ mod tests {
     #[test]
     fn a_frozen_validators_backdated_block_credits_nothing() {
         let view = draining_second_member();
-        view.reconcile(&frozen_floor(&TRIO, 2, &[open_from(71)]), 71);
+        view.settle(&frozen_floor(&TRIO, 2, &[open_from(71)]), 71);
         let before = view.status_of(&validator(2)).expect("tracked");
         let backdated = Observation {
-            sequence_number: 75,
+            block_hash: obs_hash(60, 2, 75),
             ..observation(60, 2, &[1, 3], &TRIO)
         };
         view.observe(&backdated);
         assert_eq!(view.status_of(&validator(2)), Some(before));
+    }
+
+    /// A recovery may reuse a sequence number of the frozen validator's chain
+    /// below its freeze, on a block numbered below it. Off that chain, it
+    /// credits nothing, while the block of the chain at that number counts.
+    #[test]
+    fn a_reused_sequence_number_off_the_recorded_chain_credits_nothing() {
+        let floor = frozen_floor(&TRIO, 2, &[open_from(71)]);
+        let reused = |view: &BucketView, hash: BlockHash| {
+            view.settle(&floor, 71);
+            let before = view.status_of(&validator(2)).expect("tracked");
+            view.observe(&Observation {
+                block_hash: hash,
+                ..observation(60, 2, &[1, 3], &TRIO)
+            });
+            (before, view.status_of(&validator(2)).expect("tracked"))
+        };
+
+        let (before, after) = reused(&draining_second_member(), obs_hash(60, 2, 60));
+        assert!(after.level > before.level, "the block of the chain counts");
+
+        let mut recovery = obs_hash(60, 2, 60).to_vec();
+        recovery.push(0xEC);
+        let (before, after) = reused(&draining_second_member(), Bytes::from(recovery));
+        assert_eq!(after, before, "the recovery off the chain credits nothing");
     }
 
     /// A paid rejoin fills the bucket and credits what the refill did not
@@ -1849,13 +2017,13 @@ mod tests {
     #[test]
     fn a_paid_rejoin_refills_once_and_credits_the_surplus() {
         let view = draining_second_member();
-        view.reconcile(&floor(bonds(&TRIO), vec![]), 70);
+        view.settle(&floor(bonds(&TRIO), vec![]), 70);
         let before = view.status_of(&validator(2)).expect("tracked");
         let refill = before.capacity as u128 * PPM as u128 - before.level;
 
         // More than the whole capacity, so some of it must be surplus.
         let rejoined = frozen_floor(&TRIO, 2, &[closed(75, 90, 2_000)]);
-        view.reconcile(&rejoined, 90);
+        view.settle(&rejoined, 90);
         let after = view.status_of(&validator(2)).expect("tracked");
         assert_eq!(after.level, after.capacity as u128 * PPM as u128);
         assert_eq!(
@@ -1864,7 +2032,7 @@ mod tests {
         );
         assert_eq!(after.blocks_below_threshold, 0);
 
-        view.reconcile(&rejoined, 91);
+        view.settle(&rejoined, 91);
         assert_eq!(
             view.status_of(&validator(2)),
             Some(after),
@@ -1885,7 +2053,7 @@ mod tests {
     fn a_rejoin_paid_before_the_view_began_refills_without_crediting() {
         let view = draining_second_member();
         let before = view.status_of(&validator(2)).expect("tracked");
-        view.begin(&frozen_floor(&TRIO, 2, &[closed(71, 72, 500)]), 72, 73);
+        view.start(&frozen_floor(&TRIO, 2, &[closed(71, 72, 500)]), 72, 73);
         let after = view.status_of(&validator(2)).expect("tracked");
         assert_eq!(after.level, after.capacity as u128 * PPM as u128);
         assert_eq!(after.overflow, before.overflow);
@@ -1897,11 +2065,11 @@ mod tests {
     fn a_rejoin_applies_before_the_first_block_numbered_above_it() {
         let committee = [(1u8, 1_000i64), (2, 1_000)];
         let view = rewardless();
-        view.reconcile(&floor(bonds(&committee), vec![]), 0);
+        view.settle(&floor(bonds(&committee), vec![]), 0);
         for number in 1..=20i64 {
             view.observe(&observation(number, 1, &[1], &committee));
         }
-        view.reconcile(&frozen_floor(&committee, 2, &[closed(5, 10, 0)]), 20);
+        view.settle(&frozen_floor(&committee, 2, &[closed(5, 10, 0)]), 20);
         let status = view.status_of(&validator(2)).expect("tracked");
         let full = 1_000u128 * PPM as u128;
         let drain = 1_000u128 * fast().lambda_ppm as u128;
@@ -1928,26 +2096,26 @@ mod tests {
     #[test]
     fn a_paid_claim_debits_overflow_once_and_stops_at_zero() {
         let view = draining_second_member();
-        view.reconcile(&floor(bonds(&TRIO), vec![]), 70);
+        view.settle(&floor(bonds(&TRIO), vec![]), 70);
         let rejoined = [closed(75, 90, 2_000)];
-        view.reconcile(&frozen_floor(&TRIO, 2, &rejoined), 90);
+        view.settle(&frozen_floor(&TRIO, 2, &rejoined), 90);
         let at = |total: i64| FloorState {
             freezes: vec![(validator(2), rejoined.to_vec())],
             ..claimed_floor(&TRIO, total)
         };
         let before = owed(&view, &validator(2));
 
-        view.reconcile(&at(10), 100);
+        view.settle(&at(10), 100);
         let after = owed(&view, &validator(2));
         assert_eq!(after, before - 10 * PPM as u128);
-        view.reconcile(&at(10), 101);
+        view.settle(&at(10), 101);
         assert_eq!(
             owed(&view, &validator(2)),
             after,
             "the same total debits once"
         );
 
-        view.reconcile(&at(i64::MAX / 2), 102);
+        view.settle(&at(i64::MAX / 2), 102);
         assert_eq!(owed(&view, &validator(2)), 0);
     }
 
@@ -1957,10 +2125,10 @@ mod tests {
     fn a_returning_validator_is_not_debited_what_it_was_paid_before_leaving() {
         let committee = [(1u8, 1_000i64), (2, 1_000)];
         let view = with_rate(WHOLE_UNITS_FOR_TWO);
-        view.reconcile(&floor(bonds(&committee), vec![]), 0);
+        view.settle(&floor(bonds(&committee), vec![]), 0);
         view.observe(&observation(1, 2, &[1, 2], &committee));
         let paid = (view.status_of(&validator(2)).expect("tracked").overflow / PPM as u128) as i64;
-        view.reconcile(&claimed_floor(&committee, paid), 1);
+        view.settle(&claimed_floor(&committee, paid), 1);
         assert_eq!(
             owed(&view, &validator(2)),
             0,
@@ -1971,13 +2139,13 @@ mod tests {
             claimed: claimed_floor(&committee, paid).claimed,
             ..floor(bonds(&[(1, 1_000)]), vec![])
         };
-        view.reconcile(&left, 2);
+        view.settle(&left, 2);
         assert!(
             view.status_of(&validator(2)).is_none(),
             "its stake has left"
         );
 
-        view.reconcile(&claimed_floor(&committee, paid), 3);
+        view.settle(&claimed_floor(&committee, paid), 3);
         view.observe(&observation(4, 2, &[1, 2], &committee));
         let credited = view
             .status_of(&validator(2))
@@ -1993,7 +2161,7 @@ mod tests {
     fn payments_before_the_view_began_are_not_taken_off() {
         let committee = [(1u8, 1_000i64), (2, 1_000)];
         let view = with_rate(WHOLE_UNITS_FOR_TWO);
-        view.begin(&claimed_floor(&committee, 7), 0, 1);
+        view.start(&claimed_floor(&committee, 7), 0, 1);
         view.observe(&observation(1, 2, &[1, 2], &committee));
         let credited = view.status_of(&validator(2)).expect("tracked").overflow;
         assert!(credited > 0);
@@ -2023,7 +2191,7 @@ mod tests {
             }],
             ..floor(bonds(&committee), vec![])
         };
-        view.begin(&paid, 5, 2);
+        view.start(&paid, 5, 2);
         for number in 2..=6i64 {
             view.observe(&observation(number, 2, &[1, 2], &committee));
         }
@@ -2045,16 +2213,16 @@ mod tests {
         let ejected = frozen_floor(&committee, 2, &[open_from(3)]);
         let early = with_rate(rate_paying_four(500));
         let late = with_rate(rate_paying_four(500));
-        early.reconcile(&floor(bonds(&committee), vec![]), 0);
-        late.reconcile(&floor(bonds(&committee), vec![]), 0);
-        early.reconcile(&ejected, 0);
+        early.settle(&floor(bonds(&committee), vec![]), 0);
+        late.settle(&floor(bonds(&committee), vec![]), 0);
+        early.settle(&ejected, 0);
         for number in 1..=8i64 {
             let sender = (number % 4 + 1) as u8;
             let block = observation(number, sender, &[1, 2, 3, 4], &committee);
             early.observe(&block);
             late.observe(&block);
         }
-        late.reconcile(&ejected, 8);
+        late.settle(&ejected, 8);
         assert_eq!(
             early.status_of(&validator(2)),
             late.status_of(&validator(2)),
@@ -2078,12 +2246,12 @@ mod tests {
             ..params
         });
         for view in [&pruned, &kept] {
-            view.reconcile(&floor(bonds(&committee), vec![]), 0);
+            view.settle(&floor(bonds(&committee), vec![]), 0);
             for number in 1..=50i64 {
                 let sender = (number % 2 + 1) as u8;
                 view.observe(&observation(number, sender, &[1, 2], &committee));
             }
-            view.reconcile(&floor(bonds(&committee), vec![]), 50);
+            view.settle(&floor(bonds(&committee), vec![]), 50);
         }
         assert_eq!(pruned.logged(), 11, "blocks 40 through 50");
         assert_eq!(kept.logged(), 50);
@@ -2094,7 +2262,7 @@ mod tests {
 
         let ejected = frozen_floor(&committee, 2, &[open_from(45)]);
         for view in [&pruned, &kept] {
-            view.reconcile(&ejected, 50);
+            view.settle(&ejected, 50);
         }
         assert_eq!(
             pruned.status_of(&validator(2)),
@@ -2121,23 +2289,23 @@ mod tests {
         });
         let freeze = [closed(5, 8, 0)];
         for view in [&swept, &kept] {
-            view.reconcile(&floor(bonds(&committee), vec![]), 0);
+            view.settle(&floor(bonds(&committee), vec![]), 0);
             for number in 1..=30i64 {
                 let sender = (number % 2 + 1) as u8;
                 view.observe(&observation(number, sender, &[1, 2], &committee));
             }
-            view.reconcile(&frozen_floor(&committee, 2, &freeze), 10);
+            view.settle(&frozen_floor(&committee, 2, &freeze), 10);
         }
         let without_it = floor(bonds(&committee), vec![]);
-        let at_19 = Knowledge::of(&without_it, 19);
+        let at_19 = knowing(&without_it, 19);
         assert_eq!(
             swept.proposal_at(&validator(OBSERVER), &at_19),
             swept.proposal(&validator(OBSERVER)),
             "a floor past the freeze's window decides as one that records it"
         );
 
-        swept.reconcile(&without_it, 19);
-        kept.reconcile(&frozen_floor(&committee, 2, &freeze), 19);
+        swept.settle(&without_it, 19);
+        kept.settle(&frozen_floor(&committee, 2, &freeze), 19);
         assert_eq!(
             swept.status_of(&validator(2)),
             kept.status_of(&validator(2)),
@@ -2164,21 +2332,10 @@ mod tests {
                         from += gap;
                         if closed {
                             let at = from + length;
-                            intervals.push(FreezeInterval {
-                                from,
-                                from_sequence: from - 1,
-                                rejoin: Some(Rejoin {
-                                    at,
-                                    topup: stake(topup),
-                                }),
-                            });
+                            intervals.push(super::closed(from, at, topup));
                             from = at + 1;
                         } else {
-                            intervals.push(FreezeInterval {
-                                from,
-                                from_sequence: from - 1,
-                                rejoin: None,
-                            });
+                            intervals.push(open_from(from));
                             break;
                         }
                     }
@@ -2204,12 +2361,12 @@ mod tests {
                 let empty = floor(bonds(&committee), vec![]);
                 let frozen = frozen_floor(&committee, W, &intervals);
                 for view in [&early, &late, &never] {
-                    view.reconcile(&empty, 0);
+                    view.settle(&empty, 0);
                 }
-                early.reconcile(&frozen, 0);
+                early.settle(&frozen, 0);
                 for (index, number) in order.iter().enumerate() {
                     if index == learn_at {
-                        late.reconcile(&frozen, 0);
+                        late.settle(&frozen, 0);
                     }
                     let sender = senders[*number as usize - 1];
                     let block = observation(*number, sender, &[1, 2, 3, 4], &committee);
@@ -2217,7 +2374,7 @@ mod tests {
                         view.observe(&block);
                     }
                 }
-                let knowledge = Knowledge::of(&frozen, 0);
+                let knowledge = knowing(&frozen, 0);
                 let expected = early.proposal_at(&validator(OBSERVER), &knowledge);
                 prop_assert_eq!(&late.proposal_at(&validator(OBSERVER), &knowledge), &expected);
                 prop_assert_eq!(&never.proposal_at(&validator(OBSERVER), &knowledge), &expected);
@@ -2236,7 +2393,7 @@ mod tests {
                     .max()
                     .unwrap_or(0);
                 let swept_at = last_rejoin + fast().retention_window_blocks + 1;
-                let swept = Knowledge::of(&frozen_floor(&committee, W, &open), swept_at);
+                let swept = knowing(&frozen_floor(&committee, W, &open), swept_at);
                 for view in [&early, &late] {
                     prop_assert_eq!(&view.proposal_at(&validator(OBSERVER), &swept), &expected);
                 }
@@ -2252,11 +2409,11 @@ mod tests {
         let full = [(1u8, 1_000i64), (2, 1_000)];
         let halved = [(1u8, 1_000i64), (2, 500)];
         let view = rewardless();
-        view.reconcile(&floor(bonds(&full), vec![]), 0);
+        view.settle(&floor(bonds(&full), vec![]), 0);
         for number in 1..=20i64 {
             view.observe(&observation(number, 1, &[1], &full));
         }
-        view.reconcile(&frozen_floor(&halved, 2, &[open_from(21)]), 20);
+        view.settle(&frozen_floor(&halved, 2, &[open_from(21)]), 20);
         for number in 21..=30i64 {
             view.observe(&observation(number, 1, &[1], &halved));
         }
@@ -2267,7 +2424,7 @@ mod tests {
             "19 drains leave 81% of the bond, so 19% of the 500 held is short"
         );
 
-        view.reconcile(&frozen_floor(&halved, 2, &[closed(21, 30, 150)]), 30);
+        view.settle(&frozen_floor(&halved, 2, &[closed(21, 30, 150)]), 30);
         view.observe(&observation(31, 1, &[1], &halved));
         assert_eq!(
             view.status_of(&validator(2)).expect("tracked").overflow,
@@ -2282,11 +2439,11 @@ mod tests {
     fn a_late_block_does_not_bring_back_a_slashed_validator() {
         let committee = [(1u8, 1_000i64), (2, 1_000)];
         let view = BucketView::new(fast());
-        view.reconcile(&floor(bonds(&committee), vec![]), 0);
+        view.settle(&floor(bonds(&committee), vec![]), 0);
         for number in 1..=10i64 {
             view.observe(&observation(number, 1, &[1, 2], &committee));
         }
-        view.reconcile(&floor(bonds(&[(1, 1_000), (2, 0)]), vec![]), 10);
+        view.settle(&floor(bonds(&[(1, 1_000), (2, 0)]), vec![]), 10);
         view.observe(&observation(5, 2, &[1, 2], &committee));
         assert!(view.status_of(&validator(2)).is_none());
     }
@@ -2297,7 +2454,7 @@ mod tests {
     fn a_member_first_seen_ejected_starts_at_the_threshold() {
         let committee = [(1u8, 1_000i64), (2, 1_000)];
         let view = BucketView::new(fast());
-        view.reconcile(&frozen_floor(&committee, 2, &[open_from(0)]), 0);
+        view.settle(&frozen_floor(&committee, 2, &[open_from(0)]), 0);
         for number in 1..=100i64 {
             view.observe(&observation(number, 1, &[1], &committee));
         }
@@ -2315,7 +2472,7 @@ mod tests {
     fn a_view_rebuilt_during_a_grace_holds_only_the_proven_shortfall() {
         let committee = [(1u8, 1_000i64), (2, 1_000)];
         let rebuilt = rewardless();
-        rebuilt.begin(&frozen_floor(&committee, 2, &[open_from(30)]), 100, 50);
+        rebuilt.start(&frozen_floor(&committee, 2, &[open_from(30)]), 100, 50);
         for number in 50..=100i64 {
             rebuilt.observe(&observation(number, 1, &[1], &committee));
         }
@@ -2394,7 +2551,7 @@ mod tests {
     fn a_bound_over_every_w_block_counts_blocks_a_frozen_view_never_credits() {
         let committee = [(1u8, 1_000i64), (2, 1_000), (3, 1_000), (4, 1_000)];
         let view = with_rate(rate_paying_four(500));
-        view.reconcile(&frozen_floor(&committee, 2, &[open_from(0)]), 0);
+        view.settle(&frozen_floor(&committee, 2, &[open_from(0)]), 0);
         let mut cum = 0u128;
         for number in 1..=40i64 {
             let sender = (number % 4 + 1) as u8;
@@ -2471,7 +2628,7 @@ mod tests {
                 .enumerate()
                 .map(|(index, interval)| FreezeInterval {
                     from: interval.from,
-                    from_sequence: interval.from_sequence,
+                    from_hash: interval.from_hash.clone(),
                     rejoin: if index < stage.ends {
                         interval.rejoin.clone()
                     } else {
@@ -2558,7 +2715,7 @@ mod tests {
             ) {
                 let view = with_rate(rate);
                 let mut stages = vec![Stage { starts: 0, ends: 0, claimed: 0 }];
-                view.reconcile(&stage_floor(&intervals, stages[0]), 0);
+                view.settle(&stage_floor(&intervals, stages[0]), 0);
                 let mut observed: Vec<(i64, Observation)> = Vec::new();
                 for (step, number) in order.iter().enumerate() {
                     let current = *stages.last().expect("a stage");
@@ -2573,12 +2730,12 @@ mod tests {
                                 current
                             };
                             stages.push(next);
-                            view.reconcile(&stage_floor(&intervals, next), 0);
+                            view.settle(&stage_floor(&intervals, next), 0);
                         }
                         Between::Pay(amount) => {
                             let next = Stage { claimed: current.claimed + amount, ..current };
                             stages.push(next);
-                            view.reconcile(&stage_floor(&intervals, next), 0);
+                            view.settle(&stage_floor(&intervals, next), 0);
                         }
                     }
                     let block = &block_list[*number as usize - 1];
@@ -2596,7 +2753,13 @@ mod tests {
                         .filter(|(_, obs)| obs.sender == validator(W))
                         .filter(|(_, obs)| {
                             !frozen.iter().any(|interval| {
-                                interval.covers(obs.block_number, Some(obs.sequence_number))
+                                interval.covers(
+                                    obs.block_number,
+                                    Some(
+                                        chain_below(&validator(W), interval.from)
+                                            .contains(&obs.block_hash),
+                                    ),
+                                )
                             })
                         })
                         .map(|(w_stake, obs)| {
@@ -2605,7 +2768,7 @@ mod tests {
                         .sum();
                     let bound = spill.saturating_sub(stage.claimed as u128 * PPM as u128);
                     let holds = view
-                        .proposal_at(&validator(OBSERVER), &Knowledge::of(&stage_floor(&intervals, stage), 0))
+                        .proposal_at(&validator(OBSERVER), &knowing(&stage_floor(&intervals, stage), 0))
                         .overflow
                         .get(&validator(W))
                         .map(small)

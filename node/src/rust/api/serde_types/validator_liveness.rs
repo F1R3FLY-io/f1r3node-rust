@@ -153,7 +153,9 @@ pub struct Freezes {
 #[serde(rename_all = "camelCase")]
 pub struct Freeze {
     pub from: i64,
-    pub from_sequence: i64,
+    /// The frozen validator's last block at `from`, hex; empty when that
+    /// floor held none.
+    pub from_hash: String,
     pub rejoined_at: Option<i64>,
     pub topup: Option<String>,
 }
@@ -230,7 +232,7 @@ pub(crate) fn sample() -> ValidatorLiveness {
                 freezes: vec![(v(3), vec![
                     FreezeInterval {
                         from: 10,
-                        from_sequence: 4,
+                        from_hash: prost::bytes::Bytes::from(vec![0x04; 32]),
                         rejoin: Some(Rejoin {
                             at: 20,
                             topup: 5.into(),
@@ -238,7 +240,7 @@ pub(crate) fn sample() -> ValidatorLiveness {
                     },
                     FreezeInterval {
                         from: 30,
-                        from_sequence: 9,
+                        from_hash: prost::bytes::Bytes::new(),
                         rejoin: None,
                     },
                 ])],
@@ -299,7 +301,7 @@ fn family(family: ClaimFamily) -> String {
 fn freeze(interval: &FreezeInterval) -> Freeze {
     Freeze {
         from: interval.from,
-        from_sequence: interval.from_sequence,
+        from_hash: hex::encode(&interval.from_hash),
         rejoined_at: interval.rejoin.as_ref().map(|rejoin| rejoin.at),
         topup: interval
             .rejoin

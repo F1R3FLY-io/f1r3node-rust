@@ -312,32 +312,32 @@ pub fn resolutions(
         let mut resolution = ClaimResolution {
             claim: record.claim.clone(),
             outcome,
-            from_sequence: None,
+            from_hash: None,
         };
         if resolution.freezes_target() {
-            resolution.from_sequence = Some(sequence_at(dag, &resolution.claim.target, floor)?);
+            resolution.from_hash = Some(latest_own(dag, &resolution.claim.target, floor)?);
         }
         resolutions.push(resolution);
     }
     Ok(resolutions)
 }
 
-/// `validator`'s sequence number in its latest block at `floor`, or 0 if the
-/// floor holds no block of its own: its slot then holds genesis or another
-/// sender's block, and every block it signs is above 0.
-fn sequence_at(
+/// `validator`'s latest block at `floor`, or empty if the floor holds no
+/// block of its own: its slot then holds genesis or another sender's block,
+/// and no block it signs is below one the floor holds.
+fn latest_own(
     dag: &KeyValueDagRepresentation,
     validator: &Validator,
     floor: &FloorView,
-) -> Result<i64, CasperError> {
+) -> Result<BlockHash, CasperError> {
     let Some(latest) = floor.latest.get(validator) else {
-        return Ok(0);
+        return Ok(BlockHash::new());
     };
     let metadata = dag.lookup_unsafe(latest)?;
     Ok(if metadata.sender == *validator {
-        i64::from(metadata.sequence_number)
+        latest.clone()
     } else {
-        0
+        BlockHash::new()
     })
 }
 

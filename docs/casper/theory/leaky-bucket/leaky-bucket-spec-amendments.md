@@ -91,8 +91,11 @@ block it signs after `F`.* `F` precedes the ejecting block, so views have
 already drained blocks above it (verified by test). Block numbers alone leak:
 a block built on old parents is numbered below `F` and refilled the bucket
 (verified by test). **Done:** the freeze covers blocks from `F` through the
-paying block, recorded on chain (A7), plus the validator's own blocks with a
-sequence number above its last one at `F`. A frozen block neither drains nor
+paying block, recorded on chain (A7), plus the validator's own blocks off its
+chain below its last block at `F`, which the freeze records. A sequence number
+would not do: a recovery (#1372) may reuse one below that last block, on a
+block numbered below `F` (verified by test). Blocks of a line the validator
+recovered from before `F` are frozen too. A frozen block neither drains nor
 credits, and a view replays when it learns of a freeze.
 
 **A9 — §3.14 does not say under which record a vote is judged.** *A nay

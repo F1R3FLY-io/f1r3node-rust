@@ -288,7 +288,7 @@ async fn a_claim_expires_only_at_its_deadline_and_undecided() {
     let passed = ClaimResolution {
         claim: decided.claim.clone(),
         outcome: ClaimOutcome::Pass,
-        from_sequence: Some(0),
+        from_hash: Some(prost::bytes::Bytes::new()),
     };
     let votes = yeas(&[1, 2, 3]);
     let at = |floor_number: i64| Scene {

@@ -173,9 +173,10 @@ async fn a_claim_the_committee_backs_ejects_its_target() {
     assert_eq!(resolutions.len(), 1);
     assert_eq!(resolutions[0].claim, claim);
     assert_eq!(resolutions[0].outcome, ClaimOutcome::Pass);
-    let from_sequence = resolutions[0]
-        .from_sequence
-        .expect("a passed ejection carries the target's sequence number");
+    let from_hash = resolutions[0]
+        .from_hash
+        .clone()
+        .expect("a passed ejection carries the target's last block at its floor");
     assert!(grace_expiries.is_empty() && expiries.is_empty());
     let committed = resolving
         .body
@@ -194,7 +195,7 @@ async fn a_claim_the_committee_backs_ejects_its_target() {
     let reversed = SystemDeployData::ResolveClaims {
         resolutions: vec![ClaimResolution {
             outcome: ClaimOutcome::Fail,
-            from_sequence: None,
+            from_hash: None,
             ..resolutions[0].clone()
         }],
         grace_expiries: Vec::new(),
@@ -240,8 +241,8 @@ async fn a_claim_the_committee_backs_ejects_its_target() {
         .expect("the target is frozen");
     assert_eq!(freezes.len(), 1);
     assert_eq!(
-        (freezes[0].from, freezes[0].from_sequence),
-        (floor_number, from_sequence)
+        (freezes[0].from, &freezes[0].from_hash),
+        (floor_number, &from_hash)
     );
 }
 
@@ -260,7 +261,7 @@ async fn a_claim_the_committee_rejects_clears_its_slot() {
     assert_eq!(resolutions(required), &[ClaimResolution {
         claim: claim.clone(),
         outcome: ClaimOutcome::Fail,
-        from_sequence: None,
+        from_hash: None,
     }]);
 
     admit_everywhere(&mut nodes, &resolving).await;

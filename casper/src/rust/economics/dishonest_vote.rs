@@ -22,7 +22,7 @@ use models::rust::validator::Validator;
 use num_bigint::BigInt;
 use shared::rust::store::key_value_store::MissingBlockContext;
 
-use super::bucket_view::Observation;
+use super::bucket_view::{recorded_chain, Observation};
 use super::reward::{RewardParams, PPM};
 use crate::rust::errors::CasperError;
 
@@ -77,6 +77,10 @@ pub fn spills(
     lowest: i64,
     reward: &RewardParams,
 ) -> Result<Vec<Spill>, CasperError> {
+    let chains = freezes
+        .iter()
+        .map(|interval| recorded_chain(dag, &interval.from_hash, lowest))
+        .collect::<Result<Vec<_>, CasperError>>()?;
     let mut seen: HashSet<BlockHash> = HashSet::new();
     let mut spills = Vec::new();
     let mut count = |hash: &BlockHash, cited_at: i64| -> Result<(), CasperError> {
@@ -86,8 +90,8 @@ pub fn spills(
         let block = held(dag, hash, "claimant block a voter cites")?;
         if block.sender != *claimant
             || block.block_number < lowest
-            || freezes.iter().any(|interval| {
-                interval.covers(block.block_number, Some(i64::from(block.sequence_number)))
+            || freezes.iter().zip(&chains).any(|(interval, chain)| {
+                interval.covers(block.block_number, Some(chain.contains(hash)))
             })
         {
             return Ok(());

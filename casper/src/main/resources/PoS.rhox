@@ -954,9 +954,9 @@ in {
                                   .set("freezeHistory", current.get("freezeHistory").set(target,
                                     current.get("freezeHistory").getOrElse(target, {})
                                       .set(floorNumber, {
-                                        "to"          : Nil,
-                                        "topup"       : Nil,
-                                        "fromSequence": resolution.get("fromSequence")
+                                        "to"      : Nil,
+                                        "topup"   : Nil,
+                                        "fromHash": resolution.get("fromHash")
                                       })))
                                   .set("ejectionEvidence", current.get("ejectionEvidence").delete(target)))
                               }

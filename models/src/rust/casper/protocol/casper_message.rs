@@ -2025,14 +2025,14 @@ pub enum ClaimOutcome {
 pub struct ClaimResolution {
     pub claim: ClaimId,
     pub outcome: ClaimOutcome,
-    /// For a passed ejection, and only for one: the target's last sequence
-    /// number at the floor the ejection passed at, from which its freeze
-    /// covers its own blocks.
-    pub from_sequence: Option<i64>,
+    /// For a passed ejection, and only for one: the target's last block at
+    /// the floor the ejection passed at, empty when the floor holds none.
+    /// Its freeze covers the target's own blocks off the chain below it.
+    pub from_hash: Option<ByteString>,
 }
 
 impl ClaimResolution {
-    /// Whether this resolution must carry `from_sequence`.
+    /// Whether this resolution must carry `from_hash`.
     pub fn freezes_target(&self) -> bool {
         self.claim.family == ClaimFamily::Eject && self.outcome == ClaimOutcome::Pass
     }
@@ -2052,11 +2052,11 @@ impl ClaimResolution {
                     .ok_or_else(|| "A claim resolution names no claim".to_string())?,
             )?,
             outcome,
-            from_sequence: proto.from_sequence.map(|sequence| sequence.value),
+            from_hash: proto.from_hash.map(|start| start.hash),
         };
-        if resolution.freezes_target() != resolution.from_sequence.is_some() {
+        if resolution.freezes_target() != resolution.from_hash.is_some() {
             return Err(format!(
-                "a claim resolution carries a sequence number exactly when it passes an \
+                "a claim resolution carries a freeze start exactly when it passes an \
                  ejection: {resolution:?}"
             ));
         }
@@ -2071,9 +2071,7 @@ impl ClaimResolution {
         ClaimResolutionProto {
             claim: Some(self.claim.to_proto()),
             outcome: outcome as i32,
-            from_sequence: self
-                .from_sequence
-                .map(|value| SequenceNumberProto { value }),
+            from_hash: self.from_hash.clone().map(|hash| FreezeStartProto { hash }),
         }
     }
 }
@@ -2691,12 +2689,12 @@ impl Bond {
 /// One ejection's freeze: over block numbers from the floor the ejection
 /// passed at through the block that paid its rejoin, or open while the
 /// validator is still ejected; and over the frozen validator's own blocks
-/// above `from_sequence`, its last sequence number at that floor, however
-/// low their numbers.
+/// off its chain below `from_hash`, its last block at that floor (empty when
+/// the floor holds none), however low their numbers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FreezeInterval {
     pub from: i64,
-    pub from_sequence: i64,
+    pub from_hash: ByteString,
     pub rejoin: Option<Rejoin>,
 }
 
@@ -2709,23 +2707,23 @@ pub struct Rejoin {
 
 impl FreezeInterval {
     /// Whether the freeze covers a block numbered `number`, for the frozen
-    /// validator's bucket. `own_sequence` is the block's sequence number when
-    /// the frozen validator sent it: a block it built on old parents after
-    /// the freeze began carries a low number, but not a low sequence number.
-    pub fn covers(&self, number: i64, own_sequence: Option<i64>) -> bool {
+    /// validator's bucket. `own_on_chain` is set when the frozen validator
+    /// sent the block, and says whether the block is on its chain below
+    /// `from_hash`. A block it signs after the freeze began is not, whatever
+    /// its number: one built on old parents carries a low number, and a
+    /// recovery may reuse a sequence number.
+    pub fn covers(&self, number: i64, own_on_chain: Option<bool>) -> bool {
         let before_rejoin = self
             .rejoin
             .as_ref()
             .is_none_or(|rejoin| number <= rejoin.at);
-        before_rejoin
-            && (self.from <= number
-                || own_sequence.is_some_and(|sequence| sequence > self.from_sequence))
+        before_rejoin && (self.from <= number || own_on_chain == Some(false))
     }
 
     fn from_proto(proto: FreezeIntervalProto) -> Result<Self, String> {
         Ok(Self {
             from: proto.from,
-            from_sequence: proto.from_sequence,
+            from_hash: proto.from_hash,
             rejoin: proto
                 .rejoin
                 .map(|rejoin| {
@@ -2741,7 +2739,7 @@ impl FreezeInterval {
     fn to_proto(&self) -> FreezeIntervalProto {
         FreezeIntervalProto {
             from: self.from,
-            from_sequence: self.from_sequence,
+            from_hash: self.from_hash.clone(),
             rejoin: self.rejoin.as_ref().map(|rejoin| RejoinProto {
                 at: rejoin.at,
                 topup: rejoin.topup.to_wire().to_vec().into(),
@@ -3599,12 +3597,12 @@ mod tests {
             ClaimResolution {
                 claim: claim(ClaimFamily::Eject),
                 outcome: ClaimOutcome::Pass,
-                from_sequence: Some(0),
+                from_hash: Some(ByteString::new()),
             },
             ClaimResolution {
                 claim: claim(ClaimFamily::Rejoin),
                 outcome: ClaimOutcome::Fail,
-                from_sequence: None,
+                from_hash: None,
             },
         ]);
         assert_eq!(
@@ -3615,12 +3613,12 @@ mod tests {
             ClaimResolution {
                 claim: claim(ClaimFamily::Eject),
                 outcome: ClaimOutcome::Pass,
-                from_sequence: None,
+                from_hash: None,
             },
             ClaimResolution {
                 claim: claim(ClaimFamily::Eject),
                 outcome: ClaimOutcome::Fail,
-                from_sequence: Some(3),
+                from_hash: Some(ByteString::from(vec![3u8; 32])),
             },
         ] {
             assert!(
