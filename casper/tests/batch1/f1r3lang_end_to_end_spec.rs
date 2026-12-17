@@ -12,7 +12,7 @@ use rholang::rust::interpreter::f1r3lang_theory_store::{lookup_theory, StoredThe
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoString};
 use rholang::rust::interpreter::system_processes::BlockData;
 
-use crate::helper::test_node::TestNode;
+use crate::helper::test_node::{ShardOverrides, TestNode};
 use crate::util::genesis_builder::GenesisBuilder;
 
 const LAMBDA: &str = r#"
@@ -77,9 +77,12 @@ async fn a_theory_installed_in_one_block_types_a_channel_in_a_later_block_on_two
         .build_genesis_with_parameters(None)
         .await
         .expect("genesis builds");
-    let mut nodes = TestNode::create_network(genesis.clone(), 2, None, None, None, None)
-        .await
-        .unwrap();
+    let mut nodes = TestNode::create_network_with_overrides(genesis.clone(), 2, ShardOverrides {
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
     let shard_id = genesis.genesis_block.shard_id.clone();
     let deploy = |source: String| {
         construct_deploy::source_deploy_now(source, None, None, Some(shard_id.clone())).unwrap()

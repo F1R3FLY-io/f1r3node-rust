@@ -45,17 +45,26 @@ Without the feature, admission is unchanged.
 This is a mempool rule, not a validation rule: a block is valid or not as
 before. It is logged here because Session A owns the theory check.
 
-## 3. What the test does not show
+## 3. Each validator has its own tuple space store
 
-- The two validators of the harness share one tuple space store. Validator 1
-  does replay each block and compare roots and costs, but it does not hold a
-  separate copy of the state.
+The harness can give each validator its own store: `ShardOverrides` has
+`own_rspace`, which copies the genesis tuple space into a new scope for each
+node. The test now builds its network with it. Validator 1 therefore holds the
+installed theory and the program's data only because it replayed the blocks
+into its own store. That `own_rspace` separates the stores is read from
+`casper/tests/helper/test_node.rs`; the test has no assertion of its own that
+the two stores are different.
+
+## 4. What the test does not show
+
+- The parser, the block store and the transport are those of the harness, in
+  one process.
 - The parser image cache of the theory check is one for the process, so both
   validators use the same cache.
 - One proposer. No merge of parallel blocks; that is in
   `merging/f1r3lang_theory_install_spec.rs`.
 - No where clause and no modal condition.
 
-## 4. Figures
+## 5. Figures
 
 In this harness the install deploy costs 3,728 and the program deploy 10,995.
