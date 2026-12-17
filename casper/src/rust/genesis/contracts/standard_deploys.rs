@@ -342,7 +342,7 @@ pub fn pos_v6_generator(pos: &ProofOfStake, shard_id: &str) -> Signed<DeployData
             ("maximumBond", &pos.maximum_bond.to_string()),
             (
                 "initialBonds",
-                &ProofOfStake::initial_bonds_with_suffix(&pos.validators, ""),
+                &ProofOfStake::initial_bonds(&pos.validators),
             ),
             ("epochLength", &pos.epoch_length.to_string()),
             ("quarantineLength", &pos.quarantine_length.to_string()),

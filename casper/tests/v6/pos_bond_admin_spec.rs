@@ -22,14 +22,14 @@ use models::rust::block::state_hash::StateHash;
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, F1r3flyState, Header, ProcessedDeploy,
 };
+use num_bigint::{BigInt, Sign};
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::accounting::rev_stack::compute::compute_wallet_owner;
-use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
-use rholang::rust::interpreter::rho_type::{
-    RhoBigInt, RhoBoolean, RhoNumber, RhoString, RhoTuple2,
-};
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
+use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoBoolean, RhoString, RhoTuple2};
 use rholang::rust::interpreter::system_processes::BlockData;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
+use shared::rust::token_amount::TokenAmount;
 
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_runtime_manager;
@@ -153,6 +153,71 @@ async fn pos_bond(rm: &RuntimeManager, root: &StateHash, pk: &PublicKey) -> Opti
         .filter(|b| *b >= 0)
 }
 
+async fn pos_bond_exact(rm: &RuntimeManager, root: &StateHash, pk: &PublicKey) -> Option<BigInt> {
+    let query = format!(
+        r#"new ret, rl(`rho:registry:lookup`), posCh, bondsCh in {{
+             rl!(`rho:system:pos`, *posCh) |
+             for (@(_, PoS) <- posCh) {{
+               @PoS!("getBonds", *bondsCh) |
+               for (@bonds <- bondsCh) {{ ret!(bonds.getOrElse("{}".hexToBytes(), -1n)) }}
+             }}
+           }}"#,
+        hex::encode(&pk.bytes)
+    );
+    let (answer, _) = rm
+        .play_exploratory_deploy(query, root, None, Vec::new())
+        .await
+        .unwrap();
+    RhoBigInt::unapply(&answer[0]).filter(|b| b.sign() != Sign::Minus)
+}
+
+async fn wide_shard(
+    funded: &[&Party],
+    balance: u128,
+    stake: Option<u128>,
+) -> (Arc<RuntimeManager>, StateHash, Vec<PublicKey>) {
+    let rm = mk_runtime_manager(
+        "v6-bond-admin-wide",
+        Some(Genesis::default_mergeable_tags_arc()),
+    )
+    .await;
+    let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
+    genesis.version = PROTOCOL_V7;
+    genesis.proof_of_stake.epoch_length = 1;
+    genesis.proof_of_stake.quarantine_length = 1;
+    genesis.proof_of_stake.maximum_bond = TokenAmount::max();
+    if let Some(stake) = stake {
+        for validator in &mut genesis.proof_of_stake.validators {
+            validator.stake = TokenAmount::new(BigInt::from(stake)).unwrap();
+        }
+    }
+    genesis.vaults = funded
+        .iter()
+        .map(|p| Vault {
+            vault_address: VaultAddress::from_public_key(&p.pk).unwrap(),
+            initial_balance: TokenAmount::new(BigInt::from(balance)).unwrap(),
+        })
+        .collect();
+    let block = Genesis::create_genesis_block_with_policy(
+        &rm,
+        &genesis,
+        Some(&ShardResourcePolicy::default()),
+    )
+    .await
+    .unwrap();
+    let validators = genesis
+        .proof_of_stake
+        .validators
+        .iter()
+        .map(|v| v.pk.clone())
+        .collect();
+    (
+        Arc::new(rm),
+        block.body.state.post_state_hash.clone(),
+        validators,
+    )
+}
+
 async fn run_record(
     executor: &BlockExecutor,
     root: &StateHash,
@@ -194,7 +259,7 @@ async fn close_work_charge(rm: &RuntimeManager, pre: &StateHash, record: &BlockR
     after - before - record.settlement().unwrap().compute_credit
 }
 
-fn bond_term(bonds: &[(u64, u64, &str)]) -> String {
+fn bond_term<N: std::fmt::Display, A: std::fmt::Display>(bonds: &[(N, A, &str)]) -> String {
     let registrations = bonds
         .iter()
         .map(|(native, amount, stash)| {
@@ -909,10 +974,10 @@ async fn withdrawing(rm: &RuntimeManager, root: &StateHash, pk: &PublicKey) -> O
         r#"new ret, rl(`rho:registry:lookup`), posCh, wCh, lo, sum in {{
              rl!(`rho:system:pos`, *posCh) |
              rl!(`rho:lang:listOps`, *lo) |
-             contract sum(@(_, entry), @acc, r) = {{ r!(acc + entry.getOrElse("{pk}".hexToBytes(), 0)) }} |
+             contract sum(@(_, entry), @acc, r) = {{ r!(acc + entry.getOrElse("{pk}".hexToBytes(), 0n)) }} |
              for (@(_, PoS) <- posCh; @(_, ListOps) <- lo) {{
                @PoS!("getWithdrawers", *wCh) |
-               for (@w <- wCh) {{ @ListOps!("fold", w.toList(), 0, *sum, *ret) }}
+               for (@w <- wCh) {{ @ListOps!("fold", w.toList(), 0n, *sum, *ret) }}
              }}
            }}"#,
         pk = hex::encode(&pk.bytes)
@@ -921,7 +986,9 @@ async fn withdrawing(rm: &RuntimeManager, root: &StateHash, pk: &PublicKey) -> O
         .play_exploratory_deploy(query, root, None, Vec::new())
         .await
         .unwrap();
-    RhoNumber::unapply(&answer[0]).filter(|b| *b > 0)
+    RhoBigInt::unapply(&answer[0])
+        .and_then(|value| i64::try_from(&value).ok())
+        .filter(|b| *b > 0)
 }
 
 #[tokio::test]
@@ -1142,5 +1209,133 @@ async fn the_active_set_expression_picks_what_the_old_loop_picked() {
             .unwrap();
         let (old, new) = RhoTuple2::unapply(&answer[0]).expect("a pair of sets");
         assert_eq!(old, new, "{size} bonds, {active} active");
+    }
+}
+
+#[tokio::test]
+async fn a_bond_above_the_signed_64_bit_bound_settles_and_is_released_exactly() {
+    let (alice, proposer) = (party(), party());
+    let funded = 1u128 << 70;
+    let stake = (1u128 << 65) + 7;
+    let (rm, genesis, _) = wide_shard(&[&alice], funded, None).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+
+    let literal = format!("{stake}n");
+    let bond = bond_term(&[(literal.as_str(), literal.as_str(), "alice-handle")]);
+    let bonded = run(
+        &executor,
+        &genesis,
+        &block(1, vec![envelope(&bond, 1, &alice)], &proposer),
+    )
+    .await;
+    assert!(admitted(&rm, &bonded, "alice-handle").await);
+    assert_eq!(
+        pos_bond_exact(&rm, &bonded, &alice.pk).await,
+        Some(BigInt::from(stake))
+    );
+    assert_eq!(
+        read_bond_balance(&rm, &bonded, &alice.pk.bytes)
+            .await
+            .unwrap(),
+        RevAmount::from_u128(stake)
+    );
+
+    let withdraw = with_handle(r#"@PoS!("withdraw", handle, *out)"#, "answer");
+    let withdrawn = run(
+        &executor,
+        &bonded,
+        &block(2, vec![envelope(&withdraw, 2, &alice)], &proposer),
+    )
+    .await;
+    assert_eq!(answers(&rm, &withdrawn, "answer").await, vec![(
+        true,
+        Par::default()
+    )]);
+    assert_eq!(pos_bond_exact(&rm, &withdrawn, &alice.pk).await, None);
+
+    let quarantined = run(&executor, &withdrawn, &block(3, vec![], &proposer)).await;
+    assert_eq!(
+        read_bond_balance(&rm, &quarantined, &alice.pk.bytes)
+            .await
+            .unwrap(),
+        RevAmount::from_u128(stake)
+    );
+    let before = read_wallet_balance(&rm, &quarantined, &alice.owner)
+        .await
+        .unwrap();
+    let released = run(&executor, &quarantined, &block(4, vec![], &proposer)).await;
+    assert_eq!(
+        read_bond_balance(&rm, &released, &alice.pk.bytes)
+            .await
+            .unwrap(),
+        RevAmount::ZERO
+    );
+    assert_eq!(
+        read_wallet_balance(&rm, &released, &alice.owner)
+            .await
+            .unwrap(),
+        before.checked_add(RevAmount::from_u128(stake)).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_small_pos_bond_on_a_native_bond_above_the_signed_64_bit_bound_admits_and_releases_the_rest(
+) {
+    let (alice, proposer) = (party(), party());
+    let native = (1u128 << 65) + 11;
+    let (rm, genesis, _) = wide_shard(&[&alice], 1u128 << 70, None).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+
+    let literal = format!("{native}n");
+    let bond = bond_term(&[(literal.as_str(), "1000", "alice-handle")]);
+    let bonded = run(
+        &executor,
+        &genesis,
+        &block(1, vec![envelope(&bond, 1, &alice)], &proposer),
+    )
+    .await;
+    assert!(admitted(&rm, &bonded, "alice-handle").await);
+    assert_eq!(
+        pos_bond_exact(&rm, &bonded, &alice.pk).await,
+        Some(BigInt::from(1_000))
+    );
+    assert_eq!(
+        read_bond_balance(&rm, &bonded, &alice.pk.bytes)
+            .await
+            .unwrap(),
+        RevAmount::from(1_000u64)
+    );
+    let next = run(&executor, &bonded, &block(2, vec![], &proposer)).await;
+    assert_eq!(
+        pos_bond_exact(&rm, &next, &alice.pk).await,
+        Some(BigInt::from(1_000))
+    );
+}
+
+#[tokio::test]
+async fn a_genesis_stake_above_the_signed_64_bit_bound_reaches_pos_and_closes_blocks() {
+    let (alice, proposer) = (party(), party());
+    let stake = (1u128 << 65) + 3;
+    let (rm, genesis, validators) = wide_shard(&[&alice], 1_000_000, Some(stake)).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    for validator in &validators {
+        assert_eq!(
+            pos_bond_exact(&rm, &genesis, validator).await,
+            Some(BigInt::from(stake))
+        );
+        assert_eq!(
+            read_bond_balance(&rm, &genesis, &validator.bytes)
+                .await
+                .unwrap(),
+            RevAmount::from_u128(stake)
+        );
+    }
+    let first = run(&executor, &genesis, &block(1, vec![], &proposer)).await;
+    let second = run(&executor, &first, &block(2, vec![], &proposer)).await;
+    for validator in &validators {
+        assert_eq!(
+            pos_bond_exact(&rm, &second, validator).await,
+            Some(BigInt::from(stake))
+        );
     }
 }

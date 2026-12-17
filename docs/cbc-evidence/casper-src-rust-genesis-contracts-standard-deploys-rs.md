@@ -7,33 +7,33 @@
 {
   "artifact": {
     "path": "casper/src/rust/genesis/contracts/standard_deploys.rs",
-    "commit": "e5b7a5ddf",
+    "commit": "8f65d0212",
     "id": "casper-src-rust-genesis-contracts-standard-deploys-rs"
   },
-  "claim": "CLAIM-REV-AMOUNT-256-001 (docs/claims/rev-amount-uint256.md), genesis part: rev_stacks_generator and rev_bonds_generator write each amount from 0 to 2^256 - 1 with amount_literal, which compiles to the canonical amount Par (Int up to i64::MAX, BigInt above), so the genesis contract reads the same amount. A bond stake outside RevAmount is written as a BigInt literal that the genesis contract refuses.",
+  "claim": "CLAIM-REV-AMOUNT-256-001 (docs/claims/rev-amount-uint256.md), genesis part: rev_stacks_generator and rev_bonds_generator write each amount from 0 to 2^256 - 1 with amount_literal, which compiles to the canonical amount Par (Int up to i64::MAX, BigInt above), so the genesis contract reads the same amount. A bond stake outside RevAmount is written as a BigInt literal that the genesis contract refuses. pos_v6_generator writes each initial PoS bond as a BigInt literal, and PoSV6.rhox holds every bond as a BigInt, so a genesis stake above i64::MAX reaches PoS exactly and the block close can add, compare, and subtract the bonds.",
   "adapter": "embedded",
   "status": "pending",
   "evidence": {
     "kind": "property-and-regression-tests",
-    "ref": "docs/work-logs/task-rev-amount-cbc-evidence-2026-12-15.md",
+    "ref": "docs/work-logs/task-rev-amount-pos-bigint-2026-12-17.md",
     "counterexample": null,
-    "detail": "Binding tier only. New rev_stack tests compile amount_literal for 0, 2^256 - 1, 2^k - 1, 2^k, and 2^k + 1 (k = 1, 32, 63, 64, 127, 128, 160, 192, 255) and for random 256-bit amounts, and require amount_par, amount_arg, and stored_amount to give the same amount. Property tests compare checked_sum and saturating_add with BigUint addition. v6_genesis_wallets_spec (5), rev_genesis_spec (14), and signed_region_spec (13) pass. Mutants (a literal without the n suffix, two units for a repeated signature) fail these tests. No TLA+ model, Rocq theorem, or Kani harness covers the claim. Sampled tests do not cover the whole amount domain."
+    "detail": "Binding tier only. The earlier evidence for the literals is in docs/work-logs/task-rev-amount-cbc-evidence-2026-12-15.md. For the PoS bonds: three new pos_bond_admin_spec tests (a PoS bond of 2^65+7, a PoS bond of 1000 on a native bond above 2^65, a genesis stake of 2^65+3) and the v6 and v6_genesis_wallets_spec tests pass (156 passed). Mutants (initial PoS bonds without the n suffix, a settlement that compares with the Int native balance) fail 3 and 10 tests. No TLA+ model, Rocq theorem, or Kani harness covers the claim. Sampled tests do not cover the whole amount domain."
   },
   "waiver": null,
   "verified_at": null,
   "claim_id": "CLAIM-REV-AMOUNT-256-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "871e6291-60d5-43d0-8e64-e2b975f46f35",
+  "verification_id": "104f773d-f3cb-432e-a55f-554e7cd3c58a",
   "inputs": {
     "artifact": "casper/src/rust/genesis/contracts/standard_deploys.rs",
-    "source_sha256": "1bdd624825df2a5d3d73730f94aef71136f5fbdc4ceb7d0e093cfb071bd16086",
+    "source_sha256": "ccf5b1da0298f2ff073c07487575f56b488c4f3e4b22da3495acec81e0585e4a",
     "claim": {
       "path": "docs/claims/rev-amount-uint256.md",
-      "sha256": "851fa3056b9b0c7a71d11f4a563b921069834874c4b15187be960bb07ef3d69a"
+      "sha256": "3ef54a3ca060316c46e440da74804ea40ad3a8f5c76a7b597fe016ff516bb95f"
     }
   },
   "evidence_files": {
-    "docs/work-logs/task-rev-amount-cbc-evidence-2026-12-15.md": "d29626729d99fe0f6cfdcd1b0ac061ef936a66b626fe071909d0c1fe6cf6cda6"
+    "docs/work-logs/task-rev-amount-pos-bigint-2026-12-17.md": "1c17266c3c407541eded03f90273487bf07d7f7c5b6ef0782f7c6e87c9ce49a4"
   }
 }
 ```

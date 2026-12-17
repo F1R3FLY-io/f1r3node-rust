@@ -66,13 +66,13 @@ Claim:
   "verified_at": null,
   "claim_id": "CLAIM-REV-AMOUNT-256-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "b30a1cf6-f545-4f4c-a9f8-4f50dda251b2",
+  "verification_id": "c1c7df95-dd74-431f-8945-015b1da2e922",
   "inputs": {
     "artifact": "rholang/src/rust/interpreter/reduce.rs",
     "source_sha256": "ef05096be13e6add410abc1b2914b925183817afd98266af3324cd89c185a97b",
     "claim": {
       "path": "docs/claims/rev-amount-uint256.md",
-      "sha256": "851fa3056b9b0c7a71d11f4a563b921069834874c4b15187be960bb07ef3d69a"
+      "sha256": "3ef54a3ca060316c46e440da74804ea40ad3a8f5c76a7b597fe016ff516bb95f"
     }
   },
   "evidence_files": {
