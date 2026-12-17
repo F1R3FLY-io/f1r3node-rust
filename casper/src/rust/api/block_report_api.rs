@@ -322,6 +322,29 @@ impl BlockReportAPI {
             }
         }
 
+        if let Err(error) = Self::replay_state_available(block, casper).await {
+            match &error {
+                BlockReportError::PrunedState { .. } => {
+                    metrics::counter!("block_report.pruned_state", "source" => "casper")
+                        .increment(1);
+                }
+                BlockReportError::StateUnavailable(_) => {
+                    metrics::counter!("block_report.state_unavailable", "source" => "casper")
+                        .increment(1);
+                }
+                _ => {}
+            }
+            return Err(error);
+        }
+
+        let report = self.replay_block(block, casper).await?;
+        self.cache_generated_report(block, casper, report).await
+    }
+
+    async fn replay_state_available(
+        block: &BlockMessage,
+        casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
+    ) -> ApiErr<()> {
         // History GC retains the floor itself. Archive nodes skip the
         // height check and verify the requested pre-state below.
         if let Some(retention_floor) =
@@ -329,7 +352,6 @@ impl BlockReportAPI {
         {
             let target_height = block.body.state.block_number;
             if target_height < retention_floor {
-                metrics::counter!("block_report.pruned_state", "source" => "casper").increment(1);
                 return Err(BlockReportError::PrunedState {
                     target_block_hash: block.block_hash.clone(),
                     target_block_height: target_height,
@@ -344,12 +366,9 @@ impl BlockReportAPI {
             .has_root(&pre_state_hash)
             .map_err(|error| BlockReportError::ReplayFailed(error.to_string()))?;
         if !has_pre_state {
-            metrics::counter!("block_report.state_unavailable", "source" => "casper").increment(1);
             return Err(BlockReportError::StateUnavailable(block.block_hash.clone()));
         }
-
-        let report = self.replay_block(block, casper).await?;
-        self.cache_generated_report(block, casper, report).await
+        Ok(())
     }
 
     async fn cache_generated_report(
@@ -433,6 +452,17 @@ impl BlockReportAPI {
         casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
         captured: &BlockEventInfo,
     ) {
+        if let Err(error) = Self::replay_state_available(block, casper).await {
+            metrics::counter!("block_report.capture_verify_skipped", "source" => "casper")
+                .increment(1);
+            tracing::info!(
+                target: "f1r3fly.casper.reporting",
+                block = %hex::encode(&block.block_hash),
+                reason = %error,
+                "Captured report verification skipped; the pre-state is not available"
+            );
+            return;
+        }
         let replayed = match self.trace_block(block, casper).await {
             Ok(replayed) => replayed,
             Err(error) => {

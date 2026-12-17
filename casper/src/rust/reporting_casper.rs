@@ -54,14 +54,19 @@ pub type RhoReportingRspace =
 #[derive(Clone)]
 pub struct ReportCaptureBuffer {
     capacity: usize,
+    max_bytes: usize,
+    encode_slots: Arc<tokio::sync::Semaphore>,
     inner: Arc<std::sync::Mutex<ReportCaptureInner>>,
 }
 
+pub type ReportEncodePermit = tokio::sync::OwnedSemaphorePermit;
+
 #[derive(Default)]
 struct ReportCaptureInner {
-    order: std::collections::VecDeque<models::rust::block_hash::BlockHash>,
-    reports: HashMap<models::rust::block_hash::BlockHash, Vec<u8>>,
+    order: std::collections::VecDeque<(models::rust::block_hash::BlockHash, u64)>,
+    reports: HashMap<models::rust::block_hash::BlockHash, (u64, Vec<u8>)>,
     bytes: usize,
+    generation: u64,
 }
 
 impl ReportCaptureInner {
@@ -71,37 +76,76 @@ impl ReportCaptureInner {
         metrics::gauge!("block_report.capture_buffered_bytes", "source" => "casper")
             .set(self.bytes as f64);
     }
+
+    fn remove(&mut self, block_hash: &models::rust::block_hash::BlockHash) -> Option<Vec<u8>> {
+        let (_, encoded) = self.reports.remove(block_hash)?;
+        self.bytes = self.bytes.saturating_sub(encoded.len());
+        Some(encoded)
+    }
+
+    fn compact_order(&mut self) {
+        let ReportCaptureInner { order, reports, .. } = self;
+        order.retain(|(hash, generation)| {
+            reports
+                .get(hash)
+                .is_some_and(|(current, _)| current == generation)
+        });
+    }
 }
 
 impl ReportCaptureBuffer {
-    pub fn new(capacity: usize) -> Self {
+    pub const MAX_PENDING_ENCODES: usize = 2;
+
+    pub fn new(capacity: usize, max_bytes: usize) -> Self {
         Self {
             capacity: capacity.max(1),
+            max_bytes: max_bytes.max(1),
+            encode_slots: Arc::new(tokio::sync::Semaphore::new(Self::MAX_PENDING_ENCODES)),
             inner: Arc::new(std::sync::Mutex::new(ReportCaptureInner::default())),
         }
     }
 
+    pub fn try_reserve_encode(&self) -> Option<ReportEncodePermit> {
+        let permit = self.encode_slots.clone().try_acquire_owned().ok();
+        if permit.is_none() {
+            metrics::counter!("block_report.capture_skipped", "source" => "casper", "reason" => "encode_backlog")
+                .increment(1);
+        }
+        permit
+    }
+
     pub fn insert(&self, block_hash: models::rust::block_hash::BlockHash, encoded: Vec<u8>) {
         let mut inner = self.inner.lock().expect("report capture buffer lock");
-        let added = encoded.len();
-        match inner.reports.insert(block_hash.clone(), encoded) {
-            Some(previous) => inner.bytes = inner.bytes.saturating_sub(previous.len()),
-            None => inner.order.push_back(block_hash),
+        if encoded.len() > self.max_bytes {
+            metrics::counter!("block_report.capture_skipped", "source" => "casper", "reason" => "oversized")
+                .increment(1);
+            inner.publish_gauges();
+            return;
         }
-        inner.bytes += added;
-        while inner.reports.len() > self.capacity {
-            let Some(oldest) = inner.order.pop_front() else {
+        inner.remove(&block_hash);
+        inner.generation += 1;
+        let generation = inner.generation;
+        inner.bytes += encoded.len();
+        inner
+            .reports
+            .insert(block_hash.clone(), (generation, encoded));
+        inner.order.push_back((block_hash, generation));
+        while inner.reports.len() > self.capacity || inner.bytes > self.max_bytes {
+            let Some((oldest, generation)) = inner.order.pop_front() else {
                 break;
             };
-            if let Some(evicted) = inner.reports.remove(&oldest) {
-                inner.bytes = inner.bytes.saturating_sub(evicted.len());
+            if inner
+                .reports
+                .get(&oldest)
+                .is_some_and(|(current, _)| *current == generation)
+            {
+                inner.remove(&oldest);
                 metrics::counter!("block_report.capture_evicted", "source" => "casper")
                     .increment(1);
             }
         }
         if inner.order.len() > self.capacity.saturating_mul(2) {
-            let ReportCaptureInner { order, reports, .. } = &mut *inner;
-            order.retain(|hash| reports.contains_key(hash));
+            inner.compact_order();
         }
         metrics::counter!("block_report.capture_stored", "source" => "casper").increment(1);
         inner.publish_gauges();
@@ -109,9 +153,9 @@ impl ReportCaptureBuffer {
 
     pub fn take(&self, block_hash: &models::rust::block_hash::BlockHash) -> Option<Vec<u8>> {
         let mut inner = self.inner.lock().expect("report capture buffer lock");
-        let taken = inner.reports.remove(block_hash);
-        if let Some(encoded) = &taken {
-            inner.bytes = inner.bytes.saturating_sub(encoded.len());
+        let taken = inner.remove(block_hash);
+        if taken.is_some() && inner.order.len() > self.capacity.saturating_mul(2) {
+            inner.compact_order();
         }
         inner.publish_gauges();
         taken
@@ -124,6 +168,8 @@ impl ReportCaptureBuffer {
             .reports
             .len()
     }
+
+    pub fn bytes(&self) -> usize { self.inner.lock().expect("report capture buffer lock").bytes }
 
     pub fn is_empty(&self) -> bool { self.len() == 0 }
 }

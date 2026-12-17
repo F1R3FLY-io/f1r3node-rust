@@ -72,8 +72,8 @@ rocq check -silent -Q theories ReportCapture ReportCapture.MainTheorem
 | --- | --- | --- | --- |
 | `CoreEquivalent` | `replay_outcome_independent_of_logger` | `ReplayRSpace::log_comm`, `log_consume`, and `log_produce` discard the logger result. `ReportingRspace` delegates each space operation to its `ReplayRSpace`. | `capture_replay_is_bisimilar_to_plain_replay`, `capture_replay_keeps_the_post_state_of_plain_replay`, `a_replay_that_skips_a_recorded_comm_fails_the_same_way_with_capture`, `validation_replay_gives_the_same_result_with_and_without_report_capture` |
 | `VerdictEquivalent` | `verdict_independent_of_capture` | `interpreter_util::replay_block` compares the same computed post-state with and without the capture. | `validation_replay_gives_the_same_result_with_and_without_report_capture`, `validation_keeps_a_captured_report_only_for_the_post_state_of_the_block` |
-| `UsedReportMatchesBlock` | `used_report_post_state_is_block_post_state` | `replay_block` calls `submit_captured_report` only after the computed post-state equals the block post-state. | `validation_keeps_a_captured_report_only_for_the_post_state_of_the_block` |
-| `ReportFromAcceptedRun` | `captured_report_is_replay_trace`, `used_report_comes_from_accepted_attempt` | `replay_compute_state_inner` makes a new `ReplayRuntimeOps` and a new reporting space for each attempt. | `capture_replay_is_bisimilar_to_plain_replay`, `report_captured_during_validation_equals_report_replay` |
+| `UsedReportMatchesBlock` | `used_report_post_state_is_block_post_state` | `replay_block` calls `submit_captured_report` only after the computed post-state equals the block post-state. `submit_captured_report` and `ReportCaptureBuffer::insert` can skip a report, which leaves no report to use. | `validation_keeps_a_captured_report_only_for_the_post_state_of_the_block`, `capture_buffer_evicts_the_oldest_blocks_beyond_its_byte_limit`, `capture_buffer_refuses_an_encode_beyond_its_pending_limit` |
+| `ReportFromAcceptedRun` | `captured_report_is_replay_trace`, `used_report_comes_from_accepted_attempt` | `replay_compute_state_inner` makes a new `ReplayRuntimeOps` and a new reporting space for each attempt. `ReportCaptureBuffer` removes a report by its latest insertion. | `capture_replay_is_bisimilar_to_plain_replay`, `report_captured_during_validation_equals_report_replay`, `capture_buffer_evicts_by_the_latest_insertion_of_a_taken_block` |
 
 | Model knob | Rust guard | Binding |
 | --- | --- | --- |
@@ -100,6 +100,8 @@ The replay data check compares the error type and the leftover count. It compare
 | RED: `get_report` also takes the replay event log | Both properties fail on the replay data check |
 | RED: `spawn_with_logger` resets to the root of the source history | All three tests fail on the post-state |
 
+`a_replay_that_skips_a_recorded_comm_fails_the_same_way_with_capture` drops the recorded consume of a matched pair. Both modes must fail with `UnusedCommEvent` and `leftover_count = 1`. In the first version of the test, the dropped operation was the unmatched produce, and both replays succeeded.
+
 The second RED control is equivalent in a node. The casper replay resets the space to the block pre-state before it runs. The [work log](../../../docs/work-logs/task-report-capture-cbc-evidence-2026-12-15.md#mutation-check) records this result for the same change in `runtime_manager.rs`. The rspace test still checks that `spawn_from` gives the same space as `spawn`.
 
 The casper tests run the validation of real blocks with Rholang deploys. `validation_replay_gives_the_same_result_with_and_without_report_capture` compares the post-state, the stored mergeable channel data, the replay error, and the validation verdict with the capture off and on. A mutant without mergeable tags in the capturing runtime fails this test on the mergeable data.
@@ -110,3 +112,22 @@ The casper tests run the validation of real blocks with Rholang deploys. `valida
 | RED: `replay_block` submits the report before it compares the post-state | `validation_keeps_a_captured_report_only_for_the_post_state_of_the_block` fails because the forged block has a report |
 
 Strict Clippy passed for both test targets. The RED controls ran on a scratch copy of the production source at `a1067ed47`. The source was restored after each control.
+
+### Review changes
+
+The review of 2026-12-15 changed the capture buffer, the encode step, the node setup, and the verification replay. These changes add the tests below. The pull request CI runs them. They were not run locally.
+
+| Test | Requirement |
+| --- | --- |
+| `capture_buffer_evicts_the_oldest_blocks_beyond_its_byte_limit` | The buffer keeps its byte limit and refuses a report larger than the limit. |
+| `capture_buffer_evicts_by_the_latest_insertion_of_a_taken_block` | A stale queue entry does not remove a block that was inserted again. |
+| `capture_buffer_refuses_an_encode_beyond_its_pending_limit` | At most two encodes are in progress. |
+| `a_captured_report_below_the_floor_is_served_without_a_verification_replay` | A captured report below the retention floor is served without a verification replay. |
+| `report_capture_needs_a_read_only_node_with_reporting_enabled` | The node installs the capture only when `api-server.enable-reporting` is on. |
+| `report_capture_verify_every_outside_its_range_is_rejected` | A negative or overflowing `report-capture-verify-every` is rejected. |
+
+The model and the proof did not change. A skipped capture is a capture that stops, which the model already contains.
+
+## Source digests
+
+[`sources.sha256`](../../../docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256) lists the SHA-256 digests of the Rocq project, the TLA+ model and its configurations, and this README. The CbC records name it as their evidence. `scripts/ci/check-formal-invariants.sh --rocq` checks it before it builds the proof.

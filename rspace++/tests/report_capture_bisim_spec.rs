@@ -219,7 +219,11 @@ fn tagged(deploys: &[Vec<Op>], unique: bool) -> Vec<Vec<(Op, Option<usize>)>> {
         .collect()
 }
 
-async fn run_case(deploys: Vec<Vec<Op>>, divergence: Divergence, unique: bool) {
+async fn run_case(
+    deploys: Vec<Vec<Op>>,
+    divergence: Divergence,
+    unique: bool,
+) -> (Outcome, Outcome) {
     let mut kvm = InMemoryStoreManager::new();
     let store = kvm.r_space_stores().await.unwrap();
     let history_repo = Arc::new(
@@ -327,6 +331,7 @@ async fn run_case(deploys: Vec<Vec<Op>>, divergence: Divergence, unique: bool) {
         assert_eq!(off.root.as_ref().map(|(root, _)| root.clone()), Ok(played.root.clone()));
         assert_eq!(comms(&captured), recorded_comms);
     }
+    (off, on)
 }
 
 fn run_blocking(deploys: Vec<Vec<Op>>, divergence: Divergence, unique: bool) {
@@ -363,13 +368,26 @@ async fn a_replay_that_skips_a_recorded_comm_fails_the_same_way_with_capture() {
             persist: false,
         },
     ]];
-    run_case(
+    let (off, on) = run_case(
         deploys,
         Divergence::Drop {
             deploy: 0,
-            index: 1,
+            index: 0,
         },
         true,
     )
     .await;
+    for outcome in [&off, &on] {
+        assert!(
+            matches!(
+                outcome.check,
+                Err(RSpaceError::UnusedCommEvent {
+                    leftover_count: 1,
+                    ..
+                })
+            ),
+            "{:?}",
+            outcome.check
+        );
+    }
 }

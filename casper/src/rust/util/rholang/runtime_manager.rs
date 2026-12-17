@@ -672,7 +672,11 @@ impl RuntimeManager {
         let Some(buffer) = buffer else {
             return;
         };
+        let Some(permit) = buffer.try_reserve_encode() else {
+            return;
+        };
         tokio::task::spawn_blocking(move || {
+            let _permit = permit;
             let started = std::time::Instant::now();
             let encoded = crate::rust::reporting_casper::encode_captured_report(&report);
             drop(report);

@@ -698,6 +698,40 @@ async fn a_pruning_node_rejects_replay_below_the_floor_and_allows_it_at_the_floo
     assert_eq!(replays.load(Ordering::SeqCst), 1);
 }
 
+fn captured(block: &BlockMessage) -> Vec<u8> {
+    casper::rust::reporting_casper::encode_captured_report(&ReplayResult {
+        deploy_report_result: vec![],
+        system_deploy_report_result: vec![],
+        post_state_hash: block.body.state.post_state_hash.to_vec(),
+    })
+}
+
+#[tokio::test]
+async fn a_captured_report_below_the_floor_is_served_without_a_verification_replay() {
+    let (api, chain, replays) = api_over_a_finalized_chain(5, 10, true, report_store()).await;
+    let buffer = casper::rust::reporting_casper::ReportCaptureBuffer::new(8, 1 << 20);
+    buffer.insert(chain[1].block_hash.clone(), captured(&chain[1]));
+    buffer.insert(chain[2].block_hash.clone(), captured(&chain[2]));
+    let api = api.with_report_capture(buffer, 1);
+
+    let below = api
+        .block_report(chain[1].block_hash.clone(), false)
+        .await
+        .unwrap();
+    assert_eq!(below.post_state_hash, chain[1].body.state.post_state_hash);
+    assert_eq!(replays.load(Ordering::SeqCst), 0);
+
+    let at_floor = api
+        .block_report(chain[2].block_hash.clone(), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        at_floor.post_state_hash,
+        chain[2].body.state.post_state_hash
+    );
+    assert_eq!(replays.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test]
 async fn an_unavailable_pre_state_refuses_the_replay() {
     let fixture = TestFixture::new().await;

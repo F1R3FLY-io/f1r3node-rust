@@ -22,7 +22,7 @@ The [TLA+ gate](../../scripts/ci/check-tla-invariants.sh) must evaluate all six 
 
 The [gate fixture](../../scripts/ci/test-check-tla-invariants.sh) must check that both tiers include all six configurations.
 
-The [Rocq runner](../../scripts/ci/check-formal-invariants.sh) must build and check the ReportCapture project. All five listed theorems must report closed assumptions. The source scan must fail on a prohibited declaration.
+The [Rocq runner](../../scripts/ci/check-formal-invariants.sh) must build and check the ReportCapture project. All five listed theorems must report closed assumptions. The source scan must fail on a prohibited declaration. Before the build, the runner must check the [source digest manifest](../cbc-evidence/runs/report-capture-20261217-01/sources.sha256) and fail when a listed file differs from its digest.
 
 The [report capture evidence report](../../formal/tlaplus/report_capture/README.md) records the model results.
 
@@ -32,3 +32,5 @@ The [report capture evidence report](../../formal/tlaplus/report_capture/README.
 - The gate fixture passed. It reported that all 112 negative controls classify exactly in both tiers.
 - The full Rocq gate passed with the ReportCapture project and five closed theorems.
 - A scratch `Admitted` declaration in `Capture.v` made the Rocq gate fail with a prohibited declaration error.
+- The manifest check (`shasum -a 256 --check --quiet --strict`) passed on the committed sources. One added byte in `Capture.v` made it fail. The full Rocq gate with this check was not run locally; the pull request CI runs it.
+- Merging `dev` added the `finalized_floor/MC_ParentStateCache` model branch next to the report capture branch in `check-tla-invariants.sh`. Both branches remain.

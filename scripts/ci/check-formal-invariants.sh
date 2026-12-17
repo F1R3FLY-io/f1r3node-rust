@@ -142,6 +142,18 @@ reject_rocq_declarations() {
     fi
 }
 
+check_source_digests() {
+    local manifest="$1"
+    if [[ ! -f "$REPO_ROOT/$manifest" ]]; then
+        printf 'ERROR: missing source digest manifest %s.\n' "$manifest" >&2
+        return 2
+    fi
+    if ! (cd "$REPO_ROOT" && shasum -a 256 --check --quiet --strict "$manifest"); then
+        printf 'ERROR: sources differ from %s. Refresh the manifest and the CbC evidence.\n' "$manifest" >&2
+        return 1
+    fi
+}
+
 run_rocq_checks() {
     echo "== Rocq kernel verification =="
     command -v coq_makefile >/dev/null
@@ -180,6 +192,7 @@ run_rocq_checks() {
         failed_query_has_no_response approved_state_source read_preserves_state \
         zero_preserved
 
+    check_source_digests docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256
     build_rocq_project report_capture ReportCapture
     check_assumptions report_capture ReportCapture 5 \
         replay_outcome_independent_of_logger \

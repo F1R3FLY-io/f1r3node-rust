@@ -13,12 +13,15 @@ refutation: formal/tlaplus/report_capture/ReportCapture.tla
 construction: formal/rocq/report_capture/theories/MainTheorem.v
 construction_assumptions: 0
 binding: capture-on-off-bisimilarity-and-regression-tests
+proof_sources: docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256
 soak: not-required-pending-maintainer-decision
 ```
 
 ## Status
 
 All three tiers ran. The [area README](../../formal/tlaplus/report_capture/README.md) records the commands, the results, and the Rust binding. The named maintainer must still review the applicability classification and accept the records.
+
+The [source digest manifest](../cbc-evidence/runs/report-capture-20261217-01/sources.sha256) lists the SHA-256 digests of the Rocq project, the TLA+ model and its configurations, and the area README. The four `CLAIM-REPORT-CAPTURE-001` records name this manifest as their evidence, so `evidence_files` binds its digest. The Rocq gate (`scripts/ci/check-formal-invariants.sh`) checks the manifest before it builds the proof. A changed proof or model fails the gate until the manifest is refreshed, and a refreshed manifest makes the recorded evidence digest stale.
 
 ## Claim
 
@@ -34,6 +37,8 @@ With the setting off, the validation replay uses the same code path as before th
 The capture only attaches a reporting logger to a replay space that is spawned from the node's replay space. After each deploy and each system deploy, the capture reads and clears the logger buffer. It does not change the rig, the replay data, the event log, the matcher, or the checkpoint.
 
 A captured report is used only when its post-state hash is equal to the post-state hash of the block. Otherwise the node replays the block for its report.
+
+The node can skip the capture of a block: when two encodes are in progress, or when the encoded report is larger than the byte limit of the buffer. The buffer also removes the oldest reports when it holds more than its block limit or its byte limit. For these blocks the node replays the block for its report, as it does after a restart. A skip happens after the validation verdict, so it does not change the replay result. The node installs the capture only when `api-server.enable-reporting` is on.
 
 ## Formal statement
 
@@ -82,6 +87,11 @@ The claim states the error type and the leftover count. It does not state the le
 - `casper/tests/batch1/report_capture_spec.rs::report_captured_during_validation_equals_report_replay`
 - `casper/tests/batch1/report_capture_spec.rs::contract_installed_after_its_call_reports_a_repeated_consume`
 - `casper/tests/batch1/report_capture_spec.rs::capture_buffer_evicts_the_oldest_blocks_beyond_its_capacity`
+- `casper/tests/batch1/report_capture_spec.rs::capture_buffer_evicts_the_oldest_blocks_beyond_its_byte_limit`: the byte limit removes the oldest reports and refuses a report larger than the limit.
+- `casper/tests/batch1/report_capture_spec.rs::capture_buffer_evicts_by_the_latest_insertion_of_a_taken_block`: a block that was taken and inserted again is removed by its latest insertion, not by a stale queue entry.
+- `casper/tests/batch1/report_capture_spec.rs::capture_buffer_refuses_an_encode_beyond_its_pending_limit`
+- `casper/tests/api/block_report_api_test.rs::a_captured_report_below_the_floor_is_served_without_a_verification_replay`: the node serves a valid captured report below the retention floor and does not start a verification replay for it.
+- `rspace++/tests/report_capture_bisim_spec.rs::a_replay_that_skips_a_recorded_comm_fails_the_same_way_with_capture`: the replay drops the recorded consume, and both modes must fail with `UnusedCommEvent` and `leftover_count = 1`.
 - Pull request #1340: five testbed `report-prewarm` runs with `report-capture-verify-every = 1` compared about 23,500 blocks on the observer and the bootstrap node. Each block had the same post-state with the capture on. No captured report was rejected, and no block was lost. Three comparisons found a different `CloseBlock` report. The one with detailed diagnostics differed only in a repeated `consume` event. One run restarted the observer during load; the node built reports by replay for the blocks that it validated before the restart, and kept events again after the restart.
 
 ## Block hash leaves

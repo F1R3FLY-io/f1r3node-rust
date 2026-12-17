@@ -471,7 +471,7 @@ async fn validation_replay_gives_the_same_result_with_and_without_report_capture
     let valid_off = validation_verdict(&node, &failing).await;
     let forged_off = validation_verdict(&node, &forged).await;
 
-    let buffer = reporting_casper::ReportCaptureBuffer::new(8);
+    let buffer = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30);
     node.runtime_manager.set_report_capture(buffer.clone());
     let valid_on = validation_verdict(&node, &failing).await;
     let forged_on = validation_verdict(&node, &forged).await;
@@ -492,7 +492,7 @@ async fn validation_replay_gives_the_same_result_with_and_without_report_capture
 
 #[test]
 fn capture_buffer_evicts_the_oldest_blocks_beyond_its_capacity() {
-    let buffer = reporting_casper::ReportCaptureBuffer::new(3);
+    let buffer = reporting_casper::ReportCaptureBuffer::new(3, 1 << 30);
     let hash = |index: u8| prost::bytes::Bytes::from(vec![index; 32]);
     for index in 0..5u8 {
         buffer.insert(hash(index), vec![index; 10]);
@@ -509,6 +509,51 @@ fn capture_buffer_evicts_the_oldest_blocks_beyond_its_capacity() {
     assert_eq!(buffer.take(&hash(2)), Some(vec![7; 4]));
     assert_eq!(buffer.take(&hash(3)), Some(vec![3; 10]));
     assert!(buffer.is_empty());
+}
+
+#[test]
+fn capture_buffer_evicts_the_oldest_blocks_beyond_its_byte_limit() {
+    let buffer = reporting_casper::ReportCaptureBuffer::new(8, 25);
+    let hash = |index: u8| prost::bytes::Bytes::from(vec![index; 32]);
+    for index in 0..3u8 {
+        buffer.insert(hash(index), vec![index; 10]);
+    }
+    assert_eq!(buffer.len(), 2);
+    assert_eq!(buffer.bytes(), 20);
+    assert_eq!(buffer.take(&hash(0)), None);
+
+    buffer.insert(hash(3), vec![3; 26]);
+    assert_eq!(buffer.len(), 2);
+    assert_eq!(buffer.bytes(), 20);
+    assert_eq!(buffer.take(&hash(3)), None);
+    assert_eq!(buffer.take(&hash(1)), Some(vec![1; 10]));
+    assert_eq!(buffer.take(&hash(2)), Some(vec![2; 10]));
+    assert_eq!(buffer.bytes(), 0);
+}
+
+#[test]
+fn capture_buffer_evicts_by_the_latest_insertion_of_a_taken_block() {
+    let buffer = reporting_casper::ReportCaptureBuffer::new(2, 1 << 30);
+    let hash = |index: u8| prost::bytes::Bytes::from(vec![index; 32]);
+    buffer.insert(hash(0), vec![0; 4]);
+    assert_eq!(buffer.take(&hash(0)), Some(vec![0; 4]));
+    buffer.insert(hash(1), vec![1; 4]);
+    buffer.insert(hash(0), vec![5; 4]);
+    buffer.insert(hash(2), vec![2; 4]);
+    assert_eq!(buffer.take(&hash(1)), None);
+    assert_eq!(buffer.take(&hash(0)), Some(vec![5; 4]));
+    assert_eq!(buffer.take(&hash(2)), Some(vec![2; 4]));
+}
+
+#[test]
+fn capture_buffer_refuses_an_encode_beyond_its_pending_limit() {
+    let buffer = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30);
+    let permits: Vec<_> = (0..reporting_casper::ReportCaptureBuffer::MAX_PENDING_ENCODES)
+        .map(|_| buffer.try_reserve_encode().expect("free encode slot"))
+        .collect();
+    assert!(buffer.try_reserve_encode().is_none());
+    drop(permits);
+    assert!(buffer.try_reserve_encode().is_some());
 }
 
 async fn captured_post_state(
@@ -537,7 +582,7 @@ async fn validation_keeps_a_captured_report_only_for_the_post_state_of_the_block
     let mut nodes = TestNode::create_network(genesis, 2, None, None, None, None)
         .await
         .unwrap();
-    let buffer = reporting_casper::ReportCaptureBuffer::new(16);
+    let buffer = reporting_casper::ReportCaptureBuffer::new(16, 1 << 30);
     nodes[1].runtime_manager.set_report_capture(buffer.clone());
     let key = nodes[0]
         .validator_id_opt

@@ -52,6 +52,15 @@ type ProposerQueueEntry = (
 fn proposer_queue_max_pending() -> usize { PROPOSER_QUEUE_MAX_PENDING }
 
 const REPORT_CAPTURE_CAPACITY: usize = 512;
+const REPORT_CAPTURE_MAX_BYTES: usize = 1 << 30;
+
+fn report_capture_enabled(
+    is_node_read_only: bool,
+    enable_reporting: bool,
+    capture_in_validation: bool,
+) -> bool {
+    is_node_read_only && enable_reporting && capture_in_validation
+}
 
 fn block_report_prewarm_enabled(is_node_read_only: bool, dev_mode: bool) -> bool {
     is_node_read_only || dev_mode
@@ -899,12 +908,19 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
     // API Servers - gRPC services for REPL, Deploy, Propose, and LSP
     let is_node_read_only = conf.casper.validator_private_key.is_none();
 
-    let block_report_api = if is_node_read_only && conf.api_server.report_capture_in_validation {
-        let buffer =
-            casper::rust::reporting_casper::ReportCaptureBuffer::new(REPORT_CAPTURE_CAPACITY);
+    let block_report_api = if report_capture_enabled(
+        is_node_read_only,
+        conf.api_server.enable_reporting,
+        conf.api_server.report_capture_in_validation,
+    ) {
+        let buffer = casper::rust::reporting_casper::ReportCaptureBuffer::new(
+            REPORT_CAPTURE_CAPACITY,
+            REPORT_CAPTURE_MAX_BYTES,
+        );
         runtime_manager.set_report_capture(buffer.clone());
         info!(
             capacity = REPORT_CAPTURE_CAPACITY,
+            max_bytes = REPORT_CAPTURE_MAX_BYTES,
             verify_every = conf.api_server.report_capture_verify_every,
             "Block reports are built from events kept during validation"
         );
@@ -2077,7 +2093,15 @@ fn build_deploy_transfers(
 mod tests {
     use models::casper::TransferInfo;
 
-    use super::{block_report_prewarm_enabled, build_deploy_transfers};
+    use super::{block_report_prewarm_enabled, build_deploy_transfers, report_capture_enabled};
+
+    #[test]
+    fn report_capture_needs_a_read_only_node_with_reporting_enabled() {
+        assert!(report_capture_enabled(true, true, true));
+        assert!(!report_capture_enabled(true, false, true));
+        assert!(!report_capture_enabled(true, true, false));
+        assert!(!report_capture_enabled(false, true, true));
+    }
 
     #[test]
     fn block_report_prewarm_supports_read_only_and_dev_mode_nodes() {

@@ -148,3 +148,20 @@ tool_versions:
 The rspace bisimilarity tests found two differences between any two replays of the same block. They occur with the capture on and with the capture off. The [claim](../claims/report-capture-replay-equivalence.md#scope-and-assumptions) records them.
 
 The second cycle also adds `CLAIM-REPORT-CAPTURE-REGISTRATION-001` for the gate scripts that run the model and the proof.
+
+## Review round of 2026-12-15
+
+The maintainer review of `6ec640b69` requested eight changes. The table gives the change and its test for each finding.
+
+| Finding | Change | Test |
+| --- | --- | --- |
+| 1. Retained report bytes | `ReportCaptureBuffer` has a byte limit (1 GiB in the node) next to the block limit. It refuses a report larger than the limit. | `capture_buffer_evicts_the_oldest_blocks_beyond_its_byte_limit` |
+| 2. Pending encodes | `submit_captured_report` takes one of two encode permits before it starts the encode task. Without a permit, the node skips the capture. | `capture_buffer_refuses_an_encode_beyond_its_pending_limit` |
+| 3. Disabled reporting | The node installs the capture only when `api-server.enable-reporting` is on. | `report_capture_needs_a_read_only_node_with_reporting_enabled` |
+| 4. Proof digests | The records name `docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256` as evidence. The Rocq gate checks the manifest. | One added byte in `Capture.v` fails the manifest check. |
+| 5. Skipped-COMM regression | The test drops the recorded consume and requires `UnusedCommEvent` with `leftover_count = 1` in both modes. | `a_replay_that_skips_a_recorded_comm_fails_the_same_way_with_capture` |
+| 6. Verification below the floor | The verification replay uses the retention floor and pre-state check of the ordinary replay. It is skipped when the pre-state is not available. | `a_captured_report_below_the_floor_is_served_without_a_verification_replay` |
+| 7. Stale queue entries | Each insertion has a generation. Eviction skips a queue entry whose generation is not current. | `capture_buffer_evicts_by_the_latest_insertion_of_a_taken_block` |
+| 8. Verification interval | `report-capture-verify-every` uses the checked conversion of `report-cache-retention-blocks`. | `report_capture_verify_every_outside_its_range_is_rejected` |
+
+The tests of this round were not run locally. The pull request CI runs them. The model and the proof did not change.
