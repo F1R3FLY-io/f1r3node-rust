@@ -30,6 +30,7 @@ use crate::rust::blocks::ingest::checked_block::IntegrityFailure;
 use crate::rust::blocks::ingest::peer_reputation::Strike;
 use crate::rust::blocks::ingest::receipt_verifier::{ReceiptRefusal, ReceiptVerifier};
 use crate::rust::casper::MultiParentCasper;
+use crate::rust::engine::casper_launch::CasperLaunch;
 use crate::rust::engine::engine::{self, Engine};
 use crate::rust::engine::engine_cell::EngineCell;
 use crate::rust::engine::snapshot_chunk_sync::SnapshotChunkSyncDriver;
@@ -221,6 +222,30 @@ pub async fn update_fork_choice_tips_if_stuck<T: TransportLayer + Send + Sync>(
     }
 
     Ok(())
+}
+
+/// Sync the finalized state again once block ingest has recorded that this
+/// node fell past its peers' block-store GC horizon. `launch` enters
+/// Initializing from the stored approved block, the path a restart takes.
+/// Returns whether it relaunched.
+pub async fn sync_state_if_below_horizon(
+    engine_cell: &EngineCell,
+    ingest: &IngestHandle,
+    launch: &dyn CasperLaunch,
+) -> Result<bool, CasperError> {
+    if engine_cell.get().await.with_casper().is_none() {
+        return Ok(false);
+    }
+    let Some(prune_floor) = ingest.view().below_horizon_floor() else {
+        return Ok(false);
+    };
+    tracing::warn!(
+        prune_floor,
+        "This node has fallen past its peers' block-store GC horizon; syncing the finalized \
+         state again"
+    );
+    launch.launch().await?;
+    Ok(true)
 }
 
 #[async_trait]
@@ -518,6 +543,24 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                         );
                     }
                 }
+                Ok(())
+            }
+            CasperMessage::StoreItemsPrunedResponse(pruned) => {
+                if self.conf.bootstrap.as_ref() != Some(&peer) {
+                    tracing::warn!(
+                        "Dropping StoreItemsPrunedResponse from {}: state is requested only from the bootstrap.",
+                        peer
+                    );
+                    return Ok(());
+                }
+                tracing::warn!(
+                    retention_floor = pruned.retention_floor,
+                    "The bootstrap has pruned state this node requested; it will sync the finalized \
+                     state again."
+                );
+                self.ingest
+                    .view()
+                    .record_below_horizon(pruned.retention_floor);
                 Ok(())
             }
             CasperMessage::FloorCacheRequest(req) => {

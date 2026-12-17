@@ -14,13 +14,17 @@ use casper::rust::blocks::ingest::peer_reputation::STRIKE_THRESHOLD;
 use casper::rust::casper::{
     Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
+use casper::rust::engine::casper_launch::CasperLaunchImpl;
 use casper::rust::engine::engine::Engine;
 use casper::rust::engine::engine_cell::EngineCell;
-use casper::rust::engine::running::{update_fork_choice_tips_if_stuck, Running};
+use casper::rust::engine::running::{
+    sync_state_if_below_horizon, update_fork_choice_tips_if_stuck, Running,
+};
 use casper::rust::errors::CasperError;
 use casper::rust::validate::Validate;
 use casper::rust::validator_identity::ValidatorIdentity;
 use comm::rust::peer_node::PeerNode;
+use comm::rust::test_instances::TransportLayerStub;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::casper::ApprovedBlockRequestProto;
@@ -29,14 +33,16 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_implicits::get_random_block;
 use models::rust::casper::protocol::casper_message::{
     ApprovedBlock, ApprovedBlockCandidate, BlockMessage, BlockRequest, CasperMessage, DeployData,
-    ForkChoiceTipRequest, HasBlock,
+    ForkChoiceTipRequest, HasBlock, StoreItemsPrunedResponse,
 };
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
 
-use crate::engine::setup::{peer_node, to_casper_message, TestFixture};
+use crate::engine::setup::{
+    launcher, peer_node, stored_approved_block, to_casper_message, TestFixture,
+};
 
 #[cfg(test)]
 mod tests {
@@ -554,17 +560,13 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_node_that_learns_it_is_below_the_peers_horizon_starts_state_sync_without_a_restart()
-    {
-        let fixture = TestFixture::new().await;
+    async fn running_with_a_bootstrap_peer(
+        fixture: &TestFixture,
+    ) -> (Arc<EngineCell>, CasperLaunchImpl<TransportLayerStub>) {
+        stored_approved_block(fixture);
+        let mut rp_conf = fixture.rp_conf_ask.clone();
+        rp_conf.bootstrap = Some(peer_node("bootstrap", 40400));
         let engine_cell = Arc::new(EngineCell::init());
-
-        fixture.transport_layer.reset();
-        fixture
-            .transport_layer
-            .set_responses(|_peer, _protocol| Ok(()));
-
         let approved_block = ApprovedBlock {
             candidate: ApprovedBlockCandidate {
                 block: fixture.genesis.clone(),
@@ -586,42 +588,125 @@ mod tests {
             }),
             false,
             fixture.transport_layer.clone(),
-            fixture.rp_conf_ask.clone(),
+            rp_conf.clone(),
             None,
         );
         engine_cell.set(Arc::new(running)).await;
+        fixture.transport_layer.reset();
+        fixture
+            .transport_layer
+            .set_responses(|_peer, _protocol| Ok(()));
+        let launch = launcher(fixture, rp_conf, engine_cell.clone());
+        (engine_cell, launch)
+    }
+
+    fn approved_state_requests(fixture: &TestFixture) -> usize {
+        let expected = Bytes::from(
+            ApprovedBlockRequestProto {
+                identifier: "".to_string(),
+                trim_state: true,
+            }
+            .encode_to_vec(),
+        );
+        fixture
+            .transport_layer
+            .get_all_requests()
+            .iter()
+            .filter(|request| {
+                matches!(
+                    &request.msg.message,
+                    Some(ProtocolMessage::Packet(packet)) if packet.content == expected
+                )
+            })
+            .count()
+    }
+
+    #[tokio::test]
+    async fn a_node_that_learns_it_is_below_the_peers_horizon_starts_state_sync_without_a_restart()
+    {
+        let fixture = TestFixture::new().await;
+        let (engine_cell, launch) = running_with_a_bootstrap_peer(&fixture).await;
 
         fixture.ingest.view().record_below_horizon(1_000);
-        tokio::time::sleep(Duration::from_millis(1_100)).await;
-        update_fork_choice_tips_if_stuck(
-            &engine_cell,
-            &fixture.transport_layer,
-            &fixture.connections_cell,
-            &fixture.rp_conf_ask,
-            Duration::from_secs(1),
+        let relaunched = tokio::time::timeout(
+            Duration::from_secs(60),
+            sync_state_if_below_horizon(&engine_cell, &fixture.ingest, &launch),
         )
         .await
-        .unwrap();
+        .expect("the relaunch returns")
+        .expect("the relaunch succeeds");
 
-        let expected_proto = ApprovedBlockRequestProto {
-            identifier: "".to_string(),
-            trim_state: true,
-        };
-        let expected_content = Bytes::from(expected_proto.encode_to_vec());
-        let requests = fixture.transport_layer.get_all_requests();
-        let requested_state_sync = requests.iter().any(|req| {
-            matches!(
-                &req.msg.message,
-                Some(ProtocolMessage::Packet(packet)) if packet.content == expected_content
-            )
-        });
-        let left_running = engine_cell.get().await.with_casper().is_none();
+        assert!(relaunched);
         assert!(
-            requested_state_sync || left_running,
-            "a node below its peers' block-store GC horizon must begin state sync itself; \
-             it stayed running and sent: {:?}",
-            requests.iter().map(|r| &r.msg).collect::<Vec<_>>()
+            engine_cell.get().await.with_casper().is_none(),
+            "the node left Running to sync the finalized state"
         );
+        assert!(
+            approved_state_requests(&fixture) > 0,
+            "the node must ask its bootstrap for the approved state; it sent: {:?}",
+            fixture
+                .transport_layer
+                .get_all_requests()
+                .iter()
+                .map(|request| &request.msg)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_running_node_within_its_peers_horizon_is_not_relaunched() {
+        let fixture = TestFixture::new().await;
+        let (engine_cell, launch) = running_with_a_bootstrap_peer(&fixture).await;
+
+        let relaunched = sync_state_if_below_horizon(&engine_cell, &fixture.ingest, &launch)
+            .await
+            .expect("the check succeeds");
+
+        assert!(!relaunched);
+        assert!(engine_cell.get().await.with_casper().is_some());
+        assert_eq!(approved_state_requests(&fixture), 0);
+    }
+
+    fn pruned_state(retention_floor: i64) -> CasperMessage {
+        CasperMessage::StoreItemsPrunedResponse(StoreItemsPrunedResponse {
+            start_path: vec![(
+                rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash::from_bytes(
+                    vec![7; 32],
+                ),
+                None,
+            )],
+            retention_floor,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_bootstrap_that_pruned_the_requested_state_puts_this_node_below_the_horizon() {
+        let fixture = TestFixture::new().await;
+        let (engine_cell, _launch) = running_with_a_bootstrap_peer(&fixture).await;
+
+        engine_cell
+            .get()
+            .await
+            .handle(peer_node("bootstrap", 40400), pruned_state(585))
+            .await
+            .unwrap();
+
+        assert_eq!(fixture.ingest.view().below_horizon_floor(), Some(585));
+    }
+
+    #[tokio::test]
+    async fn a_pruned_state_answer_from_a_peer_this_node_did_not_ask_is_ignored() {
+        let fixture = TestFixture::new().await;
+        let (engine_cell, _launch) = running_with_a_bootstrap_peer(&fixture).await;
+
+        engine_cell
+            .get()
+            .await
+            .handle(peer_node("stranger", 40400), pruned_state(585))
+            .await
+            .unwrap();
+
+        assert_eq!(fixture.ingest.view().below_horizon_floor(), None);
     }
 
     #[tokio::test]

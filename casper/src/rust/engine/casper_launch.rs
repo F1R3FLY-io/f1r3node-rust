@@ -46,7 +46,7 @@ pub fn deploy_heartbeat_wake_for_node(
 }
 
 #[async_trait]
-pub trait CasperLaunch {
+pub trait CasperLaunch: Send + Sync {
     async fn launch(&self) -> Result<(), CasperError>;
 }
 

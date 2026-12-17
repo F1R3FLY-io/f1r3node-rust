@@ -98,8 +98,8 @@ impl IngestView {
     /// The highest prune floor a peer has reported in a `BlockPrunedResponse`
     /// for a block this node needed. `None` until any such response arrives.
     /// A node whose latest message is at or below this height cannot catch
-    /// up by re-requesting blocks: peers have deleted the bodies. It should
-    /// re-join via the last-finalized-state path on next launch (#1059).
+    /// up by re-requesting blocks: peers have deleted the bodies. It has to
+    /// sync the finalized state again.
     pub fn below_horizon_floor(&self) -> Option<i64> {
         let v = self.0.below_horizon_floor.load(Ordering::Acquire);
         if v == i64::MIN {
@@ -112,12 +112,19 @@ impl IngestView {
     /// Record a peer-observed prune floor. The highest value wins because a
     /// later report at a higher floor dominates an earlier one (floors only
     /// move upward). Called when a peer answers `BlockRequest` with a
-    /// `BlockPrunedResponse` or when a peer's `ApprovedBlock` floorSeed
-    /// implies our stored state is already below the horizon.
+    /// `BlockPrunedResponse`, when validation names a body this node pruned,
+    /// and when the bootstrap answers a state request with a
+    /// `StoreItemsPrunedResponse`.
     pub fn record_below_horizon(&self, prune_floor: i64) {
         self.0
             .below_horizon_floor
             .fetch_max(prune_floor, Ordering::Release);
+    }
+
+    pub(super) fn clear_below_horizon(&self) {
+        self.0
+            .below_horizon_floor
+            .store(i64::MIN, Ordering::Release);
     }
 
     /// The highest height each validator has declared on a block whose
