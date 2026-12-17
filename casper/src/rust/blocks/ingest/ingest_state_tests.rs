@@ -11,7 +11,7 @@ use super::dependency_tracker::{
     BodyAt, HeldMeta, Work, MAX_VALIDATION_FAILURES, READY_AGE_LIMIT_DISPATCHES,
     VALIDATION_FAILURE_QUARANTINE_MS,
 };
-use super::fetch_scheduler::FetchAction;
+use super::fetch_scheduler::{FetchAction, MAX_UNCITED_NEEDS};
 use super::ingest_state::*;
 use super::ingest_view::IngestView;
 use super::peer_reputation::tests::peer;
@@ -490,6 +490,73 @@ fn a_block_pruned_response_drops_its_need_and_records_the_floor_on_the_view() {
 
     assert!(!s.is_needed(&hash(5)), "need dropped after pruned response");
     assert_eq!(view.below_horizon_floor(), Some(300));
+}
+
+#[test]
+fn a_refuted_prune_report_lets_the_block_be_fetched_and_kept_again() {
+    let (mut s, view) = state();
+    let dag = dag_with(&[0]);
+    let peers = [peer("peer1"), peer("peer2")];
+    s.handle(IngestInput::Need { hash: hash(5) }, 0, &dag);
+    s.handle(
+        IngestInput::BlockPruned {
+            hash: hash(5),
+            block_height: 1,
+            prune_floor: 300,
+            peer: peer("stranger"),
+        },
+        0,
+        &dag,
+    );
+    s.handle(IngestInput::Need { hash: hash(5) }, 0, &dag);
+    assert!(
+        !s.is_needed(&hash(5)),
+        "held back while the report is judged"
+    );
+
+    s.handle(IngestInput::HorizonRefuted, 0, &dag);
+    assert_eq!(view.below_horizon_floor(), None);
+    s.handle(IngestInput::Need { hash: hash(5) }, 0, &dag);
+    assert!(s.is_needed(&hash(5)));
+    assert!(!fetches(&tick(&mut s, 0, &peers, &dag)).is_empty());
+    s.handle(received(meta(10, 2, &[5])), 0, &dag);
+    s.handle(received(meta(5, 1, &[0])), 0, &dag);
+    assert!(s.is_held(&hash(5)), "the body is kept once it arrives");
+}
+
+#[test]
+fn blocks_held_back_by_prune_reports_stop_growing_at_the_cap() {
+    let (mut s, _) = state();
+    let dag = dag_with(&[0]);
+    let report = |s: &mut IngestState, i: u32| {
+        s.handle(IngestInput::Need { hash: hash(i) }, 0, &dag);
+        s.handle(
+            IngestInput::BlockPruned {
+                hash: hash(i),
+                block_height: 1,
+                prune_floor: 300,
+                peer: peer("stranger"),
+            },
+            0,
+            &dag,
+        );
+    };
+    for i in 1..=MAX_UNCITED_NEEDS as u32 {
+        report(&mut s, i);
+    }
+    let past_cap = MAX_UNCITED_NEEDS as u32 + 1;
+    report(&mut s, past_cap);
+
+    s.handle(IngestInput::Need { hash: hash(1) }, 0, &dag);
+    assert!(!s.is_needed(&hash(1)), "held back below the cap");
+    s.handle(
+        IngestInput::Need {
+            hash: hash(past_cap),
+        },
+        0,
+        &dag,
+    );
+    assert!(s.is_needed(&hash(past_cap)), "not held back past the cap");
 }
 
 #[test]

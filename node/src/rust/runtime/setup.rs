@@ -1062,20 +1062,22 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                 // Sleep first
                 tokio::time::sleep(fork_choice_check_interval).await;
 
+                // Read current RPConf
+                let rp_conf = rp_conf_cell
+                    .read()
+                    .map_err(|e| CasperError::Other(e.to_string()))?;
+
                 if casper::rust::engine::running::sync_state_if_below_horizon(
                     &engine_cell,
                     &ingest,
                     casper_launch.as_ref(),
+                    &transport_layer,
+                    &rp_conf,
                 )
                 .await?
                 {
                     return Ok(());
                 }
-
-                // Read current RPConf
-                let rp_conf = rp_conf_cell
-                    .read()
-                    .map_err(|e| CasperError::Other(e.to_string()))?;
 
                 debug!(stale_threshold = ?fork_choice_stale_threshold, "Checking fork choice staleness");
                 // Call the standalone function

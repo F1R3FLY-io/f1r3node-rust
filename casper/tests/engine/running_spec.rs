@@ -24,6 +24,7 @@ use casper::rust::errors::CasperError;
 use casper::rust::validate::Validate;
 use casper::rust::validator_identity::ValidatorIdentity;
 use comm::rust::peer_node::PeerNode;
+use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::test_instances::TransportLayerStub;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
@@ -32,8 +33,9 @@ use models::routing::protocol::Message as ProtocolMessage;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_implicits::get_random_block;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, ApprovedBlockCandidate, BlockMessage, BlockRequest, CasperMessage, DeployData,
-    ForkChoiceTipRequest, HasBlock, StoreItemsPrunedResponse,
+    ApprovedBlock, ApprovedBlockCandidate, BlockMessage, BlockPrunedResponse, BlockRequest,
+    CasperMessage, DeployData, FinalizedFloorSeed, ForkChoiceTipRequest, HasBlock,
+    StoreItemsPrunedResponse,
 };
 use prost::bytes::Bytes;
 use prost::Message;
@@ -560,9 +562,77 @@ mod tests {
         );
     }
 
+    struct BootstrapRunning {
+        engine_cell: Arc<EngineCell>,
+        launch: CasperLaunchImpl<TransportLayerStub>,
+        rp_conf: RPConf,
+    }
+
+    impl BootstrapRunning {
+        async fn new(fixture: &TestFixture) -> Self {
+            let (engine_cell, launch, rp_conf) = running_with_a_bootstrap_peer(fixture).await;
+            Self {
+                engine_cell,
+                launch,
+                rp_conf,
+            }
+        }
+
+        async fn check_horizon(&self, fixture: &TestFixture) -> bool {
+            tokio::time::timeout(
+                Duration::from_secs(60),
+                sync_state_if_below_horizon(
+                    &self.engine_cell,
+                    &fixture.ingest,
+                    &self.launch,
+                    &fixture.transport_layer,
+                    &self.rp_conf,
+                ),
+            )
+            .await
+            .expect("the check returns")
+            .expect("the check succeeds")
+        }
+
+        async fn receive(&self, peer: PeerNode, msg: CasperMessage) {
+            self.engine_cell
+                .get()
+                .await
+                .handle(peer, msg)
+                .await
+                .unwrap();
+        }
+
+        async fn is_running(&self) -> bool { self.engine_cell.get().await.with_casper().is_some() }
+    }
+
+    fn bootstrap() -> PeerNode { peer_node("bootstrap", 40400) }
+
+    fn approved_block_with_floor(fixture: &TestFixture, floor_number: i64) -> CasperMessage {
+        CasperMessage::ApprovedBlock(ApprovedBlock {
+            candidate: ApprovedBlockCandidate {
+                block: fixture.genesis.clone(),
+                required_sigs: 0,
+            },
+            floor_seed: Some(FinalizedFloorSeed {
+                floor_hash: fixture.genesis.block_hash.clone(),
+                floor_number,
+                frontier_hash: fixture.genesis.block_hash.clone(),
+                frontier_number: floor_number,
+            }),
+            sigs: Vec::new(),
+        })
+    }
+
+    const FAR_PAST_THE_WINDOW: i64 = 1_000_000_000_000;
+
     async fn running_with_a_bootstrap_peer(
         fixture: &TestFixture,
-    ) -> (Arc<EngineCell>, CasperLaunchImpl<TransportLayerStub>) {
+    ) -> (
+        Arc<EngineCell>,
+        CasperLaunchImpl<TransportLayerStub>,
+        RPConf,
+    ) {
         stored_approved_block(fixture);
         let mut rp_conf = fixture.rp_conf_ask.clone();
         rp_conf.bootstrap = Some(peer_node("bootstrap", 40400));
@@ -596,8 +666,8 @@ mod tests {
         fixture
             .transport_layer
             .set_responses(|_peer, _protocol| Ok(()));
-        let launch = launcher(fixture, rp_conf, engine_cell.clone());
-        (engine_cell, launch)
+        let launch = launcher(fixture, rp_conf.clone(), engine_cell.clone());
+        (engine_cell, launch, rp_conf)
     }
 
     fn approved_state_requests(fixture: &TestFixture) -> usize {
@@ -622,49 +692,168 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_node_that_learns_it_is_below_the_peers_horizon_starts_state_sync_without_a_restart()
-    {
+    async fn a_node_the_bootstrap_confirms_below_the_horizon_starts_state_sync_without_a_restart() {
         let fixture = TestFixture::new().await;
-        let (engine_cell, launch) = running_with_a_bootstrap_peer(&fixture).await;
+        let node = BootstrapRunning::new(&fixture).await;
 
-        fixture.ingest.view().record_below_horizon(1_000);
-        let relaunched = tokio::time::timeout(
-            Duration::from_secs(60),
-            sync_state_if_below_horizon(&engine_cell, &fixture.ingest, &launch),
+        fixture
+            .ingest
+            .view()
+            .record_below_horizon(FAR_PAST_THE_WINDOW);
+        assert!(!node.check_horizon(&fixture).await);
+        assert_eq!(
+            approved_state_requests(&fixture),
+            1,
+            "the bootstrap is asked"
+        );
+        assert!(node.is_running().await);
+
+        node.receive(
+            bootstrap(),
+            approved_block_with_floor(&fixture, FAR_PAST_THE_WINDOW),
         )
-        .await
-        .expect("the relaunch returns")
-        .expect("the relaunch succeeds");
-
-        assert!(relaunched);
+        .await;
+        assert!(node.check_horizon(&fixture).await);
         assert!(
-            engine_cell.get().await.with_casper().is_none(),
+            !node.is_running().await,
             "the node left Running to sync the finalized state"
         );
-        assert!(
-            approved_state_requests(&fixture) > 0,
-            "the node must ask its bootstrap for the approved state; it sent: {:?}",
-            fixture
-                .transport_layer
-                .get_all_requests()
-                .iter()
-                .map(|request| &request.msg)
-                .collect::<Vec<_>>()
+        assert!(approved_state_requests(&fixture) > 1);
+    }
+
+    #[tokio::test]
+    async fn a_running_node_with_no_reported_floor_is_not_relaunched() {
+        let fixture = TestFixture::new().await;
+        let node = BootstrapRunning::new(&fixture).await;
+
+        assert!(!node.check_horizon(&fixture).await);
+        assert!(node.is_running().await);
+        assert_eq!(approved_state_requests(&fixture), 0);
+    }
+
+    #[tokio::test]
+    async fn a_pruned_answer_from_a_peer_that_is_not_the_bootstrap_leaves_the_node_running() {
+        let fixture = TestFixture::new().await;
+        let node = BootstrapRunning::new(&fixture).await;
+        let mut owner = Owner::new(&fixture);
+        let stranger = peer_node("stranger", 40400);
+        let hash = Bytes::from(vec![0x5a; 32]);
+
+        node.receive(
+            stranger.clone(),
+            CasperMessage::HasBlock(HasBlock { hash: hash.clone() }),
+        )
+        .await;
+        owner.absorb(&fixture).await;
+        assert!(fixture.ingest.view().is_awaited(&hash));
+
+        node.receive(
+            stranger,
+            CasperMessage::BlockPrunedResponse(BlockPrunedResponse {
+                hash,
+                block_height: 1,
+                prune_floor: FAR_PAST_THE_WINDOW,
+            }),
+        )
+        .await;
+        owner.absorb(&fixture).await;
+        assert!(fixture.ingest.view().below_horizon_floor().is_some());
+
+        for _ in 0..3 {
+            assert!(
+                !node.check_horizon(&fixture).await,
+                "one peer's answer must not relaunch the node"
+            );
+        }
+        assert!(node.is_running().await);
+        assert_eq!(
+            approved_state_requests(&fixture),
+            1,
+            "the bootstrap is asked once until the question is resent"
         );
     }
 
     #[tokio::test]
-    async fn a_running_node_within_its_peers_horizon_is_not_relaunched() {
+    async fn a_bootstrap_floor_within_the_window_releases_the_held_back_blocks() {
         let fixture = TestFixture::new().await;
-        let (engine_cell, launch) = running_with_a_bootstrap_peer(&fixture).await;
+        let node = BootstrapRunning::new(&fixture).await;
+        let mut owner = Owner::new(&fixture);
+        let hash = Bytes::from(vec![0x5b; 32]);
+        owner.need(&fixture, &hash);
+        owner.handle(&fixture, IngestInput::BlockPruned {
+            hash: hash.clone(),
+            block_height: 1,
+            prune_floor: FAR_PAST_THE_WINDOW,
+            peer: peer_node("stranger", 40400),
+        });
+        owner.need(&fixture, &hash);
+        assert!(!fixture.ingest.view().is_awaited(&hash));
 
-        let relaunched = sync_state_if_below_horizon(&engine_cell, &fixture.ingest, &launch)
-            .await
-            .expect("the check succeeds");
+        assert!(!node.check_horizon(&fixture).await);
+        node.receive(bootstrap(), approved_block_with_floor(&fixture, 0))
+            .await;
+        owner.absorb(&fixture).await;
 
-        assert!(!relaunched);
-        assert!(engine_cell.get().await.with_casper().is_some());
+        assert_eq!(fixture.ingest.view().below_horizon_floor(), None);
+        assert!(!node.check_horizon(&fixture).await);
+        assert!(node.is_running().await);
+        owner.need(&fixture, &hash);
+        assert!(fixture.ingest.view().is_awaited(&hash));
+    }
+
+    #[tokio::test]
+    async fn a_reported_floor_at_this_nodes_latest_block_is_refuted_without_asking() {
+        let fixture = TestFixture::new().await;
+        let node = BootstrapRunning::new(&fixture).await;
+        let mut owner = Owner::new(&fixture);
+
+        fixture.ingest.view().record_below_horizon(0);
+        assert!(!node.check_horizon(&fixture).await);
+        owner.absorb(&fixture).await;
+
+        assert_eq!(fixture.ingest.view().below_horizon_floor(), None);
         assert_eq!(approved_state_requests(&fixture), 0);
+        assert!(node.is_running().await);
+    }
+
+    #[tokio::test]
+    async fn a_reported_floor_just_above_this_nodes_latest_block_asks_the_bootstrap() {
+        let fixture = TestFixture::new().await;
+        let node = BootstrapRunning::new(&fixture).await;
+
+        fixture.ingest.view().record_below_horizon(1);
+        assert!(!node.check_horizon(&fixture).await);
+
+        assert_eq!(fixture.ingest.view().below_horizon_floor(), Some(1));
+        assert_eq!(approved_state_requests(&fixture), 1);
+        assert!(node.is_running().await);
+    }
+
+    #[tokio::test]
+    async fn an_approved_block_the_node_did_not_ask_the_bootstrap_for_confirms_nothing() {
+        let fixture = TestFixture::new().await;
+        let node = BootstrapRunning::new(&fixture).await;
+
+        node.receive(
+            bootstrap(),
+            approved_block_with_floor(&fixture, FAR_PAST_THE_WINDOW),
+        )
+        .await;
+        assert!(!fixture.ingest.view().below_horizon_confirmed());
+
+        fixture
+            .ingest
+            .view()
+            .record_below_horizon(FAR_PAST_THE_WINDOW);
+        assert!(!node.check_horizon(&fixture).await);
+        node.receive(
+            peer_node("stranger", 40400),
+            approved_block_with_floor(&fixture, FAR_PAST_THE_WINDOW),
+        )
+        .await;
+        assert!(!fixture.ingest.view().below_horizon_confirmed());
+        assert!(!node.check_horizon(&fixture).await);
+        assert!(node.is_running().await);
     }
 
     fn pruned_state(retention_floor: i64) -> CasperMessage {
@@ -680,16 +869,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_bootstrap_that_pruned_the_requested_state_puts_this_node_below_the_horizon() {
+    async fn a_bootstrap_that_pruned_the_requested_state_reports_a_floor() {
         let fixture = TestFixture::new().await;
-        let (engine_cell, _launch) = running_with_a_bootstrap_peer(&fixture).await;
+        let node = BootstrapRunning::new(&fixture).await;
 
-        engine_cell
-            .get()
-            .await
-            .handle(peer_node("bootstrap", 40400), pruned_state(585))
-            .await
-            .unwrap();
+        node.receive(bootstrap(), pruned_state(585)).await;
 
         assert_eq!(fixture.ingest.view().below_horizon_floor(), Some(585));
     }
@@ -697,14 +881,10 @@ mod tests {
     #[tokio::test]
     async fn a_pruned_state_answer_from_a_peer_this_node_did_not_ask_is_ignored() {
         let fixture = TestFixture::new().await;
-        let (engine_cell, _launch) = running_with_a_bootstrap_peer(&fixture).await;
+        let node = BootstrapRunning::new(&fixture).await;
 
-        engine_cell
-            .get()
-            .await
-            .handle(peer_node("stranger", 40400), pruned_state(585))
-            .await
-            .unwrap();
+        node.receive(peer_node("stranger", 40400), pruned_state(585))
+            .await;
 
         assert_eq!(fixture.ingest.view().below_horizon_floor(), None);
     }

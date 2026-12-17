@@ -33,6 +33,7 @@ use crate::rust::casper::MultiParentCasper;
 use crate::rust::engine::casper_launch::CasperLaunch;
 use crate::rust::engine::engine::{self, Engine};
 use crate::rust::engine::engine_cell::EngineCell;
+use crate::rust::engine::initializing::{horizon_verdict, latest_message_height};
 use crate::rust::engine::snapshot_chunk_sync::SnapshotChunkSyncDriver;
 use crate::rust::engine::snapshot_chunk_wire::{
     handle_get_snapshot_chunk_request, handle_has_snapshot_request,
@@ -224,29 +225,68 @@ pub async fn update_fork_choice_tips_if_stuck<T: TransportLayer + Send + Sync>(
     Ok(())
 }
 
-/// Sync the finalized state again once block ingest has recorded that this
-/// node fell past its peers' block-store GC horizon. `launch` enters
+/// Judge a prune floor block ingest has recorded. A floor is a claim, from any
+/// peer or from this node's own missing body: one at or below this node's
+/// latest block is refuted at once; otherwise the bootstrap is asked, and only
+/// its confirmation syncs the finalized state again. `launch` enters
 /// Initializing from the stored approved block, the path a restart takes.
 /// Returns whether it relaunched.
-pub async fn sync_state_if_below_horizon(
+pub async fn sync_state_if_below_horizon<T: TransportLayer + Send + Sync>(
     engine_cell: &EngineCell,
     ingest: &IngestHandle,
     launch: &dyn CasperLaunch,
+    transport: &Arc<T>,
+    conf: &RPConf,
 ) -> Result<bool, CasperError> {
-    if engine_cell.get().await.with_casper().is_none() {
-        return Ok(false);
-    }
-    let Some(prune_floor) = ingest.view().below_horizon_floor() else {
+    let Some(casper) = engine_cell.get().await.with_casper() else {
         return Ok(false);
     };
-    tracing::warn!(
-        prune_floor,
-        "This node has fallen past its peers' block-store GC horizon; syncing the finalized \
-         state again"
-    );
-    launch.launch().await?;
-    Ok(true)
+    let view = ingest.view();
+    if view.below_horizon_confirmed() {
+        tracing::warn!(
+            "The bootstrap confirms this node has fallen past the block-store GC horizon; \
+             syncing the finalized state again"
+        );
+        launch.launch().await?;
+        return Ok(true);
+    }
+    let Some(prune_floor) = view.below_horizon_floor() else {
+        return Ok(false);
+    };
+    let our_latest = latest_message_height(&casper.block_dag().await?)?;
+    if our_latest >= prune_floor {
+        tracing::info!(
+            prune_floor,
+            our_latest_height = our_latest,
+            "A reported prune floor does not put this node past the horizon; fetching the \
+             blocks it held back again"
+        );
+        ingest.horizon_refuted().await?;
+        return Ok(false);
+    }
+    if conf.bootstrap.is_none() {
+        tracing::info!(
+            prune_floor,
+            "No bootstrap can confirm a reported prune floor; fetching the blocks it held \
+             back again"
+        );
+        ingest.horizon_refuted().await?;
+        return Ok(false);
+    }
+    let now_ms = view.now_ms();
+    if view.horizon_probe_due(now_ms, HORIZON_PROBE_RESEND.as_millis() as u64) {
+        tracing::info!(
+            prune_floor,
+            our_latest_height = our_latest,
+            "A reported prune floor is above this node's latest block; asking the bootstrap"
+        );
+        view.horizon_probe_sent(now_ms);
+        transport.request_approved_block(conf, Some(true)).await?;
+    }
+    Ok(false)
 }
+
+const HORIZON_PROBE_RESEND: Duration = Duration::from_secs(10);
 
 #[async_trait]
 impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
@@ -489,6 +529,9 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 self.handle_approved_block_request(peer, approved_block)
                     .await
             }
+            CasperMessage::ApprovedBlock(approved_block) => {
+                self.judge_horizon(peer, approved_block).await
+            }
             CasperMessage::NoApprovedBlockAvailable(na) => {
                 engine::log_no_approved_block_available(&na.node_identifier);
                 Ok(())
@@ -555,8 +598,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 }
                 tracing::warn!(
                     retention_floor = pruned.retention_floor,
-                    "The bootstrap has pruned state this node requested; it will sync the finalized \
-                     state again."
+                    "The bootstrap has pruned state this node requested."
                 );
                 self.ingest
                     .view()
@@ -715,6 +757,53 @@ pub struct Running<T: TransportLayer + Send + Sync> {
 }
 
 impl<T: TransportLayer + Send + Sync> Running<T> {
+    /// The bootstrap's answer to the question `sync_state_if_below_horizon`
+    /// asked: its floor confirms or refutes the recorded one.
+    async fn judge_horizon(
+        &self,
+        peer: PeerNode,
+        approved_block: ApprovedBlock,
+    ) -> Result<(), CasperError> {
+        let view = self.ingest.view();
+        if self.conf.bootstrap.as_ref() != Some(&peer) || !view.horizon_probe_outstanding() {
+            tracing::debug!(
+                "Ignoring an approved block from {} this node did not ask for",
+                peer
+            );
+            return Ok(());
+        }
+        let Some(seed) = approved_block.floor_seed else {
+            tracing::info!(
+                "The bootstrap reports no floor; fetching the blocks a reported prune floor held \
+                 back again"
+            );
+            return self.ingest.horizon_refuted().await;
+        };
+        let verdict = horizon_verdict(
+            &self.casper.block_dag().await?,
+            self.casper.casper_shard_conf(),
+            seed.floor_number,
+        )?;
+        if verdict.is_within() {
+            tracing::info!(
+                bootstrap_floor = verdict.peer_floor,
+                our_latest_height = verdict.our_latest,
+                required_height = verdict.required,
+                "The bootstrap's floor leaves this node within the horizon; fetching the blocks a \
+                 reported prune floor held back again"
+            );
+            return self.ingest.horizon_refuted().await;
+        }
+        tracing::warn!(
+            bootstrap_floor = verdict.peer_floor,
+            our_latest_height = verdict.our_latest,
+            required_height = verdict.required,
+            "The bootstrap's floor puts this node past the horizon"
+        );
+        view.confirm_below_horizon();
+        Ok(())
+    }
+
     /// The floor and frontier of the block we are about to hand over as a sync
     /// anchor.
     ///

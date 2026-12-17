@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use comm::rust::peer_node::PeerNode;
@@ -21,6 +21,10 @@ struct Sets {
     /// yet". The highest reported floor is retained because a later report
     /// at a higher floor dominates an earlier one. See #1059.
     below_horizon_floor: AtomicI64,
+    /// When the bootstrap was last asked to judge the recorded floor, on this
+    /// view's clock; `u64::MAX` while no question is open.
+    horizon_probe_sent_ms: AtomicU64,
+    below_horizon_confirmed: AtomicBool,
     signed_heights: DashMap<Validator, i64>,
 }
 
@@ -47,6 +51,8 @@ impl IngestView {
             solicited_needs: DashSet::new(),
             ignored_until: DashMap::new(),
             below_horizon_floor: AtomicI64::new(i64::MIN),
+            horizon_probe_sent_ms: AtomicU64::new(u64::MAX),
+            below_horizon_confirmed: AtomicBool::new(false),
             signed_heights: DashMap::new(),
         }))
     }
@@ -95,11 +101,9 @@ impl IngestView {
         set(&self.0.solicited_needs, hash, needed && solicited);
     }
 
-    /// The highest prune floor a peer has reported in a `BlockPrunedResponse`
-    /// for a block this node needed. `None` until any such response arrives.
-    /// A node whose latest message is at or below this height cannot catch
-    /// up by re-requesting blocks: peers have deleted the bodies. It has to
-    /// sync the finalized state again.
+    /// The highest prune floor reported for a block this node needed. `None`
+    /// until one is reported. A report is a claim: the node syncs the
+    /// finalized state again only once the bootstrap confirms it.
     pub fn below_horizon_floor(&self) -> Option<i64> {
         let v = self.0.below_horizon_floor.load(Ordering::Acquire);
         if v == i64::MIN {
@@ -125,6 +129,43 @@ impl IngestView {
         self.0
             .below_horizon_floor
             .store(i64::MIN, Ordering::Release);
+        self.0
+            .horizon_probe_sent_ms
+            .store(u64::MAX, Ordering::Release);
+        self.0
+            .below_horizon_confirmed
+            .store(false, Ordering::Release);
+    }
+
+    /// The bootstrap has judged this node below its horizon.
+    pub fn below_horizon_confirmed(&self) -> bool {
+        self.0.below_horizon_confirmed.load(Ordering::Acquire)
+    }
+
+    pub fn confirm_below_horizon(&self) {
+        self.0
+            .below_horizon_confirmed
+            .store(true, Ordering::Release);
+        self.0
+            .horizon_probe_sent_ms
+            .store(u64::MAX, Ordering::Release);
+    }
+
+    /// The bootstrap has been asked and has not answered yet.
+    pub fn horizon_probe_outstanding(&self) -> bool {
+        self.0.horizon_probe_sent_ms.load(Ordering::Acquire) != u64::MAX
+    }
+
+    /// No question is open, or the last one has gone unanswered for `resend_ms`.
+    pub fn horizon_probe_due(&self, now_ms: u64, resend_ms: u64) -> bool {
+        let sent = self.0.horizon_probe_sent_ms.load(Ordering::Acquire);
+        sent == u64::MAX || now_ms.saturating_sub(sent) >= resend_ms
+    }
+
+    pub fn horizon_probe_sent(&self, now_ms: u64) {
+        self.0
+            .horizon_probe_sent_ms
+            .store(now_ms, Ordering::Release);
     }
 
     /// The highest height each validator has declared on a block whose

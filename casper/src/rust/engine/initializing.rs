@@ -107,6 +107,49 @@ pub(crate) fn horizon_required_height(
     peer_floor.saturating_sub(depth)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HorizonVerdict {
+    pub peer_floor: i64,
+    pub our_latest: i64,
+    pub required: i64,
+}
+
+impl HorizonVerdict {
+    pub fn is_within(&self) -> bool { self.our_latest >= self.required }
+}
+
+/// The highest block number among the latest messages this node holds.
+pub fn latest_message_height(dag: &KeyValueDagRepresentation) -> Result<i64, CasperError> {
+    let mut highest = 0;
+    for hash in dag.latest_message_hashes().values() {
+        if let Some(meta) = dag.lookup(hash)? {
+            highest = highest.max(meta.block_number);
+        }
+    }
+    Ok(highest)
+}
+
+/// Judges a peer's finalized floor: the window below it is what the peer's
+/// block-store GC and history pruning retain.
+pub fn horizon_verdict(
+    dag: &KeyValueDagRepresentation,
+    shard: &CasperShardConf,
+    peer_floor: i64,
+) -> Result<HorizonVerdict, CasperError> {
+    Ok(HorizonVerdict {
+        peer_floor,
+        our_latest: latest_message_height(dag)?,
+        required: horizon_required_height(
+            peer_floor,
+            shard.max_parent_depth,
+            shard.mergeable_channels_gc_depth_buffer,
+            shard.deploy_lifespan,
+            shard.enable_block_store_gc,
+            shard.enable_history_pruning,
+        ),
+    })
+}
+
 fn install_slot<V>(slot: &Arc<Mutex<Option<V>>>, value: V, name: &str) -> Result<(), CasperError> {
     let mut guard = slot
         .lock()
@@ -880,26 +923,13 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                     let peer_floor = seed.floor_number;
                     if peer_floor > 0 {
                         let dag = self.block_dag_storage.get_representation()?;
-                        let our_latest: i64 = dag
-                            .latest_message_hashes()
-                            .values()
-                            .filter_map(|h| dag.lookup(h).ok().flatten().map(|m| m.block_number))
-                            .max()
-                            .unwrap_or(0);
                         let shard = &self.casper_shard_conf;
-                        let required = horizon_required_height(
-                            peer_floor,
-                            shard.max_parent_depth,
-                            shard.mergeable_channels_gc_depth_buffer,
-                            shard.deploy_lifespan,
-                            shard.enable_block_store_gc,
-                            shard.enable_history_pruning,
-                        );
-                        if our_latest >= required {
+                        let verdict = horizon_verdict(&dag, shard, peer_floor)?;
+                        if verdict.is_within() {
                             tracing::info!(
                                 peer_floor,
-                                our_latest_height = our_latest,
-                                required_height = required,
+                                our_latest_height = verdict.our_latest,
+                                required_height = verdict.required,
                                 max_parent_depth = shard.max_parent_depth,
                                 deploy_lifespan = shard.deploy_lifespan,
                                 enable_block_store_gc = shard.enable_block_store_gc,
@@ -932,8 +962,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                         }
                         tracing::warn!(
                             peer_floor,
-                            our_latest_height = our_latest,
-                            required_height = required,
+                            our_latest_height = verdict.our_latest,
+                            required_height = verdict.required,
                             max_parent_depth = shard.max_parent_depth,
                             deploy_lifespan = shard.deploy_lifespan,
                             enable_block_store_gc = shard.enable_block_store_gc,

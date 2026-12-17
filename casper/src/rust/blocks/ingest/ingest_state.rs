@@ -11,7 +11,9 @@ use super::dependency_tracker::{
     BodyAt, Departure, DependencyTracker, FailureVerdict, HeldMeta, VictimClass, Work,
     MAX_DISK_ENTRIES, MAX_VALIDATION_FAILURES,
 };
-use super::fetch_scheduler::{FetchAction, FetchScheduler, NeedFacts, NeedOrigin};
+use super::fetch_scheduler::{
+    FetchAction, FetchScheduler, NeedFacts, NeedOrigin, MAX_UNCITED_NEEDS,
+};
 use super::ingest_view::IngestView;
 use super::peer_reputation::{PeerReputation, Strike, StrikeOutcome};
 use super::LOG_TARGET;
@@ -167,14 +169,16 @@ pub enum IngestInput {
     /// A peer answered a `BlockRequest` with `BlockPrunedResponse`: the
     /// block body has been retention-swept past the peer's horizon. The
     /// need is dropped so the retry ladder stops burning network, and the
-    /// peer's `prune_floor` is recorded on the ingest view so the operator
-    /// (or a future launch) can take the last-finalized-state path (#1059).
+    /// peer's `prune_floor` is recorded on the ingest view for the engine to
+    /// judge (#1059).
     BlockPruned {
         hash: BlockHash,
         block_height: i64,
         prune_floor: i64,
         peer: PeerNode,
     },
+    /// The recorded floor does not put this node below the horizon.
+    HorizonRefuted,
     Need {
         hash: BlockHash,
     },
@@ -288,9 +292,9 @@ pub struct IngestState {
     max_parents: Option<usize>,
     /// Needed blocks the pending area keeps room for.
     reserved: HashSet<BlockHash>,
-    /// Blocks dropped because a block they depend on was pruned, here or at
-    /// every peer. They cannot be judged until casper attaches again after
-    /// syncing the finalized state.
+    /// Blocks dropped because a block they depend on was reported pruned,
+    /// held back until the bootstrap judges the report: casper attaching
+    /// again after a state sync, or a refuted report, releases them.
     unobtainable: HashSet<BlockHash>,
     tracker: DependencyTracker,
     scheduler: FetchScheduler,
@@ -361,6 +365,10 @@ impl IngestState {
         match input {
             IngestInput::Attached { anchor_height } => {
                 self.anchor_height = Some(anchor_height);
+                self.unobtainable.clear();
+                self.view.clear_below_horizon();
+            }
+            IngestInput::HorizonRefuted => {
                 self.unobtainable.clear();
                 self.view.clear_below_horizon();
             }
@@ -940,9 +948,14 @@ impl IngestState {
     ) {
         let departure = self.tracker.drop_with_dependents(hash);
         if reason == DropReason::BelowPruneHorizon {
-            self.unobtainable.insert(hash.clone());
-            self.unobtainable
-                .extend(departure.removed.iter().map(|meta| meta.hash.clone()));
+            for unobtainable in
+                std::iter::once(hash).chain(departure.removed.iter().map(|meta| &meta.hash))
+            {
+                if self.unobtainable.len() >= MAX_UNCITED_NEEDS {
+                    break;
+                }
+                self.unobtainable.insert(unobtainable.clone());
+            }
         }
         let dropped = departure.removed.len();
         metrics::counter!(
@@ -1273,11 +1286,10 @@ impl IngestState {
     /// the body has been retention-swept past the peer's horizon. The need
     /// is dropped so the retry ladder (see `fetch_scheduler`) stops burning
     /// network on a block no peer retains. The peer's prune floor is
-    /// recorded on the shared view, which makes the engine sync the
-    /// finalized state again. Held blocks whose
+    /// recorded on the shared view for the engine to judge. Held blocks whose
     /// dependency walk reaches the pruned hash are dropped together with
-    /// their dependents: they cannot advance until the node has synced the
-    /// finalized state again, and keeping them in the pending area
+    /// their dependents and held back until the report is judged; keeping
+    /// them in the pending area
     /// produces the AreaFull drops observed in the soak evidence.
     fn block_pruned(
         &mut self,
@@ -1307,8 +1319,8 @@ impl IngestState {
                 prune_floor,
                 peer = %peer,
                 "Peer reports needed block is below its prune horizon. \
-                 This node has fallen past peers' block-store GC horizon and cannot \
-                 catch up by re-requesting blocks; it will sync the finalized state again."
+                 This node syncs the finalized state again if the bootstrap confirms \
+                 it has fallen past the horizon."
             );
         } else {
             tracing::debug!(
@@ -1338,7 +1350,7 @@ impl IngestState {
     /// `is_satisfied` reports the metadata-present hash as held.
     ///
     /// The recovery mirrors `block_pruned`: record a local below-horizon
-    /// floor so the engine syncs the finalized state again, drop any
+    /// floor for the engine to judge, drop any
     /// outstanding need, and cascade-evict the held
     /// candidates whose walk reaches this hash. A distinct metric keeps the
     /// local discovery distinguishable from a peer-reported response.
@@ -1377,8 +1389,9 @@ impl IngestState {
                      pruned past the candidate's deploy-scan scope, or never \
                      fetched after an LFS restore). This node has fallen past \
                      its own block-store GC horizon for the candidate's scope \
-                     and cannot catch up by re-running validation; it will sync \
-                     the finalized state again."
+                     and cannot catch up by re-running validation; it syncs the \
+                     finalized state again if the bootstrap confirms it has \
+                     fallen past the horizon."
                 );
             } else {
                 tracing::debug!(
