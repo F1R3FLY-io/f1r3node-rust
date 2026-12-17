@@ -1288,6 +1288,7 @@ impl SystemProcesses {
         let output = super::f1r3lang_ddl::perform_theory_install(
             &reducer.space,
             &reducer.cost,
+            &reducer.theory_installs,
             &name,
             &source,
             is_replay.then_some(previous_output.as_slice()),

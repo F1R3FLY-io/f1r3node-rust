@@ -528,9 +528,29 @@ impl RhoRuntime for RhoRuntimeImpl {
         let start = Instant::now();
         let i = InterpreterImpl::new(self.cost.clone(), self.merge_chs.clone());
         let reducer = &self.reducer;
+        reducer.theory_installs.take_bound_refusals();
         let res = i
             .inj_attempt(reducer, term, initial_phlo, normalizer_env, rand)
             .await;
+        let refused_as_bound = reducer.theory_installs.take_bound_refusals();
+        let res = match res {
+            Ok(mut result) if result.errors.is_empty() && !refused_as_bound.is_empty() => {
+                let unbound = reducer.space.hot_store().and_then(|hot_store| {
+                    super::f1r3lang_theory_store::unbound_among(
+                        &super::accounting::rev_stack::HotStoreCells(hot_store),
+                        &refused_as_bound,
+                    )
+                });
+                if let Some(name) = unbound {
+                    result.errors.push(InterpreterError::BugFoundError(format!(
+                        "f1r3lang theory install: recorded install: the name `{name}` was \
+                         refused as bound and is not bound at the end of the deploy"
+                    )));
+                }
+                Ok(result)
+            }
+            other => other,
+        };
         metrics::histogram!(EVALUATE_TIME_METRIC, "source" => RUNTIME_METRICS_SOURCE)
             .record(start.elapsed().as_secs_f64());
         res
@@ -1726,6 +1746,7 @@ async fn setup_reducer(
         merge_chs,
         mergeable_tags,
         cost: cost.clone(),
+        theory_installs: Arc::default(),
         substitute: Substitute { cost: cost.clone() },
         single_term_evaluations: Arc::new(AtomicU64::new(0)),
         yielded_single_term_evaluations: Arc::new(AtomicU64::new(0)),

@@ -220,11 +220,21 @@ fn normalize_ann_proc_level<'ast>(
         // evaluates its guest text. Every position it can occur in (process,
         // quoted name, receive pattern, where clause) is normalized through
         // here, so this one arm refuses them all.
-        Proc::ForeignTerm(term) => Err(InterpreterError::ForeignTermNotYetChecked {
-            selector: term.selector.name.to_string(),
-            ty: term.ty.path.to_string(),
-            source_span: proc.span,
-        }),
+        //
+        // With the theory check active (T-3d) the term is replaced by its
+        // stored form instead: a value where it is used, a pattern binding
+        // one variable per hole where it is a pattern.
+        Proc::ForeignTerm(term) => {
+            #[cfg(feature = "f1r3lang-ddl")]
+            if super::theory_check::is_active() {
+                return normalize_foreign_term(term, proc.span, input);
+            }
+            Err(InterpreterError::ForeignTermNotYetChecked {
+                selector: term.selector.name.to_string(),
+                ty: term.ty.path.to_string(),
+                source_span: proc.span,
+            })
+        }
 
         Proc::Nil => Ok(ProcVisitOutputs {
             par: input.par.clone(),
@@ -567,6 +577,76 @@ fn normalize_ann_proc_level<'ast>(
 
 // See rholang/src/test/scala/coop/rchain/rholang/interpreter/compiler/normalizer/ProcMatcherSpec.scala
 // inside this source file we tested unary and binary operations, because we don't have separate normalizers for them.
+
+/// A foreign-language term under the theory check. Inside a pattern (the
+/// bound-map chain is one level down) its holes bind fresh variables;
+/// anywhere else it is a value.
+#[cfg(feature = "f1r3lang-ddl")]
+fn normalize_foreign_term(
+    term: &rholang_parser::ast::ForeignTerm<'_>,
+    span: rholang_parser::SourceSpan,
+    input: ProcVisitInputs,
+) -> Result<ProcVisitOutputs, InterpreterError> {
+    use models::rust::rholang::implicits::concatenate_pars;
+
+    use super::theory_check;
+
+    let refused = |problem: String| InterpreterError::TheoryError {
+        theory: term.selector.name.to_string(),
+        ty: term.ty.path.to_string(),
+        problem,
+        source_span: span,
+    };
+    if input.bound_map_chain.depth() == 0 {
+        // A value. Each hole names a variable in scope, bound to a term.
+        let scope = &input.bound_map_chain;
+        let value =
+            theory_check::stored_value(term, span, scope.depth() as i32, |hole| {
+                match scope.get(hole) {
+                    Some(crate::rust::interpreter::compiler::exports::BoundContext {
+                        index,
+                        typ: VarSort::ProcSort,
+                        ..
+                    }) => Some(index as i32),
+                    _ => None,
+                }
+            })?;
+        return Ok(ProcVisitOutputs {
+            par: concatenate_pars(input.par, value),
+            free_map: input.free_map,
+        });
+    }
+    // A pattern. Its variables are numbered on from those the patterns
+    // before it in the same receive have bound.
+    let first_level = input.free_map.next_level as i32;
+    let (pattern, variables) = theory_check::receive_pattern(term, span, first_level)?;
+    let mut free_map = input.free_map;
+    for variable in variables {
+        if free_map.get(&variable.name).is_some() {
+            return Err(refused(format!(
+                "hole `{}` is bound by two patterns of one receive",
+                variable.name
+            )));
+        }
+        if let Some(first) = &variable.must_equal {
+            // A later appearance of a hole: the receive fires only if this
+            // value equals the first one. The receive adds that to its
+            // condition; anywhere else there is no condition to add it to.
+            if !theory_check::must_be_equal(first, &variable.name) {
+                return Err(refused(format!(
+                    "hole `{first}` appears more than once in a term pattern outside a receive, \
+                     which is not yet supported"
+                )));
+            }
+        }
+        free_map = free_map.put_span((variable.name, VarSort::ProcSort, span));
+    }
+    Ok(ProcVisitOutputs {
+        par: concatenate_pars(input.par, pattern),
+        free_map,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use models::create_bit_vector;

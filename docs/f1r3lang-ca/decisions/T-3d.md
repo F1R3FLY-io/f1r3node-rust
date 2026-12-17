@@ -1,0 +1,196 @@
+# T-3d decisions (f1r3node-rust): the theory check, first cut
+
+Branch `f1r3lang-ca/T-3d` from `f1r3lang-ca/integration` at `f39f7901`.
+Everything here is compiled only with the `f1r3lang-ddl` feature. With the
+feature off, or on with no theories given to the runtime, the two "not yet
+checked" refusals stand exactly as before.
+
+## Rulings applied
+
+- **Charge (Meredith, 2026-12-15).** `parsing_cost` on each term body's
+  bytes, charged before the body is looked up or parsed. The conversion
+  allowance is a termination bound, not a charge.
+
+## What was built
+
+1. **Where.** `compiler/theory_check.rs`. The interpreter enters it at its
+   compile step (`interpreter.rs`, "build-normalized-term") through a scoped
+   thread-local, the same mechanism the cost-accounting elaboration uses.
+   `RhoRuntimeImpl` is one struct for play and replay and both reach that
+   step through `evaluate`, so the path is the same (read, not separately
+   tested under replay).
+2. **Lookup.** `trait TheoryLookup { fn theory(&self, name) ->
+   Option<Arc<InstalledTheory>> }`. The runtime holds an optional one,
+   set by `RhoRuntimeImpl::set_theory_lookup`. Until Session B's install
+   lands this is the only way a theory reaches the check. The name looked
+   up is the term's selector, or the first segment of a channel's path.
+3. **A term** is charged, its theory looked up, its type looked up as a
+   category of the theory, its body split into text and holes and parsed by
+   `parse_term_template` (exactly one parse or an error), converted under
+   the allowance, and reflected: `reflect_stored_value` where it is used,
+   `reflect_receive_pattern` where it is a pattern. The normalizer's
+   foreign-term arm puts the result where the term stood.
+4. **Pattern or value.** A term is a pattern when the normalizer is inside
+   a pattern (its bound-map chain is one level down), a value otherwise.
+5. **A typed channel** whose theory exists, and whose type exists if one is
+   written, is accepted and is an ordinary unforgeable name from then on.
+   Nothing about the theory is kept at run time: the sort check has already
+   held every use of the channel to its theory.
+6. **Errors.** One new error, `TheoryError { theory, ty, problem,
+   source_span }`: unknown theory, unknown type, a body that does not parse,
+   a term with no stored form (including an exhausted allowance), and the
+   three things the first cut does not do (below). HTTP: 400
+   `rholang_bad_term`.
+7. **Billing on failure.** A compile error used to be billed the source's
+   parsing cost only. A `TheoryError` is billed what has been charged so
+   far: the source's parsing cost plus every body charged before the error.
+   A deploy that cannot pay for a body gets `OutOfPhlogistonsError` and is
+   billed as any other out-of-phlo deploy. To do this the interpreter passes
+   those two errors through as they are instead of wrapping them in
+   `ParserError`. **This is a charging detail the ruling did not spell out;
+   it needs confirming.**
+8. **Conversion allowance.** 2^20 work units and 2^24 bytes per term, fixed.
+   By Session B's measurement (32 work and about 162 bytes per constructor
+   on Monoid) that is about 32,000 constructors. Not measured on other
+   grammars.
+9. **Hole categories.** Holes are handed to the parser with no category:
+   T-3a deferred a hole's type within its theory, and this keeps it
+   deferred. The parser accepts a hole wherever some category fits.
+
+## What the first cut refuses, each by name with its span
+
+10. **A term in use with holes** (`s!(T:X`f ${h}`)`): its stored form
+    depends on run-time values, including the ground marker on every
+    enclosing node, and no T-3d-0 function builds it.
+11. **A hole repeated in one pattern** (`${f} ${f}`): T-3d-0 returns an
+    equality guard to add to the receive's condition, which is the guard
+    pricing W-2 changed. Left for a ruling.
+12. **A term pattern with holes after another pattern that binds variables,
+    in one receive** (`for(@T:X`${a}`, @T:Y`${b}` <- s)`): the stored
+    pattern numbers its variables from zero and would need renumbering.
+
+## Found, not decided here
+
+13. **Variables have no stored form.** At mettail-rust `529a472d` a term
+    containing a bound or a free variable fails conversion with "native
+    variable has no portable identity projection". So a theory with binders
+    (`Lam . ^x.body:[Term -> Term]`) cannot store `lam x. x`, and Meredith's
+    example cannot run against a real System F yet. The test theory is
+    first-order: `x` and `y` are constants and `lam v. b` is a two-argument
+    constructor.
+14. **An unknown word parses as a variable.** In a first-order theory `z`
+    (not a constant) parses, as a variable, and then fails as in 13. So a
+    misspelt constant is reported as "no stored form", not "does not parse".
+15. **Parentheses.** With a rule `"(" t ")"` the example's term has two
+    parses; with none, `(lam x. x) y` has no parse. The test theory writes
+    the abstraction with its parentheses in the rule,
+    `"(" "lam" v "." body ")"`.
+16. **`==` on terms** compares stored forms, so it is syntactic equality of
+    parsed terms (layout does not matter, equations of the theory are not
+    applied). Still open, as the manager noted.
+
+## The depth bound, revisited
+
+17. The sort check stops at 16 x the nesting limit with the normalizer's
+    nesting error. `sort_check_spec`
+    `the_depth_bound_refuses_only_what_the_normalizer_refuses` builds, for
+    15 ways a program can nest, an untyped program nested exactly that deep
+    and shows the normalizer alone refuses each for nesting. So for those
+    shapes the bound refuses nothing the normalizer would accept. It is
+    evidence by shape, not a proof over all programs. The bound stands.
+
+18. Meredith's ruling of 2026-12-12 applies: agents commit under her
+    identity with the `[agent]` prefix on `f1r3lang-ca/*` branches.
+
+## Second round (manager's message of 2026-12-15, 14:25)
+
+19. **Rebased** onto integration `d93c11b4`, which has Session B's install
+    (T-3c).
+20. **Lookup over the install.** `InstalledTheories(HotStoreCells)`
+    implements `TheoryLookup` with `ParserImageCache::image_by_name`, which
+    calls `lookup_theory(store, name)`. The interpreter builds it at the
+    compile step from the reducer's own space, so a deploy sees the theories
+    installed in its space as it stands before the deploy runs: a theory
+    installed by an earlier deploy is visible, one installed by the same
+    deploy is not. The trait's result is now
+    `Result<Option<Arc<InstalledTheory>>, String>`: a stored theory that
+    cannot be read is a deploy error, not "unknown".
+21. **The test-only lookup is out of the production path.** The runtime's
+    settable lookup (`set_theory_lookup`), its field, and the interpreter's
+    `with_theories` are removed; `rho_runtime.rs` is as on integration. With
+    the feature on the check is always active in the interpreter, so with no
+    theory installed a program with terms gets "no theory named T is
+    installed" where it used to get "not yet checked". The compiler called
+    on its own (no interpreter) still gives the two refusals. The tests
+    install SystemF by a deploy to `rho:f1r3lang:theory:install`. One test
+    of the allowance calls the compiler directly with a lookup of its own,
+    defined in the test file.
+22. **One image cache per process**, keyed by the stored value's hash (it is
+    Session B's `ParserImageCache`, held in a `OnceLock`). Nothing owned one
+    in the runtime. Because the key is the content hash, play and replay,
+    and every runtime in the process, get the same parser for the same
+    value. It is never emptied; a node that sees many theories keeps every
+    parser. To be bounded later if that matters.
+23. **Conversion allowance, as ruled and one byte more.** Ruled: 34 work
+    and 162 bytes for each byte of the body. Built: the same multipliers on
+    the body's bytes **plus one**. Measured on the test theory: `x` (one
+    byte, one constructor) uses 39 work and 138 bytes, over the 34 a single
+    byte allows, so the ruled formula refuses the smallest term; `x y`
+    (three bytes, three constructors) uses 100 work and 458 bytes, inside
+    102 and 486. There is a fixed part of about 8 work for each term that a
+    purely proportional bound does not cover. **Needs confirming.** A
+    theory in which a constructor can take no bytes at all (a rule with no
+    literal, such as `Up . a:Atom |- a : Term`) can put more than one
+    constructor in a byte and may be refused by any per-byte bound; not
+    measured.
+24. **Play against replay, by test.**
+    `deploys_with_terms_play_and_replay_to_the_same_cost_and_state_root`:
+    eight deploys (the install, three programs with terms, plain Rholang, a
+    theory error after a charge, a sort error, out of phlo on a body) are
+    each played and then replayed the way casper replays (the deploy's own
+    log, `replay_charged`). Cost and errors are equal deploy by deploy,
+    every recorded event is consumed, and the state roots are equal at the
+    end. A first version of the test replayed the whole block's log in one
+    rig; under that rig cost differs between play and replay for plain
+    Rholang as well (612 against 602), which is how that rig behaves and
+    not something the theory check does, so the test uses the per-deploy
+    rig the existing cost tests use.
+
+## Rulings of 2026-12-16
+
+25. **The conversion allowance stands** as built: 34 work and 162 bytes on
+    the body's bytes plus one.
+26. **Logged, no change: a rule with no literal.** A theory rule that
+    consumes no bytes of its own (`Up . a:Atom |- a : Term`) adds a
+    constructor without adding a byte, so a term of such a theory can hold
+    more than one constructor per byte and be refused by the per-byte
+    allowance though it is well formed. Not measured. **To re-measure on
+    System F once binders are in**: a binder adds a leaf to the stored form
+    (`[^dynamic-binder]`) for no extra byte of body.
+27. **Logged, no change: the parser image cache is never emptied.** One per
+    process, keyed by the stored value's hash. A node keeps the parser of
+    every theory it has ever looked up, for the life of the process.
+
+28. **Re-measured on System F with binders** (2026-12-16, after T-3f; the
+    test theory now has `Lam . ^x.body:[Term -> Term]`). The allowance is
+    34 work and 162 bytes on the body's bytes plus one.
+
+    | Body | Bytes | Work used | Allowed | Bytes used | Allowed |
+    |---|---|---|---|---|---|
+    | `k` | 1 | 39 | 68 | 138 | 324 |
+    | `k y` | 3 | 100 | 136 | 458 | 648 |
+    | `(lam x.x)` | 9 | 134 | 340 | 561 | 1,620 |
+    | `(lam x. x) y` | 12 | 195 | 442 | 881 | 2,106 |
+    | `(lam x.(lam z.x))` | 17 | 211 | 612 | 935 | 2,916 |
+    | `(lam a.(lam b.(lam c.(lam d.a))))` | 33 | 365 | 1,156 | 1,683 | 5,508 |
+    | `(lam x. (lam z. (x z))) (lam w. w)` | 34 | 447 | 1,190 | 2,047 | 5,670 |
+
+    A binder costs bytes of its own in this grammar (`(lam x.` and `)`),
+    so the leaf it adds is well covered. The tightest term is still the
+    juxtaposition of one-byte constants (`k y`: 100 of 136). A grammar whose
+    binder took no bytes was not measured.
+29. **The exit test is on a real System F** (manager's item 1): the
+    first-order stand-in is gone. `lam x. x` applied to `y`, the receive
+    fires with `f` and `arg` bound, and `f` matches `(lam w. w)` as well as
+    `(lam x. x)`. `y` is a constant of the test theory because a free
+    variable is an error. No example puts a hole under a binder.

@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use mettail_elab::canonical::{value_to_core, RhoValue};
+use mettail_elab::canonical::{value_to_core, value_to_presentation, RhoValue};
 
 use mettail_grammar_core::{
     CategoryId, DefaultRuntimeHost, GrammarCoreV1, InstalledLanguageGrant,
@@ -47,8 +47,8 @@ use mettail_prattail::runtime_backend::{
 };
 use mettail_prattail::wpda_owned::backend::SharedWpdaRuntimeFactory;
 use mettail_rholang_codegen::{
-    dynamic_syntax_to_ground_term_with_budget, reflect_flt_pattern, reflect_ground_term_par,
-    ReflectedCodecBudget,
+    dynamic_syntax_to_ground_term_with_binders, reflect_flt_pattern, reflect_ground_term_par,
+    BinderScope, BinderTable, ReflectedCodecBudget,
 };
 use models::rhoapi::Par;
 
@@ -59,7 +59,7 @@ use super::errors::InterpreterError;
 use super::f1r3lang_theory_store::{
     lookup_theory, theory_claim_channel, theory_claim_continuation, theory_claim_pattern,
     theory_claim_token, theory_name_channel, theory_name_datum, theory_value_channel,
-    theory_value_datum, valid_theory_name, StoredTheory, TheoryStoreError,
+    theory_value_datum, valid_theory_name, StoredTheory, TheoryInstallState, TheoryStoreError,
 };
 use super::rho_runtime::RhoISpace;
 use super::rho_type::{RhoBoolean, RhoByteArray, RhoString, RhoTuple2};
@@ -75,6 +75,7 @@ pub struct InstalledTheory {
     table: InstalledLanguageTable,
     grant: InstalledLanguageGrant,
     grammar: GrammarCoreV1,
+    binders: BinderTable,
     label: String,
 }
 
@@ -117,10 +118,27 @@ pub fn language_tag_label(language: &ElaboratedLanguage) -> String {
 }
 
 pub fn install_theory(language: &ElaboratedLanguage) -> Result<InstalledTheory, String> {
-    install_grammar(language.grammar_core.clone(), language_tag_label(language))
+    install_grammar(
+        language.grammar_core.clone(),
+        mettail_elab::binder_scopes(&language.presentation),
+        language_tag_label(language),
+    )
 }
 
-fn install_grammar(grammar: GrammarCoreV1, label: String) -> Result<InstalledTheory, String> {
+fn install_grammar(
+    grammar: GrammarCoreV1,
+    scopes: Vec<(String, String, String)>,
+    label: String,
+) -> Result<InstalledTheory, String> {
+    let scopes: Vec<BinderScope> = scopes
+        .into_iter()
+        .map(|(constructor, binder, body)| BinderScope {
+            constructor,
+            binder,
+            body,
+        })
+        .collect();
+    let binders = BinderTable::new(&grammar, &scopes).map_err(|error| error.to_string())?;
     let image = compile_parser_image(&grammar).map_err(|error| format!("{error:?}"))?;
     let table = InstalledLanguageTable::with_runtime_factory(Arc::new(SharedWpdaRuntimeFactory));
     let grant = table
@@ -138,6 +156,7 @@ fn install_grammar(grammar: GrammarCoreV1, label: String) -> Result<InstalledThe
         table,
         grant,
         grammar,
+        binders,
         label,
     })
 }
@@ -151,7 +170,6 @@ pub const REFUSED_NAME_BOUND: &str = "name-bound";
 pub const REFUSED_NAME_MISMATCH: &str = "name-mismatch";
 pub const REFUSED_ELABORATION: &str = "elaboration-failed";
 
-static THEORY_INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn theory_tag_label(hash: &[u8; 32]) -> String {
     let mut label = String::with_capacity(LANGUAGE_TAG_LABEL_PREFIX.len() + 64);
@@ -189,9 +207,46 @@ fn admit_source<'a>(name: &str, source: &'a [u8]) -> Result<&'a str, String> {
     std::str::from_utf8(source).map_err(|_| REFUSED_SOURCE_NOT_UTF8.to_string())
 }
 
+pub const UNSUPPORTED_TOKEN_REGEX: &str =
+    "token declarations by regular expression are not supported";
+pub const UNSUPPORTED_INTRINSIC_PREMISE: &str =
+    "rewrites with an intrinsic premise are not supported";
+pub const UNSUPPORTED_OPTIONS: &str = "the Options section is not supported";
+
+fn diagnostic_position(diagnostic: &str) -> Option<(usize, usize)> {
+    diagnostic
+        .split(|character: char| !(character.is_ascii_digit() || character == ':'))
+        .filter_map(|word| {
+            let (line, column) = word.trim_matches(':').split_once(':')?;
+            Some((line.parse::<usize>().ok()?, column.parse::<usize>().ok()?))
+        })
+        .find(|(line, _)| *line > 0)
+}
+
+fn unsupported_construct(source: &str, diagnostic: &str) -> Option<(&'static str, usize, usize)> {
+    let (line, column) = diagnostic_position(diagnostic)?;
+    let text = source.lines().nth(line - 1)?.trim_start();
+    let construct = if diagnostic.contains("found identifier `Options`") {
+        UNSUPPORTED_OPTIONS
+    } else if text.starts_with("token ") && text.contains('[') {
+        UNSUPPORTED_TOKEN_REGEX
+    } else if text.split_whitespace().any(|word| word == "intrinsic") {
+        UNSUPPORTED_INTRINSIC_PREMISE
+    } else {
+        return None;
+    };
+    Some((construct, line, column))
+}
+
 fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
-    let language = elaborate_theory(source)
-        .map_err(|diagnostic| format!("{REFUSED_ELABORATION}: {diagnostic}"))?;
+    let language = elaborate_theory(source).map_err(|diagnostic| {
+        match unsupported_construct(source, &diagnostic) {
+            Some((construct, line, column)) => {
+                format!("{REFUSED_ELABORATION}: {construct} ({line}:{column}); {diagnostic}")
+            }
+            None => format!("{REFUSED_ELABORATION}: {diagnostic}"),
+        }
+    })?;
     if language.grammar_core.name != name {
         return Err(REFUSED_NAME_MISMATCH.to_string());
     }
@@ -277,11 +332,13 @@ fn store_error(error: TheoryStoreError) -> InterpreterError {
 pub async fn perform_theory_install(
     space: &RhoISpace,
     cost: &_cost,
+    state: &TheoryInstallState,
     name: &str,
     source: &[u8],
     recorded: Option<&[Par]>,
 ) -> Result<Vec<Par>, InterpreterError> {
     let recorded = recorded
+        .filter(|recorded| !recorded.is_empty())
         .map(|recorded| recorded_install(recorded).map_err(replay_mismatch))
         .transpose()?;
     let settle = |own: Result<StoredTheory, String>| match &recorded {
@@ -297,8 +354,9 @@ pub async fn perform_theory_install(
         Ok(source) => source,
         Err(reason) => return settle(Err(reason)).map(finish),
     };
-    let _guard = THEORY_INSTALL_LOCK.lock().await;
+    let _guard = state.lock.lock().await;
     if matches!(&recorded, Some(Recorded::Refused(reason)) if reason == REFUSED_NAME_BOUND) {
+        state.note_bound_refusal(name);
         return Ok(install_refused(REFUSED_NAME_BOUND.to_string()));
     }
     let hot_store = space.hot_store().ok_or_else(|| {
@@ -351,7 +409,10 @@ pub fn stored_theory_image(theory: &StoredTheory) -> Result<InstalledTheory, Str
         return Err("the stored value does not have the stored hash".to_string());
     }
     let grammar = value_to_core(&value).map_err(|error| format!("{error:?}"))?;
-    install_grammar(grammar, theory_tag_label(&theory.hash))
+    let scopes = value_to_presentation(&value)
+        .map(|(_, presentation)| mettail_elab::binder_scopes(&presentation))
+        .unwrap_or_default();
+    install_grammar(grammar, scopes, theory_tag_label(&theory.hash))
 }
 
 #[derive(Default)]
@@ -431,10 +492,11 @@ pub fn template_ground_term(
     let mut cancelled = || false;
     let mut budget =
         ReflectedCodecBudget::new(&mut work, allowance.work, allowance.bytes, &mut cancelled);
-    let term = dynamic_syntax_to_ground_term_with_budget(
+    let term = dynamic_syntax_to_ground_term_with_binders(
         &parse.syntax,
         &theory.grammar,
         hole_names,
+        &theory.binders,
         &mut budget,
     )
     .map_err(|error| error.to_string())?;
@@ -446,6 +508,13 @@ pub fn template_ground_term(
             bytes: allowance.bytes - unused_bytes,
         },
     ))
+}
+
+/// The marker a stored node of `theory` carries at index 1: ground (`^gnd`)
+/// or not (`^nog`). For the theory check (T-3e), which decides the marker of
+/// a term built at run time from the values its holes take.
+pub fn ground_marker(theory: &InstalledTheory, is_ground: bool) -> Par {
+    mettail_rholang_codegen::ground_marker_tag_par(&theory.label, is_ground)
 }
 
 pub fn reflect_stored_value(theory: &InstalledTheory, term: &GroundTerm) -> Par {

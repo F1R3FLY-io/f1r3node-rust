@@ -41,6 +41,34 @@ impl std::fmt::Display for TheoryStoreError {
 
 impl std::error::Error for TheoryStoreError {}
 
+#[derive(Default)]
+pub struct TheoryInstallState {
+    pub lock: tokio::sync::Mutex<()>,
+    bound_refusals: std::sync::Mutex<Vec<String>>,
+}
+
+impl TheoryInstallState {
+    pub fn note_bound_refusal(&self, name: &str) {
+        self.bound_refusals
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(name.to_string());
+    }
+
+    pub fn take_bound_refusals(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self.bound_refusals.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
+    }
+}
+
+pub fn unbound_among(store: &dyn CellStore, names: &[String]) -> Option<String> {
+    names
+        .iter()
+        .find(|name| !matches!(lookup_theory(store, name), Ok(Some(_))))
+        .cloned()
+}
+
 pub fn valid_theory_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= THEORY_NAME_MAX_BYTES
 }

@@ -55,13 +55,22 @@ fn elaborated(name: &str, source: &str) -> StoredTheory {
 }
 
 fn install(name: &str, source: &str, sec: &PrivateKey) -> Signed<DeployData> {
+    install_with_limit(name, source, sec, 5_000_000)
+}
+
+fn install_with_limit(
+    name: &str,
+    source: &str,
+    sec: &PrivateKey,
+    phlo_limit: i64,
+) -> Signed<DeployData> {
     let term = format!(
         r#"new install(`rho:f1r3lang:theory:install`), ack in {{
              install!("{name}", "{}".hexToBytes(), *ack) | for (@_ <- ack) {{ Nil }}
            }}"#,
         hex::encode(source.as_bytes())
     );
-    construct_deploy::source_deploy_now_full(term, Some(5_000_000), None, Some(sec.clone()), None, None)
+    construct_deploy::source_deploy_now_full(term, Some(phlo_limit), None, Some(sec.clone()), None, None)
         .unwrap()
 }
 
@@ -88,6 +97,7 @@ async fn block(
     deploy: Signed<DeployData>,
     creator: &PublicKey,
     hash: BlockHash,
+    may_fail: bool,
 ) -> Block {
     let seeds: HashMap<Bytes, Vec<u8>> =
         HashMap::from([(deploy.sig.clone(), models::rust::deploy_seed::deploy_name_seed(&deploy))]);
@@ -102,7 +112,7 @@ async fn block(
         .await
         .unwrap();
     assert!(
-        processed.iter().all(|d| !d.is_failed),
+        may_fail || processed.iter().all(|d| !d.is_failed),
         "the install deploy fails: {:?}",
         processed.iter().map(|d| (d.cost.cost, d.system_deploy_error.clone())).collect::<Vec<_>>()
     );
@@ -190,6 +200,7 @@ impl Fixture {
             install(name, source, &self.vaults[index % self.vaults.len()]),
             &self.validators[index % self.validators.len()],
             block_hash(0xA0 + index as u8),
+            false,
         )
         .await
     }
@@ -330,6 +341,40 @@ async fn identical_claims_in_sibling_blocks_are_a_rule_one_conflict_and_each_blo
         assert_eq!(data_count(rm, &merged.state, &theory_value_channel(&kept.hash)).await, 1);
         let survivor = if merged.rejected.contains(&a.sig()) { &b } else { &a };
         assert!(replays(rm, survivor).await, "the surviving block still replays after the merge");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_install_that_runs_out_of_phlo_fails_as_a_deploy_and_replays() {
+    with_runtime_manager(|rm, ctx: GenesisContext, genesis_block: BlockMessage| async move {
+        let fixture = Fixture::new(rm, ctx, genesis_block);
+        let source = theory("Monoid", true);
+        let rm = &fixture.rm;
+        let paid = fixture.sibling(1, "Monoid", &source).await;
+        let full_cost = paid.processed[0].cost.cost as i64;
+        assert!(replays(rm, &paid).await);
+
+        for (index, shortfall) in [(2usize, 1i64), (3, 1000)] {
+            let limit = full_cost - shortfall;
+            let short = block(
+                rm,
+                &fixture.genesis_state,
+                install_with_limit("Monoid", &source, &fixture.vaults[index % fixture.vaults.len()], limit),
+                &fixture.validators[index % fixture.validators.len()],
+                block_hash(0xC0 + index as u8),
+                true,
+            )
+            .await;
+            let deploy = &short.processed[0];
+            assert!(deploy.is_failed, "a deploy {shortfall} short of the install's cost fails");
+            assert_eq!(deploy.cost.cost as i64, limit, "an out-of-phlo deploy is charged its limit");
+            assert_eq!(stored(rm, &short.indexed.post_state, "Monoid").await, None);
+            assert_eq!(data_count(rm, &short.indexed.post_state, &theory_claim_channel("Monoid")).await, 0);
+            assert!(replays(rm, &short).await, "the failed deploy replays to the same state and cost");
+        }
+        println!("install deploy cost in the casper harness: {full_cost}");
     })
     .await
     .unwrap();
