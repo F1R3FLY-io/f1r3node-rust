@@ -141,22 +141,33 @@ impl StateExportLimiter {
         else {
             return Ok(None);
         };
-        let queue_slot = loop {
+        let (export, queue_slot) = loop {
             if self.measured_total_bytes(&total_bytes) < self.queued_bytes_budget
                 && peer_bytes() < self.queued_bytes_per_peer
             {
-                if let Some(queue_slot) = reserve_queue_slot().await? {
-                    break queue_slot;
+                let Ok(reserved) = timeout_at(deadline, reserve_queue_slot()).await else {
+                    return Ok(None);
+                };
+                if let Some(queue_slot) = reserved? {
+                    let Ok(Ok(export)) =
+                        timeout_at(deadline, Arc::clone(&self.exports).acquire_owned()).await
+                    else {
+                        return Ok(None);
+                    };
+                    if Instant::now() >= deadline {
+                        return Ok(None);
+                    }
+                    if self.fresh_total_bytes(&total_bytes) < self.queued_bytes_budget
+                        && peer_bytes() < self.queued_bytes_per_peer
+                    {
+                        break (export, queue_slot);
+                    }
                 }
             }
             if Instant::now() >= deadline {
                 return Ok(None);
             }
             tokio::time::sleep(QUEUED_STREAM_BYTES_POLL).await;
-        };
-        let Ok(Ok(export)) = timeout_at(deadline, Arc::clone(&self.exports).acquire_owned()).await
-        else {
-            return Ok(None);
         };
         {
             let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
@@ -188,6 +199,15 @@ impl StateExportLimiter {
                 bytes
             }
         }
+    }
+
+    fn fresh_total_bytes(&self, measure: &impl Fn() -> usize) -> usize {
+        let bytes = measure();
+        *self
+            .total_bytes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), bytes));
+        bytes
     }
 }
 
@@ -221,7 +241,7 @@ mod tests {
             usize::MAX,
             usize::MAX,
             usize::MAX,
-            Duration::ZERO,
+            QUEUED_STREAM_BYTES_WAIT,
         )
     }
 
@@ -392,32 +412,106 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn total_bytes_are_measured_once_per_poll_interval() {
-        let limiter = unbounded(1);
+    #[tokio::test(start_paused = true)]
+    async fn waiting_requests_share_one_total_bytes_measurement_per_poll_interval() {
+        let wait = Duration::from_secs(1);
+        let limiter = StateExportLimiter::new(1, usize::MAX, 100, usize::MAX, wait);
         let measured = AtomicUsize::new(0);
         let total = || {
             measured.fetch_add(1, Ordering::SeqCst);
-            0
+            100
         };
-        let slots: Vec<_> = (0..8)
-            .map(|index| {
-                limiter
-                    .reserve(&peer(["a", "b", "c", "d", "e", "f", "g", "h"][index]))
-                    .unwrap()
-            })
+        let slots: Vec<_> = ["a", "b", "c", "d", "e", "f", "g", "h"]
+            .into_iter()
+            .map(|name| limiter.reserve(&peer(name)).unwrap())
             .collect();
-        for slot in &slots {
-            let permit = limiter
+
+        let results = futures::future::join_all(
+            slots
+                .iter()
+                .map(|slot| limiter.acquire(slot, &total, no_bytes, any_queue_slot)),
+        )
+        .await;
+
+        assert!(results.into_iter().all(|result| result.unwrap().is_none()));
+        let polls = (wait.as_millis() / QUEUED_STREAM_BYTES_POLL.as_millis()) as usize + 1;
+        assert!(
+            measured.load(Ordering::SeqCst) <= polls,
+            "{} measurements for {polls} poll intervals",
+            measured.load(Ordering::SeqCst)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_exports_recheck_the_budget_when_they_get_a_permit() {
+        let limiter =
+            StateExportLimiter::new(1, usize::MAX, 100, usize::MAX, Duration::from_secs(30));
+        let queued = AtomicUsize::new(0);
+        let total = || queued.load(Ordering::SeqCst);
+        let slots: Vec<_> = ["a", "b", "c", "d"]
+            .into_iter()
+            .map(|name| limiter.reserve(&peer(name)).unwrap())
+            .collect();
+        let (running, ()) = limiter
+            .acquire(&slots[0], total, no_bytes, any_queue_slot)
+            .await
+            .unwrap()
+            .unwrap();
+        let started = Instant::now();
+
+        let waiters = futures::future::join_all(slots[1..].iter().map(|slot| async {
+            let admitted = limiter
                 .acquire(slot, total, no_bytes, any_queue_slot)
                 .await
                 .unwrap();
-            drop(permit);
+            admitted.map(|_| started.elapsed())
+        }));
+        let control = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            queued.store(100, Ordering::SeqCst);
+            drop(running);
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            queued.store(0, Ordering::SeqCst);
+        };
+        let (admitted, ()) = tokio::join!(waiters, control);
+
+        for at in admitted {
+            let at = at.expect("the waiter starts once the queues drain");
+            assert!(
+                at >= Duration::from_secs(6),
+                "an export started at {at:?} while the queues were over the budget"
+            );
         }
-        assert_eq!(measured.load(Ordering::SeqCst), 1);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
+    async fn a_reservation_that_ends_after_the_wait_limit_is_rejected() {
+        let limiter = StateExportLimiter::new(
+            1,
+            usize::MAX,
+            usize::MAX,
+            usize::MAX,
+            Duration::from_secs(30),
+        );
+        let a = peer("a");
+        let slot = limiter.reserve(&a).unwrap();
+        let slow_reservation = || async {
+            tokio::time::sleep(Duration::from_secs(40)).await;
+            Ok::<_, ()>(Some(()))
+        };
+
+        let started = Instant::now();
+        let admitted = limiter
+            .acquire(&slot, no_bytes, no_bytes, slow_reservation)
+            .await
+            .unwrap();
+
+        assert!(admitted.is_none());
+        assert_eq!(started.elapsed(), Duration::from_secs(30));
+        assert!(limiter.try_acquire().is_some(), "the export permit is free");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_peer_with_many_requests_does_not_delay_another_peer() {
         let limiter = unbounded(1);
         let (a, b) = (peer("a"), peer("b"));
@@ -559,8 +653,9 @@ mod tests {
 
         let mut delivered = Vec::new();
         for _ in 0..2 {
-            let key = sent.next().await.unwrap().key;
-            delivered.push(cache.get(&key).unwrap().type_id.clone());
+            let packet = sent.next().await.unwrap();
+            delivered.push(cache.get(&packet.key).unwrap().type_id.clone());
+            queue.sent(&packet);
         }
         assert_eq!(delivered, ["FloorCacheResponse", "StoreItemsMessage"]);
         assert_eq!(queue.queued().packets, 0);

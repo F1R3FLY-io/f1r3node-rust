@@ -387,6 +387,7 @@ impl GrpcTransportClient {
                     // Clean up cache
                     // This happens regardless of success/failure
                     cache_clone.remove(&stream_msg.key);
+                    buffer_for_task.sent(&stream_msg);
                     if timed_out {
                         let dropped = buffer_for_task.close_and_discard();
                         tracing::warn!(peer = %peer_clone.to_address(), dropped, "Stopped outgoing stream queue after timeout");
@@ -517,9 +518,38 @@ impl GrpcTransportClient {
                 continue;
             }
 
-            self.publish_stream_queue(peer, channel);
+            if !self
+                .publish_current_stream_queue(peer, &once_cell, channel)
+                .await
+            {
+                tracing::debug!(
+                    "Channel to peer {} was removed while it opened; retrying",
+                    peer.to_address()
+                );
+                continue;
+            }
             return Ok(channel.clone());
         }
+    }
+
+    async fn publish_current_stream_queue(
+        &self,
+        peer: &PeerNode,
+        once_cell: &Arc<OnceCell<Arc<BufferedGrpcStreamChannel>>>,
+        channel: &BufferedGrpcStreamChannel,
+    ) -> bool {
+        let channels_map = self.channels_map.lock().await;
+        let current = channels_map
+            .get(peer)
+            .is_some_and(|current| Arc::ptr_eq(current, once_cell));
+        if current {
+            self.publish_stream_queue(peer, channel);
+        } else {
+            channel.buffer_subscriber.abort();
+            channel.buffer.close_and_discard();
+            self.unpublish_stream_queue(peer, channel);
+        }
+        current
     }
 
     fn publish_stream_queue(&self, peer: &PeerNode, channel: &BufferedGrpcStreamChannel) {
@@ -861,13 +891,21 @@ impl TransportLayer for GrpcTransportClient {
         blob: &Blob,
         mut slot: StreamSlot,
     ) -> Result<(), CommError> {
-        if let Some(queue) = slot.take_queue() {
+        loop {
+            let Some(queue) = slot.take_queue() else {
+                return self.stream(peer, blob).await;
+            };
             match queue.enque_reserved(blob).await {
                 Err(CommError::PeerUnavailable(_)) if queue.is_complete() => {}
                 result => return result,
             }
+            slot = self.reserve_stream_slot(peer).await?.ok_or_else(|| {
+                CommError::PeerUnavailable(format!(
+                    "{}: the replacement stream queue is full",
+                    peer.to_address()
+                ))
+            })?;
         }
-        self.stream(peer, blob).await
     }
 
     fn peer_stream_queue(&self, peer: &PeerNode) -> PeerStreamQueue {
@@ -968,6 +1006,162 @@ mod tests {
             network_timeout,
         )
         .unwrap()
+    }
+
+    fn page(type_id: &str) -> Blob {
+        Blob {
+            sender: peer("server"),
+            packet: Packet {
+                type_id: type_id.to_string(),
+                content: Bytes::from_static(b"page"),
+            },
+        }
+    }
+
+    fn idle_channel(
+        client: &GrpcTransportClient,
+        peer: &PeerNode,
+    ) -> (
+        Arc<BufferedGrpcStreamChannel>,
+        impl tokio_stream::Stream<Item = crate::rust::transport::stream_observable::Stream> + Unpin,
+    ) {
+        let grpc = tonic::transport::Endpoint::from_static("http://127.0.0.1:9").connect_lazy();
+        let transport_client = TransportLayerClient::new(InterceptedService::new(
+            grpc.clone(),
+            SslSessionClientInterceptor::new("test".to_string()),
+        ));
+        let mut buffer = StreamObservable::new(peer.clone(), 4, client.cache.clone());
+        let subscription = buffer.subscribe().unwrap();
+        let channel = BufferedGrpcStreamChannel::new(
+            grpc,
+            transport_client,
+            Arc::new(buffer),
+            tokio::spawn(std::future::pending()),
+            1024,
+        );
+        (Arc::new(channel), subscription)
+    }
+
+    #[tokio::test]
+    async fn a_reserved_page_moves_only_into_a_place_reserved_in_the_replacement_queue() {
+        let client = client(Duration::from_secs(5));
+        let peer = peer("a");
+        let closed_slot = || {
+            let original = Arc::new(StreamObservable::new(peer.clone(), 1, client.cache.clone()));
+            assert!(original.try_reserve());
+            let slot = StreamSlot::reserved(Arc::clone(&original));
+            original.close_and_discard();
+            slot
+        };
+
+        let full = Arc::new(StreamObservable::new(peer.clone(), 1, client.cache.clone()));
+        full.enque(&page("BlockMessage")).await.unwrap();
+        client
+            .stream_queues
+            .insert(peer.clone(), Arc::downgrade(&full));
+        let result = client
+            .stream_in_slot(&peer, &page("StoreItemsMessage"), closed_slot())
+            .await;
+        assert!(
+            matches!(result, Err(CommError::PeerUnavailable(_))),
+            "a page without a place reports a failure: {result:?}"
+        );
+        assert_eq!(full.queued().packets, 1);
+        assert_eq!(client.cache.len(), 1);
+
+        let open = Arc::new(StreamObservable::new(peer.clone(), 2, client.cache.clone()));
+        open.enque(&page("BlockMessage")).await.unwrap();
+        client
+            .stream_queues
+            .insert(peer.clone(), Arc::downgrade(&open));
+        client
+            .stream_in_slot(&peer, &page("StoreItemsMessage"), closed_slot())
+            .await
+            .unwrap();
+        assert_eq!(open.queued().packets, 2);
+        assert!(client
+            .cache
+            .iter()
+            .any(|entry| entry.value().type_id == "StoreItemsMessage"));
+    }
+
+    #[tokio::test]
+    async fn a_channel_removed_from_the_map_while_it_opened_is_not_published() {
+        let client = client(Duration::from_secs(5));
+        let peer = peer("a");
+        let (channel, _subscription) = idle_channel(&client, &peer);
+        let opened = Arc::new(OnceCell::new_with(Some(Arc::clone(&channel))));
+
+        client
+            .channels_map
+            .lock()
+            .await
+            .insert(peer.clone(), Arc::new(OnceCell::new()));
+        assert!(
+            !client
+                .publish_current_stream_queue(&peer, &opened, &channel)
+                .await
+        );
+        assert!(client.stream_queues.get(&peer).is_none());
+        assert!(channel.buffer.is_complete());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !channel.buffer_subscriber.is_finished() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the detached subscriber stops");
+
+        let (channel, _subscription) = idle_channel(&client, &peer);
+        let opened = Arc::new(OnceCell::new_with(Some(Arc::clone(&channel))));
+        client
+            .channels_map
+            .lock()
+            .await
+            .insert(peer.clone(), Arc::clone(&opened));
+        assert!(
+            client
+                .publish_current_stream_queue(&peer, &opened, &channel)
+                .await
+        );
+        assert!(client
+            .stream_queues
+            .get(&peer)
+            .and_then(|queue| queue.upgrade())
+            .is_some_and(|queue| Arc::ptr_eq(&queue, &channel.buffer)));
+    }
+
+    #[tokio::test]
+    async fn an_orphaned_channel_is_kept_while_its_last_packet_is_being_sent() {
+        let client = client(Duration::from_secs(5));
+        let peer = peer("a");
+        let (channel, mut subscription) = idle_channel(&client, &peer);
+        client.channels_map.lock().await.insert(
+            peer.clone(),
+            Arc::new(OnceCell::new_with(Some(Arc::clone(&channel)))),
+        );
+        client.publish_stream_queue(&peer, &channel);
+        channel
+            .buffer
+            .enque(&page("StoreItemsMessage"))
+            .await
+            .unwrap();
+        let sending = subscription.next().await.unwrap();
+        let connections = crate::rust::rp::connect::ConnectionsCell::new();
+
+        let disconnected =
+            crate::rust::rp::connect::disconnect_orphaned_channels(&connections, &client)
+                .await
+                .unwrap();
+        assert!(disconnected.is_empty());
+        assert!(!channel.buffer.is_complete());
+
+        channel.buffer.sent(&sending);
+        let disconnected =
+            crate::rust::rp::connect::disconnect_orphaned_channels(&connections, &client)
+                .await
+                .unwrap();
+        assert_eq!(disconnected, vec![peer]);
     }
 
     #[test]

@@ -36,6 +36,7 @@ pub struct StreamObservable {
     cache: OutgoingPacketCache,
     subject: FlumeLimitedBuffer<Stream>,
     reserved: Mutex<usize>,
+    sending: Arc<AtomicUsize>,
     queued_bytes: Arc<AtomicUsize>,
 }
 
@@ -138,6 +139,7 @@ impl StreamObservable {
             cache,
             subject,
             reserved: Mutex::new(0),
+            sending: Arc::new(AtomicUsize::new(0)),
             queued_bytes: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -149,7 +151,7 @@ impl StreamObservable {
     pub fn queued(&self) -> PeerStreamQueue {
         let reserved = *self.reserved();
         PeerStreamQueue {
-            packets: self.subject.len() + reserved,
+            packets: self.subject.len() + reserved + self.sending.load(Ordering::Acquire),
             bytes: self.queued_bytes.load(Ordering::Acquire),
             capacity: self.subject.buffer_size(),
         }
@@ -280,13 +282,19 @@ impl StreamObservable {
 
     /// Get a stream subscription
     pub fn subscribe(&mut self) -> Option<impl tokio_stream::Stream<Item = Stream> + Unpin> {
-        let queued_bytes = Arc::clone(&self.queued_bytes);
+        let sending = Arc::clone(&self.sending);
         self.subject.subscribe().map(|subscription| {
             tokio_stream::StreamExt::map(subscription, move |stream_msg: Stream| {
-                queued_bytes.fetch_sub(stream_msg.size, Ordering::AcqRel);
+                sending.fetch_add(1, Ordering::AcqRel);
                 stream_msg
             })
         })
+    }
+
+    pub fn sent(&self, stream_msg: &Stream) {
+        self.queued_bytes
+            .fetch_sub(stream_msg.size, Ordering::AcqRel);
+        self.sending.fetch_sub(1, Ordering::AcqRel);
     }
 
     /// Get the peer this observable is associated with
@@ -439,7 +447,18 @@ mod tests {
             capacity: 4,
         });
 
-        subscription.next().await.expect("first packet");
+        let sending = subscription.next().await.expect("first packet");
+        assert_eq!(
+            observable.queued(),
+            PeerStreamQueue {
+                packets: 3,
+                bytes: 60,
+                capacity: 4,
+            },
+            "a packet taken by the subscriber is counted until it is sent"
+        );
+
+        observable.sent(&sending);
         assert_eq!(observable.queued(), PeerStreamQueue {
             packets: 2,
             bytes: 50,
