@@ -1,9 +1,10 @@
 //! `slash_deploy_roundtrip` — proto idempotency for `SystemDeployData::Slash`.
 //!
 //! Invariant: `from_proto(slash.to_proto()) == slash` for every slash whose
-//! evidence is two arbitrary block commitments and their links, or an
-//! arbitrary false recovery commitment. No input is filtered: every field
-//! takes any value of its type, and the slash carries it unchecked.
+//! evidence is two arbitrary block commitments and their links, an arbitrary
+//! false recovery commitment, or an arbitrary nay's block and claim. No input
+//! is filtered: every field takes any value of its type, and the slash carries
+//! it unchecked.
 
 #![no_main]
 
@@ -11,11 +12,84 @@ use crypto::rust::hash::merkle::MerkleProof;
 use crypto::rust::public_key::PublicKey;
 use libfuzzer_sys::fuzz_target;
 use models::rust::casper::protocol::casper_message::{
-    BlockCommitment, Contradiction, EquivocationEvidence, EvidenceLink, FinalizedFloor, Header,
-    Justification, JustificationEntry, LinkedBlock, LyingCommitmentEvidence, ProcessedSystemDeploy,
-    SlashEvidence, Statement, SystemDeployData,
+    BlockCommitment, ClaimFamily, ClaimId, Contradiction, DishonestVoteEvidence,
+    EquivocationEvidence, EvidenceLink, FinalizedFloor, FreezeInterval, Header, Justification,
+    JustificationEntry, LinkedBlock, LyingCommitmentEvidence, OverflowTestimony,
+    ProcessedSystemDeploy, Rejoin, SlashEvidence, Statement, SystemDeployData,
 };
 use prost::bytes::Bytes;
+use shared::rust::token_amount::TokenAmount;
+
+fn amount(wire: [u8; 32]) -> TokenAmount {
+    TokenAmount::from_wire(&wire).expect("every 32-byte value is a token amount")
+}
+
+#[derive(arbitrary::Arbitrary, Debug)]
+enum FamilyInput {
+    Eject,
+    Rejoin,
+    Overflow,
+}
+
+#[derive(arbitrary::Arbitrary, Debug)]
+struct ClaimInput {
+    family: FamilyInput,
+    target: Vec<u8>,
+    opened_at: i64,
+    proposer: Vec<u8>,
+}
+
+impl ClaimInput {
+    fn claim(self) -> ClaimId {
+        ClaimId {
+            family: match self.family {
+                FamilyInput::Eject => ClaimFamily::Eject,
+                FamilyInput::Rejoin => ClaimFamily::Rejoin,
+                FamilyInput::Overflow => ClaimFamily::Overflow,
+            },
+            target: self.target.into(),
+            opened_at: self.opened_at,
+            proposer: self.proposer.into(),
+        }
+    }
+}
+
+#[derive(arbitrary::Arbitrary, Debug)]
+struct TestimonyInput {
+    amount: [u8; 32],
+    floor_number: i64,
+    claimed_total: [u8; 32],
+    freezes: Vec<(i64, i64, Option<(i64, [u8; 32])>)>,
+}
+
+impl TestimonyInput {
+    fn testimony(self) -> OverflowTestimony {
+        OverflowTestimony {
+            amount: amount(self.amount),
+            floor_number: self.floor_number,
+            claimed_total: amount(self.claimed_total),
+            freezes: self
+                .freezes
+                .into_iter()
+                .map(|(from, from_sequence, rejoin)| FreezeInterval {
+                    from,
+                    from_sequence,
+                    rejoin: rejoin.map(|(at, topup)| Rejoin {
+                        at,
+                        topup: amount(topup),
+                    }),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(arbitrary::Arbitrary, Debug)]
+struct VoteInput {
+    claim: ClaimInput,
+    yea: bool,
+    testimony: Option<TestimonyInput>,
+}
 
 #[derive(arbitrary::Arbitrary, Debug)]
 struct CommitmentInput {
@@ -92,6 +166,7 @@ struct LinkInput {
     index: u32,
     siblings: Vec<([u8; 32], bool)>,
     recovery: Option<(Vec<u8>, Vec<u8>)>,
+    votes: Vec<VoteInput>,
     withheld_roots: Vec<[u8; 32]>,
 }
 
@@ -118,6 +193,11 @@ impl LinkInput {
                     recovered_to: recovered_to.into(),
                     unheard: Vec::new(),
                 })
+                .chain(self.votes.into_iter().map(|vote| Statement::Vote {
+                    claim: vote.claim.claim(),
+                    yea: vote.yea,
+                    testimony: vote.testimony.map(TestimonyInput::testimony),
+                }))
                 .collect(),
             withheld_roots: self.withheld_roots,
         }
@@ -154,6 +234,10 @@ enum EvidenceInput {
         floor_path: Vec<CommitmentInput>,
         above: Vec<LinkedInput>,
         named: Vec<LinkedInput>,
+    },
+    DishonestVote {
+        vote_block: CommitmentInput,
+        claim: ClaimInput,
     },
 }
 
@@ -193,6 +277,12 @@ impl EvidenceInput {
                 above: above.into_iter().map(LinkedInput::linked).collect(),
                 named: named.into_iter().map(LinkedInput::linked).collect(),
             })),
+            Self::DishonestVote { vote_block, claim } => {
+                SlashEvidence::DishonestVote(Box::new(DishonestVoteEvidence {
+                    vote_block: vote_block.commitment(),
+                    claim: claim.claim(),
+                }))
+            }
         }
     }
 }
