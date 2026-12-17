@@ -186,6 +186,11 @@ the fixed 60h stability baseline. A Pages deploy replaces the whole site, so whi
 publishes carries the other series forward untouched; a transient fetch failure
 aborts the deploy rather than publishing a site with a series missing.
 
+A [60h stability soak](Glossary.md#60h-stability-soak) on `ca-release` uses only the `ca-release` history for its baseline.
+Baseline selection requires a completed run that reached its workload duration. It excludes restarts, protection breaches, and recorded capacity failures.
+The final verdict includes a failed or cancelled capacity escalation even when the subsequent soak segments pass.
+If passive finalization p95 is missing from either side of a comparison, the report warns that it could not compare passive latency.
+
 Three workflows publish the site — `merge-recovery-soak.yml` (final),
 `soak-checkpoint-publish.yml` (mid-run) and `soak-dashboard-pages.yml`
 (dashboard edits) — and each carries the published data forward from its own
