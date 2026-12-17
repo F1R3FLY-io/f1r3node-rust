@@ -231,9 +231,18 @@ end
 script_steps = ci.dig("jobs", "script_tests", "steps")
 fail_if(script_steps.none? { |step| step["run"].to_s.include?("test-pre-push-hook.sh") }, "Script Tests must test pre-push hook behavior")
 fail_if(script_steps.none? { |step| step["run"].to_s.include?("test-ci-stack-gate.sh") }, "Script Tests must run CI stack gate tests")
+def check_gate(workflow, job, *conditions)
+  terms = workflow.dig("jobs", job, "if").to_s.split("&&").map(&:strip)
+  expected = ["!cancelled()", *conditions]
+  fail_if(terms.sort != expected.sort, "#{workflow['name']} / #{job} must require #{expected.join(' && ')}")
+end
+
+check_gate(ci, "coverage_summary", "github.event_name == 'pull_request'", "needs.test.result != 'skipped'", "needs.test_casper.result != 'skipped'")
+check_gate(ci, "test_casper_gate", "needs.test_casper.result != 'skipped'")
+fork_ci = YAML.load_file("#{File.dirname(ci_path)}/ci-fork-pr.yml")
 %w[integration_tests_amd64 integration_tests_arm64].each do |job_name|
-  condition = ci.dig("jobs", job_name, "if").to_s
-  fail_if(!condition.include?("needs.pipeline.result != 'skipped'"), "#{job_name} must fail closed when Integration Pipeline runs")
+  check_gate(ci, job_name, "needs.pipeline.result != 'skipped'")
+  check_gate(fork_ci, job_name, "github.event.pull_request.head.repo.fork == true")
 end
 link_condition = ci.dig("jobs", "markdown_link_check", "if").to_s
 fail_if(!link_condition.include?("github.event_name != 'pull_request'"), "Markdown link checks must run outside pull requests")

@@ -918,12 +918,10 @@ impl WebApi for WebApiImpl {
             value: RholangValue::String(address.clone()),
         }];
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -941,8 +939,8 @@ impl WebApi for WebApiImpl {
         Ok(BalanceResponse {
             address,
             balance,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -958,12 +956,10 @@ impl WebApi for WebApiImpl {
             value: RholangValue::Uri(uri.clone()),
         }];
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -976,8 +972,8 @@ impl WebApi for WebApiImpl {
         Ok(RegistryResponse {
             uri,
             data,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -990,12 +986,10 @@ impl WebApi for WebApiImpl {
 }"#
         .to_string();
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1034,8 +1028,8 @@ impl WebApi for WebApiImpl {
         Ok(ValidatorsResponse {
             validators,
             total_stake,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1079,8 +1073,6 @@ impl WebApi for WebApiImpl {
         block_hash: Option<String>,
         deployer: Option<String>,
     ) -> Result<EstimateCostResponse> {
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
         let deployer_pk = deployer
             .map(|hex_str| {
                 validate_and_decode_pubkey(&hex_str).map(|bytes| PublicKey::from_bytes(&bytes))
@@ -1093,10 +1085,10 @@ impl WebApi for WebApiImpl {
             DeployerIdentity::Ephemeral
         };
 
-        let (_pars, _block, cost) = BlockAPI::exploratory_deploy(
+        let (_pars, block, cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             deployer_pk,
@@ -1107,8 +1099,8 @@ impl WebApi for WebApiImpl {
         Ok(EstimateCostResponse {
             cost: cost.cost,
             charges: cost.charges,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
             deployer_identity,
         })
     }
@@ -1122,12 +1114,10 @@ impl WebApi for WebApiImpl {
 }"#
         .to_string();
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1143,8 +1133,8 @@ impl WebApi for WebApiImpl {
 
         Ok(EpochRewardsResponse {
             rewards,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1161,12 +1151,10 @@ impl WebApi for WebApiImpl {
         }"#
         .to_string();
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1192,8 +1180,8 @@ impl WebApi for WebApiImpl {
             public_key: pubkey,
             is_bonded,
             stake,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
