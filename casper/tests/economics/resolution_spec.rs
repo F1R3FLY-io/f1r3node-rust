@@ -12,6 +12,49 @@ use super::support::{
 };
 use crate::helper::test_node::TestNode;
 
+/// An ejected validator is not expected to propose: its silence no
+/// longer holds back the synchrony constraint.
+#[tokio::test]
+async fn an_ejected_validator_is_not_waited_for() {
+    use casper::rust::blocks::proposer::propose_result::CheckProposeConstraintsResult;
+    use casper::rust::casper::Casper;
+
+    let mut nodes = network(4, |_| {}).await;
+    for index in [0, 1, 2, 3, 0, 1, 2] {
+        let block = create_by_own_view(&mut nodes[index]).await;
+        admit_everywhere(&mut nodes, &block).await;
+    }
+    let silent = identity(&nodes[3]);
+
+    let mut snapshot = nodes[0].casper.get_snapshot().await.expect("snapshot");
+    snapshot
+        .on_chain_state
+        .shard_conf
+        .synchrony_constraint_threshold = 0.99;
+    let validator = nodes[0].validator_id_opt.clone().expect("validator");
+    let check = |ejected: std::collections::HashSet<Validator>| {
+        let snapshot = snapshot.clone();
+        let validator = validator.clone();
+        async move {
+            casper::rust::synchrony_constraint_checker::check(&snapshot, &validator, &ejected)
+                .await
+                .expect("check")
+        }
+    };
+    assert!(
+        !matches!(
+            check(Default::default()).await,
+            CheckProposeConstraintsResult::Success
+        ),
+        "a silent seated validator holds the constraint back"
+    );
+    let with_ejected = check(std::collections::HashSet::from([silent])).await;
+    assert!(
+        matches!(with_ejected, CheckProposeConstraintsResult::Success),
+        "{with_ejected:?}"
+    );
+}
+
 struct Decided {
     nodes: Vec<TestNode>,
     target: Validator,
