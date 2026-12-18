@@ -1,17 +1,23 @@
 use std::collections::BTreeSet;
+use std::marker::PhantomData;
 use std::path::Path;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::hash_from_vec;
-use rspace_plus_plus::rspace::history::cold_gc::ColdGc;
-use rspace_plus_plus::rspace::history::cold_gc_lmdb::LmdbColdGc;
+use rspace_plus_plus::rspace::history::checkpoint_writer::KvCheckpointWriter;
 use rspace_plus_plus::rspace::history::cold_store::PersistedData;
 use rspace_plus_plus::rspace::history::cold_store_codec::ColdStoreCodec;
+use rspace_plus_plus::rspace::history::history::HistoryInstances;
 use rspace_plus_plus::rspace::history::history_repository::{
-    HistoryRepository, HistoryRepositoryInstances,
+    ColdSweep, HistoryPruneResult, HistoryRepository, HistoryRepositoryInstances,
 };
+use rspace_plus_plus::rspace::history::history_repository_impl::HistoryRepositoryImpl;
+use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
+use rspace_plus_plus::rspace::history::prune_guard::PruneGuard;
+use rspace_plus_plus::rspace::history::root_repository::RootRepository;
+use rspace_plus_plus::rspace::history::roots_store::RootsStoreInstances;
 use rspace_plus_plus::rspace::hot_store_action::{
     HotStoreAction, InsertAction, InsertContinuations, InsertData, InsertJoins,
 };
@@ -20,6 +26,8 @@ use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace::{RSpace, RSpaceStore};
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
 use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
+use rspace_plus_plus::rspace::state::instances::rspace_exporter_store::RSpaceExporterStore;
+use rspace_plus_plus::rspace::state::instances::rspace_importer_store::RSpaceImporterStore;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporterInstance;
 use shared::rust::store::key_value_store::KeyValueStore;
 use shared::rust::store::lmdb_key_value_store::LmdbKeyValueStore;
@@ -107,29 +115,60 @@ fn assert_readable(repo: &dyn HistoryRepository<String, String, String, String>)
     assert_eq!(base.get_joins(&channels()[0]), vec![channels(), channels()]);
 }
 
-fn cold_gc() -> Arc<LmdbColdGc> {
-    let env = Arc::new(MemoryEnvironment::new());
-    Arc::new(LmdbColdGc::new(Arc::new(env.create_store()), Arc::new(env.create_store())))
+fn sweep_cold(repo: &Repository) -> HistoryPruneResult {
+    let pass = repo.begin_prune_pass();
+    repo.prune_history_atomic_in_pass(&[repo.root()], &pass, ColdSweep::Delete)
+        .unwrap()
+}
+
+fn repository_with_guard(stores: RSpaceStore, guard: Arc<PruneGuard>) -> Repository {
+    let roots = RootRepository {
+        roots_store: Box::new(RootsStoreInstances::roots_store(stores.roots.clone())),
+    };
+    let history =
+        HistoryInstances::create(RadixHistory::empty_root_node_hash(), stores.history.clone())
+            .unwrap();
+    Box::new(HistoryRepositoryImpl {
+        current_history: Arc::new(Mutex::new(Box::new(history))),
+        roots_repository: Arc::new(Mutex::new(roots)),
+        checkpoint_writer: Arc::new(KvCheckpointWriter {
+            history: stores.history.clone(),
+            roots: stores.roots.clone(),
+        }),
+        rspace_exporter: Arc::new(RSpaceExporterStore::create(
+            stores.history.clone(),
+            stores.cold.clone(),
+        )),
+        rspace_importer: Arc::new(RSpaceImporterStore::create(
+            stores.history.clone(),
+            stores.cold.clone(),
+            stores.roots,
+        )),
+        leaf_store: stores.cold,
+        history_kv_store: stores.history,
+        prune_guard: guard,
+        strict_missing_leaf: true,
+        _marker: PhantomData,
+    })
 }
 
 #[test]
-fn cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen() {
+fn a_strict_repository_preserves_compression_and_installs_decoder_after_reopen() {
     let _budget_guard = CODEC_BUDGET_TEST_LOCK.blocking_lock();
     let dir = tempfile::tempdir().unwrap();
-    let gc = cold_gc();
     let expected = repository(memory_stores(), false).checkpoint(actions());
     let root = expected.root();
     {
         let physical = lmdb_stores(dir.path());
         let stores = physical.clone().with_cold_compression(true);
-        let repo: Repository = HistoryRepositoryInstances::lmdb_repository_with_cold_gc(
-            stores.history,
-            stores.roots,
-            stores.cold,
-            gc.clone(),
-            true,
-        )
-        .unwrap();
+        let repo: Repository =
+            HistoryRepositoryInstances::lmdb_repository_with_strict_missing_leaf(
+                stores.history,
+                stores.roots,
+                stores.cold,
+                true,
+            )
+            .unwrap();
         let next = repo.checkpoint(actions());
         assert_eq!(next.root(), root);
         assert_readable(next.as_ref());
@@ -141,21 +180,18 @@ fn cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen() {
                 .values()
                 .any(|v| v.starts_with(b"F1CLZ4\0\0"))
         );
-        assert_eq!(next.cold_gc_audit().unwrap().divergence_total, 0);
         let before = physical.cold.to_map().unwrap();
-        let sweep = next.cold_gc_sweep().unwrap();
-        assert_eq!(sweep.scanned, before.len());
-        assert_eq!(sweep.deleted, 0);
-        assert!(!sweep.skipped_preconditions_not_met);
+        let sweep = sweep_cold(&next);
+        assert_eq!(sweep.cold_scanned, before.len());
+        assert_eq!(sweep.cold_deleted, 0);
         assert_eq!(physical.cold.to_map().unwrap(), before);
         assert_readable(next.as_ref());
     }
     let stores = lmdb_stores(dir.path());
-    let repo: Repository = HistoryRepositoryInstances::lmdb_repository_with_cold_gc(
+    let repo: Repository = HistoryRepositoryInstances::lmdb_repository_with_strict_missing_leaf(
         stores.history,
         stores.roots,
         stores.cold.clone(),
-        gc,
         true,
     )
     .unwrap();
@@ -176,11 +212,9 @@ fn cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen() {
     let next = repo.checkpoint(actions());
     assert_eq!(next.root(), root);
     assert_readable(next.as_ref());
-    assert_eq!(next.cold_gc_audit().unwrap().divergence_total, 0);
-    let sweep = next.cold_gc_sweep().unwrap();
-    assert_eq!(sweep.scanned, 3);
-    assert_eq!(sweep.deleted, 0);
-    assert!(!sweep.skipped_preconditions_not_met);
+    let sweep = sweep_cold(&next);
+    assert_eq!(sweep.cold_scanned, 3);
+    assert_eq!(sweep.cold_deleted, 0);
     assert_readable(next.as_ref());
 }
 
@@ -190,16 +224,8 @@ fn cold_gc_sweep_guard_blocks_checkpoint_leaf_publication() {
     for enabled in [false, true] {
         let physical = memory_stores();
         let stores = physical.clone().with_cold_compression(enabled);
-        let gc = cold_gc();
-        let guard = gc.prune_guard().unwrap();
-        let repo: Repository = HistoryRepositoryInstances::lmdb_repository_with_cold_gc(
-            stores.history,
-            stores.roots,
-            stores.cold,
-            gc,
-            true,
-        )
-        .unwrap();
+        let guard = Arc::new(PruneGuard::new());
+        let repo = repository_with_guard(stores, guard.clone());
         let sweep = guard.enter_sweep();
         let (started_tx, started_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel();
@@ -219,7 +245,8 @@ fn cold_gc_sweep_guard_blocks_checkpoint_leaf_publication() {
         assert!(unpublished, "cold writes must wait for the sweep guard");
         let next = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_readable(next.as_ref());
-        assert_eq!(next.cold_gc_audit().unwrap().divergence_total, 0);
+        assert_eq!(sweep_cold(&next).cold_deleted, 0);
+        assert_readable(next.as_ref());
     }
 }
 
