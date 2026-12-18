@@ -68,7 +68,7 @@
 //!   and the writer-side pin above prevent that.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
@@ -118,6 +118,11 @@ struct PruneState {
 pub(crate) struct StateExportLeases {
     prune_state: Mutex<PruneState>,
     leases: Mutex<HashMap<BlockHash, StateExportLease>>,
+    live: Mutex<Vec<Weak<dyn LiveRoots>>>,
+}
+
+pub(crate) trait LiveRoots: Send + Sync {
+    fn live_roots(&self) -> Vec<Blake2b256Hash>;
 }
 
 impl StateExportLeases {
@@ -233,21 +238,34 @@ impl StateExportLeases {
         state
     }
 
+    pub(crate) fn hold_live_roots(&self, source: Weak<dyn LiveRoots>) {
+        let mut live = self.live.lock();
+        live.retain(|held| held.strong_count() > 0);
+        live.push(source);
+    }
+
     fn retain_roots(&self, roots: &mut Vec<Blake2b256Hash>) {
+        let sources: Vec<Arc<dyn LiveRoots>> = {
+            let mut live = self.live.lock();
+            live.retain(|held| held.strong_count() > 0);
+            live.iter().filter_map(Weak::upgrade).collect()
+        };
+        let mut seen: HashSet<Blake2b256Hash> = roots.iter().cloned().collect();
+        for source in sources {
+            for root in source.live_roots() {
+                if seen.insert(root.clone()) {
+                    roots.push(root);
+                }
+            }
+        }
         let mut leases = self.leases.lock();
         let now = Instant::now();
         leases.retain(|_, lease| lease.is_active(now));
-        if leases.is_empty() {
-            return;
+        for root in leases.values().flat_map(|lease| &lease.roots) {
+            if seen.insert(root.clone()) {
+                roots.push(root.clone());
+            }
         }
-        let mut seen: HashSet<_> = roots.iter().collect();
-        let extra: Vec<_> = leases
-            .values()
-            .flat_map(|lease| &lease.roots)
-            .filter(|root| seen.insert(*root))
-            .cloned()
-            .collect();
-        roots.extend(extra);
     }
 }
 

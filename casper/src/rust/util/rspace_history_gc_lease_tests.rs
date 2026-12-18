@@ -239,3 +239,33 @@ fn rejected_lease_leaves_existing_checkpoint_retained() {
     leases.retain_roots(&mut retained);
     assert_eq!(retained.into_iter().collect::<HashSet<_>>(), roots);
 }
+
+struct FixedRoots(Vec<Blake2b256Hash>);
+
+impl LiveRoots for FixedRoots {
+    fn live_roots(&self) -> Vec<Blake2b256Hash> { self.0.clone() }
+}
+
+#[test]
+fn gc_retains_the_roots_of_a_live_reader_once_and_forgets_a_dropped_one() {
+    let leases = StateExportLeases::default();
+    let dag_root = Blake2b256Hash::new(b"dag root");
+    let executor_root = Blake2b256Hash::new(b"executor root");
+    let dropped_root = Blake2b256Hash::new(b"dropped reader root");
+    let live: Arc<dyn LiveRoots> = Arc::new(FixedRoots(vec![
+        executor_root.clone(),
+        dag_root.clone(),
+        executor_root.clone(),
+    ]));
+    let dropped: Arc<dyn LiveRoots> = Arc::new(FixedRoots(vec![dropped_root.clone()]));
+    leases.hold_live_roots(Arc::downgrade(&live));
+    leases.hold_live_roots(Arc::downgrade(&dropped));
+    drop(dropped);
+
+    let mut roots = vec![dag_root.clone()];
+    leases.retain_roots(&mut roots);
+
+    assert_eq!(roots, vec![dag_root, executor_root]);
+    assert!(!roots.contains(&dropped_root));
+    assert_eq!(leases.live.lock().len(), 1);
+}

@@ -431,6 +431,28 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
 
     fn canon_root(&self) -> StateHash { self.store.canonical_root() }
 
+    pub fn live_roots(&self, lfb: Option<&BlockHash>) -> Vec<StateHash> {
+        let len = self.store.canonical_len();
+        let start = lfb
+            .and_then(|block| self.store.position_of(block))
+            .unwrap_or(0);
+        let mut roots = vec![self.store.canonical_root()];
+        for index in start..len {
+            if let Some(root) = self
+                .store
+                .canonical_at(index)
+                .and_then(|block| self.store.executed(&block))
+            {
+                roots.push(root);
+            }
+        }
+        for record in &self.spec {
+            roots.push(record.pre_root().clone());
+            roots.push(record.post_root().clone());
+        }
+        roots
+    }
+
     pub fn emit(&mut self, block: EmittedBlock<R>) {
         if self.is_emitted(&block.hash) {
             return;
@@ -1059,6 +1081,42 @@ mod tests {
         assert_eq!(c.next_action(), Action::Idle);
         assert!(c.take_store_error().is_some());
         assert!(c.take_store_error().is_none());
+    }
+
+    #[test]
+    fn live_roots_hold_the_canonical_suffix_from_the_lfb_and_the_speculation() {
+        let mut c = core();
+        c.emit(block("b1", "v1", vec![]));
+        c.emit(block("b2", "v2", vec![rec("b1", "r0", "r1")]));
+        c.emit(block("b3", "v3", vec![rec("b2", "r1", "r2")]));
+        for _ in 0..2 {
+            let Action::Replay {
+                target,
+                citer,
+                record,
+            } = c.next_action()
+            else {
+                panic!("expected a replay")
+            };
+            let root = record.post_root().clone();
+            c.apply_replay(&target, &citer, &record, Ok(root));
+        }
+        assert_eq!(c.canonical_len(), 3);
+        assert_eq!(c.next_action(), Action::Execute {
+            target: h("b3"),
+            pre_root: h("r2")
+        });
+        c.apply_execute(rec("b3", "r2", "r3"));
+
+        let roots = c.live_roots(Some(&h("b1")));
+        for root in ["r1", "r2", "r3"] {
+            assert!(roots.contains(&h(root)), "{root} is not held: {roots:?}");
+        }
+        assert!(!roots.contains(&h("r0")), "a root below the LFB is held");
+
+        let roots = c.live_roots(Some(&h("b2")));
+        assert!(roots.contains(&h("r2")), "the canonical root is not held");
+        assert!(!roots.contains(&h("r1")), "a root below the LFB is held");
     }
 
     #[test]
