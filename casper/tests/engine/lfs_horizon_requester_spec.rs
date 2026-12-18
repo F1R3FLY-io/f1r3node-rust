@@ -727,7 +727,50 @@ async fn a_lost_response_is_asked_again_with_backoff() {
     assert!(has_root(&root).unwrap());
 }
 
-fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreItemsMessage {
+/// The value bytes of the largest unbounded page of `root`'s state that holds
+/// at least two items. A byte limit counts each item's bytes plus an overhead,
+/// so under this bound that page is cut, whatever the state holds.
+fn cutting_byte_bound(store: &RSpaceStore, root: &Blake2b256Hash) -> u64 {
+    let exporter = Arc::new(RSpaceExporterStore::create(
+        store.history.clone(),
+        store.cold.clone(),
+    ));
+    let mut path: StatePartPath = vec![(root.clone(), None)];
+    let mut bound = 0;
+    loop {
+        let page = RSpaceExporterItems::get_history_and_data_within(
+            exporter.clone(),
+            path.clone(),
+            0,
+            PAGE_SIZE,
+            0,
+        )
+        .expect("the server holds the path");
+        let items = page.history.items.len() + page.data.items.len();
+        let bytes: usize = page
+            .history
+            .items
+            .iter()
+            .chain(page.data.items.iter())
+            .map(|(_, value)| value.len())
+            .sum();
+        if items >= 2 {
+            bound = bound.max(bytes as u64);
+        }
+        if page.history.items.is_empty() || page.history.last_path == path {
+            break;
+        }
+        path = page.history.last_path;
+    }
+    assert!(bound > 0, "the state has a page of at least two items");
+    bound
+}
+
+fn byte_bounded_page(
+    store: &RSpaceStore,
+    start_path: &StatePartPath,
+    max_bytes: u64,
+) -> StoreItemsMessage {
     let exporter = Arc::new(RSpaceExporterStore::create(
         store.history.clone(),
         store.cold.clone(),
@@ -737,7 +780,7 @@ fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreIt
         start_path.clone(),
         0,
         PAGE_SIZE,
-        4 << 20,
+        max_bytes,
     )
     .expect("the server holds the path");
     let bytes = |items: Vec<(Blake2b256Hash, Vec<u8>)>| {
@@ -785,10 +828,11 @@ async fn data_that_a_byte_bounded_chunk_leaves_out_is_asked_for_at_its_last_path
     )
     .await;
     let server = fixture.rspace_store.clone();
+    let bound = cutting_byte_bound(&server, &root);
     let truncated = Arc::new(Mutex::new(0usize));
     let counted = truncated.clone();
     serve(&fixture.rspace_store, &ops, items_tx, move |page| {
-        let bounded = byte_bounded_page(&server, &page.start_path);
+        let bounded = byte_bounded_page(&server, &page.start_path, bound);
         *counted.lock().unwrap() += usize::from(bounded.page_take != 0);
         vec![bounded]
     });
