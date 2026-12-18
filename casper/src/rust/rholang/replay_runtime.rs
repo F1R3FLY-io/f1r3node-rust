@@ -25,7 +25,7 @@ use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::merger::merging_logic::{MergeType, NumberChannelsEndVal};
 use rspace_plus_plus::rspace::reporting_rspace::ReportPhase;
 
-use super::runtime::{RuntimeOps, SysEvalResult};
+use super::runtime::{system_deploy_kind, RuntimeOps, SysEvalResult};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     BLOCK_REPLAY_DEPLOY_CHECK_REPLAY_DATA_TIME_METRIC,
@@ -47,6 +47,7 @@ use crate::rust::util::rholang::costacc::refund_deploy::RefundDeploy;
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 use crate::rust::util::rholang::replay_failure::ReplayFailure;
 use crate::rust::util::rholang::system_deploy::SystemDeployTrait;
+use crate::rust::util::rholang::system_deploy_user_error::SystemDeployPlatformFailure;
 use crate::rust::util::rholang::{interpreter_util, system_deploy_util};
 
 pub struct ReplayRuntimeOps {
@@ -665,9 +666,27 @@ impl ReplayRuntimeOps {
     ) -> Result<SysEvalResult<S>, CasperError> {
         // Time system deploy evaluation
         let eval_start = Instant::now();
-        let (result, eval_res) = self.runtime_ops.eval_system_deploy(system_deploy).await?;
+        let evaluated = self.runtime_ops.eval_system_deploy(system_deploy).await;
         metrics::histogram!(BLOCK_REPLAY_SYSDEPLOY_EVAL_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(eval_start.elapsed().as_secs_f64());
+        if let Err(CasperError::SystemRuntimeError(SystemDeployPlatformFailure::ConsumeFailed)) =
+            &evaluated
+        {
+            if let Err(error) = self.runtime_ops.runtime.check_replay_data().await {
+                let kind = system_deploy_kind(system_deploy);
+                tracing::error!(
+                    target: "f1r3fly.casper.replay_block",
+                    kind,
+                    "System deploy returned no result and replay data was left over: {}", error
+                );
+                return Err(CasperError::ReplayFailure(ReplayFailure::internal_error(
+                    format!(
+                        "System deploy {kind} returned no result and replay data was left over: {error}"
+                    ),
+                )));
+            }
+        }
+        let (result, eval_res) = evaluated?;
 
         // Compare evaluation from play and replay, successful or failed
         match (expected_failure_msg, &result) {

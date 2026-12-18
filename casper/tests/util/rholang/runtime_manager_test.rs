@@ -16,11 +16,13 @@ use casper::rust::util::rholang::replay_failure::ReplayFailure;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use casper::rust::util::rholang::system_deploy::SystemDeployTrait;
 use casper::rust::util::rholang::system_deploy_result::SystemDeployResult;
-use casper::rust::util::rholang::system_deploy_user_error::SystemDeployUserError;
+use casper::rust::util::rholang::system_deploy_user_error::{
+    SystemDeployPlatformFailure, SystemDeployUserError,
+};
 use casper::rust::util::rholang::system_deploy_util;
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use crypto::rust::signatures::signed::Signed;
-use models::rhoapi::PCost;
+use models::rhoapi::{PCost, Par};
 use models::rust::block::state_hash::StateHash;
 use models::rust::casper::protocol::casper_message::{
     DeployData, ProcessedDeploy, ProcessedSystemDeploy,
@@ -31,6 +33,7 @@ use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::env::Env;
 use rholang::rust::interpreter::nesting::MAX_NESTING_DEPTH;
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
+use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoNil, RhoString};
 use rholang::rust::interpreter::system_processes::BlockData;
 use rholang::rust::interpreter::test_utils::par_builder_util::ParBuilderUtil;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -4926,4 +4929,136 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
         rm.has_mergeable_entry(&lagging_block).unwrap(),
         "after the recompute the entry must be present under the block's declared key"
     );
+}
+
+struct NoReply(CloseBlockDeploy);
+
+impl SystemDeployTrait for NoReply {
+    type Output = (RhoBoolean, Either<RhoString, RhoNil>);
+    type Result = ();
+
+    fn source() -> &'static str { "Nil" }
+
+    fn process_result(value: (bool, Either<String, ()>)) -> Either<SystemDeployUserError, ()> {
+        CloseBlockDeploy::process_result(value)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn rand(&self) -> Blake2b512Random { self.0.rand() }
+    fn env(&mut self) -> HashMap<String, Par> { self.0.env() }
+    fn return_channel(&mut self) -> Result<Par, CasperError> { self.0.return_channel() }
+}
+
+#[tokio::test]
+async fn missing_system_deploy_reply_returns_error_and_runtime_can_run_again() {
+    with_runtime_manager(|manager, genesis, genesis_block| async move {
+        let sender = genesis.validator_pks()[0].clone();
+        let state = &genesis_block.body.state.post_state_hash;
+        let runtime = manager.spawn_runtime(state).await.unwrap();
+        runtime
+            .set_block_data(BlockData {
+                time_stamp: 0,
+                block_number: 163_385,
+                sender: sender.clone(),
+                seq_num: 80_644,
+            })
+            .await;
+        let mut no_reply = NoReply(CloseBlockDeploy {
+            initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
+                sender.clone(),
+                80_644,
+            ),
+        });
+        let mut ops = RuntimeOps::new(runtime);
+        let result = ops.play_system_deploy(state, &mut no_reply).await;
+        assert!(matches!(
+            result,
+            Err(CasperError::SystemRuntimeError(
+                SystemDeployPlatformFailure::ConsumeFailed
+            ))
+        ));
+        let mut close = CloseBlockDeploy {
+            initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
+                sender, 80_644,
+            ),
+        };
+        let result = ops.play_system_deploy(state, &mut close).await.unwrap();
+        assert!(matches!(result, SystemDeployResult::PlaySucceeded { .. }));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn missing_system_deploy_reply_still_returns_error_during_replay() {
+    with_runtime_manager(|manager, genesis, genesis_block| async move {
+        let runtime = manager
+            .spawn_replay_runtime(&genesis_block.body.state.post_state_hash, false)
+            .await
+            .unwrap();
+        let mut ops = ReplayRuntimeOps::new_from_runtime(runtime);
+        let mut no_reply = NoReply(CloseBlockDeploy {
+            initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
+                genesis.validator_pks()[0].clone(),
+                80_644,
+            ),
+        });
+        let result = ops
+            .replay_system_deploy_internal(&mut no_reply, &None)
+            .await;
+        assert!(matches!(
+            result,
+            Err(CasperError::SystemRuntimeError(
+                SystemDeployPlatformFailure::ConsumeFailed
+            ))
+        ));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_system_deploy_without_reply_reports_leftover_replay_data() {
+    with_runtime_manager(
+        |runtime_manager, genesis_context, genesis_block| async move {
+            let genesis_state = genesis_block.body.state.post_state_hash;
+            let mut play = runtime_manager.spawn_runtime(&genesis_state).await.unwrap();
+            let played = play
+                .evaluate(
+                    "new c in { c!(1) | for (_ <- c) { Nil } }",
+                    Cost::create(1_000_000, "play"),
+                    HashMap::new(),
+                    Blake2b512Random::create_from_bytes(&[0]),
+                )
+                .await
+                .unwrap();
+            assert!(played.errors.is_empty(), "{:?}", played.errors);
+            let log = play.take_event_log().await;
+
+            let mut replay = ReplayRuntimeOps::new_from_runtime(
+                runtime_manager
+                    .spawn_replay_runtime(&genesis_state, false)
+                    .await
+                    .unwrap(),
+            );
+            replay.runtime_ops.runtime.rig(log).await.unwrap();
+            let mut no_reply = NoReply(CloseBlockDeploy {
+                initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
+                    genesis_context.validator_pks()[0].clone(),
+                    80_644,
+                ),
+            });
+            let result = replay
+                .replay_system_deploy_internal(&mut no_reply, &None)
+                .await;
+            assert!(matches!(
+                result,
+                Err(CasperError::ReplayFailure(
+                    ReplayFailure::InternalError { .. }
+                ))
+            ));
+        },
+    )
+    .await
+    .unwrap();
 }
