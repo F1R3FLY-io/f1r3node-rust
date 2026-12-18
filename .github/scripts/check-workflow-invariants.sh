@@ -489,7 +489,14 @@ puts "soak job does not expose its preflight result" unless soak.dig("outputs", 
 puts "soak job does not expose telemetry reset status" unless soak.dig("outputs", "telemetry_reset").to_s.include?("reset_telemetry.outcome")
 segment_steps = steps.select { |step| step["name"].to_s.match?(/^Soak (segment [1-5]|final segment)$/) }
 puts "expected six soak segments behind the preflight" unless segment_steps.length == 6
+segment = YAML.safe_load(File.read(".github/actions/soak-segment/action.yml"))
+job_token = /github\s*\.\s*token|GITHUB_TOKEN|gh_token/i
+puts "the soak segment must not use the job token" if segment.to_s.match?(job_token)
+publish = segment.fetch("runs").fetch("steps").find { |step| step["name"].to_s.start_with?("Publish checkpoint") }
+puts "checkpoint dispatch must use the OCI Function" unless publish && publish["run"].include?("fn function invoke") &&
+  soak.dig("env", "SOAK_CHECKPOINT_FUNCTION_ID") == "${{ vars.SOAK_CHECKPOINT_FUNCTION_ID }}"
 segment_steps.each do |step|
+  puts "#{step['name']} passes the job token to a soak segment" if step.to_s.match?(job_token)
   condition = step["if"].to_s
   duration = step.dig("with", "duration_seconds").to_s
   puts "#{step['name']} runs during preflight-only dispatches" unless condition.include?("preflight_only != 'true'")

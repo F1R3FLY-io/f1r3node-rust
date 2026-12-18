@@ -390,7 +390,8 @@ pub struct RuntimeManager {
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 pub struct ParentsPostStateCacheKey {
-    pub sorted_parent_hashes: Vec<BlockHash>,
+    pub main_parent_hash: BlockHash,
+    pub sorted_secondary_parent_hashes: Vec<BlockHash>,
     // Snapshot LFB participates in visible-ancestor filtering, so cache key must include it.
     pub snapshot_lfb_hash: BlockHash,
     // The finalized-floor merge base is derived from the block's frozen

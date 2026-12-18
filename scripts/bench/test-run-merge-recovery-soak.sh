@@ -887,11 +887,12 @@ grep -q "harness archive reset incomplete for $TMP/si5/integration-tests/log-arc
 	{ cat "$TMP/driver5.log" >&2; echo 'the failed archive reset was not logged' >&2; exit 1; }
 test -s "$TMP/si5/integration-tests/log-archive/session-1/validator1.log"
 
-for state_case in valid executable duplicate unknown missing overflow; do
+for state_case in valid interrupted executable duplicate unknown missing overflow; do
 	state_output="$TMP/state-$state_case"
 	mkdir -p "$state_output"
 	printf 'STARTED_AT=1\nITERATIONS=0\nFAILURES=0\nSEGMENT=1\n' >"$state_output/.soak-state"
 	case "$state_case" in
+		interrupted) printf 'STARTED_AT=1\nITERATIONS=49\nINFLIGHT_ITERATION=1\nFAILURES=1\nSEGMENT=1\n' >"$state_output/.soak-state" ;;
 		executable) printf 'printf executed >"$OUTPUT_DIR/executed"\nexit 2\n' >>"$state_output/.soak-state" ;;
 		duplicate) printf 'ITERATIONS=0\n' >>"$state_output/.soak-state" ;;
 		unknown) printf 'UNRECOGNIZED=0\n' >>"$state_output/.soak-state" ;;
@@ -909,6 +910,14 @@ for state_case in valid executable duplicate unknown missing overflow; do
 	if [ "$state_case" = valid ]; then
 		[ "$status" -eq 0 ] || { cat "$TMP/state-$state_case.log" >&2; exit 1; }
 		grep -q '^SEGMENT=2$' "$state_output/.soak-state"
+	elif [ "$state_case" = interrupted ]; then
+		[ "$status" -eq 1 ] || { cat "$TMP/state-$state_case.log" >&2; exit 1; }
+		grep -q '^interrupted_iteration: iteration 49 ' "$state_output/early-exit.txt"
+		jq -e '.iterations == 49 and .failures == 2' "$state_output/summary.json" >/dev/null
+		SOAK_DIR="$state_output" OUT_DIR="$TMP/interrupted-report" "$ROOT/scripts/bench/aggregate-perf-report.sh"
+		jq -e '.run.interrupted_iteration == 49 and .passive.iterations == 48 and
+			.passive.failures == 1 and .passive.failure_rate == (1 / 48)' "$TMP/interrupted-report/weekly-summary.json" >/dev/null
+		jq -e '.verdict == "incomplete" and (.failures | length) == 1' "$TMP/interrupted-report/verdict.json" >/dev/null
 	else
 		[ "$status" -eq 2 ] || { printf 'Invalid state accepted: %s (exit %s)\n' "$state_case" "$status" >&2; exit 1; }
 		[ ! -e "$state_output/executed" ] || { printf 'Saved state executed shell input.\n' >&2; exit 1; }

@@ -257,6 +257,7 @@ impl TupleSpaceRequesterOps for MockTupleSpaceRequesterOps {
         data_items: StoreItems,
         start_path: StatePartPath,
         _last_path: StatePartPath,
+        _page_take: i32,
         _get_from_history: Arc<dyn RSpaceImporter>,
     ) -> Result<ValidChunk, CasperError> {
         // Convert to test format and delegate to MockRSpaceImporter
@@ -761,6 +762,7 @@ mod tests {
                 last_path: history_path_2(),
                 history_items: history_1(),
                 data_items: data_1(),
+                page_take: 0,
             };
             mock.receive(&[store_message]).await?;
 
@@ -801,6 +803,7 @@ mod tests {
                 last_path: history_path_2(),
                 history_items: history_1(),
                 data_items: data_1(),
+                page_take: 0,
             };
             mock.receive(&[store_message]).await?;
 
@@ -857,6 +860,7 @@ mod tests {
                 last_path: history_path_3(),
                 history_items: history_2(),
                 data_items: data_2(),
+                page_take: 0,
             };
             mock.receive(&[unrequested_message]).await?;
 
@@ -888,6 +892,7 @@ mod tests {
                 last_path: history_path_3(),
                 history_items: history_2(),
                 data_items: data_2(),
+                page_take: 0,
             };
             mock.receive(&[unrequested_message]).await?;
 
@@ -927,6 +932,7 @@ mod tests {
                 last_path: history_path_2(),
                 history_items: invalid_history(),
                 data_items: data_1(),
+                page_take: 0,
             }])
             .await?;
 
@@ -945,6 +951,7 @@ mod tests {
                 last_path: history_path_2(),
                 history_items: history_1(),
                 data_items: data_1(),
+                page_take: 0,
             }])
             .await?;
 
@@ -1002,7 +1009,7 @@ mod tests {
                 start_path: history_path_1(),
                 last_path: history_path_1(), // Same as start path indicates last chunk
                 history_items: history_1(),
-                data_items: data_1(),
+                data_items: data_1(), page_take: 0,
             };
             mock.receive(&[last_chunk_message]).await?;
 
@@ -1214,6 +1221,7 @@ mod tests {
                     last_path: history_path_2(),
                     history_items: invalid_history(),
                     data_items: data_1(),
+                    page_take: 0,
                 };
                 for _ in 0..FLOOD {
                     mock.store_items_sender

@@ -172,6 +172,20 @@ The Integration Pipeline waits for Static Checks and Script Tests. A failed inex
 
 The Integration Pipeline does not wait for Soak Harness Tests. That job tests only the casper-soak tool, which the pipeline does not run, and it takes approximately 18 minutes. The merge queues and the release jobs still require it.
 
+### Workflow cancellation
+
+A new pull request revision or a `ci-heavy` rerun can cancel a workflow before the tests finish.
+With `always()`, four jobs could still run and report failures caused by that cancellation.
+
+- Coverage Summary found no coverage files because the test jobs stopped before upload.
+- Test Gate (casper) treated the cancelled shard matrix as a test failure.
+- Integration Gate (amd64) and Integration Gate (arm64) reported failures for cancelled tests on their respective architectures.
+
+These jobs now use `!cancelled()` so they stop or skip when GitHub cancels the workflow.
+The integration gates for pull requests from forks use the same condition.
+The gates still evaluate failed dependencies while the workflow remains active.
+They reject missing required coverage, a cancelled Casper shard, or a failed integration test.
+
 ### Unit tests and coverage
 
 Each Test job runs the tests of its crate one time, under `cargo llvm-cov`, with `.github/scripts/run-crate-tests.sh`. The job writes the line coverage of that run as an lcov file and uploads it as the `coverage-<crate>` artifact. The two casper shards upload `coverage-casper-1` and `coverage-casper-2`. The job writes the report before the doctests run, so doctests do not count toward coverage.
@@ -192,6 +206,9 @@ The `DA` count can be different from the line totals that `cargo llvm-cov report
 
 The job checks local links and repository-hosting URLs. It excludes one immutable copy of the prior validation ledger: `docs/cbc-evidence/history/f373d6ce5659b6b342c6e7f3e5993b84d770e0e108c24f58a080ac5cfd745f58-casper-src-rust-validate-rs.md`.
 That copy retains links relative to the original ledger directory. Its bytes and content digest remain unchanged. Current ledgers and other history files still receive link checks.
+
+If the first link check fails, the job waits 15 seconds and runs the same check again.
+This retry can recover from a temporary HTTP 500 response. If the second check fails, the job fails.
 
 PR #1009 uses the integration harness pin of `master`, system-integration `54f89b684fb64aa0357e23d266d734782f17cb62`. It descends from merge `e155ed6d22466747a8fa73d3a2e8d0acf84e59bb`, which includes the standalone recreation fix from PR #182.
 The fix replaces stale Docker handles and preserves retired logs and their test ownership.
@@ -243,6 +260,12 @@ The job loads the source validator, checker, and exemption script from that veri
 Targets with the source validator retain their existing policy. Other PRs into targets without the validator use target-only ratification and report a notice. They never execute a PR copy of the source validator. A trusted validator failure stops the job.
 
 After this fix reaches `dev`, the normal promotion workflow can transfer its policy into `ca-canary`. No separate policy-only PR or force push is required. An existing sync needs the updated CI workflow in its head before it can use this behavior.
+
+#### Sync commit identity
+
+For a [dev sync](#dev-sync), the promotion app can create one empty commit on the selected `dev` commit. The [Commit Policy job](../.github/workflows/ci.yml) checks the app identity on the pull request and the GitHub signature verification result for that commit. The branch suffix must match the shared `dev` commit. The sync commit must have that single parent, the same tree, and the expected sync message.
+
+The exemption covers only that commit. The [identity checker](../.github/scripts/check-commit-trailers.sh) accepts the same commit in later transfers without granting general trust to the app email. Denied identities and forbidden trailers still fail. The rules for human authors and `ci-maintainers` stay the same.
 
 #### Maintainer author identities
 
@@ -301,6 +324,10 @@ Membership is captured for each CI attempt. A rerun reads a new snapshot.
 GitHub documents the [team API permissions](https://docs.github.com/en/rest/teams/members#list-team-members) and [workflow run events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
 
 ### Script Tests
+
+The release workflow tests check that this job runs both the pre-push hook tests and the stack CI gate tests.
+They separately check that the local pre-push hook runs the stack CI gate tests.
+Contributors can skip local hooks, so the local check alone cannot ensure that GitHub runs both suites.
 
 The job runs these script tests:
 
@@ -457,7 +484,7 @@ After a `hotfix/` pull request merges into `master`, merge `master` back into `d
 
 The rulesets require an up-to-date head. After the script opens the pull request, it comments `@Mergifyio update` on the URL that `gh pr create` printed. When `dev` has commits that `master` does not have, Mergify merges `dev` into the branch. The required checks thus run on the merged result before the queue. The queue runs them again only if `dev` changes before the merge. The `ca-backmerge` and `ca-sync` commands use the same script and do the same.
 
-The `mergify[bot]` merge commit already has a ratified identity. The promotion app identity does not, so the script does not create the merge commit itself. If the comment fails, the script prints a warning. Post the comment by hand.
+Mergify creates the merge commit with its existing ratified identity. The [sync commit exemption](#sync-commit-identity) does not apply to merge commits. If the comment fails, the script prints a warning. Post the comment by hand.
 
 By default, Mergify accepts `update` from a sender with write permission, or from the author of a fork pull request. The promotion app has no repository role, and its pull requests do not come from a fork. The `commands_restrictions` rule in `.mergify.yml` therefore also accepts `update` from the promotion app on its own pull requests. The head must be a `backmerge/master-*`, `backmerge/ca-release-*`, or `ca/sync-dev-*` branch. Mergify reads this rule from `master`.
 
@@ -518,6 +545,8 @@ The heavy pipeline and the soaks use the `oci-credentials` environment. It must 
 Only `dev` and `master` publish without reviewer approval, through `protected-branch-image-publish`. A push to `ca-release` and a `ca-v*` tag publish through `ephemeral-launch`, so each publication waits for one of its required reviewers. `check-workflow-invariants.sh` enforces this rule.
 
 ### Dev sync
+
+The [sync script](../.github/scripts/open-backmerge-pr.sh) creates one empty commit through the GitHub API before it opens the pull request. The commit has the same tree as the selected `dev` commit and has that commit as its only parent. The branch name and pull request description identify the source commit. The promotion and sync can run concurrently with different head SHAs. If GitHub cannot create the distinct commit, the command stops before it creates the branch.
 
 `dev` reaches the release train only through an occasional sync. A maintainer runs `just ca-sync`. The command opens a pull request from `dev` into `ca-canary` with the `ci-heavy` label. Its `ca/` head puts it in the `ca-item` queue, which uses the existing CI and review requirements. A merge into `ca-canary` does not require a soak. `ca-release` gets `dev` code only through a promotion from `ca-canary`.
 
@@ -718,6 +747,31 @@ To correct a failure, make the change on `dev`, promote it, run `just ca-sync`, 
 After this check reaches `master`, run `just ca-sync` before the next `just ca-promote`.
 Mergify reads its configuration from `master`, so the `ca-release` queue requires the check immediately.
 A promotion from a `ca-canary` without the job never gets the check.
+
+### Soak routing
+
+Scheduled daily and weekend soaks have separate concurrency groups.
+A manual run without a release train gate gets its own group and runner label.
+Its checkpoint and final reports stay in the run artifacts on GitHub Actions.
+It cannot replace a scheduled dashboard report.
+
+An automatic retry can use the scheduled group only for the original series, target branch, and window.
+The workflow checks the retry job name on the parent run for the series and the window end time.
+For an OCI dispatch, it also checks the scheduled slot in the run title.
+If the checks fail or GitHub cannot return the parent data, the retry runs in isolation.
+The [release train gates](#soak-gates) keep their own groups and retry rules.
+
+If the [soak harness](Glossary.md#soak-harness) stops before it records a [committed outcome](Glossary.md#committed-outcome), the report identifies the interrupted iteration.
+The report counts only completed iterations in the failure rate and retains earlier test failures.
+An incomplete run cannot pass or update the dashboard history.
+
+### Checkpoint dispatch
+
+The [soak harness](Glossary.md#soak-harness) uploads each checkpoint before it requests publication.
+The soak runner uses its OCI instance identity to invoke the [checkpoint dispatcher](../oci/soak-checkpoint-dispatch/README.md).
+The dispatcher obtains a new GitHub App token for each request.
+The separate preflight status dispatch still uses the job token and needs `actions: write`.
+If checkpoint dispatch fails, the workflow logs a warning and continues the soak.
 
 ### Soak gates
 

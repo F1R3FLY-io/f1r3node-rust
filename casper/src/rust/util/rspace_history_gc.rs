@@ -386,17 +386,12 @@ pub fn prune_history_once(
     {
         Ok(retired) => retired,
         Err(e) => {
-            // A cold-GC bookkeeping failure must not block history
-            // pruning — the history sweep is itself correctness-
-            // preserving and the refcount drift surfaced by this
-            // failure is caught by the audit comparator (future
-            // commit). Log and continue.
             tracing::warn!(
                 target: "f1r3.trace.cold_gc",
                 error = %e,
-                "cold_gc_advance_retention failed; history prune will still run"
+                "cold_gc_advance_retention failed; skipping history prune and cold sweep"
             );
-            Vec::new()
+            return Ok(HistoryGcResult::default());
         }
     };
 

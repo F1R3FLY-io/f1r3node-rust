@@ -1874,7 +1874,10 @@ impl Validate {
             None => return Either::Right(ValidBlock::Valid),
         };
         match s.dag().lookup(&predecessor_hash) {
-            Ok(None) => Either::Left(BlockError::Undecidable(predecessor_hash)),
+            Ok(None) => Either::Left(BlockError::Undecidable(
+                predecessor_hash,
+                MissingBlockContext::new("justification regression predecessor"),
+            )),
             Ok(Some(cur_senders_block)) => {
                 let new_sender_block = b;
                 let new_lms =
@@ -1910,6 +1913,7 @@ impl Validate {
                         Ok(None) => {
                             return Either::Left(BlockError::Undecidable(
                                 new_justification_hash.clone(),
+                                MissingBlockContext::new("justification regression new witness"),
                             ))
                         }
                         Err(e) => {
@@ -1923,6 +1927,7 @@ impl Validate {
                         Ok(None) => {
                             return Either::Left(BlockError::Undecidable(
                                 cur_justification_hash.clone(),
+                                MissingBlockContext::new("justification regression prior witness"),
                             ))
                         }
                         Err(e) => {
