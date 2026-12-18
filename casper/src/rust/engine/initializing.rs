@@ -14,7 +14,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 use block_storage::rust::deploy::key_value_deploy_storage::{
     KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
-use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use block_storage::rust::key_value_block_store::{BodyClaims, KeyValueBlockStore};
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::chain_id::ChainIdCell;
@@ -31,6 +31,7 @@ use models::rust::casper::protocol::casper_message::{
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use shared::rust::shared::f1r3fly_event::F1r3flyEvent;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
+use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::sleep;
 
@@ -1675,9 +1676,12 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
 
         // Add sorted DAG in order from approved block to oldest
         for hash in blocks_for_dag(&height_map) {
-            // NOTE: This is not in original Scala code. Added because we changed block_store
-            // to Option<KeyValueBlockStore> to support moving it in create_casper_and_transition_to_running
-            let block = self.block_store.get_unsafe(&hash);
+            let block = self.block_store.get(&hash)?.ok_or_else(|| {
+                CasperError::BlockNotHeld(
+                    hash.clone(),
+                    MissingBlockContext::new("restored block body"),
+                )
+            })?;
             tracing::info!(
                 "Adding {}.",
                 PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true)
@@ -2169,7 +2173,7 @@ impl<T: TransportLayer + Send + Sync> BlockRequesterOps for BlockRequesterWrappe
     }
 
     fn contains_block(&self, block_hash: &BlockHash) -> Result<bool, CasperError> {
-        Ok(self.block_store.contains(block_hash)?)
+        Ok(self.claims.claim_stored(block_hash)?)
     }
 
     fn get_block_from_store(&self, block_hash: &BlockHash) -> BlockMessage {
@@ -2181,7 +2185,7 @@ impl<T: TransportLayer + Send + Sync> BlockRequesterOps for BlockRequesterWrappe
         block_hash: BlockHash,
         block: &BlockMessage,
     ) -> Result<(), CasperError> {
-        Ok(self.block_store.put(block_hash, block)?)
+        Ok(self.claims.put(block_hash, block)?)
     }
 
     fn validate_block(&self, block: &BlockMessage) -> bool { (self.validate_block_fn)(block) }
@@ -2193,6 +2197,10 @@ pub struct BlockRequesterWrapper<'a, T: TransportLayer> {
     connections_cell: &'a ConnectionsCell,
     rp_conf_ask: &'a RPConf,
     block_store: KeyValueBlockStore,
+    /// Every body the restore counts as downloaded stays on disk until the
+    /// restore ends: block ingest and block-store GC delete bodies the DAG
+    /// does not hold yet.
+    claims: BodyClaims,
     validate_block_fn: Box<dyn Fn(&BlockMessage) -> bool + Send + Sync + 'a>,
 }
 
@@ -2208,6 +2216,7 @@ impl<'a, T: TransportLayer> BlockRequesterWrapper<'a, T> {
             transport_layer,
             connections_cell,
             rp_conf_ask,
+            claims: block_store.claims(),
             block_store,
             validate_block_fn,
         }
