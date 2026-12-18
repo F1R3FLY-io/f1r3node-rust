@@ -30,8 +30,12 @@ fn fixture(kind: u8, bytes: Vec<u8>, serialized_key: bool) -> (ByteBuffer, ByteB
 }
 
 fn codec(enabled: bool) -> ColdStoreCodec {
+    codec_over(Arc::new(MemoryKeyValueStore::new()), enabled)
+}
+
+fn codec_over(inner: Arc<dyn KeyValueStore>, enabled: bool) -> ColdStoreCodec {
     ColdStoreCodec {
-        inner: Arc::new(MemoryKeyValueStore::new()),
+        inner,
         compress_writes: enabled,
         budget: Arc::new(CodecBudget::new(MAX_CODEC_OPERATIONS, MAX_SCRATCH_BYTES)),
     }
@@ -134,39 +138,51 @@ fn presence_checks_need_no_codec_budget_or_value_validation() {
 }
 
 #[test]
+fn key_pages_list_physical_keys_without_decoding() {
+    for enabled in [false, true] {
+        let mut store = codec(enabled);
+        let raw = fixture(1, vec![5; 8192], true);
+        let compressed = fixture(2, vec![6; 8192], false);
+        let corrupt_key = fixture(0, vec![7; 8192], true).0;
+        store
+            .inner
+            .put(vec![
+                raw.clone(),
+                (compressed.0.clone(), frame(&compressed.1)),
+                (corrupt_key.clone(), MAGIC.to_vec()),
+            ])
+            .unwrap();
+        store.budget = Arc::new(CodecBudget::new(0, 0));
+        LEAF_HASH_CHECKS.set(0);
+
+        let page = store.scan_key_page(None, 16).unwrap();
+
+        assert_eq!(page, store.inner.scan_key_page(None, 16).unwrap());
+        assert_eq!(page.keys.len(), 3);
+        assert_eq!(LEAF_HASH_CHECKS.get(), 0);
+        assert!(store.scan_page(None, 16).is_err());
+    }
+}
+
+#[test]
 fn cold_gc_sweeps_physical_rows_without_decoding() {
     use shared::rust::store::key_value_store::SCAN_PAGE_LIMIT_MAX;
     use shared::rust::store::memory_key_value_store::MemoryEnvironment;
 
-    use crate::rspace::history::cold_gc_lmdb::LmdbColdGc;
-    use crate::rspace::history::history_repository::HistoryRepositoryInstances;
+    use crate::rspace::history::history_repository::{ColdSweep, HistoryRepositoryInstances};
     use crate::rspace::hot_store_trie_action::{
         HotStoreTrieAction, TrieInsertAction, TrieInsertBinaryConsume,
     };
 
     for enabled in [false, true] {
         let env = Arc::new(MemoryEnvironment::new());
-        let gc =
-            Arc::new(LmdbColdGc::new(Arc::new(env.create_store()), Arc::new(env.create_store())));
         let store = Arc::new(codec(enabled));
-        let repo = HistoryRepositoryInstances::<String, String, String, String>::lmdb_repository_with_cold_gc(
+        let repo = HistoryRepositoryInstances::<String, String, String, String>::lmdb_repository_with_strict_missing_leaf(
             Arc::new(env.create_store()),
             Arc::new(env.create_store()),
             store.clone(),
-            gc,
             true,
         ).unwrap();
-        let untracked_key = fixture(2, vec![255; 8192], true).0;
-        store
-            .inner
-            .put_one(untracked_key.clone(), MAGIC.to_vec())
-            .unwrap();
-        let report = repo.cold_gc_sweep().unwrap();
-        assert!(report.skipped_preconditions_not_met);
-        assert_eq!(report.scanned, 0);
-        assert_eq!(report.deleted, 0);
-        assert_eq!(store.inner.get_one(&untracked_key).unwrap(), Some(MAGIC.to_vec()));
-        store.inner.delete(vec![untracked_key]).unwrap();
         let actions = (0u8..20)
             .map(|i| {
                 HotStoreTrieAction::TrieInsertAction(TrieInsertAction::TrieInsertBinaryConsume(
@@ -189,9 +205,12 @@ fn cold_gc_sweeps_physical_rows_without_decoding() {
             if enabled { 20 } else { 0 }
         );
         LEAF_HASH_CHECKS.set(0);
-        let report = checkpoint.cold_gc_sweep().unwrap();
-        assert_eq!(report.scanned, 20);
-        assert_eq!(report.deleted, 0);
+        let pass = checkpoint.begin_prune_pass();
+        let report = checkpoint
+            .prune_history_atomic_in_pass(std::slice::from_ref(&root), &pass, ColdSweep::Delete)
+            .unwrap();
+        assert_eq!(report.cold_scanned, 20);
+        assert_eq!(report.cold_deleted, 0);
         assert_eq!(LEAF_HASH_CHECKS.get(), 0);
 
         let orphan_count = SCAN_PAGE_LIMIT_MAX + 3;
@@ -218,9 +237,15 @@ fn cold_gc_sweeps_physical_rows_without_decoding() {
             .unwrap()
             .unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
+        let retained_root = root.clone();
         let sweep = std::thread::spawn(move || {
             LEAF_HASH_CHECKS.set(0);
-            let report = checkpoint.cold_gc_sweep();
+            let pass = checkpoint.begin_prune_pass();
+            let report = checkpoint.prune_history_atomic_in_pass(
+                std::slice::from_ref(&retained_root),
+                &pass,
+                ColdSweep::Delete,
+            );
             tx.send((report, LEAF_HASH_CHECKS.get())).unwrap();
             checkpoint
         });
@@ -229,14 +254,12 @@ fn cold_gc_sweeps_physical_rows_without_decoding() {
         let checkpoint = sweep.join().unwrap();
         let (report, checks) = result.expect("GC must not wait for codec scratch");
         let report = report.unwrap();
-        assert_eq!(report.scanned, 20 + orphan_count);
-        assert_eq!(report.deleted, orphan_count);
-        assert_eq!(report.batches, 2);
-        assert!(!report.skipped_preconditions_not_met);
+        assert_eq!(report.cold_scanned, 20 + orphan_count);
+        assert_eq!(report.cold_deleted, orphan_count);
+        assert_eq!(report.cold_batches, 2);
         assert_eq!(checks, 0);
         assert_eq!(store.inner.to_map().unwrap(), retained);
         assert_eq!(checkpoint.root(), root);
-        assert_eq!(checkpoint.cold_gc_audit().unwrap().divergence_total, 0);
         assert!(store.get_one(&corrupt_key).is_err());
     }
 }
@@ -810,7 +833,7 @@ fn lmdb_conditional_batch_preserves_the_first_duplicate_key() {
     txn.commit().unwrap();
     let underlying = Arc::new(LmdbKeyValueStore::new(env, db));
     for enabled in [false, true] {
-        let store = ColdStoreCodec::new(underlying.clone(), enabled);
+        let store = codec_over(underlying.clone(), enabled);
         let (key, first) = fixture(2, vec![17; 8192], false);
         let (_, second) = fixture(1, vec![17; 8192], false);
         store
@@ -843,7 +866,7 @@ fn lmdb_adapter_preserves_batches_pages_sizes_and_conditional_operations() {
     let db = env.create_database(&mut txn, Some("cold")).unwrap();
     txn.commit().unwrap();
     let underlying = Arc::new(LmdbKeyValueStore::new(env.clone(), db));
-    let store = ColdStoreCodec::new(underlying.clone(), true);
+    let store = codec_over(underlying.clone(), true);
     let (key, canonical) = fixture(2, vec![13; 8192], true);
     shared::rust::store::lmdb_key_value_store::batched_put(vec![(&store, vec![(
         key.clone(),

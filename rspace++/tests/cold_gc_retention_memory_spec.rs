@@ -3,10 +3,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::history::cold_gc::ColdGc;
-use rspace_plus_plus::rspace::history::cold_gc_lmdb::LmdbColdGc;
-use rspace_plus_plus::rspace::history::radix_tree::{Item, Node, empty_node, encode, hash_node};
+use rspace_plus_plus::rspace::history::history_repository::{
+    ColdSweep, HistoryRepository, HistoryRepositoryInstances,
+};
+use rspace_plus_plus::rspace::hot_store_action::{HotStoreAction, InsertAction, InsertData};
+use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
+use rspace_plus_plus::rspace::trace::event::Produce;
 use shared::rust::store::key_value_store::KeyValueStore;
 
 struct CountingAllocator;
@@ -35,79 +38,58 @@ static GLOBAL: CountingAllocator = CountingAllocator;
 
 static MEASURING: Mutex<()> = Mutex::new(());
 
-const SHARED_LEAVES: u32 = 2_000;
+const SHARED_LEAVES: i32 = 2_000;
 
-fn put_node(store: &dyn KeyValueStore, node: &Node) -> Blake2b256Hash {
-    let hash = hash_node(node);
-    store.put(vec![(hash.0.clone(), encode(node))]).unwrap();
-    Blake2b256Hash::from_bytes(hash.0)
+type Repository = Box<dyn HistoryRepository<String, String, String, String> + Send + Sync>;
+
+fn insert(channel: String, value: i32) -> HotStoreAction<String, String, String, String> {
+    let a = format!("{channel}-{value}");
+    HotStoreAction::Insert(InsertAction::InsertData(InsertData {
+        channel,
+        data: vec![Datum {
+            size: a.len(),
+            persist: false,
+            source: Produce {
+                channel_hash: Blake2b256Hash::new(a.as_bytes()),
+                hash: Blake2b256Hash::new(format!("produce-{a}").as_bytes()),
+                persistent: false,
+                is_deterministic: true,
+                output_value: vec![],
+                failed: false,
+            },
+            a,
+        }],
+    }))
 }
 
-fn shared_subtree(store: &dyn KeyValueStore) -> Blake2b256Hash {
-    let mut groups = empty_node();
-    for group in 0..((SHARED_LEAVES / 256) + 1) {
-        let mut node = empty_node();
-        for slot in 0..256u32 {
-            let i = group * 256 + slot;
-            if i >= SHARED_LEAVES {
-                break;
-            }
-            let mut child = empty_node();
-            child[0] = Item::Leaf {
-                prefix: vec![0x00],
-                value: Blake2b256Hash::from_bytes(
-                    [i.to_be_bytes().to_vec(), vec![0x5A; 28]].concat(),
-                )
-                .bytes(),
-            };
-            node[slot as usize] = Item::NodePtr {
-                prefix: vec![],
-                ptr: put_node(store, &child).bytes(),
-            };
-        }
-        groups[group as usize] = Item::NodePtr {
-            prefix: vec![],
-            ptr: put_node(store, &node).bytes(),
-        };
-    }
-    put_node(store, &groups)
+fn run_pass(repo: &Repository, retained: &[Blake2b256Hash]) {
+    let pass = repo.begin_prune_pass();
+    repo.prune_history_atomic_in_pass(retained, &pass, ColdSweep::Delete)
+        .unwrap();
 }
 
-fn retirement_peak_bytes(retiring: u32) -> usize {
-    let history: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
-    let shared = shared_subtree(history.as_ref());
-    let roots: Vec<Blake2b256Hash> = (0..retiring)
-        .map(|i| {
-            let mut root = empty_node();
-            root[0] = Item::NodePtr {
-                prefix: vec![],
-                ptr: shared.bytes(),
-            };
-            root[1] = Item::Leaf {
-                prefix: vec![0x01],
-                value: Blake2b256Hash::from_bytes(
-                    [i.to_be_bytes().to_vec(), vec![0xC3; 28]].concat(),
-                )
-                .bytes(),
-            };
-            put_node(history.as_ref(), &root)
-        })
-        .collect();
-    let gc = LmdbColdGc::new(
-        Arc::new(InMemoryKeyValueStore::new()),
-        Arc::new(InMemoryKeyValueStore::new()),
+fn retirement_peak_bytes(retiring: i32) -> usize {
+    let store = || -> Arc<dyn KeyValueStore> { Arc::new(InMemoryKeyValueStore::new()) };
+    let repo: Repository =
+        HistoryRepositoryInstances::lmdb_repository(store(), store(), store()).unwrap();
+    let mut head = repo.checkpoint(
+        (0..SHARED_LEAVES)
+            .map(|i| insert(format!("shared-{i}"), i))
+            .collect(),
     );
-    for root in &roots {
-        gc.on_checkpoint(root, history.as_ref()).unwrap();
+    let mut roots = vec![head.root()];
+    for i in 0..retiring {
+        head = head.checkpoint(vec![insert("churn".to_string(), i)]);
+        roots.push(head.root());
     }
-    gc.advance_retention(&roots, &[], history.as_ref()).unwrap();
+    for _ in 0..3 {
+        run_pass(&head, &roots);
+    }
 
     let baseline = LIVE_BYTES.load(Ordering::SeqCst);
     PEAK_BYTES.store(baseline, Ordering::SeqCst);
-    let retired = gc.advance_retention(&[], &[], history.as_ref()).unwrap();
-    let peak = PEAK_BYTES.load(Ordering::SeqCst);
-    assert_eq!(retired.len(), retiring as usize);
-    peak - baseline
+    run_pass(&head, &[head.root()]);
+    PEAK_BYTES.load(Ordering::SeqCst) - baseline
 }
 
 #[test]
@@ -115,10 +97,9 @@ fn retiring_roots_that_share_state_holds_memory_independent_of_how_many_retire()
     let _guard = MEASURING.lock().unwrap();
     let few = retirement_peak_bytes(8);
     let many = retirement_peak_bytes(64);
-    eprintln!("peak_bytes roots=8 {few} roots=64 {many}");
     assert!(
         many < 2 * few,
-        "retiring 64 roots peaked at {many} bytes against {few} for 8 roots over the same \
+        "a pass retiring 64 roots peaked at {many} bytes against {few} for 8 roots over the same \
          {SHARED_LEAVES}-leaf shared state"
     );
 }

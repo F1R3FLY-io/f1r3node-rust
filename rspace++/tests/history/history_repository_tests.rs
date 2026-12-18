@@ -10,11 +10,9 @@ use rspace_plus_plus::rspace::errors::{HistoryError, RadixTreeError, RootError};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider::{hash, hash_from_vec};
 use rspace_plus_plus::rspace::history::checkpoint_writer::{CheckpointWriter, KvCheckpointWriter};
-use rspace_plus_plus::rspace::history::cold_gc::{ColdGc, NoopColdGc, leaves_from_roots};
-use rspace_plus_plus::rspace::history::cold_gc_lmdb::LmdbColdGc;
 use rspace_plus_plus::rspace::history::history::HistoryInstances;
 use rspace_plus_plus::rspace::history::history_reader::HistoryReader;
-use rspace_plus_plus::rspace::history::history_repository::HistoryRepository;
+use rspace_plus_plus::rspace::history::history_repository::{ColdSweep, HistoryRepository};
 use rspace_plus_plus::rspace::history::history_repository_impl::HistoryRepositoryImpl;
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::history::prune_guard::PruneGuard;
@@ -40,7 +38,9 @@ use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
 use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
 use shared::rust::ByteVector;
-use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
+use shared::rust::store::key_value_store::{
+    KeyPage, KeyValueStore, KvStoreError, SCAN_PAGE_LIMIT_MAX,
+};
 
 use crate::history::history_action_tests::{random_blake, zeros_blake};
 
@@ -743,10 +743,7 @@ async fn history_reader_generic_getters_return_inserted_values() {
 
 #[tokio::test]
 async fn reading_a_checkpointed_leaf_costs_one_leaf_store_lookup() {
-    let leaf_store = Arc::new(CountingStore {
-        inner: InMemoryKeyValueStore::new(),
-        lookups: AtomicUsize::new(0),
-    });
+    let leaf_store = Arc::new(CountingStore::new());
     let mut repo = create_empty_repository();
     repo.leaf_store = leaf_store.clone();
     let channel = "checkpointed-channel".to_string();
@@ -785,10 +782,7 @@ async fn reading_a_checkpointed_leaf_costs_one_leaf_store_lookup() {
 
 #[tokio::test]
 async fn exporting_a_checkpointed_state_costs_one_leaf_store_lookup_per_data_item() {
-    let leaf_store = Arc::new(CountingStore {
-        inner: InMemoryKeyValueStore::new(),
-        lookups: AtomicUsize::new(0),
-    });
+    let leaf_store = Arc::new(CountingStore::new());
     let mut stores = repository_over_in_memory_stores();
     stores.repo.leaf_store = leaf_store.clone();
     let next = stores
@@ -810,39 +804,15 @@ async fn exporting_a_checkpointed_state_costs_one_leaf_store_lookup_per_data_ite
     );
 }
 
-/// Issue #1319. The cold-store GC sweep deletes nothing because a root
-/// whose pin expires between the cold-GC retention advance and the
-/// history sweep gets its trie swept BEFORE its refcounts are
-/// decremented.
-///
-/// `do_checkpoint` pins every root it commits. The casper driver's
-/// retention set covers only the pre/post states of blocks above the
-/// state floor; intermediate roots (e.g., the checkpoint after a
-/// block's user deploys and before its `closeBlock` system deploy) are
-/// protected only by their pin. In the pass where such a pin expires,
-/// the pre-fix code called `cold_gc_advance_retention` first (seeing
-/// the pin, so the root does not retire) and then `prune_history_atomic`
-/// (which evicted the pin and swept the root's trie). The next pass
-/// retires the root but `leaves_from_roots` finds no leaves because the
-/// trie is gone — refcounts never reach zero and the sweep deletes
-/// nothing.
-///
-/// The fix evicts expired pins once per pass BEFORE the cold-GC advance,
-/// and passes the same post-eviction pin set to both the advance and
-/// the history sweep. That lets the retiring-root walk still read the
-/// trie, decrement leaves to zero, and the sweep delete them.
+/// `do_checkpoint` pins every root it commits; an intermediate root (the
+/// state between a block's user deploys and its `closeBlock`) is retained
+/// only by its pin. Once the pin ages out, the leaf only that root
+/// referenced must be swept, and the block's state must stay readable.
 #[tokio::test]
 async fn cold_gc_sweeps_a_leaf_only_an_expired_intermediate_root_referenced() {
     let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
-    let cold_gc = Arc::new(LmdbColdGc::new(
-        Arc::new(InMemoryKeyValueStore::new()),
-        Arc::new(InMemoryKeyValueStore::new()),
-    ));
     let mut repo = create_empty_repository();
     repo.leaf_store = leaf_store.clone();
-    repo.prune_guard = cold_gc.prune_guard().unwrap();
-    repo.cold_gc = cold_gc.clone();
-    let history = repo.history_kv_store.clone();
     let channel = "intermediate-channel".to_string();
     let replace = |d: Datum<String>| {
         HotStoreAction::Insert(InsertAction::InsertData(InsertData {
@@ -853,44 +823,30 @@ async fn cold_gc_sweeps_a_leaf_only_an_expired_intermediate_root_referenced() {
 
     let current = datum(2);
     let intermediate = repo.checkpoint(vec![replace(datum(1))]);
-    let block = intermediate.checkpoint(vec![replace(current.clone())]);
-    let intermediate_root = intermediate.root();
-    let block_root = block.root();
-    let intermediate_leaves =
-        leaves_from_roots(history.as_ref(), std::slice::from_ref(&intermediate_root)).unwrap();
-    let block_leaves =
-        leaves_from_roots(history.as_ref(), std::slice::from_ref(&block_root)).unwrap();
-    let only_intermediate: Vec<Blake2b256Hash> = intermediate_leaves
-        .difference(&block_leaves)
-        .cloned()
-        .collect();
+    let only_intermediate: Vec<ByteVector> = leaf_store.to_map().unwrap().into_keys().collect();
     assert_eq!(only_intermediate.len(), 1);
     let leaf = only_intermediate[0].clone();
+    let block = intermediate.checkpoint(vec![replace(current.clone())]);
+    let block_root = block.root();
 
-    let mut retired = 0;
     let mut deleted = 0;
     for _ in 0..6 {
         let pass = block.begin_prune_pass();
-        retired += block
-            .cold_gc_advance_retention(std::slice::from_ref(&block_root), &pass)
+        deleted += block
+            .prune_history_atomic_in_pass(
+                std::slice::from_ref(&block_root),
+                &pass,
+                ColdSweep::Delete,
+            )
             .unwrap()
-            .len();
-        block
-            .prune_history_atomic_in_pass(std::slice::from_ref(&block_root), &pass)
-            .unwrap();
-        deleted += block.cold_gc_sweep().unwrap().deleted;
+            .cold_deleted;
     }
 
-    assert_eq!(retired, 1, "the intermediate root must leave the retention set");
     assert_eq!(
-        (
-            cold_gc.refcount(&leaf).unwrap(),
-            deleted,
-            leaf_store.get_one(&leaf.bytes()).unwrap().is_some()
-        ),
-        (0, 1, false),
-        "the leaf only the expired intermediate root referenced must be swept: (refcount, \
-         deleted, still in cold store)"
+        (deleted, leaf_store.get_one(&leaf).unwrap().is_some()),
+        (1, false),
+        "the leaf only the expired intermediate root referenced must be swept: (deleted, still in \
+         cold store)"
     );
     assert_eq!(
         block
@@ -905,24 +861,20 @@ async fn cold_gc_sweeps_a_leaf_only_an_expired_intermediate_root_referenced() {
 #[tokio::test]
 async fn cold_gc_sweep_keeps_every_leaf_a_checkpoint_wrote() {
     let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
-    let cold_gc = Arc::new(LmdbColdGc::new(
-        Arc::new(InMemoryKeyValueStore::new()),
-        Arc::new(InMemoryKeyValueStore::new()),
-    ));
     let mut repo = create_empty_repository();
     repo.leaf_store = leaf_store.clone();
-    repo.prune_guard = cold_gc.prune_guard().unwrap();
-    repo.cold_gc = cold_gc;
     let inserts: Vec<_> = (0..20).map(insert_datum).collect();
     let next = repo.checkpoint(inserts.iter().map(|(action, _)| action.clone()).collect());
     let orphan = Blake2b256Hash::from_bytes(vec![0x44; 32]);
     leaf_store.put_one(orphan.bytes(), vec![0x99]).unwrap();
 
-    let report = next.cold_gc_sweep().unwrap();
+    let pass = next.begin_prune_pass();
+    let report = next
+        .prune_history_atomic_in_pass(&[next.root()], &pass, ColdSweep::Delete)
+        .unwrap();
 
-    assert!(!report.skipped_preconditions_not_met);
-    assert_eq!(report.scanned, 21);
-    assert_eq!(report.deleted, 1, "only the unreferenced leaf may be swept");
+    assert_eq!(report.cold_scanned, 21);
+    assert_eq!(report.cold_deleted, 1, "only the unreferenced leaf may be swept");
     assert!(leaf_store.get_one(&orphan.bytes()).unwrap().is_none());
     let reader = next.get_history_reader(&next.root()).unwrap().base();
     for (_, insert) in inserts {
@@ -930,9 +882,302 @@ async fn cold_gc_sweep_keeps_every_leaf_a_checkpoint_wrote() {
     }
 }
 
+#[tokio::test]
+async fn a_cold_sweep_without_delete_counts_what_it_would_remove() {
+    let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaf_store.clone();
+    let next = repo.checkpoint((0..5).map(|i| insert_datum(i).0).collect());
+    let orphan = Blake2b256Hash::from_bytes(vec![0x45; 32]);
+    leaf_store.put_one(orphan.bytes(), vec![0x99]).unwrap();
+
+    let pass = next.begin_prune_pass();
+    let report = next
+        .prune_history_atomic_in_pass(&[next.root()], &pass, ColdSweep::Count)
+        .unwrap();
+
+    assert_eq!((report.cold_scanned, report.cold_unreferenced, report.cold_deleted), (6, 1, 0));
+    assert!(leaf_store.get_one(&orphan.bytes()).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_pass_counts_a_trie_node_it_cannot_read_and_its_leaves_as_unreferenced() {
+    let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaf_store.clone();
+    let history = repo.history_kv_store.clone();
+    let next = repo.checkpoint(vec![insert_datum(1).0]);
+    let root = next.root();
+    history.delete(vec![root.bytes()]).unwrap();
+
+    let pass = next.begin_prune_pass();
+    let report = next
+        .prune_history_atomic_in_pass(std::slice::from_ref(&root), &pass, ColdSweep::Count)
+        .unwrap();
+
+    assert_eq!(
+        (report.missing_nodes, report.cold_unreferenced),
+        (1, 1),
+        "the unreadable root must be counted, and the leaf only it referenced is unreferenced"
+    );
+}
+
+#[tokio::test]
+async fn a_root_committed_while_the_cold_sweep_scans_keeps_its_leaves() {
+    let leaves = Arc::new(CountingStore::new());
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaves.clone();
+    let base: Repository = repo.checkpoint(vec![insert_datum(1).0]);
+    let pass = base.begin_prune_pass();
+    let (late_action, late) = insert_datum(2);
+    let writer = base.reset(&base.root()).unwrap();
+    let committed: Arc<Mutex<Option<Repository>>> = Arc::new(Mutex::new(None));
+    *leaves.before_scan.lock().unwrap() = Some(Box::new({
+        let committed = committed.clone();
+        move || {
+            *committed.lock().unwrap() = Some(writer.checkpoint(vec![late_action]));
+        }
+    }));
+
+    let report = base
+        .prune_history_atomic_in_pass(&[base.root()], &pass, ColdSweep::Delete)
+        .unwrap();
+
+    let late_repo = committed
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the writer ran mid-sweep");
+    assert_eq!(report.pins_mid_pass_added, 1);
+    assert_eq!(report.cold_deleted, 0);
+    assert_eq!(
+        late_repo
+            .get_history_reader(&late_repo.root())
+            .unwrap()
+            .base()
+            .get_data(&late.channel),
+        late.data
+    );
+}
+
+#[tokio::test]
+async fn a_root_repinned_after_the_pass_snapshot_keeps_its_cold_leaves() {
+    use rspace_plus_plus::rspace::history::radix_tree::{Item, empty_node, encode, hash_node};
+
+    let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let mut repo = create_empty_repository();
+    repo.leaf_store = leaf_store.clone();
+    let history = repo.history_kv_store.clone();
+    let guard = repo.prune_guard.clone();
+    let shared = Blake2b256Hash::from_bytes(vec![0x11; 32]);
+    let first_only = Blake2b256Hash::from_bytes(vec![0x22; 32]);
+    let second_only = Blake2b256Hash::from_bytes(vec![0x33; 32]);
+    let root_with = |unique: &Blake2b256Hash| {
+        let mut node = empty_node();
+        node[0] = Item::Leaf {
+            prefix: vec![0],
+            value: shared.bytes(),
+        };
+        node[1] = Item::Leaf {
+            prefix: vec![1],
+            value: unique.bytes(),
+        };
+        let hash = hash_node(&node);
+        history.put(vec![(hash.0.clone(), encode(&node))]).unwrap();
+        Blake2b256Hash::from_bytes(hash.0)
+    };
+    let first = root_with(&first_only);
+    let second = root_with(&second_only);
+    for leaf in [&shared, &first_only, &second_only] {
+        leaf_store.put_one(leaf.bytes(), vec![1]).unwrap();
+    }
+
+    let pass = repo.begin_prune_pass();
+    assert!(pass.pinned.is_empty());
+    {
+        let _writer = guard.enter_write();
+        guard.pin(first.clone());
+    }
+    let report = repo
+        .prune_history_atomic_in_pass(std::slice::from_ref(&second), &pass, ColdSweep::Delete)
+        .unwrap();
+
+    assert!(guard.pinned_snapshot().contains(&first));
+    assert_eq!(report.cold_deleted, 0);
+    for leaf in [&shared, &first_only, &second_only] {
+        assert!(leaf_store.get_one(&leaf.bytes()).unwrap().is_some());
+    }
+}
+
+type Repository = Box<dyn HistoryRepository<String, String, String, String> + Send + Sync>;
+
+struct ColdGcStores {
+    repo: HistoryRepositoryImpl<String, String, String, String>,
+    history: Arc<CountingStore>,
+    leaves: Arc<CountingStore>,
+}
+
+impl ColdGcStores {
+    fn reset(&self) {
+        self.history.reset();
+        self.leaves.reset();
+    }
+
+    fn largest_mutation(&self) -> usize {
+        [&self.history, &self.leaves]
+            .iter()
+            .map(|store| store.largest_mutation.load(Ordering::SeqCst))
+            .max()
+            .unwrap()
+    }
+}
+
+fn cold_gc_repository() -> ColdGcStores {
+    let history = Arc::new(CountingStore::new());
+    let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+    let history_store: Arc<dyn KeyValueStore> = history.clone();
+    let writer = Arc::new(KvCheckpointWriter {
+        history: history_store.clone(),
+        roots: roots_store.clone(),
+    });
+    let mut repo = empty_repository_over(history_store, roots_store, writer);
+    let leaves = Arc::new(CountingStore::new());
+    repo.leaf_store = leaves.clone();
+    ColdGcStores {
+        repo,
+        history,
+        leaves,
+    }
+}
+
+fn run_gc_pass(repo: &Repository, retained: &[Blake2b256Hash]) {
+    let pass = repo.begin_prune_pass();
+    repo.prune_history_atomic_in_pass(retained, &pass, ColdSweep::Delete)
+        .unwrap();
+}
+
+fn age_out_checkpoint_pins(repo: &Repository, retained: &[Blake2b256Hash]) {
+    for _ in 0..3 {
+        run_gc_pass(repo, retained);
+    }
+}
+
+fn history_reads_of_a_one_leaf_checkpoint_over(leaves: i32) -> usize {
+    let stores = cold_gc_repository();
+    let base = stores
+        .repo
+        .checkpoint((0..leaves).map(|i| insert_datum(i).0).collect());
+    stores.reset();
+    base.checkpoint(vec![insert_datum(leaves).0]);
+    stores.history.lookups.load(Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn a_checkpoint_under_cold_gc_reads_its_change_not_the_whole_state() {
+    let few = history_reads_of_a_one_leaf_checkpoint_over(200);
+    let many = history_reads_of_a_one_leaf_checkpoint_over(2_000);
+    assert!(
+        many < 2 * few,
+        "a checkpoint adding one leaf read {many} history nodes over a 2000-leaf state against \
+         {few} over a 200-leaf state"
+    );
+}
+
+fn history_reads_of_a_pass_retiring(retiring: i32) -> usize {
+    let stores = cold_gc_repository();
+    let churn = "churn-channel".to_string();
+    let mut head: Repository = stores
+        .repo
+        .checkpoint((0..2_000).map(|i| insert_datum(i).0).collect());
+    let mut roots = vec![head.root()];
+    for i in 0..retiring {
+        head =
+            head.checkpoint(vec![HotStoreAction::Insert(InsertAction::InsertData(InsertData {
+                channel: churn.clone(),
+                data: vec![datum(i)],
+            }))]);
+        roots.push(head.root());
+    }
+    age_out_checkpoint_pins(&head, &roots);
+    stores.reset();
+
+    run_gc_pass(&head, &[head.root()]);
+
+    let reads = stores.history.lookups.load(Ordering::SeqCst);
+    assert_eq!(
+        stores.leaves.inner.to_map().unwrap().len(),
+        2_001,
+        "the pass must leave exactly the retained root's leaves in the cold store"
+    );
+    reads
+}
+
+#[tokio::test]
+async fn a_pass_reads_the_distinct_state_not_one_full_trie_per_retiring_root() {
+    let few = history_reads_of_a_pass_retiring(8);
+    let many = history_reads_of_a_pass_retiring(64);
+    assert!(
+        many < 2 * few,
+        "a pass retiring 64 roots over a shared 2000-leaf state read {many} history nodes against \
+         {few} for 8 roots"
+    );
+}
+
+#[tokio::test]
+async fn a_pass_mutates_the_stores_one_bounded_page_at_a_time() {
+    let stores = cold_gc_repository();
+    let retiring = stores
+        .repo
+        .checkpoint((0..3_000).map(|i| insert_datum(i).0).collect());
+    let (kept_action, kept) = insert_datum(-1);
+    let retained = stores.repo.checkpoint(vec![kept_action]);
+    age_out_checkpoint_pins(&retained, &[retiring.root(), retained.root()]);
+    stores.reset();
+
+    run_gc_pass(&retained, &[retained.root()]);
+
+    let largest = stores.largest_mutation();
+    assert!(
+        largest <= SCAN_PAGE_LIMIT_MAX,
+        "retiring a 3000-leaf root made a single store mutation of {largest} keys; checkpoints \
+         wait on each one, so it must not exceed one {SCAN_PAGE_LIMIT_MAX}-key page"
+    );
+    assert_eq!(stores.leaves.inner.to_map().unwrap().len(), 1);
+    assert_eq!(
+        retained
+            .get_history_reader(&retained.root())
+            .unwrap()
+            .base()
+            .get_data(&kept.channel),
+        kept.data
+    );
+}
+
+type ScanHook = Box<dyn FnOnce() + Send>;
+
 struct CountingStore {
     inner: InMemoryKeyValueStore,
     lookups: AtomicUsize,
+    largest_mutation: AtomicUsize,
+    before_scan: Mutex<Option<ScanHook>>,
+}
+
+impl CountingStore {
+    fn new() -> Self {
+        Self {
+            inner: InMemoryKeyValueStore::new(),
+            lookups: AtomicUsize::new(0),
+            largest_mutation: AtomicUsize::new(0),
+            before_scan: Mutex::new(None),
+        }
+    }
+
+    fn reset(&self) {
+        self.lookups.store(0, Ordering::SeqCst);
+        self.largest_mutation.store(0, Ordering::SeqCst);
+    }
+
+    fn mutated(&self, keys: usize) { self.largest_mutation.fetch_max(keys, Ordering::SeqCst); }
 }
 
 impl KeyValueStore for CountingStore {
@@ -944,6 +1189,7 @@ impl KeyValueStore for CountingStore {
     }
 
     fn put(&self, kv_pairs: Vec<(ByteVector, ByteVector)>) -> Result<(), KvStoreError> {
+        self.mutated(kv_pairs.len());
         self.inner.put(kv_pairs)
     }
 
@@ -952,6 +1198,7 @@ impl KeyValueStore for CountingStore {
     }
 
     fn delete(&self, keys: Vec<ByteVector>) -> Result<usize, KvStoreError> {
+        self.mutated(keys.len());
         self.inner.delete(keys)
     }
 
@@ -960,6 +1207,7 @@ impl KeyValueStore for CountingStore {
         key: &ByteVector,
         expected: &ByteVector,
     ) -> Result<bool, KvStoreError> {
+        self.mutated(1);
         self.inner.delete_if_value(key, expected)
     }
 
@@ -972,6 +1220,14 @@ impl KeyValueStore for CountingStore {
         f: &mut dyn FnMut(ByteVector, ByteVector) -> Result<bool, KvStoreError>,
     ) -> Result<(), KvStoreError> {
         self.inner.iterate_while(f)
+    }
+
+    fn scan_key_page(&self, after: Option<&[u8]>, limit: usize) -> Result<KeyPage, KvStoreError> {
+        let hook = self.before_scan.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        self.inner.scan_key_page(after, limit)
     }
 
     fn clone_box(&self) -> Box<dyn KeyValueStore> { self.inner.clone_box() }
@@ -1121,7 +1377,6 @@ fn empty_repository_over(
         rspace_exporter: Arc::new(EmptyExporter),
         rspace_importer: Arc::new(EmptyImporter),
         prune_guard: Arc::new(PruneGuard::new()),
-        cold_gc: Arc::new(NoopColdGc),
         strict_missing_leaf: false,
         _marker: std::marker::PhantomData,
     }
@@ -1181,17 +1436,20 @@ impl TrieImporter for EmptyImporter {
     fn set_root(&self, _key: &KeyHash) { todo!() }
 }
 
-// --- prune_history_atomic -------------------------------------------------
+// --- prune pass -----------------------------------------------------------
 
-/// The atomic prune covers mark + sweep in one pass against the
-/// backing store. These tests pin the per-node correctness of
-/// `HistoryRepositoryImpl::prune_history_atomic` — the pre-#1045-fix
-/// code did mark and sweep in two separate steps, which admitted the
-/// race that could delete a new block's just-written trie nodes.
-mod prune_history_atomic {
+mod prune_pass {
+    use rspace_plus_plus::rspace::history::history_repository::HistoryPruneResult;
     use rspace_plus_plus::rspace::history::radix_tree::{Item, empty_node, encode, hash_node};
 
     use super::*;
+
+    fn prune<R>(repo: &R, retained_roots: &[Blake2b256Hash]) -> HistoryPruneResult
+    where R: HistoryRepository<String, String, String, String> + ?Sized {
+        let pass = repo.begin_prune_pass();
+        repo.prune_history_atomic_in_pass(retained_roots, &pass, ColdSweep::Count)
+            .expect("atomic prune")
+    }
 
     fn put_node(
         store: &Arc<dyn KeyValueStore>,
@@ -1244,9 +1502,7 @@ mod prune_history_atomic {
         let root_b = put_node(&history_store, &pointer_node(4, leaf_b.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
-        let result = repo
-            .prune_history_atomic(std::slice::from_ref(&root_a))
-            .expect("atomic prune");
+        let result = prune(&repo, std::slice::from_ref(&root_a));
 
         assert_eq!(result.marked, 3, "root_a + child_a + leaf_a");
         assert_eq!(result.swept, 2, "root_b and leaf_b are unreachable");
@@ -1273,9 +1529,7 @@ mod prune_history_atomic {
         let root_b = put_node(&history_store, &pointer_node(1, shared.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
-        let result = repo
-            .prune_history_atomic(&[root_a.clone(), root_b.clone()])
-            .expect("atomic prune");
+        let result = prune(&repo, &[root_a.clone(), root_b.clone()]);
 
         assert_eq!(result.marked, 3, "root_a, root_b, and shared counted once each");
         assert_eq!(result.swept, 0);
@@ -1302,9 +1556,7 @@ mod prune_history_atomic {
         let root = put_node(&history_store, &pointer_node(0, phantom_child));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
-        let result = repo
-            .prune_history_atomic(std::slice::from_ref(&root))
-            .expect("prune must tolerate a missing subtree, not panic");
+        let result = prune(&repo, std::slice::from_ref(&root));
 
         // The walk marks the root AND the phantom child hash (so a later
         // root referencing the same phantom short-circuits), but only the
@@ -1312,6 +1564,44 @@ mod prune_history_atomic {
         assert_eq!(result.marked, 2);
         assert_eq!(result.swept, 0);
         assert!(history_store.get_one(&root.bytes()).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_pass_whose_mark_reaches_a_missing_node_deletes_nothing() {
+        let history_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+        let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+        let leaf_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
+        let writer = Arc::new(KvCheckpointWriter {
+            history: history_store.clone(),
+            roots: roots_store.clone(),
+        });
+
+        let datum_key = vec![0xaa; 32];
+        let below_missing = put_node(&history_store, &leaf_node(0, vec![0x01], datum_key.clone()));
+        let (missing, _) = hash_node(&pointer_node(1, below_missing.bytes()));
+        let root = put_node(&history_store, &pointer_node(2, missing));
+        leaf_store.put_one(datum_key.clone(), vec![0x99]).unwrap();
+
+        let mut repo = empty_repository_over(history_store.clone(), roots_store, writer);
+        repo.leaf_store = leaf_store.clone();
+        let pass = repo.begin_prune_pass();
+        let result = repo
+            .prune_history_atomic_in_pass(std::slice::from_ref(&root), &pass, ColdSweep::Delete)
+            .expect("atomic prune");
+
+        assert_eq!(result.missing_nodes, 1);
+        assert_eq!(
+            (result.swept, result.cold_deleted),
+            (0, 0),
+            "a mark that stops at a missing node cannot tell what lies below it"
+        );
+        assert!(
+            history_store
+                .get_one(&below_missing.bytes())
+                .unwrap()
+                .is_some()
+        );
+        assert!(leaf_store.get_one(&datum_key).unwrap().is_some());
     }
 
     #[test]
@@ -1331,7 +1621,7 @@ mod prune_history_atomic {
         let n2 = put_node(&history_store, &pointer_node(1, n1.bytes()));
 
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
-        let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(&repo, &[]);
 
         assert_eq!(result.marked, 0);
         assert_eq!(result.swept, 2);
@@ -1344,7 +1634,7 @@ mod prune_history_atomic {
     /// This is the issue-#1061 race cause (2a): a block's new state root
     /// has been written to the trie store but the DAG has not yet caught
     /// up, so the casper-side `compute_gc_retention_roots` walk misses it.
-    /// `do_checkpoint` pins the new root; `prune_history_atomic` reads the
+    /// `do_checkpoint` pins the new root; the pass reads the
     /// pinned snapshot and marks it before sweeping.
     #[test]
     fn pinned_root_from_checkpoint_survives_sweep_with_unrelated_caller_set() {
@@ -1367,9 +1657,7 @@ mod prune_history_atomic {
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
         repo.prune_guard.pin(pinned_root.clone());
 
-        let result = repo
-            .prune_history_atomic(std::slice::from_ref(&dag_root))
-            .expect("atomic prune");
+        let result = prune(&repo, std::slice::from_ref(&dag_root));
 
         // Both subtrees survive: the caller supplied dag_root and the
         // pinned FIFO supplied pinned_root. The mark set covers all 4
@@ -1420,7 +1708,7 @@ mod prune_history_atomic {
         // Caller supplies no retention roots; only the pinned FIFO can
         // save the new state. Pre-#1061 the write would be swept and
         // the subsequent read would fail.
-        let result = next_repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(next_repo.as_ref(), &[]);
         assert!(
             result.marked >= 1,
             "pinned new root must mark at least itself (got {} marked)",
@@ -1487,7 +1775,7 @@ mod prune_history_atomic {
 
         // End-to-end: a sweep with an empty caller set sees the pin and
         // keeps the root.
-        let result = reset_repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(reset_repo.as_ref(), &[]);
         assert_eq!(result.marked, 1);
         assert_eq!(result.swept, 0);
         assert!(history_store.get_one(&empty.bytes()).unwrap().is_some());
@@ -1522,7 +1810,7 @@ mod prune_history_atomic {
         repo.prune_guard.pin(new_root.clone());
 
         // Caller supplies no roots — only the pinned FIFO retains.
-        let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(&repo, &[]);
 
         // The pinned new_root marks itself and the shared leaf; dead_root
         // is swept.
@@ -1573,7 +1861,7 @@ mod prune_history_atomic {
         // tolerant to small changes in the retention constant.
         let mut evicted_pass: Option<usize> = None;
         for pass in 1..=6 {
-            let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+            let result = prune(&repo, &[]);
             if history_store
                 .get_one(&doomed_root.bytes())
                 .unwrap()
@@ -1622,20 +1910,15 @@ mod prune_history_atomic {
         for _ in 0..8 {
             // Simulate a writer / replay pinning this same root every pass.
             repo.prune_guard.pin(root.clone());
-            let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+            let result = prune(&repo, &[]);
             assert_eq!(result.swept, 0, "refreshed pin must retain its subtree");
             assert!(history_store.get_one(&root.bytes()).unwrap().is_some());
             assert!(history_store.get_one(&leaf.bytes()).unwrap().is_some());
         }
     }
 
-    /// Issue #1098: `prune_history_atomic` returns the new observability
-    /// counters so the casper-side driver can log them. This test does
-    /// not assert exact values beyond basic shape — the unit tests on
-    /// `PruneGuard::begin_pass` and the batched sweep cover the exact
-    /// arithmetic.
     #[test]
-    fn prune_history_atomic_reports_pin_and_batch_counters() {
+    fn a_pass_reports_pin_and_batch_counters() {
         let history_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
         let roots_store: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
         let writer = Arc::new(KvCheckpointWriter {
@@ -1649,7 +1932,7 @@ mod prune_history_atomic {
         let repo = empty_repository_over(history_store.clone(), roots_store, writer);
         repo.prune_guard.pin(root.clone());
 
-        let result = repo.prune_history_atomic(&[]).expect("atomic prune");
+        let result = prune(&repo, &[]);
         assert_eq!(result.marked, 2);
         assert_eq!(result.swept, 0);
         assert_eq!(result.pins_initial, 1);
