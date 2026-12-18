@@ -1086,6 +1086,34 @@ jobs:
       || startsWith(github.base_ref, 'feature/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Scope: local file links plus repository-hosting URLs only.
+      # The broad exclude drops every http(s) URL; the includes add
+      # back github.com, raw.githubusercontent.com, and gitlab.com
+      # (lychee includes take precedence over excludes). Local file
+      # links are not http and are always checked. General-web URLs
+      # (DOIs, publisher portals, project sites) were removed from
+      # the blocking gate 2026-08-19: several domains answer GitHub
+      # runner IPs differently from developer machines, so results
+      # were vantage-dependent and not reproducible locally. The
+      # non-blocking external sweep runs with the 60h stability soak
+      # preflight instead. Fragment checking stays off: the repo
+      # carries pre-existing broken anchors in docs/theory/slashing;
+      # enable it after that debt is cleared. The accept list keeps
+      # 403/429 (rate limits, bot checks) and 503/504 (transient
+      # gateway states) from failing hosting-domain checks.
+      MARKDOWN_LINK_CHECK_ARGS: >-
+        --no-progress
+        --exclude-path '(^|/)history/[^/]+\.md$'
+        --exclude '^https?://'
+        --include '^https?://(www\.)?github\.com'
+        --include '^https?://raw\.githubusercontent\.com'
+        --include '^https?://(www\.)?gitlab\.com'
+        --max-retries 2
+        --retry-wait-time 5
+        --timeout 45
+        --accept 200..=299,403,429,503,504
+        './**/*.md'
     steps:
       - name: Checkout
         uses: actions/checkout@v5.1.0
@@ -1094,35 +1122,22 @@ jobs:
           persist-credentials: false
 
       - name: Link Checker
+        id: link_check
+        continue-on-error: true
         uses: lycheeverse/lychee-action@v2.9.0
         with:
-          # Scope: local file links plus repository-hosting URLs only.
-          # The broad exclude drops every http(s) URL; the includes add
-          # back github.com, raw.githubusercontent.com, and gitlab.com
-          # (lychee includes take precedence over excludes). Local file
-          # links are not http and are always checked. General-web URLs
-          # (DOIs, publisher portals, project sites) were removed from
-          # the blocking gate 2026-08-19: several domains answer GitHub
-          # runner IPs differently from developer machines, so results
-          # were vantage-dependent and not reproducible locally. The
-          # non-blocking external sweep runs with the 60h stability soak
-          # preflight instead. Fragment checking stays off: the repo
-          # carries pre-existing broken anchors in docs/theory/slashing;
-          # enable it after that debt is cleared. The accept list keeps
-          # 403/429 (rate limits, bot checks) and 503/504 (transient
-          # gateway states) from failing hosting-domain checks.
-          args: >-
-            --no-progress
-            --exclude-path '(^|/)history/[^/]+\.md$'
-            --exclude '^https?://'
-            --include '^https?://(www\.)?github\.com'
-            --include '^https?://raw\.githubusercontent\.com'
-            --include '^https?://(www\.)?gitlab\.com'
-            --max-retries 2
-            --retry-wait-time 5
-            --timeout 45
-            --accept 200..=299,403,429,503,504
-            './**/*.md'
+          args: ${{ env.MARKDOWN_LINK_CHECK_ARGS }}
+          fail: true
+
+      - name: Wait before retrying link checks
+        if: steps.link_check.outcome == 'failure'
+        run: sleep 15
+
+      - name: Retry link checks
+        if: steps.link_check.outcome == 'failure'
+        uses: lycheeverse/lychee-action@v2.9.0
+        with:
+          args: ${{ env.MARKDOWN_LINK_CHECK_ARGS }}
           fail: true
 
   # Each test job runs its crate's suite once, instrumented, and reports the
