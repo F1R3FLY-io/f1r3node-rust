@@ -4483,6 +4483,19 @@ tasks:
     acceptance:
       - "The workflow tests check that cancellation stops the coverage, Casper, and integration gates, including the integration gates for forks."
       - "On active runs, missing required coverage and failed test results still fail their checks."
+  - id: TASK-012-38
+    title: "Preserve capacity failures in soak reports and checkpoints"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/issue-1187-regression
+    pull_request: 1422
+    claimed_by: codex-session-soak-1187
+    claimed_at: 2026-12-18T04:08:25Z
+    notes: "PR #1422 fixes reporting for issue #1187. Cleanup admission accepted all 25 signed artifacts with zero gaps. The cause of the memory increase remains open."
+    acceptance:
+      - "The [soak harness](Glossary.md#soak-harness) reports passive p50 and p95 from current phase logs and compares eligible runs in the same series."
+      - "A failed or cancelled capacity check remains visible in checkpoints, including a recovered checkpoint, and fails the final verdict."
+      - "The maintainer signs the updated [cleanup evidence](designs/soak-cleanup-verification.md#operator-procedure). The cleanup admission check reports zero gaps."
 ---
 ```
 
