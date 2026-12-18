@@ -244,9 +244,17 @@ fork_ci = YAML.load_file("#{File.dirname(ci_path)}/ci-fork-pr.yml")
   check_gate(ci, job_name, "needs.pipeline.result != 'skipped'")
   check_gate(fork_ci, job_name, "github.event.pull_request.head.repo.fork == true")
 end
-link_condition = ci.dig("jobs", "markdown_link_check", "if").to_s
+link_job = ci.dig("jobs", "markdown_link_check")
+link_condition = link_job["if"].to_s
 fail_if(!link_condition.include?("github.event_name != 'pull_request'"), "Markdown link checks must run outside pull requests")
 fail_if(!link_condition.include?("github.base_ref"), "Markdown link checks must limit pull-request bases")
+link_steps = link_job.fetch("steps")
+first_link_check, link_retry = link_steps.select { |step| step["uses"].to_s.start_with?("lycheeverse/lychee-action@") }
+fail_if(first_link_check.nil? || link_retry.nil?, "Markdown Link Check must have an initial check and a retry")
+fail_if(first_link_check["continue-on-error"] != true, "The initial link check must allow the retry to run")
+fail_if(link_retry["if"] != "steps.#{first_link_check.fetch('id')}.outcome == 'failure'", "Retry link checks only after the initial check fails")
+fail_if(link_retry["continue-on-error"] == true || link_retry.dig("with", "fail") != true, "A failed retry must fail Markdown Link Check")
+fail_if(first_link_check["uses"] != link_retry["uses"] || first_link_check["with"] != link_retry["with"], "Both link checks must use the same action and inputs")
 
 # Deployment train setup (Phase 5): manual, default-branch only, one job
 # whose only write permission is actions (the optional ci.yml dispatch), no
