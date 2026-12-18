@@ -94,7 +94,6 @@ mod tests {
             mergeable_channels_gc_depth_buffer: 10,
             enable_block_store_gc: false,
             enable_history_pruning: false,
-            enable_cold_gc_bookkeeping: false,
             enable_cold_gc_sweep: false,
             synchrony_recovery_stall_window: Duration::from_secs(60),
             synchrony_recovery_cooldown: Duration::from_secs(20),

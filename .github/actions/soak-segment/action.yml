@@ -29,6 +29,9 @@ inputs:
   duration_seconds:
     description: Total budget for the whole run, not for this segment.
     required: true
+  capacity_outcome:
+    description: Outcome of the capacity escalation step for this run.
+    required: true
   target_ref:
     required: true
     description: Branch under test.
@@ -203,6 +206,7 @@ runs:
         SOAK_DIR: /tmp/merge-recovery-soak
         OUT_DIR: /tmp/merge-recovery-soak/checkpoint
         SOAK_STATUS: in_progress
+        CAPACITY_OUTCOME: ${{ inputs.capacity_outcome }}
         SOAK_KIND: ${{ inputs.kind }}
         SOAK_SERIES: ${{ inputs.gate == 'ca-release' && 'ca-release' || inputs.kind }}
         RUN_ID: ${{ github.run_id }}

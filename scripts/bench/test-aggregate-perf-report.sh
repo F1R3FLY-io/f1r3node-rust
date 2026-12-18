@@ -75,8 +75,11 @@ cat >"$TMP/recovered/.soak-checkpoint-state.json" <<'JSON'
 JSON
 SOAK_DIR="$TMP/recovered" OUT_DIR="$TMP/recovered-report" RUN_ID=9 RUN_ATTEMPT=2 \
 	SOAK_KIND=daily DURATION_SECONDS=1800 WINDOW_SECONDS=79200 RETRY_ATTEMPT=0 \
-	SOAK_STATUS=in_progress \
+	SOAK_STATUS=in_progress CAPACITY_OUTCOME=cancelled \
 	"$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.verdict == "in_progress" and .run.capacity_outcome == "cancelled"
+  and (.failures | length == 2 and any(. == "capacity escalation was cancelled"))' \
+	"$TMP/recovered-report/verdict.json" >/dev/null
 jq -e '
   .target_ref == "dev"
   and .target_sha == "fedcba9876543210"
@@ -280,18 +283,44 @@ jq -e '.run.kind == "daily" and .run.series == "daily"' \
 	"$TMP/large-baselined-report/weekly-summary.json" >/dev/null
 
 mkdir -p "$TMP/ca-release" "$TMP/ca-release-report"
-jq '.target_ref = "1111111111111111111111111111111111111111"' \
+jq '.target_ref = "1111111111111111111111111111111111111111"
+  | .finalization_p50_ms = 20000 | .finalization_p95_ms = 26000' \
 	"$TMP/passing/summary.json" >"$TMP/ca-release/summary.json"
 SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-report" RUN_ID=11 RUN_ATTEMPT=1 \
 	SOAK_KIND=weekend SOAK_SERIES=ca-release DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
-	RETRY_ATTEMPT=0 "$ROOT/scripts/bench/aggregate-perf-report.sh"
-jq -e '.run.kind == "weekend" and .run.series == "ca-release"' \
+	RETRY_ATTEMPT=0 CAPACITY_OUTCOME=success "$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.run.kind == "weekend" and .run.series == "ca-release" and .run.capacity_outcome == "success"
+  and .passive.finalization_p50_ms == 20000 and .passive.finalization_p95_ms == 26000
+  and .passive.finalization_p99_ms == null' \
 	"$TMP/ca-release-report/weekly-summary.json" >/dev/null
-jq -e '.run.series == "ca-release" and .bootstrap == true' \
+jq -e '.run.series == "ca-release" and .bootstrap == true and .verdict == "pass"' \
 	"$TMP/ca-release-report/verdict.json" >/dev/null
 jq -e '.label == "soak · ca-release"' "$TMP/ca-release-report/badge.json" >/dev/null
 jq -e '.baseline_lookup == "bootstrap"' "$TMP/ca-release-report/verdict.json" >/dev/null
 jq -e '.baseline_lookup == "found"' "$TMP/large-baselined-report/verdict.json" >/dev/null
+
+SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-checkpoint" RUN_ID=16 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend SOAK_SERIES=ca-release DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
+	SOAK_STATUS=in_progress CAPACITY_OUTCOME=failure "$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.run.series == "ca-release" and .run.capacity_outcome == "failure" and .passive.failures == 0' \
+	"$TMP/ca-release-checkpoint/weekly-summary.json" >/dev/null
+jq -e '.verdict == "in_progress" and .run.capacity_outcome == "failure"
+  and .failures == ["capacity escalation failed"]' "$TMP/ca-release-checkpoint/verdict.json" >/dev/null
+jq -e '.color == "orange" and (.message | contains("failing"))' "$TMP/ca-release-checkpoint/badge.json" >/dev/null
+grep -Fq 'FAIL: capacity escalation failed' "$TMP/ca-release-checkpoint/perf-report.md"
+
+SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-capacity-report" RUN_ID=16 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend SOAK_SERIES=ca-release DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
+	RETRY_ATTEMPT=0 CAPACITY_OUTCOME=failure BASELINE_JSON="$TMP/ca-release-report/weekly-summary.json" \
+	"$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.verdict == "regress" and .run.capacity_outcome == "failure"
+  and .baseline_run.series == "ca-release" and .baseline_lookup == "found"
+  and .failures == ["capacity escalation failed"]' "$TMP/ca-release-capacity-report/verdict.json" >/dev/null
+grep -q '^# CA Release Soak Benchmark Report$' "$TMP/ca-release-capacity-report/perf-report.md"
+grep -q 'FAIL: capacity escalation failed' "$TMP/ca-release-capacity-report/perf-report.md"
+grep -Fq '| finalization p95 (ms) | 26000 | 26000 |' "$TMP/ca-release-capacity-report/perf-report.md"
+jq -e '.warnings | any(contains("passive finalization p95 is unavailable"))' \
+	"$TMP/passing-report/verdict.json" >/dev/null
 
 mkdir -p "$TMP/lookup-soft-report"
 SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/lookup-soft-report" RUN_ID=14 RUN_ATTEMPT=1 \

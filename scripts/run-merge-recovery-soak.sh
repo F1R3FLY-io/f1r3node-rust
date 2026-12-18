@@ -1318,6 +1318,21 @@ iteration_finalization_latency() {
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
         return value
       }
+      /^  Phase [a-z_]+: inclusion p50=/ {
+        if (match($0, /, finalization p50=[0-9]+([.][0-9]+)?s p95=[0-9]+([.][0-9]+)?s,/)) {
+          split(substr($0, RSTART, RLENGTH), current, /[=s]+/)
+          p50 = current[2] + 0
+          p95 = current[4] + 0
+          if (p95 > 0 && p50 <= p95) {
+            if (current_phases == 0 || p95 > current_p95) {
+              current_p50 = p50
+              current_p95 = p95
+            }
+            current_phases++
+          }
+        }
+        next
+      }
       {
         deploys = trim($2)
         finalization = trim($5)
@@ -1340,6 +1355,8 @@ iteration_finalization_latency() {
       END {
         if (phases > 0)
           printf "%.0f %.0f %.0f %d\n", selected_p50 * 1000, selected_p95 * 1000, selected_p99 * 1000, phases
+        else if (current_phases > 0)
+          printf "%.0f %.0f null %d\n", current_p50 * 1000, current_p95 * 1000, current_phases
       }' "$iteration_dir/pytest.log" 2>/dev/null || true
 }
 
