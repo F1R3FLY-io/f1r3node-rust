@@ -75,8 +75,11 @@ cat >"$TMP/recovered/.soak-checkpoint-state.json" <<'JSON'
 JSON
 SOAK_DIR="$TMP/recovered" OUT_DIR="$TMP/recovered-report" RUN_ID=9 RUN_ATTEMPT=2 \
 	SOAK_KIND=daily DURATION_SECONDS=1800 WINDOW_SECONDS=79200 RETRY_ATTEMPT=0 \
-	SOAK_STATUS=in_progress \
+	SOAK_STATUS=in_progress CAPACITY_OUTCOME=cancelled \
 	"$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.verdict == "in_progress" and .run.capacity_outcome == "cancelled"
+  and (.failures | length == 2 and any(. == "capacity escalation was cancelled"))' \
+	"$TMP/recovered-report/verdict.json" >/dev/null
 jq -e '
   .target_ref == "dev"
   and .target_sha == "fedcba9876543210"
@@ -295,6 +298,16 @@ jq -e '.run.series == "ca-release" and .bootstrap == true and .verdict == "pass"
 jq -e '.label == "soak · ca-release"' "$TMP/ca-release-report/badge.json" >/dev/null
 jq -e '.baseline_lookup == "bootstrap"' "$TMP/ca-release-report/verdict.json" >/dev/null
 jq -e '.baseline_lookup == "found"' "$TMP/large-baselined-report/verdict.json" >/dev/null
+
+SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-checkpoint" RUN_ID=16 RUN_ATTEMPT=1 \
+	SOAK_KIND=weekend SOAK_SERIES=ca-release DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \
+	SOAK_STATUS=in_progress CAPACITY_OUTCOME=failure "$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.run.series == "ca-release" and .run.capacity_outcome == "failure" and .passive.failures == 0' \
+	"$TMP/ca-release-checkpoint/weekly-summary.json" >/dev/null
+jq -e '.verdict == "in_progress" and .run.capacity_outcome == "failure"
+  and .failures == ["capacity escalation failed"]' "$TMP/ca-release-checkpoint/verdict.json" >/dev/null
+jq -e '.color == "orange" and (.message | contains("failing"))' "$TMP/ca-release-checkpoint/badge.json" >/dev/null
+grep -Fq 'FAIL: capacity escalation failed' "$TMP/ca-release-checkpoint/perf-report.md"
 
 SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-capacity-report" RUN_ID=16 RUN_ATTEMPT=1 \
 	SOAK_KIND=weekend SOAK_SERIES=ca-release DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \

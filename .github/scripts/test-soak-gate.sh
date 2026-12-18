@@ -384,6 +384,15 @@ if grep -q "repos/example/repo/statuses/" "$TMP/gh.log"; then fail "a checkpoint
 
 ruby -ryaml -e '
   soak = YAML.load_file(ARGV[0])["jobs"]["soak"]["steps"]
+  segments = soak.select { |s| s["uses"] == "./ci-control/.github/actions/soak-segment" }
+  abort "expected five checkpoint segments and the final segment" unless segments.size == 6
+  segments.each do |seg|
+    abort "#{seg["name"]} does not pass the capacity outcome" unless seg.dig("with", "capacity_outcome") == "${{ steps.capacity.outcome }}"
+  end
+  action = YAML.load_file(ARGV[2])
+  abort "missing capacity outcome input" unless action.dig("inputs", "capacity_outcome")
+  checkpoint = action.dig("runs", "steps").find { |s| s["id"] == "aggregate" }
+  abort "checkpoint aggregation loses the capacity outcome" unless checkpoint.dig("env", "CAPACITY_OUTCOME") == "${{ inputs.capacity_outcome }}"
   (1..5).each do |n|
     seg = soak.find { |s| s["name"] == "Soak segment #{n}" } or abort "Soak segment #{n} not found"
     abort "segment #{n} does not pass the gate" unless seg.dig("with", "gate") == "${{ needs.schedule_gate.outputs.gate }}"
@@ -394,7 +403,7 @@ ruby -ryaml -e '
   abort "the gate checkpoint job does not run for gate runs" unless jobs.dig("gate_status", "if") == "inputs.gate != '"''"'"
   abort "the gate checkpoint job cannot post statuses" unless jobs.dig("gate_status", "permissions", "statuses") == "write"
   abort "the gate checkpoint job may deploy Pages" if jobs.dig("gate_status", "permissions", "pages")
-' "$WORKFLOW" "$ROOT/.github/workflows/soak-checkpoint-publish.yml" || fail "the gate checkpoint wiring is wrong"
+' "$WORKFLOW" "$ROOT/.github/workflows/soak-checkpoint-publish.yml" "$ROOT/.github/actions/soak-segment/action.yml" || fail "the gate checkpoint wiring is wrong"
 gate_kind_check="$(ruby -ryaml -e '
   step = YAML.load_file(ARGV[0])["jobs"]["gate_status"]["steps"].find { |s| s["name"] == "Download checkpoint" } or abort "no Download checkpoint step"
   abort "the step has no GATE" unless step.dig("env", "GATE") == "${{ inputs.gate }}"

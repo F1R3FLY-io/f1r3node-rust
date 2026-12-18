@@ -328,11 +328,10 @@ original start time and iteration numbering all continue and the run behaves as
 one continuous soak. Each segment except the last publishes what has happened so
 far.
 
-**A checkpoint carries no verdict.** It reports `status: in_progress`, and the
-dashboard shows `running · Nh of Mh` on the tab. A partial run has fewer
-iterations, a lower peak RSS and a throughput figure over a shorter window than
-the baseline it would be compared against, so a regression verdict at that point
-would measure the clock rather than the code.
+**A checkpoint reports progress and known failures.** The [soak harness](Glossary.md#soak-harness) keeps the verdict at `in_progress` until the run ends.
+If capacity escalation failed or was cancelled, the dashboard marks the run as failing even when all passive iterations passed.
+The latest checkpoint retains that failure if the runner stops before it uploads the final report.
+Performance comparisons wait until the run ends.
 
 **A checkpoint does not append to history.** The charts and table show completed
 runs only; a partial entry would double-count the night once the run finishes
