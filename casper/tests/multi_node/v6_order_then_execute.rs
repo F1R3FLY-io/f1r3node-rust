@@ -339,6 +339,67 @@ async fn a_deploy_above_the_block_demand_cap_is_refused_at_admission() {
     ));
 }
 
+#[tokio::test]
+async fn a_deploy_that_cannot_pay_for_parsing_its_term_is_refused_at_admission() {
+    use casper::rust::casper::{Casper, DeployError};
+    use casper::rust::v6::resource_policy::DEFAULT_DEMAND_CAP;
+    use rspace_plus_plus::rspace::history::Either;
+
+    let genesis = genesis().await;
+    let deploys = Deploys::new(&genesis);
+    let node = TestNode::create_v6_network_with_block_deploys(genesis, 1, 1)
+        .await
+        .unwrap()
+        .remove(0);
+
+    let offer = |offset: i64, term: String, phlo_limit: i64| {
+        construct_deploy::source_deploy(
+            term,
+            deploys.now + offset,
+            Some(phlo_limit),
+            None,
+            None,
+            None,
+            Some(deploys.shard_id.clone()),
+        )
+        .unwrap()
+    };
+    let padded = |len: usize| {
+        let term = format!("Nil // {}", "x".repeat(len - 7));
+        assert_eq!(term.len(), len);
+        term
+    };
+    let refusal = |result: Either<DeployError, _>| match result {
+        Either::Left(DeployError::ParsingError(reason)) => reason,
+        other => panic!("expected a parsing-cost refusal, got {:?}", other),
+    };
+
+    let reason = refusal(
+        node.casper
+            .deploy(offer(1, padded(2_000), 1_999), None)
+            .unwrap(),
+    );
+    assert!(
+        reason.starts_with("phlo_limit_below_parsing_cost:"),
+        "{reason}"
+    );
+
+    let over_cap = DEFAULT_DEMAND_CAP as usize + 1;
+    let reason = refusal(
+        node.casper
+            .deploy(offer(2, padded(over_cap), DEFAULT_DEMAND_CAP), None)
+            .unwrap(),
+    );
+    assert!(reason.contains("split it"), "{reason}");
+
+    assert!(matches!(
+        node.casper
+            .deploy(offer(3, padded(2_000), 100_000), None)
+            .unwrap(),
+        Either::Right(_)
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_lfb_follows_the_attested_canonical_roots_below_the_order_floor() {
     let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;

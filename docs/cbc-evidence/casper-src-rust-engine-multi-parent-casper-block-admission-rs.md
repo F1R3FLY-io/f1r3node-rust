@@ -39,3 +39,41 @@
   "evidence_files": {}
 }
 ```
+
+
+## Claim CLAIM-DEPLOY-PARSE-ADMISSION-001
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/engine/multi_parent_casper/block_admission.rs",
+    "commit": "a649a13b6",
+    "id": "casper-src-rust-engine-multi-parent-casper-block-admission-rs"
+  },
+  "claim": "CLAIM-DEPLOY-PARSE-ADMISSION-001 (docs/claims/deploy-parsing-cost-admission.md): admit_deploy refuses a deploy whose term costs more phlo to parse (1 phlo for each byte, the parsing_cost of the interpreter) than its phlo limit, with a ParsingError that starts with phlo_limit_below_parsing_cost:, and does not refuse a deploy for its parsing cost when the cost is at most the phlo limit.",
+  "adapter": "embedded",
+  "status": "pending",
+  "evidence": {
+    "kind": "property-and-regression-tests",
+    "ref": "docs/work-logs/task-1393-parsing-cost-admission-2026-12-18.md",
+    "counterexample": null,
+    "detail": "Binding tier only. Two unit tests in block_admission.rs and the protocol 7 regression test a_deploy_that_cannot_pay_for_parsing_its_term_is_refused_at_admission pass. Mutants (the call removed, < in place of <=, characters in place of bytes) fail 1 to 2 tests each. No TLA+ model, Rocq theorem, or Kani harness covers the claim. Sampled tests do not cover the whole term domain."
+  },
+  "waiver": null,
+  "verified_at": null,
+  "claim_id": "CLAIM-DEPLOY-PARSE-ADMISSION-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "e25633a0-359c-4d98-939b-2550f0d20dff",
+  "inputs": {
+    "artifact": "casper/src/rust/engine/multi_parent_casper/block_admission.rs",
+    "source_sha256": "2eb9d55c966e3ec5c8509a4ddb6642bc6845c30548149d1b53843861cc545886",
+    "claim": {
+      "path": "docs/claims/deploy-parsing-cost-admission.md",
+      "sha256": "3616a50e84dd8ad336145a4bba30ad7abf068328572da4f2f7f4d5e3fd449ae9"
+    }
+  },
+  "evidence_files": {
+    "docs/work-logs/task-1393-parsing-cost-admission-2026-12-18.md": "af3c2c1cb46b5319b1810a8800b939c3dfc2fd1314f680c7f1036b99e7873c19"
+  }
+}
+```
