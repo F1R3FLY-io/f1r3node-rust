@@ -30,6 +30,7 @@ pub enum StateItemsError {
     DataItemsCorrupted,
     InvalidDataItem(String),
     LastPathMismatch,
+    InvalidPageTake { page_size: i32, page_take: i32 },
 }
 
 impl std::fmt::Display for StateItemsError {
@@ -62,6 +63,14 @@ impl std::fmt::Display for StateItemsError {
                 f,
                 "RSpace Importer: Last path does not match the traversal of received history"
             ),
+            StateItemsError::InvalidPageTake {
+                page_size,
+                page_take,
+            } => write!(
+                f,
+                "RSpace Importer: Page take {} is outside the requested page size {}.",
+                page_take, page_size
+            ),
         }
     }
 }
@@ -69,6 +78,17 @@ impl std::fmt::Display for StateItemsError {
 pub struct RSpaceImporterInstance;
 
 impl RSpaceImporterInstance {
+    pub fn page_take(page_size: i32, page_take: i32) -> Result<i32, StateItemsError> {
+        match page_take {
+            0 => Ok(page_size),
+            take if (1..=page_size).contains(&take) => Ok(take),
+            _ => Err(StateItemsError::InvalidPageTake {
+                page_size,
+                page_take,
+            }),
+        }
+    }
+
     pub fn validate_state_items(
         history_items: &[(Blake2b256Hash, ByteVector)],
         data_items: &[(Blake2b256Hash, ByteVector)],
