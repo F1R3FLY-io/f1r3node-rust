@@ -255,6 +255,9 @@ fail_if(first_link_check["continue-on-error"] != true, "The initial link check m
 fail_if(link_retry["if"] != "steps.#{first_link_check.fetch('id')}.outcome == 'failure'", "Retry link checks only after the initial check fails")
 fail_if(link_retry["continue-on-error"] == true || link_retry.dig("with", "fail") != true, "A failed retry must fail Markdown Link Check")
 fail_if(first_link_check["uses"] != link_retry["uses"] || first_link_check["with"] != link_retry["with"], "Both link checks must use the same action and inputs")
+fail_if(first_link_check.dig("with", "args") != '${{ env.MARKDOWN_LINK_CHECK_ARGS }}', "Both link checks must use the shared Markdown link arguments")
+accepted = link_job.dig("env", "MARKDOWN_LINK_CHECK_ARGS").to_s.scan(/--accept\s+(\S+)/).flatten
+fail_if(accepted.size != 1 || accepted.first.split(",").sort != %w[200..=299 403 429 502 503 504], "Markdown Link Check must accept HTTP 502, 503 and 504 and reject 404 and 500")
 
 # Deployment train setup (Phase 5): manual, default-branch only, one job
 # whose only write permission is actions (the optional ci.yml dispatch), no

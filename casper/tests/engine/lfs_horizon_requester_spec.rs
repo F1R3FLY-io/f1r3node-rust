@@ -11,6 +11,10 @@ use futures::StreamExt;
 use models::rust::casper::protocol::casper_message::StoreItemsMessage;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::history::history_repository::HistoryRepositoryInstances;
+use rspace_plus_plus::rspace::hot_store_trie_action::{
+    HotStoreTrieAction, TrieInsertAction, TrieInsertBinaryProduce,
+};
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
 use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
 use rspace_plus_plus::rspace::state::instances::rspace_exporter_store::RSpaceExporterStore;
@@ -653,7 +657,37 @@ async fn a_lost_response_is_asked_again_with_backoff() {
     assert!(has_root(&root).unwrap());
 }
 
+fn state_with_a_leaf_before_two_branches(store: &RSpaceStore) -> Blake2b256Hash {
+    let repository = HistoryRepositoryInstances::<(), (), (), ()>::lmdb_repository(
+        store.history.clone(),
+        store.roots.clone(),
+        store.cold.clone(),
+    )
+    .unwrap();
+    let datum = |branch, index| {
+        let mut key = vec![0; 32];
+        key[0] = branch;
+        key[1] = index;
+        HotStoreTrieAction::TrieInsertAction(TrieInsertAction::TrieInsertBinaryProduce(
+            TrieInsertBinaryProduce {
+                hash: Blake2b256Hash::from_bytes(key),
+                data: vec![vec![branch, index]],
+            },
+        ))
+    };
+    repository
+        .do_checkpoint(vec![
+            datum(0, 0),
+            datum(1, 0),
+            datum(1, 1),
+            datum(2, 0),
+            datum(2, 1),
+        ])
+        .root()
+}
+
 fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreItemsMessage {
+    const ONE_NODE_BUDGET_BYTES: u64 = 320;
     let exporter = Arc::new(RSpaceExporterStore::create(
         store.history.clone(),
         store.cold.clone(),
@@ -663,7 +697,7 @@ fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreIt
         start_path.clone(),
         0,
         PAGE_SIZE,
-        4 << 20,
+        ONE_NODE_BUDGET_BYTES,
     )
     .expect("the server holds the path");
     let bytes = |items: Vec<(Blake2b256Hash, Vec<u8>)>| {
@@ -683,9 +717,10 @@ fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreIt
 
 #[tokio::test]
 async fn data_that_a_byte_bounded_chunk_leaves_out_is_asked_for_at_its_last_path() {
-    let fixture = TestFixture::new().await;
-    let root = genesis_root(&fixture);
-    let honest = export_chunks(&fixture.rspace_store, &root, EXPORT_PAGE).unwrap();
+    let server = private_store().await;
+    let root = state_with_a_leaf_before_two_branches(&server);
+    let honest = export_chunks(&server, &root, EXPORT_PAGE).unwrap();
+    assert_eq!(data_keys(&honest).len(), 5);
 
     let store = private_store().await;
     let (importer, has_root) = importer_and_has_root(&store);
@@ -710,12 +745,13 @@ async fn data_that_a_byte_bounded_chunk_leaves_out_is_asked_for_at_its_last_path
         Duration::from_secs(60),
     )
     .await;
-    let server = fixture.rspace_store.clone();
-    let truncated = Arc::new(Mutex::new(0usize));
-    let counted = truncated.clone();
-    serve(&fixture.rspace_store, &ops, items_tx, move |page| {
-        let bounded = byte_bounded_page(&server, &page.start_path);
-        *counted.lock().unwrap() += usize::from(bounded.page_take != 0);
+    let (path_tx, mut path_rx) = mpsc::unbounded_channel();
+    let source = server.clone();
+    serve(&server, &ops, items_tx, move |page| {
+        let bounded = byte_bounded_page(&source, &page.start_path);
+        if bounded.page_take != 0 && bounded.data_items.is_empty() && !page.data_items.is_empty() {
+            path_tx.send(bounded.last_path.clone()).unwrap();
+        }
         vec![bounded]
     });
 
@@ -726,7 +762,18 @@ async fn data_that_a_byte_bounded_chunk_leaves_out_is_asked_for_at_its_last_path
     assert!(error.is_none(), "sync failed: {:?}", error);
     assert!(final_state.expect("a final state").is_finished());
     assert!(has_root(&root).unwrap());
-    assert!(*truncated.lock().unwrap() > 0, "no chunk was truncated");
+    let path = path_rx.try_recv().expect("no chunk was truncated");
+    assert!(
+        ops.requests_for(&path) > 0,
+        "missing request at the last path"
+    );
     let imported = export_chunks(&store, &root, EXPORT_PAGE).unwrap();
-    assert_eq!(items_in(&imported), items_in(&honest));
+    assert_eq!(history_keys(&imported), history_keys(&honest));
+    let values = |chunks: &[StoreItemsMessage]| {
+        chunks
+            .iter()
+            .flat_map(|chunk| chunk.data_items.iter().cloned())
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    assert_eq!(values(&imported), values(&honest));
 }
