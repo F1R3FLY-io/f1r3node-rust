@@ -4496,6 +4496,19 @@ tasks:
       - "The [soak harness](Glossary.md#soak-harness) reports passive p50 and p95 from current phase logs and compares eligible runs in the same series."
       - "A failed or cancelled capacity check remains visible in checkpoints, including a recovered checkpoint, and fails the final verdict."
       - "The maintainer signs the updated [cleanup evidence](designs/soak-cleanup-verification.md#operator-procedure). The cleanup admission check reports zero gaps."
+  - id: TASK-012-39
+    title: "Make the Casper horizon requester test deterministic"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/1434-make-lfs-fixture-deterministic-harden-502-lychee
+    claimed_by: codex-session-lfs-1434
+    claimed_at: 2026-12-18T16:23:14Z
+    notes:
+      - "Issue #1434 tracks the intermittent truncation assertion in the test from PR #1334."
+      - "On macOS, the test passed 25 consecutive runs. Casper shard 1 of 2 passed all 1,113 tests twice."
+    acceptance:
+      - "The byte limit forces the exporter to omit a requested value. The requester uses the last path of that page to retrieve it."
+      - "The test verifies all imported values and passes repeatedly in isolation and in the Casper test shard."
 ---
 ```
 
