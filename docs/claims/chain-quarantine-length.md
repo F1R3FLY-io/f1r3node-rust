@@ -8,6 +8,7 @@ implementation_baseline: 3cc796622b5e21086d7b30d33818425fa1293458
 artifacts:
   - casper/src/main/resources/PoS.rhox
   - casper/src/rust/rholang/runtime.rs
+  - casper/src/rust/chain_parameters.rs
   - casper/src/rust/casper.rs
   - casper/tests/util/rholang/runtime_manager_test.rs
   - casper/tests/helper/test_node.rs
@@ -25,20 +26,20 @@ independent_acceptance: pending
 ## Scope
 
 [Issue #1111](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1111) concerns the source of the quarantine length returned by the epoch API.
-The PoS contract returns quarantine length as the sixth field of `getConsensusParameters`.
-Startup adopts all six parameters from one strict query and one decoder.
+The PoS contract returns the quarantine length as the `quarantineLength` entry of the `getChainParameters` map.
+The node reads all seven chain parameters from one strict query and checks each with `ChainParameters::checked`.
+The node has no local setting for these parameters.
 The standalone `getQuarantineLength` getter remains available.
 This changes the genesis contract: genesis must be regenerated.
-An existing five-field response is rejected; there is no second-query fallback.
-The existing legacy path for a completely absent consensus getter remains unchanged.
+A genesis without `getChainParameters` is rejected; there is no fallback.
 
 ## Required properties
 
 1. Startup reads the quarantine length at the post-state hash of the node's last finalized block.
-2. The adopted shard configuration contains the chain value, even when the local setting differs.
-3. A running node returns that adopted value through the epoch API.
+2. Consensus uses the chain value. No local setting can replace it.
+3. A running node returns the chain value through the epoch API.
    Finalized-block and explicit-block requests use the same source.
-4. Missing tuple fields, repeated results, non-integer fields, or out-of-range values produce an error.
+4. Missing map entries, repeated results, non-integer values, or out-of-range values produce an error.
    Runtime execution errors propagate.
 5. Integer conversion preserves every value representable by the existing `i32` configuration field, including zero.
 6. Reading parameters does not change the stored chain state.
@@ -103,8 +104,9 @@ The implementation and the mandatory proof requirement therefore remain separate
 
 ### Combined consensus query
 
-The current [verification report](../cbc-evidence/runs/chain-quarantine-1212-single-query/report.json)
+The [verification report](../cbc-evidence/runs/chain-quarantine-1212-single-query/report.json)
 and [source digests](../cbc-evidence/runs/chain-quarantine-1212-single-query/sources.sha256)
-bind the six-field PoS contract and shared decoder.
+bind the six-field `getConsensusParameters` contract that `getChainParameters` replaced.
+They do not bind the current contract. The binding needs a new evidence run.
 The abstract models are unchanged; their projection onto the combined result is documented in the formal package.
 Genesis must be regenerated for this contract revision.

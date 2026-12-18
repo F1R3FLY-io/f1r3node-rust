@@ -184,12 +184,7 @@ async fn block_carrying_again(
         &node.block_store,
         &parent_hashes,
         &latest_messages,
-        FtThreshold::from_ppm(
-            snapshot
-                .on_chain_state
-                .shard_conf
-                .fault_tolerance_threshold_ppm,
-        ),
+        FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm),
     )
     .await
     .expect("floor context");
@@ -214,12 +209,14 @@ async fn block_carrying_again(
         block_number,
         sender: validator_identity.public_key.clone(),
         seq_num,
+        committee: Vec::new(),
     };
     let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
         initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
             validator_identity.public_key.clone(),
             seq_num,
         ),
+        handoff_record: None,
     })];
     // `InvalidRepeatDeploy` is a signature-based check in
     // `validate::repeat_deploy` that runs before replay, so the receiver's
@@ -269,6 +266,7 @@ async fn block_carrying_again(
             post_state_hash: checkpoint.post_state_hash,
             bonds,
             block_number,
+            floor: None,
         },
         deploys: vec![carried.clone()],
         rejected_deploys: checkpoint.rejected_deploys,
@@ -276,6 +274,7 @@ async fn block_carrying_again(
         extra_bytes: Bytes::new(),
         applied_from_scope: checkpoint.applied_from_scope,
         merge_base: checkpoint.merge_base.unwrap_or_default(),
+        statements: Vec::new(),
     };
     let header = Header {
         parents_hash_list: parent_hashes,
@@ -310,7 +309,7 @@ async fn derived_floor(node: &TestNode, block: &BlockMessage) -> i64 {
         .await
         .expect("snapshot")
         .on_chain_state
-        .shard_conf
+        .chain
         .fault_tolerance_threshold_ppm;
     let latest_messages: BTreeMap<Validator, BlockHash> = block
         .justifications

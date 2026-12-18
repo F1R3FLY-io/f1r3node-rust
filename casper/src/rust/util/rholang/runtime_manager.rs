@@ -13,7 +13,8 @@ use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::block::state_hash::{StateHash, StateHashSerde};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
+    Bond, ClaimId, DeployData, Event, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
+    SystemDeployData,
 };
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::validator::Validator;
@@ -40,6 +41,7 @@ use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
 use shared::rust::ByteVector;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::rust::chain_parameters::ChainParameters;
 use crate::rust::errors::CasperError;
 use crate::rust::merging::block_index::BlockIndex;
 use crate::rust::metrics_constants::{
@@ -51,9 +53,8 @@ use crate::rust::metrics_constants::{
     RUNTIME_SPAWN_REPLAY_TIME_METRIC, RUNTIME_SPAWN_TIME_METRIC,
 };
 use crate::rust::rholang::replay_runtime::ReplayRuntimeOps;
-use crate::rust::rholang::runtime::{ConsensusParameters, ExploratoryCost, RuntimeOps};
+use crate::rust::rholang::runtime::{ExploratoryCost, FloorState, RuntimeOps};
 use crate::rust::util::bounded_cache::BoundedCache;
-use crate::rust::util::proto_util;
 use crate::rust::util::rholang::interpreter_util::MAX_PARENT_MERGE_SCOPE_BLOCKS;
 use crate::rust::util::rholang::replay_cache::{
     InMemoryReplayCache, ReplayCache, ReplayCacheEntry, ReplayCacheKey,
@@ -279,6 +280,16 @@ pub struct RuntimeManager {
     pub active_validators_cache: Arc<BoundedCache<StateHash, Vec<Validator>>>,
     pub bonds_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
     pub quarantined_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
+    pub floor_state_cache: Arc<BoundedCache<StateHash, FloorState>>,
+    pub recorded_epochs_cache: Arc<BoundedCache<StateHash, std::collections::BTreeSet<i64>>>,
+    pub committees_cache: Arc<BoundedCache<StateHash, std::collections::BTreeMap<i64, Vec<Bond>>>>,
+    /// The name PoS builds every vote channel on, fixed at genesis.
+    votes_root: Arc<std::sync::OnceLock<Par>>,
+    /// The votes each floor's state records, as this node has read them.
+    vote_tally: Arc<crate::rust::economics::vote_tally::VoteTally>,
+    /// The nays on overflow claims this node holds, which its proposer may
+    /// prove dishonest.
+    accusations: Arc<crate::rust::economics::dishonest_vote::Accusations>,
     /// Cache for merged parent post-state computation keyed by parent-set snapshot context.
     pub parents_post_state_cache:
         Arc<BoundedCache<ParentsPostStateCacheKey, ParentsPostStateCacheVal>>,
@@ -467,9 +478,12 @@ impl RuntimeManager {
         all_logs
     }
 
+    /// Every deploy may read the block's committee, so it is an input to the
+    /// post-state alongside the deploys themselves.
     fn replay_payload_hash(
         usr_processed: &[ProcessedDeploy],
         sys_processed: &[ProcessedSystemDeploy],
+        committee: &[Bond],
         is_genesis: bool,
     ) -> Vec<u8> {
         #[inline]
@@ -498,35 +512,27 @@ impl RuntimeManager {
             match psd {
                 ProcessedSystemDeploy::Succeeded { system_deploy, .. } => {
                     bytes.push(0);
-                    match system_deploy {
-                        SystemDeployData::Slash {
-                            evidence,
-                            issuer_public_key,
-                        } => {
-                            bytes.push(0);
-                            push_len_prefixed(
-                                &mut bytes,
-                                &proto_util::commitment_hash(&evidence.first),
-                            );
-                            push_len_prefixed(
-                                &mut bytes,
-                                &proto_util::commitment_hash(&evidence.second),
-                            );
-                            push_len_prefixed(&mut bytes, &issuer_public_key.bytes);
-                        }
-                        SystemDeployData::CloseBlockSystemDeployData => {
-                            bytes.push(1);
-                        }
-                        SystemDeployData::Empty => {
-                            bytes.push(2);
-                        }
-                    }
+                    push_len_prefixed(
+                        &mut bytes,
+                        &prost::Message::encode_to_vec(&SystemDeployData::to_proto(
+                            system_deploy.clone(),
+                        )),
+                    );
                 }
                 ProcessedSystemDeploy::Failed { error_msg, .. } => {
                     bytes.push(1);
                     push_len_prefixed(&mut bytes, error_msg.as_bytes());
                 }
             }
+        }
+        let seated: Vec<&Bond> = committee
+            .iter()
+            .filter(|bond| !bond.stake.is_zero())
+            .collect();
+        bytes.extend_from_slice(&(seated.len() as u64).to_le_bytes());
+        for bond in seated {
+            push_len_prefixed(&mut bytes, &bond.validator);
+            bytes.extend_from_slice(&bond.stake.to_wire());
         }
         bytes.push(u8::from(is_genesis));
         Blake2b256::hash(bytes)
@@ -762,6 +768,7 @@ impl RuntimeManager {
         // Block data used for mergeable key
         let sender = block_data.sender.clone();
         let seq_num = block_data.seq_num;
+        let committee = block_data.committee.clone();
 
         let (state_hash, usr_deploy_res, sys_deploy_res) = runtime_ops
             .compute_state(
@@ -805,7 +812,7 @@ impl RuntimeManager {
         if let Some(ref cache) = self.replay_cache {
             let all_logs = Self::collect_replay_logs(&usr_processed, &sys_processed);
             let replay_payload_hash =
-                Self::replay_payload_hash(&usr_processed, &sys_processed, false);
+                Self::replay_payload_hash(&usr_processed, &sys_processed, &committee, false);
 
             if !all_logs.is_empty() && all_logs.len() <= replay_cache_event_log_cap {
                 let key = ReplayCacheKey::new(
@@ -867,6 +874,7 @@ impl RuntimeManager {
         // Block data used for mergeable key
         let sender = block_data.sender.clone();
         let seq_num = block_data.seq_num;
+        let committee = block_data.committee.clone();
 
         let (state_hash, usr_deploy_res, sys_deploy_res) = runtime_ops
             .compute_state(
@@ -916,7 +924,7 @@ impl RuntimeManager {
         if let Some(ref cache) = self.replay_cache {
             let all_logs = Self::collect_replay_logs(&usr_processed, &sys_processed);
             let replay_payload_hash =
-                Self::replay_payload_hash(&usr_processed, &sys_processed, false);
+                Self::replay_payload_hash(&usr_processed, &sys_processed, &committee, false);
 
             if !all_logs.is_empty() && all_logs.len() <= replay_cache_event_log_cap {
                 let key = ReplayCacheKey::new(
@@ -1021,7 +1029,8 @@ impl RuntimeManager {
     ) -> Result<StateHash, CasperError> {
         let sender = block_data.sender.clone();
         let seq_num = block_data.seq_num;
-        let replay_payload_hash = Self::replay_payload_hash(&terms, &system_deploys, is_genesis);
+        let replay_payload_hash =
+            Self::replay_payload_hash(&terms, &system_deploys, &block_data.committee, is_genesis);
 
         // Step 1: Check replay cache (deterministic replay delta)
         let replay_cache_key = ReplayCacheKey::new(
@@ -1161,30 +1170,11 @@ impl RuntimeManager {
         Ok(computed)
     }
 
-    /// On-chain protocol fault-tolerance threshold (ppm) at `start_hash`, or
-    /// `None` when the chain's genesis predates the parameter. Read once at
-    /// casper construction (`hash_set_casper`) — not cached here.
-    pub async fn get_fault_tolerance_threshold_ppm(
-        &self,
-        start_hash: &StateHash,
-    ) -> Result<Option<i64>, CasperError> {
-        let runtime = self.spawn_runtime(start_hash).await?;
-        let mut runtime_ops = RuntimeOps::new(runtime);
-        runtime_ops
-            .get_fault_tolerance_threshold_ppm(start_hash)
-            .await
-    }
-
-    /// On-chain consensus parameters at `start_hash`, or `None` when the
-    /// chain's genesis predates them. Read once at casper construction
-    /// (`hash_set_casper`) — not cached here.
-    pub async fn get_consensus_parameters(
-        &self,
-        start_hash: &StateHash,
-    ) -> Result<Option<ConsensusParameters>, CasperError> {
-        let runtime = self.spawn_runtime(start_hash).await?;
-        let mut runtime_ops = RuntimeOps::new(runtime);
-        runtime_ops.get_consensus_parameters(start_hash).await
+    /// The parameters fixed at genesis, as the state at `hash` holds them.
+    /// Read once per casper construction and restore, so not cached here.
+    pub async fn chain_parameters(&self, hash: &StateHash) -> Result<ChainParameters, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).get_chain_parameters(hash).await
     }
 
     pub async fn compute_bonds(&self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
@@ -1196,6 +1186,119 @@ impl RuntimeManager {
         let mut runtime_ops = RuntimeOps::new(runtime);
         let computed = runtime_ops.compute_bonds(hash).await?;
         self.bonds_cache
+            .insert(hash.clone(), Arc::new(computed.clone()));
+        Ok(computed)
+    }
+
+    /// Cached per state hash: block creation, validation and finalization all
+    /// read the same floors. Only a successful read is memoized.
+    pub async fn floor_state(&self, hash: &StateHash) -> Result<Arc<FloorState>, CasperError> {
+        if let Some(cached) = self.floor_state_cache.get(hash) {
+            return Ok(cached);
+        }
+        let runtime = self.spawn_runtime(hash).await?;
+        let computed = Arc::new(RuntimeOps::new(runtime).get_floor_state(hash).await?);
+        self.floor_state_cache
+            .insert(hash.clone(), computed.clone());
+        Ok(computed)
+    }
+
+    pub async fn current_committee(&self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).current_committee(hash).await
+    }
+
+    pub async fn recorded_epochs(
+        &self,
+        hash: &StateHash,
+    ) -> Result<std::collections::BTreeSet<i64>, CasperError> {
+        if let Some(cached) = self.recorded_epochs_cache.get(hash) {
+            return Ok((*cached).clone());
+        }
+        let runtime = self.spawn_runtime(hash).await?;
+        let computed = RuntimeOps::new(runtime).recorded_epochs(hash).await?;
+        self.recorded_epochs_cache
+            .insert(hash.clone(), Arc::new(computed.clone()));
+        Ok(computed)
+    }
+
+    /// The votes this node has seen cast, which tell it where a floor's
+    /// records may have changed since an earlier floor.
+    pub fn vote_tally(&self) -> &crate::rust::economics::vote_tally::VoteTally { &self.vote_tally }
+
+    /// The nays on overflow claims this node holds.
+    pub fn accusations(&self) -> &crate::rust::economics::dishonest_vote::Accusations {
+        &self.accusations
+    }
+
+    /// The votes the state of the finalized block `floor`, numbered
+    /// `floor_number` with post-state `floor_state`, records on each of
+    /// `open`, the claims open there.
+    pub async fn recorded_at(
+        &self,
+        floor: &BlockHash,
+        floor_number: i64,
+        floor_state: &StateHash,
+        open: &[crate::rust::economics::claims::ClaimRecord],
+    ) -> Result<Arc<crate::rust::economics::vote_tally::Recorded>, CasperError> {
+        self.vote_tally
+            .at(self, floor, floor_number, floor_state, open)
+            .await
+    }
+
+    /// The vote `hash` records for each of `keys`, a member of an open claim's
+    /// electorate and that claim, as (sequence number, yea), or none while it
+    /// has not voted; read straight from the channels PoS writes.
+    pub async fn recorded_votes(
+        &self,
+        hash: &StateHash,
+        keys: &[(ClaimId, Validator)],
+    ) -> Result<Vec<Option<(i64, bool)>>, CasperError> {
+        let (ops, root) = self.vote_reader(hash).await?;
+        ops.recorded_votes(&root, keys).await
+    }
+
+    /// How many vote records `hash` holds for each of `keys`.
+    pub async fn vote_records_held(
+        &self,
+        hash: &StateHash,
+        keys: &[(ClaimId, Validator)],
+    ) -> Result<Vec<usize>, CasperError> {
+        let (ops, root) = self.vote_reader(hash).await?;
+        Ok(ops.vote_records_held(&root, keys).await)
+    }
+
+    async fn vote_reader(&self, hash: &StateHash) -> Result<(RuntimeOps, Par), CasperError> {
+        let mut ops = RuntimeOps::new(self.spawn_runtime(hash).await?);
+        if let Some(root) = self.votes_root.get() {
+            return Ok((ops, root.clone()));
+        }
+        let root = ops.votes_root(hash).await?;
+        let root = self.votes_root.get_or_init(|| root).clone();
+        // The root query ran in that runtime; the votes are read from `hash`
+        // as it stands.
+        Ok((RuntimeOps::new(self.spawn_runtime(hash).await?), root))
+    }
+
+    pub async fn handoff_records(
+        &self,
+        hash: &StateHash,
+        epochs: &[i64],
+    ) -> Result<std::collections::BTreeMap<i64, HandoffRecord>, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).handoff_records(hash, epochs).await
+    }
+
+    pub async fn committees(
+        &self,
+        hash: &StateHash,
+    ) -> Result<std::collections::BTreeMap<i64, Vec<Bond>>, CasperError> {
+        if let Some(cached) = self.committees_cache.get(hash) {
+            return Ok((*cached).clone());
+        }
+        let runtime = self.spawn_runtime(hash).await?;
+        let computed = RuntimeOps::new(runtime).committees(hash).await?;
+        self.committees_cache
             .insert(hash.clone(), Arc::new(computed.clone()));
         Ok(computed)
     }
@@ -1704,6 +1807,12 @@ impl RuntimeManager {
             )),
             bonds_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             quarantined_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            floor_state_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            recorded_epochs_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            committees_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            votes_root: Arc::default(),
+            vote_tally: Arc::default(),
+            accusations: Arc::default(),
             parents_post_state_cache: Arc::new(BoundedCache::new(
                 Self::MAX_PARENTS_POST_STATE_CACHE_ENTRIES,
             )),
@@ -1794,19 +1903,17 @@ impl RuntimeManager {
             exploratory_deploy_config,
             replay_lock,
             Arc::new(NoopColdGc),
-            false,
         )
     }
 
     /// Variant of [`create_with_history_config`][Self::create_with_history_config]
     /// that wires an explicit cold-store GC implementation (issue
-    /// #1181) and the issue #1225 `strict_missing_leaf` flag. The
-    /// production path reads `casper.enable_cold_gc_bookkeeping`:
-    /// when on, it opens the refcount + retention sub-DBs via
+    /// #1181). The production path reads
+    /// `casper.enable_cold_gc_bookkeeping`: when on, it opens the
+    /// refcount + retention sub-DBs via
     /// `rspace_store_manager::get_or_create_cold_gc_stores` and
     /// constructs an `LmdbColdGc`; when off (the default), it passes
-    /// `NoopColdGc` and no sub-DBs are opened. `strict_missing_leaf`
-    /// is wired from `casper.enable_strict_missing_leaf`.
+    /// `NoopColdGc` and no sub-DBs are opened.
     pub fn create_with_history_config_with_cold_gc(
         store: RSpaceStore,
         mergeable_store: MergeableStore,
@@ -1820,15 +1927,10 @@ impl RuntimeManager {
         exploratory_deploy_config: ExploratoryDeployConfig,
         replay_lock: Arc<ReplayLock>,
         cold_gc: Arc<dyn rspace_plus_plus::rspace::history::cold_gc::ColdGc>,
-        strict_missing_leaf: bool,
     ) -> (RuntimeManager, RhoHistoryRepository) {
-        let (rspace, replay_rspace) = RSpace::create_with_replay_and_cold_gc(
-            store,
-            Arc::new(Box::new(Matcher)),
-            cold_gc,
-            strict_missing_leaf,
-        )
-        .expect("Failed to create RSpaceWithReplay");
+        let (rspace, replay_rspace) =
+            RSpace::create_with_replay_and_cold_gc(store, Arc::new(Box::new(Matcher)), cold_gc)
+                .expect("Failed to create RSpaceWithReplay");
 
         let history_repo = rspace.get_history_repository();
 
@@ -1869,6 +1971,58 @@ mod tests {
     use tokio::sync::Semaphore;
 
     use super::{ExploratoryDeployConfig, ReplayLock, RuntimeManager, REPLAY_LOCK_PERMITS};
+
+    /// Each system-deploy outcome a block can record keys its replay apart,
+    /// and so does each committee its deploys may read; a member without
+    /// stake is not seated, so it does not.
+    #[test]
+    fn the_replay_key_tells_every_system_deploy_outcome_and_committee_apart() {
+        use models::rust::casper::protocol::casper_message::{
+            Bond, HandoffRecord, ProcessedSystemDeploy, SystemDeployData,
+        };
+
+        let succeeded = |system_deploy| ProcessedSystemDeploy::Succeeded {
+            event_list: Vec::new(),
+            system_deploy,
+        };
+        let record = |epoch| HandoffRecord {
+            epoch,
+            committee: Vec::new(),
+            commitments: Vec::new(),
+            unheard: Vec::new(),
+            handoff_proofs: Vec::new(),
+        };
+        let outcomes = [
+            succeeded(SystemDeployData::Empty),
+            succeeded(SystemDeployData::create_close(None)),
+            succeeded(SystemDeployData::create_close(Some(record(1)))),
+            succeeded(SystemDeployData::create_close(Some(record(2)))),
+            ProcessedSystemDeploy::Failed {
+                event_list: Vec::new(),
+                error_msg: String::new(),
+            },
+        ];
+        let member = |stake: u64| Bond {
+            validator: prost::bytes::Bytes::from_static(b"member"),
+            stake: stake.into(),
+        };
+        let committees = [vec![], vec![member(5)], vec![member(7)]];
+        let key = |outcome: &ProcessedSystemDeploy, committee: &[Bond]| {
+            RuntimeManager::replay_payload_hash(
+                &[],
+                std::slice::from_ref(outcome),
+                committee,
+                false,
+            )
+        };
+        let keys: std::collections::HashSet<Vec<u8>> = outcomes
+            .iter()
+            .flat_map(|outcome| committees.iter().map(move |committee| (outcome, committee)))
+            .map(|(outcome, committee)| key(outcome, committee))
+            .collect();
+        assert_eq!(keys.len(), outcomes.len() * committees.len());
+        assert_eq!(key(&outcomes[1], &[member(0)]), key(&outcomes[1], &[]));
+    }
 
     #[test]
     fn exploratory_deploy_config_rejects_non_positive_values() {

@@ -6,7 +6,7 @@ use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use crypto::rust::public_key::PublicKey;
 use models::rhoapi::Par;
 use models::rust::block_hash::BlockHash;
-use models::rust::casper::protocol::casper_message::EquivocationEvidence;
+use models::rust::casper::protocol::casper_message::SlashEvidence;
 use models::rust::utils::new_gstring_par;
 use rholang::rust::interpreter::rho_type::{Extractor, RhoBoolean, RhoNil, RhoString};
 use rspace_plus_plus::rspace::history::Either;
@@ -19,18 +19,18 @@ use crate::rust::util::rholang::system_deploy_util;
 
 #[derive(Clone)]
 pub struct SlashDeploy {
-    pub evidence: EquivocationEvidence,
+    pub evidence: SlashEvidence,
     pub pk: PublicKey,
     pub initial_rand: Blake2b512Random,
 }
 
 impl SlashDeploy {
     /// The slash `pk` issues in its block at `seq_num`.
-    pub fn new(evidence: EquivocationEvidence, pk: PublicKey, seq_num: i32) -> Self {
+    pub fn new(evidence: SlashEvidence, pk: PublicKey, seq_num: i32) -> Self {
         let initial_rand = system_deploy_util::generate_slash_deploy_random_seed(
             pk.bytes.clone(),
             seq_num,
-            &proto_util::commitment_hash(&evidence.first),
+            &proto_util::commitment_hash(evidence.cited()),
         );
         Self {
             evidence,
@@ -39,10 +39,10 @@ impl SlashDeploy {
         }
     }
 
-    /// The block the slash cites to PoS: the first of the evidence pair. Its
-    /// sender is the offender.
+    /// The block the slash cites to PoS: the offender's block its evidence
+    /// cites.
     pub fn cited_block_hash(&self) -> BlockHash {
-        proto_util::commitment_hash(&self.evidence.first)
+        proto_util::commitment_hash(self.evidence.cited())
     }
 }
 
@@ -78,7 +78,14 @@ impl SystemDeployTrait for SlashDeploy {
         }
     }
 
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn recorded_form(&self) -> models::rust::casper::protocol::casper_message::SystemDeployData {
+        models::rust::casper::protocol::casper_message::SystemDeployData::create_slash(
+            self.evidence.clone(),
+            self.pk.clone(),
+        )
+    }
+
+    fn label(&self) -> &'static str { "slash" }
 
     fn rand(&self) -> Blake2b512Random { self.initial_rand.clone() }
 
@@ -115,6 +122,7 @@ impl SystemDeployTrait for SlashDeploy {
 #[cfg(test)]
 mod tests {
     use models::rust::block_implicits::get_random_block_default;
+    use models::rust::casper::protocol::casper_message::EquivocationEvidence;
 
     use super::*;
 
@@ -122,14 +130,31 @@ mod tests {
     /// proposer, its sequence number and the cited block alone.
     #[test]
     fn the_seed_derives_from_the_proposer_the_seq_num_and_the_cited_block() {
-        let (a, b) = (get_random_block_default(), get_random_block_default());
+        let linked = || {
+            let mut block = get_random_block_default();
+            block.justifications = vec![
+                models::rust::casper::protocol::casper_message::Justification {
+                    validator: block.sender.clone(),
+                    latest_block_hash: block.block_hash.clone(),
+                },
+            ];
+            block
+        };
+        let (a, b) = (linked(), linked());
+        let link = |block| proto_util::evidence_link(block).expect("the block names its sender");
         let evidence = EquivocationEvidence {
             first: proto_util::block_commitment(&a),
             second: proto_util::block_commitment(&b),
+            first_link: link(&a),
+            second_link: link(&b),
         };
         let pk = PublicKey::from_bytes(&[0x07; 32]);
 
-        let deploy = SlashDeploy::new(evidence.clone(), pk.clone(), 42);
+        let deploy = SlashDeploy::new(
+            SlashEvidence::Equivocation(evidence.clone()),
+            pk.clone(),
+            42,
+        );
 
         assert_eq!(deploy.cited_block_hash(), proto_util::hash_block(&a));
         assert_eq!(
@@ -141,10 +166,12 @@ mod tests {
             )
         );
         let swapped = SlashDeploy::new(
-            EquivocationEvidence {
+            SlashEvidence::Equivocation(EquivocationEvidence {
                 first: evidence.second,
                 second: evidence.first,
-            },
+                first_link: evidence.second_link,
+                second_link: evidence.first_link,
+            }),
             pk,
             42,
         );

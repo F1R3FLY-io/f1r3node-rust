@@ -6,6 +6,7 @@ use std::sync::Arc;
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
+use casper::rust::chain_parameters::ChainParameters;
 use casper::rust::errors::CasperError;
 use casper::rust::util::rholang::interpreter_util;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
@@ -175,6 +176,7 @@ impl TestContext {
             max_seq_nums: HashMap::new(),
             on_chain_state: OnChainCasperState {
                 shard_conf: CasperShardConf::new(),
+                chain: ChainParameters::unset(),
                 bonds_map: HashMap::new(),
                 active_validators: Vec::new(),
             },
@@ -236,6 +238,7 @@ impl TestContext {
             block_number,
             sender: self.genesis_context.validator_pks()[0].clone(),
             seq_num,
+            committee: Vec::new(),
         };
 
         // Note: In Scala .attempt wraps result in Either[Throwable, T]
@@ -1027,6 +1030,7 @@ async fn validate_block_checkpoint_should_return_a_checkpoint_with_the_right_has
                 block_number: 0,
                 sender: ctx.genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
@@ -1154,6 +1158,7 @@ contract @"recursionTest"(@list) = {
                 block_number: 0,
                 sender: ctx.genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
@@ -1285,6 +1290,7 @@ async fn validate_block_checkpoint_should_pass_persistent_produce_test_with_caus
                 block_number: 0,
                 sender: ctx.genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
@@ -1412,6 +1418,7 @@ new loop, primeCheck, stdoutAck(`rho:io:stdoutAck`) in {
                 block_number: 0,
                 sender: ctx.genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
@@ -1531,6 +1538,7 @@ async fn validate_block_checkpoint_should_pass_tests_involving_races() {
                     block_number: (i + 1) as i64,
                     sender: ctx.genesis_context.validator_pks()[0].clone(),
                     seq_num: (i + 1),
+                    committee: Vec::new(),
                 };
 
                 let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
@@ -1640,6 +1648,7 @@ async fn validate_block_checkpoint_should_return_none_for_logs_containing_extra_
                 block_number: 0,
                 sender: ctx.genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
@@ -1781,6 +1790,7 @@ async fn validate_block_checkpoint_should_pass_map_update_test() {
                     block_number: (i + 1) as i64,
                     sender: ctx.genesis_context.validator_pks()[0].clone(),
                     seq_num: (i + 1),
+                    committee: Vec::new(),
                 };
 
                 let deploys_checkpoint = interpreter_util::compute_deploys_checkpoint(
@@ -2178,10 +2188,9 @@ fn prune_history(node: &TestNode) {
     let runtime_manager = Arc::new(node.runtime_manager.clone());
     let mut prune_conf = node.casper.casper_shard_conf().clone();
     prune_conf.enable_history_pruning = true;
-    prune_conf.max_parent_depth = 0;
     prune_conf.mergeable_channels_gc_depth_buffer = 0;
     for _ in 0..3 {
-        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf)
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf, 0)
             .expect("history pruning pass");
     }
 }

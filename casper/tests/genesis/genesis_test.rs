@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
-use casper::rust::genesis::contracts::proof_of_stake::ProofOfStake;
+use casper::rust::genesis::contracts::proof_of_stake::{LeakyBucketGenesis, ProofOfStake};
 use casper::rust::genesis::contracts::validator::Validator;
 use casper::rust::genesis::genesis::Genesis;
 use casper::rust::util::bonds_parser::BondsParser;
@@ -112,6 +112,7 @@ fn mk_casper_snapshot(dag: KeyValueDagRepresentation) -> CasperSnapshot {
         max_seq_nums: Default::default(),
         on_chain_state: OnChainCasperState {
             shard_conf: CasperShardConf::new(),
+            chain: casper::rust::chain_parameters::ChainParameters::unset(),
             bonds_map: HashMap::new(),
             active_validators: Vec::new(),
         },
@@ -240,6 +241,7 @@ async fn from_input_files(
             deploy_lifespan: 50,
             min_phlo_price: (0).into(),
             max_phlo_limit: 20_000_000,
+            leaky_bucket: LeakyBucketGenesis::SHIPPED,
             validators,
             pos_multi_sig_public_keys: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.to_vec(),
             pos_multi_sig_quorum: DEFAULT_POS_MULTI_SIG_PUBLIC_KEYS.len() as u32 - 1,
@@ -622,5 +624,51 @@ async fn genesis_from_input_files_should_parse_the_wallets_file_and_create_corre
         "genesis REV vault for {} must hold the wallets-file balance {}",
         KNOWN_REV_ADDRESS,
         KNOWN_BALANCE
+    );
+}
+
+/// Genesis's bonds are its committee, as every block's are: with fewer active
+/// slots than bonds, the validators PoS picked, not every bond.
+#[tokio::test]
+async fn genesis_bonds_are_the_committee_the_active_cap_picks() {
+    let mut parameters =
+        crate::util::genesis_builder::GenesisBuilder::build_genesis_parameters_with_defaults(
+            None, None,
+        );
+    parameters.2.proof_of_stake.number_of_active_validators = 2;
+    let genesis = crate::util::genesis_builder::GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("genesis");
+    let node = crate::helper::test_node::TestNode::create_network(
+        genesis.clone(),
+        1,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("network")
+    .remove(0);
+    let post_state = &genesis.genesis_block.body.state.post_state_hash;
+    let active = node
+        .runtime_manager
+        .get_active_validators(post_state)
+        .await
+        .expect("active validators");
+    let bonded: Vec<_> = genesis
+        .genesis_block
+        .body
+        .state
+        .bonds
+        .iter()
+        .map(|bond| bond.validator.clone())
+        .collect();
+
+    assert_eq!(active.len(), 2);
+    assert_eq!(
+        bonded.iter().collect::<std::collections::HashSet<_>>(),
+        active.iter().collect::<std::collections::HashSet<_>>()
     );
 }

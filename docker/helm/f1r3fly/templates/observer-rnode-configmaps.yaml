@@ -194,6 +194,10 @@ data:
     }
 
     casper {
+      {{- with $.Values.shardConfig.genesisBlockHash }}
+      genesis-block-hash = "{{ . }}"
+      {{- end }}
+
       # Block is considered as finalized if its fault tolerance is bigger than this value. For more info
       # https://github.com/rchain/rchain/blob/dev/casper/src/main/scala/coop/rchain/casper/SafetyOracle.scala
       fault-tolerance-threshold = 0.0

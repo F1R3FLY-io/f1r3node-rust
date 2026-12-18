@@ -558,7 +558,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             },
             Arc::new(ReplayLock::with_permits(validation_width + 2)),
             cold_gc,
-            conf.casper.enable_strict_missing_leaf,
         );
         tracing::debug!("[Setup] RuntimeManager created successfully");
         result
@@ -666,8 +665,30 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
     // Clone validator_identity for heartbeat (used by both proposer and heartbeat)
     let validator_identity_for_heartbeat = validator_identity_opt.clone();
 
+    // One instance per process: the proposer writes it, and the engine reads
+    // it to tell a restore that lost the key's record from one that did not.
+    let signing_record = validator_identity_opt
+        .as_ref()
+        .map(|validator_identity| {
+            let record_path = conf.casper.signing_record_path.as_ref().ok_or_else(|| {
+                CasperError::RuntimeError(
+                    "signing-record-path is required when a validator key is configured"
+                        .to_string(),
+                )
+            })?;
+            Ok::<_, CasperError>(Arc::new(casper::rust::signing_record::SigningRecord::open(
+                record_path,
+                &validator_identity.public_key.bytes,
+            )?))
+        })
+        .transpose()?;
+
     let proposer = validator_identity_opt.map(|validator_identity| {
         use crypto::rust::private_key::PrivateKey;
+
+        let signing_record = signing_record
+            .clone()
+            .expect("a validator key opens its signing record above");
 
         // Parse dummy deployer key from config
         let dummy_deploy_opt = conf
@@ -681,7 +702,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                 (private_key, "Nil".to_string())
             });
 
-        casper::rust::blocks::proposer::proposer::new_proposer(
+        Ok::<_, CasperError>(casper::rust::blocks::proposer::proposer::new_proposer(
             validator_identity,
             dummy_deploy_opt,
             runtime_manager.clone(),
@@ -693,8 +714,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             rp_conf.clone(),
             event_publisher.clone(),
             conf.casper.heartbeat_conf.enabled,
-        )
+            signing_record,
+        ))
     });
+    let proposer = proposer.transpose()?;
     match &proposer {
         Some(_) => info!("Proposer initialized"),
         None => info!("Running without proposer"),
@@ -826,6 +849,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             // Explicit parameters
             ingest,
             conf.casper.clone(),
+            signing_record,
             !conf.protocol_client.disable_lfs,
             conf.protocol_server.disable_state_exporter,
             heartbeat_signal_ref.clone(),
@@ -981,6 +1005,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
 
     // Clone proposer_state_ref_opt before passing to api_servers since we'll use it later for admin_web_api and return value
     let proposer_state_ref_opt_for_admin_web_api = proposer_state_ref_opt.clone();
+    let proposer_state_ref_opt_for_web_api = proposer_state_ref_opt.clone();
     let proposer_state_ref_opt_for_return = proposer_state_ref_opt.clone();
 
     let api_servers = APIServers::build(
@@ -994,7 +1019,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         transfer_unforgeable.clone(),
         conf.protocol_server.network_id.clone(),
         conf.casper.shard_name.clone(),
-        conf.casper.min_phlo_price.clone(),
         conf.casper.genesis_block_data.native_token_name.clone(),
         conf.casper.genesis_block_data.native_token_symbol.clone(),
         conf.casper.genesis_block_data.native_token_decimals,
@@ -1005,7 +1029,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         rp_conf_cell.clone(),
         rp_connections.clone(),
         node_discovery.clone(),
-        conf.casper.genesis_block_data.epoch_length,
         is_ready.clone(),
     );
 
@@ -1129,7 +1152,6 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             conf.dev_mode,
             conf.protocol_server.network_id.clone(),
             conf.casper.shard_name.clone(),
-            conf.casper.min_phlo_price.clone(),
             conf.casper.genesis_block_data.native_token_name.clone(),
             conf.casper.genesis_block_data.native_token_symbol.clone(),
             conf.casper.genesis_block_data.native_token_decimals,
@@ -1142,9 +1164,8 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             rp_connections.clone(),
             node_discovery.clone(),
             trigger_propose_f,
-            conf.casper.genesis_block_data.epoch_length,
-            conf.casper.genesis_block_data.quarantine_length,
             is_ready.clone(),
+            proposer_state_ref_opt_for_web_api,
         )
     };
 
@@ -1191,10 +1212,9 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                     tokio::time::sleep(gc_interval).await;
 
                     // The GC anchors deletion on a finalized floor, so it must
-                    // run on the SAME shard conf as consensus — the running
-                    // casper's (chain-adopted at hash_set_casper), never a
-                    // second locally-derived copy. No casper yet = no floor to
-                    // anchor on; skip the pass.
+                    // run on the chain's parameters, as the running casper
+                    // read them. No casper yet = no floor to anchor on; skip
+                    // the pass.
                     let engine = gc_engine_cell.get().await;
                     let Some(gc_casper) = engine.with_casper() else {
                         tracing::debug!(
@@ -1202,7 +1222,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                         );
                         return Ok(());
                     };
-                    let gc_casper_shard_conf = gc_casper.casper_shard_conf().clone();
+                    let gc_horizon = mergeable_channels_gc::GcHorizon::of(
+                        gc_casper.casper_shard_conf(),
+                        gc_casper.chain_parameters(),
+                    );
                     let gc_effective_anchor = gc_casper.effective_anchor_handle();
 
                     loop {
@@ -1219,7 +1242,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                                             &gc_block_dag_storage,
                                             &gc_block_store,
                                             &gc_runtime_manager,
-                                            &gc_casper_shard_conf,
+                                            &gc_horizon,
                                             &gc_effective_anchor,
                                         ))
                                         .map_err(|e| CasperError::RuntimeError(e.to_string()))
@@ -1232,7 +1255,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                                     &gc_block_dag_storage,
                                     &gc_block_store,
                                     &gc_runtime_manager,
-                                    &gc_casper_shard_conf,
+                                    &gc_horizon,
                                     &gc_effective_anchor,
                                 )
                                 .await
@@ -1257,7 +1280,8 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                     let history_gc_dag = gc_block_dag_storage
                         .get_representation()
                         .map_err(|e| CasperError::RuntimeError(e.to_string()))?;
-                    let history_gc_conf = gc_casper_shard_conf.clone();
+                    let history_gc_conf = gc_casper.casper_shard_conf().clone();
+                    let history_gc_depth = gc_casper.chain_parameters().max_parent_depth;
                     let history_gc_runtime = gc_runtime_manager.clone();
                     let history_gc_block_store = gc_block_store.clone();
                     match tokio::runtime::Handle::try_current() {
@@ -1271,6 +1295,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                                     &history_gc_block_store,
                                     &history_gc_runtime,
                                     &history_gc_conf,
+                                    history_gc_depth,
                                 )
                                 .map_err(|e| CasperError::RuntimeError(e.to_string()))
                             })?;
@@ -1281,6 +1306,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                                 &history_gc_block_store,
                                 &history_gc_runtime,
                                 &history_gc_conf,
+                                history_gc_depth,
                             )
                             .map_err(|e| CasperError::RuntimeError(e.to_string()))?;
                         }

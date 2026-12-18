@@ -154,7 +154,6 @@ fn cold_gc_sweeps_physical_rows_without_decoding() {
             Arc::new(env.create_store()),
             store.clone(),
             gc,
-            true,
         ).unwrap();
         let untracked_key = fixture(2, vec![255; 8192], true).0;
         store

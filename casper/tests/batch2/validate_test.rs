@@ -2951,7 +2951,7 @@ async fn block_summary_validation_should_short_circuit_after_first_invalidity() 
             "root",
             i32::MAX,
             max_number_of_parents,
-            i32::MAX, // max_parent_depth: disable depth check for this test
+            i32::MAX, // max_parent_depth: wider than this chain
             &block_store,
             &runtime_manager,
             false,
@@ -3503,22 +3503,18 @@ async fn bonds_cache_validation_should_succeed_on_a_valid_block_and_fail_on_modi
         let result_valid = Validate::bonds_cache(&genesis, &runtime_manager).await;
         assert_eq!(result_valid, Either::Right(ValidBlock::Valid));
 
-        let modified_bonds = vec![];
+        let mut duplicated = genesis.body.state.bonds.clone();
+        duplicated.push(duplicated[0].clone());
+        for modified_bonds in [vec![], duplicated] {
+            let mut modified_genesis = genesis.clone();
+            modified_genesis.body.state.bonds = modified_bonds;
 
-        let mut modified_post_state = genesis.body.state.clone();
-        modified_post_state.bonds = modified_bonds;
-
-        let mut modified_body = genesis.body.clone();
-        modified_body.state = modified_post_state;
-
-        let mut modified_genesis = genesis.clone();
-        modified_genesis.body = modified_body;
-
-        let result_invalid = Validate::bonds_cache(&modified_genesis, &runtime_manager).await;
-        assert_eq!(
-            result_invalid,
-            Either::Left(BlockError::Invalid(InvalidBlock::InvalidBondsCache))
-        );
+            let result_invalid = Validate::bonds_cache(&modified_genesis, &runtime_manager).await;
+            assert_eq!(
+                result_invalid,
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidBondsCache))
+            );
+        }
     })
     .await
 }
@@ -4003,63 +3999,6 @@ async fn parent_validation_should_exempt_genesis_from_depth_check() {
     .await
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn parent_validation_should_skip_depth_check_when_max_parent_depth_is_unlimited() {
-    with_storage(|mut block_store, mut block_dag_storage| async move {
-        let v0 = generate_validator(Some("Validator0"));
-        let bonds = vec![Bond {
-            validator: v0.clone(),
-            stake: 10.into(),
-        }];
-
-        // Chain of 7 blocks. Max block_number = 6, latest_block_number() returns 7.
-        let chain = build_linear_chain(
-            &mut block_store,
-            &mut block_dag_storage,
-            7,
-            bonds.clone(),
-            v0.clone(),
-        );
-        let genesis = chain[0].clone();
-        let parent_at_depth_6 = chain[1].clone(); // depth=7-1=6
-
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
-
-        let test_block = build_block(
-            vec![parent_at_depth_6.block_hash.clone()],
-            Some(v0.clone()),
-            now,
-            Some(bonds.clone()),
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(7),
-        );
-
-        let dag = block_dag_storage
-            .get_representation()
-            .expect("dag representation");
-        let mut casper_snapshot = mk_casper_snapshot(dag);
-
-        // depth=5 but max_parent_depth=i32::MAX → check skipped, passes regardless
-        let result = Validate::parents(
-            &test_block,
-            &genesis,
-            &mut casper_snapshot,
-            -1,
-            i32::MAX,
-            true, // disable_validator_progress_check (isolate depth check)
-        );
-        assert_eq!(result, Either::Right(ValidBlock::Valid));
-    })
-    .await
-}
-
 /// C12 (GuardBridge `honest_forkchoice_parents_validate` / `capped_parents_validate`):
 /// `Validate::parents` is the receive-side mirror of the proposer's `filter_deep_parents`.
 /// Depth is the SPREAD of the block's own parents: a pair spread within
@@ -4176,7 +4115,7 @@ async fn parent_validation_enforces_max_parent_depth_horizon() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn bonds_cache_from_floor_uses_floor_state_for_child_block_bonds() {
+async fn floor_packaging_checks_the_committed_floor_and_the_floor_committee() {
     with_storage(|mut block_store, mut block_dag_storage| async move {
         let context = GenesisBuilder::new()
             .build_genesis_with_parameters(None)
@@ -4261,31 +4200,57 @@ async fn bonds_cache_from_floor_uses_floor_state_for_child_block_bonds() {
                 .expect("dag representation"),
         );
 
-        let result_valid = Validate::bonds_cache_from_floor(
-            &child,
+        let ctx = casper::rust::finality::floor_context::FloorContext::derive(
+            &snapshot.dag,
             &block_store,
-            &snapshot,
-            &runtime_manager,
-            None,
+            &child.header.parents_hash_list,
+            &child
+                .justifications
+                .iter()
+                .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
+                .collect(),
+            casper::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm,
+            ),
         )
-        .await;
-        assert_eq!(result_valid, Either::Right(ValidBlock::Valid));
+        .await
+        .expect("the child's floor derives");
+        let mut child = child;
+        child.body.state.floor = Some(ctx.committed());
+        let packaging = |block: BlockMessage| {
+            let (runtime_manager, ctx) = (&runtime_manager, &ctx);
+            async move { Validate::floor_packaging(&block, runtime_manager, Some(ctx)).await }
+        };
 
-        let mut modified_child = child.clone();
-        modified_child.body.state.bonds = Vec::new();
-
-        let result_invalid = Validate::bonds_cache_from_floor(
-            &modified_child,
-            &block_store,
-            &snapshot,
-            &runtime_manager,
-            None,
-        )
-        .await;
         assert_eq!(
-            result_invalid,
-            Either::Left(BlockError::Invalid(InvalidBlock::InvalidBondsCache))
+            packaging(child.clone()).await,
+            Either::Right(ValidBlock::Valid)
         );
+
+        let mut wrong_frontier = child.clone();
+        if let Some(floor) = wrong_frontier.body.state.floor.as_mut() {
+            floor.frontier_number += 1;
+        }
+        let mut no_floor = child.clone();
+        no_floor.body.state.floor = None;
+        for block in [wrong_frontier, no_floor] {
+            assert_eq!(
+                packaging(block).await,
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidFloor))
+            );
+        }
+
+        let mut wrong_bonds = child.clone();
+        wrong_bonds.body.state.bonds = Vec::new();
+        let mut duplicated_bond = child.clone();
+        let first = duplicated_bond.body.state.bonds[0].clone();
+        duplicated_bond.body.state.bonds.push(first);
+        for block in [wrong_bonds, duplicated_bond] {
+            assert_eq!(
+                packaging(block).await,
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidBondsCache))
+            );
+        }
     })
     .await
 }
@@ -4489,14 +4454,11 @@ async fn justification_regressions_use_the_signed_predecessor_during_catch_up() 
             (&sender, &candidate),
             (&peer, &peer_later),
         ]);
-        for block in [&peer_later, &sender_later] {
+        // A node holds a sender's later block only with the chain below it,
+        // the candidate included.
+        for block in [&peer_later, &candidate, &sender_later] {
             storage.insert(block, InsertMode::Normal).unwrap();
         }
-        assert!(!storage
-            .get_representation()
-            .unwrap()
-            .contains(&candidate.block_hash)
-            .unwrap());
         assert_eq!(
             check(&candidate, &storage),
             Either::Right(ValidBlock::Valid)

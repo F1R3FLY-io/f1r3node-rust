@@ -12,6 +12,7 @@ use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::casper::{
     Casper, CasperShardConf, CasperSnapshot, DeployError, IncomingValidation, MultiParentCasper,
 };
+use casper::rust::chain_parameters::ChainParameters;
 use casper::rust::engine::engine::Engine;
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::errors::CasperError;
@@ -45,7 +46,7 @@ use shared::rust::dag::observation_work::{
 };
 use shared::rust::store::key_value_store::KeyValueStore;
 
-const STORES: [&str; 19] = [
+const STORES: [&str; 21] = [
     "block-metadata",
     "latest-messages",
     "dag-equivocations-v1",
@@ -56,6 +57,8 @@ const STORES: [&str; 19] = [
     "carrier-index",
     "carrier-index-seeds",
     "carrier-index-meta",
+    "committee-handoffs-v1",
+    "statements-v1",
     "genesis-hash",
     "blocks",
     "blocks-approved",
@@ -178,16 +181,13 @@ impl Fixture {
 
     fn casper(&self, supported: bool) -> Arc<AttachedCasper> {
         let mut conf = CasperShardConf::new();
-        conf.fault_tolerance_threshold_ppm = 1_000_000;
-        conf.fault_tolerance_threshold = -1.0;
-        conf.max_parent_depth = 12;
         conf.max_number_of_parents = 100;
-        conf.deploy_lifespan = 50;
         Arc::new(AttachedCasper {
             dag: self.dag.clone(),
             blocks: self.blocks.clone(),
             approved: self.chain[0].clone(),
             conf,
+            chain: observed_chain(),
             binding: OnceLock::new(),
             supported,
         })
@@ -231,12 +231,48 @@ struct AttachedCasper {
     blocks: KeyValueBlockStore,
     approved: BlockMessage,
     conf: CasperShardConf,
+    chain: ChainParameters,
     binding: OnceLock<ObserverBinding>,
     supported: bool,
 }
 
+/// The parameters the observed fixtures run under.
+fn observed_chain() -> ChainParameters {
+    let mut chain = ChainParameters::unset();
+    chain.fault_tolerance_threshold_ppm = 1_000_000;
+    chain.max_parent_depth = 12;
+    chain.deploy_lifespan = 50;
+    chain
+}
+
 #[async_trait]
 impl MultiParentCasper for AttachedCasper {
+    fn recovery_intent(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>
+    {
+        Ok(None)
+    }
+
+    fn note_recovery_intent(
+        &self,
+        _: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
+    async fn recovery_progress(
+        &self,
+    ) -> Result<
+        Option<(
+            models::rust::casper::protocol::casper_message::RecoveryState,
+            casper::rust::recovery::RecoveryProgress,
+        )>,
+        CasperError,
+    > {
+        Ok(None)
+    }
+
     fn attach_observer(
         &self,
         binding: ObserverBinding,
@@ -251,6 +287,7 @@ impl MultiParentCasper for AttachedCasper {
             self.dag.clone(),
             self.blocks.clone(),
             &self.conf,
+            &self.chain,
             &self.approved,
         ))
     }
@@ -271,6 +308,8 @@ impl MultiParentCasper for AttachedCasper {
         panic!("observer invoked consensus")
     }
     fn casper_shard_conf(&self) -> &CasperShardConf { panic!("observer invoked consensus") }
+
+    fn chain_parameters(&self) -> &ChainParameters { panic!("observer invoked consensus") }
     fn get_validator(&self) -> Option<ValidatorIdentity> {
         panic!("observer read validator identity")
     }
@@ -296,6 +335,9 @@ impl MultiParentCasper for AttachedCasper {
 impl Casper for AttachedCasper {
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
         panic!("observer invoked the production snapshot")
+    }
+    fn bucket_view(&self) -> std::sync::Arc<casper::rust::economics::bucket_view::BucketView> {
+        panic!("observer invoked consensus")
     }
     fn dag_contains(&self, _: &BlockHash) -> Result<bool, CasperError> {
         panic!("observer invoked consensus")
@@ -806,15 +848,12 @@ async fn metered_fork_choice_floor_matches_the_production_floor() {
 
 fn endpoint(fixture: &Fixture) -> CaptureEndpoint {
     let mut conf = CasperShardConf::new();
-    conf.fault_tolerance_threshold_ppm = 1_000_000;
-    conf.fault_tolerance_threshold = -1.0;
-    conf.max_parent_depth = 12;
     conf.max_number_of_parents = 100;
-    conf.deploy_lifespan = 50;
     CaptureEndpoint::new(
         fixture.dag.clone(),
         fixture.blocks.clone(),
         &conf,
+        &observed_chain(),
         &fixture.chain[0],
     )
 }
@@ -1011,17 +1050,14 @@ async fn bounded_fork_choice_matches_the_production_estimator_on_the_capture() {
 async fn a_zero_parent_limit_gives_no_head_and_no_substitute() {
     use casper::rust::soak_observer::evaluation::ForkChoiceSelection;
     let fixture = fork_fixture().await;
-    let mut conf = CasperShardConf::new();
-    conf.fault_tolerance_threshold_ppm = 1_000_000;
-    conf.fault_tolerance_threshold = -1.0;
-    conf.max_parent_depth = 12;
-    conf.deploy_lifespan = 50;
+    let conf = CasperShardConf::new();
     assert_eq!(conf.max_number_of_parents, 0);
     let casper = Arc::new(AttachedCasper {
         dag: fixture.dag.clone(),
         blocks: fixture.blocks.clone(),
         approved: fixture.chain[0].clone(),
         conf,
+        chain: observed_chain(),
         binding: OnceLock::new(),
         supported: true,
     });
@@ -1045,16 +1081,13 @@ async fn a_zero_parent_limit_gives_no_head_and_no_substitute() {
 
 fn attached(fixture: &Fixture, approved: BlockMessage) -> Arc<AttachedCasper> {
     let mut conf = CasperShardConf::new();
-    conf.fault_tolerance_threshold_ppm = 1_000_000;
-    conf.fault_tolerance_threshold = -1.0;
-    conf.max_parent_depth = 12;
     conf.max_number_of_parents = 100;
-    conf.deploy_lifespan = 50;
     Arc::new(AttachedCasper {
         dag: fixture.dag.clone(),
         blocks: fixture.blocks.clone(),
         approved,
         conf,
+        chain: observed_chain(),
         binding: OnceLock::new(),
         supported: true,
     })
@@ -2031,7 +2064,9 @@ async fn reference_refuses_restore_seeds_without_provenance() {
     use casper::rust::soak_observer::reference::Reference;
     let base = Fixture::new().await;
     let restored = graph_block(&base.chain[0], 10, 10, 7, &[9], &[(7, 9)]);
-    let genesis = graph_block(&base.chain[0], 1, 0, 7, &[], &[]);
+    // Another validator's root: a restored node lands no earlier block of the
+    // restored block's sender unless its chain down to it is held.
+    let genesis = graph_block(&base.chain[0], 1, 0, 8, &[], &[]);
     let fixture = Fixture::from_chain(vec![genesis, restored.clone()]).await;
     let captured = snapshot(&fixture, &[]);
     let mut reference = Reference::new(&captured, meter(work_limits()), 500_000);

@@ -5,3 +5,4 @@ pub mod blocks_by_heights_response;
 pub mod deploy_info;
 pub mod light_block_info;
 pub mod system_deploy_info;
+pub mod validator_liveness;

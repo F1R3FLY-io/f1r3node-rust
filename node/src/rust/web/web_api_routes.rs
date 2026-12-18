@@ -1158,6 +1158,17 @@ mod router_tests {
         > {
             unimplemented!()
         }
+
+        async fn validator_liveness(
+            &self,
+        ) -> eyre::Result<
+            crate::rust::api::serde_types::validator_liveness::ValidatorLivenessResponse,
+        > {
+            use crate::rust::api::serde_types::validator_liveness::{
+                sample, ValidatorLivenessResponse,
+            };
+            Ok(ValidatorLivenessResponse::from(&sample()))
+        }
     }
 
     struct StubNodeDiscovery;
@@ -1226,9 +1237,10 @@ mod router_tests {
                 address: "f1r3fly://node".to_string(),
                 network_id: "testnet".to_string(),
                 shard_id: "root".to_string(),
+                chain_id: None,
                 peers: 1,
                 nodes: 2,
-                min_phlo_price: shared::rust::token_amount::TokenAmount::max().to_string(),
+                min_phlo_price: Some(shared::rust::token_amount::TokenAmount::max().to_string()),
                 peer_list: vec![],
                 native_token_name: "F1R3".to_string(),
                 native_token_symbol: "F1R3".to_string(),
@@ -1237,13 +1249,15 @@ mod router_tests {
                 is_validator: false,
                 is_read_only: true,
                 is_ready: self.is_ready,
-                current_epoch: 0,
-                epoch_length: 100,
+                current_epoch: Some(0),
+                epoch_length: Some(100),
                 latest_block_number: Some(7),
                 deploy_lifespan: Some(50),
                 max_user_deploys_per_block: Some(4),
                 max_parent_depth: Some(25),
                 max_phlo_limit: Some(20_000_000),
+                propose_readiness: None,
+                recovery: None,
             })
         }
 
@@ -1450,6 +1464,65 @@ mod router_tests {
                 is_bonded: false,
             })
         }
+    }
+
+    /// The admin listener reports validator liveness as JSON: keys in camel
+    /// case, bucket amounts as decimal strings, validators in hex, claim terms
+    /// tagged by kind.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn validator_liveness_route_reports_the_view_and_the_finalized_state() {
+        let response = crate::rust::web::admin_web_api_routes::AdminWebApiRoutes::create_router()
+            .with_state(app_state())
+            .oneshot(
+                Request::builder()
+                    .uri("/validator-liveness")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+
+        let validator = |byte: u8| hex::encode(vec![byte; models::rust::validator::LENGTH]);
+        let bucket = &json["localView"]["buckets"][0];
+        assert_eq!(bucket["validator"], validator(2));
+        assert_eq!(bucket["capacity"], "1000");
+        assert_eq!(bucket["level"], "30000000000000000000");
+        assert_eq!(bucket["threshold"], "300000000");
+        assert_eq!(bucket["drained"], true);
+        assert_eq!(bucket["blocksBelowThreshold"], 61);
+        assert_eq!(
+            json["localView"]["openEjectionClaims"][0],
+            serde_json::json!({ "target": validator(2), "openedAt": 42 })
+        );
+        assert_eq!(json["decision"]["ejectionOffers"][0], validator(2));
+        assert_eq!(json["decision"]["shortfall"][0]["amount"], "970000000");
+        assert!(json["params"]["thetaEjectPpm"].is_u64());
+        assert_eq!(json["params"]["evidenceReachBlocks"], 9_974);
+
+        let finalized = &json["finalizedState"];
+        assert_eq!(finalized["blockNumber"], 40);
+        assert_eq!(finalized["withdrawers"][0]["stake"], "300");
+        assert_eq!(
+            finalized["claims"][0]["terms"],
+            serde_json::json!({ "kind": "rejoin", "topup": "20", "graceEnd": 60 })
+        );
+        assert_eq!(finalized["claims"][0]["family"], "rejoin");
+        assert_eq!(
+            finalized["graceEnds"][0],
+            serde_json::json!({ "validator": validator(3), "graceEnd": 60 })
+        );
+        assert_eq!(
+            finalized["freezes"][0]["intervals"],
+            serde_json::json!([
+                { "from": 10, "fromHash": "04".repeat(32), "rejoinedAt": 20, "topup": "5" },
+                { "from": 30, "fromHash": "", "rejoinedAt": null, "topup": null }
+            ])
+        );
     }
 
     fn app_state() -> AppState { app_state_with_readiness(true) }

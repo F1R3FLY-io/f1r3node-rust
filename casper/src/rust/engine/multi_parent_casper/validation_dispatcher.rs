@@ -14,7 +14,9 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 };
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::casper::protocol::casper_message::{
+    BlockMessage, ProcessedSystemDeploy, SystemDeployData,
+};
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
@@ -42,6 +44,7 @@ pub(crate) struct IncomingBlockValidationContext<'a> {
     chain_id: BlockHash,
     last_finalized_block: BlockHash,
     shard_conf: &'a CasperShardConf,
+    chain: &'a crate::rust::chain_parameters::ChainParameters,
 }
 
 impl BlockValidationContext for IncomingBlockValidationContext<'_> {
@@ -52,6 +55,8 @@ impl BlockValidationContext for IncomingBlockValidationContext<'_> {
     fn last_finalized_block(&self) -> &BlockHash { &self.last_finalized_block }
 
     fn shard_conf(&self) -> &CasperShardConf { self.shard_conf }
+
+    fn chain(&self) -> &crate::rust::chain_parameters::ChainParameters { self.chain }
 }
 
 pub(crate) fn incoming_context(
@@ -65,6 +70,7 @@ pub(crate) fn incoming_context(
         chain_id: super::snapshot::chain_id(this)?,
         last_finalized_block,
         shard_conf: &this.casper_shard_conf,
+        chain: &this.chain_parameters,
     })
 }
 
@@ -108,7 +114,7 @@ async fn derive_floor_context(
         &block.header.parents_hash_list,
         &latest_messages,
         crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            this.casper_shard_conf.fault_tolerance_threshold_ppm,
+            this.chain_parameters.fault_tolerance_threshold_ppm,
         ),
     )
     .await
@@ -288,6 +294,13 @@ async fn run_validation_steps(
     if let Either::Left(block_error) = equivocation_result {
         return Ok(Either::Left(block_error));
     }
+    // Inserting the block decides whether it takes its sender's latest
+    // message, which walks the sender's chains down to where they meet.
+    if let Err(error) = snapshot.dag().takes_latest_slot(block) {
+        return Ok(Either::Left(BlockError::from_validation_error(
+            CasperError::from(error),
+        )));
+    }
 
     validate_contents(
         this,
@@ -302,8 +315,189 @@ async fn run_validation_steps(
 
 /// Judges everything about `block` but whether it equivocates: its deploys'
 /// phlo limits, the equivocations it builds on or cites, its summary, its
-/// replay, its bonds, the equivocations it neglects and its phlo price. `equivocation_time` is
+/// bonds, its replay, the equivocations it neglects and its phlo price. `equivocation_time` is
 /// the timing of the equivocation step, for the breakdown log.
+/// Why `block`'s statements or handoff record are invalid, if they are: a
+/// block carrying either needs a finalized floor; a handoff or record must be
+/// one that floor calls for; every block keeps its sender's live recovery
+/// commitments and makes only true ones; every block with a floor casts
+/// exactly the votes it owes there and records exactly the votes it casts; a
+/// recovery must hold.
+async fn statement_fault(
+    this: &MultiParentCasperImpl,
+    block: &BlockMessage,
+    snapshot: &dyn BlockValidationContext,
+    floor: Option<&crate::rust::finality::floor_context::FloorContext>,
+) -> Result<Option<&'static str>, CasperError> {
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    use crate::rust::{committee_handoff, recovery};
+
+    let chain = snapshot.chain();
+    let record = proto_util::handoff_record(block);
+    if !block.body.statements.is_empty() || record.is_some() {
+        let Some(floor) = floor else {
+            return Ok(Some("it carries statements without a finalized floor"));
+        };
+        let hands_off = record.is_some()
+            || block
+                .body
+                .statements
+                .iter()
+                .any(|statement| matches!(statement, Statement::CommitteeHandoff { .. }));
+        if hands_off {
+            if let Some(fault) = committee_handoff::handoff_fault(
+                block,
+                record,
+                floor,
+                snapshot.chain_id(),
+                &this.block_store,
+                chain,
+                &this.runtime_manager,
+            )
+            .await?
+            {
+                return Ok(Some(fault));
+            }
+        }
+    }
+    if let Some(fault) = recovery::commitments_fault(block, snapshot.dag(), chain.epoch_length)? {
+        return Ok(Some(fault));
+    }
+    if let Some(floor) = floor {
+        let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
+        let recorded = this
+            .runtime_manager
+            .recorded_at(
+                &floor.floor.hash,
+                floor.floor.block_number,
+                &floor.floor_state,
+                &state.claims,
+            )
+            .await?;
+        if let Some(fault) = crate::rust::economics::claims::vote_fault(
+            block,
+            &state,
+            floor.floor.block_number,
+            &recorded,
+            &chain.leaky_bucket,
+        ) {
+            return Ok(Some(fault));
+        }
+    }
+    let votes = crate::rust::economics::claims::recorded_votes(&block.body.statements);
+    let records: Vec<&Vec<_>> = block
+        .body
+        .system_deploys
+        .iter()
+        .filter_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy: SystemDeployData::RecordVotes { votes },
+                ..
+            } => Some(votes),
+            _ => None,
+        })
+        .collect();
+    let records_its_votes = match records.as_slice() {
+        [] => votes.is_empty(),
+        [recorded] => !votes.is_empty() && **recorded == votes,
+        _ => false,
+    };
+    if !records_its_votes {
+        return Ok(Some("it does not record exactly the votes it carries"));
+    }
+    if !block
+        .body
+        .statements
+        .iter()
+        .any(|statement| matches!(statement, Statement::Recovery { .. }))
+    {
+        return Ok(None);
+    }
+    let genesis = committee_handoff::Genesis::of(&committee_handoff::held_genesis(
+        &this.block_store,
+        snapshot.chain_id(),
+    )?);
+    recovery::recovery_fault(
+        block,
+        snapshot.dag(),
+        &this.block_store,
+        &genesis,
+        crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+            chain.fault_tolerance_threshold_ppm,
+        ),
+        chain.epoch_length,
+    )
+}
+
+/// Why `block`'s claim resolution is wrong, if it is: it must resolve exactly
+/// what its floor decides of the claims its own pre-state still holds open,
+/// in one deploy that succeeded, or resolve nothing. Judged once replay has
+/// shown the pre-state the block names is its parents' merge.
+async fn resolution_fault(
+    this: &MultiParentCasperImpl,
+    block: &BlockMessage,
+    snapshot: &dyn BlockValidationContext,
+    floor: Option<&crate::rust::finality::floor_context::FloorContext>,
+) -> Result<Option<&'static str>, CasperError> {
+    let chain = snapshot.chain();
+    let required = match floor {
+        Some(floor) => {
+            let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
+            let recorded = this
+                .runtime_manager
+                .recorded_at(
+                    &floor.floor.hash,
+                    floor.floor.block_number,
+                    &floor.floor_state,
+                    &state.claims,
+                )
+                .await?;
+            let pre_state = this
+                .runtime_manager
+                .floor_state(&block.body.state.pre_state_hash)
+                .await?;
+            crate::rust::economics::claims::required_resolution(
+                snapshot.dag(),
+                &crate::rust::economics::claims::FloorView::new(
+                    &snapshot.dag().lookup_unsafe(&floor.floor.hash)?,
+                    &state,
+                ),
+                &state,
+                &recorded,
+                &pre_state,
+                &proto_util::slash_evidence_senders(proto_util::slash_evidence(block))
+                    .into_values()
+                    .collect(),
+                chain.leaky_bucket.claim_deadline_blocks,
+                crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                    chain.fault_tolerance_threshold_ppm,
+                ),
+            )?
+        }
+        None => None,
+    };
+    let carried: Vec<&SystemDeployData> = block
+        .body
+        .system_deploys
+        .iter()
+        .filter_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy: data @ SystemDeployData::ResolveClaims { .. },
+                ..
+            } => Some(data),
+            _ => None,
+        })
+        .collect();
+    let resolves_as_required = match (&required, carried.as_slice()) {
+        (None, []) => true,
+        (Some(required), [carried]) => required == *carried,
+        _ => false,
+    };
+    Ok((!resolves_as_required)
+        .then_some("its claim resolutions are not those its floor calls for of its open claims"))
+}
+
 async fn validate_contents(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
@@ -315,12 +509,12 @@ async fn validate_contents(
     // The cap bounds how long replay can run, so it is judged before every
     // step that replays this block or a twin it depends on.
     if let Either::Left(block_error) =
-        Validate::phlo_limit(block, this.casper_shard_conf.max_phlo_limit)
+        Validate::phlo_limit(block, this.chain_parameters.max_phlo_limit)
     {
         tracing::warn!(
             "Block {} carries a deploy with a phlo limit above {}",
             PrettyPrinter::build_string_bytes(&block.block_hash),
-            this.casper_shard_conf.max_phlo_limit
+            this.chain_parameters.max_phlo_limit
         );
         return Ok(Either::Left(block_error));
     }
@@ -343,9 +537,9 @@ async fn validate_contents(
                 &this.approved_block,
                 snapshot,
                 &this.casper_shard_conf.shard_name,
-                this.casper_shard_conf.deploy_lifespan as i32,
+                this.chain_parameters.deploy_lifespan as i32,
                 this.casper_shard_conf.max_number_of_parents,
-                this.casper_shard_conf.max_parent_depth,
+                this.chain_parameters.max_parent_depth,
                 &this.block_store,
                 &this.runtime_manager,
                 this.casper_shard_conf.disable_validator_progress_check,
@@ -370,6 +564,38 @@ async fn validate_contents(
                 Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
             }
         }
+        // Judged from the floor alone, so before the replay: a forged handoff
+        // record would otherwise surface as a post-state mismatch.
+        match statement_fault(this, block, &*snapshot, floor_ctx.as_ref()).await {
+            Ok(None) => {}
+            Ok(Some(fault)) => {
+                tracing::warn!(
+                    "Block {} is invalid: {fault}.",
+                    PrettyPrinter::build_string_bytes(&block.block_hash)
+                );
+                return Ok(Either::Left(BlockError::Invalid(
+                    InvalidBlock::InvalidStatement,
+                )));
+            }
+            Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
+        }
+        // The block's bonds are the committee its deploys read, so they are
+        // judged from the floor before the replay that reads them.
+        let (bonds_cache_result, t3) = timed_step(
+            "bonds-cache",
+            BLOCK_VALIDATION_STEP_BONDS_CACHE_TIME_METRIC,
+            async {
+                Ok(
+                    Validate::floor_packaging(block, &this.runtime_manager, floor_ctx.as_ref())
+                        .await,
+                )
+            },
+        )
+        .await?;
+        tracing::debug!(target: "f1r3fly.casper", "bonds-cache-validated");
+        if let Either::Left(block_error) = bonds_cache_result {
+            return Ok(Either::Left(block_error));
+        }
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",
             BLOCK_VALIDATION_STEP_CHECKPOINT_TIME_METRIC,
@@ -393,25 +619,18 @@ async fn validate_contents(
                 InvalidBlock::InvalidTransaction,
             )));
         }
-
-        let (bonds_cache_result, t3) = timed_step(
-            "bonds-cache",
-            BLOCK_VALIDATION_STEP_BONDS_CACHE_TIME_METRIC,
-            async {
-                Ok(Validate::bonds_cache_from_floor(
-                    block,
-                    &this.block_store,
-                    snapshot,
-                    &this.runtime_manager,
-                    floor_ctx.as_ref(),
-                )
-                .await)
-            },
-        )
-        .await?;
-        tracing::debug!(target: "f1r3fly.casper", "bonds-cache-validated");
-        if let Either::Left(block_error) = bonds_cache_result {
-            return Ok(Either::Left(block_error));
+        match resolution_fault(this, block, &*snapshot, floor_ctx.as_ref()).await {
+            Ok(None) => {}
+            Ok(Some(fault)) => {
+                tracing::warn!(
+                    "Block {} is invalid: {fault}.",
+                    PrettyPrinter::build_string_bytes(&block.block_hash)
+                );
+                return Ok(Either::Left(BlockError::Invalid(
+                    InvalidBlock::InvalidStatement,
+                )));
+            }
+            Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
         }
         (Some(t2), Some(t3))
     } else {
@@ -449,7 +668,7 @@ async fn validate_contents(
         async {
             Ok(Validate::phlo_price(
                 block,
-                &this.casper_shard_conf.min_phlo_price,
+                &this.chain_parameters.min_phlo_price,
             ))
         },
     )
@@ -461,15 +680,15 @@ async fn validate_contents(
     if let Either::Left(block_error) = phlo_price_result {
         tracing::warn!(
             "One or more deploys has phloPrice lower than {}",
-            this.casper_shard_conf.min_phlo_price
+            this.chain_parameters.min_phlo_price
         );
         return Ok(Either::Left(block_error));
     }
 
     let timing_breakdown = match (t2_opt, t3_opt) {
         (Some(t2), Some(t3)) => format!(
-            "equiv={}, summary={}, checkpoint={}, bonds={}, neglected-equiv={}, phlo={}",
-            equivocation_time, t1, t2, t3, t5, t6
+            "equiv={}, summary={}, bonds={}, checkpoint={}, neglected-equiv={}, phlo={}",
+            equivocation_time, t1, t3, t2, t5, t6
         ),
         _ => format!(
             "equiv={}, summary={}, neglected-equiv={}, phlo={} \
@@ -593,7 +812,7 @@ fn record_arrival_depth(this: &MultiParentCasperImpl, block: &BlockMessage) {
     let depth = frontier - block.body.state.block_number;
     metrics::histogram!(BLOCK_ARRIVAL_DEPTH_METRIC, "source" => CASPER_METRICS_SOURCE)
         .record(depth as f64);
-    let max_parent_depth = this.casper_shard_conf.max_parent_depth;
+    let max_parent_depth = this.chain_parameters.max_parent_depth;
     if depth > i64::from(max_parent_depth) {
         metrics::counter!(BLOCK_ARRIVED_UNCITABLE_METRIC, "source" => CASPER_METRICS_SOURCE)
             .increment(1);
@@ -714,7 +933,7 @@ pub(crate) fn dispatch_handle_invalid_block(
 
     match status {
         InvalidBlock::AdmissibleEquivocation | InvalidBlock::IgnorableEquivocation => {
-            let sibling = EquivocationDetector::equivocation_of(dag, block)?.ok_or_else(|| {
+            let sibling = dag.twin_of(block)?.ok_or_else(|| {
                 CasperError::RuntimeError(format!(
                     "equivocation verdict on {} but no sibling is held in the view it was \
                      judged against",
@@ -731,6 +950,35 @@ pub(crate) fn dispatch_handle_invalid_block(
                 PrettyPrinter::build_string_bytes(&block.block_hash),
                 status
             );
+            let commits = block.body.statements.iter().any(|statement| {
+                matches!(
+                    statement,
+                    models::rust::casper::protocol::casper_message::Statement::RecoveryCommitment { .. }
+                )
+            });
+            if commits {
+                match crate::rust::recovery::lie_evidence(block, dag, &this.block_store) {
+                    Ok(Some(evidence)) => {
+                        tracing::warn!(
+                            target: "f1r3fly.slashing",
+                            offender = %PrettyPrinter::build_string_bytes(&block.sender),
+                            block = %PrettyPrinter::build_string_bytes(&block.block_hash),
+                            "Keeping evidence of a false recovery commitment"
+                        );
+                        this.block_store.put_lie(&block.sender, &evidence)?;
+                        metrics::counter!(
+                            crate::rust::metrics_constants::RECOVERY_LIES_KEPT_METRIC,
+                            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                        )
+                        .increment(1);
+                    }
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(
+                        block = %PrettyPrinter::build_string_bytes(&block.block_hash),
+                        "Could not judge the recovery commitments of a refused block: {error}"
+                    ),
+                }
+            }
             Ok(dag.clone())
         }
     }

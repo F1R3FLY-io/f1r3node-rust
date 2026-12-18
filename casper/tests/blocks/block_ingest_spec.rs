@@ -152,6 +152,10 @@ impl Casper for AcceptingCasper {
         Ok(self.snapshot.clone())
     }
 
+    fn bucket_view(&self) -> std::sync::Arc<casper::rust::economics::bucket_view::BucketView> {
+        unimplemented!("block ingest does not propose")
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         Ok(self.dag.contains(hash)?)
     }
@@ -221,6 +225,32 @@ impl Casper for AcceptingCasper {
 
 #[async_trait]
 impl MultiParentCasper for AcceptingCasper {
+    fn recovery_intent(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>
+    {
+        Ok(None)
+    }
+
+    fn note_recovery_intent(
+        &self,
+        _: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
+    async fn recovery_progress(
+        &self,
+    ) -> Result<
+        Option<(
+            models::rust::casper::protocol::casper_message::RecoveryState,
+            casper::rust::recovery::RecoveryProgress,
+        )>,
+        CasperError,
+    > {
+        Ok(None)
+    }
+
     fn normalized_initial_fault(
         &self,
         _weights: std::collections::HashMap<Validator, num_bigint::BigInt>,
@@ -243,6 +273,10 @@ impl MultiParentCasper for AcceptingCasper {
     }
 
     fn casper_shard_conf(&self) -> &CasperShardConf { &self.snapshot.on_chain_state.shard_conf }
+
+    fn chain_parameters(&self) -> &casper::rust::chain_parameters::ChainParameters {
+        &self.snapshot.on_chain_state.chain
+    }
 
     fn get_validator(&self) -> Option<ValidatorIdentity> { None }
 

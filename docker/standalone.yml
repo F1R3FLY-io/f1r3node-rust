@@ -28,6 +28,7 @@ services:
       - >-
         --validator-private-key=${STANDALONE_PRIVATE_KEY:?STANDALONE_PRIVATE_KEY
         must be set, copy docker/.env.example to docker/.env}
+      - --signing-record-path=/var/lib/rnode-signing/record
       - --allow-private-addresses
       - --native-token-name=${NATIVE_TOKEN_NAME:-F1R3CAP}
       - --native-token-symbol=${NATIVE_TOKEN_SYMBOL:-F1R3}
@@ -39,6 +40,7 @@ services:
       - "40405:40405"
     volumes:
       - standalone-data:/var/lib/rnode/
+      - standalone-signing:/var/lib/rnode-signing/
       - ./conf/standalone-dev.conf:/var/lib/rnode/rnode.conf
       - ./genesis/standalone-wallets.txt:/var/lib/rnode/genesis/wallets.txt
       - ./genesis/standalone-bonds.txt:/var/lib/rnode/genesis/bonds.txt
@@ -94,6 +96,7 @@ services:
 
 volumes:
   standalone-data:
+  standalone-signing:
   deploy-queue-data:
 
 networks:

@@ -537,7 +537,7 @@ impl BlockReportAPI {
         // checked here before anything replays it. Genesis is exempt: its
         // blessed deploys run without cost accounting.
         if !is_genesis(&casper, &block)? {
-            let cap = casper.casper_shard_conf().max_phlo_limit;
+            let cap = casper.chain_parameters().max_phlo_limit;
             if let Either::Left(_) = Validate::phlo_limit(&block, cap) {
                 return Err(BlockReportError::ExcessivePhloLimit {
                     block: block.block_hash.clone(),

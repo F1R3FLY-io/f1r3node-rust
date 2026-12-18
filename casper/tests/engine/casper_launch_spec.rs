@@ -11,7 +11,6 @@ use casper::rust::heartbeat_signal::{
 };
 use casper::rust::util::construct_deploy::basic_deploy_data;
 use casper::rust::util::rspace_history_gc::prune_history_once;
-use casper::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm;
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::{Endpoint, NodeIdentifier, PeerNode};
 use comm::rust::rp::rp_conf::RPConf;
@@ -38,7 +37,7 @@ fn stored_approved_block(fixture: &TestFixture) {
         .put_approved_block(&ApprovedBlock {
             candidate: fixture.approved_block_candidate.clone(),
             sigs: vec![],
-            floor_seed: None,
+            anchor_proof: None,
         })
         .expect("the approved block is stored");
 }
@@ -80,6 +79,7 @@ fn launcher_with_heartbeat(
         fixture.estimator.clone(),
         fixture.ingest.clone(),
         minimal_casper_conf(),
+        None,
         true,
         true,
         heartbeat_signal,
@@ -154,6 +154,80 @@ fn approved_block_requests(fixture: &TestFixture) -> Vec<PeerNode> {
         })
         .map(|request| request.peer)
         .collect()
+}
+
+/// A validator that restarts on its stored chain resumes it; it lost no
+/// blocks, so the restart starts no recovery, whatever its signing record
+/// holds. A recovery a restore had started is still there after the restart.
+#[tokio::test]
+async fn a_validator_resuming_its_stored_chain_starts_no_recovery_and_keeps_a_pending_one() {
+    use casper::rust::signing_record::SigningRecord;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    for pending in [None, Some(vec![7u8; 32])] {
+        let fixture = TestFixture::new().await;
+        stored_approved_block(&fixture);
+        let pending = pending.map(|recovery_id| RecoveryState {
+            recovery_id: recovery_id.into(),
+            anchor_hash: fixture.genesis.block_hash.clone(),
+        });
+        if let Some(state) = &pending {
+            fixture
+                .block_store
+                .put_recovery_state(state)
+                .expect("recovery state");
+        }
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let record = Arc::new(
+            SigningRecord::open(
+                &directory.path().join("record"),
+                &fixture.validator_id.public_key.bytes,
+            )
+            .expect("record"),
+        );
+        let mut conf = minimal_casper_conf();
+        conf.validator_private_key = Some(hex::encode(&fixture.validator_id.private_key.bytes));
+        let engine_cell = Arc::new(EngineCell::init());
+        let launch = CasperLaunchImpl::new(
+            fixture.transport_layer.clone(),
+            fixture.rp_conf_ask.clone(),
+            fixture.connections_cell.clone(),
+            fixture.last_approved_block.clone(),
+            fixture.event_publisher.clone(),
+            engine_cell.clone(),
+            fixture.block_store.clone(),
+            fixture.block_dag_storage.clone(),
+            fixture.deploy_storage.clone(),
+            fixture.rejected_deploy_buffer.clone(),
+            fixture.rspace_state_manager.clone(),
+            fixture.runtime_manager.clone(),
+            fixture.estimator.clone(),
+            fixture.ingest.clone(),
+            conf,
+            Some(record),
+            true,
+            true,
+            new_heartbeat_signal_ref(),
+            false,
+            false,
+            Vec::new(),
+            None,
+        );
+
+        tokio::time::timeout(Duration::from_secs(60), launch.launch())
+            .await
+            .expect("launch returns")
+            .expect("launch succeeds");
+        assert!(
+            engine_cell.get().await.with_casper().is_some(),
+            "the resumed node is Running"
+        );
+        assert_eq!(
+            fixture.block_store.get_recovery_state().expect("store"),
+            pending,
+            "a restart neither starts a recovery nor drops one"
+        );
+    }
 }
 
 #[tokio::test]
@@ -234,28 +308,23 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
     );
 
     let runtime_manager = Arc::new(node.runtime_manager.clone());
-    read_on_chain_fault_tolerance_threshold_ppm(
-        &runtime_manager,
-        &approved_block.body.state.post_state_hash,
-    )
-    .await
-    .expect("the approved block's state answers before the pruner runs");
+    runtime_manager
+        .chain_parameters(&approved_block.body.state.post_state_hash)
+        .await
+        .expect("the approved block's state answers before the pruner runs");
     let shard_conf = node.casper.casper_shard_conf().clone();
     let mut prune_conf = shard_conf.clone();
     prune_conf.enable_history_pruning = true;
-    prune_conf.max_parent_depth = 0;
     prune_conf.mergeable_channels_gc_depth_buffer = 0;
     for _ in 0..3 {
-        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf)
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf, 0)
             .expect("history pruning pass");
     }
     assert!(
-        read_on_chain_fault_tolerance_threshold_ppm(
-            &runtime_manager,
-            &approved_block.body.state.post_state_hash,
-        )
-        .await
-        .is_err(),
+        runtime_manager
+            .chain_parameters(&approved_block.body.state.post_state_hash)
+            .await
+            .is_err(),
         "the pruner swept the approved block's state"
     );
 
@@ -269,6 +338,7 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
         node.block_dag_storage.clone(),
         (*node.deploy_storage).clone(),
         node.rejected_deploy_buffer.clone(),
+        None,
         None,
         shard_conf,
         approved_block,

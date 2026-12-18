@@ -33,6 +33,8 @@ run-local/
 │       └── wallets.txt     # Initial wallets
 ├── data/                   # Generated at runtime (gitignored)
 │   └── standalone/         # Node data directory
+├── signing/                # Generated at runtime (gitignored)
+│   └── standalone/record   # Last block the validator key signed; survives clean-standalone
 └── README.md
 ```
 

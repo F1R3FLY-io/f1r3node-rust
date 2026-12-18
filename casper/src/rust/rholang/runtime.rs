@@ -1,6 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/rholang/RuntimeSyntax.scala
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::mem;
 use std::sync::OnceLock;
@@ -12,17 +12,20 @@ use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use crypto::rust::signatures::signed::Signed;
+use models::casper::HandoffRecordProto;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{
-    BindPattern, GPrivate, GUnforgeable, ListParWithRandom, Par, TaggedContinuation,
+    BindPattern, Expr, GPrivate, GSysAuthToken, GUnforgeable, ListParWithRandom, Par,
+    TaggedContinuation,
 };
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
+    Bond, ClaimFamily, ClaimId, DeployData, Event, FreezeInterval, HandoffRecord, ProcessedDeploy,
+    ProcessedSystemDeploy, Rejoin,
 };
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::normalizer_env::normalizer_env_from_deploy;
@@ -30,9 +33,12 @@ use models::rust::par_map_type_mapper::ParMapTypeMapper;
 use models::rust::par_set_type_mapper::ParSetTypeMapper;
 use models::rust::sorted_par_hash_set::SortedParHashSet;
 use models::rust::sorted_par_map::SortedParMap;
-use models::rust::utils::new_freevar_par;
+use models::rust::utils::{
+    new_etuple_par, new_freevar_par, new_gbytearray_par, new_gint_par, new_gstring_par,
+};
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
+use prost::Message;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
@@ -54,6 +60,8 @@ use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::merger::merging_logic::{MergeType, NumberChannelsEndVal};
 use shared::rust::token_amount::TokenAmount;
 
+use crate::rust::chain_parameters::ChainParameters;
+use crate::rust::economics::claims::{ClaimRecord, ClaimTerms};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     BLOCK_PLAY_DEPLOY_EVALUATE_TIME_METRIC, BLOCK_PLAY_DEPLOY_PRECHARGE_TIME_METRIC,
@@ -64,10 +72,8 @@ use crate::rust::metrics_constants::{
 };
 use crate::rust::rholang::types::eval_collector::EvalCollector;
 use crate::rust::util::event_converter;
-use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
 use crate::rust::util::rholang::costacc::pre_charge_deploy::PreChargeDeploy;
 use crate::rust::util::rholang::costacc::refund_deploy::RefundDeploy;
-use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 use crate::rust::util::rholang::system_deploy::SystemDeployTrait;
 use crate::rust::util::rholang::system_deploy_result::SystemDeployResult;
 use crate::rust::util::rholang::system_deploy_user_error::{
@@ -95,15 +101,165 @@ pub struct ExploratoryCost {
     pub charges: u64,
 }
 
-/// The parameters validity rules fork on, as genesis baked them into PoS.
+/// The PoS facts read from a finalized floor's state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FloorState {
+    pub bonds: Vec<Bond>,
+    pub active_validators: Vec<Validator>,
+    /// Validators whose bond has left `allBonds` for the unbonding quarantine
+    /// but has not yet been paid out, with the stake they still hold.
+    pub withdrawers: Vec<Bond>,
+    /// Each validator's ejections still inside the retention window, oldest
+    /// first.
+    pub freezes: Vec<(Validator, Vec<FreezeInterval>)>,
+    /// Each validator that has been paid overflow, the total paid, and the
+    /// payments still inside the retention window.
+    pub claimed: Vec<Claimed>,
+    /// Claims recorded in the state, each until a block resolves or expires
+    /// it.
+    pub claims: Vec<ClaimRecord>,
+    /// Each ejected validator and the last floor block of its grace.
+    pub grace_ends: Vec<(Validator, i64)>,
+}
+
+impl FloorState {
+    /// The floor's committee: the bonds of the active validators.
+    pub fn committee(&self) -> impl Iterator<Item = &Bond> {
+        self.bonds
+            .iter()
+            .filter(|bond| self.active_validators.contains(&bond.validator))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConsensusParameters {
-    pub max_parent_depth: i32,
-    pub deploy_lifespan: i64,
-    pub min_phlo_price: TokenAmount,
-    pub epoch_length: i32,
-    pub quarantine_length: i32,
-    pub max_phlo_limit: i64,
+pub struct Claimed {
+    pub validator: Validator,
+    pub total: TokenAmount,
+    pub payments: Vec<Payment>,
+}
+
+/// One paid overflow claim: the block that paid it and the amount.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Payment {
+    pub at: i64,
+    pub amount: TokenAmount,
+}
+
+/// The fields of one record in a PoS state map.
+struct RecordMap(SortedParMap);
+
+impl RecordMap {
+    fn of(par: &Par, bad: &impl Fn(&str) -> CasperError) -> Result<Self, CasperError> {
+        match par.exprs.as_slice() {
+            [Expr {
+                expr_instance: Some(ExprInstance::EMapBody(map)),
+            }] => Ok(Self(ParMapTypeMapper::emap_to_par_map(map.clone()).ps)),
+            other => Err(bad(&format!("expected a record, got {other:?}"))),
+        }
+    }
+
+    fn field(&self, name: &str) -> Option<Par> {
+        self.0
+            .ps
+            .get(&Par::default().with_exprs(vec![Expr {
+                expr_instance: Some(ExprInstance::GString(name.to_string())),
+            }]))
+            .cloned()
+    }
+
+    fn int(&self, name: &str, bad: &impl Fn(&str) -> CasperError) -> Result<i64, CasperError> {
+        match self.field(name).as_ref().map(|par| par.exprs.as_slice()) {
+            Some(
+                [Expr {
+                    expr_instance: Some(ExprInstance::GInt(value)),
+                }],
+            ) => Ok(*value),
+            other => Err(bad(&format!("expected an integer {name}, got {other:?}"))),
+        }
+    }
+
+    fn optional_int(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Option<i64>, CasperError> {
+        match self.field(name).as_ref().map(|par| par.exprs.as_slice()) {
+            Some([]) => Ok(None),
+            Some(
+                [Expr {
+                    expr_instance: Some(ExprInstance::GInt(value)),
+                }],
+            ) => Ok(Some(*value)),
+            other => Err(bad(&format!(
+                "expected an integer or Nil {name}, got {other:?}"
+            ))),
+        }
+    }
+
+    fn amount(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<TokenAmount, CasperError> {
+        token_amount(self.field(name).as_ref()).map_err(|detail| bad(&format!("{name}: {detail}")))
+    }
+
+    fn optional_amount(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Option<TokenAmount>, CasperError> {
+        let field = self.field(name);
+        if field.as_ref().is_some_and(|par| par.exprs.is_empty()) {
+            return Ok(None);
+        }
+        self.amount(name, bad).map(Some)
+    }
+
+    fn bytes(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<prost::bytes::Bytes, CasperError> {
+        match self.field(name).as_ref().map(|par| par.exprs.as_slice()) {
+            Some(
+                [Expr {
+                    expr_instance: Some(ExprInstance::GByteArray(bytes)),
+                }],
+            ) => Ok(prost::bytes::Bytes::from(bytes.clone())),
+            other => Err(bad(&format!("expected a byte-array {name}, got {other:?}"))),
+        }
+    }
+
+    fn validator(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Validator, CasperError> {
+        self.bytes(name, bad)
+    }
+
+    fn bonds(
+        &self,
+        name: &str,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<Bond>, CasperError> {
+        match self.field(name) {
+            Some(bonds) => RuntimeOps::to_bond_vec(bonds),
+            None => Err(bad(&format!("record has no {name}"))),
+        }
+    }
+}
+
+fn token_amount(par: Option<&Par>) -> Result<TokenAmount, String> {
+    match par.map(|par| par.exprs.as_slice()) {
+        Some(
+            [Expr {
+                expr_instance: Some(ExprInstance::GBigInt(bytes)),
+            }],
+        ) => TokenAmount::new(bytes_to_bigint(bytes)),
+        other => Err(format!("expected a token amount, got {other:?}")),
+    }
 }
 
 pub struct RuntimeOps {
@@ -161,24 +317,6 @@ fn system_deploy_consume_all_pattern() -> BindPattern {
         patterns: vec![new_freevar_par(0, Vec::new())],
         remainder: None,
         free_count: 1,
-    }
-}
-
-/// Diagnostic label for a system deploy (closeBlock / slash / precharge /
-/// refund). Called lazily inside tracing field evaluation, so it costs nothing
-/// unless the event is enabled.
-fn system_deploy_kind<S: SystemDeployTrait>(sd: &S) -> &'static str {
-    let any = sd.as_any();
-    if any.downcast_ref::<CloseBlockDeploy>().is_some() {
-        "closeBlock"
-    } else if any.downcast_ref::<SlashDeploy>().is_some() {
-        "slash"
-    } else if any.downcast_ref::<PreChargeDeploy>().is_some() {
-        "precharge"
-    } else if any.downcast_ref::<RefundDeploy>().is_some() {
-        "refund"
-    } else {
-        "other"
     }
 }
 
@@ -266,6 +404,18 @@ impl RuntimeOps {
                     self.play_system_deploy(&current_hash, &mut slash_deploy)
                         .await?
                 }
+                crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum::RecordVotes(
+                    mut record_deploy,
+                ) => {
+                    self.play_system_deploy(&current_hash, &mut record_deploy)
+                        .await?
+                }
+                crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum::ResolveClaims(
+                    mut resolve_deploy,
+                ) => {
+                    self.play_system_deploy(&current_hash, &mut resolve_deploy)
+                        .await?
+                }
                 crate::rust::util::rholang::system_deploy_enum::SystemDeployEnum::Close(
                     mut close_deploy,
                 ) => {
@@ -337,6 +487,7 @@ impl RuntimeOps {
                 block_number,
                 sender: PublicKey::from_bytes(&Vec::new()),
                 seq_num: 0,
+                committee: Vec::new(),
             })
             .await;
 
@@ -903,38 +1054,13 @@ impl RuntimeOps {
         match result {
             Either::Right(system_deploy_result) => {
                 let mcl = self.get_number_channels_data(&mergeable_channels).await?;
-                if let Some(SlashDeploy {
-                    evidence,
-                    pk,
-                    initial_rand: _,
-                }) = system_deploy.as_any().downcast_ref::<SlashDeploy>()
-                {
-                    Ok(SystemDeployResult::play_succeeded(
-                        final_state_hash,
-                        event_log,
-                        SystemDeployData::create_slash(evidence.clone(), pk.clone()),
-                        mcl,
-                        system_deploy_result,
-                    ))
-                } else if let Some(CloseBlockDeploy { .. }) =
-                    system_deploy.as_any().downcast_ref::<CloseBlockDeploy>()
-                {
-                    Ok(SystemDeployResult::play_succeeded(
-                        final_state_hash,
-                        event_log,
-                        SystemDeployData::create_close(),
-                        mcl,
-                        system_deploy_result,
-                    ))
-                } else {
-                    Ok(SystemDeployResult::play_succeeded(
-                        final_state_hash,
-                        event_log,
-                        SystemDeployData::Empty,
-                        mcl,
-                        system_deploy_result,
-                    ))
-                }
+                Ok(SystemDeployResult::play_succeeded(
+                    final_state_hash,
+                    event_log,
+                    system_deploy.recorded_form(),
+                    mcl,
+                    system_deploy_result,
+                ))
             }
 
             Either::Left(usr_err) => Ok(SystemDeployResult::play_failed(event_log, usr_err)),
@@ -985,7 +1111,7 @@ impl RuntimeOps {
         &mut self,
         system_deploy: &mut S,
     ) -> Result<SysEvalResult<S>, CasperError> {
-        tracing::debug!(target: "f1r3fly.casper.replay_rho_runtime", kind = system_deploy_kind(system_deploy), "eval_system_deploy ENTER (eval system source, then consume its result)");
+        tracing::debug!(target: "f1r3fly.casper.replay_rho_runtime", kind = system_deploy.label(), "eval_system_deploy ENTER (eval system source, then consume its result)");
         let wrapper_pre_start = Instant::now();
         if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
             tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "start", rss_kb);
@@ -1038,7 +1164,7 @@ impl RuntimeOps {
                 // INSTRUMENT (temporary): dump the leftover replay COMMs — names
                 // the consume the closeBlock stalled on at replay.
                 if let Err(e) = self.runtime.check_replay_data().await {
-                    tracing::error!(target: "f1r3fly.casper.replay_block", kind = system_deploy_kind(system_deploy), "system-deploy ConsumeFailed replay stall (THIS is the deploy that returned None): {}", e);
+                    tracing::error!(target: "f1r3fly.casper.replay_block", kind = system_deploy.label(), "system-deploy ConsumeFailed replay stall (THIS is the deploy that returned None): {}", e);
                 }
                 Err(CasperError::SystemRuntimeError(
                     SystemDeployPlatformFailure::ConsumeFailed,
@@ -1110,39 +1236,12 @@ impl RuntimeOps {
         deploy_result.await
     }
 
-    /// Lenient exploratory query: a runtime execution failure degrades to an
-    /// empty result (logged, not propagated). Appropriate for display/API
-    /// reads (bonds, active validators) — NEVER for consensus-level reads,
-    /// where "failed" and "absent" must stay distinguishable
-    /// (see [`Self::play_exploratory_par_strict`]).
+    /// Runs `par` read-only at `hash` and returns what it sent on its return
+    /// name. An execution failure is an error, never an empty answer.
     pub async fn play_exploratory_par(
         &mut self,
         par: Par,
         hash: &StateHash,
-    ) -> Result<Vec<Par>, CasperError> {
-        self.play_exploratory_par_with_mode(par, hash, false).await
-    }
-
-    /// Strict variant: a runtime injection failure PROPAGATES as an error
-    /// instead of degrading to an empty result. Required for consensus-level
-    /// reads (the protocol fault-tolerance threshold) where "query failed"
-    /// must never be conflated with "value genuinely absent" — the lenient
-    /// empty-result degradation would silently route a transient execution
-    /// failure into the local-config fallback and re-open node-local
-    /// divergence.
-    pub async fn play_exploratory_par_strict(
-        &mut self,
-        par: Par,
-        hash: &StateHash,
-    ) -> Result<Vec<Par>, CasperError> {
-        self.play_exploratory_par_with_mode(par, hash, true).await
-    }
-
-    async fn play_exploratory_par_with_mode(
-        &mut self,
-        par: Par,
-        hash: &StateHash,
-        strict: bool,
     ) -> Result<Vec<Par>, CasperError> {
         use crate::rust::metrics_constants::{
             BONDS_CACHE_GET_DATA_TIME_METRIC, BONDS_CACHE_INJ_TIME_METRIC,
@@ -1200,15 +1299,9 @@ impl RuntimeOps {
                 if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
                     tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "after_inj_err", rss_kb);
                 }
-                tracing::error!(error = ?err, strict, "play_exploratory_par failed");
-                if strict {
-                    Err(CasperError::RuntimeError(format!(
-                        "exploratory query execution failed (strict mode): {:?}",
-                        err
-                    )))
-                } else {
-                    Ok(Vec::new())
-                }
+                Err(CasperError::RuntimeError(format!(
+                    "exploratory query execution failed: {err:?}"
+                )))
             }
         };
 
@@ -1441,17 +1534,9 @@ impl RuntimeOps {
             .play_exploratory_par(Self::activate_validator_query_par().clone(), start_hash)
             .await?;
 
-        if validators_pars.is_empty() {
-            tracing::warn!(
-                "No result from getActiveValidators query for state {}; treating as no active validators",
-                PrettyPrinter::build_string_bytes(start_hash)
-            );
-            return Ok(Vec::new());
-        }
-
         if validators_pars.len() != 1 {
             return Err(CasperError::RuntimeError(format!(
-                "Incorrect number of results from query of current bonds in state {}: {}",
+                "Incorrect number of results from query of active validators in state {}: {}",
                 PrettyPrinter::build_string_bytes(start_hash),
                 validators_pars.len()
             )));
@@ -1459,8 +1544,8 @@ impl RuntimeOps {
 
         let validators = Self::to_validator_vec(validators_pars[0].to_owned())?;
         let vlds: Vec<String> = validators.iter().map(|v| hex::encode(v)).collect();
-        tracing::info!(
-            "*** ACTIVE VALIDATORS FOR StateHash {}: {}",
+        tracing::debug!(
+            "Active validators for state {}: {}",
             hex::encode(start_hash),
             vlds.join("\n")
         );
@@ -1473,14 +1558,6 @@ impl RuntimeOps {
             .play_exploratory_par(Self::bonds_query_par().clone(), hash)
             .await?;
 
-        if bonds_pars.is_empty() {
-            tracing::warn!(
-                "No result from getBonds query for state {}; treating as empty bonds",
-                PrettyPrinter::build_string_bytes(hash)
-            );
-            return Ok(Vec::new());
-        }
-
         if bonds_pars.len() != 1 {
             return Err(CasperError::RuntimeError(format!(
                 "Incorrect number of results from query of current bonds in state {}: {}",
@@ -1490,6 +1567,294 @@ impl RuntimeOps {
         }
 
         Self::to_bond_vec(bonds_pars[0].to_owned())
+    }
+
+    /// The committee PoS picked for the epoch of `hash`, with the stakes it
+    /// was picked with.
+    pub async fn current_committee(&mut self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
+        Self::to_bond_vec(
+            self.single_result(Self::pos_query_par("getCurrentCommittee"), hash)
+                .await?,
+        )
+    }
+
+    /// The committees PoS holds at `hash` by the epoch each starts serving:
+    /// the latest recorded handoff's (epoch 0's before any), and each later
+    /// changed one whose handoff is not recorded yet.
+    pub async fn committees(
+        &mut self,
+        hash: &StateHash,
+    ) -> Result<BTreeMap<i64, Vec<Bond>>, CasperError> {
+        let committees = self
+            .single_result(Self::pos_query_par("getCommittees"), hash)
+            .await?;
+        Self::epoch_map(committees, "committees")?
+            .into_iter()
+            .map(|(epoch, committee)| Ok((epoch, Self::to_bond_vec(committee)?)))
+            .collect()
+    }
+
+    fn epoch_map(map: Par, what: &str) -> Result<Vec<(i64, Par)>, CasperError> {
+        let entries = match map.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+            Some(ExprInstance::EMapBody(map)) => ParMapTypeMapper::emap_to_par_map(map.clone()).ps,
+            _ => {
+                return Err(CasperError::RuntimeError(format!(
+                    "PoS {what} are not a map"
+                )))
+            }
+        };
+        entries
+            .map_iter(|(epoch, value)| {
+                match epoch.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+                    Some(ExprInstance::GInt(epoch)) => Ok((*epoch, value.clone())),
+                    _ => Err(CasperError::RuntimeError(format!(
+                        "an epoch of the PoS {what} is not an integer"
+                    ))),
+                }
+            })
+            .collect()
+    }
+
+    /// The epochs whose committee handoff PoS has recorded at `hash`.
+    pub async fn recorded_epochs(
+        &mut self,
+        hash: &StateHash,
+    ) -> Result<BTreeSet<i64>, CasperError> {
+        let recorded = self
+            .single_result(Self::pos_query_par("getRecordedEpochs"), hash)
+            .await?;
+        let malformed = || {
+            CasperError::RuntimeError("PoS recorded epochs are not a set of integers".to_string())
+        };
+        let Some(ExprInstance::ESetBody(set)) = recorded
+            .exprs
+            .first()
+            .and_then(|e| e.expr_instance.as_ref())
+        else {
+            return Err(malformed());
+        };
+        ParSetTypeMapper::eset_to_par_set(set.clone())
+            .ps
+            .map_iter(
+                |epoch| match epoch.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+                    Some(ExprInstance::GInt(epoch)) => Ok(*epoch),
+                    _ => Err(malformed()),
+                },
+            )
+            .collect()
+    }
+
+    /// The name PoS builds every vote channel on. Only a holder of the system
+    /// auth token is handed it.
+    pub async fn votes_root(&mut self, hash: &StateHash) -> Result<Par, CasperError> {
+        let token = Par::default().with_unforgeables(vec![GUnforgeable {
+            unf_instance: Some(UnfInstance::GSysAuthTokenBody(GSysAuthToken {})),
+        }]);
+        let query = Compiler::source_to_adt_with_normalizer_env(
+            r#"
+        new return, rl(`rho:registry:lookup`), poSCh, sysAuthToken(`sys:casper:authToken`) in {
+          rl!(`rho:system:pos`, *poSCh) |
+          for(@(_, PoS) <- poSCh) {
+            @PoS!("getVotesRoot", *sysAuthToken, *return)
+          }
+        }
+      "#,
+            HashMap::from([("sys:casper:authToken".to_string(), token)]),
+        )
+        .map_err(|e| CasperError::RuntimeError(format!("votes root query: {e}")))?;
+        let root = self.single_result(&query, hash).await?;
+        if root.unforgeables.len() != 1 || !root.exprs.is_empty() {
+            return Err(CasperError::RuntimeError(format!(
+                "PoS handed a votes root that is no unforgeable name in state {}",
+                PrettyPrinter::build_string_bytes(hash)
+            )));
+        }
+        Ok(root)
+    }
+
+    /// The channel PoS records `voter`'s votes on `claim` on, under `root`.
+    fn vote_channel(root: &Par, claim: &ClaimId, voter: &Validator) -> Par {
+        new_etuple_par(vec![
+            root.clone(),
+            new_gstring_par(claim.family.contract_name().to_string(), Vec::new(), false),
+            new_gbytearray_par(claim.target.to_vec(), Vec::new(), false),
+            new_gint_par(claim.opened_at, Vec::new(), false),
+            new_gbytearray_par(claim.proposer.to_vec(), Vec::new(), false),
+            new_gbytearray_par(voter.to_vec(), Vec::new(), false),
+        ])
+    }
+
+    /// How many records this runtime's state holds for each of `keys`, a
+    /// claim and a voter, under `root`.
+    pub async fn vote_records_held(&self, root: &Par, keys: &[(ClaimId, Validator)]) -> Vec<usize> {
+        let mut held = Vec::with_capacity(keys.len());
+        for (claim, voter) in keys {
+            held.push(
+                self.runtime
+                    .get_data(&Self::vote_channel(root, claim, voter))
+                    .await
+                    .len(),
+            );
+        }
+        held
+    }
+
+    /// The vote this runtime's state records for each of `keys`, a member of
+    /// an open claim's electorate and that claim, as (sequence number of the
+    /// block that cast it, yea), or none while the member has not voted. Read
+    /// from the channels PoS writes under `root`, without running Rholang. An
+    /// open claim holds exactly one record per member.
+    pub async fn recorded_votes(
+        &self,
+        root: &Par,
+        keys: &[(ClaimId, Validator)],
+    ) -> Result<Vec<Option<(i64, bool)>>, CasperError> {
+        let mut recorded = Vec::with_capacity(keys.len());
+        for (claim, voter) in keys {
+            let malformed = |detail: &str| {
+                CasperError::RuntimeError(format!(
+                    "the vote record on {claim:?} by {} {detail}",
+                    PrettyPrinter::build_string_bytes(voter)
+                ))
+            };
+            let data = self
+                .runtime
+                .get_data(&Self::vote_channel(root, claim, voter))
+                .await;
+            let [datum] = data.as_slice() else {
+                return Err(malformed(&format!(
+                    "is held {} times, where an open claim holds it once",
+                    data.len()
+                )));
+            };
+            let [sent] = datum.a.pars.as_slice() else {
+                return Err(malformed("is malformed"));
+            };
+            if *sent == Par::default() {
+                recorded.push(None);
+                continue;
+            }
+            let Some(ExprInstance::ETupleBody(tuple)) =
+                sent.exprs.first().and_then(|e| e.expr_instance.as_ref())
+            else {
+                return Err(malformed("is malformed"));
+            };
+            let field = |index: usize| {
+                tuple
+                    .ps
+                    .get(index)
+                    .and_then(|par| par.exprs.first())
+                    .and_then(|e| e.expr_instance.as_ref())
+            };
+            let (Some(ExprInstance::GInt(sequence)), Some(ExprInstance::GBool(yea))) =
+                (field(0), field(1))
+            else {
+                return Err(malformed("is malformed"));
+            };
+            recorded.push(Some((*sequence, *yea)));
+        }
+        Ok(recorded)
+    }
+
+    /// The committee handoff records PoS holds at `hash` for those of `epochs`
+    /// it has recorded, by epoch.
+    pub async fn handoff_records(
+        &mut self,
+        hash: &StateHash,
+        epochs: &[i64],
+    ) -> Result<BTreeMap<i64, HandoffRecord>, CasperError> {
+        let listed = epochs
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let query = Compiler::source_to_adt(&format!(
+            r#"
+        new return, rl(`rho:registry:lookup`), poSCh in {{
+          rl!(`rho:system:pos`, *poSCh) |
+          for(@(_, PoS) <- poSCh) {{
+            @PoS!("getHandoffRecords", [{listed}], *return)
+          }}
+        }}
+      "#
+        ))
+        .map_err(|e| CasperError::RuntimeError(format!("handoff records query: {e}")))?;
+        let sent = self.play_exploratory_par(query, hash).await?;
+        let mut records = BTreeMap::new();
+        for pair in sent {
+            let malformed =
+                || CasperError::RuntimeError("PoS sent a handoff record malformed".to_string());
+            let Some(ExprInstance::ETupleBody(tuple)) =
+                pair.exprs.first().and_then(|e| e.expr_instance.as_ref())
+            else {
+                return Err(malformed());
+            };
+            let field = |index: usize| {
+                tuple
+                    .ps
+                    .get(index)
+                    .and_then(|par| par.exprs.first())
+                    .and_then(|e| e.expr_instance.as_ref())
+            };
+            let (Some(ExprInstance::GInt(epoch)), Some(ExprInstance::GByteArray(bytes))) =
+                (field(0), field(1))
+            else {
+                return Err(malformed());
+            };
+            let record = HandoffRecordProto::decode(bytes.as_slice())
+                .map_err(|e| CasperError::RuntimeError(e.to_string()))
+                .and_then(|proto| {
+                    HandoffRecord::from_proto(proto).map_err(CasperError::RuntimeError)
+                })?;
+            if records.insert(*epoch, record).is_some() {
+                return Err(CasperError::RuntimeError(format!(
+                    "PoS sent two handoff records of epoch {epoch}"
+                )));
+            }
+        }
+        Ok(records)
+    }
+
+    async fn single_result(&mut self, query: &Par, hash: &StateHash) -> Result<Par, CasperError> {
+        let mut pars = self.play_exploratory_par(query.clone(), hash).await?;
+        if pars.len() != 1 {
+            return Err(CasperError::RuntimeError(format!(
+                "Expected one result from a PoS query in state {}, got {}",
+                PrettyPrinter::build_string_bytes(hash),
+                pars.len()
+            )));
+        }
+        Ok(pars.remove(0))
+    }
+
+    fn pos_query_source(method: &str) -> String {
+        format!(
+            r#"
+        new return, rl(`rho:registry:lookup`), poSCh in {{
+          rl!(`rho:system:pos`, *poSCh) |
+          for(@(_, PoS) <- poSCh) {{
+            @PoS!("{method}", *return)
+          }}
+        }}
+      "#
+        )
+    }
+
+    fn pos_query_par(method: &'static str) -> &'static Par {
+        static QUERIES: OnceLock<HashMap<&'static str, Par>> = OnceLock::new();
+        QUERIES
+            .get_or_init(|| {
+                ["getCommittees", "getCurrentCommittee", "getRecordedEpochs"]
+                    .into_iter()
+                    .map(|method| {
+                        let query = Compiler::source_to_adt(&Self::pos_query_source(method))
+                            .expect("a PoS query source compiles");
+                        (method, query)
+                    })
+                    .collect()
+            })
+            .get(method)
+            .expect("every PoS query is compiled above")
     }
 
     /// The stake each withdrawn validator still holds in quarantine at
@@ -1511,6 +1876,280 @@ impl RuntimeOps {
         }
     }
 
+    /// Everything a finalized floor's state is consulted for, read in one
+    /// evaluation: most of an exploratory read's cost is fixed.
+    pub async fn get_floor_state(&mut self, hash: &StateHash) -> Result<FloorState, CasperError> {
+        let result = self
+            .single_result(Self::floor_state_query_par(), hash)
+            .await?;
+        let bad = |detail: &str| {
+            CasperError::RuntimeError(format!(
+                "the floor state query returned an invalid value in state {}: {}",
+                PrettyPrinter::build_string_bytes(hash),
+                detail
+            ))
+        };
+        let [bonds, active_validators, withdrawers, freezes, claimed, evidence, rejoins, ejected, overflow] =
+            match result.exprs.as_slice() {
+                [Expr {
+                    expr_instance: Some(ExprInstance::ETupleBody(tuple)),
+                }] => match tuple.ps.as_slice() {
+                    [bonds, active, withdrawers, freezes, claimed, evidence, rejoins, ejected, overflow] => {
+                        [
+                            bonds,
+                            active,
+                            withdrawers,
+                            freezes,
+                            claimed,
+                            evidence,
+                            rejoins,
+                            ejected,
+                            overflow,
+                        ]
+                    }
+                    other => {
+                        return Err(bad(&format!(
+                            "expected a 9-tuple, got {} elements",
+                            other.len()
+                        )))
+                    }
+                },
+                other => return Err(bad(&format!("expected a tuple, got {other:?}"))),
+            };
+        Ok(FloorState {
+            bonds: Self::to_bond_vec(bonds.clone())?,
+            active_validators: Self::to_validator_vec(active_validators.clone())?,
+            withdrawers: Self::to_quarantined_vec(withdrawers.clone())?,
+            freezes: Self::to_freezes(freezes, &bad)?,
+            claimed: Self::to_claimed(claimed, &bad)?,
+            claims: Self::to_claim_records(evidence, rejoins, ejected, overflow, &bad)?,
+            grace_ends: Self::to_records(ejected, &bad)?
+                .into_iter()
+                .map(|(validator, ejection)| Ok((validator, ejection.int("graceEnd", &bad)?)))
+                .collect::<Result<_, CasperError>>()?,
+        })
+    }
+
+    /// Ejection claims from `evidence`, rejoin claims from `rejoins` and
+    /// overflow claims from `overflow`. A rejoin is voted on by the electorate
+    /// that ejected its target and can pass only within that ejection's grace,
+    /// both read from `ejected`.
+    fn to_claim_records(
+        evidence: &Par,
+        rejoins: &Par,
+        ejected: &Par,
+        overflow: &Par,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<ClaimRecord>, CasperError> {
+        let ejections: HashMap<Validator, RecordMap> =
+            Self::to_records(ejected, bad)?.into_iter().collect();
+        let mut claims = Vec::new();
+        for (target, record) in Self::to_records(evidence, bad)? {
+            claims.push(ClaimRecord {
+                claim: ClaimId {
+                    family: ClaimFamily::Eject,
+                    opened_at: record.int("openedAt", bad)?,
+                    proposer: record.validator("proposer", bad)?,
+                    target,
+                },
+                electorate: record.bonds("electorate", bad)?,
+                terms: ClaimTerms::Eject,
+            });
+        }
+        for (target, record) in Self::to_records(rejoins, bad)? {
+            let ejection = ejections.get(&target).ok_or_else(|| {
+                bad(&format!(
+                    "a rejoin is open for {}, which is not ejected",
+                    hex::encode(&target)
+                ))
+            })?;
+            claims.push(ClaimRecord {
+                claim: ClaimId {
+                    family: ClaimFamily::Rejoin,
+                    opened_at: record.int("openedAt", bad)?,
+                    proposer: record.validator("proposer", bad)?,
+                    target,
+                },
+                electorate: ejection.bonds("ejectionSnapshot", bad)?,
+                terms: ClaimTerms::Rejoin {
+                    topup: record.amount("topup", bad)?,
+                    grace_end: ejection.int("graceEnd", bad)?,
+                },
+            });
+        }
+        for (target, record) in Self::to_records(overflow, bad)? {
+            claims.push(ClaimRecord {
+                claim: ClaimId {
+                    family: ClaimFamily::Overflow,
+                    opened_at: record.int("openedAt", bad)?,
+                    proposer: record.validator("proposer", bad)?,
+                    target,
+                },
+                electorate: record.bonds("electorate", bad)?,
+                terms: ClaimTerms::Overflow {
+                    amount: record.amount("amount", bad)?,
+                },
+            });
+        }
+        Ok(claims)
+    }
+
+    fn floor_state_query_par() -> &'static Par {
+        static QUERY: OnceLock<Par> = OnceLock::new();
+        QUERY.get_or_init(|| {
+            Compiler::source_to_adt(
+                r#"
+                  new return, rl(`rho:registry:lookup`), poSCh,
+                      bondsCh, activeCh, withdrawersCh, freezesCh, claimedCh,
+                      evidenceCh, rejoinsCh, ejectedCh, overflowCh in {
+                    rl!(`rho:system:pos`, *poSCh) |
+                    for(@(_, PoS) <- poSCh) {
+                      @PoS!("getBonds", *bondsCh) |
+                      @PoS!("getActiveValidators", *activeCh) |
+                      @PoS!("getWithdrawers", *withdrawersCh) |
+                      @PoS!("getFreezeHistory", *freezesCh) |
+                      @PoS!("getClaimedOverflow", *claimedCh) |
+                      @PoS!("getEjectionEvidence", *evidenceCh) |
+                      @PoS!("getPendingRejoins", *rejoinsCh) |
+                      @PoS!("getEjectedValidators", *ejectedCh) |
+                      @PoS!("getOverflowClaims", *overflowCh) |
+                      for (@bonds <- bondsCh & @active <- activeCh &
+                           @withdrawers <- withdrawersCh & @freezes <- freezesCh &
+                           @claimed <- claimedCh & @evidence <- evidenceCh &
+                           @rejoins <- rejoinsCh & @ejected <- ejectedCh &
+                           @overflow <- overflowCh) {
+                        return!((bonds, active, withdrawers, freezes, claimed,
+                                 evidence, rejoins, ejected, overflow))
+                      }
+                    }
+                  }
+                "#,
+            )
+            .expect("Failed to compile floor state query source")
+        })
+    }
+
+    /// A PoS state map keyed by validator whose values are records.
+    fn to_records(
+        map: &Par,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<(Validator, RecordMap)>, CasperError> {
+        let entries = match map.exprs.as_slice() {
+            [Expr {
+                expr_instance: Some(ExprInstance::EMapBody(map)),
+            }] => ParMapTypeMapper::emap_to_par_map(map.clone()).ps,
+            other => return Err(bad(&format!("expected a map, got {other:?}"))),
+        };
+        entries
+            .map_iter(|(key, record)| {
+                let validator = match key.exprs.as_slice() {
+                    [Expr {
+                        expr_instance: Some(ExprInstance::GByteArray(bytes)),
+                    }] => Validator::from(bytes.clone()),
+                    other => return Err(bad(&format!("expected a byte-array key, got {other:?}"))),
+                };
+                Ok((validator, RecordMap::of(record, bad)?))
+            })
+            .into_iter()
+            .collect()
+    }
+
+    /// Each validator's freezes, keyed in state by the floor each ejection
+    /// passed at and carrying the validator's sequence number there; a freeze
+    /// its rejoin closed carries the paying block and the topup.
+    fn to_freezes(
+        history: &Par,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<(Validator, Vec<FreezeInterval>)>, CasperError> {
+        Self::to_records(history, bad)?
+            .into_iter()
+            .map(|(validator, by_floor)| {
+                let mut intervals = by_floor
+                    .0
+                    .map_iter(|(from, record)| {
+                        let from = match from.exprs.as_slice() {
+                            [Expr {
+                                expr_instance: Some(ExprInstance::GInt(from)),
+                            }] => *from,
+                            other => {
+                                return Err(bad(&format!(
+                                    "expected an integer ejection floor, got {other:?}"
+                                )))
+                            }
+                        };
+                        let record = RecordMap::of(record, bad)?;
+                        let closing = (
+                            record.optional_int("to", bad)?,
+                            record.optional_amount("topup", bad)?,
+                        );
+                        let rejoin = match closing {
+                            (Some(at), Some(topup)) => Some(Rejoin { at, topup }),
+                            (None, None) => None,
+                            _ => {
+                                return Err(bad(&format!(
+                                    "a freeze closes with both its block and its topup, got \
+                                     {closing:?}"
+                                )))
+                            }
+                        };
+                        Ok(FreezeInterval {
+                            from,
+                            from_hash: record.bytes("fromHash", bad)?,
+                            rejoin,
+                        })
+                    })
+                    .into_iter()
+                    .collect::<Result<Vec<_>, CasperError>>()?;
+                intervals.sort_by_key(|interval| interval.from);
+                Ok((validator, intervals))
+            })
+            .collect()
+    }
+
+    fn to_claimed(
+        claimed: &Par,
+        bad: &impl Fn(&str) -> CasperError,
+    ) -> Result<Vec<Claimed>, CasperError> {
+        Self::to_records(claimed, bad)?
+            .into_iter()
+            .map(|(validator, record)| {
+                let payments = match record
+                    .field("payments")
+                    .as_ref()
+                    .map(|par| par.exprs.as_slice())
+                {
+                    Some(
+                        [Expr {
+                            expr_instance: Some(ExprInstance::EMapBody(map)),
+                        }],
+                    ) => ParMapTypeMapper::emap_to_par_map(map.clone())
+                        .ps
+                        .map_iter(|(at, amount)| {
+                            match (at.exprs.as_slice(), token_amount(Some(amount))) {
+                                (
+                                    [Expr {
+                                        expr_instance: Some(ExprInstance::GInt(at)),
+                                    }],
+                                    Ok(amount),
+                                ) => Ok(Payment { at: *at, amount }),
+                                (at, amount) => Err(bad(&format!(
+                                    "expected a payment by block, got {at:?} => {amount:?}"
+                                ))),
+                            }
+                        })
+                        .into_iter()
+                        .collect::<Result<Vec<_>, CasperError>>()?,
+                    other => return Err(bad(&format!("expected a payments map, got {other:?}"))),
+                };
+                Ok(Claimed {
+                    validator,
+                    total: record.amount("total", bad)?,
+                    payments,
+                })
+            })
+            .collect()
+    }
+
     fn activate_validator_query_source() -> String {
         r#"
           new return, rl(`rho:registry:lookup`), poSCh in {
@@ -1523,137 +2162,30 @@ impl RuntimeOps {
         .to_string()
     }
 
-    /// Reads the protocol fault-tolerance threshold (parts-per-million) from
-    /// the PoS contract at `start_hash`. Returns `None` when the contract does
-    /// not expose the getter (a chain whose genesis predates the parameter) —
-    /// the caller falls back to its local configuration in that case.
-    pub async fn get_fault_tolerance_threshold_ppm(
+    /// The parameters fixed at genesis, read from the PoS contract at
+    /// `start_hash` and checked as `ChainParameters::checked` checks them.
+    pub async fn get_chain_parameters(
         &mut self,
         start_hash: &StateHash,
-    ) -> Result<Option<i64>, CasperError> {
-        // STRICT query: a runtime execution failure must PROPAGATE (failing
-        // node startup) rather than degrade to an empty result — the lenient
-        // path's `Ok(vec![])`-on-error would be indistinguishable from "the
-        // getter does not exist" and silently route a transient failure into
-        // the local-config fallback, re-opening node-local floor divergence.
-        // `None` is returned only after a SUCCESSFUL query with no result.
-        let ppm_pars = self
-            .play_exploratory_par_strict(Self::fault_tolerance_ppm_query_par().clone(), start_hash)
-            .await?;
-
-        if ppm_pars.is_empty() {
-            tracing::warn!(
-                "No result from getFaultToleranceThresholdPpm query for state {}; \
-                 genesis predates the on-chain protocol FTT — falling back to local config",
-                PrettyPrinter::build_string_bytes(start_hash)
-            );
-            return Ok(None);
-        }
-        if ppm_pars.len() != 1 {
-            return Err(CasperError::RuntimeError(format!(
-                "Incorrect number of results from getFaultToleranceThresholdPpm query in state {}: {}",
-                PrettyPrinter::build_string_bytes(start_hash),
-                ppm_pars.len()
-            )));
-        }
-
-        let par = &ppm_pars[0];
-        match par.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
-            Some(ExprInstance::GInt(ppm)) => {
-                // RANGE GATE (θ = ppm/1e6 ∈ [-1, 1]). This is the guard that
-                // discharges the `-den <= num <= den` hypothesis of the Rocq
-                // `FtExact.ft_exact_no_overflow` / `ft_decides_exact` decision
-                // `2q·den ⋛ S·(den+num)`. It is NOT decorative:
-                //   * ppm < -1e6 ⇒ den+num < 0 ⇒ rhs < 0 <= lhs ⇒ the oracle
-                //     returns true for ANY q, bypassing the fault-tolerance
-                //     threshold shard-wide;
-                //   * ppm > 1e6 ⇒ rhs > 2·S·den >= lhs ⇒ nothing ever
-                //     finalizes (liveness halt).
-                // `ft_decides_exact`'s `debug_assert!` cannot be relied on: it
-                // compiles out in release, which is how CI runs. Reject at the
-                // single read choke point so no caller can observe an
-                // out-of-range protocol threshold.
-                if !(-1_000_000..=1_000_000).contains(ppm) {
-                    return Err(CasperError::RuntimeError(format!(
-                        "on-chain fault-tolerance-threshold ppm out of range [-1000000, 1000000] \
-                         in state {}: {}",
-                        PrettyPrinter::build_string_bytes(start_hash),
-                        ppm
-                    )));
-                }
-                Ok(Some(*ppm))
-            }
-            other => Err(CasperError::RuntimeError(format!(
-                "getFaultToleranceThresholdPpm returned a non-integer value in state {}: {:?}",
-                PrettyPrinter::build_string_bytes(start_hash),
-                other
-            ))),
-        }
-    }
-
-    fn fault_tolerance_ppm_query_source() -> String {
-        r#"
-          new return, rl(`rho:registry:lookup`), poSCh in {
-          rl!(`rho:system:pos`, *poSCh) |
-          for(@(_, PoS) <- poSCh) {
-            @PoS!("getFaultToleranceThresholdPpm", *return)
-          }
-        }
-      "#
-        .to_string()
-    }
-
-    fn fault_tolerance_ppm_query_par() -> &'static Par {
-        static QUERY: OnceLock<Par> = OnceLock::new();
-        QUERY.get_or_init(|| {
-            Compiler::source_to_adt(&Self::fault_tolerance_ppm_query_source())
-                .expect("Failed to compile fault tolerance ppm query source")
-        })
-    }
-
-    /// The on-chain consensus parameters baked into the PoS contract at
-    /// `start_hash`. Returns `None` when the contract does not expose the
-    /// getter (a chain whose genesis predates the parameters).
-    pub async fn get_consensus_parameters(
-        &mut self,
-        start_hash: &StateHash,
-    ) -> Result<Option<ConsensusParameters>, CasperError> {
-        // STRICT query — same rationale as the protocol-FTT read: a runtime
-        // failure must fail startup, never degrade into the local-config arm.
+    ) -> Result<ChainParameters, CasperError> {
         let pars = self
-            .play_exploratory_par_strict(Self::consensus_parameters_query_par().clone(), start_hash)
+            .play_exploratory_par(Self::chain_parameters_query_par().clone(), start_hash)
             .await?;
-
-        Self::parse_consensus_parameters(&pars, start_hash)
+        Self::parse_chain_parameters(&pars, start_hash)
     }
 
-    fn parse_consensus_parameters(
+    fn parse_chain_parameters(
         pars: &[Par],
         start_hash: &StateHash,
-    ) -> Result<Option<ConsensusParameters>, CasperError> {
-        if pars.is_empty() {
-            tracing::warn!(
-                "No result from getConsensusParameters query for state {}; \
-                 genesis predates the on-chain consensus parameters",
-                PrettyPrinter::build_string_bytes(start_hash)
-            );
-            return Ok(None);
-        }
-        if pars.len() != 1 {
-            return Err(CasperError::RuntimeError(format!(
-                "Incorrect number of results from getConsensusParameters query in state {}: {}",
-                PrettyPrinter::build_string_bytes(start_hash),
-                pars.len()
-            )));
-        }
-
+    ) -> Result<ChainParameters, CasperError> {
         let bad = |detail: &str| {
             CasperError::RuntimeError(format!(
-                "getConsensusParameters returned an invalid value in state {}: {}",
+                "getChainParameters returned an invalid value in state {}: {}",
                 PrettyPrinter::build_string_bytes(start_hash),
                 detail
             ))
         };
+        /// The one expression `par` is, when it is nothing else.
         fn single_expr(par: &Par) -> Option<&ExprInstance> {
             if par.exprs.len() != 1
                 || !par.sends.is_empty()
@@ -1669,91 +2201,40 @@ impl RuntimeOps {
             }
             par.exprs[0].expr_instance.as_ref()
         }
-        let int_at = |tuple: &models::rhoapi::ETuple, i: usize| -> Option<i64> {
-            match single_expr(tuple.ps.get(i)?)? {
-                ExprInstance::GInt(v) => Some(*v),
-                _ => None,
+        let [result] = pars else {
+            return Err(bad(&format!("expected one result, got {}", pars.len())));
+        };
+        let Some(ExprInstance::EMapBody(map)) = single_expr(result) else {
+            return Err(bad(&format!("expected a map, got {result:?}")));
+        };
+        let entries = ParMapTypeMapper::emap_to_par_map(map.clone()).ps;
+        let number = |name: &str| -> Result<BigInt, String> {
+            let key = Par::default().with_exprs(vec![Expr {
+                expr_instance: Some(ExprInstance::GString(name.to_string())),
+            }]);
+            match entries.ps.get(&key).and_then(single_expr) {
+                Some(ExprInstance::GInt(value)) => Ok((*value).into()),
+                Some(ExprInstance::GBigInt(bytes)) => Ok(bytes_to_bigint(bytes)),
+                other => Err(format!("{name} is not a number: {other:?}")),
             }
         };
-
-        match single_expr(&pars[0]) {
-            Some(ExprInstance::ETupleBody(tuple)) if tuple.ps.len() == 6 => {
-                let mpd = int_at(tuple, 0).ok_or_else(|| bad("non-integer maxParentDepth"))?;
-                let lifespan = int_at(tuple, 1).ok_or_else(|| bad("non-integer deployLifespan"))?;
-                let min_phlo = match single_expr(&tuple.ps[2]) {
-                    Some(ExprInstance::GBigInt(bytes)) => TokenAmount::new(bytes_to_bigint(bytes))
-                        .map_err(|error| bad(&format!("minPhloPrice: {error}")))?,
-                    _ => return Err(bad("non-BigInt minPhloPrice")),
-                };
-                let epoch_length =
-                    int_at(tuple, 3).ok_or_else(|| bad("non-integer epochLength"))?;
-                let max_phlo_limit =
-                    int_at(tuple, 4).ok_or_else(|| bad("non-integer maxPhloLimit"))?;
-                // RANGE GATES at the single read choke point. The parent-spread
-                // rule takes mpd as i32 (i32::MAX = depth check disabled); a
-                // window of zero or less inverts the expiry and repeat rules;
-                // a negative floor price rejects every deploy.
-                if !(1..=i32::MAX as i64).contains(&mpd) {
-                    return Err(bad(&format!(
-                        "maxParentDepth out of range [1, i32::MAX]: {mpd}"
-                    )));
-                }
-                // Capped at i32::MAX because the narrowest consumer (the
-                // expiry rule's expiration_threshold) is i32.
-                if !(1..=i32::MAX as i64).contains(&lifespan) {
-                    return Err(bad(&format!(
-                        "deployLifespan out of range [1, i32::MAX]: {lifespan}"
-                    )));
-                }
-                // Epochs divide block numbers; zero or less has no epoch.
-                if !(1..=i32::MAX as i64).contains(&epoch_length) {
-                    return Err(bad(&format!(
-                        "epochLength out of range [1, i32::MAX]: {epoch_length}"
-                    )));
-                }
-                // A cap of zero or less admits no deploy at all.
-                if max_phlo_limit < 1 {
-                    return Err(bad(&format!(
-                        "maxPhloLimit out of range [1, i64::MAX]: {max_phlo_limit}"
-                    )));
-                }
-                let quarantine =
-                    int_at(tuple, 5).ok_or_else(|| bad("non-integer quarantineLength"))?;
-                let quarantine_length = i32::try_from(quarantine).map_err(|_| {
-                    bad(&format!(
-                        "quarantineLength out of range [i32::MIN, i32::MAX]: {quarantine}"
-                    ))
-                })?;
-                Ok(Some(ConsensusParameters {
-                    max_parent_depth: mpd as i32,
-                    deploy_lifespan: lifespan,
-                    min_phlo_price: min_phlo,
-                    epoch_length: epoch_length as i32,
-                    quarantine_length,
-                    max_phlo_limit,
-                }))
-            }
-            other => Err(bad(&format!("expected a 6-tuple, got {other:?}"))),
-        }
+        ChainParameters::checked(number).map_err(|detail| bad(&detail))
     }
 
-    fn consensus_parameters_query_source() -> String {
-        r#"
-          new return, rl(`rho:registry:lookup`), poSCh in {
-          rl!(`rho:system:pos`, *poSCh) |
-          for(@(_, PoS) <- poSCh) {
-            @PoS!("getConsensusParameters", *return)
-          }
-        }
-      "#
-        .to_string()
-    }
-
-    fn consensus_parameters_query_par() -> &'static Par {
+    fn chain_parameters_query_par() -> &'static Par {
         static QUERY: OnceLock<Par> = OnceLock::new();
         QUERY.get_or_init(|| {
-            Compiler::source_to_adt(&Self::consensus_parameters_query_source())
-                .expect("Failed to compile consensus parameters query source")
+            Compiler::source_to_adt(
+                r#"
+                  new return, rl(`rho:registry:lookup`), poSCh in {
+                    rl!(`rho:system:pos`, *poSCh) |
+                    for(@(_, PoS) <- poSCh) {
+                      @PoS!("getChainParameters", *return)
+                    }
+                  }
+                "#,
+            )
+            .expect("Failed to compile chain parameters query source")
         })
     }
 
@@ -1923,28 +2404,62 @@ impl RuntimeOps {
 mod tests {
     use super::*;
 
-    fn with_quarantine(quarantine: Par) -> Par {
-        let mut par = Compiler::source_to_adt("(21, 70, 3n, 9, 7000000, 23)").unwrap();
-        let Some(ExprInstance::ETupleBody(tuple)) = par.exprs[0].expr_instance.as_mut() else {
-            panic!("expected tuple");
-        };
-        tuple.ps[5] = quarantine;
-        par
+    /// The map `getChainParameters` sends, with `name` set to `value`.
+    fn with_parameter(name: &str, value: Par) -> Par {
+        let string =
+            |text: &str| models::rust::utils::new_gstring_par(text.into(), Vec::new(), false);
+        let int = |number: i64| models::rust::utils::new_gint_par(number, Vec::new(), false);
+        let mut entries: HashMap<Par, Par> = [
+            ("faultToleranceThresholdPpm", int(670_000)),
+            ("maxParentDepth", int(21)),
+            ("deployLifespan", int(70)),
+            ("minPhloPrice", int(3)),
+            ("epochLength", int(9)),
+            ("maxPhloLimit", int(7_000_000)),
+            ("quarantineLength", int(118)),
+            ("rewardRatePpm", int(630)),
+            ("lambdaBasePpm", int(140)),
+            ("thetaEjectPpm", int(900_000)),
+            ("ejectObservationBlocks", int(60)),
+            ("breadthExponent", int(2)),
+            ("recencyReferencePpm", int(1_000_000)),
+            ("voteListBound", int(32)),
+        ]
+        .into_iter()
+        .map(|(key, value)| (string(key), value))
+        .collect();
+        entries.insert(string(name), value);
+        Par::default().with_exprs(vec![Expr {
+            expr_instance: Some(ExprInstance::EMapBody(ParMapTypeMapper::par_map_to_emap(
+                models::rust::par_map::ParMap::create_from_sorted_par_map(
+                    SortedParMap::create_from_map(entries),
+                ),
+            ))),
+        }])
     }
 
+    fn quarantine(value: Par) -> Result<ChainParameters, CasperError> {
+        RuntimeOps::parse_chain_parameters(
+            &[with_parameter("quarantineLength", value)],
+            &StateHash::from(vec![0; 32]),
+        )
+    }
+
+    /// One map, and only a map, is an answer.
     #[test]
-    fn consensus_parameters_rejects_malformed_tuple_and_preserves_legacy_absence() {
+    fn chain_parameters_reject_anything_but_one_map() {
         let hash = StateHash::from(vec![0; 32]);
-        assert!(RuntimeOps::parse_consensus_parameters(&[], &hash)
-            .unwrap()
-            .is_none());
-        let valid = with_quarantine(models::rust::utils::new_gint_par(23, Vec::new(), false));
+        let valid = with_parameter(
+            "quarantineLength",
+            models::rust::utils::new_gint_par(118, Vec::new(), false),
+        );
+        assert!(RuntimeOps::parse_chain_parameters(&[valid.clone()], &hash).is_ok());
         let mut compound = valid.clone();
         compound.exprs.extend(valid.exprs.clone());
         for pars in [
+            vec![],
             vec![valid.clone(), valid.clone()],
-            vec![Compiler::source_to_adt("(21, 70, 3n, 9, 7000000)").unwrap()],
-            vec![Compiler::source_to_adt("(21, 70, 3n, 9, 7000000, 23, 1)").unwrap()],
+            vec![Compiler::source_to_adt("(21, 70, 3n, 9, 7000000, 23)").unwrap()],
             vec![Par::default()],
             vec![compound],
             vec![Par {
@@ -1952,83 +2467,85 @@ mod tests {
                 ..valid
             }],
         ] {
-            assert!(RuntimeOps::parse_consensus_parameters(&pars, &hash).is_err());
+            assert!(RuntimeOps::parse_chain_parameters(&pars, &hash).is_err());
         }
     }
 
+    /// At epoch 9, depth 21 and lifespan 70 the minimum is two epochs of
+    /// grace, a retention window of 21 + 70 and an epoch of margin: 118.
     #[test]
-    fn quarantine_length_preserves_the_existing_integer_domain() {
-        let hash = StateHash::from(vec![0; 32]);
-        for value in [i32::MIN, -1, 0, 23, i32::MAX] {
+    fn quarantine_length_starts_at_the_minimum() {
+        for value in [118, i32::MAX] {
             let par = models::rust::utils::new_gint_par(i64::from(value), Vec::new(), false);
-            assert_eq!(
-                RuntimeOps::parse_consensus_parameters(&[with_quarantine(par)], &hash)
-                    .unwrap()
-                    .unwrap()
-                    .quarantine_length,
-                value
-            );
+            assert_eq!(quarantine(par).unwrap().quarantine_length, value);
+        }
+        for value in [i32::MIN, -1, 0, 117] {
+            let par = models::rust::utils::new_gint_par(i64::from(value), Vec::new(), false);
+            assert!(quarantine(par).is_err(), "{value}");
         }
     }
 
     #[test]
     fn quarantine_length_rejects_integer_overflow() {
-        let hash = StateHash::from(vec![0; 32]);
         for value in [
             i64::MIN,
             i64::from(i32::MIN) - 1,
             i64::from(i32::MAX) + 1,
             i64::MAX,
         ] {
-            let par = models::rust::utils::new_gint_par(value, Vec::new(), false);
             assert!(
-                RuntimeOps::parse_consensus_parameters(&[with_quarantine(par)], &hash).is_err()
+                quarantine(models::rust::utils::new_gint_par(value, Vec::new(), false)).is_err()
             );
         }
     }
 
     #[test]
     fn quarantine_length_rejects_malformed_fields() {
-        let hash = StateHash::from(vec![0; 32]);
-        let integer = models::rust::utils::new_gint_par(23, Vec::new(), false);
+        let integer = models::rust::utils::new_gint_par(118, Vec::new(), false);
         let mut compound = integer.clone();
         compound.exprs.extend(integer.exprs.clone());
-        for pars in [
-            vec![Par::default()],
-            vec![models::rust::utils::new_gstring_par(
-                "23".into(),
-                Vec::new(),
-                false,
-            )],
-            vec![compound],
+        for par in [
+            Par::default(),
+            models::rust::utils::new_gstring_par("118".into(), Vec::new(), false),
+            compound,
         ] {
-            assert!(RuntimeOps::parse_consensus_parameters(
-                &[with_quarantine(pars[0].clone())],
-                &hash
-            )
-            .is_err());
+            assert!(quarantine(par).is_err());
         }
     }
 
+    /// Each parallel term is well formed, as every term a query returns is: a
+    /// map value is sorted with its map.
     #[test]
     fn quarantine_length_rejects_integer_with_parallel_terms() {
-        let hash = StateHash::from(vec![0; 32]);
-        let integer = models::rust::utils::new_gint_par(23, Vec::new(), false);
+        let integer = models::rust::utils::new_gint_par(118, Vec::new(), false);
+        let nil = || Some(Par::default());
         for par in [
             Par {
-                sends: vec![Default::default()],
+                sends: vec![models::rhoapi::Send {
+                    chan: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
-                receives: vec![Default::default()],
+                receives: vec![models::rhoapi::Receive {
+                    body: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
-                news: vec![Default::default()],
+                news: vec![models::rhoapi::New {
+                    p: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
-                matches: vec![Default::default()],
+                matches: vec![models::rhoapi::Match {
+                    target: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
@@ -2036,7 +2553,10 @@ mod tests {
                 ..integer.clone()
             },
             Par {
-                bundles: vec![Default::default()],
+                bundles: vec![models::rhoapi::Bundle {
+                    body: nil(),
+                    ..Default::default()
+                }],
                 ..integer.clone()
             },
             Par {
@@ -2044,13 +2564,16 @@ mod tests {
                 ..integer.clone()
             },
             Par {
-                conditionals: vec![Default::default()],
+                conditionals: vec![models::rhoapi::If {
+                    condition: nil(),
+                    if_true: nil(),
+                    if_false: nil(),
+                    ..Default::default()
+                }],
                 ..integer
             },
         ] {
-            assert!(
-                RuntimeOps::parse_consensus_parameters(&[with_quarantine(par)], &hash).is_err()
-            );
+            assert!(quarantine(par).is_err());
         }
     }
 

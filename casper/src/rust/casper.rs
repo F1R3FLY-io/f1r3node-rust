@@ -24,10 +24,10 @@ use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporter;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
-use shared::rust::token_amount::TokenAmount;
 
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
+use crate::rust::chain_parameters::ChainParameters;
 use crate::rust::engine::multi_parent_casper::{FinalizedBondCache, MultiParentCasperImpl};
 use crate::rust::errors::CasperError;
 use crate::rust::estimator::Estimator;
@@ -156,6 +156,17 @@ pub trait Casper {
     /// Defaulted to a no-op so effect mocks need no block ingest.
     async fn request_block_from_peers(&self, _hash: BlockHash) -> Result<(), CasperError> { Ok(()) }
 
+    /// This node's view of every committee member's earning capacity, which
+    /// decides its votes.
+    fn bucket_view(&self) -> Arc<crate::rust::economics::bucket_view::BucketView>;
+
+    /// Admits to this node's pool its request to eject a validator its view
+    /// offers, building on `snapshot`. A casper without a deploy pool asks
+    /// for nothing.
+    async fn request_ejections(&self, _snapshot: &CasperSnapshot) -> Result<(), CasperError> {
+        Ok(())
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
 
     /// Whether this node once recorded the state at `root`, held or since
@@ -220,6 +231,8 @@ pub trait Casper {
         post_state_hash: Bytes,
     ) -> Result<Either<BlockError, ValidBlock>, CasperError>;
 
+    /// The DAG must hold `block`'s parents and its sender's previous block:
+    /// accepting it reads them.
     async fn handle_valid_block(
         &self,
         block: &BlockMessage,
@@ -264,13 +277,40 @@ pub trait MultiParentCasper: Casper + Send + Sync {
 
     fn block_store(&self) -> &KeyValueBlockStore;
 
+    /// This node's validator's signed request that peers commit to its last
+    /// block they hold, while a restore left it recovering.
+    fn recovery_intent(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>;
+
+    /// Keeps a peer's recovery intent when it is signed, for this chain, by a
+    /// validator bonded at this node's last finalized block or in the latest
+    /// block of some validator. Returns whether it was kept.
+    fn note_recovery_intent(
+        &self,
+        intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError>;
+
+    /// This node's validator's pending recovery and how far it has come;
+    /// `None` while it does not recover.
+    async fn recovery_progress(
+        &self,
+    ) -> Result<
+        Option<(
+            models::rust::casper::protocol::casper_message::RecoveryState,
+            crate::rust::recovery::RecoveryProgress,
+        )>,
+        CasperError,
+    >;
+
     /// The shard's genesis block hash when this node holds or has learned it.
     fn genesis_block_hash(&self) -> Result<Option<BlockHash>, CasperError>;
 
-    /// Read-only access to the shard configuration. Used by APIs that need
-    /// shard-scoped parameters such as `deploy_lifespan` to compute deploy
-    /// finalization status.
+    /// Read-only access to the node-local shard configuration.
     fn casper_shard_conf(&self) -> &CasperShardConf;
+
+    /// The parameters fixed at genesis, read from the chain.
+    fn chain_parameters(&self) -> &ChainParameters;
 
     fn rejected_deploy_buffer_contains_sig(&self, _sig: &[u8]) -> Result<bool, CasperError> {
         Ok(false)
@@ -353,81 +393,18 @@ pub async fn hash_set_casper(
     deploy_storage: KeyValueDeployStorage,
     rejected_deploy_buffer: Arc<Mutex<KeyValueRejectedDeployBuffer>>,
     validator_id: Option<ValidatorIdentity>,
+    signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
     mut casper_shard_conf: CasperShardConf,
     approved_block: BlockMessage,
     heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
 ) -> Result<MultiParentCasperImpl, CasperError> {
-    // SINGLE ADOPTION POINT for the protocol fault-tolerance threshold.
-    //
-    // θ is a CONSENSUS value: the finalized-floor oracle runs on it, and the
-    // floor decides the multi-parent merge base — a validated, node-identical
-    // quantity. Every node (validator or observer) must therefore run the ppm
-    // baked into the PoS contract at genesis, regardless of local config.
-    //
-    // All three constructors of a running casper (`initializing`,
-    // `casper_launch`, `genesis_ceremony_master`) funnel through here, so this
-    // is the only place the adoption can be guaranteed for every path.
-    //
-    // The assignment is UNCONDITIONAL — the `if` gates only the log line. That
-    // is precisely Rocq `FtProvenance.reconcile_agrees_on_onchain`:
-    // `reconcile(local, onchain) = onchain`, so two nodes with ANY two local
-    // configs derive the same floor. Absent/out-of-range now FAILS the node
-    // (see `read_on_chain_fault_tolerance_threshold_ppm`) rather than silently
-    // reopening node-local floor divergence.
+    // Every constructor of a running casper (`initializing`, `casper_launch`,
+    // `genesis_ceremony_master`) funnels through here, so this is the one
+    // place the chain's parameters are read for it: whatever a node's local
+    // configuration says, it judges blocks by these. A value that is absent
+    // or out of range fails the node.
     let consensus_state = consensus_state_hash(&block_dag_storage, &block_store)?;
-    let onchain_ppm =
-        crate::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm(
-            &runtime_manager,
-            &consensus_state,
-        )
-        .await?;
-    if onchain_ppm != casper_shard_conf.fault_tolerance_threshold_ppm {
-        tracing::info!(
-            onchain_ppm,
-            local_ppm = casper_shard_conf.fault_tolerance_threshold_ppm,
-            "Adopting on-chain protocol fault-tolerance threshold over local configuration"
-        );
-    }
-    casper_shard_conf.fault_tolerance_threshold_ppm = onchain_ppm;
-    // Keep the display f32 in lock-step with the exact ppm that decides
-    // finalization, so the API can never report a threshold the oracle is not
-    // using. The ppm remains the sole DECISION input; this f32 is display-only.
-    casper_shard_conf.fault_tolerance_threshold = (onchain_ppm as f64 / 1_000_000.0) as f32;
-
-    // Same adoption, same reasoning, for the parameters the VALIDITY rules
-    // fork on: parent spread (max-parent-depth), expiry and repeat-deploy
-    // windows (deploy-lifespan), the phlo floor (min-phlo-price), the epoch
-    // slash authorization and neglect are judged in (epoch-length), and the
-    // per-deploy phlo cap (max-phlo-limit). The
-    // assignment is unconditional — `reconcile(local, onchain) = onchain` —
-    // and absent/out-of-range fails the node (see
-    // `read_on_chain_consensus_parameters`).
-    let onchain = crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
-        &runtime_manager,
-        &consensus_state,
-    )
-    .await?;
-    let local = crate::rust::rholang::runtime::ConsensusParameters {
-        max_parent_depth: casper_shard_conf.max_parent_depth,
-        deploy_lifespan: casper_shard_conf.deploy_lifespan,
-        min_phlo_price: casper_shard_conf.min_phlo_price.clone(),
-        epoch_length: casper_shard_conf.epoch_length,
-        quarantine_length: casper_shard_conf.quarantine_length,
-        max_phlo_limit: casper_shard_conf.max_phlo_limit,
-    };
-    if onchain != local {
-        tracing::info!(
-            ?onchain,
-            ?local,
-            "Adopting on-chain consensus parameters over local configuration"
-        );
-    }
-    casper_shard_conf.max_parent_depth = onchain.max_parent_depth;
-    casper_shard_conf.deploy_lifespan = onchain.deploy_lifespan;
-    casper_shard_conf.min_phlo_price = onchain.min_phlo_price;
-    casper_shard_conf.epoch_length = onchain.epoch_length;
-    casper_shard_conf.quarantine_length = onchain.quarantine_length;
-    casper_shard_conf.max_phlo_limit = onchain.max_phlo_limit;
+    let chain_parameters = runtime_manager.chain_parameters(&consensus_state).await?;
 
     crate::rust::util::token_metadata_check::verify_token_metadata_matches_config(
         &runtime_manager,
@@ -438,39 +415,40 @@ pub async fn hash_set_casper(
     )
     .await?;
 
-    // Startup validation ran on the LOCAL values; everything derived from or
-    // judged against max-parent-depth is finished HERE, on the adopted one.
-    if casper_shard_conf.deploy_play_budget_is_derived
-        && !casper_shard_conf.heartbeat_check_interval.is_zero()
-    {
+    // Everything derived from or judged against max-parent-depth is finished
+    // here, on the chain's value.
+    if casper_shard_conf.deploy_play_budget_is_derived {
         casper_shard_conf.deploy_play_budget = Some(std::time::Duration::from_millis(
-            ((casper_shard_conf.max_parent_depth as i64).max(1)
+            ((chain_parameters.max_parent_depth as i64).max(1)
                 * (casper_shard_conf.heartbeat_check_interval.as_millis() as i64)
                 / 5) as u64,
         ));
     }
-    if casper_shard_conf.max_parent_depth != i32::MAX
-        && casper_shard_conf.deploy_lifespan <= casper_shard_conf.max_parent_depth as i64
-    {
+    if chain_parameters.fault_tolerance_threshold_ppm < 0 {
         tracing::warn!(
-            deploy_lifespan = casper_shard_conf.deploy_lifespan,
-            max_parent_depth = casper_shard_conf.max_parent_depth,
-            "adopted deploy-lifespan is at or below the adopted max-parent-depth: \
+            fault_tolerance_threshold_ppm = chain_parameters.fault_tolerance_threshold_ppm,
+            "the chain's fault-tolerance threshold is negative: finalization is bare \
+             majority agreement per snapshot, not a BFT certificate"
+        );
+    }
+    if chain_parameters.deploy_lifespan <= chain_parameters.max_parent_depth as i64 {
+        tracing::warn!(
+            deploy_lifespan = chain_parameters.deploy_lifespan,
+            max_parent_depth = chain_parameters.max_parent_depth,
+            "the chain's deploy-lifespan is at or below its max-parent-depth: \
              deploys can expire inside the citability window"
         );
     }
-    if casper_shard_conf.max_parent_depth != i32::MAX
-        && !casper_shard_conf.heartbeat_check_interval.is_zero()
-    {
+    if !casper_shard_conf.heartbeat_check_interval.is_zero() {
         let citability_window = casper_shard_conf
             .heartbeat_check_interval
-            .saturating_mul(casper_shard_conf.max_parent_depth as u32);
+            .saturating_mul(chain_parameters.max_parent_depth as u32);
         if let Some(budget) = casper_shard_conf.deploy_play_budget {
             if budget > citability_window / 3 {
                 tracing::warn!(
                     ?budget,
                     ?citability_window,
-                    "deploy-play-budget exceeds a third of the ADOPTED citability \
+                    "deploy-play-budget exceeds a third of the chain's citability \
                      window: a carrier built for that long risks being born below \
                      the parent-depth horizon"
                 );
@@ -483,12 +461,69 @@ pub async fn hash_set_casper(
             tracing::warn!(
                 ?citability_window,
                 ?recovery_span,
-                "the ADOPTED citability window is smaller than the full \
+                "the chain's citability window is smaller than the full \
                  dependency-recovery re-request span: a lost delivery cannot \
                  finish recovering before its blocks fall below the horizon"
             );
         }
     }
+
+    assemble_casper(
+        ingest,
+        event_publisher,
+        runtime_manager,
+        estimator,
+        block_store,
+        block_dag_storage,
+        Arc::new(deploy_storage),
+        rejected_deploy_buffer,
+        validator_id,
+        signing_record,
+        casper_shard_conf,
+        chain_parameters,
+        approved_block,
+        heartbeat_signal_ref,
+    )
+    .await
+}
+
+/// A running casper over the node's stores, judging blocks by
+/// `chain_parameters`. Its in-memory state is rebuilt from what the stores
+/// hold, so this is also how a node restarts.
+#[allow(clippy::too_many_arguments)]
+pub async fn assemble_casper(
+    ingest: IngestHandle,
+    event_publisher: F1r3flyEvents,
+    runtime_manager: Arc<RuntimeManager>,
+    estimator: Estimator,
+    block_store: KeyValueBlockStore,
+    block_dag_storage: BlockDagKeyValueStorage,
+    deploy_storage: Arc<KeyValueDeployStorage>,
+    rejected_deploy_buffer: Arc<Mutex<KeyValueRejectedDeployBuffer>>,
+    validator_id: Option<ValidatorIdentity>,
+    signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
+    casper_shard_conf: CasperShardConf,
+    chain_parameters: ChainParameters,
+    approved_block: BlockMessage,
+    heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
+) -> Result<MultiParentCasperImpl, CasperError> {
+    let bucket_view = Arc::new(crate::rust::economics::bucket_view::BucketView::new(
+        chain_parameters.leaky_bucket,
+    ));
+    crate::rust::economics::rebuild::rebuild(
+        &bucket_view,
+        &block_dag_storage.get_representation()?,
+        &consensus_state_hash(&block_dag_storage, &block_store)?,
+        &runtime_manager,
+    )
+    .await?;
+    let dag = block_dag_storage.get_representation()?;
+    let votes_from = dag
+        .block_number_unsafe(&dag.last_finalized_block())?
+        .saturating_sub(chain_parameters.leaky_bucket.retention_window_blocks)
+        .max(0);
+    runtime_manager.vote_tally().rebuild(&dag, votes_from)?;
+    runtime_manager.accusations().rebuild(&dag, votes_from)?;
 
     let finalized_bond_cache =
         FinalizedBondCache::from_storage(&block_dag_storage, validator_id.as_ref())?;
@@ -508,6 +543,7 @@ pub async fn hash_set_casper(
     let finalization = crate::rust::engine::multi_parent_casper::FinalizationContext {
         observer: Arc::new(std::sync::OnceLock::new()),
         finalized_bond_cache: finalized_bond_cache.clone(),
+        bucket_view: bucket_view.clone(),
         block_dag_storage,
         block_store,
         runtime_manager,
@@ -515,8 +551,9 @@ pub async fn hash_set_casper(
         divergence_monitor: Arc::new(
             crate::rust::engine::multi_parent_casper::DivergenceMonitor::default(),
         ),
-        deploy_storage: Arc::new(deploy_storage),
+        deploy_storage,
         shard_conf: casper_shard_conf,
+        chain: chain_parameters.clone(),
         effective_anchor: effective_anchor.clone(),
     };
     Ok(MultiParentCasperImpl {
@@ -530,9 +567,13 @@ pub async fn hash_set_casper(
         block_dag_storage: finalization.block_dag_storage.clone(),
         deploy_storage: finalization.deploy_storage.clone(),
         rejected_deploy_buffer,
+        bucket_view,
+        ejection_requests: Arc::new(parking_lot::Mutex::new(Default::default())),
         validator_id,
+        signing_record,
         finalized_bond_cache,
         casper_shard_conf: finalization.shard_conf.clone(),
+        chain_parameters,
         approved_block,
         effective_anchor,
         finalizer: crate::rust::engine::multi_parent_casper::Finalizer::start(finalization),
@@ -592,6 +633,7 @@ pub trait BlockValidationContext: Send + Sync {
     fn chain_id(&self) -> &BlockHash;
     fn last_finalized_block(&self) -> &BlockHash;
     fn shard_conf(&self) -> &CasperShardConf;
+    fn chain(&self) -> &ChainParameters;
 }
 
 impl BlockValidationContext for CasperSnapshot {
@@ -602,6 +644,8 @@ impl BlockValidationContext for CasperSnapshot {
     fn last_finalized_block(&self) -> &BlockHash { &self.last_finalized_block }
 
     fn shard_conf(&self) -> &CasperShardConf { &self.on_chain_state.shard_conf }
+
+    fn chain(&self) -> &ChainParameters { &self.on_chain_state.chain }
 }
 
 impl CasperSnapshot {
@@ -615,7 +659,11 @@ impl CasperSnapshot {
             .get(validator)
             .is_some_and(|stake| !stake.is_zero()))
     }
+}
 
+#[cfg(any(test, feature = "test-utils"))]
+impl CasperSnapshot {
+    /// An empty snapshot of chain `chain_id`, with no chain parameter set.
     pub fn new(dag: KeyValueDagRepresentation, chain_id: BlockHash) -> Self {
         Self {
             chain_id,
@@ -629,7 +677,10 @@ impl CasperSnapshot {
             seeds_in_scope: Arc::new(DashMap::new()),
             max_block_num: 0,
             max_seq_nums: HashMap::new(),
-            on_chain_state: OnChainCasperState::new(CasperShardConf::new()),
+            on_chain_state: OnChainCasperState::new(
+                CasperShardConf::new(),
+                ChainParameters::unset(),
+            ),
         }
     }
 }
@@ -637,14 +688,16 @@ impl CasperSnapshot {
 #[derive(Clone)]
 pub struct OnChainCasperState {
     pub shard_conf: CasperShardConf,
+    pub chain: ChainParameters,
     pub bonds_map: HashMap<Validator, BigInt>,
     pub active_validators: Vec<Validator>,
 }
 
 impl OnChainCasperState {
-    pub fn new(shard_conf: CasperShardConf) -> Self {
+    pub fn new(shard_conf: CasperShardConf, chain: ChainParameters) -> Self {
         Self {
             shard_conf,
+            chain,
             bonds_map: HashMap::new(),
             active_validators: vec![],
         }
@@ -655,49 +708,29 @@ impl OnChainCasperState {
 /// peers' blocks. Changes only with a coordinated protocol upgrade.
 pub const CASPER_PROTOCOL_VERSION: i64 = 1;
 
+/// Node-local configuration. Parameters fixed at genesis live in
+/// [`ChainParameters`], read from the chain.
 #[derive(Debug, Clone)]
 pub struct CasperShardConf {
-    /// Display/back-compat `f32` view of the fault-tolerance threshold θ. The
-    /// finalization DECISION is derived from the exact
-    /// [`fault_tolerance_threshold_ppm`](Self::fault_tolerance_threshold_ppm),
-    /// never from this lossy value.
-    pub fault_tolerance_threshold: f32,
-    /// Exact fault-tolerance threshold θ as an on-chain ppm numerator
-    /// (θ = ppm / 1_000_000). Source of truth for the integer-exact finalization
-    /// DECISION (`CliqueOracle::ft_decides_exact`).
-    pub fault_tolerance_threshold_ppm: i64,
     pub shard_name: String,
     pub parent_shard_id: String,
     pub finalization_rate: i32,
     pub max_number_of_parents: i32,
-    pub max_parent_depth: i32,
     pub synchrony_constraint_threshold: f32,
     pub height_constraint_threshold: i64,
-    // Validators will try to put deploy in a block only for next `deploy_lifespan` blocks.
-    // Required to enable protection from re-submitting duplicate deploys
-    pub deploy_lifespan: i64,
     /// Wall-clock ceiling on user-deploy execution per proposed block
     /// (`None` = unbounded). Packaging policy, not a validity rule: the
-    /// block carries exactly the deploys that executed in budget. The
-    /// operator conf's zero-means-derive sentinel is resolved at launch
-    /// (`casper_launch`), so a construction that bypasses launch is
-    /// explicitly unbounded, never a misread sentinel.
+    /// block carries exactly the deploys that executed in budget.
     pub deploy_play_budget: Option<std::time::Duration>,
     /// Whether `deploy_play_budget` came from the operator conf's derive
-    /// sentinel. A derived budget is recomputed from the ADOPTED
-    /// max-parent-depth at the adoption point; an explicit budget is kept.
+    /// sentinel: `hash_set_casper` derives it from the chain's
+    /// max-parent-depth. An explicit budget is kept.
     pub deploy_play_budget_is_derived: bool,
     /// The heartbeat cadence the citability window is a multiple of.
     /// `ZERO` (test constructions) skips the adoption-point geometry
     /// re-judgements.
     pub heartbeat_check_interval: std::time::Duration,
     pub casper_version: i64,
-    pub bond_minimum: TokenAmount,
-    pub bond_maximum: TokenAmount,
-    pub epoch_length: i32,
-    pub quarantine_length: i32,
-    pub min_phlo_price: TokenAmount,
-    pub max_phlo_limit: i64,
     /// When `true`, `add_deploy` triggers an immediate heartbeat-signal
     /// wake so the heartbeat task picks up the new deploy on the next
     /// tick rather than waiting up to `check_interval` seconds. Defaults
@@ -761,26 +794,16 @@ pub struct CasperShardConf {
 impl CasperShardConf {
     pub fn new() -> Self {
         Self {
-            fault_tolerance_threshold: 0.0,
-            fault_tolerance_threshold_ppm: 0,
             shard_name: "".to_string(),
             parent_shard_id: "".to_string(),
             finalization_rate: 0,
             max_number_of_parents: 0,
-            max_parent_depth: 0,
             synchrony_constraint_threshold: 0.0,
             height_constraint_threshold: 0,
-            deploy_lifespan: 0,
             deploy_play_budget: None,
             deploy_play_budget_is_derived: false,
             heartbeat_check_interval: Duration::ZERO,
             casper_version: 0,
-            bond_minimum: 0.into(),
-            bond_maximum: 0.into(),
-            epoch_length: 0,
-            quarantine_length: 0,
-            min_phlo_price: (0).into(),
-            max_phlo_limit: i64::MAX,
             deploy_heartbeat_wake_enabled: false,
             disable_validator_progress_check: false,
             enable_mergeable_channel_gc: false,
@@ -809,10 +832,10 @@ impl CasperShardConf {
     /// newer blocks. Older states can be swept. Archive readers do not
     /// apply this calculated floor. See
     /// [`crate::rust::util::rspace_history_horizon::state_retention_floor`].
-    pub fn state_retention_floor(&self, anchor_block_number: i64) -> i64 {
+    pub fn state_retention_floor(&self, anchor_block_number: i64, max_parent_depth: i32) -> i64 {
         crate::rust::util::rspace_history_horizon::state_retention_floor(
             anchor_block_number,
-            self.max_parent_depth,
+            max_parent_depth,
             self.mergeable_channels_gc_depth_buffer,
         )
     }
@@ -823,25 +846,17 @@ mod retention_floor_tests {
     use super::*;
 
     /// Issue #1157: the floor a reader checks must come from the shard-governed
-    /// parameters, not a per-node heuristic. Two configs differing only in
-    /// `max_parent_depth` must give different floors at the same anchor.
+    /// parameters, not a per-node heuristic. Two depths must give different
+    /// floors at the same anchor.
     #[test]
-    fn state_retention_floor_tracks_conf_fields() {
+    fn state_retention_floor_tracks_the_parent_depth() {
         let mut conf = CasperShardConf::new();
-        conf.max_parent_depth = 100;
         conf.mergeable_channels_gc_depth_buffer = 10;
-        assert_eq!(conf.state_retention_floor(200), 90);
-
-        conf.max_parent_depth = 50;
-        assert_eq!(conf.state_retention_floor(200), 140);
+        assert_eq!(conf.state_retention_floor(200, 100), 90);
+        assert_eq!(conf.state_retention_floor(200, 50), 140);
 
         // Below genesis clamps to zero.
-        conf.max_parent_depth = 300;
-        assert_eq!(conf.state_retention_floor(100), 0);
-
-        // Sentinel disables the window — floor at genesis.
-        conf.max_parent_depth = i32::MAX;
-        assert_eq!(conf.state_retention_floor(1_000_000), 0);
+        assert_eq!(conf.state_retention_floor(100, 300), 0);
     }
 }
 
@@ -943,6 +958,7 @@ pub mod test_helpers {
                 carrier_index: Arc::new(RwLock::new(
                     block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
                 )),
+                committee_handoffs: block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
             }.build();
 
             CasperSnapshot::new(dag, BlockHash::from(vec![0xC1; 32]))
@@ -979,6 +995,12 @@ pub mod test_helpers {
     impl Casper for TestCasperWithSnapshot {
         async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
             Ok(self.snapshot.clone())
+        }
+
+        fn bucket_view(&self) -> Arc<crate::rust::economics::bucket_view::BucketView> {
+            Arc::new(crate::rust::economics::bucket_view::BucketView::new(
+                self.snapshot.on_chain_state.chain.leaky_bucket,
+            ))
         }
 
         fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
@@ -1051,6 +1073,34 @@ pub mod test_helpers {
 
     #[async_trait]
     impl MultiParentCasper for TestCasperWithSnapshot {
+        fn recovery_intent(
+            &self,
+        ) -> Result<
+            Option<models::rust::casper::protocol::casper_message::RecoveryIntent>,
+            CasperError,
+        > {
+            Ok(None)
+        }
+
+        fn note_recovery_intent(
+            &self,
+            _: models::rust::casper::protocol::casper_message::RecoveryIntent,
+        ) -> Result<bool, CasperError> {
+            Ok(false)
+        }
+
+        async fn recovery_progress(
+            &self,
+        ) -> Result<
+            Option<(
+                models::rust::casper::protocol::casper_message::RecoveryState,
+                crate::rust::recovery::RecoveryProgress,
+            )>,
+            CasperError,
+        > {
+            Ok(None)
+        }
+
         fn normalized_initial_fault(
             &self,
             _weights: HashMap<Validator, num_bigint::BigInt>,
@@ -1071,6 +1121,8 @@ pub mod test_helpers {
         fn genesis_block_hash(&self) -> Result<Option<BlockHash>, CasperError> { Ok(None) }
 
         fn casper_shard_conf(&self) -> &CasperShardConf { &self.snapshot.on_chain_state.shard_conf }
+
+        fn chain_parameters(&self) -> &ChainParameters { &self.snapshot.on_chain_state.chain }
 
         fn runtime_manager(&self) -> Arc<RuntimeManager> {
             unimplemented!("runtime_manager not needed for heartbeat tests")

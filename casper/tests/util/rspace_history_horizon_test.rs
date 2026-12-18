@@ -4,9 +4,8 @@
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use block_storage::rust::test::indexed_block_dag_storage::IndexedBlockDagStorage;
-use casper::rust::casper::CasperShardConf;
 use casper::rust::util::rspace_history_horizon::{
-    compute_forward_horizon_roots, compute_gc_retention_roots, lfs_min_block_number,
+    compute_forward_horizon_roots, compute_gc_retention_roots, lfs_min_state_block_number,
 };
 use models::rust::casper::protocol::casper_message::{BlockMessage, Bond};
 use prost::bytes::Bytes;
@@ -16,17 +15,22 @@ use crate::helper::block_dag_storage_fixture::with_storage;
 use crate::helper::block_generator::{create_block, create_genesis_block};
 use crate::helper::block_util::generate_validator;
 
-fn mk_conf(max_parent_depth: i32, depth_buffer: i32) -> CasperShardConf {
-    let mut conf = CasperShardConf::new();
-    conf.max_parent_depth = max_parent_depth;
-    conf.mergeable_channels_gc_depth_buffer = depth_buffer;
-    conf
+struct Conf {
+    max_parent_depth: i32,
+    mergeable_channels_gc_depth_buffer: i32,
+}
+
+fn mk_conf(max_parent_depth: i32, depth_buffer: i32) -> Conf {
+    Conf {
+        max_parent_depth,
+        mergeable_channels_gc_depth_buffer: depth_buffer,
+    }
 }
 
 /// The parent-reachability floor alone. These tests predate the bound being
 /// supplied by the caller and assert against this window specifically;
 /// production passes [`lfs_min_block_number`], which can be older.
-fn horizon_floor(lfb: &BlockMessage, conf: &CasperShardConf) -> i64 {
+fn horizon_floor(lfb: &BlockMessage, conf: &Conf) -> i64 {
     lfb.body.state.block_number
         - (conf.max_parent_depth as i64)
         - (conf.mergeable_channels_gc_depth_buffer as i64)
@@ -89,28 +93,6 @@ fn build_chain(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn returns_empty_when_max_parent_depth_is_unlimited() {
-    with_storage(|mut block_store, mut block_dag_storage| async move {
-        let v0 = generate_validator(Some("Validator0"));
-        let bonds = vec![Bond {
-            validator: v0.clone(),
-            stake: 10.into(),
-        }];
-        let chain = build_chain(&mut block_store, &mut block_dag_storage, 5, bonds, v0);
-
-        let dag = block_dag_storage.get_representation().expect("dag representation");
-        let conf = mk_conf(i32::MAX, 0);
-
-        let roots = compute_forward_horizon_roots(&dag, &block_store, &chain[4], &conf, horizon_floor(&chain[4], &conf)).unwrap();
-        assert!(
-            roots.is_empty(),
-            "horizon should be empty when max_parent_depth is unlimited (caller falls back to disable-lfs replay)"
-        );
-    })
-    .await
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn includes_main_chain_ancestors_within_horizon() {
     with_storage(|mut block_store, mut block_dag_storage| async move {
         let v0 = generate_validator(Some("Validator0"));
@@ -131,7 +113,6 @@ async fn includes_main_chain_ancestors_within_horizon() {
             &dag,
             &block_store,
             &chain[5],
-            &conf,
             horizon_floor(&chain[5], &conf),
         )
         .unwrap();
@@ -173,7 +154,6 @@ async fn excludes_blocks_outside_horizon() {
             &dag,
             &block_store,
             &chain[9],
-            &conf,
             horizon_floor(&chain[9], &conf),
         )
         .unwrap();
@@ -231,7 +211,6 @@ async fn returns_lfb_only_when_horizon_at_genesis() {
             &dag,
             &block_store,
             &chain[1],
-            &conf,
             horizon_floor(&chain[1], &conf),
         )
         .unwrap();
@@ -267,7 +246,6 @@ async fn ordered_by_descending_height() {
             &dag,
             &block_store,
             &chain[5],
-            &conf,
             horizon_floor(&chain[5], &conf),
         )
         .unwrap();
@@ -365,7 +343,6 @@ async fn pre_state_included_for_multi_parent_block() {
             &dag,
             &block_store,
             &merged,
-            &conf,
             horizon_floor(&merged, &conf),
         )
         .unwrap();
@@ -414,7 +391,6 @@ async fn single_parent_pre_state_dedupes_against_parent_post_state() {
             &dag,
             &block_store,
             &chain[3],
-            &conf,
             horizon_floor(&chain[3], &conf),
         )
         .unwrap();
@@ -441,16 +417,12 @@ async fn single_parent_pre_state_dedupes_against_parent_post_state() {
 
 /// The root set must cover every block the joiner RESETS to during LFS.
 ///
-/// `initializing::request_approved_state` runs the horizon sync and then
-/// `replay_blocks_for_mergeable_channels(_, min_block_number_for_deploy_lifespan)`,
-/// which topo-sorts from `lfs_min_block_number` upward and replays each block;
+/// `initializing::request_approved_state` syncs the roots from the state
+/// floor up and then replays every block from that floor upward;
 /// `replay_single_block` resets rspace history to that block's pre-state. A
-/// root absent from the synced set fails `validate_root`, so
-/// Casper never initialises and the node hangs below Running.
-///
-/// The two bounds disagree whenever `deploy_lifespan` exceeds
-/// `max_parent_depth + depth_buffer` — the live shard ran 50 against 25, and
-/// block #44's pre-state (produced at #41, an empty run) was never fetched.
+/// root absent from the synced set fails `validate_root`, so Casper never
+/// initialises and the node hangs below Running. A block's pre-state may be
+/// produced below the floor, as block #44's was at #41 by an empty run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn horizon_roots_must_cover_every_block_the_replay_resets_to() {
     with_storage(|mut block_store, mut block_dag_storage| async move {
@@ -463,22 +435,14 @@ async fn horizon_roots_must_cover_every_block_the_replay_resets_to() {
         let lfb = chain.last().unwrap().clone();
         let lfb_height = lfb.body.state.block_number;
 
-        let deploy_lifespan: i64 = 30;
         let (mpd, buffer) = (5i32, 3i32);
-        let conf = mk_conf(mpd, buffer);
-
-        let replay_floor = lfs_min_block_number(lfb_height, deploy_lifespan, mpd, buffer);
-        let horizon_floor = lfb_height - (mpd as i64) - (buffer as i64);
-        assert!(
-            replay_floor < horizon_floor,
-            "staging: lifespan bound must be the older floor ({replay_floor} vs {horizon_floor})"
-        );
+        let replay_floor = lfs_min_state_block_number(lfb_height, mpd, buffer);
 
         let dag = block_dag_storage
             .get_representation()
             .expect("dag representation");
         let roots: std::collections::HashSet<Blake2b256Hash> =
-            compute_forward_horizon_roots(&dag, &block_store, &lfb, &conf, replay_floor)
+            compute_forward_horizon_roots(&dag, &block_store, &lfb, replay_floor)
                 .unwrap()
                 .into_iter()
                 .collect();
@@ -500,9 +464,8 @@ async fn horizon_roots_must_cover_every_block_the_replay_resets_to() {
 
         assert!(
             missing.is_empty(),
-            "replay resets to blocks from #{replay_floor} up, but the horizon only \
-             covers from #{horizon_floor} up — {} roots the replay needs were never \
-             synced: {:?}",
+            "replay resets to blocks from #{replay_floor} up — {} roots the replay \
+             needs were never synced: {:?}",
             missing.len(),
             &missing[..missing.len().min(8)]
         );

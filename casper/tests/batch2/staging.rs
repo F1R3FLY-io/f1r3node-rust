@@ -48,6 +48,7 @@ pub async fn mint_on_parents(
         &runtime_manager,
         &mut node.block_store,
         casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .unwrap_or_else(|e| panic!("create[{label}] must succeed: {:?}", e));

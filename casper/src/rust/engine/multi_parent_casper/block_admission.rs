@@ -47,7 +47,7 @@ pub(crate) fn admit_deploy(
     deploy: Signed<DeployData>,
     owner: Option<[u8; 32]>,
 ) -> Result<Either<DeployError, DeployId>, CasperError> {
-    let max_phlo_limit = this.casper_shard_conf.max_phlo_limit;
+    let max_phlo_limit = this.chain_parameters.max_phlo_limit;
     if deploy.data.phlo_limit > max_phlo_limit {
         return Ok(Either::Left(DeployError::PhloLimitAboveCap {
             phlo_limit: deploy.data.phlo_limit,
@@ -256,6 +256,11 @@ pub(crate) async fn admit_handle_valid_block(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
 ) -> Result<KeyValueDagRepresentation, CasperError> {
+    let observation = crate::rust::economics::bucket_view::Observation::read(
+        &this.block_dag_storage.get_representation()?,
+        &models::rust::block_metadata::BlockMetadata::from_block(block, None, None, None),
+        this.bucket_view.params().reward.previous_reach,
+    )?;
     // User deploys are intentionally NOT purged from pending storage on mere
     // DAG acceptance. They are retained until the finalizer writes their
     // terminal verdict, so an accepted-but-orphaned deploy can be re-proposed
@@ -273,6 +278,29 @@ pub(crate) async fn admit_handle_valid_block(
         );
     }
     record_dag_cardinality_metrics(&updated_dag);
+    this.bucket_view.observe(&observation);
+    this.runtime_manager.vote_tally().observe(block);
+    this.runtime_manager.accusations().observe(block);
+
+    // A block of this node's validator in the DAG answers the recovery
+    // intents its commitments are for.
+    if this
+        .validator_id
+        .as_ref()
+        .is_some_and(|identity| block.sender == identity.public_key.bytes)
+    {
+        for statement in &block.body.statements {
+            if let models::rust::casper::protocol::casper_message::Statement::RecoveryCommitment {
+                target,
+                recovery_id,
+                ..
+            } = statement
+            {
+                this.block_store
+                    .remove_recovery_intent(target, recovery_id)?;
+            }
+        }
+    }
 
     // Publish BlockAdded event
     this.event_publisher
@@ -388,7 +416,7 @@ fn pending_deploys_view_of(snapshot: &CasperSnapshot) -> PendingDeploysView {
         last_finalized_block: snapshot.last_finalized_block.clone(),
         latest_messages: snapshot.dag.latest_message_hashes(),
         latest_block_number: snapshot.dag.latest_block_number(),
-        deploy_lifespan: snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        deploy_lifespan: snapshot.on_chain_state.chain.deploy_lifespan,
         deploys_in_scope: snapshot.deploys_in_scope.clone(),
         rejected_in_scope: snapshot.rejected_in_scope.clone(),
     }
@@ -445,7 +473,7 @@ pub(crate) async fn admit_has_pending_deploys_in_storage_for_snapshot(
     let latest_block_number = snapshot.dag.latest_block_number();
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
         latest_block_number,
-        snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        snapshot.on_chain_state.chain.deploy_lifespan,
     )?;
     // Pre-epoch system clock (operationally impossible on modern
     // systems, but per-correctness directive: handle the corner). A

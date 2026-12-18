@@ -206,8 +206,8 @@ fn running(
                 block: fixture.genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: Vec::new(),
+            anchor_proof: None,
         },
         Arc::new(|| {
             Box::pin(async { Ok(()) })

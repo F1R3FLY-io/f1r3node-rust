@@ -12,7 +12,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
@@ -29,8 +29,8 @@ use dashmap::{DashMap, DashSet};
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Body, EquivocationEvidence, F1r3flyState, Header, ProcessedSystemDeploy,
-    SystemDeployData,
+    BlockMessage, Body, EquivocationEvidence, F1r3flyState, Header, Justification,
+    ProcessedSystemDeploy, SlashEvidence, SystemDeployData,
 };
 use models::rust::validator::Validator;
 use parking_lot::RwLock;
@@ -51,7 +51,7 @@ pub fn key(index: u8) -> PrivateKey { PrivateKey::from_bytes(&[index.wrapping_ad
 pub fn public(key: &PrivateKey) -> Validator { Secp256k1.to_public(key).bytes.into() }
 
 /// A block `key` signs at `seq_num` for `shard` and `chain`, told apart from
-/// its siblings by `nonce`.
+/// its siblings by `nonce`, naming one previous block as its siblings do.
 pub fn signed_block(
     key: &PrivateKey,
     seq_num: i32,
@@ -60,6 +60,10 @@ pub fn signed_block(
     chain: &[u8],
 ) -> BlockMessage {
     let mut block = block_with_system_deploys(nonce, public(key), i64::from(seq_num), vec![]);
+    block.justifications = vec![Justification {
+        validator: public(key),
+        latest_block_hash: block_hash(0xAA),
+    }];
     block.seq_num = seq_num;
     block.shard_id = shard.to_string();
     block.header.chain_id = Bytes::copy_from_slice(chain);
@@ -72,18 +76,10 @@ pub fn signed_block(
 
 /// The evidence two blocks form, ordered by block hash.
 pub fn evidence(a: &BlockMessage, b: &BlockMessage) -> EquivocationEvidence {
-    let (first, second) = if a.block_hash <= b.block_hash {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    EquivocationEvidence {
-        first: proto_util::block_commitment(first),
-        second: proto_util::block_commitment(second),
-    }
+    proto_util::equivocation_evidence(a, b).expect("both blocks name their sender")
 }
 
-pub fn slash_deploy(evidence: EquivocationEvidence, issuer: &Validator) -> ProcessedSystemDeploy {
+pub fn slash_deploy(evidence: SlashEvidence, issuer: &Validator) -> ProcessedSystemDeploy {
     ProcessedSystemDeploy::Succeeded {
         event_list: vec![],
         system_deploy: SystemDeployData::create_slash(evidence, PublicKey::from_bytes(issuer)),
@@ -93,7 +89,9 @@ pub fn slash_deploy(evidence: EquivocationEvidence, issuer: &Validator) -> Proce
 pub fn close_deploy() -> ProcessedSystemDeploy {
     ProcessedSystemDeploy::Succeeded {
         event_list: vec![],
-        system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+        system_deploy: SystemDeployData::CloseBlockSystemDeployData {
+            handoff_record: None,
+        },
     }
 }
 
@@ -127,6 +125,7 @@ pub fn block_with_system_deploys(
                 post_state_hash: repeated(hash_seed.wrapping_add(2), 32),
                 bonds: vec![],
                 block_number,
+                floor: None,
             },
             deploys: vec![],
             rejected_deploys: vec![],
@@ -134,6 +133,7 @@ pub fn block_with_system_deploys(
             extra_bytes: Bytes::new(),
             applied_from_scope: vec![],
             merge_base: Bytes::new(),
+            statements: Vec::new(),
         },
         justifications: vec![],
         sender,
@@ -158,7 +158,7 @@ fn empty_dag() -> KeyValueDagRepresentation {
     block_storage::rust::dag::block_dag_key_value_storage::DagFixture {
         history: None,
         view_sequence: u64::MAX,
-            pruning_cutoff: 0,
+        pruning_cutoff: 0,
         view_max_height: None,
         dag_set: imbl::HashSet::new(),
         latest_messages_map: imbl::HashMap::new(),
@@ -176,24 +176,24 @@ fn empty_dag() -> KeyValueDagRepresentation {
         carrier_index: Arc::new(RwLock::new(
             block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
         )),
+        committee_handoffs:
+            block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
     }
     .build()
 }
 
 fn metadata(held: &Held) -> BlockMetadata {
-    BlockMetadata {
-        block_hash: held.block.block_hash.clone(),
-        parents: vec![],
-        sender: held.block.sender.clone(),
-        justifications: vec![],
-        weight_map: BTreeMap::new(),
-        block_number: held.block.body.state.block_number,
-        sequence_number: held.block.seq_num,
-        equivocates: held.equivocates.clone(),
-        directly_finalized: false,
-        finalized: false,
-        fault_tolerance_value: 0.0,
-        merge_base: Bytes::new(),
+    BlockMetadata::from_block(&held.block, held.equivocates.clone(), None, None)
+}
+
+/// The judge of a node holding `snapshot`'s DAG, at a floor that reaches no
+/// nay.
+pub fn judge(snapshot: &CasperSnapshot) -> casper::rust::economics::dishonest_vote::Judge<'_> {
+    casper::rust::economics::dishonest_vote::Judge {
+        dag: &snapshot.dag,
+        floor_number: 0,
+        reach: 0,
+        reward: &snapshot.on_chain_state.chain.leaky_bucket.reward,
     }
 }
 
@@ -245,6 +245,7 @@ pub fn snapshot(held: &[Held], max_block_num: i64, bonds: Vec<(Validator, i64)>)
                 shard_name: SHARD.to_string(),
                 ..CasperShardConf::new()
             },
+            chain: casper::rust::chain_parameters::ChainParameters::unset(),
             bonds_map,
             active_validators,
         },

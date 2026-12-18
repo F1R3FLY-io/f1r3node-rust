@@ -4,9 +4,9 @@ use prost::Message;
 
 use crate::casper::{
     ApprovedBlockProto, ApprovedBlockRequestProto, BlockApprovalProto, BlockHashMessageProto,
-    BlockMessageProto, BlockPrunedResponseProto, BlockRequestProto, FloorCacheRequestProto,
-    FloorCacheResponseProto, ForkChoiceTipRequestProto, GetSnapshotChunkRequestProto,
-    GetWalPayloadRequestProto, HasBlockProto, HasBlockRequestProto, HasSnapshotProto,
+    BlockMessageProto, BlockPrunedResponseProto, BlockRequestProto, ForkChoiceTipRequestProto,
+    GetSnapshotChunkRequestProto, GetWalPayloadRequestProto, HandoffRecordsRequestProto,
+    HandoffRecordsResponseProto, HasBlockProto, HasBlockRequestProto, HasSnapshotProto,
     HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
     NoApprovedBlockAvailableProto, SnapshotChunkResponseProto, StoreItemsMessageProto,
     StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto, UnapprovedBlockProto,
@@ -84,8 +84,6 @@ impl_packet!(
         "StoreItemsPrunedResponse",
         Push
     ),
-    (FloorCacheRequestProto, "FloorCacheRequest", Pull),
-    (FloorCacheResponseProto, "FloorCacheResponse", Push),
     (
         GetSnapshotChunkRequestProto,
         "GetSnapshotChunkRequest",
@@ -98,6 +96,8 @@ impl_packet!(
     (WalPayloadResponseProto, "WalPayloadResponse", Push),
     (HasWalPayloadRequestProto, "HasWalPayloadRequest", Pull),
     (HasWalPayloadProto, "HasWalPayload", Push),
+    (HandoffRecordsRequestProto, "HandoffRecordsRequest", Pull),
+    (HandoffRecordsResponseProto, "HandoffRecordsResponse", Push),
 );
 
 /// The packet of a block whose `BlockMessageProto` encoding is already in hand.

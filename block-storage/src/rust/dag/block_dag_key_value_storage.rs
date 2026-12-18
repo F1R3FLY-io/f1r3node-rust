@@ -54,13 +54,18 @@ use tokio::sync::{mpsc, RwLock as AsyncRwLock};
 
 use super::block_metadata_store::BlockMetadataStore;
 use super::carrier_index::CarrierIndex;
+use super::committee_handoff_index::CommitteeHandoffIndex;
 use super::dag_gc_store::DagGcStore;
 use super::dag_history_index::{DagHistoryIndex, HistoryPage};
-use super::dag_persistence::{DagPersistence, CARRIERS, LIFECYCLE_EVENTS, SEED_CARRIERS};
+use super::dag_persistence::{
+    DagPersistence, CARRIERS, COMMITTEE_HANDOFFS, LIFECYCLE_EVENTS, SEED_CARRIERS, STATEMENTS,
+};
 use super::deploy_lifecycle_types::{
     AppendTiming, DeployLifecycleTables, LifecycleEvent, LifecycleEventKind, LifecycleEvents,
     TerminalRecord,
 };
+use super::recovery_lines::{recovered_side, takes_slot, twin_of, walk_to_meeting, ChainEnd, Side};
+use super::statement_index::StatementIndex;
 
 pub type DeployId = shared::rust::ByteString;
 
@@ -148,6 +153,11 @@ pub struct KeyValueDagRepresentation {
     /// carrier records over valid, invalid, and settled blocks, plus the
     /// engagement watermark. Fed by `insert` before DAG visibility.
     pub carrier_index: Arc<PlRwLock<CarrierIndex>>,
+    /// Each validator's committee handoff block per epoch, from valid blocks.
+    pub committee_handoffs: CommitteeHandoffIndex,
+    /// The recovery commitments each held block carries, settled history
+    /// included, readable after its body is pruned.
+    pub statements: StatementIndex,
 }
 
 #[cfg(any(test, feature = "test-internals"))]
@@ -170,6 +180,7 @@ pub struct DagFixture {
     pub frontier_index: KeyValueTypedStoreImpl<BlockHashSerde, BlockHashSerde>,
     pub lifecycle: Arc<PlRwLock<DeployLifecycleTables>>,
     pub carrier_index: Arc<PlRwLock<CarrierIndex>>,
+    pub committee_handoffs: CommitteeHandoffIndex,
 }
 
 #[cfg(any(test, feature = "test-internals"))]
@@ -198,6 +209,8 @@ impl DagFixture {
             frontier_index: self.frontier_index,
             lifecycle: self.lifecycle,
             carrier_index: self.carrier_index,
+            committee_handoffs: self.committee_handoffs,
+            statements: StatementIndex::in_memory(),
         }
     }
 }
@@ -258,6 +271,7 @@ impl KeyValueDagRepresentation {
             frontier_index: self.frontier_index.clone(),
             lifecycle: self.lifecycle.clone(),
             carrier_index: self.carrier_index.clone(),
+            committee_handoffs: self.committee_handoffs.clone(),
         })
     }
 
@@ -995,6 +1009,50 @@ impl KeyValueDagRepresentation {
         Ok(held)
     }
 
+    /// The sender's other held block at `block`'s sequence number on `block`'s
+    /// recovery line, the one with the lowest hash: the block that makes
+    /// `block` an equivocation.
+    pub fn twin_of(&self, block: &BlockMessage) -> Result<Option<BlockHash>, KvStoreError> {
+        twin_of(
+            block,
+            self.blocks_at(&block.sender, block.seq_num)?,
+            |hash| self.lookup(hash),
+            &self.statements,
+        )
+    }
+
+    /// Whether `block`, once inserted, takes its sender's latest-message slot
+    /// in this view; `true` when the slot is empty. A block the comparison
+    /// walks and this view does not hold is a missing block.
+    pub fn takes_latest_slot(&self, block: &BlockMessage) -> Result<bool, KvStoreError> {
+        let Some(slot) = self.latest_message_hash(&block.sender) else {
+            return Ok(true);
+        };
+        let slot = self.lookup_unsafe(&slot)?;
+        takes_slot(block, &slot, |hash| self.lookup(hash), &self.statements)
+    }
+
+    /// The side whose chain alone holds a recovery above where the chains of
+    /// two blocks of one validator meet.
+    pub fn recovered_side(
+        &self,
+        first: ChainEnd,
+        second: ChainEnd,
+    ) -> Result<Option<Side>, KvStoreError> {
+        recovered_side(first, second, |hash| self.lookup(hash), &self.statements)
+    }
+
+    /// The blocks two blocks of one validator step past, top first, down to
+    /// where their chains meet; `None` when a chain breaks among the held
+    /// blocks.
+    pub fn walk_to_meeting(
+        &self,
+        first: ChainEnd,
+        second: ChainEnd,
+    ) -> Result<Option<[Vec<ChainEnd>; 2]>, KvStoreError> {
+        walk_to_meeting(first, second, |hash| self.lookup(hash))
+    }
+
     pub fn self_justification(
         &self,
         block_hash: &BlockHash,
@@ -1366,6 +1424,10 @@ pub struct BlockDagKeyValueStorage {
     pub(crate) lifecycle: Arc<PlRwLock<DeployLifecycleTables>>,
     /// Repeat-deploy carrier index (see `KeyValueDagRepresentation::carrier_index`).
     pub(crate) carrier_index: Arc<PlRwLock<CarrierIndex>>,
+    /// Committee handoff index (see `KeyValueDagRepresentation::committee_handoffs`).
+    pub(crate) committee_handoffs: CommitteeHandoffIndex,
+    /// See `KeyValueDagRepresentation::statements`.
+    pub(crate) statements: StatementIndex,
     /// Monotonically increasing counter incremented on every successful block insert.
     /// Used by caches to detect when the DAG has changed.
     pub(crate) dag_generation: Arc<AtomicU64>,
@@ -1702,6 +1764,8 @@ impl BlockDagKeyValueStorage {
             lifecycle_terminal_kv_store,
         );
 
+        let committee_handoffs_kv_store = kvm.store("committee-handoffs-v1".to_string()).await?;
+        let statements_kv_store = kvm.store("statements-v1".to_string()).await?;
         let genesis_hash_kv_store = kvm.store("genesis-hash".to_string()).await?;
         let genesis_hash_db: KeyValueTypedStoreImpl<String, BlockHashSerde> =
             KeyValueTypedStoreImpl::new(genesis_hash_kv_store.clone());
@@ -1728,6 +1792,10 @@ impl BlockDagKeyValueStorage {
         atomic_stores.push(carrier_index_seeds_kv_store);
         debug_assert_eq!(atomic_stores.len(), LIFECYCLE_EVENTS);
         atomic_stores.push(lifecycle_events_kv_store);
+        debug_assert_eq!(atomic_stores.len(), COMMITTEE_HANDOFFS);
+        atomic_stores.push(committee_handoffs_kv_store.clone());
+        debug_assert_eq!(atomic_stores.len(), STATEMENTS);
+        atomic_stores.push(statements_kv_store.clone());
         let membership_store = atomic_stores[4].clone();
         let persistence = Arc::new(DagPersistence::new(
             Arc::new(AtomicStoreGroup::new(atomic_stores)?),
@@ -1745,6 +1813,8 @@ impl BlockDagKeyValueStorage {
             frontier_index: frontier_index_db,
             lifecycle: Arc::new(PlRwLock::new(lifecycle_tables)),
             carrier_index: Arc::new(PlRwLock::new(carrier_index_tables)),
+            committee_handoffs: CommitteeHandoffIndex::new(committee_handoffs_kv_store),
+            statements: StatementIndex::new(statements_kv_store),
             latest_messages_index: latest_messages_db,
             dag_generation: Arc::new(AtomicU64::new(0)),
             ft_lower_bound: Arc::new(AtomicU32::new(0.0f32.to_bits())),
@@ -1872,6 +1942,8 @@ impl BlockDagKeyValueStorage {
             frontier_index,
             lifecycle: Arc::new(PlRwLock::new(DeployLifecycleTables::in_memory())),
             carrier_index: Arc::new(PlRwLock::new(CarrierIndex::in_memory())),
+            committee_handoffs: CommitteeHandoffIndex::in_memory(),
+            statements: StatementIndex::in_memory(),
             dag_generation,
             ft_lower_bound: Arc::new(AtomicU32::new(0.0f32.to_bits())),
             genesis_hash_index: KeyValueTypedStoreImpl::new(Arc::new(
@@ -2038,6 +2110,8 @@ impl BlockDagKeyValueStorage {
             frontier_index: self.frontier_index.clone(),
             lifecycle: self.lifecycle.clone(),
             carrier_index: self.carrier_index.clone(),
+            committee_handoffs: self.committee_handoffs.clone(),
+            statements: self.statements.clone(),
         })
     }
 
@@ -2084,8 +2158,8 @@ impl BlockDagKeyValueStorage {
         result
     }
 
-    /// The sender's other held block at `block`'s sequence number, the one
-    /// with the lowest hash.
+    /// The sender's other held block at `block`'s sequence number on the same
+    /// recovery line, the one with the lowest hash.
     fn held_sibling(&self, block: &BlockMessage) -> Result<Option<BlockHash>, KvStoreError> {
         if block.sender.is_empty() {
             return Ok(None);
@@ -2112,10 +2186,21 @@ impl BlockDagKeyValueStorage {
                 held
             }
         };
-        Ok(held
-            .into_iter()
-            .filter(|hash| *hash != block.block_hash)
-            .min())
+        twin_of(
+            block,
+            held,
+            |hash| self.block_metadata_index.read().get(hash),
+            &self.statements,
+        )
+    }
+
+    fn takes_slot(&self, block: &BlockMessage, slot: &BlockMetadata) -> Result<bool, KvStoreError> {
+        takes_slot(
+            block,
+            slot,
+            |hash| self.block_metadata_index.read().get(hash),
+            &self.statements,
+        )
     }
 
     /// Projects `block`'s executions and rejection records into the per-sig
@@ -2431,12 +2516,43 @@ impl BlockDagKeyValueStorage {
                 steps.events += events_started.elapsed();
                 recorded?;
             }
+            // Only a judged-valid block's statements are indexed: an
+            // equivocation and settled history are stored unjudged.
+            if matches!(mode, InsertMode::Normal) {
+                if self.persistence.is_some() {
+                    staged_rows.extend(
+                        self.committee_handoffs
+                            .rows(block)?
+                            .into_iter()
+                            .map(|(key, value)| (COMMITTEE_HANDOFFS, key, value)),
+                    );
+                } else {
+                    self.committee_handoffs.record(block)?;
+                }
+            }
+            // Every held block's recovery statements and votes, settled
+            // history included: the hash commits them, and a restored node
+            // must read what its senders' chains promised and voted below its
+            // anchor.
+            if self.persistence.is_some() {
+                staged_rows.extend(
+                    self.statements
+                        .rows(block)?
+                        .into_iter()
+                        .map(|(key, value)| (STATEMENTS, key, value)),
+                );
+            } else {
+                self.statements.record(block)?;
+            }
             if self.persistence.is_none() {
                 drop(lifecycle_tables.take());
                 drop(carrier.take());
             }
 
-            let block_metadata = BlockMetadata::from_block(block, equivocates, None, None);
+            let block_metadata = BlockMetadata {
+                settled_history,
+                ..BlockMetadata::from_block(block, equivocates, None, None)
+            };
             let mut latest_to_publish = HashMap::new();
             let latest_started = std::time::Instant::now();
 
@@ -2482,7 +2598,7 @@ impl BlockDagKeyValueStorage {
                                 }
                             }
                             match metadata {
-                                Some(metadata) => block.seq_num >= metadata.sequence_number,
+                                Some(slot) => self.takes_slot(block, &slot)?,
                                 None => true,
                             }
                         }
@@ -2785,7 +2901,7 @@ mod tests {
 
     use super::*;
 
-    const DAG_STORES: [&str; 17] = [
+    const DAG_STORES: [&str; 19] = [
         "block-metadata",
         "latest-messages",
         "dag-equivocations-v1",
@@ -2796,6 +2912,8 @@ mod tests {
         "carrier-index",
         "carrier-index-seeds",
         "carrier-index-meta",
+        "committee-handoffs-v1",
+        "statements-v1",
         "genesis-hash",
         "dag-membership-v1",
         "dag-height-v1",

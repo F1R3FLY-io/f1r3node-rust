@@ -27,6 +27,10 @@ pub struct BlockMetadata {
     /// held as an equivocation. The only kind of block stored invalid.
     #[serde(with = "shared::rust::serde_option_bytes", default)]
     pub equivocates: Option<Bytes>,
+    /// Admitted unjudged as history below the anchor, so its bonds were never
+    /// checked against its floor.
+    #[serde(default)]
+    pub settled_history: bool,
     pub directly_finalized: bool,
     pub finalized: bool,
     pub fault_tolerance_value: f32,
@@ -48,6 +52,7 @@ impl PartialEq for BlockMetadata {
             && self.block_number == other.block_number
             && self.sequence_number == other.sequence_number
             && self.equivocates == other.equivocates
+            && self.settled_history == other.settled_history
             && self.directly_finalized == other.directly_finalized
             && self.finalized == other.finalized
             && self.merge_base == other.merge_base
@@ -69,6 +74,7 @@ impl std::hash::Hash for BlockMetadata {
         self.block_number.hash(state);
         self.sequence_number.hash(state);
         self.equivocates.hash(state);
+        self.settled_history.hash(state);
         self.directly_finalized.hash(state);
         self.finalized.hash(state);
         self.merge_base.hash(state);
@@ -97,6 +103,7 @@ impl BlockMetadata {
             block_number: proto.block_num,
             sequence_number: proto.seq_num,
             equivocates: (!proto.equivocates.is_empty()).then_some(proto.equivocates),
+            settled_history: proto.settled_history,
             directly_finalized: proto.directly_finalized,
             finalized: proto.finalized,
             fault_tolerance_value: proto.fault_tolerance_value,
@@ -124,6 +131,7 @@ impl BlockMetadata {
             block_num: self.block_number,
             seq_num: self.sequence_number,
             equivocates: self.equivocates.clone().unwrap_or_default(),
+            settled_history: self.settled_history,
             directly_finalized: self.directly_finalized,
             finalized: self.finalized,
             fault_tolerance_value: self.fault_tolerance_value,
@@ -174,6 +182,7 @@ impl BlockMetadata {
             block_number: b.body.state.block_number,
             sequence_number: b.seq_num,
             equivocates,
+            settled_history: false,
             // this value is not used anywhere down the call pipeline, so its safe to set it to false
             directly_finalized,
             finalized,
@@ -209,6 +218,7 @@ mod tests {
             block_number: 7,
             sequence_number: 3,
             equivocates: Some(Bytes::from_static(b"sibling")),
+            settled_history: true,
             directly_finalized: true,
             finalized: true,
             fault_tolerance_value: 0.5,

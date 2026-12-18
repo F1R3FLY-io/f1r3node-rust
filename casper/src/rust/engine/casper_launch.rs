@@ -1,9 +1,9 @@
 // See casper/src/main/scala/coop/rchain/casper/engine/CasperLaunch.scala
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use async_trait::async_trait;
 use block_storage::rust::dag::block_dag_key_value_storage::BlockDagKeyValueStorage;
@@ -14,15 +14,17 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use comm::rust::rp::connect::ConnectionsCell;
 use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
+use crypto::rust::public_key::PublicKey;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage};
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
+use shared::rust::token_amount::TokenAmount;
 
 use crate::rust::casper::{hash_set_casper, CasperShardConf, MultiParentCasper};
 use crate::rust::casper_conf::CasperConf;
 use crate::rust::engine::approve_block_protocol::ApproveBlockProtocolFactory;
-use crate::rust::engine::block_approver_protocol::BlockApproverProtocol;
+use crate::rust::engine::block_approver_protocol::{BlockApproverProtocol, GenesisInputs};
 use crate::rust::engine::engine::{
     record_direct_to_running_init_metrics, transition_to_initializing, transition_to_running,
 };
@@ -33,6 +35,7 @@ use crate::rust::engine::multi_parent_casper::MultiParentCasperImpl;
 use crate::rust::errors::CasperError;
 use crate::rust::estimator::Estimator;
 use crate::rust::genesis::contracts::proof_of_stake::ProofOfStake;
+use crate::rust::genesis::contracts::vault::Vault;
 use crate::rust::util::bonds_parser::BondsParser;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::util::vault_parser::VaultParser;
@@ -66,6 +69,9 @@ pub struct CasperLaunchImpl<T: TransportLayer + Send + Sync + Clone + 'static> {
     runtime_manager: Arc<RuntimeManager>,
     estimator: Estimator,
     casper_shard_conf: CasperShardConf,
+    /// The validator key's signing record, the same instance the proposer
+    /// writes; `None` without a validator key.
+    signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
 
     // Explicit parameters from Scala (in same order as Scala signature)
     ingest: IngestHandle,
@@ -132,6 +138,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.deploy_storage.clone(),
             self.rejected_deploy_buffer.clone(),
             validator_id,
+            self.signing_record.clone(),
             self.casper_shard_conf.clone(),
             ab,
             self.heartbeat_signal_ref.clone(),
@@ -258,6 +265,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
         // Explicit parameters (matching Scala signature order)
         ingest: IngestHandle,
         conf: CasperConf,
+        signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
         trim_state: bool,
         disable_state_exporter: bool,
         heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
@@ -272,45 +280,19 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
     ) -> Self {
         // Scala equivalent: val casperShardConf = CasperShardConf(...)
         let casper_shard_conf = CasperShardConf {
-            fault_tolerance_threshold: conf.fault_tolerance_threshold,
-            // Locally-derived exact ppm from the configured f32. On a joining/
-            // existing chain, `initializing` overwrites it with the on-chain ppm
-            // (the single exact conversion point).
-            fault_tolerance_threshold_ppm: ProofOfStake::fault_tolerance_threshold_to_ppm(
-                conf.fault_tolerance_threshold,
-            ),
             shard_name: conf.shard_name.clone(),
             parent_shard_id: conf.parent_shard_id.clone(),
             finalization_rate: conf.finalization_rate,
             max_number_of_parents: conf.max_number_of_parents,
-            max_parent_depth: conf.max_parent_depth,
             synchrony_constraint_threshold: conf.synchrony_constraint_threshold,
             height_constraint_threshold: conf.height_constraint_threshold,
-            deploy_lifespan: conf.deploy_lifespan,
-            // Zero derives the budget from the citability window
-            // (max-parent-depth heights of cadence) with a 5x margin. The
-            // launch always produces a bound: `None` (unbounded) is
-            // reserved for constructions that bypass operator conf.
-            deploy_play_budget: Some(if conf.deploy_play_budget.is_zero() {
-                std::time::Duration::from_millis(
-                    ((conf.max_parent_depth as i64).max(1)
-                        * (conf.heartbeat_conf.check_interval.as_millis() as i64)
-                        / 5) as u64,
-                )
-            } else {
-                conf.deploy_play_budget
-            }),
-            // A derived budget is provisional: hash_set_casper recomputes it
-            // from the ADOPTED max-parent-depth.
+            // Zero derives the budget from the chain's citability window,
+            // which `hash_set_casper` knows and launch does not.
+            deploy_play_budget: (!conf.deploy_play_budget.is_zero())
+                .then_some(conf.deploy_play_budget),
             deploy_play_budget_is_derived: conf.deploy_play_budget.is_zero(),
             heartbeat_check_interval: conf.heartbeat_conf.check_interval,
             casper_version: crate::rust::casper::CASPER_PROTOCOL_VERSION,
-            bond_minimum: conf.genesis_block_data.bond_minimum.clone(),
-            bond_maximum: conf.genesis_block_data.bond_maximum.clone(),
-            epoch_length: conf.genesis_block_data.epoch_length,
-            quarantine_length: conf.genesis_block_data.quarantine_length,
-            min_phlo_price: conf.min_phlo_price.clone(),
-            max_phlo_limit: conf.max_phlo_limit,
             deploy_heartbeat_wake_enabled: deploy_heartbeat_wake,
             disable_validator_progress_check: standalone,
             enable_mergeable_channel_gc: conf.enable_mergeable_channel_gc,
@@ -350,6 +332,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             runtime_manager,
             estimator,
             casper_shard_conf,
+            signing_record,
             // Explicit parameters
             ingest,
             conf,
@@ -359,6 +342,68 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             fs_bundle,
             state_items_tx,
         }
+    }
+
+    /// The genesis this node's configuration builds from `bonds` and `vaults`.
+    fn genesis_inputs(
+        &self,
+        vaults: Vec<Vault>,
+        bonds: HashMap<PublicKey, TokenAmount>,
+    ) -> GenesisInputs {
+        GenesisInputs::new(
+            vaults,
+            bonds,
+            self.conf.genesis_block_data.bond_minimum.clone(),
+            self.conf.genesis_block_data.bond_maximum.clone(),
+            self.conf.genesis_block_data.epoch_length,
+            self.conf.genesis_block_data.quarantine_length,
+            self.conf.genesis_block_data.number_of_active_validators,
+            ProofOfStake::fault_tolerance_threshold_to_ppm(self.conf.fault_tolerance_threshold),
+            self.conf.max_parent_depth,
+            self.conf.deploy_lifespan,
+            self.conf.min_phlo_price.clone(),
+            self.conf.max_phlo_limit,
+            self.conf.genesis_block_data.leaky_bucket(),
+            self.conf.genesis_ceremony.required_signatures,
+            self.conf
+                .genesis_block_data
+                .pos_multi_sig_public_keys
+                .clone(),
+            self.conf.genesis_block_data.pos_multi_sig_quorum,
+            self.conf.genesis_block_data.native_token_name.clone(),
+            self.conf.genesis_block_data.native_token_symbol.clone(),
+            self.conf.genesis_block_data.native_token_decimals,
+            // Threaded from `CasperLaunchImpl::fs_bundle` (populated
+            // by `node::rust::runtime::setup::setup_node_program`
+            // via `provisioning_merge::project_bundle(&merged)`),
+            // so the validator reconstructs the ceremony master's
+            // deploy list byte-for-byte.  See `validate_candidate`
+            // for the shape invariant.
+            self.fs_bundle.clone(),
+            // Hardcoded `None` matches the ceremony-master's
+            // `approve_block_protocol.rs:206`.  When either side
+            // lifts cadence from None, update both call sites in
+            // lockstep — a divergence trips the deploy-list length
+            // check at validate_candidate.
+            None,
+        )
+    }
+
+    /// The genesis inputs this node holds in its bonds and wallets files.
+    /// `None` when either file is absent: the bonds parser would invent
+    /// random bonds in its place.
+    fn held_genesis_inputs(&self) -> Result<Option<GenesisInputs>, CasperError> {
+        let bonds_file = std::path::Path::new(&self.conf.genesis_block_data.bonds_file);
+        let wallets_file = std::path::Path::new(&self.conf.genesis_block_data.wallets_file);
+        if !bonds_file.exists() || !wallets_file.exists() {
+            return Ok(None);
+        }
+        let bonds = BondsParser::parse(bonds_file)
+            .map_err(|e| CasperError::RuntimeError(format!("Failed to parse bonds: {}", e)))?;
+        let vaults =
+            VaultParser::parse_from_path_str(&self.conf.genesis_block_data.wallets_file)
+                .map_err(|e| CasperError::RuntimeError(format!("Failed to parse vaults: {}", e)))?;
+        Ok(Some(self.genesis_inputs(vaults, bonds)))
     }
 
     #[tracing::instrument(level = "info", skip(self))]
@@ -376,17 +421,6 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             native_token_decimals = self.conf.genesis_block_data.native_token_decimals,
             "Genesis validator: native token metadata will be derived from local config"
         );
-
-        let timestamp = self
-            .conf
-            .genesis_block_data
-            .deploy_timestamp
-            .unwrap_or_else(|| {
-                SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_millis() as i64
-            });
 
         let bonds = BondsParser::parse_with_autogen(
             &self.conf.genesis_block_data.bonds_file,
@@ -409,42 +443,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
 
         let bap = BlockApproverProtocol::new(
             validator_id.clone(),
-            timestamp,
-            vaults,
-            bonds,
-            self.conf.genesis_block_data.bond_minimum.clone(),
-            self.conf.genesis_block_data.bond_maximum.clone(),
-            self.conf.genesis_block_data.epoch_length,
-            self.conf.genesis_block_data.quarantine_length,
-            self.conf.genesis_block_data.number_of_active_validators,
-            self.casper_shard_conf.fault_tolerance_threshold_ppm,
-            self.casper_shard_conf.max_parent_depth,
-            self.casper_shard_conf.deploy_lifespan,
-            self.casper_shard_conf.min_phlo_price.clone(),
-            self.casper_shard_conf.max_phlo_limit,
-            self.conf.genesis_ceremony.required_signatures,
-            self.conf
-                .genesis_block_data
-                .pos_multi_sig_public_keys
-                .clone(),
-            self.conf.genesis_block_data.pos_multi_sig_quorum,
-            self.conf.genesis_block_data.native_token_name.clone(),
-            self.conf.genesis_block_data.native_token_symbol.clone(),
-            self.conf.genesis_block_data.native_token_decimals,
-            // Threaded from `CasperLaunchImpl::fs_bundle` (populated
-            // by `node::rust::runtime::setup::setup_node_program`
-            // via `provisioning_merge::project_bundle(&merged)`),
-            // so the validator reconstructs the ceremony master's
-            // deploy list byte-for-byte.  See
-            // `BlockApproverProtocol::validate_candidate` for the
-            // shape invariant.
-            self.fs_bundle.clone(),
-            // Hardcoded `None` matches the ceremony-master's
-            // `approve_block_protocol.rs:206`.  When either side
-            // lifts cadence from None, update both call sites in
-            // lockstep — a divergence trips the deploy-list length
-            // check at validate_candidate.
-            None,
+            self.genesis_inputs(vaults, bonds),
             self.transport_layer.clone(),
             Arc::new(self.rp_conf_ask.clone()),
         )?;
@@ -454,6 +453,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.ingest.clone(),
             self.casper_shard_conf.clone(),
             validator_id,
+            self.signing_record.clone(),
             bap,
             self.transport_layer.clone(),
             self.rp_conf_ask.clone(),
@@ -526,11 +526,12 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.conf.genesis_block_data.epoch_length,
             self.conf.genesis_block_data.quarantine_length,
             self.conf.genesis_block_data.number_of_active_validators,
-            self.casper_shard_conf.fault_tolerance_threshold_ppm,
-            self.casper_shard_conf.max_parent_depth,
-            self.casper_shard_conf.deploy_lifespan,
-            self.casper_shard_conf.min_phlo_price.clone(),
-            self.casper_shard_conf.max_phlo_limit,
+            ProofOfStake::fault_tolerance_threshold_to_ppm(self.conf.fault_tolerance_threshold),
+            self.conf.max_parent_depth,
+            self.conf.deploy_lifespan,
+            self.conf.min_phlo_price.clone(),
+            self.conf.max_phlo_limit,
+            self.conf.genesis_block_data.leaky_bucket(),
             self.casper_shard_conf.shard_name.clone(),
             self.conf.genesis_block_data.deploy_timestamp,
             self.conf.genesis_ceremony.required_signatures,
@@ -560,6 +561,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             let ingest = self.ingest.clone();
             let casper_shard_conf = self.casper_shard_conf.clone();
             let validator_id = validator_id.clone();
+            let signing_record = self.signing_record.clone();
             let transport_layer = self.transport_layer.clone();
             let rp_conf_ask = self.rp_conf_ask.clone();
             let connections_cell = self.connections_cell.clone();
@@ -591,6 +593,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
                     ingest,
                     casper_shard_conf,
                     validator_id,
+                    signing_record,
                     disable_state_exporter,
                     heartbeat_signal_ref,
                 )
@@ -645,6 +648,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             &self.ingest,
             &self.casper_shard_conf,
             &validator_id,
+            &self.signing_record,
             init,
             trim_state,
             disable_state_exporter,
@@ -664,6 +668,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             &self.heartbeat_signal_ref,
             self.state_items_tx.clone(),
             stored_approved_block,
+            self.held_genesis_inputs()?,
         )
         .await?;
 
@@ -701,10 +706,10 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunch for CasperL
                 } else {
                     // #1059: has-data resume hands the stored block to
                     // Initializing, which sends `ApprovedBlockRequest(trim_
-                    // state=true)`, learns the peer-reported `floor_seed.
-                    // floor_number`, and either short-circuits to Running
-                    // (within window) or runs LFS (below horizon). TLA+
-                    // contract: `formal/tlaplus/below_horizon_recovery`.
+                    // state=true)`, learns the floor number the peer's anchor
+                    // commits, and either short-circuits to Running (within
+                    // window) or runs LFS (below horizon). TLA+ contract:
+                    // `formal/tlaplus/below_horizon_recovery`.
                     let msg = "Approved block found, probing peer horizon before resuming";
                     let action_result = self
                         .connect_and_query_approved_block(

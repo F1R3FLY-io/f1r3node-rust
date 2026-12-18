@@ -616,6 +616,80 @@ async fn an_empty_answer_for_a_root_ends_the_sync() {
     assert!(error.is_some());
 }
 
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+}
+
+impl Captured {
+    fn stall_reports(&self) -> usize {
+        String::from_utf8(self.0.lock().unwrap().clone())
+            .unwrap()
+            .matches("LFS forward-horizon: no imported chunk for")
+            .count()
+    }
+}
+
+/// A stall is reported one request timeout after the last import, wherever
+/// that import falls in the period of the resend clock, which starts with the
+/// sync.
+#[tokio::test]
+async fn a_stall_is_reported_one_request_timeout_after_the_last_import() {
+    let fixture = TestFixture::new().await;
+    let served = genesis_root(&fixture);
+    let first: StatePartPath = vec![(served.clone(), None)];
+    let page = export_page(&fixture.rspace_store, &first, PAGE_SIZE).expect("genesis exports");
+    let store = private_store().await;
+    let ops = RecordingOps::default();
+    let (items_tx, items_rx) = mpsc::channel(64);
+    let logs = Captured::default();
+    let writer = logs.clone();
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let request_timeout = Duration::from_secs(30);
+
+    tokio::time::pause();
+    let run = drive(
+        vec![
+            served,
+            Blake2b256Hash::new(b"a horizon root no peer answers for"),
+        ],
+        &store,
+        ops.clone(),
+        items_rx,
+        request_timeout,
+        Duration::from_secs(600),
+    )
+    .await;
+    wait_for("the served root's request", || ops.requests_for(&first) > 0).await;
+    tokio::time::sleep(request_timeout / 2).await;
+    items_tx.send(page).await.expect("the sync receives");
+    tokio::time::sleep(request_timeout * 9 / 10).await;
+    assert_eq!(
+        logs.stall_reports(),
+        0,
+        "no stall is reported before a request timeout has passed since the import"
+    );
+    tokio::time::sleep(request_timeout / 5).await;
+    assert_eq!(
+        logs.stall_reports(),
+        1,
+        "the stall is reported once a request timeout has passed since the import"
+    );
+    run.abort();
+}
+
 #[tokio::test]
 async fn a_lost_response_is_asked_again_with_backoff() {
     let fixture = TestFixture::new().await;
@@ -653,7 +727,50 @@ async fn a_lost_response_is_asked_again_with_backoff() {
     assert!(has_root(&root).unwrap());
 }
 
-fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreItemsMessage {
+/// The value bytes of the largest unbounded page of `root`'s state that holds
+/// at least two items. A byte limit counts each item's bytes plus an overhead,
+/// so under this bound that page is cut, whatever the state holds.
+fn cutting_byte_bound(store: &RSpaceStore, root: &Blake2b256Hash) -> u64 {
+    let exporter = Arc::new(RSpaceExporterStore::create(
+        store.history.clone(),
+        store.cold.clone(),
+    ));
+    let mut path: StatePartPath = vec![(root.clone(), None)];
+    let mut bound = 0;
+    loop {
+        let page = RSpaceExporterItems::get_history_and_data_within(
+            exporter.clone(),
+            path.clone(),
+            0,
+            PAGE_SIZE,
+            0,
+        )
+        .expect("the server holds the path");
+        let items = page.history.items.len() + page.data.items.len();
+        let bytes: usize = page
+            .history
+            .items
+            .iter()
+            .chain(page.data.items.iter())
+            .map(|(_, value)| value.len())
+            .sum();
+        if items >= 2 {
+            bound = bound.max(bytes as u64);
+        }
+        if page.history.items.is_empty() || page.history.last_path == path {
+            break;
+        }
+        path = page.history.last_path;
+    }
+    assert!(bound > 0, "the state has a page of at least two items");
+    bound
+}
+
+fn byte_bounded_page(
+    store: &RSpaceStore,
+    start_path: &StatePartPath,
+    max_bytes: u64,
+) -> StoreItemsMessage {
     let exporter = Arc::new(RSpaceExporterStore::create(
         store.history.clone(),
         store.cold.clone(),
@@ -663,7 +780,7 @@ fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreIt
         start_path.clone(),
         0,
         PAGE_SIZE,
-        4 << 20,
+        max_bytes,
     )
     .expect("the server holds the path");
     let bytes = |items: Vec<(Blake2b256Hash, Vec<u8>)>| {
@@ -711,10 +828,11 @@ async fn data_that_a_byte_bounded_chunk_leaves_out_is_asked_for_at_its_last_path
     )
     .await;
     let server = fixture.rspace_store.clone();
+    let bound = cutting_byte_bound(&server, &root);
     let truncated = Arc::new(Mutex::new(0usize));
     let counted = truncated.clone();
     serve(&fixture.rspace_store, &ops, items_tx, move |page| {
-        let bounded = byte_bounded_page(&server, &page.start_path);
+        let bounded = byte_bounded_page(&server, &page.start_path, bound);
         *counted.lock().unwrap() += usize::from(bounded.page_take != 0);
         vec![bounded]
     });

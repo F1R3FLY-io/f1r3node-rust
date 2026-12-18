@@ -507,6 +507,9 @@ pub async fn stream<T: HorizonRequesterOps>(
             tokio::time::interval_at(tokio::time::Instant::now() + request_timeout, request_timeout);
         resend_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut no_progress_deadline = Box::pin(tokio::time::sleep(overall_deadline));
+        // Reports a stall one request timeout after the last import, apart
+        // from the resend clock, which ticks from the start of the sync.
+        let mut stall_report = Box::pin(tokio::time::sleep(request_timeout));
         let mut last_progress = Instant::now();
         let mut messages = Vec::with_capacity(MAX_IN_FLIGHT_REQUESTS);
 
@@ -567,14 +570,17 @@ pub async fn stream<T: HorizonRequesterOps>(
                         }
                     }
 
+                    _ = &mut stall_report => {
+                        tracing::warn!(
+                            "LFS forward-horizon: no imported chunk for {:?} of {:?}",
+                            last_progress.elapsed(), overall_deadline
+                        );
+                        stall_report
+                            .as_mut()
+                            .reset(tokio::time::Instant::now() + request_timeout);
+                    }
+
                     _ = resend_tick.tick() => {
-                        let stalled_for = last_progress.elapsed();
-                        if stalled_for >= request_timeout {
-                            tracing::warn!(
-                                "LFS forward-horizon: no imported chunk for {:?} of {:?}",
-                                stalled_for, overall_deadline
-                            );
-                        }
                         sync.request_next(true).await;
                     }
                 }
@@ -583,6 +589,9 @@ pub async fn stream<T: HorizonRequesterOps>(
                 break;
             }
             last_progress = Instant::now();
+            stall_report
+                .as_mut()
+                .reset(tokio::time::Instant::now() + request_timeout);
             no_progress_deadline
                 .as_mut()
                 .reset(tokio::time::Instant::now() + overall_deadline);

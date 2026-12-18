@@ -42,6 +42,8 @@ fn test_vaults() -> Vec<Vault> {
         ("c".repeat(130).as_str(), 10000),
         ("d".repeat(130).as_str(), 10000),
         ("e".repeat(130).as_str(), 10000),
+        ("12".repeat(65).as_str(), 10000),
+        ("13".repeat(65).as_str(), 10000),
     ]
     .into_iter()
     .map(prepare_vault)

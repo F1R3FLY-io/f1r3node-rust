@@ -1,2 +1,5 @@
 # Node data directories (generated at runtime)
 data/
+
+# Signing records (generated at runtime, kept apart from data/)
+signing/

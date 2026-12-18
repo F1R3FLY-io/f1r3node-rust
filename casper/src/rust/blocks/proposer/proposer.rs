@@ -1,7 +1,9 @@
 // See casper/src/main/scala/coop/rchain/casper/blocks/proposer/Proposer.scala
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
+use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
 use block_storage::rust::deploy::key_value_deploy_storage::{
     KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
@@ -11,7 +13,7 @@ use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
 use crypto::rust::private_key::PrivateKey;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::casper::protocol::casper_message::{BlockMessage, RecoveryState};
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
 use num_traits::{Signed, Zero};
@@ -24,12 +26,14 @@ use crate::rust::block_status::{BlockError, InvalidBlock};
 use crate::rust::blocks::proposer::block_creator;
 use crate::rust::blocks::proposer::propose_result::{
     BlockCreatorResult, CheckProposeConstraintsFailure, CheckProposeConstraintsResult,
-    ProposeFailure, ProposeResult,
+    NotReadyReason, ProposeFailure, ProposeResult,
 };
 use crate::rust::casper::{Casper, CasperSnapshot};
+use crate::rust::economics::bucket_view::LeakyBucketDecision;
 use crate::rust::engine::multi_parent_casper::created_event;
 use crate::rust::errors::CasperError;
 use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
+use crate::rust::signing_record::SigningRecord;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validator_identity::ValidatorIdentity;
 use crate::rust::{
@@ -46,17 +50,10 @@ fn behind_network(
     snapshot: &CasperSnapshot,
     signed_heights: &[(Validator, i64)],
     own: &Validator,
-) -> Option<CheckProposeConstraintsFailure> {
-    let max_parent_depth = snapshot.on_chain_state.shard_conf.max_parent_depth;
-    if max_parent_depth == i32::MAX {
-        return None;
-    }
-    let tolerated = FtThreshold::from_ppm(
-        snapshot
-            .on_chain_state
-            .shard_conf
-            .fault_tolerance_threshold_ppm,
-    );
+) -> Option<NotReadyReason> {
+    let max_parent_depth = snapshot.on_chain_state.chain.max_parent_depth;
+    let tolerated =
+        FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm);
     let bonds = &snapshot.on_chain_state.bonds_map;
     let total_stake: BigInt = bonds.values().sum();
     let mut signers: Vec<(i64, &BigInt)> = signed_heights
@@ -83,7 +80,7 @@ fn behind_network(
             true,
         ) {
             return (height > local_tip + i64::from(max_parent_depth)).then_some(
-                CheckProposeConstraintsFailure::BehindNetwork {
+                NotReadyReason::BehindNetwork {
                     local_tip,
                     network_height: height,
                 },
@@ -121,6 +118,7 @@ pub trait StakeChecker {
     async fn check_enough_base_stake(
         &self,
         casper_snapshot: &CasperSnapshot,
+        ejected: &HashSet<Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError>;
 }
 
@@ -164,6 +162,7 @@ pub trait BlockCreator {
         validator_identity: &ValidatorIdentity,
         dummy_deploy_opt: Option<(PrivateKey, String)>,
         selection: DeploySelection,
+        decision: LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError>;
 }
 
@@ -181,6 +180,21 @@ pub trait ProposeEffectHandler {
         block: &BlockMessage,
         deploy_admission: Option<DeployAdmission>,
     ) -> Result<(), CasperError>;
+
+    /// Stores a block this key signed where block ingest finds it locally.
+    fn keep_own_block(&self, block: &BlockMessage) -> Result<(), CasperError>;
+
+    /// The recovery the last restore of this node started, if any.
+    fn recovery_state(&self) -> Result<Option<RecoveryState>, CasperError>;
+
+    /// Whether `own` can sign its recovery from `casper_snapshot`: a quorum
+    /// of the committee of the floor its block would have has committed to it.
+    async fn recovery_formable(
+        &self,
+        casper_snapshot: &CasperSnapshot,
+        own: &[u8],
+        state: &RecoveryState,
+    ) -> Result<bool, CasperError>;
 }
 
 pub enum ProposerResult {
@@ -224,6 +238,7 @@ where
     /// When true, allows creating blocks with only system deploys (no user deploys).
     /// This is required for heartbeat to create empty blocks for liveness.
     pub allow_empty_blocks: bool,
+    pub signing_record: Arc<SigningRecord>,
 }
 
 impl<C, A, S, H, BC, E> Proposer<C, A, S, H, BC, E>
@@ -245,6 +260,7 @@ where
         block_creator: BC,
         propose_effect_handler: E,
         allow_empty_blocks: bool,
+        signing_record: Arc<SigningRecord>,
     ) -> Self {
         Self {
             validator,
@@ -256,7 +272,131 @@ where
             block_creator,
             propose_effect_handler,
             allow_empty_blocks,
+            signing_record,
         }
+    }
+
+    /// Whether the signing record forbids signing from this snapshot. A
+    /// sequence number this key signed is never signed again, so the snapshot
+    /// must hold the recorded block before the next one is built on it; a
+    /// block of this key the record does not hold means another signer.
+    async fn signing_record_hold(
+        &self,
+        casper_snapshot: &CasperSnapshot,
+        casper: &Arc<dyn Casper + Send + Sync + 'static>,
+    ) -> Result<Option<NotReadyReason>, CasperError> {
+        let Some(recorded) = self
+            .signing_record
+            .last_signed_on(&casper_snapshot.chain_id)
+        else {
+            // A restore dropped this key's blocks above its anchor, and no
+            // record says which sequence numbers the key used: only its
+            // peers can tell, so it waits until a quorum of them has
+            // committed, and then signs its recovery.
+            let Some(state) = self.propose_effect_handler.recovery_state()? else {
+                crate::rust::recovery::report_progress(None);
+                return Ok(None);
+            };
+            let formable = self
+                .propose_effect_handler
+                .recovery_formable(casper_snapshot, &self.validator.public_key.bytes, &state)
+                .await?;
+            return Ok((!formable).then_some(NotReadyReason::Recovering));
+        };
+        crate::rust::recovery::report_progress(None);
+        let own: prost::bytes::Bytes = self.validator.public_key.bytes.clone().into();
+        // A block of this key on the line its recovery left behind is its own
+        // stale history, not another signer's.
+        let foreign_at = |seq_num: i32| -> Result<bool, CasperError> {
+            for hash in casper_snapshot.dag.blocks_at(&own, seq_num)? {
+                if hash == recorded.block_hash {
+                    continue;
+                }
+                let held = casper_snapshot.dag.lookup_unsafe(&hash)?;
+                if casper_snapshot
+                    .dag
+                    .recovered_side(ChainEnd::arriving(&recorded), ChainEnd::held(&held))?
+                    != Some(Side::First)
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        // No entry means the view holds no block this key signed.
+        let own_latest = casper_snapshot
+            .max_seq_nums
+            .get(&own)
+            .map(|seq| *seq as i64)
+            .unwrap_or(0);
+        let foreign = || -> Result<bool, CasperError> {
+            let foreign_above = match recorded.seq_num.checked_add(1) {
+                Some(next) => foreign_at(next)?,
+                // No block can carry a sequence number above i32::MAX.
+                None => false,
+            };
+            Ok(own_latest > i64::from(recorded.seq_num)
+                || foreign_at(recorded.seq_num)?
+                || foreign_above)
+        };
+        match foreign() {
+            Ok(true) => return Ok(Some(NotReadyReason::ForeignSigner)),
+            Ok(false) => {}
+            // Which line a block of this key stands on shows only below a
+            // block this node does not hold; it does not sign until it does.
+            Err(CasperError::BlockNotHeld(missing, _)) => {
+                tracing::info!(
+                    target: "f1r3fly.casper.proposer",
+                    "Not proposing: telling this key's lines apart needs {}, which this node does \
+                     not hold; asking peers for it.",
+                    PrettyPrinter::build_string_bytes(&missing)
+                );
+                casper.request_block_from_peers(missing).await?;
+                return Ok(Some(NotReadyReason::HistoryIncomplete));
+            }
+            Err(error) => return Err(error),
+        }
+        // The block creator signs at `own_latest + 1`; passing only when that
+        // is exactly the next sequence number keeps the record's own refusal,
+        // which comes after deploy selection, unreachable.
+        if own_latest < i64::from(recorded.seq_num) {
+            tracing::info!(
+                target: "f1r3fly.casper.proposer",
+                block = %PrettyPrinter::build_string_bytes(&recorded.block_hash),
+                recorded_seq = recorded.seq_num,
+                own_latest_seq = own_latest,
+                "Not proposing: the signing record's block is not this node's latest yet; \
+                 bringing it in"
+            );
+            if !casper_snapshot.dag.contains(&recorded.block_hash)? {
+                // A node that lost its DAG holds the recorded block nowhere
+                // else; block ingest admits it from the block store.
+                self.propose_effect_handler.keep_own_block(&recorded)?;
+                casper
+                    .request_block_from_peers(recorded.block_hash.clone())
+                    .await?;
+            }
+            return Ok(Some(NotReadyReason::OwnBlockPending));
+        }
+        Ok(None)
+    }
+
+    /// Why this node may not sign from `casper_snapshot`, or `None` when it
+    /// may. A snapshot that cannot be built is the remaining reason,
+    /// `HistoryIncomplete`, decided where the snapshot is taken.
+    async fn readiness(
+        &self,
+        casper_snapshot: &CasperSnapshot,
+        casper: &Arc<dyn Casper + Send + Sync + 'static>,
+    ) -> Result<Option<NotReadyReason>, CasperError> {
+        if let Some(reason) = self.signing_record_hold(casper_snapshot, casper).await? {
+            return Ok(Some(reason));
+        }
+        Ok(behind_network(
+            casper_snapshot,
+            &casper.signed_heights(),
+            &self.validator.public_key.bytes,
+        ))
     }
 
     // This is the whole logic of propose
@@ -269,7 +409,7 @@ where
         // check if node is allowed to propose a block
         let step_start = std::time::Instant::now();
         let constraint_check = self
-            .check_propose_constraints(casper_snapshot, &casper.signed_heights())
+            .check_propose_constraints(casper_snapshot, &casper)
             .await?;
         let constraints_ms = step_start.elapsed().as_millis();
 
@@ -300,7 +440,19 @@ where
             CheckProposeConstraintsResult::Success => DeploySelection::StandardAllowEmpty,
         };
 
+        if let Err(error) = casper.request_ejections(casper_snapshot).await {
+            tracing::warn!(
+                target: "f1r3fly.casper.economics",
+                %error,
+                "ejections not requested this proposal"
+            );
+        }
         let step_start = std::time::Instant::now();
+        let decision = casper
+            .bucket_view()
+            .decision(prost::bytes::Bytes::copy_from_slice(
+                &self.validator.public_key.bytes,
+            ));
         let block_result = self
             .block_creator
             .create_block(
@@ -308,6 +460,7 @@ where
                 &self.validator,
                 self.dummy_deploy_opt.clone(),
                 selection,
+                decision,
             )
             .await?;
         let create_ms = step_start.elapsed().as_millis();
@@ -316,6 +469,15 @@ where
             BlockCreatorResult::NoNewDeploys => {
                 record_propose_steps(constraints_ms, create_ms, 0, 0);
                 Ok((ProposeResult::failure(ProposeFailure::NoNewDeploys), None))
+            }
+            BlockCreatorResult::NotReady(reason) => {
+                record_propose_steps(constraints_ms, create_ms, 0, 0);
+                Ok((
+                    ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
+                        CheckProposeConstraintsFailure::NotReady(reason),
+                    )),
+                    None,
+                ))
             }
             BlockCreatorResult::Created(
                 block,
@@ -412,10 +574,13 @@ where
     }
 
     // Check if proposer can issue a block
+    /// Why this node may not propose from `casper_snapshot`: not bonded, the
+    /// lasting reason, before any readiness hold, which only says when a
+    /// bonded node may sign; then the stake and height constraints.
     pub async fn check_propose_constraints(
         &mut self,
         casper_snapshot: &CasperSnapshot,
-        signed_heights: &[(Validator, i64)],
+        casper: &Arc<dyn Casper + Send + Sync + 'static>,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
         match self
             .active_validator_checker
@@ -425,16 +590,16 @@ where
                 Ok(CheckProposeConstraintsResult::not_bonded())
             }
             _ => {
-                if let Some(behind) = behind_network(
-                    casper_snapshot,
-                    signed_heights,
-                    &self.validator.public_key.bytes,
-                ) {
-                    return Ok(CheckProposeConstraintsResult::Failure(behind));
+                if let Some(reason) = self.readiness(casper_snapshot, casper).await? {
+                    return Ok(CheckProposeConstraintsResult::Failure(
+                        CheckProposeConstraintsFailure::NotReady(reason),
+                    ));
                 }
+                let ejected = casper.bucket_view().ejected();
                 // Run both async checks in parallel
                 let (stake_result, height_result) = tokio::join!(
-                    self.stake_checker.check_enough_base_stake(casper_snapshot),
+                    self.stake_checker
+                        .check_enough_base_stake(casper_snapshot, &ejected),
                     self.height_checker.check_finalized_height(casper_snapshot)
                 );
 
@@ -498,7 +663,7 @@ where
                     PrettyPrinter::build_string_bytes(&missing)
                 );
                 let result = ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
-                    CheckProposeConstraintsFailure::HistoryIncomplete,
+                    CheckProposeConstraintsFailure::NotReady(NotReadyReason::HistoryIncomplete),
                 ));
                 return Ok(ProposeReturnType {
                     propose_result_to_send: ProposerResult::failure(
@@ -708,6 +873,7 @@ pub fn new_proposer<T: TransportLayer + Send + Sync + 'static>(
     conf: RPConf,
     event_publisher: F1r3flyEvents,
     allow_empty_blocks: bool,
+    signing_record: Arc<SigningRecord>,
 ) -> ProductionProposer<T> {
     let validator_arc = Arc::new(validator);
 
@@ -730,8 +896,11 @@ pub fn new_proposer<T: TransportLayer + Send + Sync + 'static>(
             connections_cell,
             conf,
             event_publisher,
+            signing_record.clone(),
+            runtime_manager,
         ),
         allow_empty_blocks,
+        signing_record,
     )
 }
 
@@ -772,8 +941,9 @@ impl StakeChecker for ProductionStakeChecker {
     async fn check_enough_base_stake(
         &self,
         casper_snapshot: &CasperSnapshot,
+        ejected: &HashSet<Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
-        synchrony_constraint_checker::check(casper_snapshot, &self.validator).await
+        synchrony_constraint_checker::check(casper_snapshot, &self.validator, ejected).await
     }
 }
 
@@ -800,6 +970,7 @@ pub struct ProductionBlockCreator {
     runtime_manager: RuntimeManager,
     block_store: KeyValueBlockStore,
     finality_progress: block_creator::FinalityProgress,
+    handoff_memory: block_creator::HandoffMemory,
 }
 
 impl ProductionBlockCreator {
@@ -815,6 +986,7 @@ impl ProductionBlockCreator {
             runtime_manager,
             block_store,
             finality_progress: block_creator::FinalityProgress::default(),
+            handoff_memory: block_creator::HandoffMemory::default(),
         }
     }
 }
@@ -822,7 +994,7 @@ impl ProductionBlockCreator {
 impl BlockCreator for ProductionBlockCreator {
     #[tracing::instrument(
         level = "info",
-        skip(self, casper_snapshot, validator_identity, dummy_deploy_opt)
+        skip(self, casper_snapshot, validator_identity, dummy_deploy_opt, decision)
     )]
     async fn create_block(
         &mut self,
@@ -830,6 +1002,7 @@ impl BlockCreator for ProductionBlockCreator {
         validator_identity: &ValidatorIdentity,
         dummy_deploy_opt: Option<(PrivateKey, String)>,
         selection: DeploySelection,
+        decision: LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError> {
         block_creator::create_with_progress(
             casper_snapshot,
@@ -840,7 +1013,9 @@ impl BlockCreator for ProductionBlockCreator {
             &self.runtime_manager,
             &mut self.block_store,
             selection,
+            decision,
             &mut self.finality_progress,
+            &mut self.handoff_memory,
         )
         .await
     }
@@ -852,6 +1027,8 @@ pub struct ProductionProposeEffectHandler<T: TransportLayer + Send + Sync> {
     connections_cell: ConnectionsCell,
     conf: RPConf,
     event_publisher: F1r3flyEvents,
+    signing_record: Arc<SigningRecord>,
+    runtime_manager: RuntimeManager,
 }
 
 impl<T: TransportLayer + Send + Sync> ProductionProposeEffectHandler<T> {
@@ -861,6 +1038,8 @@ impl<T: TransportLayer + Send + Sync> ProductionProposeEffectHandler<T> {
         connections_cell: ConnectionsCell,
         conf: RPConf,
         event_publisher: F1r3flyEvents,
+        signing_record: Arc<SigningRecord>,
+        runtime_manager: RuntimeManager,
     ) -> Self {
         Self {
             block_store,
@@ -868,6 +1047,8 @@ impl<T: TransportLayer + Send + Sync> ProductionProposeEffectHandler<T> {
             connections_cell,
             conf,
             event_publisher,
+            signing_record,
+            runtime_manager,
         }
     }
 }
@@ -880,6 +1061,48 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
         casper: Arc<dyn Casper + Send + Sync + 'static>,
         block: &BlockMessage,
     ) -> Result<(), CasperError> {
+        // Before anything can serve the block: once stored and in the DAG,
+        // tip requests and block requests hand it out.
+        self.signing_record.record(block)?;
+        let recovers = block.body.statements.iter().any(|statement| {
+            matches!(
+                statement,
+                models::rust::casper::protocol::casper_message::Statement::Recovery { .. }
+            )
+        });
+        if recovers {
+            self.block_store.clear_recovery_state()?;
+            metrics::counter!(
+                crate::rust::metrics_constants::RECOVERY_COMPLETED_METRIC,
+                "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+            )
+            .increment(1);
+        }
+        let previous = block
+            .justifications
+            .iter()
+            .find(|justification| justification.validator == block.sender)
+            .map(|justification| {
+                self.block_store
+                    .get(&justification.latest_block_hash)?
+                    .ok_or_else(|| {
+                        CasperError::BlockNotHeld(
+                            justification.latest_block_hash.clone(),
+                            shared::rust::store::key_value_store::MissingBlockContext::new(
+                                "the signed block's previous block",
+                            ),
+                        )
+                    })
+            })
+            .transpose()?;
+        metrics::counter!(
+            crate::rust::metrics_constants::RECOVERY_COMMITMENTS_MADE_METRIC,
+            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+        )
+        .increment(
+            crate::rust::recovery::made_commitments(block, previous.as_ref()).count() as u64,
+        );
+
         // store block
         self.block_store.put_block_message(block)?;
 
@@ -917,6 +1140,32 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
         self.event_publisher
             .publish(created_event(block, deploy_admission))
             .map_err(Into::into)
+    }
+
+    fn keep_own_block(&self, block: &BlockMessage) -> Result<(), CasperError> {
+        Ok(self.block_store.persist_block(block)?)
+    }
+
+    fn recovery_state(&self) -> Result<Option<RecoveryState>, CasperError> {
+        Ok(self.block_store.get_recovery_state()?)
+    }
+
+    async fn recovery_formable(
+        &self,
+        casper_snapshot: &CasperSnapshot,
+        own: &[u8],
+        state: &RecoveryState,
+    ) -> Result<bool, CasperError> {
+        let progress = crate::rust::recovery::snapshot_progress(
+            casper_snapshot,
+            own,
+            &state.recovery_id,
+            &self.block_store,
+            &self.runtime_manager,
+        )
+        .await?;
+        crate::rust::recovery::report_progress(Some(&progress));
+        Ok(progress.quorum)
     }
 }
 

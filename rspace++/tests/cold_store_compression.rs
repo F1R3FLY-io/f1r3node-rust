@@ -127,7 +127,6 @@ fn cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen() {
             stores.roots,
             stores.cold,
             gc.clone(),
-            true,
         )
         .unwrap();
         let next = repo.checkpoint(actions());
@@ -156,7 +155,6 @@ fn cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen() {
         stores.roots,
         stores.cold.clone(),
         gc,
-        true,
     )
     .unwrap();
     let repo = repo.reset(&root).unwrap();
@@ -197,7 +195,6 @@ fn cold_gc_sweep_guard_blocks_checkpoint_leaf_publication() {
             stores.roots,
             stores.cold,
             gc,
-            true,
         )
         .unwrap();
         let sweep = guard.enter_sweep();

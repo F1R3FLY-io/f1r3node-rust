@@ -80,12 +80,14 @@ async fn concurrent_pos_calls_in_one_block_do_not_trip_order_guard() {
             seq_num,
             block_number,
             sender: creator.clone(),
+            committee: Vec::new(),
         };
         let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
             initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
                 creator.clone(),
                 seq_num,
             ),
+            handoff_record: None,
         })];
 
         let (post_state, processed_deploys, processed_system_deploys) = runtime_manager

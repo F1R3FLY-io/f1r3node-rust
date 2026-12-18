@@ -65,6 +65,19 @@ impl Casper for MultiParentCasperImpl {
         })
     }
 
+    fn bucket_view(&self) -> Arc<crate::rust::economics::bucket_view::BucketView> {
+        self.bucket_view.clone()
+    }
+
+    async fn request_ejections(&self, snapshot: &CasperSnapshot) -> Result<(), CasperError> {
+        let Some(identity) = self.validator_id.as_ref() else {
+            return Ok(());
+        };
+        let own = Bytes::copy_from_slice(&identity.public_key.bytes);
+        let offers = self.bucket_view.proposal(&own).ejection_offers;
+        self.request_ejections_of(snapshot, &offers).await
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         super::block_admission::admit_dag_contains(self, hash)
     }
@@ -140,6 +153,62 @@ impl Casper for MultiParentCasperImpl {
 
 #[async_trait]
 impl MultiParentCasper for MultiParentCasperImpl {
+    fn recovery_intent(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>
+    {
+        let (Some(identity), Some(record)) = (&self.validator_id, &self.signing_record) else {
+            return Ok(None);
+        };
+        Ok(crate::rust::recovery::pending_intent(
+            identity,
+            record,
+            self.block_store.get_recovery_state()?,
+            &super::snapshot::chain_id(self)?,
+        ))
+    }
+
+    fn note_recovery_intent(
+        &self,
+        intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError> {
+        let kept = self.keep_recovery_intent(intent)?;
+        metrics::counter!(
+            crate::rust::metrics_constants::RECOVERY_INTENTS_RECEIVED_METRIC,
+            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE,
+            "outcome" => if kept { "kept" } else { "refused" }
+        )
+        .increment(1);
+        Ok(kept)
+    }
+
+    async fn recovery_progress(
+        &self,
+    ) -> Result<
+        Option<(
+            models::rust::casper::protocol::casper_message::RecoveryState,
+            crate::rust::recovery::RecoveryProgress,
+        )>,
+        CasperError,
+    > {
+        let (Some(identity), Some(state)) = (
+            self.recovery_intent()?.and(self.validator_id.as_ref()),
+            self.block_store.get_recovery_state()?,
+        ) else {
+            return Ok(None);
+        };
+        let snapshot = self.get_snapshot().await?;
+        let progress = crate::rust::recovery::snapshot_progress(
+            &snapshot,
+            &identity.public_key.bytes,
+            &state.recovery_id,
+            &self.block_store,
+            &self.runtime_manager,
+        )
+        .await?;
+        Ok(Some((state, progress)))
+    }
+
     fn attach_observer(
         &self,
         binding: crate::rust::soak_observer::ObserverBinding,
@@ -154,6 +223,7 @@ impl MultiParentCasper for MultiParentCasperImpl {
             self.block_dag_storage.clone(),
             self.block_store.clone(),
             &self.casper_shard_conf,
+            &self.chain_parameters,
             &self.approved_block,
         ))
     }
@@ -211,6 +281,10 @@ impl MultiParentCasper for MultiParentCasperImpl {
 
     fn casper_shard_conf(&self) -> &CasperShardConf { &self.casper_shard_conf }
 
+    fn chain_parameters(&self) -> &crate::rust::chain_parameters::ChainParameters {
+        &self.chain_parameters
+    }
+
     fn rejected_deploy_buffer_contains_sig(&self, sig: &[u8]) -> Result<bool, CasperError> {
         self.rejected_deploy_buffer
             .lock()?
@@ -246,5 +320,47 @@ impl MultiParentCasper for MultiParentCasperImpl {
         owner: Option<[u8; 32]>,
     ) -> Result<MempoolEviction, CasperError> {
         super::block_admission::evict_pending_deploy(self, sig, owner)
+    }
+}
+
+impl MultiParentCasperImpl {
+    /// Keeps `intent` when its validator signed it for this chain and is
+    /// bonded at the last finalized block.
+    fn keep_recovery_intent(
+        &self,
+        intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError> {
+        let chain_id = super::snapshot::chain_id(self)?;
+        if !crate::rust::recovery::signed_for(&intent, &chain_id) {
+            return Ok(false);
+        }
+        // Bonded at the last finalized block, or in the bonds of the latest
+        // block of some validator: a validator just activated holds stake
+        // finality may need, so its intent cannot wait for finality.
+        let dag = self.block_dag_storage.get_representation()?;
+        let lfb_hash = dag.last_finalized_block();
+        let lfb = self.block_store.get(&lfb_hash)?.ok_or_else(|| {
+            CasperError::BlockNotHeld(
+                lfb_hash.clone(),
+                shared::rust::store::key_value_store::MissingBlockContext::new(
+                    "recovery intent bonds",
+                ),
+            )
+        })?;
+        let bonded = lfb
+            .body
+            .state
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == intent.validator)
+            || dag
+                .latest_messages()?
+                .values()
+                .any(|latest| latest.weight_map.contains_key(&intent.validator));
+        if !bonded {
+            return Ok(false);
+        }
+        self.block_store.put_recovery_intent(&intent)?;
+        Ok(true)
     }
 }

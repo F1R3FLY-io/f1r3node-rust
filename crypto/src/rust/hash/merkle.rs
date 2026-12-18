@@ -156,6 +156,42 @@ pub fn verify_proof(
     current == *root
 }
 
+/// `verify_proof`, also requiring the proof's path to be the one the leaf at
+/// `proof.index` takes in a tree of `leaf_count` leaves. `verify_proof` alone
+/// does not bind the index, so it cannot show that two leaves are adjacent
+/// or that a leaf is the last.
+pub fn verify_proof_at(
+    params: &MerkleParams,
+    root: &[u8; 32],
+    leaf_hash: &[u8; 32],
+    proof: &MerkleProof,
+    leaf_count: u32,
+) -> bool {
+    if proof.index >= leaf_count {
+        return false;
+    }
+    let mut steps = proof.siblings.iter();
+    let (mut index, mut width) = (proof.index, leaf_count);
+    while width > 1 {
+        let expected_right = if index % 2 == 1 {
+            Some(false)
+        } else if index + 1 < width {
+            Some(true)
+        } else {
+            None
+        };
+        if let Some(expected_right) = expected_right {
+            match steps.next() {
+                Some((_, sibling_is_right)) if *sibling_is_right == expected_right => {}
+                _ => return false,
+            }
+        }
+        index /= 2;
+        width = width.div_ceil(2);
+    }
+    steps.next().is_none() && verify_proof(params, root, leaf_hash, proof)
+}
+
 fn hash_owned(input: Vec<u8>) -> [u8; 32] {
     let h = Blake2b256::hash(input);
     assert_eq!(h.len(), 32, "Blake2b256 must produce 32-byte digest");
@@ -246,6 +282,34 @@ mod tests {
                     verify_proof(&SNAPSHOT, &root, leaf_hash, &proof),
                     "proof for leaf {i} in tree of {n} did not verify",
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_position_bound_proof_holds_only_at_its_own_index() {
+        for n in [1u32, 2, 3, 5, 6, 7, 9, 16, 33] {
+            let leaves: Vec<[u8; 32]> = (0..n).map(|i| leaf(0x00, i as u8 + 1)).collect();
+            let root = merkle_root(&SNAPSHOT, &leaves);
+            for i in 0..n {
+                let proof = build_proof(&SNAPSHOT, &leaves, i).expect("proof");
+                let leaf_hash = &leaves[i as usize];
+                assert!(verify_proof_at(&SNAPSHOT, &root, leaf_hash, &proof, n));
+                for j in (0..n).filter(|j| *j != i) {
+                    let relabelled = MerkleProof {
+                        index: j,
+                        siblings: proof.siblings.clone(),
+                    };
+                    assert!(
+                        verify_proof(&SNAPSHOT, &root, leaf_hash, &relabelled),
+                        "the unbound check accepts any index"
+                    );
+                    assert!(
+                        !verify_proof_at(&SNAPSHOT, &root, leaf_hash, &relabelled, n),
+                        "leaf {i} of {n} must not prove at index {j}"
+                    );
+                }
+                assert!(!verify_proof_at(&SNAPSHOT, &root, leaf_hash, &proof, i));
             }
         }
     }

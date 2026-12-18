@@ -296,6 +296,7 @@ pub fn prune_history_once(
     block_store: &KeyValueBlockStore,
     runtime: &Arc<RuntimeManager>,
     conf: &CasperShardConf,
+    max_parent_depth: i32,
 ) -> Result<HistoryGcResult, CasperError> {
     if !conf.enable_history_pruning {
         return Ok(HistoryGcResult::default());
@@ -323,7 +324,7 @@ pub fn prune_history_once(
         })?;
     let state_floor = lfs_min_state_block_number(
         lfb_block.body.state.block_number,
-        conf.max_parent_depth,
+        max_parent_depth,
         conf.mergeable_channels_gc_depth_buffer,
     );
     let mut roots = compute_gc_retention_roots(dag, block_store, state_floor)

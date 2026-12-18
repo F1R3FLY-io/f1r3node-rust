@@ -241,6 +241,7 @@ async fn fresh_carry_must_not_excuse_a_dropped_record() {
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
+        committee: Vec::new(),
     };
     let checkpoint = interpreter_util::compute_deploys_checkpoint(
         &mut nodes[2].block_store,
@@ -288,6 +289,7 @@ async fn fresh_carry_must_not_excuse_a_dropped_record() {
             post_state_hash: checkpoint.post_state_hash,
             bonds: checkpoint.bonds,
             block_number: next_block_num,
+            floor: None,
         },
         deploys: checkpoint.deploys,
         rejected_deploys: Vec::new(),
@@ -295,6 +297,7 @@ async fn fresh_carry_must_not_excuse_a_dropped_record() {
         extra_bytes: Bytes::new(),
         applied_from_scope: checkpoint.applied_from_scope,
         merge_base: checkpoint.merge_base.unwrap_or_default(),
+        statements: Vec::new(),
     };
     let header = Header {
         parents_hash_list: snapshot

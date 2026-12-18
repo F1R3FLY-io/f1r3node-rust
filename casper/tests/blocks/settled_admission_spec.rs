@@ -53,6 +53,10 @@ impl Casper for AnchorCasper {
         unimplemented!("not exercised by settled-admission tests")
     }
 
+    fn bucket_view(&self) -> std::sync::Arc<casper::rust::economics::bucket_view::BucketView> {
+        unimplemented!("settled admission does not propose")
+    }
+
     fn dag_contains(&self, _hash: &BlockHash) -> Result<bool, CasperError> { Ok(false) }
 
     fn state_root_recorded(

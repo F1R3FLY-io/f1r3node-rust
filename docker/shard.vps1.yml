@@ -41,6 +41,7 @@ services:
       - --bootstrap=rnode://${BOOTSTRAP_NODE_ID}@${BOOTSTRAP_HOST}?protocol=40400&discovery=40404
       - --allow-private-addresses
       - --validator-private-key=${BOOTSTRAP_PRIVATE_KEY}
+      - --signing-record-path=/var/lib/rnode-signing/record
       - --required-signatures
       - "2"
     ports:
@@ -52,6 +53,7 @@ services:
       - "40405:40405"
     volumes:
       - boot-data:/var/lib/rnode/
+      - boot-signing:/var/lib/rnode-signing/
       - ./conf/bootstrap.conf:/var/lib/rnode/rnode.conf:ro
       - ./conf/default.conf:/var/lib/rnode/default.conf:ro
       - ./genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt:ro
@@ -61,3 +63,4 @@ services:
 
 volumes:
   boot-data:
+  boot-signing:

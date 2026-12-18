@@ -609,6 +609,7 @@ async fn a_deploy_failing_the_checkpoint_on_its_own_is_quarantined() {
         &nodes[0].runtime_manager.clone(),
         &mut nodes[0].block_store.clone(),
         DeploySelection::Standard,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .unwrap_or_else(|e| panic!("the proposal must not fail on the twin: {e:?}"));

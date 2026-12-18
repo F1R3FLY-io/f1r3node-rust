@@ -59,6 +59,8 @@ fn lmdb_manager(directory: &std::path::Path) -> Box<dyn KeyValueStoreManager> {
         "carrier-index",
         "carrier-index-seeds",
         "carrier-index-meta",
+        "committee-handoffs-v1",
+        "statements-v1",
         "genesis-hash",
         "dag-membership-v1",
         "dag-height-v1",

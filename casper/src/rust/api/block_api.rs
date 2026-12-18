@@ -31,7 +31,7 @@ use shared::rust::store::key_value_store::KvStoreError;
 use shared::rust::ByteString;
 
 use crate::rust::blocks::proposer::propose_result::{
-    CheckProposeConstraintsFailure, ProposeFailure, ProposeResult, ProposeStatus,
+    CheckProposeConstraintsFailure, NotReadyReason, ProposeFailure, ProposeResult, ProposeStatus,
 };
 use crate::rust::blocks::proposer::proposer::ProposerResult;
 use crate::rust::casper::MultiParentCasper;
@@ -612,8 +612,7 @@ pub enum ProposeRefusal {
     NotBonded,
     NotEnoughNewBlocks,
     TooFarAheadOfLastFinalized,
-    HistoryIncomplete,
-    BehindNetwork,
+    NotReady(NotReadyReason),
     MissingBlock,
     FloorDistanceHold,
 }
@@ -629,11 +628,8 @@ impl ProposeRefusal {
                 CheckProposeConstraintsFailure::TooFarAheadOfLastFinalized => {
                     ProposeRefusal::TooFarAheadOfLastFinalized
                 }
-                CheckProposeConstraintsFailure::HistoryIncomplete => {
-                    ProposeRefusal::HistoryIncomplete
-                }
-                CheckProposeConstraintsFailure::BehindNetwork { .. } => {
-                    ProposeRefusal::BehindNetwork
+                CheckProposeConstraintsFailure::NotReady(reason) => {
+                    ProposeRefusal::NotReady(*reason)
                 }
             }),
             ProposeFailure::MissingBlock(_) => Some(ProposeRefusal::MissingBlock),
@@ -694,7 +690,10 @@ impl BlockAPI {
             return None;
         }
         let lfb = casper.last_finalized_block().await.ok()?;
-        Some(conf.state_retention_floor(lfb.body.state.block_number))
+        Some(conf.state_retention_floor(
+            lfb.body.state.block_number,
+            casper.chain_parameters().max_parent_depth,
+        ))
     }
 
     /// Issue #1157: deterministic retention-floor check for state-reading
@@ -808,11 +807,7 @@ impl BlockAPI {
 
         while let Some(blocks_on_height) = candidate_blocks.pop() {
             for hash in blocks_on_height {
-                match casper
-                    .block_store()
-                    .has_any_deploy_sig(&hash, &deploy_sigs)
-                    .map_err(|e| eyre::eyre!(e.to_string()))
-                {
+                match casper.block_store().has_any_deploy_sig(&hash, &deploy_sigs) {
                     Ok(true) => {
                         let block = casper.block_store().get_unsafe(&hash);
                         let light_block_info =
@@ -827,13 +822,13 @@ impl BlockAPI {
                     Ok(false) => {}
                     // A block the scan window names but this node does not
                     // hold (an LFS restore horizon) is skipped, not an error.
-                    Err(err) => {
+                    Err(KvStoreError::KeyNotFound(_)) => {
                         tracing::debug!(
-                            "fallback deploy scan skipping unreadable block {}: {}",
-                            PrettyPrinter::build_string_bytes(&hash),
-                            err
+                            "fallback deploy scan skipping unheld block {}",
+                            PrettyPrinter::build_string_bytes(&hash)
                         );
                     }
+                    Err(err) => return Err(eyre::eyre!(err.to_string())),
                 }
             }
         }
@@ -1014,8 +1009,8 @@ impl BlockAPI {
 
         if let Some(casper) = eng.with_casper() {
             // The floor check reads the SAME value the validity rule reads
-            // (the shard conf), never a second node-conf copy.
-            let min_phlo_price = casper.casper_shard_conf().min_phlo_price.clone();
+            // (the chain parameters), never a second node-conf copy.
+            let min_phlo_price = casper.chain_parameters().min_phlo_price.clone();
             if d.data.phlo_price < min_phlo_price {
                 return Err(eyre::Report::new(DeployValidationError {
                     message: format!(
@@ -1032,7 +1027,7 @@ impl BlockAPI {
             // one, which is the number of the next block that block_creator.rs
             // assembles and checks with its own expiry filter.
             let next_block_number = dag.latest_block_number();
-            let deploy_lifespan = casper.casper_shard_conf().deploy_lifespan;
+            let deploy_lifespan = casper.chain_parameters().deploy_lifespan;
             if deploy_is_block_expired(
                 d.data.valid_after_block_number,
                 next_block_number,
@@ -1048,7 +1043,7 @@ impl BlockAPI {
             if models::rust::deploy_window::is_too_far_ahead(
                 d.data.valid_after_block_number,
                 next_block_number,
-                casper.casper_shard_conf().max_parent_depth,
+                casper.chain_parameters().max_parent_depth,
             ) {
                 return Err(eyre::Report::new(
                     crate::rust::casper::DeployError::InvalidFreshness,
@@ -2350,7 +2345,7 @@ impl BlockAPI {
         crate::rust::api::deploy_reconciliation::reconcile(
             &dag,
             casper.block_store(),
-            casper.casper_shard_conf(),
+            casper.chain_parameters(),
             casper.effective_anchor_number(),
             deploy,
         )
@@ -2682,7 +2677,7 @@ mod tests {
         ProposeRefusedError,
     };
     use crate::rust::blocks::proposer::propose_result::{
-        CheckProposeConstraintsFailure, ProposeFailure, ProposeStatus,
+        CheckProposeConstraintsFailure, NotReadyReason, ProposeFailure, ProposeStatus,
     };
 
     struct DropSignal(Arc<AtomicBool>);
@@ -2746,11 +2741,24 @@ mod tests {
                 "Failure: Proposal failed: too far ahead of the last finalized block (seqNum 7)",
             ),
             (
-                ProposeFailure::CheckConstraintsFailure(
-                    CheckProposeConstraintsFailure::HistoryIncomplete,
-                ),
-                ProposeRefusal::HistoryIncomplete,
-                "Failure: Proposal failed: this node's history does not reach far enough to build a snapshot; it is still catching up (seqNum 7)",
+                ProposeFailure::CheckConstraintsFailure(CheckProposeConstraintsFailure::NotReady(
+                    NotReadyReason::HistoryIncomplete,
+                )),
+                ProposeRefusal::NotReady(NotReadyReason::HistoryIncomplete),
+                "Failure: Proposal held: this node's history does not reach far enough to build a snapshot; it is still catching up (seqNum 7)",
+            ),
+            (
+                ProposeFailure::CheckConstraintsFailure(CheckProposeConstraintsFailure::NotReady(
+                    NotReadyReason::BehindNetwork {
+                        local_tip: 12,
+                        network_height: 40,
+                    },
+                )),
+                ProposeRefusal::NotReady(NotReadyReason::BehindNetwork {
+                    local_tip: 12,
+                    network_height: 40,
+                }),
+                "Failure: Proposal held: this node's DAG ends at height 12 while a finality quorum of the stake has signed blocks at height 40; it is still catching up (seqNum 7)",
             ),
             (
                 ProposeFailure::MissingBlock(Bytes::from_static(&[0xab; 32])),

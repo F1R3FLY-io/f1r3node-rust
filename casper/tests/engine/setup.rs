@@ -14,7 +14,7 @@ use block_storage::rust::deploy::key_value_deploy_storage::{
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::blocks::ingest::block_ingest::{IngestHandle, IngestPorts};
 use casper::rust::casper::{CasperShardConf, MultiParentCasper};
-use casper::rust::engine::block_approver_protocol::BlockApproverProtocol;
+use casper::rust::engine::block_approver_protocol::{BlockApproverProtocol, GenesisInputs};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::running::Running;
 use casper::rust::errors::CasperError;
@@ -316,8 +316,8 @@ impl TestFixture {
                 block: genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: Vec::new(),
+            anchor_proof: None,
         };
 
         let approved_block_candidate = ApprovedBlockCandidate {
@@ -334,22 +334,13 @@ impl TestFixture {
 
         // Scala: implicit val casperShardConf = CasperShardConf(-1, shardId, "", finalizationRate, ...)
         let mut casper_shard_conf = CasperShardConf::new();
-        casper_shard_conf.fault_tolerance_threshold = -1.0;
         casper_shard_conf.shard_name = shard_id;
         casper_shard_conf.parent_shard_id = "".to_string();
         casper_shard_conf.finalization_rate = finalization_rate;
         casper_shard_conf.max_number_of_parents = i32::MAX;
-        casper_shard_conf.max_parent_depth = i32::MAX;
         casper_shard_conf.synchrony_constraint_threshold = 0.0;
         casper_shard_conf.height_constraint_threshold = i64::MAX;
-        casper_shard_conf.deploy_lifespan = 50;
         casper_shard_conf.casper_version = 1;
-        casper_shard_conf.bond_minimum = genesis_params.proof_of_stake.minimum_bond.clone();
-        casper_shard_conf.bond_maximum = genesis_params.proof_of_stake.maximum_bond.clone();
-        casper_shard_conf.epoch_length = genesis_params.proof_of_stake.epoch_length;
-        casper_shard_conf.quarantine_length = genesis_params.proof_of_stake.quarantine_length;
-        casper_shard_conf.min_phlo_price = (1).into();
-        casper_shard_conf.max_phlo_limit = genesis_params.proof_of_stake.max_phlo_limit;
 
         // **Scala equivalent**: exporter params with skip and take
         let exporter_params = ExporterParams {
@@ -366,9 +357,6 @@ impl TestFixture {
             private_key: validator_sk.clone(),
             signature_algorithm: "secp256k1".to_string(),
         };
-
-        // Scala: val deployTimestamp = 0L (from Setup.scala, used for bap)
-        let deploy_timestamp = 0i64;
 
         // Extract bonds from genesis validators for bap
         let bonds: HashMap<PublicKey, shared::rust::token_amount::TokenAmount> = genesis_params
@@ -387,10 +375,7 @@ impl TestFixture {
         // Scala: implicit val rpConf = createRPConfAsk[Task](local)
         let rp_conf = create_rp_conf_ask(local.clone(), None, None);
 
-        // Scala: val bap = BlockApproverProtocol.of[Task](...)
-        let bap = BlockApproverProtocol::new(
-            validator_id.clone(),
-            deploy_timestamp,
+        let genesis_inputs = GenesisInputs::new(
             genesis_params.vaults.clone(),
             bonds,
             genesis_params.proof_of_stake.minimum_bond,
@@ -403,6 +388,7 @@ impl TestFixture {
             genesis_params.proof_of_stake.deploy_lifespan,
             genesis_params.proof_of_stake.min_phlo_price,
             genesis_params.proof_of_stake.max_phlo_limit,
+            genesis_params.proof_of_stake.leaky_bucket,
             required_sigs,
             genesis_params
                 .proof_of_stake
@@ -417,6 +403,11 @@ impl TestFixture {
             // their own genesis block with an empty bundle.
             Vec::new(),
             None,
+        );
+        // Scala: val bap = BlockApproverProtocol.of[Task](...)
+        let bap = BlockApproverProtocol::new(
+            validator_id.clone(),
+            genesis_inputs,
             transport_layer.clone(),
             Arc::new(rp_conf.clone()),
         )
@@ -543,6 +534,36 @@ fn endpoint(port: u32) -> Endpoint {
     }
 }
 
+/// The proof an honest peer serves with `anchor`: `genesis`, its bonds, and
+/// a block of each default genesis validator built on the anchor.
+pub fn witnessed(
+    genesis: &BlockMessage,
+    anchor: &BlockMessage,
+) -> models::rust::casper::protocol::casper_message::AnchorProof {
+    use casper::rust::util::proto_util;
+    use models::rust::block_implicits::get_random_block_default;
+
+    let witnesses = crate::util::genesis_builder::DEFAULT_VALIDATOR_KEY_PAIRS
+        .iter()
+        .map(|(secret, _)| {
+            let mut block = get_random_block_default();
+            block.header.parents_hash_list = vec![anchor.block_hash.clone()];
+            block.header.chain_id = genesis.block_hash.clone();
+            block.body.state.block_number = anchor.body.state.block_number + 1;
+            vec![proto_util::block_commitment(
+                &ValidatorIdentity::new(secret).sign_block(&block),
+            )]
+        })
+        .collect();
+    models::rust::casper::protocol::casper_message::AnchorProof {
+        genesis: proto_util::block_commitment(genesis),
+        genesis_bonds: genesis.body.state.bonds.clone(),
+        witnesses,
+        unheard: Vec::new(),
+        last_record_epoch: 0,
+    }
+}
+
 pub fn peer_node(name: &str, port: u32) -> PeerNode {
     PeerNode {
         id: NodeIdentifier {
@@ -564,7 +585,9 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         validator_public_key: None,
         validator_private_key: None,
         validator_private_key_path: None,
+        signing_record_path: None,
         shard_name: "root".to_string(),
+        genesis_block_hash: None,
         parent_shard_id: "".to_string(),
         casper_loop_interval: Duration::from_secs(30),
         finalization_rate: 1,
@@ -592,6 +615,15 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
             epoch_length: 10000,
             quarantine_length: 50000,
             number_of_active_validators: 100,
+            leaky_bucket_reward_rate_ppm: 630,
+            leaky_bucket_lambda_base_ppm: 140,
+            leaky_bucket_theta_eject_ppm: 900_000,
+            leaky_bucket_eject_observation_blocks: 60,
+            leaky_bucket_breadth_exponent: 2,
+            leaky_bucket_recency_reference_ppm: 1_000_000,
+            leaky_bucket_vote_list_bound: 32,
+            leaky_bucket_max_overflow_claim_minimum_bonds: 10,
+            leaky_bucket_failed_claim_fee_ppm: 1_000,
             deploy_timestamp: None,
             genesis_block_number: 0,
             pos_multi_sig_public_keys: vec![],
@@ -624,7 +656,6 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         enable_history_pruning: false,
         enable_cold_gc_bookkeeping: false,
         enable_cold_gc_sweep: false,
-        enable_strict_missing_leaf: false,
         synchrony_recovery_stall_window: Duration::from_secs(60),
         synchrony_recovery_cooldown: Duration::from_secs(20),
         synchrony_recovery_max_bypasses: 2,

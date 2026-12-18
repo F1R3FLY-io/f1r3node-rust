@@ -76,7 +76,7 @@ The following flags override HOCON configuration at startup. CLI flags always ta
 | `--ceremony-master-mode` | `casper.genesis_ceremony.ceremony_master_mode = true` | Enable ceremony master mode (creates genesis block if none found) |
 | `--enable-mergeable-channel-gc` | `casper.enable_mergeable_channel_gc = true` | Enable mergeable channel garbage collection |
 | `--disable-mergeable-channel-gc` | `casper.enable_mergeable_channel_gc = false` | Disable mergeable channel GC (takes precedence over `--enable-mergeable-channel-gc`) |
-| `--enable-block-store-gc` | `casper.enable_block_store_gc = true` | Delete finalized block bodies that no honest validator can still cite (piggybacks on the mergeable-channel GC pass) |
+| `--enable-block-store-gc` | `casper.enable_block_store_gc = true` | Delete finalized block bodies once the chain's retention window has passed them (piggybacks on the mergeable-channel GC pass) |
 | `--disable-block-store-gc` | `casper.enable_block_store_gc = false` | Disable block-store GC (takes precedence over `--enable-block-store-gc`) |
 | `--heartbeat-enabled` | `casper.heartbeat_conf.enabled = true` | Enable heartbeat block proposing for liveness |
 | `--heartbeat-disabled` | `casper.heartbeat_conf.enabled = false` | Disable heartbeat proposing (takes precedence over `--heartbeat-enabled`) |
@@ -154,8 +154,8 @@ CLI flags are applied to the parsed `NodeConf` by `config_mapper.rs`:
 - `isReadOnly` — true if the node is running in read-only mode
 - `isReady` — true after the engine enters Running state; clients can poll this instead of parsing logs
 - `latestBlockNumber`, `deployLifespan`, `maxUserDeploysPerBlock`, `maxParentDepth`, `maxPhloLimit` — the chain values a deploy client needs, `null` until casper is up; see the [API reference](api-reference.md#get-apistatus)
-- `currentEpoch` — `lastFinalizedBlockNumber / epochLength`
-- `epochLength` — blocks per epoch, from genesis configuration
+- `minPhloPrice`, `epochLength` — the chain's values, `null` until casper is up. A genesis validator reports `null` through the ceremony: its configured values are only its genesis inputs until the ceremony approves genesis
+- `currentEpoch` — `lastFinalizedBlockNumber / epochLength`, `null` until casper is up
 
 ### `GET /api/ready`
 

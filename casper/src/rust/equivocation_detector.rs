@@ -3,9 +3,9 @@
 //!
 //! ## Responsibilities
 //!
-//! * [`EquivocationDetector::equivocation_of`] — an equivocation is two
-//!   blocks signed by one sender at one sequence number; finds the held
-//!   sibling of a freshly-arrived block.
+//! * [`EquivocationDetector::equivocation_verdict`] — an equivocation is two
+//!   blocks signed by one sender at one sequence number on one recovery
+//!   line; judges a freshly-arrived block against its held twin.
 //! * [`EquivocationDetector::check_neglected_equivocations`] — a block whose
 //!   justifications show both blocks of an equivocation must leave the
 //!   equivocator unbonded.
@@ -41,20 +41,6 @@ pub struct EquivocationDetector;
 type CanonicalChildCache = HashMap<(BlockHash, Validator, i64), Option<BlockHash>>;
 
 impl EquivocationDetector {
-    /// The sender's other held block at `block`'s sequence number, the one
-    /// with the lowest hash if several are held: the block that makes `block`
-    /// an equivocation.
-    pub fn equivocation_of(
-        dag: &KeyValueDagRepresentation,
-        block: &BlockMessage,
-    ) -> Result<Option<BlockHash>, KvStoreError> {
-        Ok(dag
-            .blocks_at(&block.sender, block.seq_num)?
-            .into_iter()
-            .filter(|hash| *hash != block.block_hash)
-            .min())
-    }
-
     /// The verdict on a block that equivocates: admissible when another block
     /// has requested it as a dependency, ignorable otherwise.
     pub fn equivocation_verdict(
@@ -62,7 +48,18 @@ impl EquivocationDetector {
         block: &BlockMessage,
         requested_as_dependency: bool,
     ) -> Result<ValidBlockProcessing, KvStoreError> {
-        let Some(sibling) = Self::equivocation_of(dag, block)? else {
+        let Some(sibling) = dag.twin_of(block)? else {
+            if dag
+                .blocks_at(&block.sender, block.seq_num)?
+                .iter()
+                .any(|held| *held != block.block_hash)
+            {
+                metrics::counter!(
+                    crate::rust::metrics_constants::RECOVERY_SEPARATED_LINES_METRIC,
+                    "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                )
+                .increment(1);
+            }
             return Ok(Either::Right(ValidBlock::Valid));
         };
         tracing::warn!(
@@ -411,6 +408,7 @@ mod tests {
                     post_state_hash: Bytes::new(),
                     bonds: Vec::new(),
                     block_number: i64::from(seq_num),
+                    floor: None,
                 },
                 deploys: Vec::new(),
                 rejected_deploys: Vec::new(),
@@ -418,6 +416,7 @@ mod tests {
                 extra_bytes: Bytes::new(),
                 applied_from_scope: Vec::new(),
                 merge_base: Bytes::new(),
+                statements: Vec::new(),
             },
             justifications,
             sender: sender.clone(),
@@ -439,6 +438,7 @@ mod tests {
             block_number,
             sequence_number: block.seq_num,
             equivocates: None,
+            settled_history: false,
             directly_finalized: false,
             finalized: false,
             fault_tolerance_value: 0.0,
@@ -474,6 +474,9 @@ mod tests {
             carrier_index: Arc::new(parking_lot::RwLock::new(
                 block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
             )),
+            committee_handoffs:
+                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
+                ),
         }
         .build();
 
@@ -534,7 +537,7 @@ mod tests {
         for (held, seq) in [(&a3, 3), (&a2, 2), (&a1, 1)] {
             let sibling = block(&v, seq, hash(20 + seq as u8), None);
             assert_eq!(
-                EquivocationDetector::equivocation_of(&dag, &sibling).unwrap(),
+                dag.twin_of(&sibling).unwrap(),
                 Some(held.block_hash.clone()),
                 "seq {seq}"
             );
@@ -546,18 +549,9 @@ mod tests {
         let (dag, v, [_, a2, a3]) = chain_of_three();
         let next = block(&v, 4, hash(14), Some(a3.block_hash.clone()));
         let other = block(&validator(2), 2, hash(32), None);
-        assert_eq!(
-            EquivocationDetector::equivocation_of(&dag, &a2).unwrap(),
-            None
-        );
-        assert_eq!(
-            EquivocationDetector::equivocation_of(&dag, &next).unwrap(),
-            None
-        );
-        assert_eq!(
-            EquivocationDetector::equivocation_of(&dag, &other).unwrap(),
-            None
-        );
+        assert_eq!(dag.twin_of(&a2).unwrap(), None);
+        assert_eq!(dag.twin_of(&next).unwrap(), None);
+        assert_eq!(dag.twin_of(&other).unwrap(), None);
     }
 
     #[test]

@@ -9,7 +9,6 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::blocks::ingest::ingest_view::IngestView;
 use casper::rust::blocks::proposer::block_creator;
 use casper::rust::blocks::proposer::propose_result::BlockCreatorResult;
-use casper::rust::blocks::proposer::proposer::new_proposer;
 use casper::rust::casper::{Casper, CasperShardConf, MultiParentCasper};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::multi_parent_casper::MultiParentCasperImpl;
@@ -113,6 +112,12 @@ async fn seed_rspace(from_scope: &str, to_scope: &str) {
 pub struct TestNode {
     pub name: String,
     pub local: PeerNode,
+    sk: PrivateKey,
+    test_network: TestNetwork,
+    overrides: ShardOverrides,
+    disable_state_exporter: bool,
+    /// The node's stores, which outlive a restart.
+    kvm: Arc<tokio::sync::Mutex<Box<dyn KeyValueStoreManager>>>,
     pub tle: Arc<TransportLayerTestImpl>,
     pub tls: TransportLayerServerTestImpl,
     pub genesis: BlockMessage,
@@ -182,6 +187,11 @@ impl TestNode {
             } else {
                 casper::rust::blocks::proposer::proposer::DeploySelection::Standard
             },
+            self.casper
+                .bucket_view
+                .decision(prost::bytes::Bytes::copy_from_slice(
+                    &validator.public_key.bytes,
+                )),
         )
         .await
     }
@@ -946,7 +956,6 @@ impl TestNode {
         Ok(nodes)
     }
 
-    #[allow(clippy::type_complexity)]
     async fn create_node(
         name: String,
         current_peer_node: PeerNode,
@@ -955,6 +964,78 @@ impl TestNode {
         test_network: TestNetwork,
         bootstrap_peer: Option<PeerNode>,
         setup: ShardSetup<'_>,
+    ) -> TestNode {
+        // Each TestNode has its own block and DAG scope. The RSpace scope is
+        // the genesis one, shared by every node, unless the node keeps its own.
+        let rspace_scope = if setup.overrides.own_rspace {
+            let scope = resources::generate_scope_id();
+            seed_rspace(&setup.genesis.rspace_scope_id, &scope).await;
+            scope
+        } else {
+            setup.genesis.rspace_scope_id.clone()
+        };
+        let kvm =
+            resources::mk_test_rnode_store_manager_with_shared_rspace(setup.genesis, &rspace_scope)
+                .await
+                .expect("Failed to create store manager with shared RSpace");
+        Self::build_node(
+            name,
+            current_peer_node,
+            sk,
+            is_read_only,
+            test_network,
+            bootstrap_peer,
+            setup,
+            Arc::new(tokio::sync::Mutex::new(kvm)),
+        )
+        .await
+    }
+
+    /// This node after a restart: its name, key and stores, with every part
+    /// held in memory built again.
+    pub async fn reopen(self, genesis: &GenesisContext) -> TestNode {
+        let TestNode {
+            name,
+            local,
+            sk,
+            validator_id_opt,
+            test_network,
+            rp_conf,
+            overrides,
+            disable_state_exporter,
+            kvm,
+            allow_empty_blocks,
+            ..
+        } = self;
+        let mut node = Self::build_node(
+            name,
+            local,
+            sk,
+            validator_id_opt.is_none(),
+            test_network,
+            rp_conf.bootstrap,
+            ShardSetup {
+                genesis,
+                overrides: &overrides,
+                disable_state_exporter,
+            },
+            kvm,
+        )
+        .await;
+        node.allow_empty_blocks = allow_empty_blocks;
+        node
+    }
+
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+    async fn build_node(
+        name: String,
+        current_peer_node: PeerNode,
+        sk: PrivateKey,
+        is_read_only: bool,
+        test_network: TestNetwork,
+        bootstrap_peer: Option<PeerNode>,
+        setup: ShardSetup<'_>,
+        kvm_cell: Arc<tokio::sync::Mutex<Box<dyn KeyValueStoreManager>>>,
     ) -> TestNode {
         let ShardSetup {
             genesis: genesis_context,
@@ -976,24 +1057,8 @@ impl TestNode {
         let tls =
             TransportLayerServerTestImpl::new(current_peer_node.clone(), test_network.clone());
 
-        // With shared LMDB, we don't need to copy storage directories.
-        // Use the shared LMDB path for data_dir (for logging/debugging purposes only).
-        let _new_storage_dir = resources::get_shared_lmdb_path();
-        // Each TestNode has its own block and DAG scope. The RSpace scope is
-        // the genesis one, shared by every node, unless the node keeps its own.
-        let rspace_scope = if overrides.own_rspace {
-            let scope = resources::generate_scope_id();
-            seed_rspace(&genesis_context.rspace_scope_id, &scope).await;
-            scope
-        } else {
-            genesis_context.rspace_scope_id.clone()
-        };
-        let mut kvm = resources::mk_test_rnode_store_manager_with_shared_rspace(
-            genesis_context,
-            &rspace_scope,
-        )
-        .await
-        .expect("Failed to create store manager with shared RSpace");
+        let mut kvm_guard = kvm_cell.lock().await;
+        let kvm = &mut **kvm_guard;
 
         let block_store_base = KeyValueBlockStore::create_from_kvm(&mut *kvm)
             .await
@@ -1039,6 +1104,7 @@ impl TestNode {
             Genesis::default_mergeable_tags_arc(),
             rholang::rust::interpreter::external_services::ExternalServices::noop(),
         );
+        drop(kvm_guard);
         let connections_cell = ConnectionsCell::new();
         let _clique_oracle = CliqueOracleImpl;
         let estimator = Estimator::apply();
@@ -1067,22 +1133,7 @@ impl TestNode {
         } else {
             Some(ValidatorIdentity::new(&sk))
         };
-
-        let _proposer_opt = validator_id_opt.as_ref().map(|vi| {
-            new_proposer(
-                vi.clone(),
-                None,
-                runtime_manager.clone(),
-                block_store.clone(),
-                deploy_storage.clone(),
-                rejected_deploy_buffer.clone(),
-                tle.clone(),
-                connections_cell.clone(),
-                rp_conf.clone(),
-                event_publisher.clone(),
-                false, // allow_empty_blocks - disabled for tests
-            )
-        });
+        let node_overrides = overrides.clone();
 
         let shard_id = "root".to_string();
         let finalization_rate = finalization_rate.unwrap_or(1);
@@ -1092,40 +1143,32 @@ impl TestNode {
                 block: genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: vec![],
+            anchor_proof: None,
         };
-        let consensus_parameters = runtime_manager
-            .get_consensus_parameters(&genesis.body.state.post_state_hash)
+        // The genesis's parameters, with the fixture's own threshold, phlo
+        // floor, depth and lifespan in their place.
+        let mut chain_parameters = runtime_manager
+            .chain_parameters(&genesis.body.state.post_state_hash)
             .await
-            .expect("consensus parameters read from the test genesis")
-            .expect("test genesis exposes getConsensusParameters");
-        let epoch_length = consensus_parameters.epoch_length;
+            .expect("chain parameters read from the test genesis");
+        chain_parameters.fault_tolerance_threshold_ppm = 100_000;
+        // Realistic depth bound by default: i32::MAX disabled the depth check
+        // entirely, so fixtures could lean on unbounded parent spread that no
+        // configured shard permits. Specs that need the check off pass an
+        // explicit override.
+        chain_parameters.max_parent_depth = max_parent_depth.unwrap_or(30);
+        chain_parameters.deploy_lifespan = deploy_lifespan.unwrap_or(50);
+        chain_parameters.min_phlo_price = 1.into();
         let shard_conf = CasperShardConf {
-            fault_tolerance_threshold: 0.1,
-            fault_tolerance_threshold_ppm: 100_000,
             shard_name: shard_id.clone(),
             parent_shard_id: "".to_string(),
             finalization_rate,
             max_number_of_parents,
-            // Realistic depth bound by default: i32::MAX disabled the depth
-            // check entirely, so fixtures could lean on unbounded parent
-            // spread that no configured shard permits. Specs that need the
-            // check off pass an explicit override.
-            max_parent_depth: max_parent_depth.unwrap_or(30),
             synchrony_constraint_threshold: synchrony_constraint_threshold as f32,
             height_constraint_threshold: i64::MAX,
-            // Validators will try to put deploy in a block only for next `deploy_lifespan` blocks.
-            // Required to enable protection from re-submitting duplicate deploys
-            deploy_lifespan: deploy_lifespan.unwrap_or(50),
             deploy_admission,
             casper_version: genesis.header.version,
-            bond_minimum: 0.into(),
-            bond_maximum: (i64::MAX as u64).into(),
-            epoch_length,
-            quarantine_length: consensus_parameters.quarantine_length,
-            min_phlo_price: (1).into(),
-            max_phlo_limit: consensus_parameters.max_phlo_limit,
             deploy_heartbeat_wake_enabled: false, // Disabled to prevent deploy loss
             disable_validator_progress_check: false,
             enable_mergeable_channel_gc: false, // Keep mergeable data unless GC is explicitly enabled
@@ -1136,59 +1179,26 @@ impl TestNode {
             ..CasperShardConf::new()
         };
 
-        let finalized_bond_cache =
-            casper::rust::engine::multi_parent_casper::FinalizedBondCache::from_storage(
-                &block_dag_storage,
-                validator_id_opt.as_ref(),
+        let casper = Arc::new(
+            casper::rust::casper::assemble_casper(
+                ingest_handle.clone(),
+                event_publisher.clone(),
+                Arc::new(runtime_manager.clone()),
+                estimator.clone(),
+                block_store.clone(),
+                block_dag_storage.clone(),
+                deploy_storage.clone(),
+                rejected_deploy_buffer.clone(),
+                validator_id_opt.clone(),
+                None,
+                shard_conf,
+                chain_parameters,
+                genesis.clone(),
+                casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
             )
-            .unwrap();
-        let finalization = casper::rust::engine::multi_parent_casper::FinalizationContext {
-            observer: std::sync::Arc::new(std::sync::OnceLock::new()),
-            finalized_bond_cache: finalized_bond_cache.clone(),
-            block_dag_storage: block_dag_storage.clone(),
-            block_store: block_store.clone(),
-            runtime_manager: Arc::new(runtime_manager.clone()),
-            event_publisher: event_publisher.clone(),
-            divergence_monitor: std::sync::Arc::new(
-                casper::rust::engine::multi_parent_casper::DivergenceMonitor::default(),
-            ),
-            deploy_storage: deploy_storage.clone(),
-            shard_conf,
-            effective_anchor: std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0)),
-        };
-        let casper_impl = MultiParentCasperImpl {
-            observer: finalization.observer.clone(),
-            divergence_monitor: finalization.divergence_monitor.clone(),
-            ingest: ingest_handle.clone(),
-            event_publisher: event_publisher.clone(),
-            runtime_manager: finalization.runtime_manager.clone(),
-            estimator: estimator.clone(),
-            block_store: block_store.clone(),
-            block_dag_storage: block_dag_storage.clone(),
-            deploy_storage: deploy_storage.clone(),
-            rejected_deploy_buffer: rejected_deploy_buffer.clone(),
-            validator_id: validator_id_opt.clone(),
-            finalized_bond_cache,
-            casper_shard_conf: finalization.shard_conf.clone(),
-            approved_block: genesis.clone(),
-            effective_anchor: finalization.effective_anchor.clone(),
-            finalizer: casper::rust::engine::multi_parent_casper::Finalizer::start(finalization),
-            heartbeat_signal_ref: casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
-            deploys_in_scope_cache: std::sync::Arc::new(parking_lot::Mutex::new(None)),
-            active_validators_cache: std::sync::Arc::new(tokio::sync::Mutex::new(
-                std::collections::HashMap::new(),
-            )),
-            judged_twins: std::sync::Arc::new(
-                casper::rust::util::bounded_cache::BoundedCache::new(
-                    MultiParentCasperImpl::MAX_JUDGED_TWINS,
-                ),
-            ),
-            committee_exit_proofs: std::sync::Arc::new(dashmap::DashMap::new()),
-            pending_deploys_view: std::sync::Arc::new(parking_lot::Mutex::new(None)),
-            pending_deploys_refresh: std::sync::Arc::new(tokio::sync::Mutex::new(())),
-        };
-
-        let casper = Arc::new(casper_impl);
+            .await
+            .expect("a casper over the node's stores"),
+        );
 
         // Create Running engine
 
@@ -1237,6 +1247,11 @@ impl TestNode {
             engine_cell,
             packet_handler,
             allow_empty_blocks: false,
+            sk,
+            test_network,
+            overrides: node_overrides,
+            disable_state_exporter,
+            kvm: kvm_cell,
         }
     }
 

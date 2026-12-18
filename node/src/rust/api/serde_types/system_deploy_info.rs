@@ -4,9 +4,9 @@
 
 use casper::rust::util::proto_util;
 use models::casper::{
-    BlockCommitmentProto, BondInfo, CloseBlockSystemDeployDataProto, HeaderProto,
-    JustificationInfo, PeekProto, RejectedDeployInfo, ReportCommProto, ReportConsumeProto,
-    ReportProduceProto, ReportProto, SingleReport, SlashSystemDeployDataProto,
+    BlockCommitmentProto, BondInfo, CloseBlockSystemDeployDataProto, FinalizedFloorProto,
+    HeaderProto, JustificationInfo, PeekProto, RejectedDeployInfo, ReportCommProto,
+    ReportConsumeProto, ReportProduceProto, ReportProto, SingleReport, SlashSystemDeployDataProto,
     SystemDeployDataProto, SystemDeployInfoWithEventData,
 };
 use models::rhoapi::{BindPattern, ListParWithRandom, Par};
@@ -134,6 +134,10 @@ pub struct BlockCommitmentSerde {
     pub rejected_root: Vec<u8>,
     #[serde(rename = "appliedFromScopeRoot", with = "base64_bytes")]
     pub applied_from_scope_root: Vec<u8>,
+    #[serde(rename = "statementsRoot", with = "base64_bytes")]
+    pub statements_root: Vec<u8>,
+    /// Absent only for genesis.
+    pub floor: Option<FinalizedFloorSerde>,
     #[serde(rename = "mergeBase", with = "base64_bytes")]
     pub merge_base: Vec<u8>,
     #[serde(rename = "bodyExtraBytes", with = "base64_bytes")]
@@ -168,6 +172,13 @@ impl From<BlockCommitmentProto> for BlockCommitmentSerde {
             block_number: commitment.block_number,
             rejected_root: commitment.rejected_root.to_vec(),
             applied_from_scope_root: commitment.applied_from_scope_root.to_vec(),
+            statements_root: commitment.statements_root.to_vec(),
+            floor: commitment.floor.map(|floor| FinalizedFloorSerde {
+                floor_hash: floor.floor_hash.to_vec(),
+                floor_number: floor.floor_number,
+                frontier_hash: floor.frontier_hash.to_vec(),
+                frontier_number: floor.frontier_number,
+            }),
             merge_base: commitment.merge_base.to_vec(),
             body_extra_bytes: commitment.body_extra_bytes.to_vec(),
             sender: commitment.sender.to_vec(),
@@ -193,6 +204,13 @@ impl From<BlockCommitmentSerde> for BlockCommitmentProto {
             block_number: data.block_number,
             rejected_root: data.rejected_root.into(),
             applied_from_scope_root: data.applied_from_scope_root.into(),
+            statements_root: data.statements_root.into(),
+            floor: data.floor.map(|floor| FinalizedFloorProto {
+                floor_hash: floor.floor_hash.into(),
+                floor_number: floor.floor_number,
+                frontier_hash: floor.frontier_hash.into(),
+                frontier_number: floor.frontier_number,
+            }),
             merge_base: data.merge_base.into(),
             body_extra_bytes: data.body_extra_bytes.into(),
             sender: data.sender.into(),
@@ -206,28 +224,97 @@ impl From<BlockCommitmentSerde> for BlockCommitmentProto {
     }
 }
 
-/// A slash and its evidence: two blocks one sender signed at one sequence
-/// number, ordered by block hash.
+/// A block's finalized floor and its own frontier, as the block commits them.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct FinalizedFloorSerde {
+    #[serde(rename = "floorHash", with = "base64_bytes")]
+    pub floor_hash: Vec<u8>,
+    #[serde(rename = "floorNumber")]
+    pub floor_number: i64,
+    #[serde(rename = "frontierHash", with = "base64_bytes")]
+    pub frontier_hash: Vec<u8>,
+    #[serde(rename = "frontierNumber")]
+    pub frontier_number: i64,
+}
+
+/// A slash and its evidence: either two blocks one sender signed at one
+/// sequence number, ordered by block hash, with the proofs of the previous
+/// block each names and of the statements slash evidence reads; or a block whose recovery
+/// commitment its signer's own blocks prove false, with that proof; or a
+/// block carrying a nay its signer's own validated history contradicts, with
+/// the claim. Proofs are their protobuf encodings.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SlashSystemDeployDataSerde {
     #[serde(rename = "issuerPublicKey", with = "base64_bytes")]
     pub issuer_public_key: Vec<u8>,
-    pub first: BlockCommitmentSerde,
-    pub second: BlockCommitmentSerde,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub first: Option<BlockCommitmentSerde>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub second: Option<BlockCommitmentSerde>,
+    #[serde(
+        rename = "firstLink",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub first_link: Option<models::casper::EvidenceLinkProto>,
+    #[serde(
+        rename = "secondLink",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub second_link: Option<models::casper::EvidenceLinkProto>,
+    /// The block carrying the false commitment.
+    #[serde(
+        rename = "lyingBlock",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    pub lying_block: Option<BlockCommitmentSerde>,
+    #[serde(
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub lie: Option<models::casper::LyingCommitmentEvidenceProto>,
+    /// The block carrying the dishonest nay.
+    #[serde(rename = "voteBlock", skip_serializing_if = "Option::is_none", default)]
+    pub vote_block: Option<BlockCommitmentSerde>,
+    #[serde(
+        rename = "dishonestVote",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub dishonest_vote: Option<models::casper::DishonestVoteEvidenceProto>,
 }
 
 impl From<SlashSystemDeployDataProto> for SlashSystemDeployDataSerde {
     fn from(data: SlashSystemDeployDataProto) -> Self {
         Self {
             issuer_public_key: data.issuer_public_key.to_vec(),
-            first: data
-                .first
-                .expect("a reported slash carries both blocks of its evidence")
-                .into(),
-            second: data
-                .second
-                .expect("a reported slash carries both blocks of its evidence")
-                .into(),
+            first: data.first.map(Into::into),
+            second: data.second.map(Into::into),
+            first_link: data.first_link,
+            second_link: data.second_link,
+            lying_block: data
+                .lie
+                .as_ref()
+                .and_then(|lie| lie.block.as_ref())
+                .and_then(|linked| linked.block.clone())
+                .map(Into::into),
+            lie: data.lie,
+            vote_block: data
+                .dishonest_vote
+                .as_ref()
+                .and_then(|vote| vote.vote_block.clone())
+                .map(Into::into),
+            dishonest_vote: data.dishonest_vote,
         }
     }
 }
@@ -236,27 +323,82 @@ impl From<SlashSystemDeployDataSerde> for SlashSystemDeployDataProto {
     fn from(data: SlashSystemDeployDataSerde) -> Self {
         Self {
             issuer_public_key: data.issuer_public_key.into(),
-            first: Some(data.first.into()),
-            second: Some(data.second.into()),
+            first: data.first.map(Into::into),
+            second: data.second.map(Into::into),
+            first_link: data.first_link,
+            second_link: data.second_link,
+            lie: data.lie,
+            dishonest_vote: data.dishonest_vote,
         }
     }
 }
 
+/// A block's closing system deploy. In the block that records a committee
+/// handoff it carries the record: the new committee, and the commitments of
+/// the blocks in which a quorum of the committee before handed it off, with
+/// their proofs. The record is its protobuf encoding.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct CloseBlockSystemDeployDataSerde {}
+pub struct CloseBlockSystemDeployDataSerde {
+    #[serde(
+        rename = "handoffRecord",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub handoff_record: Option<models::casper::HandoffRecordProto>,
+}
 
 impl From<CloseBlockSystemDeployDataProto> for CloseBlockSystemDeployDataSerde {
-    fn from(_data: CloseBlockSystemDeployDataProto) -> Self { Self {} }
+    fn from(data: CloseBlockSystemDeployDataProto) -> Self {
+        Self {
+            handoff_record: data.handoff_record,
+        }
+    }
 }
 
 impl From<CloseBlockSystemDeployDataSerde> for CloseBlockSystemDeployDataProto {
-    fn from(_data: CloseBlockSystemDeployDataSerde) -> Self { Self {} }
+    fn from(data: CloseBlockSystemDeployDataSerde) -> Self {
+        Self {
+            handoff_record: data.handoff_record,
+        }
+    }
+}
+
+/// What a block's floor decided of the claims its state records: the claims
+/// resolved, the graces expired and the claims expired, as its protobuf
+/// encoding.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ResolveClaimsSystemDeployDataSerde {
+    #[serde(
+        rename = "resolution",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub resolution: Option<models::casper::ResolveClaimsSystemDeployDataProto>,
+}
+
+/// The votes a block recorded in its state, as their protobuf encoding.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RecordVotesSystemDeployDataSerde {
+    #[serde(
+        rename = "votes",
+        with = "base64_bytes::proto_opt",
+        skip_serializing_if = "Option::is_none",
+        default
+    )]
+    #[schema(value_type = Option<String>)]
+    pub votes: Option<models::casper::RecordVotesSystemDeployDataProto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub enum SystemDeployDataSerde {
     SlashSystemDeploy(SlashSystemDeployDataSerde),
     CloseBlockSystemDeploy(CloseBlockSystemDeployDataSerde),
+    ResolveClaimsSystemDeploy(ResolveClaimsSystemDeployDataSerde),
+    RecordVotesSystemDeploy(RecordVotesSystemDeployDataSerde),
 }
 
 impl From<SystemDeployDataProto> for SystemDeployDataSerde {
@@ -270,7 +412,23 @@ impl From<SystemDeployDataProto> for SystemDeployDataSerde {
                     close,
                 ),
             ) => Self::CloseBlockSystemDeploy(close.into()),
-            None => Self::CloseBlockSystemDeploy(CloseBlockSystemDeployDataSerde {}),
+            Some(
+                models::casper::system_deploy_data_proto::SystemDeploy::ResolveClaimsSystemDeploy(
+                    resolve,
+                ),
+            ) => Self::ResolveClaimsSystemDeploy(ResolveClaimsSystemDeployDataSerde {
+                resolution: Some(resolve),
+            }),
+            Some(
+                models::casper::system_deploy_data_proto::SystemDeploy::RecordVotesSystemDeploy(
+                    record,
+                ),
+            ) => Self::RecordVotesSystemDeploy(RecordVotesSystemDeployDataSerde {
+                votes: Some(record),
+            }),
+            None => Self::CloseBlockSystemDeploy(CloseBlockSystemDeployDataSerde {
+                handoff_record: None,
+            }),
         }
     }
 }
@@ -287,6 +445,12 @@ impl From<SystemDeployDataSerde> for SystemDeployDataProto {
                 models::casper::system_deploy_data_proto::SystemDeploy::CloseBlockSystemDeploy(
                     close.into(),
                 ),
+            ),
+            SystemDeployDataSerde::ResolveClaimsSystemDeploy(resolve) => resolve.resolution.map(
+                models::casper::system_deploy_data_proto::SystemDeploy::ResolveClaimsSystemDeploy,
+            ),
+            SystemDeployDataSerde::RecordVotesSystemDeploy(record) => record.votes.map(
+                models::casper::system_deploy_data_proto::SystemDeploy::RecordVotesSystemDeploy,
             ),
         };
         Self { system_deploy }
@@ -557,6 +721,13 @@ mod tests {
             block_number: i64::from(seed) + 10,
             rejected_root: vec![seed + 4; 32].into(),
             applied_from_scope_root: vec![seed + 5; 32].into(),
+            statements_root: vec![seed + 12; 32].into(),
+            floor: Some(FinalizedFloorProto {
+                floor_hash: vec![seed + 13; 32].into(),
+                floor_number: i64::from(seed) + 8,
+                frontier_hash: vec![seed + 14; 32].into(),
+                frontier_number: i64::from(seed) + 7,
+            }),
             merge_base: vec![seed + 6; 32].into(),
             body_extra_bytes: vec![seed + 7].into(),
             sender: vec![0x04; 65].into(),
@@ -569,36 +740,135 @@ mod tests {
         }
     }
 
+    fn link(seed: u8) -> models::casper::EvidenceLinkProto {
+        models::casper::EvidenceLinkProto {
+            justification_count: u32::from(seed),
+            justifications_tree: vec![seed; 32].into(),
+            previous: None,
+            statements: Vec::new(),
+            withheld_roots: vec![vec![seed + 1; 32].into()],
+        }
+    }
+
     fn slash(issuer: u8) -> SlashSystemDeployDataProto {
         SlashSystemDeployDataProto {
             issuer_public_key: vec![issuer; 65].into(),
             first: Some(commitment(1)),
             second: Some(commitment(20)),
+            first_link: Some(link(2)),
+            second_link: Some(link(21)),
+            lie: None,
+            dishonest_vote: None,
+        }
+    }
+
+    fn lie(issuer: u8) -> SlashSystemDeployDataProto {
+        let linked = |seed| models::casper::LinkedBlockProto {
+            block: Some(commitment(seed)),
+            link: Some(link(seed)),
+        };
+        SlashSystemDeployDataProto {
+            issuer_public_key: vec![issuer; 65].into(),
+            first: None,
+            second: None,
+            first_link: None,
+            second_link: None,
+            lie: Some(models::casper::LyingCommitmentEvidenceProto {
+                block: Some(linked(4)),
+                previous: Some(linked(5)),
+                cited: None,
+                floor_path: vec![commitment(6)],
+                above: vec![linked(7)],
+                named: Vec::new(),
+            }),
+            dishonest_vote: None,
+        }
+    }
+
+    fn dishonest_vote(issuer: u8) -> SlashSystemDeployDataProto {
+        SlashSystemDeployDataProto {
+            issuer_public_key: vec![issuer; 65].into(),
+            first: None,
+            second: None,
+            first_link: None,
+            second_link: None,
+            lie: None,
+            dishonest_vote: Some(models::casper::DishonestVoteEvidenceProto {
+                vote_block: Some(commitment(8)),
+                claim: Some(models::casper::ClaimIdProto {
+                    family: models::casper::ClaimFamilyProto::ClaimFamilyOverflow as i32,
+                    target: vec![0x05; 65].into(),
+                    opened_at: 4,
+                    proposer: vec![0x06; 65].into(),
+                }),
+            }),
         }
     }
 
     #[test]
     fn slash_evidence_round_trips_through_json() {
-        let proto = slash(9);
+        for proto in [slash(9), lie(9), dishonest_vote(9)] {
+            let json =
+                serde_json::to_string(&SlashSystemDeployDataSerde::from(proto.clone())).unwrap();
+            let back: SlashSystemDeployDataProto =
+                serde_json::from_str::<SlashSystemDeployDataSerde>(&json)
+                    .unwrap()
+                    .into();
 
-        let json = serde_json::to_string(&SlashSystemDeployDataSerde::from(proto.clone())).unwrap();
-        let back: SlashSystemDeployDataProto =
-            serde_json::from_str::<SlashSystemDeployDataSerde>(&json)
+            assert_eq!(back, proto);
+        }
+    }
+
+    #[test]
+    fn a_handoff_record_round_trips_through_json_and_is_absent_without_one() {
+        let recorded = CloseBlockSystemDeployDataProto {
+            handoff_record: Some(models::casper::HandoffRecordProto {
+                epoch: 3,
+                committee: vec![models::casper::BondProto {
+                    validator: vec![0x04; 65].into(),
+                    stake: vec![100].into(),
+                }],
+                commitments: vec![commitment(1), commitment(20)],
+                unheard: Vec::new(),
+                handoff_proofs: Vec::new(),
+            }),
+        };
+        let json = serde_json::to_string(&CloseBlockSystemDeployDataSerde::from(recorded.clone()))
+            .unwrap();
+        assert!(json.contains("\"handoffRecord\""));
+        let back: CloseBlockSystemDeployDataProto =
+            serde_json::from_str::<CloseBlockSystemDeployDataSerde>(&json)
                 .unwrap()
                 .into();
+        assert_eq!(back, recorded);
 
-        assert_eq!(back, proto);
+        let plain = CloseBlockSystemDeployDataProto {
+            handoff_record: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&CloseBlockSystemDeployDataSerde::from(plain)).unwrap(),
+            "{}"
+        );
     }
 
     #[test]
     fn each_evidence_block_reports_its_hash() {
+        let hash_of = |seed| {
+            proto_util::commitment_hash(&BlockCommitment::from_proto(commitment(seed)).unwrap())
+                .to_vec()
+        };
         let serde = SlashSystemDeployDataSerde::from(slash(9));
         for (reported, seed) in [(&serde.first, 1), (&serde.second, 20)] {
-            let expected = proto_util::commitment_hash(
-                &BlockCommitment::from_proto(commitment(seed)).unwrap(),
+            assert_eq!(
+                reported.as_ref().expect("reported").block_hash,
+                hash_of(seed)
             );
-            assert_eq!(reported.block_hash, expected.to_vec());
         }
+        let serde = SlashSystemDeployDataSerde::from(lie(9));
+        assert_eq!(
+            serde.lying_block.expect("the lying block").block_hash,
+            hash_of(4)
+        );
     }
 
     fn sample_par() -> Par {
@@ -681,7 +951,9 @@ mod tests {
         let proto = SystemDeployDataProto {
             system_deploy: Some(
                 models::casper::system_deploy_data_proto::SystemDeploy::CloseBlockSystemDeploy(
-                    CloseBlockSystemDeployDataProto {},
+                    CloseBlockSystemDeployDataProto {
+                        handoff_record: None,
+                    },
                 ),
             ),
         };

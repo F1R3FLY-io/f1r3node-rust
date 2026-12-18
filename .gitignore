@@ -56,8 +56,9 @@ rholang/**/*.mdb
 # Rust JNI/JNA libraries (legacy hybrid build)
 rust_libraries/**
 
-# Run-local node data
+# Run-local node data and signing records
 run-local/data/
+run-local/signing/
 
 # Logs
 *.log

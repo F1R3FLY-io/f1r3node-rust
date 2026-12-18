@@ -21,6 +21,8 @@ const SEQUENCES: usize = 9;
 pub(crate) const CARRIERS: usize = 10;
 pub(crate) const SEED_CARRIERS: usize = 11;
 pub(crate) const LIFECYCLE_EVENTS: usize = 12;
+pub(crate) const COMMITTEE_HANDOFFS: usize = 13;
+pub(crate) const STATEMENTS: usize = 14;
 const PROGRESS: &[u8] = b"dag.progress";
 const GC_SLOTS: DagGcSlots = DagGcSlots {
     metadata: METADATA,

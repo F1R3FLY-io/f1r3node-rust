@@ -17,19 +17,16 @@ use shared::rust::token_amount::TokenAmount;
 use tracing::{info, warn};
 
 use crate::rust::errors::CasperError;
-use crate::rust::genesis::contracts::proof_of_stake::ProofOfStake;
+use crate::rust::genesis::contracts::proof_of_stake::{LeakyBucketGenesis, ProofOfStake};
 use crate::rust::genesis::contracts::validator::Validator;
 use crate::rust::genesis::contracts::vault::Vault;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 use crate::rust::validator_identity::ValidatorIdentity;
 
-/// Rust port of `coop.rchain.casper.engine.BlockApproverProtocol` from Scala.
-/// The field layout and logic mirror the original as closely as possible.
+/// What this node's configuration says genesis is built from: its bonds,
+/// vaults and shard parameters.
 #[derive(Clone)]
-pub struct BlockApproverProtocol<T: TransportLayer + Send + Sync + 'static> {
-    // Configuration / static data
-    validator_id: ValidatorIdentity,
-    pub deploy_timestamp: i64,
+pub struct GenesisInputs {
     pub vaults: Vec<Vault>,
     pub bonds_bytes: HashMap<Bytes, TokenAmount>, // helper map keyed by raw bytes
     pub minimum_bond: TokenAmount,
@@ -42,6 +39,7 @@ pub struct BlockApproverProtocol<T: TransportLayer + Send + Sync + 'static> {
     pub deploy_lifespan: i64,
     pub min_phlo_price: TokenAmount,
     pub max_phlo_limit: i64,
+    pub leaky_bucket: LeakyBucketGenesis,
     pub required_sigs: i32,
     pub pos_multi_sig_public_keys: Vec<String>,
     pub pos_multi_sig_quorum: u32,
@@ -65,18 +63,11 @@ pub struct BlockApproverProtocol<T: TransportLayer + Send + Sync + 'static> {
     /// (`approve_block_protocol.rs:206`); threaded here so the two
     /// sides stay in sync when either lifts cadence from `None`.
     pub consensus_fs_snapshot_cadence: Option<u64>,
-
-    // Infrastructure
-    transport: Arc<T>,
-    conf: Arc<RPConf>,
 }
 
-impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
-    /// Corresponds to Scala `BlockApproverProtocol.of` – constructor with basic validation.
+impl GenesisInputs {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        validator_id: ValidatorIdentity,
-        deploy_timestamp: i64,
         vaults: Vec<Vault>,
         bonds: HashMap<crypto::rust::public_key::PublicKey, TokenAmount>,
         minimum_bond: TokenAmount,
@@ -89,6 +80,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         deploy_lifespan: i64,
         min_phlo_price: TokenAmount,
         max_phlo_limit: i64,
+        leaky_bucket: LeakyBucketGenesis,
         required_sigs: i32,
         pos_multi_sig_public_keys: Vec<String>,
         pos_multi_sig_quorum: u32,
@@ -97,32 +89,13 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         native_token_decimals: u32,
         fs_bundle: Vec<crate::rust::genesis::contracts::fs_genesis::BundleEntry>,
         consensus_fs_snapshot_cadence: Option<u64>,
-        transport: Arc<T>,
-        conf: Arc<RPConf>,
-    ) -> Result<Self, CasperError> {
-        tracing::info!(
-            required_sigs = required_sigs,
-            "Validator configured required_sigs"
-        );
-
-        if bonds.len() <= required_sigs as usize {
-            return Err(CasperError::RuntimeError(format!(
-                "Required sigs ({}) must be smaller than the number of bonded validators ({})",
-                required_sigs,
-                bonds.len()
-            )));
-        }
-
-        let bonds_bytes: HashMap<Bytes, TokenAmount> = bonds
-            .iter()
-            .map(|(pk, stake)| (pk.bytes.clone(), stake.clone()))
-            .collect();
-
-        Ok(Self {
-            validator_id,
-            deploy_timestamp,
+    ) -> Self {
+        Self {
             vaults,
-            bonds_bytes,
+            bonds_bytes: bonds
+                .iter()
+                .map(|(pk, stake)| (pk.bytes.clone(), stake.clone()))
+                .collect(),
             minimum_bond,
             maximum_bond,
             epoch_length,
@@ -133,6 +106,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             deploy_lifespan,
             min_phlo_price,
             max_phlo_limit,
+            leaky_bucket,
             required_sigs,
             pos_multi_sig_public_keys,
             pos_multi_sig_quorum,
@@ -141,245 +115,20 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             native_token_decimals,
             fs_bundle,
             consensus_fs_snapshot_cadence,
-            transport,
-            conf,
-        })
-    }
-
-    /// Corresponds to Scala `BlockApproverProtocol.getBlockApproval` / `getApproval` –
-    /// signs candidate ApprovedBlockCandidate and creates `BlockApproval`.
-    pub fn get_block_approval(&self, candidate: &ApprovedBlockCandidate) -> BlockApproval {
-        let sig_data = Blake2b256::hash(candidate.clone().to_proto().encode_to_vec());
-        let sig = self.validator_id.signature(&sig_data);
-        BlockApproval {
-            candidate: candidate.clone(),
-            sig,
         }
     }
 
-    /// NOTE: Why is this a public static method instead of an instance method?
-    ///
-    /// This design matches the Scala implementation where `validateCandidate` is a static
-    /// method in the companion object
-    ///
-    /// Reasons for static method:
-    /// 1. **Testing flexibility**: Tests need to validate candidates with intentionally
-    ///    wrong parameters (wrong bonds, wrong vaults, wrong genesis params) to verify
-    ///    rejection logic. With an instance method, we'd need to create new protocol
-    ///    instances for each test case, which is cumbersome and verbose.
-    ///
-    /// 2. **Separation of concerns**: Validation is a pure function that doesn't require
-    ///    the protocol's network/transport infrastructure. It only needs validation
-    ///    parameters and a RuntimeManager.
-    ///
-    /// 3. **1:1 Scala port compliance**: Keeping the same API structure as Scala ensures
-    ///    behavioral equivalence and makes cross-referencing easier during porting.
-    ///
-    /// Corresponds to Scala `BlockApproverProtocol.validateCandidate` –
-    /// performs full validation of the candidate genesis block.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn validate_candidate(
-        runtime_manager: &RuntimeManager,
-        candidate: &ApprovedBlockCandidate,
-        required_sigs: i32,
-        _deploy_timestamp: i64,
-        vaults: &Vec<Vault>,
-        bonds: &HashMap<Bytes, TokenAmount>,
-        minimum_bond: TokenAmount,
-        maximum_bond: TokenAmount,
-        epoch_length: i32,
-        quarantine_length: i32,
-        number_of_active_validators: u32,
-        fault_tolerance_threshold_ppm: i64,
-        max_parent_depth: i32,
-        deploy_lifespan: i64,
-        min_phlo_price: TokenAmount,
-        max_phlo_limit: i64,
-        shard_id: &str,
-        pos_multi_sig_public_keys: &[String],
-        pos_multi_sig_quorum: u32,
-        native_token_name: &str,
-        native_token_symbol: &str,
-        native_token_decimals: u32,
-        fs_bundle: &[crate::rust::genesis::contracts::fs_genesis::BundleEntry],
-        consensus_fs_snapshot_cadence: Option<u64>,
-    ) -> Result<(), String> {
-        // Basic checks – required sigs, absence of system deploys, bonds equality
-        if candidate.required_sigs < required_sigs {
-            return Err(format!(
-                "Candidate required_sigs mismatch: expected {}, got {}",
-                required_sigs, candidate.required_sigs
-            ));
-        }
-
-        let block = &candidate.block;
-        if !block.body.system_deploys.is_empty() {
-            return Err("Candidate must not contain system deploys.".to_string());
-        }
-
-        let block_bonds: HashMap<Bytes, TokenAmount> = block
-            .body
-            .state
-            .bonds
-            .iter()
-            .map(|b| (b.validator.clone(), b.stake.clone()))
-            .collect();
-
-        if &block_bonds != bonds {
-            return Err("Block bonds don't match expected.".to_string());
-        }
-
-        // Prepare PoS params
-        let validators: Vec<Validator> = block_bonds
-            .iter()
-            .map(|(pk_bytes, stake)| Validator {
-                pk: crypto::rust::public_key::PublicKey::new(pk_bytes.clone()),
-                stake: stake.clone(),
-            })
-            .collect();
-
-        let pos_params = ProofOfStake {
-            minimum_bond,
-            maximum_bond,
-            validators,
-            epoch_length,
-            quarantine_length,
-            number_of_active_validators,
-            // Must match the ceremony master's values: the pos_generator deploy
-            // is replayed byte-for-byte, so any mismatch fails genesis
-            // validation — ceremony participants must agree on the consensus
-            // parameters like every other genesis parameter.
-            fault_tolerance_threshold_ppm,
-            max_parent_depth,
-            deploy_lifespan,
-            min_phlo_price,
-            max_phlo_limit,
-            pos_multi_sig_public_keys: pos_multi_sig_public_keys.to_vec(),
-            pos_multi_sig_quorum,
-        };
-
-        tracing::info!(
-            shard_id = %shard_id,
-            pos_minimum_bond = %pos_params.minimum_bond,
-            pos_maximum_bond = %pos_params.maximum_bond,
-            pos_epoch_length = pos_params.epoch_length,
-            pos_quarantine_length = pos_params.quarantine_length,
-            vault_count = vaults.len(),
-            "genesis parameters resolved",
-        );
-
-        // Expected blessed contracts.
-        //
-        // `fs_bundle` + `consensus_fs_snapshot_cadence` are threaded
-        // in from the caller's local operator config so the validator's
-        // locally-reconstructed deploy list matches the ceremony
-        // master's byte-for-byte.  A mismatch here (e.g., leader's
-        // bundle has entries the validator's config does not) surfaces
-        // at the length check below as the specific
-        // "Mismatch between number of candidate deploys and expected
-        // number of deploys" error — the correct outcome when
-        // leader and follower disagree on the fs bundle.
-        //
-        // Shape invariant: both sides project their `fs_bundle` from
-        // the SAME HOCON block via
-        // `node::rust::configuration::provisioning_merge::project_bundle`,
-        // which is deterministic over its input.  Operators who want
-        // their validators to approve a non-empty bundle must ship
-        // the same `storage.{oracle,consensus}-static-*` entries to
-        // every participant.
-        let genesis_blessed_contracts =
-            crate::rust::genesis::genesis::Genesis::default_blessed_terms(
-                &pos_params,
-                vaults,
-                (i64::MAX as u64).into(),
-                shard_id,
-                native_token_name,
-                native_token_symbol,
-                native_token_decimals,
-                fs_bundle,
-                consensus_fs_snapshot_cadence,
-            );
-
-        let block_deploys: &Vec<ProcessedDeploy> = &block.body.deploys;
-
-        if block_deploys.len() != genesis_blessed_contracts.len() {
-            return Err(
-                "Mismatch between number of candidate deploys and expected number of deploys."
-                    .to_string(),
-            );
-        }
-
-        // Check deploys equality (order matters)
-        let wrong_deploys: Vec<String> = block_deploys
-            .iter()
-            .zip(genesis_blessed_contracts.iter())
-            .filter(|(candidate_deploy, expected_contract)| {
-                candidate_deploy.deploy.data.term != expected_contract.data.term
-            })
-            .map(|(candidate_deploy, _)| {
-                let term = &candidate_deploy.deploy.data.term;
-                term.chars().take(100).collect::<String>()
-            })
-            .take(5)
-            .collect();
-
-        if !wrong_deploys.is_empty() {
-            return Err(format!(
-                "Genesis candidate deploys do not match expected blessed contracts.\nBad contracts (5 first):\n{}",
-                wrong_deploys.join("\n")
-            ));
-        }
-
-        // State hash checks
-        let empty_state_hash = RuntimeManager::empty_state_hash_fixed();
-        let state_hash = runtime_manager
-            .replay_compute_state(
-                &empty_state_hash,
-                block_deploys.clone(),
-                Vec::<ProcessedSystemDeploy>::new(),
-                &rholang::rust::interpreter::system_processes::BlockData::from_block(block),
-                None,
-                true,
-            )
-            .await
-            .map_err(|e| format!("Failed status during replay: {:?}.", e))?;
-
-        if state_hash != block.body.state.post_state_hash {
-            return Err("Tuplespace hash mismatch.".to_string());
-        }
-
-        // Bonds computed from tuplespace
-        let tuplespace_bonds = runtime_manager
-            .compute_bonds(&block.body.state.post_state_hash)
-            .await
-            .map_err(|e| format!("{:?}", e))?;
-
-        let tuplespace_bonds_map: HashMap<Bytes, TokenAmount> = tuplespace_bonds
-            .into_iter()
-            .map(|b| (b.validator, b.stake))
-            .collect();
-
-        if &tuplespace_bonds_map != bonds {
-            return Err("Tuplespace bonds don't match expected ones.".to_string());
-        }
-
-        Ok(())
-    }
-
-    /// Internal instance method that delegates to the static validate_candidate.
-    /// This provides a convenient API for unapproved_block_packet_handler which
-    /// already has all parameters in self.
-    async fn validate_candidate_internal(
+    /// Whether `candidate` is the genesis these inputs build.
+    pub async fn check(
         &self,
         runtime_manager: &RuntimeManager,
         candidate: &ApprovedBlockCandidate,
         shard_id: &str,
     ) -> Result<(), String> {
-        Self::validate_candidate(
+        validate_candidate(
             runtime_manager,
             candidate,
             self.required_sigs,
-            self.deploy_timestamp,
             &self.vaults,
             &self.bonds_bytes,
             self.minimum_bond.clone(),
@@ -392,6 +141,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             self.deploy_lifespan,
             self.min_phlo_price.clone(),
             self.max_phlo_limit,
+            self.leaky_bucket,
             shard_id,
             &self.pos_multi_sig_public_keys,
             self.pos_multi_sig_quorum,
@@ -404,6 +154,266 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         .await
     }
 
+    /// Whether `block` is the genesis these inputs build, whatever signature
+    /// count the approved block that carried it names.
+    pub async fn builds(
+        &self,
+        runtime_manager: &RuntimeManager,
+        block: &models::rust::casper::protocol::casper_message::BlockMessage,
+        shard_id: &str,
+    ) -> Result<(), String> {
+        let candidate = ApprovedBlockCandidate {
+            block: block.clone(),
+            required_sigs: self.required_sigs,
+        };
+        self.check(runtime_manager, &candidate, shard_id).await
+    }
+}
+
+/// Rust port of `coop.rchain.casper.engine.BlockApproverProtocol` from Scala.
+#[derive(Clone)]
+pub struct BlockApproverProtocol<T: TransportLayer + Send + Sync + 'static> {
+    validator_id: ValidatorIdentity,
+    inputs: GenesisInputs,
+    transport: Arc<T>,
+    conf: Arc<RPConf>,
+}
+
+impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
+    /// Corresponds to Scala `BlockApproverProtocol.of` – constructor with basic validation.
+    pub fn new(
+        validator_id: ValidatorIdentity,
+        inputs: GenesisInputs,
+        transport: Arc<T>,
+        conf: Arc<RPConf>,
+    ) -> Result<Self, CasperError> {
+        tracing::info!(
+            required_sigs = inputs.required_sigs,
+            "Validator configured required_sigs"
+        );
+
+        if inputs.bonds_bytes.len() <= inputs.required_sigs as usize {
+            return Err(CasperError::RuntimeError(format!(
+                "Required sigs ({}) must be smaller than the number of bonded validators ({})",
+                inputs.required_sigs,
+                inputs.bonds_bytes.len()
+            )));
+        }
+
+        Ok(Self {
+            validator_id,
+            inputs,
+            transport,
+            conf,
+        })
+    }
+
+    pub fn inputs(&self) -> &GenesisInputs { &self.inputs }
+
+    /// Corresponds to Scala `BlockApproverProtocol.getBlockApproval` / `getApproval` –
+    /// signs candidate ApprovedBlockCandidate and creates `BlockApproval`.
+    pub fn get_block_approval(&self, candidate: &ApprovedBlockCandidate) -> BlockApproval {
+        let sig_data = Blake2b256::hash(candidate.clone().to_proto().encode_to_vec());
+        let sig = self.validator_id.signature(&sig_data);
+        BlockApproval {
+            candidate: candidate.clone(),
+            sig,
+        }
+    }
+}
+
+/// Corresponds to Scala `BlockApproverProtocol.validateCandidate` – performs
+/// full validation of the candidate genesis block.
+#[allow(clippy::too_many_arguments)]
+pub async fn validate_candidate(
+    runtime_manager: &RuntimeManager,
+    candidate: &ApprovedBlockCandidate,
+    required_sigs: i32,
+    vaults: &Vec<Vault>,
+    bonds: &HashMap<Bytes, TokenAmount>,
+    minimum_bond: TokenAmount,
+    maximum_bond: TokenAmount,
+    epoch_length: i32,
+    quarantine_length: i32,
+    number_of_active_validators: u32,
+    fault_tolerance_threshold_ppm: i64,
+    max_parent_depth: i32,
+    deploy_lifespan: i64,
+    min_phlo_price: TokenAmount,
+    max_phlo_limit: i64,
+    leaky_bucket: LeakyBucketGenesis,
+    shard_id: &str,
+    pos_multi_sig_public_keys: &[String],
+    pos_multi_sig_quorum: u32,
+    native_token_name: &str,
+    native_token_symbol: &str,
+    native_token_decimals: u32,
+    fs_bundle: &[crate::rust::genesis::contracts::fs_genesis::BundleEntry],
+    consensus_fs_snapshot_cadence: Option<u64>,
+) -> Result<(), String> {
+    // Basic checks – required sigs, absence of system deploys, bonds equality
+    if candidate.required_sigs < required_sigs {
+        return Err(format!(
+            "Candidate required_sigs mismatch: expected {}, got {}",
+            required_sigs, candidate.required_sigs
+        ));
+    }
+
+    let block = &candidate.block;
+    if !block.body.system_deploys.is_empty() {
+        return Err("Candidate must not contain system deploys.".to_string());
+    }
+
+    let block_bonds: HashMap<Bytes, TokenAmount> = block
+        .body
+        .state
+        .bonds
+        .iter()
+        .map(|b| (b.validator.clone(), b.stake.clone()))
+        .collect();
+
+    if &block_bonds != bonds {
+        return Err("Block bonds don't match expected.".to_string());
+    }
+
+    // Prepare PoS params
+    let validators: Vec<Validator> = block_bonds
+        .iter()
+        .map(|(pk_bytes, stake)| Validator {
+            pk: crypto::rust::public_key::PublicKey::new(pk_bytes.clone()),
+            stake: stake.clone(),
+        })
+        .collect();
+
+    let pos_params = ProofOfStake {
+        minimum_bond,
+        maximum_bond,
+        validators,
+        epoch_length,
+        quarantine_length,
+        number_of_active_validators,
+        // Must match the ceremony master's values: the pos_generator deploy
+        // is replayed byte-for-byte, so any mismatch fails genesis
+        // validation — ceremony participants must agree on the consensus
+        // parameters like every other genesis parameter.
+        fault_tolerance_threshold_ppm,
+        max_parent_depth,
+        deploy_lifespan,
+        min_phlo_price,
+        max_phlo_limit,
+        leaky_bucket,
+        pos_multi_sig_public_keys: pos_multi_sig_public_keys.to_vec(),
+        pos_multi_sig_quorum,
+    };
+
+    tracing::info!(
+        shard_id = %shard_id,
+        pos_minimum_bond = %pos_params.minimum_bond,
+        pos_maximum_bond = %pos_params.maximum_bond,
+        pos_epoch_length = pos_params.epoch_length,
+        pos_quarantine_length = pos_params.quarantine_length,
+        vault_count = vaults.len(),
+        "genesis parameters resolved",
+    );
+
+    // Expected blessed contracts.
+    //
+    // `fs_bundle` + `consensus_fs_snapshot_cadence` are threaded
+    // in from the caller's local operator config so the validator's
+    // locally-reconstructed deploy list matches the ceremony
+    // master's byte-for-byte.  A mismatch here (e.g., leader's
+    // bundle has entries the validator's config does not) surfaces
+    // at the length check below as the specific
+    // "Mismatch between number of candidate deploys and expected
+    // number of deploys" error — the correct outcome when
+    // leader and follower disagree on the fs bundle.
+    //
+    // Shape invariant: both sides project their `fs_bundle` from
+    // the SAME HOCON block via
+    // `node::rust::configuration::provisioning_merge::project_bundle`,
+    // which is deterministic over its input.  Operators who want
+    // their validators to approve a non-empty bundle must ship
+    // the same `storage.{oracle,consensus}-static-*` entries to
+    // every participant.
+    let genesis_blessed_contracts = crate::rust::genesis::genesis::Genesis::default_blessed_terms(
+        &pos_params,
+        vaults,
+        (i64::MAX as u64).into(),
+        shard_id,
+        native_token_name,
+        native_token_symbol,
+        native_token_decimals,
+        fs_bundle,
+        consensus_fs_snapshot_cadence,
+    );
+
+    let block_deploys: &Vec<ProcessedDeploy> = &block.body.deploys;
+
+    if block_deploys.len() != genesis_blessed_contracts.len() {
+        return Err(
+            "Mismatch between number of candidate deploys and expected number of deploys."
+                .to_string(),
+        );
+    }
+
+    // Check deploys equality (order matters)
+    let wrong_deploys: Vec<String> = block_deploys
+        .iter()
+        .zip(genesis_blessed_contracts.iter())
+        .filter(|(candidate_deploy, expected_contract)| {
+            candidate_deploy.deploy.data.term != expected_contract.data.term
+        })
+        .map(|(candidate_deploy, _)| {
+            let term = &candidate_deploy.deploy.data.term;
+            term.chars().take(100).collect::<String>()
+        })
+        .take(5)
+        .collect();
+
+    if !wrong_deploys.is_empty() {
+        return Err(format!(
+                "Genesis candidate deploys do not match expected blessed contracts.\nBad contracts (5 first):\n{}",
+                wrong_deploys.join("\n")
+            ));
+    }
+
+    // State hash checks
+    let empty_state_hash = RuntimeManager::empty_state_hash_fixed();
+    let state_hash = runtime_manager
+        .replay_compute_state(
+            &empty_state_hash,
+            block_deploys.clone(),
+            Vec::<ProcessedSystemDeploy>::new(),
+            &rholang::rust::interpreter::system_processes::BlockData::from_block(block),
+            None,
+            true,
+        )
+        .await
+        .map_err(|e| format!("Failed status during replay: {:?}.", e))?;
+
+    if state_hash != block.body.state.post_state_hash {
+        return Err("Tuplespace hash mismatch.".to_string());
+    }
+
+    // Bonds computed from tuplespace
+    let tuplespace_bonds = runtime_manager
+        .compute_bonds(&block.body.state.post_state_hash)
+        .await
+        .map_err(|e| format!("{:?}", e))?;
+
+    let tuplespace_bonds_map: HashMap<Bytes, TokenAmount> = tuplespace_bonds
+        .into_iter()
+        .map(|b| (b.validator, b.stake))
+        .collect();
+
+    if &tuplespace_bonds_map != bonds {
+        return Err("Tuplespace bonds don't match expected ones.".to_string());
+    }
+
+    Ok(())
+}
+
+impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
     /// Corresponds to Scala `BlockApproverProtocol.unapprovedBlockPacketHandler` –
     /// verifies candidate message from peer and streams approval if valid.
     pub async fn unapproved_block_packet_handler(
@@ -420,7 +430,8 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         );
 
         match self
-            .validate_candidate_internal(runtime_manager, &candidate, shard_id)
+            .inputs
+            .check(runtime_manager, &candidate, shard_id)
             .await
         {
             Ok(_) => {

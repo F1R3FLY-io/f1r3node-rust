@@ -1,5 +1,6 @@
 use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::casper::MultiParentCasper;
+use casper::rust::chain_parameters::WindowBasis;
 use casper::rust::util::construct_deploy;
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, ProcessedSystemDeploy, SystemDeployData,
@@ -58,8 +59,18 @@ async fn quarantined(
 #[tokio::test]
 async fn an_equivocator_is_slashed_while_its_withdrawal_is_in_quarantine() {
     let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
-    parameters.2.proof_of_stake.epoch_length = 10;
-    parameters.2.proof_of_stake.quarantine_length = 40;
+    let pos = &mut parameters.2.proof_of_stake;
+    pos.epoch_length = 10;
+    pos.quarantine_length = WindowBasis {
+        max_parent_depth: pos.max_parent_depth,
+        deploy_lifespan: pos.deploy_lifespan,
+        epoch_length: pos.epoch_length,
+    }
+    .minimum_quarantine() as i32;
+    // The withdrawal's quarantine ends at most an epoch past the quarantine,
+    // the move out of the committee may wait one more epoch, and payout falls
+    // on an epoch boundary.
+    let payout_reach = (pos.quarantine_length + 3 * pos.epoch_length) as usize;
     let validator_vaults: Vec<VaultAddress> = parameters
         .2
         .proof_of_stake
@@ -166,7 +177,7 @@ async fn an_equivocator_is_slashed_while_its_withdrawal_is_in_quarantine() {
             ProcessedSystemDeploy::Succeeded {
                 system_deploy: SystemDeployData::Slash { evidence, .. },
                 ..
-            } => Some(evidence.first.sender.clone()),
+            } => Some(evidence.cited().sender.clone()),
             _ => None,
         })
         .collect();
@@ -183,7 +194,7 @@ async fn an_equivocator_is_slashed_while_its_withdrawal_is_in_quarantine() {
     );
 
     let mut last = next;
-    for round in 0..120 {
+    for round in 0..payout_reach {
         if quarantined(&nodes[1], &last, &leaving_key).await.is_none() {
             return;
         }

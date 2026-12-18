@@ -26,13 +26,15 @@ use crate::rust::key_value_block_store::{BlockDecodeLimits, KeyValueBlockStore};
 
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 4;
 pub const SNAPSHOT_SCOPE: &str = "batch-b1-bounded-detached-capture";
-pub const EXCLUDED_STORES: [&str; 6] = [
+pub const EXCLUDED_STORES: [&str; 8] = [
     "blocks-approved",
     "deploy-lifecycle-events",
     "deploy-lifecycle-terminal",
     "carrier-index",
     "carrier-index-seeds",
     "carrier-index-meta",
+    "committee-handoffs-v1",
+    "statements-v1",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,7 +255,7 @@ fn preflight_metadata(
         1 => wire.bytes()?,
         _ => return Err(malformed("The metadata pair tag is invalid.")),
     }
-    wire.take(6)?;
+    wire.take(7)?;
     wire.bytes()?;
     if !wire.0.is_empty() {
         return Err(malformed("The metadata record has trailing bytes."));
@@ -1043,6 +1045,8 @@ impl DetachedDagSnapshot {
             frontier_index,
             lifecycle: Arc::new(RwLock::new(DeployLifecycleTables::in_memory())),
             carrier_index: Arc::new(RwLock::new(CarrierIndex::in_memory())),
+            committee_handoffs: super::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
+            statements: super::statement_index::StatementIndex::in_memory(),
         };
 
         let block_rows: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
@@ -1095,6 +1099,8 @@ mod tests {
             "carrier-index",
             "carrier-index-seeds",
             "carrier-index-meta",
+            "committee-handoffs-v1",
+            "statements-v1",
             "genesis-hash",
             "blocks",
             "blocks-approved",

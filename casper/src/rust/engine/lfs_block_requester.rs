@@ -77,6 +77,14 @@ pub enum PrunedReport {
     AskedAgain,
 }
 
+/// A received block's place in its sender's chain.
+#[derive(Debug, Clone)]
+pub struct LineStep<Key> {
+    pub sender: Validator,
+    pub seq_num: i32,
+    pub self_parent: Option<Key>,
+}
+
 /// State to control processing of requests
 #[derive(Debug, Clone)]
 pub struct ST<Key: Hash + Eq + Clone> {
@@ -87,6 +95,7 @@ pub struct ST<Key: Hash + Eq + Clone> {
     pub finished: HashSet<Key>,
     pub pruned_reports: HashMap<Key, PrunedReport>,
     pub skipped: HashMap<Key, i64>,
+    pub lines: HashMap<Key, LineStep<Key>>,
 }
 
 impl<Key: Hash + Eq + Clone> ST<Key> {
@@ -113,6 +122,7 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
             finished: HashSet::new(),
             pruned_reports: HashMap::new(),
             skipped: HashMap::new(),
+            lines: HashMap::new(),
         }
     }
 
@@ -141,6 +151,7 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
             finished: self.finished.clone(),
             pruned_reports: self.pruned_reports.clone(),
             skipped: self.skipped.clone(),
+            lines: self.lines.clone(),
         }
     }
 
@@ -204,6 +215,7 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
             finished: self.finished.clone(),
             pruned_reports,
             skipped: self.skipped.clone(),
+            lines: self.lines.clone(),
         };
 
         (new_state, request_keys)
@@ -266,6 +278,7 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
                 finished: self.finished.clone(),
                 pruned_reports: self.pruned_reports.clone(),
                 skipped: self.skipped.clone(),
+                lines: self.lines.clone(),
             };
 
             (
@@ -298,6 +311,7 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
                 finished: new_finished,
                 pruned_reports: self.pruned_reports.clone(),
                 skipped: self.skipped.clone(),
+                lines: self.lines.clone(),
             }
         } else {
             self.clone()
@@ -341,6 +355,88 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
     }
 
     pub fn is_finished(&self) -> bool { self.latest.is_empty() && self.d.is_empty() }
+
+    /// Records received block `k`'s place in its sender's chain, and requests
+    /// the blocks still needed for the sender's received blocks to form
+    /// chains that meet, below the window included: landing compares each
+    /// block with the sender's others by walking down to where their chains
+    /// meet, and tells two lines apart only there.
+    pub fn record_line(&self, k: Key, step: LineStep<Key>) -> Self {
+        let mut state = self.clone();
+        if state.lines.contains_key(&k) {
+            return state;
+        }
+        let sender = step.sender.clone();
+        state.lines.insert(k, step);
+        // A received block whose previous block is not received begins a
+        // chain of its own.
+        let starts: Vec<&Key> = state
+            .lines
+            .iter()
+            .filter(|(_, held)| {
+                held.sender == sender
+                    && held
+                        .self_parent
+                        .as_ref()
+                        .is_some_and(|parent| !state.lines.contains_key(parent))
+            })
+            .map(|(key, _)| key)
+            .collect();
+        let mut gaps = HashSet::new();
+        for (index, first) in starts.iter().enumerate() {
+            for second in &starts[index + 1..] {
+                gaps.extend(state.gaps_to_meeting(first, second));
+            }
+        }
+        state.add(gaps)
+    }
+
+    /// Walks the chains of `first` and `second` down through the received
+    /// blocks as the DAG's walk does, and names the previous blocks not
+    /// received at the first step that needs one; none once the chains meet,
+    /// or when a chain begins or its sequence numbers do not fall.
+    fn gaps_to_meeting(&self, first: &Key, second: &Key) -> Vec<Key> {
+        let mut ends = [first.clone(), second.clone()];
+        while ends[0] != ends[1] {
+            let (Some(top), Some(other)) = (self.lines.get(&ends[0]), self.lines.get(&ends[1]))
+            else {
+                return Vec::new();
+            };
+            let steps = [top, other];
+            let stepping: &[usize] = match steps[0].seq_num.cmp(&steps[1].seq_num) {
+                std::cmp::Ordering::Greater => &[0],
+                std::cmp::Ordering::Less => &[1],
+                std::cmp::Ordering::Equal => &[0, 1],
+            };
+            if stepping.len() == 2
+                && steps[0].self_parent.is_some()
+                && steps[0].self_parent == steps[1].self_parent
+            {
+                return Vec::new();
+            }
+            let mut next = ends.clone();
+            let mut missing = Vec::new();
+            for &side in stepping {
+                let Some(parent) = steps[side].self_parent.clone() else {
+                    return Vec::new();
+                };
+                if parent == ends[1 - side] {
+                    next[side] = parent;
+                    continue;
+                }
+                match self.lines.get(&parent) {
+                    Some(below) if below.seq_num < steps[side].seq_num => next[side] = parent,
+                    Some(_) => return Vec::new(),
+                    None => missing.push(parent),
+                }
+            }
+            if !missing.is_empty() {
+                return missing;
+            }
+            ends = next;
+        }
+        Vec::new()
+    }
 }
 
 /// Whether the block filling a latest-message slot is the testimony of the
@@ -359,7 +455,11 @@ struct StreamProcessor<'a, T: BlockRequesterOps> {
     requester: &'a mut T,
     st: Arc<Mutex<ST<BlockHash>>>,
     latest_messages: HashMap<BlockHash, Validator>,
-    response_hash_sender: mpsc::Sender<BlockHash>,
+    /// Requested blocks already in the store, waiting to be processed. The
+    /// stream loop both fills and drains this, so it must never wait on it.
+    held: VecDeque<BlockHash>,
+    /// What `held` contains, so a resend does not queue a block twice.
+    queued: HashSet<BlockHash>,
 }
 
 impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
@@ -367,14 +467,20 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
         requester: &'a mut T,
         st: Arc<Mutex<ST<BlockHash>>>,
         latest_messages: HashMap<BlockHash, Validator>,
-        response_hash_sender: mpsc::Sender<BlockHash>,
     ) -> Self {
         Self {
             requester,
             st,
             latest_messages,
-            response_hash_sender,
+            held: VecDeque::new(),
+            queued: HashSet::new(),
         }
+    }
+
+    fn next_held(&mut self) -> Option<BlockHash> {
+        let hash = self.held.pop_front()?;
+        self.queued.remove(&hash);
+        Some(hash)
     }
 
     async fn process_block(&mut self, block: &BlockMessage) -> Result<bool, CasperError> {
@@ -476,7 +582,16 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
                 lm_replacement,
                 lowers_bound,
             );
-            *state = new_state;
+            *state = if receive_info.requested {
+                new_state.record_line(block.block_hash.clone(), LineStep {
+                    sender: block.sender.clone(),
+                    seq_num: block.seq_num,
+                    self_parent: proto_util::creator_justification_block_message(block)
+                        .map(|justification| justification.latest_block_hash),
+                })
+            } else {
+                new_state
+            };
             receive_info
         };
 
@@ -633,7 +748,7 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
     }
 
     /// Reads current state for next blocks and send the requests.
-    async fn request_next(&self, resend: bool) -> Result<(), CasperError> {
+    async fn request_next(&mut self, resend: bool) -> Result<(), CasperError> {
         let start_time = std::time::Instant::now();
 
         // Check if stream is finished (no more requests)
@@ -701,19 +816,15 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
             hashes.len()
         );
 
-        // Enqueue hashes of existing blocks
         if !existing_hashes.is_empty() {
             tracing::info!(
                 "Found {} existing blocks in store, queueing for processing",
                 existing_hashes.len()
             );
             for hash in existing_hashes.iter() {
-                self.response_hash_sender
-                    .send(hash.clone())
-                    .await
-                    .map_err(|_| {
-                        CasperError::StreamError("Failed to enqueue existing hash".to_string())
-                    })?;
+                if self.queued.insert(hash.clone()) {
+                    self.held.push_back(hash.clone());
+                }
             }
         }
 
@@ -731,18 +842,22 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
                 missing_blocks.len()
             );
 
-            // Create parallel futures for all missing block requests
+            let requester = &*self.requester;
             let request_futures: Vec<_> = missing_blocks
                 .into_iter()
-                .map(
-                    |block_hash| async move { self.requester.request_for_block(&block_hash).await },
-                )
+                .map(|block_hash| async move { requester.request_for_block(&block_hash).await })
                 .collect();
 
             let request_count = request_futures.len();
 
-            // Execute all requests in parallel, short-circuit on first error
-            futures::future::try_join_all(request_futures).await?;
+            // A broadcast fails when any one peer is unreachable, though the
+            // rest received the request. The idle resend retries what no peer
+            // answers, so a failed send is no error of the stream's.
+            for result in futures::future::join_all(request_futures).await {
+                if let Err(e) = result {
+                    tracing::warn!(error = ?e, "failed to send a block request; the idle resend retries it");
+                }
+            }
 
             let request_duration = request_start.elapsed();
             tracing::info!(
@@ -798,17 +913,23 @@ pub async fn stream<'a, T: BlockRequesterOps>(
         set
     };
 
+    // Genesis is always fetched, by the hash every block names as its chain:
+    // it carries the first committee and the placeholder a newly bonded
+    // validator's slot names. It fills no slot, so it never lowers the window.
+    let mut latest: HashSet<BlockHash> = latest_messages.keys().cloned().collect();
+    if !block.header.chain_id.is_empty() {
+        latest.insert(block.header.chain_id.clone());
+    }
+
     // Requester state, fill with validators for required latest messages
     let st = Arc::new(Mutex::new(ST::new(
         initial_hashes,
-        Some(latest_messages.keys().cloned().collect()),
+        Some(latest),
         Some(initial_minimum_height),
     )));
 
     // Queue to trigger processing of requests. `True` to resend requests.
     let (request_tx, request_rx) = mpsc::channel(2);
-    // Response queue for existing blocks in the store.
-    let (response_hash_tx, response_hash_rx) = mpsc::channel(1024);
 
     // Light the fire! / Starts the first request for block
     // - `false` means don't resend already requested blocks
@@ -817,7 +938,7 @@ pub async fn stream<'a, T: BlockRequesterOps>(
         .await
         .map_err(|_| CasperError::StreamError("Failed to send initial request".to_string()))?;
 
-    let processor = StreamProcessor::new(block_ops, st.clone(), latest_messages, response_hash_tx);
+    let processor = StreamProcessor::new(block_ops, st.clone(), latest_messages);
 
     // Task 6.2: Enhanced resource cleanup with proper channel management
     tracing::info!("LFS Block Requester stream initialized - starting processing");
@@ -832,7 +953,6 @@ pub async fn stream<'a, T: BlockRequesterOps>(
         processor,
         request_rx,
         request_tx,
-        response_hash_rx,
         initial_response_messages,
         response_message_receiver,
         pruned_receiver,
@@ -859,7 +979,6 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
     mut processor: StreamProcessor<'a, T>,
     mut request_queue: mpsc::Receiver<bool>,
     request_queue_sender: mpsc::Sender<bool>,
-    mut response_hash_queue: mpsc::Receiver<BlockHash>,
     initial_response_messages: &'a VecDeque<BlockMessage>,
     mut response_message_receiver: mpsc::Receiver<BlockMessage>,
     mut pruned_receiver: mpsc::Receiver<BlockPrunedResponse>,
@@ -1181,7 +1300,7 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                     yield current_state;
                 }
 
-                Some(block_hash) = response_hash_queue.recv() => {
+                Some(block_hash) = async { processor.next_held() } => {
                     let permit = match response_semaphore.clone().acquire_owned().await {
                         Ok(permit) => permit,
                         Err(e) => {
@@ -1298,12 +1417,16 @@ mod window_tests {
     struct ProgressBlockOps {
         blocks: HashMap<BlockHash, BlockMessage>,
         requests: Mutex<Vec<BlockHash>>,
+        sends_fail: bool,
     }
 
     #[async_trait]
     impl BlockRequesterOps for ProgressBlockOps {
         async fn request_for_block(&self, block_hash: &BlockHash) -> Result<(), CasperError> {
             self.requests.lock().unwrap().push(block_hash.clone());
+            if self.sends_fail {
+                return Err(CasperError::StreamError("peer unreachable".to_string()));
+            }
             Ok(())
         }
 
@@ -1359,8 +1482,7 @@ mod window_tests {
         let state = ST::new(HashSet::from([block.block_hash.clone()]), None, Some(10));
         let (state, _) = state.get_next(false);
         let state = Arc::new(Mutex::new(state));
-        let (sender, mut receiver) = mpsc::channel(1);
-        let mut processor = StreamProcessor::new(&mut ops, state.clone(), HashMap::new(), sender);
+        let mut processor = StreamProcessor::new(&mut ops, state.clone(), HashMap::new());
 
         assert!(processor.process_block(&block).await.unwrap());
         assert!(!processor.process_block(&block).await.unwrap());
@@ -1370,7 +1492,7 @@ mod window_tests {
         );
         assert_eq!(processor.requester.blocks.len(), 1);
         assert!(processor.requester.requests.lock().unwrap().is_empty());
-        assert!(receiver.try_recv().is_err());
+        assert!(processor.held.is_empty());
         let state = state.lock().unwrap();
         assert!(state.is_finished());
         assert_eq!(state.finished, HashSet::from([block.block_hash]));
@@ -1389,8 +1511,7 @@ mod window_tests {
         let state = ST::new(HashSet::from([block.block_hash.clone()]), None, Some(10));
         let (state, _) = state.get_next(false);
         let state = Arc::new(Mutex::new(state));
-        let (sender, _receiver) = mpsc::channel(1);
-        let mut processor = StreamProcessor::new(&mut ops, state.clone(), HashMap::new(), sender);
+        let mut processor = StreamProcessor::new(&mut ops, state.clone(), HashMap::new());
 
         for invalid in [invalid_hash, invalid_signature] {
             assert!(!processor.process_block(&invalid).await.unwrap());
@@ -1427,15 +1548,13 @@ mod window_tests {
             let state = Arc::new(Mutex::new(state));
             let mut ops = ProgressBlockOps::default();
             let (request_tx, request_rx) = mpsc::channel(2);
-            let (hash_tx, hash_rx) = mpsc::channel(1);
             let (message_tx, message_rx) = mpsc::channel(1);
             let initial = VecDeque::new();
-            let processor = StreamProcessor::new(&mut ops, state, HashMap::new(), hash_tx);
+            let processor = StreamProcessor::new(&mut ops, state, HashMap::new());
             let stream = create_stream_with_processor(
                 processor,
                 request_rx,
                 request_tx,
-                hash_rx,
                 &initial,
                 message_rx,
                 mpsc::channel(1).1,
@@ -1486,6 +1605,79 @@ mod window_tests {
         let (state, _) = state.pruned(k.clone(), height);
         let (state, _) = state.get_next(true);
         state.pruned(k.clone(), height).0
+    }
+
+    /// x4 and r4, two blocks of one sender at sequence number 4, stand on the
+    /// stale line b2 <- x3 <- x4 and the recovery b2 <- r3 <- r4. The download
+    /// asks for each previous block until the chains meet, below its window
+    /// too, and for nothing past where they meet.
+    #[test]
+    fn two_blocks_at_one_sequence_number_are_downloaded_down_to_where_their_lines_meet() {
+        let sender = Validator::from(vec![1; 65]);
+        let step = |seq_num, parent: u8| LineStep {
+            sender: sender.clone(),
+            seq_num,
+            self_parent: Some(hash(parent)),
+        };
+        let (x3, x4, r3, r4) = (hash(3), hash(4), hash(5), hash(6));
+        let asked = |state: &ST<BlockHash>| state.d.keys().cloned().collect::<HashSet<_>>();
+
+        let state = ST::new(HashSet::new(), None, Some(10)).record_line(x4.clone(), step(4, 3));
+        assert!(asked(&state).is_empty(), "one chain of the sender");
+
+        let state = state.record_line(r4, step(4, 5));
+        assert_eq!(asked(&state), HashSet::from([r3.clone(), x3.clone()]));
+        let state = state
+            .record_line(r3.clone(), step(3, 2))
+            .record_line(x3.clone(), step(3, 2));
+        assert_eq!(
+            asked(&state),
+            HashSet::from([r3, x3]),
+            "x3 and r3 name one previous block, b2: the lines meet there, held or not"
+        );
+
+        let other = Validator::from(vec![2; 65]);
+        let state = state.record_line(hash(9), LineStep {
+            sender: other,
+            seq_num: 4,
+            self_parent: Some(hash(8)),
+        });
+        assert_eq!(
+            asked(&state).len(),
+            2,
+            "another sender's block at the same sequence number pairs with none"
+        );
+    }
+
+    /// Another validator's block cites the sender's old block p5; the
+    /// sender's lowest block in the window, s9, names s8, which the download
+    /// did not reach. The download fetches down from s9 until it reaches p5,
+    /// and stops there: one line, one chain.
+    #[test]
+    fn a_sender_s_old_block_and_its_window_blocks_are_joined_into_one_chain() {
+        let sender = Validator::from(vec![1; 65]);
+        let step = |seq_num, parent: u8| LineStep {
+            sender: sender.clone(),
+            seq_num,
+            self_parent: Some(hash(parent)),
+        };
+        let asked = |state: &ST<BlockHash>| state.d.keys().cloned().collect::<HashSet<_>>();
+
+        let state = ST::new(HashSet::new(), None, Some(10))
+            .record_line(hash(5), step(5, 4))
+            .record_line(hash(9), step(9, 8))
+            .record_line(hash(10), step(10, 9));
+        assert_eq!(asked(&state), HashSet::from([hash(8)]));
+        let state = state
+            .record_line(hash(8), step(8, 7))
+            .record_line(hash(7), step(7, 6));
+        assert_eq!(asked(&state), HashSet::from([hash(8), hash(7), hash(6)]));
+        let state = state.record_line(hash(6), step(6, 5));
+        assert_eq!(
+            asked(&state),
+            HashSet::from([hash(8), hash(7), hash(6)]),
+            "s6 names p5: the chains are one, and nothing below p5 is asked for"
+        );
     }
 
     #[test]
@@ -1548,31 +1740,112 @@ mod window_tests {
         assert_eq!(answered_twice(&state, &key, 0).coverage_bound(), 10);
     }
 
+    /// Also when every block request fails to send: the idle resend retries
+    /// what no peer answered, so a failed send never ends the stream.
     #[tokio::test(start_paused = true)]
     async fn a_restore_completes_when_the_genesis_its_blocks_cite_is_pruned() {
         use futures::StreamExt;
 
-        let genesis = hash(0xcc);
-        let parent = hash(0xaa);
-        let mut block = signed_block_below_window();
-        block.body.state.block_number = 400;
-        let (secret_key, _) = Secp256k1.new_key_pair();
-        let block = ValidatorIdentity::new(&secret_key).sign_block(&block);
+        for sends_fail in [false, true] {
+            let genesis = hash(0xcc);
+            let parent = hash(0xaa);
+            let mut block = signed_block_below_window();
+            block.body.state.block_number = 400;
+            let (secret_key, _) = Secp256k1.new_key_pair();
+            let block = ValidatorIdentity::new(&secret_key).sign_block(&block);
+            let approved = ApprovedBlock {
+                candidate: models::rust::casper::protocol::casper_message::ApprovedBlockCandidate {
+                    block: BlockMessage {
+                        justifications: vec![],
+                        ..block.clone()
+                    },
+                    required_sigs: 0,
+                },
+                sigs: vec![],
+                anchor_proof: None,
+            };
+            let mut ops = ProgressBlockOps {
+                sends_fail,
+                ..Default::default()
+            };
+            ops.blocks.insert(block.block_hash.clone(), block);
+            let (_message_tx, message_rx) = mpsc::channel(1);
+            let (pruned_tx, pruned_rx) = mpsc::channel(8);
+            let initial = VecDeque::new();
+            let stream = stream(
+                &approved,
+                &initial,
+                message_rx,
+                pruned_rx,
+                Arc::new(AtomicUsize::new(0)),
+                300,
+                Duration::from_secs(5),
+                &mut ops,
+            )
+            .await
+            .unwrap();
+            futures::pin_mut!(stream);
+
+            let mut last = None;
+            let finished = tokio::time::timeout(Duration::from_secs(120), async {
+                while let Some(state) = stream.next().await {
+                    for (key, height) in [(&genesis, 0), (&parent, 250)] {
+                        if state.d.get(key) == Some(&ReqStatus::Requested) {
+                            pruned_tx
+                                .try_send(BlockPrunedResponse {
+                                    hash: key.clone(),
+                                    block_height: height,
+                                    prune_floor: 271,
+                                })
+                                .ok();
+                        }
+                    }
+                    last = Some(state);
+                }
+            })
+            .await;
+            assert!(
+                finished.is_ok(),
+                "sends_fail {sends_fail}: the restore must not wait for a pruned block"
+            );
+            let last = last.unwrap_or_else(|| panic!("sends_fail {sends_fail}: no state"));
+            assert!(last.is_finished(), "sends_fail {sends_fail}");
+            assert_eq!(last.skipped, HashMap::from([(genesis, 0), (parent, 250)]));
+        }
+    }
+
+    /// One request batch can hold more already-stored blocks than any bounded
+    /// queue; queueing them never waits on the loop that processes them.
+    #[tokio::test(start_paused = true)]
+    async fn a_batch_of_more_stored_blocks_than_a_queue_holds_does_not_stall() {
+        use futures::StreamExt;
+
+        let mut ops = ProgressBlockOps::default();
+        let justifications: Vec<Justification> = (0..1100u32)
+            .map(|i| {
+                let mut stored = signed_block_below_window();
+                stored.block_hash =
+                    BlockHash::from([i.to_be_bytes().to_vec(), vec![0xee; 28]].concat());
+                ops.blocks.insert(stored.block_hash.clone(), stored.clone());
+                Justification {
+                    validator: Validator::from(vec![0xbb; 65]),
+                    latest_block_hash: stored.block_hash,
+                }
+            })
+            .collect();
         let approved = ApprovedBlock {
             candidate: models::rust::casper::protocol::casper_message::ApprovedBlockCandidate {
                 block: BlockMessage {
-                    justifications: vec![],
-                    ..block.clone()
+                    justifications,
+                    ..signed_block_below_window()
                 },
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: vec![],
+            anchor_proof: None,
         };
-        let mut ops = ProgressBlockOps::default();
-        ops.blocks.insert(block.block_hash.clone(), block);
         let (_message_tx, message_rx) = mpsc::channel(1);
-        let (pruned_tx, pruned_rx) = mpsc::channel(8);
+        let (_pruned_tx, pruned_rx) = mpsc::channel(1);
         let initial = VecDeque::new();
         let stream = stream(
             &approved,
@@ -1588,31 +1861,11 @@ mod window_tests {
         .unwrap();
         futures::pin_mut!(stream);
 
-        let mut last = None;
-        let finished = tokio::time::timeout(Duration::from_secs(120), async {
-            while let Some(state) = stream.next().await {
-                for (key, height) in [(&genesis, 0), (&parent, 250)] {
-                    if state.d.get(key) == Some(&ReqStatus::Requested) {
-                        pruned_tx
-                            .try_send(BlockPrunedResponse {
-                                hash: key.clone(),
-                                block_height: height,
-                                prune_floor: 271,
-                            })
-                            .ok();
-                    }
-                }
-                last = Some(state);
-            }
-        })
-        .await;
+        let first = tokio::time::timeout(Duration::from_secs(60), stream.next()).await;
         assert!(
-            finished.is_ok(),
-            "the restore must not wait for a pruned block"
+            first.is_ok(),
+            "queueing 1100 stored blocks must not wait on the loop that drains them"
         );
-        let last = last.unwrap();
-        assert!(last.is_finished());
-        assert_eq!(last.skipped, HashMap::from([(genesis, 0), (parent, 250)]));
     }
 
     /// A joiner seeds `latest` from the approved block's justifications, so a
