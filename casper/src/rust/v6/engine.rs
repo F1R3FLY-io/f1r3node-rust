@@ -13,6 +13,7 @@ use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, ProcessedDeploy,
 };
 use prost::bytes::Bytes;
+use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
 use shared::rust::store::key_value_store::KvStoreError;
 
@@ -43,6 +44,7 @@ use crate::rust::errors::CasperError;
 use crate::rust::finality::deploy_lifecycle::{ExecutionFact, ExecutionFacts};
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
+use crate::rust::util::rspace_history_gc::LiveRoots;
 use crate::rust::validator_identity::ValidatorIdentity;
 
 pub struct V6Parts<R: ExecutionRecord> {
@@ -139,7 +141,7 @@ impl V6Engine<BlockRecord> {
             backend,
             validators: Arc::new(AttestedRootValidators::new(runtime_manager.clone())),
             evidence: Arc::new(MemoryEvidenceSink::new()),
-            inclusion: Arc::new(GateScreen::new(runtime_manager)),
+            inclusion: Arc::new(GateScreen::new(runtime_manager.clone())),
             store: Some(Box::new(store)),
             limits: policy.limits(),
             params: CoreParams {
@@ -151,13 +153,28 @@ impl V6Engine<BlockRecord> {
             lag_threshold,
             conservation: Some(conservation),
         };
-        Ok(Self::with_parts(
-            genesis,
-            parts,
-            block_store,
-            dag_storage,
-            deploy_storage,
-        ))
+        let engine = Self::with_parts(genesis, parts, block_store, dag_storage, deploy_storage);
+        let live: Arc<dyn LiveRoots> = engine.clone();
+        runtime_manager
+            .state_export_leases
+            .hold_live_roots(Arc::downgrade(&live));
+        Ok(engine)
+    }
+}
+
+impl<R: ExecutionRecord> LiveRoots for V6Engine<R> {
+    fn live_roots(&self) -> Vec<Blake2b256Hash> {
+        let lfb = self
+            .dag_storage
+            .get_representation()
+            .ok()
+            .map(|dag| dag.last_finalized_block());
+        self.core
+            .lock()
+            .live_roots(lfb.as_ref())
+            .iter()
+            .map(Blake2b256Hash::from_bytes_prost)
+            .collect()
     }
 }
 

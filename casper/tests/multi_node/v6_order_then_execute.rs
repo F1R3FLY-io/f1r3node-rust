@@ -1,15 +1,18 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use casper::rust::api::block_api::BlockAPI;
 use casper::rust::api::deploy_finalization_status::DeployFinalizationState;
+use casper::rust::casper::MultiParentCasper;
 use casper::rust::util::construct_deploy;
+use casper::rust::util::rspace_history_gc::prune_history_once;
 use casper::rust::v6::receipt::OfferedStatus;
 use casper::rust::v6::record::ExecutionRecord;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::DeployData;
 
-use crate::helper::test_node::TestNode;
+use crate::helper::test_node::{ShardOverrides, TestNode, V6TestConfig};
 use crate::helper::v6_network::{
     broadcast, cited_records, engine, propose, propose_and_broadcast, tick_until_idle,
     wait_for_finality, wait_for_order, wake_until,
@@ -439,4 +442,77 @@ async fn protocol_7_exposes_attested_data_continuations_and_a_completed_verdict(
         .await
         .unwrap();
     assert_eq!(status.state, DeployFinalizationState::Finalized);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_gc_keeps_the_state_the_protocol_7_executor_runs_on() {
+    let genesis = genesis().await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        v6: Some(V6TestConfig {
+            start_engine: false,
+            ..V6TestConfig::default()
+        }),
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let mut blocks = Vec::new();
+    for round in 0..3 {
+        let extra = vec![deploys.deploy(&format!(r#"@"gc"!({})"#, round), round % 2)];
+        let block = propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        blocks.push(block.block_hash.clone());
+    }
+    let mut round = 0;
+    while !nodes
+        .iter()
+        .all(|node| engine(node).executed(&blocks[0]).is_some())
+    {
+        assert!(round < 60, "the engines never executed the first block");
+        let block = propose_and_broadcast(&mut nodes, round % 3, &[]).await;
+        blocks.push(block.block_hash.clone());
+        for node in &nodes {
+            tick_until_idle(node, 1_000).await;
+        }
+        round += 1;
+    }
+    let executed_before: Vec<usize> = nodes
+        .iter()
+        .map(|node| engine(node).canonical_len())
+        .collect();
+
+    for node in &nodes {
+        let dag = node.block_dag_storage.get_representation().unwrap();
+        let runtime_manager = Arc::new(node.runtime_manager.clone());
+        let mut conf = node.casper.casper_shard_conf().clone();
+        conf.enable_history_pruning = true;
+        conf.max_parent_depth = 0;
+        conf.mergeable_channels_gc_depth_buffer = 0;
+        for _ in 0..3 {
+            prune_history_once(&dag, &node.block_store, &runtime_manager, &conf)
+                .expect("a history GC pass");
+        }
+    }
+
+    let mut round = 0;
+    while nodes
+        .iter()
+        .zip(&executed_before)
+        .any(|(node, before)| engine(node).canonical_len() < before + 2)
+    {
+        assert!(
+            round < 60,
+            "the engines stopped executing after the history GC passes"
+        );
+        let extra = vec![deploys.deploy(&format!(r#"@"after-gc"!({})"#, round), round % 2)];
+        let block = propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        blocks.push(block.block_hash.clone());
+        for node in &nodes {
+            tick_until_idle(node, 1_000).await;
+        }
+        round += 1;
+    }
+    assert_roots_agree(&nodes, &blocks);
 }
