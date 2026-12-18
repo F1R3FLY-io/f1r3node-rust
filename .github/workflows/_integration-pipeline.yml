@@ -844,6 +844,7 @@ jobs:
             --provider=${{ matrix.provider }} \
             "${NODE_CAPABILITY_ARGS[@]}" \
             -v --tb=short --instafail --maxfail=10 \
+            -n 2 --dist=loadgroup \
             --timeout=1200 $SCALE_FLAG
 
       - name: Upload Slashing Test Logs
