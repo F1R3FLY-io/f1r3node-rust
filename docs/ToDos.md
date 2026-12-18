@@ -4497,7 +4497,7 @@ tasks:
       - "A failed or cancelled capacity check remains visible in checkpoints, including a recovered checkpoint, and fails the final verdict."
       - "The maintainer signs the updated [cleanup evidence](designs/soak-cleanup-verification.md#operator-procedure). The cleanup admission check reports zero gaps."
   - id: TASK-012-39
-    title: "Make the Casper horizon requester test deterministic"
+    title: "Make the Casper horizon requester test deterministic and handle HTTP 502 in CI"
     status: in_progress
     pr_base_branch: dev
     branch: fix/1434-make-lfs-fixture-deterministic-harden-502-lychee
@@ -4506,9 +4506,11 @@ tasks:
     notes:
       - "Issue #1434 tracks the intermittent truncation assertion in the test from PR #1334."
       - "On macOS, the test passed 25 consecutive runs. Casper shard 1 of 2 passed all 1,113 tests twice."
+      - "PR #1433 also failed the [Markdown Link Check](ci.md#markdown-link-check) when GitHub returned HTTP 502 twice for PR #940."
     acceptance:
       - "The byte limit forces the exporter to omit a requested value. The requester uses the last path of that page to retrieve it."
       - "The test verifies all imported values and passes repeatedly in isolation and in the Casper test shard."
+      - "The workflow test verifies that both link checks accept HTTP 502 and reject HTTP 404 and 500."
 ---
 ```
 

@@ -1100,7 +1100,7 @@ jobs:
       # preflight instead. Fragment checking stays off: the repo
       # carries pre-existing broken anchors in docs/theory/slashing;
       # enable it after that debt is cleared. The accept list keeps
-      # 403/429 (rate limits, bot checks) and 503/504 (transient
+      # 403/429 (rate limits, bot checks) and 502/503/504 (transient
       # gateway states) from failing hosting-domain checks.
       MARKDOWN_LINK_CHECK_ARGS: >-
         --no-progress
@@ -1112,7 +1112,7 @@ jobs:
         --max-retries 2
         --retry-wait-time 5
         --timeout 45
-        --accept 200..=299,403,429,503,504
+        --accept 200..=299,403,429,502,503,504
         './**/*.md'
     steps:
       - name: Checkout
