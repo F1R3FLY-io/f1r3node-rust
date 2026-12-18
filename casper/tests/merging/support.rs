@@ -220,6 +220,26 @@ pub fn merge_blocks(
     blocks: &[&IndexedBlock],
     expensive_sig: Option<Bytes>,
 ) -> Merged {
+    merge_blocks_with_base_seeds(
+        runtime_manager,
+        dag,
+        base,
+        base_state,
+        blocks,
+        expensive_sig,
+        HashMap::new(),
+    )
+}
+
+pub fn merge_blocks_with_base_seeds(
+    runtime_manager: &RuntimeManager,
+    dag: &KeyValueDagRepresentation,
+    base: &BlockHash,
+    base_state: &Bytes,
+    blocks: &[&IndexedBlock],
+    expensive_sig: Option<Bytes>,
+    held_by_base: HashMap<Vec<u8>, Bytes>,
+) -> Merged {
     let scope: HashSet<BlockHash> = blocks.iter().map(|block| block.hash.clone()).collect();
     let chains: Vec<(BlockHash, Vec<DeployChainIndex>)> = blocks
         .iter()
@@ -231,7 +251,7 @@ pub fn merge_blocks(
             .flat_map(|block| block.seeds.iter())
             .map(|(sig, seed)| (sig.clone(), seed.clone()))
             .collect(),
-        held_by_base: HashMap::new(),
+        held_by_base,
     };
     let (state, rejected, applied) = dag_merger::merge(
         dag,
