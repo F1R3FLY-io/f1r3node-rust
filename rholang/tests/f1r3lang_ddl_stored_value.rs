@@ -524,3 +524,105 @@ fn an_image_rebuilt_from_the_stored_value_closes_variables_the_same_way() {
         assert!(stored_par(&rebuilt, "Proc", &[text(source)]).is_ok(), "{source}");
     }
 }
+
+const FRAMES: &str = r#"
+Theory Frames() {
+  Types {
+    noadmit Pattern;
+    noadmit NFrames;
+    noadmit Bool = bool;
+  }
+  Terms {
+    PEpsilon . |- "()" : Pattern;
+    PAny . |- "." : Pattern;
+    BFalse . |- "no" : Bool;
+    NNil . |- "nNil" : NFrames;
+    NAltLeft . p:Pattern, k:NFrames |- "nAltLeft(" p "," k ")" : NFrames;
+    NAltRight . b:Bool, k:NFrames |- "nAltRight(" b "," k ")" : NFrames;
+    PAlt . p:Pattern, q:Pattern |- p "|" q : Pattern left prefix(10);
+    PConcat . p:Pattern, q:Pattern |- p q : Pattern left prefix(20);
+    PStar . p:Pattern |- p "*" : Pattern nonassoc prefix(30);
+  }
+}
+"#;
+
+const AMBIGUOUS: &str = r#"
+Theory Ambiguous() {
+  Types { noadmit T; }
+  Terms {
+    A . |- "a" : T;
+    B . |- "a" : T;
+    Wrap . t:T |- "w(" t ")" : T;
+  }
+}
+"#;
+
+#[test]
+fn parses_that_are_the_same_in_every_part_count_as_one() {
+    use mettail_grammar_core::{
+        DefaultRuntimeHost, InstalledLanguageTable, LanguageRight, LanguageRights, RuntimePolicy,
+    };
+    use mettail_prattail::runtime_backend::{
+        compile_parser_image, RUNTIME_COMPILER_ABI, RUNTIME_UNICODE_ABI,
+    };
+    use mettail_prattail::wpda_owned::backend::SharedWpdaRuntimeFactory;
+
+    let language = elaborate_theory(FRAMES).expect("Frames elaborates");
+    let core = language.grammar_core.clone();
+    let frames = core.categories.iter().find(|c| c.name == "NFrames").expect("NFrames").id;
+    let pieces = [text("nAltLeft((),"), RuntimeTemplatePiece::Hole(0), text(")")];
+    let holes = [RuntimeTemplateHole { id: 0, category: Some(frames) }];
+
+    let table = InstalledLanguageTable::with_runtime_factory(std::sync::Arc::new(SharedWpdaRuntimeFactory));
+    let grant = table
+        .install_runtime(
+            core.clone(),
+            compile_parser_image(&core).expect("the image compiles"),
+            LanguageRights::from_rights([LanguageRight::Parse, LanguageRight::Construct]),
+            RUNTIME_COMPILER_ABI,
+            RUNTIME_UNICODE_ABI,
+            "mettail-language-capability/1",
+            [0; 32],
+        )
+        .expect("the language installs");
+    let raw = table
+        .parse_template(
+            &grant.handle,
+            &pieces,
+            &holes,
+            Some(frames),
+            &DefaultRuntimeHost,
+            RuntimePolicy::default(),
+            LanguageRight::Construct,
+        )
+        .expect("the template parses");
+    assert_eq!(raw.len(), 2, "the parser backend still returns this parse twice");
+
+    let theory = install_theory(&language).expect("Frames installs");
+    let wanted = category(&theory, "NFrames").expect("NFrames is a category");
+    let parse = parse_term_template(&theory, wanted, &pieces, &holes)
+        .expect("two parses that are the same count as one");
+    let names = BTreeMap::from([(0, "h".to_string())]);
+    let (term, _) = template_ground_term(&theory, &parse, &names, GENEROUS).expect("converts");
+    assert_eq!(term.constructor, "NAltLeft");
+    assert_eq!(term.children[0].constructor, "PEpsilon");
+
+    let other = [text("nAltLeft(.,"), RuntimeTemplatePiece::Hole(0), text(")")];
+    parse_term_template(&theory, wanted, &other, &holes).expect("the same holds for another pattern");
+    parse_term_template(&theory, wanted, &[text("nAltLeft((),nNil)")], &[])
+        .expect("a term with one parse parses as before");
+}
+
+#[test]
+fn parses_that_differ_are_still_an_ambiguity() {
+    let theory = install_theory(&elaborate_theory(AMBIGUOUS).expect("Ambiguous elaborates"))
+        .expect("Ambiguous installs");
+    let wanted = category(&theory, "T").expect("T is a category");
+    for source in ["a", "w(a)"] {
+        assert_eq!(
+            parse_term_template(&theory, wanted, &[text(source)], &[]).err(),
+            Some("expected one parse, found 2".to_string()),
+            "{source}: two constructors for one text is refused"
+        );
+    }
+}

@@ -119,7 +119,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -130,7 +130,7 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -211,7 +211,7 @@ dependencies = [
 [[package]]
 name = "ascent_syntax_export"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "ascent_base",
  "derive-syn-parse",
@@ -266,7 +266,7 @@ dependencies = [
 [[package]]
 name = "ast"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "ascent_syntax_export",
  "blake3",
@@ -1192,7 +1192,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1882,7 +1882,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1905,7 +1905,7 @@ checksum = "77c90badedccf4105eca100756a0b1289e191f6fcbdadd3cee1d2f614f97da8f"
 [[package]]
 name = "dovetail"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "mettail-semantic-key",
  "rigail",
@@ -2163,7 +2163,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3160,7 +3160,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "system-configuration",
  "tokio",
  "tower-service",
@@ -3888,7 +3888,7 @@ dependencies = [
 [[package]]
 name = "mettail-elab"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "blake3",
  "mettail-grammar-core",
@@ -3902,7 +3902,7 @@ dependencies = [
 [[package]]
 name = "mettail-grammar-core"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "blake3",
  "mettail-semantic-key",
@@ -3917,9 +3917,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mettail-oslf-image"
+version = "0.1.0"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
+dependencies = [
+ "blake3",
+ "mettail-elab",
+]
+
+[[package]]
 name = "mettail-semantic-key"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "lru",
  "rustc-hash",
@@ -4297,7 +4306,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4832,7 +4841,7 @@ dependencies = [
 [[package]]
 name = "prattail"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "ast",
  "blake3",
@@ -5042,7 +5051,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03da047801ff44bb6a4d407d4860c05fd70bb81714e6b2f3812603d5b145b042"
 dependencies = [
  "heck",
- "itertools 0.14.0",
+ "itertools 0.12.1",
  "log",
  "multimap",
  "petgraph 0.8.3",
@@ -5076,7 +5085,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.12.1",
  "proc-macro2 1.0.107",
  "quote 1.0.47",
  "syn 2.0.119",
@@ -5089,7 +5098,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.12.1",
  "proc-macro2 1.0.107",
  "quote 1.0.47",
  "syn 2.0.119",
@@ -5245,7 +5254,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "thiserror 2.0.19",
  "tokio",
  "tracing",
@@ -5283,9 +5292,9 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5721,6 +5730,7 @@ dependencies = [
  "metrics 0.23.1",
  "mettail-elab",
  "mettail-grammar-core",
+ "mettail-oslf-image",
  "models",
  "num-bigint",
  "num-integer",
@@ -5762,7 +5772,7 @@ dependencies = [
 [[package]]
 name = "rholang-codegen"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "ast",
  "blake3",
@@ -5777,7 +5787,7 @@ dependencies = [
 [[package]]
 name = "rholang-parser"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=37edb066d33fbc014c0c39e0309ad86298e411a2#37edb066d33fbc014c0c39e0309ad86298e411a2"
+source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=360a286142421d349504fdedce0f2d5d8e78391f#360a286142421d349504fdedce0f2d5d8e78391f"
 dependencies = [
  "bitvec",
  "nonempty-collections",
@@ -5792,7 +5802,7 @@ dependencies = [
 [[package]]
 name = "rholang-tree-sitter"
 version = "0.1.2"
-source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=37edb066d33fbc014c0c39e0309ad86298e411a2#37edb066d33fbc014c0c39e0309ad86298e411a2"
+source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=360a286142421d349504fdedce0f2d5d8e78391f#360a286142421d349504fdedce0f2d5d8e78391f"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -5801,7 +5811,7 @@ dependencies = [
 [[package]]
 name = "rholang-tree-sitter-proc-macro"
 version = "0.1.2"
-source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=37edb066d33fbc014c0c39e0309ad86298e411a2#37edb066d33fbc014c0c39e0309ad86298e411a2"
+source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=360a286142421d349504fdedce0f2d5d8e78391f#360a286142421d349504fdedce0f2d5d8e78391f"
 dependencies = [
  "anyhow",
  "quote 1.0.47",
@@ -5813,7 +5823,7 @@ dependencies = [
 [[package]]
 name = "rigail"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "num-complex 0.4.6",
  "serde",
@@ -5972,7 +5982,7 @@ dependencies = [
 [[package]]
 name = "runtime"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=358fda77b3b4adb1b716926198bef29736238f22#358fda77b3b4adb1b716926198bef29736238f22"
+source = "git+https://github.com/F1R3FLY-io/mettail-rust?rev=48b1f0d58242ef89856b7a2308fa92baf2986ad0#48b1f0d58242ef89856b7a2308fa92baf2986ad0"
 dependencies = [
  "indexmap 2.14.0",
  "mettail-grammar-core",
@@ -6050,7 +6060,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6599,7 +6609,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6685,7 +6695,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "psm",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6905,10 +6915,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8091,7 +8101,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

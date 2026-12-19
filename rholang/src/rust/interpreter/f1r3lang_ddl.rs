@@ -40,7 +40,8 @@ use mettail_elab::canonical::{value_to_core, value_to_presentation, RhoValue};
 
 use mettail_grammar_core::{
     CategoryId, DefaultRuntimeHost, GrammarCoreV1, InstalledLanguageGrant,
-    InstalledLanguageTable, LanguageRight, LanguageRights, RuntimePolicy, WeightedParse,
+    DynamicValue, InstalledLanguageTable, LanguageRight, LanguageRights, RuntimePolicy,
+    RuntimeSourceViewEvent, RuntimeSourceViewValue, WeightedParse,
 };
 use mettail_prattail::runtime_backend::{
     compile_parser_image, RUNTIME_COMPILER_ABI, RUNTIME_UNICODE_ABI,
@@ -476,9 +477,98 @@ pub fn parse_term_template(
             LanguageRight::Construct,
         )
         .map_err(|error| format!("{error:?}"))?;
+    let first = parses.first().map(parse_signature);
+    let all_one = match &first {
+        Some(Some(first)) => parses[1..]
+            .iter()
+            .all(|parse| parse_signature(parse).as_ref() == Some(first)),
+        _ => false,
+    };
     match parses.len() {
         1 => Ok(parses.remove(0)),
+        count if count > 1 && all_one => Ok(parses.remove(0)),
         count => Err(format!("expected one parse, found {count}")),
+    }
+}
+
+pub fn parse_term_template_readings(
+    theory: &InstalledTheory,
+    category: CategoryId,
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+) -> Result<Vec<WeightedParse>, String> {
+    let parses = theory
+        .table
+        .parse_template(
+            &theory.grant.handle,
+            pieces,
+            holes,
+            Some(category),
+            &DefaultRuntimeHost,
+            RuntimePolicy::default(),
+            LanguageRight::Construct,
+        )
+        .map_err(|error| format!("{error:?}"))?;
+    let mut seen: Vec<Vec<String>> = Vec::new();
+    let mut readings = Vec::new();
+    for parse in parses {
+        match parse_signature(&parse) {
+            Some(signature) if seen.contains(&signature) => {}
+            Some(signature) => {
+                seen.push(signature);
+                readings.push(parse);
+            }
+            None => readings.push(parse),
+        }
+    }
+    Ok(readings)
+}
+
+// The parser backend can return one parse more than once: the same
+// constructors, spans, holes and weight. Such parses count as one. The
+// signature below is what two parses must share to be the same parse; a
+// parse that cannot be read has none and is never the same as another.
+fn parse_signature(parse: &WeightedParse) -> Option<Vec<String>> {
+    let mut signature = vec![format!("weight {:?}", parse.weight)];
+    let DynamicValue::Source { source, projection } = &parse.syntax else {
+        return None;
+    };
+    let mut view = source.view(*projection);
+    loop {
+        match view.try_next_raw(&mut |_| Ok::<(), ()>(())) {
+            Ok(None) => return Some(signature),
+            Ok(Some(RuntimeSourceViewEvent::End)) => signature.push("end".to_string()),
+            Ok(Some(RuntimeSourceViewEvent::Value(value))) => signature.push(match value {
+                RuntimeSourceViewValue::Term {
+                    head, span, fields, ..
+                } => format!("term {head:?} {}..{} {fields}", span.start, span.end),
+                RuntimeSourceViewValue::Scalar(DynamicValue::TemplateHole { id, category }) => {
+                    format!("hole {id} {category:?}")
+                }
+                RuntimeSourceViewValue::Scalar(DynamicValue::Source { .. }) => return None,
+                RuntimeSourceViewValue::Scalar(scalar) => format!("scalar {scalar:?}"),
+                RuntimeSourceViewValue::FreeVariable { variable, .. } => {
+                    format!("free {:?} {:?}", variable.unique_id, variable.pretty_name)
+                }
+                RuntimeSourceViewValue::BoundVariable { variable, .. } => {
+                    format!("bound {variable:?}")
+                }
+                RuntimeSourceViewValue::Scope {
+                    variables,
+                    multiple,
+                } => format!("scope {variables:?} {multiple}"),
+                RuntimeSourceViewValue::Sequence(length) => format!("sequence {length}"),
+                RuntimeSourceViewValue::Collection { kind, length } => {
+                    format!("collection {kind:?} {length}")
+                }
+                RuntimeSourceViewValue::Optional(present) => format!("optional {present}"),
+                RuntimeSourceViewValue::Text(text) => format!("text {text:?}"),
+                RuntimeSourceViewValue::Unit => "unit".to_string(),
+                RuntimeSourceViewValue::GuestBody { .. }
+                | RuntimeSourceViewValue::Predicate(_) => return None,
+            }),
+            Err(_) => return None,
+        }
     }
 }
 

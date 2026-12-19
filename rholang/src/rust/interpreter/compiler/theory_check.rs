@@ -28,6 +28,8 @@ use crate::rust::interpreter::f1r3lang_ddl::{
     template_ground_term, FltHole, FltPatternReflection, GroundTerm, InstalledTheory,
     ParserImageCache, ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
+use crate::rust::interpreter::f1r3lang_oslf::{LogicImages, TheoryLogic};
+use crate::rust::interpreter::f1r3lang_theory_store::lookup_theory;
 
 /// Where installed theories are found. The name is the one a program writes:
 /// the selector of a term, the first segment of a channel's theory path.
@@ -35,6 +37,22 @@ use crate::rust::interpreter::f1r3lang_ddl::{
 /// read.
 pub trait TheoryLookup {
     fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String>;
+
+    fn where_parts(&self, _name: &str) -> Result<Option<WhereParts>, String> {
+        Err("this lookup serves no where-conditions".to_string())
+    }
+}
+
+#[derive(Clone)]
+pub struct WhereParts {
+    pub hash: [u8; 32],
+    pub parser: Arc<InstalledTheory>,
+    pub logic: Arc<TheoryLogic>,
+}
+
+fn logic_images() -> &'static LogicImages {
+    static IMAGES: OnceLock<LogicImages> = OnceLock::new();
+    IMAGES.get_or_init(LogicImages::new)
 }
 
 /// The theories installed in a space (Session B's T-3c install): a name is
@@ -54,6 +72,18 @@ fn parser_images() -> &'static ParserImageCache {
 impl TheoryLookup for InstalledTheories {
     fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
         parser_images().image_by_name(&self.0, name)
+    }
+
+    fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
+        let Some(theory) = lookup_theory(&self.0, name).map_err(|error| format!("{error:?}"))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(WhereParts {
+            hash: theory.hash,
+            parser: parser_images().image(&theory)?,
+            logic: logic_images().logic(&theory)?,
+        }))
     }
 }
 
@@ -82,6 +112,43 @@ pub const CONVERSION_ALLOWANCE_PER_BYTE: ReflectionAllowance = ReflectionAllowan
 
 thread_local! {
     static CONTEXT: RefCell<Option<TheoryContext>> = const { RefCell::new(None) };
+    static SOURCE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+    static TERM_VARIABLES: RefCell<Option<Vec<TermVariable>>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TermVariable {
+    pub name: String,
+    pub theory: String,
+    pub sort: Option<String>,
+}
+
+pub fn with_source<R>(source: &str, f: impl FnOnce() -> R) -> R {
+    let previous = SOURCE.with(|cell| cell.replace(Some(Arc::from(source))));
+    let result = f();
+    SOURCE.with(|cell| cell.replace(previous));
+    result
+}
+
+pub(super) fn source() -> Option<Arc<str>> {
+    SOURCE.with(|cell| cell.borrow().clone())
+}
+
+pub fn collecting_term_variables<R>(f: impl FnOnce() -> R) -> (R, Vec<TermVariable>) {
+    let outer = TERM_VARIABLES.with(|cell| cell.replace(Some(Vec::new())));
+    let result = f();
+    let variables = TERM_VARIABLES
+        .with(|cell| cell.replace(outer))
+        .unwrap_or_default();
+    (result, variables)
+}
+
+fn term_variable(variable: TermVariable) {
+    TERM_VARIABLES.with(|cell| {
+        if let Some(variables) = cell.borrow_mut().as_mut() {
+            variables.push(variable);
+        }
+    })
 }
 
 /// Run `f` with the theory check active (or, with `None`, inactive).
@@ -93,16 +160,86 @@ pub fn within<R>(context: Option<TheoryContext>, f: impl FnOnce() -> R) -> R {
 }
 
 pub fn is_active() -> bool {
-    CONTEXT.with(|cell| cell.borrow().is_some())
+    CONTEXT.with(|cell| cell.borrow().is_some()) || in_skeleton()
 }
 
-fn current() -> TheoryContext {
+// ---- the skeleton (G-1) ----
+
+thread_local! {
+    static SKELETON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Compile with `f` to a program's skeleton: typed channels are accepted
+/// without a theory, and every term is replaced by a placeholder, with no
+/// theory looked up, no body parsed and nothing charged. A term pattern
+/// binds one variable for each appearance of a hole, as the real pattern
+/// does, so every other variable of the program keeps its place.
+///
+/// The skeleton is for reading what does not depend on any term: which
+/// wallets a program names, whether it is sealed, whether it holds a bare
+/// stack. It is never run.
+pub fn as_skeleton<R>(f: impl FnOnce() -> R) -> R {
+    let previous = SKELETON.with(|cell| cell.replace(true));
+    let result = f();
+    SKELETON.with(|cell| cell.set(previous));
+    result
+}
+
+pub(super) fn in_skeleton() -> bool {
+    SKELETON.with(|cell| cell.get())
+}
+
+/// What stands where a term stood in a skeleton: an unforgeable name, which
+/// no source text compiles to, so a placeholder is never equal to anything a
+/// program wrote.
+pub fn placeholder() -> Par {
+    use models::rhoapi::g_unforgeable::UnfInstance;
+    use models::rhoapi::{GPrivate, GUnforgeable};
+    Par::default().with_unforgeables(vec![GUnforgeable {
+        unf_instance: Some(UnfInstance::GPrivateBody(GPrivate {
+            id: b"f1r3lang.skeleton.term".to_vec(),
+        })),
+    }])
+}
+
+/// The variables a term pattern binds, one for each appearance of a hole in
+/// the order written: the first appearance of a hole by its name, a later
+/// one by a name no program can write.
+fn skeleton_variables(term: &ForeignTerm<'_>) -> Vec<PatternVariable> {
+    let mut seen: Vec<&str> = Vec::new();
+    term.holes
+        .iter()
+        .enumerate()
+        .map(|(index, hole)| {
+            let name = hole.name.trim();
+            if seen.contains(&name) {
+                PatternVariable {
+                    name: format!("{name}#{index}"),
+                    must_equal: None,
+                }
+            } else {
+                seen.push(name);
+                term_variable(TermVariable {
+                    name: name.to_string(),
+                    theory: term.selector.name.to_string(),
+                    sort: None,
+                });
+                PatternVariable {
+                    name: name.to_string(),
+                    must_equal: None,
+                }
+            }
+        })
+        .collect()
+}
+
+pub(super) fn current() -> TheoryContext {
     CONTEXT
         .with(|cell| cell.borrow().clone())
         .expect("the theory check is called only while it is active")
 }
 
-fn error(
+pub(super) fn error(
     theory: &str,
     ty: &str,
     problem: impl Into<String>,
@@ -145,6 +282,9 @@ fn installed(
 /// `new s : path`: the theory exists and, if the path names a type, so does
 /// the type.
 pub fn declared_channel(theory: &TheoryRef<'_>) -> Result<(), InterpreterError> {
+    if in_skeleton() {
+        return Ok(());
+    }
     let (name, ty) = match theory.path.split_once('.') {
         Some((name, ty)) => (name, Some(ty)),
         None => (theory.path, None),
@@ -208,6 +348,13 @@ fn pieces(
     Ok((pieces, names))
 }
 
+fn hole_alone(term: &ForeignTerm<'_>) -> bool {
+    match term.holes.as_slice() {
+        [hole] => term.body.trim() == format!("${{{}}}", hole.name),
+        _ => false,
+    }
+}
+
 fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, InterpreterError> {
     let name = term.selector.name;
     let ty = term.ty.path;
@@ -223,8 +370,12 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         )
     })?;
     let (pieces, holes) = pieces(term, span)?;
+    let alone = hole_alone(term);
     let template_holes: Vec<RuntimeTemplateHole> = (0..holes.len() as u32)
-        .map(|id| RuntimeTemplateHole { id, category: None })
+        .map(|id| RuntimeTemplateHole {
+            id,
+            category: alone.then_some(of_type),
+        })
         .collect();
     let parse = parse_term_template(&theory, of_type, &pieces, &template_holes).map_err(|why| {
         error(
@@ -279,6 +430,9 @@ pub fn stored_value(
     depth: i32,
     variable: impl Fn(&str) -> Option<i32>,
 ) -> Result<Par, InterpreterError> {
+    if in_skeleton() {
+        return Ok(placeholder());
+    }
     let parsed = parsed(term, span)?;
     if parsed.holes.is_empty() {
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
@@ -325,8 +479,27 @@ pub fn receive_pattern(
     span: SourceSpan,
     first_level: i32,
 ) -> Result<(Par, Vec<PatternVariable>), InterpreterError> {
+    if in_skeleton() {
+        // A list of the pattern's variables: it binds what the real pattern
+        // binds and matches nothing in particular.
+        let variables = skeleton_variables(term);
+        let elements = (0..variables.len() as i32)
+            .map(|index| models::rust::utils::new_freevar_par(first_level + index, Vec::new()))
+            .collect();
+        let pattern =
+            models::rust::utils::new_elist_par(elements, Vec::new(), true, None, Vec::new(), true);
+        return Ok((pattern, variables));
+    }
     let parsed = parsed(term, span)?;
     let reflected = reflected_pattern(term, span, &parsed)?;
+    let alone = hole_alone(term);
+    for name in &parsed.holes {
+        term_variable(TermVariable {
+            name: name.clone(),
+            theory: term.selector.name.to_string(),
+            sort: alone.then(|| term.ty.path.to_string()),
+        });
+    }
     let mut first_seen: Vec<&str> = Vec::new();
     let variables = reflected
         .hole_bindings

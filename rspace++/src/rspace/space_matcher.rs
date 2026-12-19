@@ -59,6 +59,26 @@ where
     where
         F: Fn(&[A]) -> bool,
     {
+        self.extract_data_candidates_using(
+            matcher,
+            channel_pattern_pairs,
+            channel_to_indexed_data,
+            None,
+            check_commit,
+        )
+    }
+
+    fn extract_data_candidates_using<F>(
+        &self,
+        matcher: &Box<dyn Match<P, A, K>>,
+        channel_pattern_pairs: &[(C, P)],
+        channel_to_indexed_data: &HashMap<C, IndexedData<A>>,
+        required_datum_index: Option<i32>,
+        check_commit: F,
+    ) -> Option<Vec<ConsumeCandidate<C, A>>>
+    where
+        F: Fn(&[A]) -> bool,
+    {
         // Precompute per-channel match lists. Any channel whose list is
         // empty short-circuits the whole search — no combination can
         // succeed. One `matcher.get` call per `(channel, datum, pattern)`,
@@ -112,6 +132,7 @@ where
         if dfs_over_matches(
             channel_pattern_pairs,
             &per_channel,
+            required_datum_index,
             &check_commit,
             0,
             &mut used,
@@ -137,7 +158,11 @@ where
         }
     }
 
-    fn extract_first_match(
+fn heeds_starved_mark(&self) -> bool { true }
+
+    fn send_must_be_used(&self) -> bool { true }
+
+        fn extract_first_match(
         &self,
         matcher: &Box<dyn Match<P, A, K>>,
         channels: Vec<C>,
@@ -149,7 +174,7 @@ where
         for (cont, index) in &match_candidates {
             metrics::counter!(RSPACE_MATCHER_EXTRACT_FIRST_MATCH_CANDIDATES_ITERATED_METRIC, "source" => RSPACE_METRICS_SOURCE)
                 .increment(1);
-            if !matcher.admits_waiting(&cont.continuation) {
+            if self.heeds_starved_mark() && !matcher.admits_waiting(&cont.continuation) {
                 continue;
             }
             let __pair_start = std::time::Instant::now();
@@ -165,10 +190,11 @@ where
             // spatial match. It gates `where`-clause guards and participates
             // in the DFS so a guard-fail backtracks to the next datum
             // combination rather than silently blocking (fix for #1049).
-            let data_candidates = self.extract_data_candidates(
+            let data_candidates = self.extract_data_candidates_using(
                 matcher,
                 &channel_pattern_pairs,
                 &channel_to_index_data,
+                self.send_must_be_used().then_some(ARRIVING_DATUM_INDEX),
                 |matched| matcher.check_commit(&cont.continuation, matched),
             );
 
@@ -189,6 +215,8 @@ where
     }
 }
 
+pub const ARRIVING_DATUM_INDEX: i32 = -1;
+
 /// DFS over the Cartesian product of precomputed per-channel match lists.
 /// Does not invoke the matcher — just iterates indices and evaluates
 /// `check_commit` at the leaf. Same-channel joins are handled by the
@@ -197,6 +225,7 @@ where
 fn dfs_over_matches<C, A, F>(
     channel_pattern_pairs: &[(C, impl Sized)],
     per_channel: &[Vec<MatchEntry<A>>],
+    required_datum_index: Option<i32>,
     check_commit: &F,
     idx: usize,
     used: &mut HashSet<(C, usize)>,
@@ -208,6 +237,15 @@ where
     F: Fn(&[A]) -> bool,
 {
     if idx == channel_pattern_pairs.len() {
+        if let Some(required) = required_datum_index {
+            let uses_it = acc
+                .iter()
+                .enumerate()
+                .any(|(i, &match_idx)| per_channel[i][match_idx].datum_index == required);
+            if !uses_it {
+                return false;
+            }
+        }
         let matched: Vec<A> = acc
             .iter()
             .enumerate()
@@ -230,7 +268,15 @@ where
             false
         };
         acc.push(match_idx);
-        if dfs_over_matches(channel_pattern_pairs, per_channel, check_commit, idx + 1, used, acc) {
+        if dfs_over_matches(
+            channel_pattern_pairs,
+            per_channel,
+            required_datum_index,
+            check_commit,
+            idx + 1,
+            used,
+            acc,
+        ) {
             return true;
         }
         acc.pop();
@@ -317,7 +363,7 @@ mod tests {
         ];
         let data = HashMap::from([
             ("a".to_string(), vec![(datum("a", "x"), 0), (datum("a", "y"), 1)]),
-            ("b".to_string(), vec![(datum("b", "2"), 0)]),
+            ("b".to_string(), vec![(datum("b", "2"), super::ARRIVING_DATUM_INDEX)]),
         ]);
 
         let matched = space.extract_first_match(&matcher, channels, candidates, data);

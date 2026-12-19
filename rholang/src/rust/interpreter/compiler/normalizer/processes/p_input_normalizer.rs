@@ -471,12 +471,14 @@ pub fn normalize_p_input<'ast>(
         // that the values of its appearances be equal. The pairs are
         // collected here and joined to the receive's condition below.
         #[cfg(feature = "f1r3lang-ddl")]
-        let (processed_patterns, hole_equalities) = {
+        let (processed_patterns, hole_equalities, term_variables) = {
             use crate::rust::interpreter::compiler::theory_check;
-            let (processed, pairs) = theory_check::collecting_equalities(|| {
-                process_patterns(patterns, input.clone(), env, parser)
+            let ((processed, pairs), variables) = theory_check::collecting_term_variables(|| {
+                theory_check::collecting_equalities(|| {
+                    process_patterns(patterns, input.clone(), env, parser)
+                })
             });
-            (processed?, pairs)
+            (processed?, pairs, variables)
         };
         #[cfg(not(feature = "f1r3lang-ddl"))]
         let processed_patterns = process_patterns(patterns, input.clone(), env, parser)?;
@@ -546,7 +548,25 @@ pub fn normalize_p_input<'ast>(
         // body see the same de Bruijn levels.
         #[cfg(feature = "f1r3lang-ddl")]
         let scope_of_condition = body_env.clone();
-        let guard_result = match receipts[0].guard.as_ref().map(|g| g) {
+        #[cfg(feature = "f1r3lang-ddl")]
+        let where_guard = match receipts[0].guard.as_ref() {
+            Some(guard) => crate::rust::interpreter::compiler::where_check::where_guard(
+                parser,
+                guard,
+                &term_variables,
+                |name| receive_binds_free_map.get(name).map(|bound| bound.level),
+                !hole_equalities.is_empty(),
+            )?,
+            None => None,
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
+        let written_guard = match where_guard {
+            Some(_) => None,
+            None => receipts[0].guard.as_ref(),
+        };
+        #[cfg(not(feature = "f1r3lang-ddl"))]
+        let written_guard = receipts[0].guard.as_ref();
+        let guard_result = match written_guard {
             Some(guard) => Some(normalize_ann_proc(
                 guard,
                 ProcVisitInputs {
@@ -627,7 +647,7 @@ pub fn normalize_p_input<'ast>(
                     })),
                 });
             }
-            match (condition, guard_par) {
+            match (condition, guard_par.or(where_guard)) {
                 (Some(equalities), Some(written)) => {
                     Some(expression(ExprInstance::EAndBody(EAnd {
                         p1: Some(equalities),

@@ -497,6 +497,16 @@ impl ReplayRuntimeOps {
 
         // Replay follows the recorded COMMs instead of searching, so what the
         // searches cost comes from play's log.
+        self.runtime_ops
+            .runtime
+            .guard_replay(&fallback, processed_deploy.user_log.clone())
+            .await
+            .map_err(|error| match error {
+                InterpreterError::RSpaceError(RSpaceError::SearchMismatch(detail)) => {
+                    CasperError::ReplayFailure(ReplayFailure::search_mismatch(detail))
+                }
+                error => CasperError::InterpreterError(error),
+            })?;
         if user_eval_result.pays_for_search() && !self.runtime_ops.runtime.cost.searches_are_free()
         {
             let work = self

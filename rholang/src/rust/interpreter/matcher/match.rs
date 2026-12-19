@@ -8,7 +8,7 @@ use rspace_plus_plus::rspace::search_charge::GuardSize;
 
 use super::exports::*;
 use crate::rust::interpreter::guard;
-use rspace_plus_plus::rspace::guard_pass::GuardWork;
+use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardWork};
 use super::fold_match::FoldMatch;
 use super::spatial_matcher::SpatialMatcherContext;
 
@@ -82,6 +82,10 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
 
     fn admits_waiting(&self, k: &TaggedContinuation) -> bool { !k.starved }
 
+    fn guard_budget(&self, k: &TaggedContinuation) -> GuardBudget { guard::arrival_budget(k) }
+
+    fn guard_charge(&self, k: &TaggedContinuation, phlo: i64) -> bool { guard::charge(k, phlo) }
+
     fn is_starved(&self, k: &TaggedContinuation) -> bool { k.starved }
 
     fn marked_starved(&self, k: &TaggedContinuation, starved: bool) -> Option<TaggedContinuation> {
@@ -97,6 +101,9 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
         matched: &[ListParWithRandom],
         budget: i64,
     ) -> Option<GuardWork> {
+        #[cfg(feature = "f1r3lang-ddl")]
+        return crate::rust::interpreter::f1r3lang_oslf::work(k, matched, budget);
+        #[cfg(not(feature = "f1r3lang-ddl"))]
         guard::work(k, matched, budget)
     }
 
@@ -127,6 +134,9 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
 }
 
 fn guard_holds(k: &TaggedContinuation, matched: &[ListParWithRandom]) -> bool {
-    guard::decide(k, matched, &guard::unlimited())
-        .is_none_or(|decision| decision.verdict == guard::Verdict::Holds)
+    #[cfg(feature = "f1r3lang-ddl")]
+    let decision = crate::rust::interpreter::f1r3lang_oslf::decide(k, matched, &guard::unlimited());
+    #[cfg(not(feature = "f1r3lang-ddl"))]
+    let decision = guard::decide(k, matched, &guard::unlimited());
+    decision.is_none_or(|decision| decision.verdict == guard::Verdict::Holds)
 }

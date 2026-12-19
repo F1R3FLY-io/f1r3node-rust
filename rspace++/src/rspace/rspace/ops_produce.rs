@@ -11,6 +11,7 @@ use rand::seq::SliceRandom;
 use serde::Serialize;
 
 use super::RSpace;
+use crate::rspace::space_matcher::ARRIVING_DATUM_INDEX;
 use crate::rspace::errors::RSpaceError;
 use crate::rspace::internal::*;
 use crate::rspace::metrics_constants::{
@@ -46,8 +47,6 @@ where
         metrics::counter!("rspace.produce.get_joins_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t0.elapsed().as_nanos() as u64);
 
-        self.log_produce(produce_ref, persist);
-
         let t1 = Instant::now();
         let datum = Arc::new(Datum {
             size: self.matcher.data_size(&data),
@@ -55,6 +54,18 @@ where
             persist,
             source: produce_ref.clone(),
         });
+        let guard_charges = self.guard_send_arrival(&grouped_channels, &channel, &datum);
+        if guard_charges.is_empty() {
+            self.log_produce(produce_ref, persist);
+        } else {
+            self.log_produce(
+                &Produce {
+                    guard_charges,
+                    ..produce_ref.clone()
+                },
+                persist,
+            );
+        }
         let extracted = self.extract_produce_candidate(grouped_channels, &channel, &datum)?;
         metrics::counter!("rspace.produce.extract_candidate_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t1.elapsed().as_nanos() as u64);
@@ -121,7 +132,7 @@ where
             let data_vec = self.get_store().get_data_arc(&channel);
             let mut shuffled_data = self.shuffle_with_index(data_vec);
             if &channel == bat_channel {
-                shuffled_data.insert(0, (data.clone(), -1));
+                shuffled_data.insert(0, (data.clone(), ARRIVING_DATUM_INDEX));
             }
             (channel, shuffled_data)
         };
