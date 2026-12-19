@@ -367,8 +367,14 @@ impl<'a> Checker<'a> {
                         }
                         self.scope.extend(bound);
                         if let Some(guard) = &receipt.guard {
-                            if !self.holds_a_condition(guard) {
-                                self.proc(guard, mode)?;
+                            match guard.proc {
+                                Proc::SignedTerm {
+                                    proc: sealed, sig, ..
+                                } if self.holds_a_condition(sealed) => {
+                                    self.signature(sig, guard.span, mode)?
+                                }
+                                _ if self.holds_a_condition(guard) => {}
+                                _ => self.proc(guard, mode)?,
                             }
                         }
                     }

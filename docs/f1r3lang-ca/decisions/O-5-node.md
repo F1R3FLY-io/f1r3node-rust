@@ -138,3 +138,44 @@ rules. T-3d gives a hole no category. Decision 6 covers only the hole alone.
 17. **Superseded by `read_template`** (branch `f1r3lang-ca/holes`,
     `T-3d.md`): decisions 5 and 6, and the last sentence of 16. Every hole
     has a sort, and the hole alone is no longer treated apart.
+
+## A where-condition under a membrane (branch `f1r3lang-ca/O-5-membrane`)
+
+The normative form is `where {% cond %}[t1]`. It did not compile: the
+compile step looked only at the guard itself, the sealed guard was
+normalized as an expression, and the sort check refused the subject under
+rule 4.
+
+18. **The condition is lowered inside the membrane and the seal is kept.**
+    When the guard is a signed term whose body holds a where-condition, the
+    body is lowered as any where-condition is (`where_guard`), and the signed
+    term is then normalized as it always was, with the lowered guard standing
+    where the body was. The receive's condition is the sealed guard:
+    one `CostSignedTerm` whose body is the where-guard tuple. The commit site
+    already reads a sealed guard's payer from that form.
+19. **How the body is replaced.** `where_check::with_lowered(condition,
+    lowered, f)` holds the lowered guard for the time of `f`, keyed by the
+    address of the condition's node in the parse. `normalize_ann_proc`
+    answers with it when it reaches that node. The desugaring of a signed
+    term copies the body's `AnnProc` but not the node it points to, so the
+    key survives it. Nothing else is normalized differently.
+20. **The sort check** checks the seal of such a guard as any seal (rules 4,
+    5 and 8) and leaves the condition to its own check.
+21. **The refusals stay.** A mixed guard, a repeated hole and an unknown
+    theory are refused inside a membrane as outside one. A membrane that is
+    itself one operand of a connective is not looked through; the sort check
+    refuses it under rule 4 as before.
+22. **The skeleton** (G-1) keeps the membrane and puts the placeholder
+    inside it.
+23. **A hash seal on a where-condition** is not treated apart. Rule 8
+    refuses a seal that holds anything of a theory. The reducer compares a
+    hash seal with a body only at a signed term that is run, not at a guard
+    (read, not tested).
+
+Tested in `f1r3lang_where_e2e`, in source, in play and replay, with Session
+D's rig: the check is charged to `t1` (the phlo booked to the seal equals
+the checker's cost; with no membrane it is 0); an underfunded `t1` starves
+the receive at the cost the checker reports, and the receive fires when
+`t1` is funded again. Session D's
+`a_membrane_on_the_condition_is_not_compiled_yet` is replaced by
+`a_condition_under_a_membrane_is_charged_to_its_seal_and_not_to_the_deployer`.

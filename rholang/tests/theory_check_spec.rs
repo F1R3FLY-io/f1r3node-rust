@@ -977,6 +977,23 @@ fn the_skeleton_puts_a_placeholder_where_a_where_condition_is_lowered() {
     assert_eq!(read(&super_skeleton(&mixed)).named.len(), 2);
 }
 
+#[test]
+fn the_skeleton_keeps_the_membrane_of_a_where_condition() {
+    let source = r#"new s : SystemF, t in {
+        for(@SystemF:Term`${c}` <- s where {% c matches (<|SystemF:Term`${[]} y`|> true) %}[t]) {
+          Nil
+        }
+    }"#;
+    let skeleton = super_skeleton(source);
+    let receive = &skeleton.news[0].p.as_ref().unwrap().receives[0];
+    let condition = receive.condition.as_ref().expect("a condition");
+    let [sealed] = condition.cost_signed_terms.as_slice() else {
+        panic!("not one sealed guard: {condition:?}");
+    };
+    assert_eq!(sealed.body, Some(theory_check::placeholder()));
+    assert!(sealed.signature.is_some());
+}
+
 fn super_skeleton(source: &str) -> Par {
     skeleton(source).unwrap_or_else(|error| panic!("{source}\n skeleton: {error}"))
 }

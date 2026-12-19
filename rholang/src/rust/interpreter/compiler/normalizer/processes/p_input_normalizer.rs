@@ -549,7 +549,14 @@ pub fn normalize_p_input<'ast>(
         #[cfg(feature = "f1r3lang-ddl")]
         let scope_of_condition = body_env.clone();
         #[cfg(feature = "f1r3lang-ddl")]
-        let where_guard = match receipts[0].guard.as_ref() {
+        let membrane = receipts[0].guard.as_ref().and_then(|guard| {
+            crate::rust::interpreter::compiler::where_check::under_a_membrane(
+                guard,
+                &term_variables,
+            )
+        });
+        #[cfg(feature = "f1r3lang-ddl")]
+        let where_guard = match membrane.or(receipts[0].guard.as_ref()) {
             Some(guard) => crate::rust::interpreter::compiler::where_check::where_guard(
                 parser,
                 guard,
@@ -560,14 +567,19 @@ pub fn normalize_p_input<'ast>(
             None => None,
         };
         #[cfg(feature = "f1r3lang-ddl")]
-        let written_guard = match where_guard {
-            Some(_) => None,
-            None => receipts[0].guard.as_ref(),
+        let written_guard = match (&where_guard, membrane) {
+            (Some(_), None) => None,
+            _ => receipts[0].guard.as_ref(),
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
+        let (where_guard, lowered_inside) = match membrane {
+            Some(_) => (None, where_guard),
+            None => (where_guard, None),
         };
         #[cfg(not(feature = "f1r3lang-ddl"))]
         let written_guard = receipts[0].guard.as_ref();
-        let guard_result = match written_guard {
-            Some(guard) => Some(normalize_ann_proc(
+        let normalize_guard = |guard| {
+            normalize_ann_proc(
                 guard,
                 ProcVisitInputs {
                     par: Par::default(),
@@ -576,7 +588,23 @@ pub fn normalize_p_input<'ast>(
                 },
                 env,
                 parser,
-            )?),
+            )
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
+        let guard_result = match (written_guard, membrane, lowered_inside) {
+            (Some(guard), Some(condition), Some(lowered)) => Some(
+                crate::rust::interpreter::compiler::where_check::with_lowered(
+                    condition,
+                    lowered,
+                    || normalize_guard(guard),
+                )?,
+            ),
+            (Some(guard), _, _) => Some(normalize_guard(guard)?),
+            (None, _, _) => None,
+        };
+        #[cfg(not(feature = "f1r3lang-ddl"))]
+        let guard_result = match written_guard {
+            Some(guard) => Some(normalize_guard(guard)?),
             None => None,
         };
 
