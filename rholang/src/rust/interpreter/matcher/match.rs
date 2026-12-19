@@ -101,6 +101,9 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
         matched: &[ListParWithRandom],
         budget: i64,
     ) -> Option<GuardWork> {
+        #[cfg(feature = "f1r3lang-ddl")]
+        return crate::rust::interpreter::f1r3lang_oslf::work(k, matched, budget);
+        #[cfg(not(feature = "f1r3lang-ddl"))]
         guard::work(k, matched, budget)
     }
 
@@ -131,6 +134,9 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
 }
 
 fn guard_holds(k: &TaggedContinuation, matched: &[ListParWithRandom]) -> bool {
-    guard::decide(k, matched, &guard::unlimited())
-        .is_none_or(|decision| decision.verdict == guard::Verdict::Holds)
+    #[cfg(feature = "f1r3lang-ddl")]
+    let decision = crate::rust::interpreter::f1r3lang_oslf::decide(k, matched, &guard::unlimited());
+    #[cfg(not(feature = "f1r3lang-ddl"))]
+    let decision = guard::decide(k, matched, &guard::unlimited());
+    decision.is_none_or(|decision| decision.verdict == guard::Verdict::Holds)
 }
