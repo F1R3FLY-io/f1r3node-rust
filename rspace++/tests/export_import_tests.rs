@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use rspace_plus_plus::rspace::errors::RadixTreeError;
+use rspace_plus_plus::rspace::errors::{HistoryError, RadixTreeError, RootError};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::cold_store::{
     ContinuationsLeaf, DataLeaf, JoinsLeaf, PersistedData,
@@ -157,7 +157,10 @@ async fn a_reader_opens_on_an_imported_root_only_once_it_is_recorded() {
 
     importer2.set_history_items(history.items);
     assert!(
-        repo2.get_history_reader(&root).is_err(),
+        matches!(
+            repo2.get_history_reader(&root),
+            Err(HistoryError::RootError(RootError::RootNotFound(_)))
+        ),
         "a root whose leaves have not arrived must not be readable"
     );
 
