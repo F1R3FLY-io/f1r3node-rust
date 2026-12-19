@@ -491,6 +491,39 @@ pub fn parse_term_template(
     }
 }
 
+pub fn parse_term_template_readings(
+    theory: &InstalledTheory,
+    category: CategoryId,
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+) -> Result<Vec<WeightedParse>, String> {
+    let parses = theory
+        .table
+        .parse_template(
+            &theory.grant.handle,
+            pieces,
+            holes,
+            Some(category),
+            &DefaultRuntimeHost,
+            RuntimePolicy::default(),
+            LanguageRight::Construct,
+        )
+        .map_err(|error| format!("{error:?}"))?;
+    let mut seen: Vec<Vec<String>> = Vec::new();
+    let mut readings = Vec::new();
+    for parse in parses {
+        match parse_signature(&parse) {
+            Some(signature) if seen.contains(&signature) => {}
+            Some(signature) => {
+                seen.push(signature);
+                readings.push(parse);
+            }
+            None => readings.push(parse),
+        }
+    }
+    Ok(readings)
+}
+
 // The parser backend can return one parse more than once: the same
 // constructors, spans, holes and weight. Such parses count as one. The
 // signature below is what two parses must share to be the same parse; a
