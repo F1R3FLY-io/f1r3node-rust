@@ -134,3 +134,7 @@ tests pad short bodies with spaces, which the allowance counts.
 `@R:NFrames`nAltLeft(${d},nNil)`` has five parses and is refused: a hole
 where a `Pattern` stands also parses under `PLiteral` and the other unit
 rules. T-3d gives a hole no category. Decision 6 covers only the hole alone.
+
+17. **Superseded by `read_template`** (branch `f1r3lang-ca/holes`,
+    `T-3d.md`): decisions 5 and 6, and the last sentence of 16. Every hole
+    has a sort, and the hole alone is no longer treated apart.

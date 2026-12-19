@@ -1322,6 +1322,13 @@ impl<'a> Checker<'a> {
 
 /// The variables a term pattern binds: one per hole, of the term's theory
 /// and of no known type within it.
+pub fn hole_parts(written: &str) -> (&str, Option<&str>) {
+    match written.split_once(':') {
+        Some((name, sort)) => (name.trim(), Some(sort.trim())),
+        None => (written.trim(), None),
+    }
+}
+
 fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) -> Checked {
     for hole in &term.holes {
         bound.push((
@@ -1341,13 +1348,20 @@ fn hole_variable<'a>(
     term: &ForeignTerm<'a>,
     hole: &rholang_parser::ast::ForeignTermHole<'a>,
 ) -> Result<&'a str, InterpreterError> {
-    let name = hole.name.trim();
-    let mut chars = name.chars();
+    let (name, sort) = hole_parts(hole.name);
     let rest_ok = |chars: std::str::Chars<'_>| {
         chars
             .clone()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
     };
+    let sort_ok = sort.is_none_or(|sort| {
+        let mut chars = sort.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic())
+            && rest_ok(chars)
+    });
+    let mut chars = name.chars();
     // The parser's `var`: a letter then identifier characters, or an
     // underscore followed by at least one.
     let is_identifier = match chars.next() {
@@ -1355,7 +1369,7 @@ fn hole_variable<'a>(
         Some('_') => chars.clone().next().is_some() && rest_ok(chars),
         _ => false,
     };
-    if is_identifier {
+    if is_identifier && sort_ok {
         Ok(name)
     } else {
         Err(violation(
@@ -1363,7 +1377,8 @@ fn hole_variable<'a>(
             NO_CHANNEL,
             term.selector.name,
             format!(
-                "hole `${{{}}}` of a {} term is not a single identifier",
+                "hole `${{{}}}` of a {} term is not a single identifier, or one with its sort, \
+                 `${{x:Sort}}`",
                 hole.name,
                 written(term)
             ),
