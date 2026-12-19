@@ -325,6 +325,19 @@ impl TheoryLookup for Only {
     fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
         Ok((name == "SystemF").then(|| self.0.clone()))
     }
+
+    fn sort_order(
+        &self,
+        name: &str,
+    ) -> Result<Option<Arc<rholang::rust::interpreter::f1r3lang_holes::SortOrder>>, String> {
+        use rholang::rust::interpreter::f1r3lang_ddl::theory_install_outcome;
+        use rholang::rust::interpreter::f1r3lang_holes::SortOrder;
+        if name != "SystemF" {
+            return Ok(None);
+        }
+        let stored = theory_install_outcome("SystemF", SYSTEM_F.as_bytes())?;
+        Ok(Some(Arc::new(SortOrder::of_theory(&stored)?)))
+    }
 }
 
 fn compile_with(per_byte: ReflectionAllowance, source: &str) -> Result<Par, InterpreterError> {
@@ -344,6 +357,8 @@ fn compile_with(per_byte: ReflectionAllowance, source: &str) -> Result<Par, Inte
 fn the_conversion_allowance_is_proportional_to_the_body() {
     assert_eq!(CONVERSION_ALLOWANCE_PER_BYTE.work, 34);
     assert_eq!(CONVERSION_ALLOWANCE_PER_BYTE.bytes, 162);
+    assert_eq!(theory_check::CONVERSION_ALLOWANCE_BASE.work, 1_024);
+    assert_eq!(theory_check::CONVERSION_ALLOWANCE_BASE.bytes, 4_096);
     // Enough for the densest terms the test theory has, where every byte
     // but the separating space is a constructor of its own (`k y` is three
     // constructors in three bytes), and a binder adds a leaf for no byte.
@@ -364,7 +379,10 @@ fn the_conversion_allowance_is_proportional_to_the_body() {
     }
     // And it is a bound: with too little for each byte the conversion stops
     // and the deploy is refused.
-    let source = "let t = SystemF:Term`(lam x. x) y` in { Nil }";
+    let nested = (0..40).fold("y".to_string(), |inner, _| format!("(k {inner})"));
+    let long = format!("let t = SystemF:Term`{nested}` in {{ Nil }}");
+    let source = long.as_str();
+    assert!(compile_with(CONVERSION_ALLOWANCE_PER_BYTE, source).is_ok());
     for per_byte in [
         ReflectionAllowance {
             work: 1,
@@ -999,4 +1017,186 @@ fn a_program_sealed_by_its_hash_holds_no_term_in_either_compile() {
             );
         }
     }
+}
+
+fn conversion_used(source: &str, ty: &str, body: &str) -> ReflectionAllowance {
+    use rholang::rust::interpreter::f1r3lang_ddl::{
+        category, parse_term_template, template_ground_term, RuntimeTemplatePiece,
+    };
+    let ample = ReflectionAllowance {
+        work: 1 << 40,
+        bytes: 1 << 40,
+    };
+    let language = elaborate_theory(source).expect("the theory elaborates");
+    let theory = install_theory(&language).expect("the theory installs");
+    let parse = parse_term_template(
+        &theory,
+        category(&theory, ty).expect("the type"),
+        &[RuntimeTemplatePiece::Text(body.to_string())],
+        &[],
+    )
+    .unwrap_or_else(|error| panic!("{body}: {error}"));
+    let used = template_ground_term(&theory, &parse, &Default::default(), ample)
+        .expect("the conversion")
+        .1;
+    ReflectionAllowance {
+        work: used.work,
+        bytes: used.bytes,
+    }
+}
+
+fn constants(terms: usize, types: usize, name: usize) -> String {
+    let mut source = String::from("Theory Syn() {\n  Types { T;");
+    for index in 0..types {
+        source.push_str(&format!(" U{index};"));
+    }
+    source.push_str(" }\n  Exports { T; }\n  Terms {\n");
+    for index in 0..terms {
+        let label = format!("C{index}{}", "x".repeat(name));
+        source.push_str(&format!("    {label} . |- \"c{index}\" : T;\n"));
+    }
+    source.push_str("    Pair . a:T, b:T |- \"(\" a \",\" b \")\" : T;\n  }\n}\n");
+    source
+}
+
+#[test]
+fn the_fixed_part_of_a_conversion_grows_with_the_theorys_constructors() {
+    let regex = include_str!("f1r3lang_oslf/regex_nullable.theory");
+    let smallest = |terms, types, name| conversion_used(&constants(terms, types, name), "T", "c0");
+    let (one, ten, hundred, four_hundred) = (
+        smallest(1, 0, 0),
+        smallest(10, 0, 0),
+        smallest(100, 0, 0),
+        smallest(400, 0, 0),
+    );
+    assert!(one.work < ten.work && ten.work < hundred.work && hundred.work < four_hundred.work);
+    assert!(one.bytes < ten.bytes && ten.bytes < hundred.bytes);
+    let per_constructor = (four_hundred.work - hundred.work) / 300;
+    assert!((4..=8).contains(&per_constructor), "{per_constructor}");
+    assert!((4..=8).contains(&((hundred.work - ten.work) / 90)));
+
+    assert_eq!(smallest(10, 100, 0).work, ten.work);
+    assert_eq!(smallest(10, 100, 0).bytes, ten.bytes);
+
+    let named = smallest(10, 0, 40);
+    assert!(named.work >= ten.work + 10 * 40, "{}", named.work);
+
+    let base = theory_check::CONVERSION_ALLOWANCE_BASE;
+    for (source, ty, body) in [
+        (SYSTEM_F, "Term", "k"),
+        (regex, "Pattern", "."),
+        (regex, "NFrames", "nNil"),
+    ] {
+        let used = conversion_used(source, ty, body);
+        assert!(used.work <= base.work && used.bytes <= base.bytes, "{body}");
+    }
+    assert!(hundred.work <= base.work);
+    assert!(four_hundred.work > base.work + 3 * CONVERSION_ALLOWANCE_PER_BYTE.work);
+}
+
+const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
+const OVERLOADED: &str = include_str!("f1r3lang_oslf/overloaded.theory");
+
+async fn run_installed(
+    theories: &'static [(&'static str, &'static str)],
+    source: &str,
+    channels: &'static [&'static str],
+) -> (EvaluateResult, Vec<usize>) {
+    let source = source.to_string();
+    let mut outcome = None;
+    let slot = &mut outcome;
+    with_runtime("theory-check-holes-", |runtime| async move {
+        for (name, text) in theories {
+            let installed = evaluate(&runtime, &install_deploy(name, text), i64::MAX).await;
+            assert!(installed.errors.is_empty(), "{:?}", installed.errors);
+        }
+        let result = evaluate(&runtime, &source, i64::MAX).await;
+        let mut counts = Vec::new();
+        for channel in channels {
+            counts.push(data_at(&runtime, channel).await.len());
+        }
+        *slot = Some((result, counts));
+    })
+    .await;
+    outcome.expect("the runtime ran")
+}
+
+#[tokio::test]
+async fn a_hole_takes_the_most_general_sort_its_position_allows() {
+    let source = r#"new s : RegexNullable, t : RegexNullable in {
+        s!(RegexNullable:Computation`nEval(.*,nNil)`) |
+        for (@RegexNullable:Computation`nEval(${p},nNil)` <- s
+             where p matches (<|RegexNullable:Computation`nEval(${[]},nNil)`|>
+                              RegexNullable:Computation`nReturn(yes,nNil)`)) {
+          @"general"!(true) | t!(p)
+        } |
+        for (@RegexNullable:Pattern`${q}` <- t) {
+          if (q == RegexNullable:Pattern`.*`) { @"a pattern"!(true) }
+        }
+      }"#;
+    let (result, counts) = run_installed(
+        &[("RegexNullable", REGEX)],
+        source,
+        &["general", "a pattern"],
+    )
+    .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, vec![1, 1]);
+}
+
+#[tokio::test]
+async fn a_written_sort_wins() {
+    let receive = |datum: &str, mark: &str| {
+        format!(
+            r#"new s : RegexNullable in {{
+                 s!(RegexNullable:Computation`nEval({datum},nNil)`) |
+                 for (@RegexNullable:Computation`nEval(${{p:Scalar}},nNil)` <- s) {{
+                   @"{mark}"!(true)
+                 }}
+               }}"#
+        )
+    };
+    let source = receive(".*", "not a scalar");
+    let (result, counts) =
+        run_installed(&[("RegexNullable", REGEX)], &source, &["not a scalar"]).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, vec![0]);
+
+    let subject = r#"new s : RegexNullable in {
+        for (@RegexNullable:Computation`nEval(${p:Scalar},nNil)` <- s
+             where p matches (RegexNullable:Pattern`.*`)) { Nil }
+      }"#;
+    let (result, _) = run_installed(&[("RegexNullable", REGEX)], subject, &[]).await;
+    let (_, _, problem, _) = theory_error(&result);
+    assert!(problem.contains("where-condition"), "{problem}");
+    assert!(problem.contains("Scalar"), "{problem}");
+
+    let unknown = r#"new s : RegexNullable in {
+        for (@RegexNullable:Computation`nEval(${p:Nope},nNil)` <- s) { Nil } }"#;
+    let (result, _) = run_installed(&[("RegexNullable", REGEX)], unknown, &[]).await;
+    let (_, _, problem, _) = theory_error(&result);
+    assert!(
+        problem.contains("hole `p`") && problem.contains("Nope"),
+        "{problem}"
+    );
+}
+
+#[tokio::test]
+async fn an_overloaded_position_is_a_deploy_error_naming_the_hole() {
+    let source = r#"new s : Overloaded in {
+        for (@Overloaded:Box`box(${x})` <- s) { Nil } }"#;
+    let (result, _) = run_installed(&[("Overloaded", OVERLOADED)], source, &[]).await;
+    let (theory, ty, problem, span) = theory_error(&result);
+    assert_eq!((theory.as_str(), ty.as_str()), ("Overloaded", "Box"));
+    assert!(problem.contains("the hole x"), "{problem}");
+    assert!(
+        problem.contains("Left") && problem.contains("Right"),
+        "{problem}"
+    );
+    assert!(span.contains("at 2:15 - 2:40"), "{span}");
+
+    let written = r#"new s : Overloaded in {
+        for (@Overloaded:Box`box(${x:Right})` <- s) { Nil } }"#;
+    let (result, _) = run_installed(&[("Overloaded", OVERLOADED)], written, &[]).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
 }
