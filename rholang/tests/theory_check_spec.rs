@@ -944,27 +944,20 @@ fn the_skeleton_names_the_wallets_the_program_names() {
 }
 
 #[test]
-fn a_guards_seal_is_a_named_owner() {
-    use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
-    let alice = WalletOwner::from_public_key(&crypto::rust::public_key::PublicKey::from_bytes(
-        &GATE_ALICE,
-    ))
-    .unwrap();
-    // without terms, by the ordinary compile
-    let plain = Compiler::source_to_adt_with_normalizer_env(
+fn a_guards_seal_is_not_a_named_owner() {
+    for source in [
         r#"new d(`rho:system:deployerId`), c in { for(@x <- c where {% x == 1 %}[d]) { Nil } }"#,
-        gate_env(),
-    )
-    .unwrap();
-    assert_eq!(read(&plain).named, vec![alice.clone()]);
-    let foreign = Compiler::source_to_adt_with_normalizer_env(
         r#"new c, k in { for(@x <- c where {% x == 1 %}[k]) { Nil } }"#,
-        gate_env(),
-    )
-    .unwrap();
-    let named = read(&foreign).named;
-    assert_eq!(named.len(), 1);
-    assert_ne!(named[0], alice);
+    ] {
+        let plain = Compiler::source_to_adt_with_normalizer_env(source, gate_env()).unwrap();
+        assert_eq!(read(&plain).named, Vec::new(), "{source}");
+    }
+    let with_terms = r#"new d(`rho:system:deployerId`), s : SystemF, c, k in {
+        for(@x <- c where {% x == 1 %}[k]) { s!(SystemF:Term`k`) } |
+        for(@SystemF:Term`${f} ${a}` <- s where {% true %}[d]) { Nil }
+    }"#;
+    assert_eq!(read(&skeleton(with_terms).unwrap()).named, Vec::new());
+    assert_eq!(read(&really(with_terms).unwrap()).named, Vec::new());
 }
 
 #[test]

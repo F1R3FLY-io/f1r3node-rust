@@ -2364,16 +2364,18 @@ Theory SystemF() {
         assert_eq!(played.gate.admitted(), vec![true]);
         assert!(!played.runs[0].failed);
         if limit_check {
-            // the cosigner, named only by the seal of a guard, is reserved
-            // and pays for the guard
             let entry = &played.gate.entries[0];
-            assert!(entry.commitments.iter().any(|c| c.wallet == wallet(&carol)));
+            assert!(entry.commitments.iter().all(|c| c.wallet != wallet(&carol)));
+            assert!(entry.commitments.iter().any(|c| c.wallet == wallet(&alice)));
             assert!(entry.commitments.iter().all(|c| c.amount == LIMIT as u64));
             assert!(played
                 .settlement
                 .charges
                 .iter()
-                .any(|c| c.wallet == wallet(&carol) && c.compute_rev > 0));
+                .all(|c| c.wallet != wallet(&carol)));
+            let before = balance(&rm, &pre, &carol).await;
+            let after = balance(&rm, &played.settled_root, &carol).await;
+            assert!(after < before, "{before} {after}");
         }
         let again = executor
             .replay(
@@ -2388,8 +2390,7 @@ Theory SystemF() {
     }
 
     #[tokio::test]
-    async fn a_cosigner_named_only_by_a_guards_seal_is_reserved_and_pays_for_the_guard() {
-        // Play only. Replay of any guard differs: see the ignored test below.
+    async fn a_cosigner_named_only_by_a_guards_seal_is_not_reserved_and_pays_through_the_meter() {
         played_and_replayed(GUARD_TERMS, true).await;
     }
 

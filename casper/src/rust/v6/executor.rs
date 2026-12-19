@@ -1581,15 +1581,14 @@ mod tests {
         }
 
         #[test]
-        fn a_guards_seal_is_among_the_named_owners() {
+        fn a_guards_seal_is_not_among_the_paying_wallets() {
             let guarded = inputs(&[r#"new d(`rho:system:deployerId`), s : SystemF, c, k in {
                     for(@x <- c where {% x == 1 %}[k]) { s!(SystemF:Term`k`) } |
                     for(@SystemF:Term`${f} ${a}` <- s where {% true %}[d]) { Nil }
                 }"#])
             .remove(0);
-            assert_eq!(guarded.named.len(), 2);
-            assert!(guarded.named.contains(&guarded.deployer));
-            assert_eq!(guarded.paying_wallets().len(), 2);
+            assert_eq!(guarded.named, Vec::new());
+            assert_eq!(guarded.paying_wallets(), vec![guarded.deployer.clone()]);
         }
     }
 

@@ -268,9 +268,6 @@ fn visit_par(par: &Par, scope: &mut Scope, named: &mut Vec<Named>) {
             bind.source.iter().for_each(|p| visit_par(p, scope, named));
         }
         let bound = usize::try_from(receive.bind_count).unwrap_or(0);
-        // A guard is evaluated under the receive's variables, as its body
-        // is, and a sealed guard `where {% cond %}[t]` names `t`.
-        with_binders(scope, vec![None; bound], receive.condition.as_ref(), named);
         with_binders(scope, vec![None; bound], receive.body.as_ref(), named);
     }
     for new in &par.news {
