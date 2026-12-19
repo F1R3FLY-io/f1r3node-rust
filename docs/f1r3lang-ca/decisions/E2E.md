@@ -118,6 +118,28 @@ as cargo runs it. On two cores a batch takes about 70 minutes.
 | Batch | Passed | Failed | Ignored | Time |
 | --- | --- | --- | --- | --- |
 | B1 | 146 | 0 | 0 | 72 min |
+| B2 | 99 | 1 | 3 | 31 min |
+
+The three tests ignored in B2 are perf benchmarks, ignored in the source.
+
+These batches are for finding real failures early. The sign-off run is on
+Meredith's machine. Integration moved past `1d177f1` while the batches ran;
+the batches stay on the `1d177f1` build.
+
+### 5.4 Failures that are timeouts: to confirm on a faster machine
+
+A test that fails by passing its own time limit in this workspace (two cores,
+debug build) goes here, with the command to run it. Any other failure is
+checked once on base `8c96f71`.
+
+| Batch | Test | Where it stops | Status |
+| --- | --- | --- | --- |
+| B2 | `multi_node::v6_order_then_execute::protocol_7_exposes_attested_data_continuations_and_a_completed_verdict` | `casper/tests/multi_node/v6_order_then_execute.rs:389`: a round's propose and broadcast passes the test's 10-second limit | Fails here 5 of 5, feature on and off. Meredith ran it on base `8c96f71` on her machine: it passes, in 23.6 seconds. Not yet run on her machine at the integration head. |
+
+```bash
+cargo test --locked -p casper --features f1r3lang-ddl --test mod -- --exact \
+  multi_node::v6_order_then_execute::protocol_7_exposes_attested_data_continuations_and_a_completed_verdict
+```
 
 The 245 tests of 5.1 were run at `0186531`, not at `1d177f1`.
 
