@@ -8,6 +8,7 @@ use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use rspace_plus_plus::rspace::checkpoint::{Checkpoint, SoftCheckpoint};
 use rspace_plus_plus::rspace::errors::RSpaceError;
+use rspace_plus_plus::rspace::guard_walk::GuardDebit;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hot_store::HotStore;
 use rspace_plus_plus::rspace::internal::{Datum, Row, WaitingContinuation};
@@ -369,6 +370,14 @@ impl ChargingRSpace {
                 term_log: std::ops::Range<usize>,
             ) -> Result<Vec<SearchWork>, RSpaceError> {
                 self.space.search_work(pre_state, term_log).await
+            }
+
+            async fn guard_replay(
+                &self,
+                pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+                term_log: std::ops::Range<usize>,
+            ) -> Result<Vec<GuardDebit<TaggedContinuation>>, RSpaceError> {
+                self.space.guard_replay(pre_state, term_log).await
             }
 
             async fn is_replay(&self) -> bool { self.space.is_replay().await }

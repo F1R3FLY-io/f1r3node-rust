@@ -1,5 +1,10 @@
 # Surface for conditions in where clauses: brief for the parser
 
+Status: Meredith ruled on 2026-12-19 that the condition syntax of this brief
+is final, with a condition after `matches` in parentheses (example 4 in its
+parenthesised form). Wildcard sorts are still open. Session A builds the
+parser.
+
 From Session D to Session B. Source: `publications/oslf/oslf-checker-spec.tex`,
 section "Surface syntax", R-SYN-1 and R-SYN-4 to R-SYN-8, and open decision
 D-2. The spec calls its spellings proposals.
@@ -7,7 +12,8 @@ D-2. The spec calls its spellings proposals.
 ## Grammar
 
 ```
-guard     ::= x "matches" cond               -- x: a variable the receive binds
+guard     ::= x "matches" template           -- x: a variable the receive binds
+            | x "matches" "(" cond ")"       -- any other condition, in parentheses
 cond      ::= cond "implies" cond            -- lowest, right associative
             | cond "or" cond
             | cond "and" cond
@@ -56,15 +62,15 @@ Piece    = Text(String) | Local { name, sort } | Value { name }
 abbreviates `RegexNullable`.
 
 1. Pattern: ``c matches R:Computation`nEval(${q:Pattern}*,${_})` ``
-2. Enabled: ``p matches <|R:Computation`nEval(${[]},nNil)`|> true``
+2. Enabled: ``p matches (<|R:Computation`nEval(${[]},nNil)`|> true)``
 3. Modal, with a bound value in the context:
-   ``p matches <|R:Computation`nEval(${[]},${k})`|> R:Computation`nReturn(yes,${k})` ``
+   ``p matches (<|R:Computation`nEval(${[]},${k})`|> R:Computation`nReturn(yes,${k})`)``
 4. Own step under connectives:
-   ``c matches <||> R:Computation`nullableCore(nReturn(${b:Bool},nNil))` and not R:Computation`nDone(${_})` ``
+   ``c matches (<||> R:Computation`nullableCore(nReturn(${b:Bool},nNil))` and not R:Computation`nDone(${_})`)``
 
 Refused when sorted, but must parse: ``p matches R:Pattern`${_ : <||> true}|${_}` ``
 (a structural condition; the observation set is empty for now, R-SYN-6) and
-``p matches <|R:Computation`nEval(${[]},nNil)`; 1/2|> true`` (a threshold;
+``p matches (<|R:Computation`nEval(${[]},nNil)`; 1/2|> true)`` (a threshold;
 sets have none).
 
 ## Fixed by the spec, and chosen here
