@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::hash::keccak256::Keccak256;
@@ -15,7 +15,10 @@ use k256::ecdsa::signature::hazmat::PrehashSigner;
 use k256::ecdsa::{Signature, SigningKey};
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance::GPrivateBody;
-use models::rhoapi::{Bundle, ETuple, Expr, GPrivate, GUnforgeable, ListParWithRandom, Par, Var};
+use models::rhoapi::tagged_continuation::TaggedCont;
+use models::rhoapi::{
+    Bundle, ETuple, Expr, GPrivate, GUnforgeable, ListParWithRandom, Par, TaggedContinuation, Var,
+};
 use models::rust::casper::protocol::casper_message;
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use models::rust::rholang::implicits::single_expr;
@@ -599,7 +602,26 @@ impl BodyRefs {
     pub const FS_MKDIR: i64 = 41;
 }
 
-pub fn non_deterministic_ops() -> HashSet<i64> {
+/// System processes whose reply is not derivable from their arguments and must
+/// be recorded in the produce event for replay.
+///
+/// Consensus-critical for two paths that must stay in step: `dispatch.rs` uses
+/// this set to decide whether a reply is recorded, and
+/// `is_non_deterministic_process` uses it to reject a persistent send before
+/// dispatch. A process that is non-deterministic in one path but missing from
+/// this set in the other breaks replay without failing any test.
+pub fn non_deterministic_ops() -> &'static HashSet<i64> { &NON_DETERMINISTIC_OPS }
+
+/// Whether `continuation` is a system process whose reply must be recorded, so
+/// that a persistent send to it cannot be replayed and is rejected at COMM time.
+pub fn is_non_deterministic_process(continuation: &TaggedContinuation) -> bool {
+    matches!(
+        continuation.tagged_cont,
+        Some(TaggedCont::ScalaBodyRef(body_ref)) if non_deterministic_ops().contains(&body_ref)
+    )
+}
+
+static NON_DETERMINISTIC_OPS: LazyLock<HashSet<i64>> = LazyLock::new(|| {
     HashSet::from([
         BodyRefs::GPT4,
         BodyRefs::DALLE3,
@@ -648,7 +670,7 @@ pub fn non_deterministic_ops() -> HashSet<i64> {
         BodyRefs::FS_ENTRIES_STREAM_CLOSE,
         BodyRefs::FS_MKDIR,
     ])
-}
+});
 
 #[derive(Clone)]
 pub struct ProcessContext {

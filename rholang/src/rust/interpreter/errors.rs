@@ -123,6 +123,11 @@ pub enum InterpreterError {
     },
     /// Raised during replay when we encounter a failed non-deterministic produce that we cannot replay.
     CanNotReplayFailedNonDeterministicProcess,
+    /// Raised at COMM time, before dispatch and in play and replay alike, when a
+    /// persistent produce matches a non-deterministic system process. Its reply
+    /// has to be recorded per produce event, and a persistent send re-issues the
+    /// same produce, so the events cannot be told apart on replay.
+    PersistentSendToNonDeterministicProcess,
 }
 
 pub fn illegal_argument_error(method_name: &str) -> InterpreterError {
@@ -379,6 +384,10 @@ impl fmt::Display for InterpreterError {
             InterpreterError::CanNotReplayFailedNonDeterministicProcess => {
                 write!(f, "Cannot replay failed non-deterministic process")
             }
+
+            InterpreterError::PersistentSendToNonDeterministicProcess => {
+                write!(f, "Persistent send to a non-deterministic process")
+            }
         }
     }
 }
@@ -582,6 +591,10 @@ mod tests {
             (
                 InterpreterError::CanNotReplayFailedNonDeterministicProcess,
                 "Cannot replay failed non-deterministic process".to_string(),
+            ),
+            (
+                InterpreterError::PersistentSendToNonDeterministicProcess,
+                "Persistent send to a non-deterministic process".to_string(),
             ),
         ];
 
