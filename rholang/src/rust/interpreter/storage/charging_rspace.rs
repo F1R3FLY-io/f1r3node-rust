@@ -27,6 +27,7 @@ use crate::rust::interpreter::accounting::costs::{
 use crate::rust::interpreter::accounting::rev_stack::seal;
 use crate::rust::interpreter::accounting::{_cost, membrane};
 use crate::rust::interpreter::errors::InterpreterError;
+use crate::rust::interpreter::guard;
 use crate::rust::interpreter::nesting::check_nesting;
 
 pub struct ChargingRSpace;
@@ -63,7 +64,7 @@ pub async fn reissued<F: std::future::Future>(operation: F) -> F::Output {
     REISSUE.scope((), operation).await
 }
 
-fn is_reissue() -> bool { REISSUE.try_with(|_| ()).is_ok() }
+pub(crate) fn is_reissue() -> bool { REISSUE.try_with(|_| ()).is_ok() }
 
 impl ChargingRSpace {
     pub fn charging_rspace<T>(
@@ -78,6 +79,16 @@ impl ChargingRSpace {
             space: T,
             cost: _cost,
             search_charger: SearchCharger,
+        }
+
+        impl<T> ChargingRSpace<T> {
+            async fn metered<F: std::future::Future>(&self, operation: F) -> F::Output {
+                guard::accounted(
+                    self.cost.clone(),
+                    search_charge::charged(self.search_charger.clone(), operation),
+                )
+                .await
+            }
         }
 
         #[async_trait]
@@ -110,8 +121,7 @@ impl ChargingRSpace {
 
                 let id = consume_id_bytes(&continuation)?;
                 if self.cost.storage_left_in_space().is_some() {
-                    let consume_res = search_charge::charged(
-                        self.search_charger.clone(),
+                    let consume_res = self.metered(
                         self.space
                             .consume(channels, patterns, continuation, persist, peeks),
                     )
@@ -133,8 +143,7 @@ impl ChargingRSpace {
                     }
                     return Ok(consume_res);
                 }
-                let consume_res = search_charge::charged(
-                    self.search_charger.clone(),
+                let consume_res = self.metered(
                     self.space
                         .consume(channels, patterns, continuation, persist, peeks),
                 )
@@ -175,8 +184,7 @@ impl ChargingRSpace {
                             .charge_reserving(produce_storage.clone(), reserve)?;
                     }
                     with_rule(&self.cost, |rule| rule.announce_datum(&id, seal::current()));
-                    let produce_res = search_charge::charged(
-                        self.search_charger.clone(),
+                    let produce_res = self.metered(
                         self.space.produce(channel, data, persist),
                     )
                     .await?;
@@ -213,8 +221,7 @@ impl ChargingRSpace {
                 }
 
                 let id = data.random_state.clone();
-                let produce_res = search_charge::charged(
-                    self.search_charger.clone(),
+                let produce_res = self.metered(
                     self.space.produce(channel, data, persist),
                 )
                 .await?;

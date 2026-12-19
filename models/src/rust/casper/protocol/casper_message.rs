@@ -1849,6 +1849,32 @@ pub struct ProduceEvent {
     pub output_value: Vec<ByteString>,
     /// Indicates whether this produce event represents a failed non-deterministic process.
     pub failed: bool,
+    pub guard_charges: Vec<GuardChargeEvent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuardChargeEvent {
+    pub receive: ByteString,
+    pub phlo: i64,
+    pub starved: bool,
+}
+
+impl GuardChargeEvent {
+    pub fn to_proto(self) -> GuardChargeProto {
+        GuardChargeProto {
+            receive: self.receive,
+            phlo: self.phlo,
+            starved: self.starved,
+        }
+    }
+
+    pub fn from_proto(proto: GuardChargeProto) -> Self {
+        GuardChargeEvent {
+            receive: proto.receive,
+            phlo: proto.phlo,
+            starved: proto.starved,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1856,6 +1882,7 @@ pub struct ConsumeEvent {
     pub channels_hashes: Vec<ByteString>,
     pub hash: ByteString,
     pub persistent: bool,
+    pub guard_charges: Vec<GuardChargeEvent>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1915,6 +1942,11 @@ impl ProduceEvent {
             is_deterministic: self.is_deterministic,
             output_value: self.output_value,
             failed: self.failed,
+            guard_charges: self
+                .guard_charges
+                .into_iter()
+                .map(GuardChargeEvent::to_proto)
+                .collect(),
         }
     }
 
@@ -1927,6 +1959,11 @@ impl ProduceEvent {
             is_deterministic: proto.is_deterministic,
             output_value: proto.output_value,
             failed: proto.failed,
+            guard_charges: proto
+                .guard_charges
+                .into_iter()
+                .map(GuardChargeEvent::from_proto)
+                .collect(),
         }
     }
 }
@@ -1937,6 +1974,11 @@ impl ConsumeEvent {
             channels_hashes: self.channels_hashes,
             hash: self.hash,
             persistent: self.persistent,
+            guard_charges: self
+                .guard_charges
+                .into_iter()
+                .map(GuardChargeEvent::to_proto)
+                .collect(),
         }
     }
 
@@ -1945,6 +1987,11 @@ impl ConsumeEvent {
             channels_hashes: proto.channels_hashes,
             hash: proto.hash,
             persistent: proto.persistent,
+            guard_charges: proto
+                .guard_charges
+                .into_iter()
+                .map(GuardChargeEvent::from_proto)
+                .collect(),
         }
     }
 }
@@ -2336,6 +2383,7 @@ mod tests {
 
     fn produce_event() -> ProduceEvent {
         ProduceEvent {
+            guard_charges: vec![],
             channels_hash: Bytes::from_static(b"chan"),
             hash: Bytes::from_static(b"produce"),
             persistent: true,
@@ -2348,6 +2396,7 @@ mod tests {
 
     fn consume_event() -> ConsumeEvent {
         ConsumeEvent {
+            guard_charges: vec![],
             channels_hashes: vec![Bytes::from_static(b"c1"), Bytes::from_static(b"c2")],
             hash: Bytes::from_static(b"consume"),
             persistent: false,
@@ -3452,6 +3501,7 @@ mod event_tests {
         assert!(proto.event_instance.is_none());
         assert!(Event::from_proto(proto).is_err());
         let comm = Event::Consume(ConsumeEvent {
+            guard_charges: vec![],
             channels_hashes: Vec::new(),
             hash: Default::default(),
             persistent: false,

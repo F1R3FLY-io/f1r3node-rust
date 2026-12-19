@@ -906,6 +906,8 @@ where
             tagged_cont: Some(TaggedCont::ScalaBodyRef(body_ref)),
             guard: None,
             seal: None,
+            guard_collections: false,
+            starved: false,
         };
 
         for space in &mut spaces {

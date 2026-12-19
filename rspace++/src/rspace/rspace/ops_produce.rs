@@ -46,8 +46,6 @@ where
         metrics::counter!("rspace.produce.get_joins_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t0.elapsed().as_nanos() as u64);
 
-        self.log_produce(produce_ref, persist);
-
         let t1 = Instant::now();
         let datum = Arc::new(Datum {
             size: self.matcher.data_size(&data),
@@ -55,6 +53,18 @@ where
             persist,
             source: produce_ref.clone(),
         });
+        let guard_charges = self.guard_send_arrival(&grouped_channels, &channel, &datum);
+        if guard_charges.is_empty() {
+            self.log_produce(produce_ref, persist);
+        } else {
+            self.log_produce(
+                &Produce {
+                    guard_charges,
+                    ..produce_ref.clone()
+                },
+                persist,
+            );
+        }
         let extracted = self.extract_produce_candidate(grouped_channels, &channel, &datum)?;
         metrics::counter!("rspace.produce.extract_candidate_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t1.elapsed().as_nanos() as u64);

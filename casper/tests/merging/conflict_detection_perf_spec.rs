@@ -27,6 +27,7 @@ fn make_chain(idx: usize) -> DeployChainIndex {
         let mut ph = ch;
         ph[4] = i;
         produces.insert(Produce {
+            guard_charges: vec![],
             channel_hash: Blake2b256Hash::from_bytes(ch.to_vec()),
             hash: Blake2b256Hash::from_bytes(ph.to_vec()),
             persistent: false,
@@ -228,6 +229,7 @@ fn make_chain_active_produce(idx: usize, channel_byte: u8) -> DeployChainIndex {
     let mut ph = ch;
     ph[4] = idx as u8;
     let produce = Produce {
+        guard_charges: vec![],
         channel_hash: Blake2b256Hash::from_bytes(ch.to_vec()),
         hash: Blake2b256Hash::from_bytes(ph.to_vec()),
         persistent: false,
@@ -273,6 +275,7 @@ fn make_chain_active_consume(idx: usize, channel_byte: u8) -> DeployChainIndex {
     let mut consume_hash = ch;
     consume_hash[5] = idx as u8;
     let consume = Consume {
+        guard_charges: vec![],
         channel_hashes: vec![Blake2b256Hash::from_bytes(ch.to_vec())],
         hash: Blake2b256Hash::from_bytes(consume_hash.to_vec()),
         persistent: false,
@@ -316,6 +319,7 @@ fn make_chain_join_touch(idx: usize) -> DeployChainIndex {
     let mut ph = ch;
     ph[4] = 0x55;
     let produce = Produce {
+        guard_charges: vec![],
         channel_hash: Blake2b256Hash::from_bytes(ch.to_vec()),
         hash: Blake2b256Hash::from_bytes(ph.to_vec()),
         persistent: false,
@@ -488,6 +492,7 @@ fn make_chain_sized(idx: usize, n_events: usize, consumed_ratio: f32) -> DeployC
         ph[3] = (i >> 8) as u8;
         ph[4] = i as u8;
         let p = Produce {
+            guard_charges: vec![],
             channel_hash: Blake2b256Hash::from_bytes(ch.to_vec()),
             hash: Blake2b256Hash::from_bytes(ph.to_vec()),
             persistent: false,
@@ -511,6 +516,7 @@ fn make_chain_sized(idx: usize, n_events: usize, consumed_ratio: f32) -> DeployC
         consume_hash[5] = (i >> 8) as u8;
         consume_hash[6] = i as u8;
         consumes_active.insert(Consume {
+            guard_charges: vec![],
             channel_hashes: vec![Blake2b256Hash::from_bytes(ch.to_vec())],
             hash: Blake2b256Hash::from_bytes(consume_hash.to_vec()),
             persistent: false,
@@ -626,6 +632,7 @@ fn make_chain_overlapping(
         ph[3] = (i >> 8) as u8;
         ph[4] = i as u8;
         let p = Produce {
+            guard_charges: vec![],
             channel_hash: Blake2b256Hash::from_bytes(unique_ch.to_vec()),
             hash: Blake2b256Hash::from_bytes(ph.to_vec()),
             persistent: false,
@@ -654,6 +661,7 @@ fn make_chain_overlapping(
         ph[17] = idx as u8;
         ph[18] = s as u8;
         let p = Produce {
+            guard_charges: vec![],
             channel_hash: Blake2b256Hash::from_bytes(shared_ch.to_vec()),
             hash: Blake2b256Hash::from_bytes(ph.to_vec()),
             persistent: false,
@@ -672,6 +680,7 @@ fn make_chain_overlapping(
         consume_hash[5] = (i >> 8) as u8;
         consume_hash[6] = i as u8;
         consumes_active.insert(Consume {
+            guard_charges: vec![],
             channel_hashes: vec![Blake2b256Hash::from_bytes(unique_ch.to_vec())],
             hash: Blake2b256Hash::from_bytes(consume_hash.to_vec()),
             persistent: false,
@@ -810,6 +819,7 @@ fn make_depends_pair(
     let mut ph = ch;
     ph[4] = idx_producer as u8;
     let shared_produce = Produce {
+        guard_charges: vec![],
         channel_hash: Blake2b256Hash::from_bytes(ch.to_vec()),
         hash: Blake2b256Hash::from_bytes(ph.to_vec()),
         persistent: false,

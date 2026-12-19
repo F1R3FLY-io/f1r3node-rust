@@ -1063,6 +1063,7 @@ pub fn continuation(s: i32) -> WaitingContinuation<String, String> {
         persist: true,
         peeks: BTreeSet::new(),
         source: Consume {
+            guard_charges: vec![],
             channel_hashes: vec![random_blake()],
             hash: random_blake(),
             persistent: true,
@@ -1077,6 +1078,7 @@ pub fn datum(s: i32) -> Datum<String> {
         a: format!("data-{}", s),
         persist: false,
         source: Produce {
+            guard_charges: vec![],
             channel_hash: random_blake(),
             hash: random_blake(),
             persistent: false,

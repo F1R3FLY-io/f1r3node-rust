@@ -437,6 +437,7 @@ mod tests {
     fn log_event() -> Event {
         Event::Consume(
             models::rust::casper::protocol::casper_message::ConsumeEvent {
+                guard_charges: vec![],
                 channels_hashes: vec![b("channel")],
                 hash: b("consume"),
                 persistent: false,

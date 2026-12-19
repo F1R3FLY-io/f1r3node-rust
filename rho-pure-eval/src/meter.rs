@@ -1,0 +1,47 @@
+use models::rhoapi::Par;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Work<'a> {
+    Variable(&'a Par),
+    And,
+    Or,
+    Equality { left: &'a Par, right: &'a Par },
+    Comparison,
+    StringComparison { left: usize, right: usize },
+    Sum,
+    Subtraction,
+    Multiplication,
+    Division,
+    Modulo,
+    Collection { elements: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stopped;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Collections {
+    #[default]
+    PassThrough,
+    Evaluate,
+}
+
+pub trait Meter {
+    fn work(&mut self, work: Work<'_>) -> Result<(), Stopped>;
+
+    fn collections(&self) -> Collections { Collections::PassThrough }
+}
+
+pub struct Evaluating;
+
+impl Meter for Evaluating {
+    fn work(&mut self, _work: Work<'_>) -> Result<(), Stopped> { Ok(()) }
+
+    fn collections(&self) -> Collections { Collections::Evaluate }
+}
+
+pub struct Unmetered;
+
+impl Meter for Unmetered {
+    fn work(&mut self, _work: Work<'_>) -> Result<(), Stopped> { Ok(()) }
+}

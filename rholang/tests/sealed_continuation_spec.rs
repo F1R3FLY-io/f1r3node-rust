@@ -6,7 +6,7 @@
 //!
 //! * `){% P %}[t2]` and `){ {% P %}[t2] }` normalize to the same term.
 //! * The normalized term does not depend on where things sit in the source.
-//! * A sealed guard, today, never lets the receive fire (ignored test).
+//! * A sealed guard lets the receive fire exactly when its condition holds.
 
 use std::collections::HashMap;
 
@@ -218,37 +218,25 @@ async fn an_unsealed_guard_that_holds_lets_the_receive_fire() {
     assert_eq!(outcome.t1_balance, 5);
 }
 
-/// DEFECT, documented and not fixed (2026-12-12, f1r3lang-ca/W-1).
-///
-/// The normative form seals the guard: `where {% cond %}[t1]`. Today such a
-/// receive never fires. With the datum `1` waiting and the guard
-/// `{% r == 1 %}[t1]`:
-///
-/// * evaluation reports no error;
-/// * the continuation does not run and the datum stays on the channel;
-/// * `t1` is not charged: its balance is 5 before and after.
-///
-/// A guard has to evaluate to a boolean, and a signed term is a process, so
-/// the guard is treated as one that does not hold. This test states the
-/// expected behaviour (the receive fires) and is ignored until that is built.
-/// It does not assert what `t1` should be charged, which is not yet specified.
+/// The normative form seals the guard: `where {% cond %}[t1]`. The receive
+/// fires when `cond` holds (f1r3lang-ca/W-2, item 1). Until charge by arrival
+/// is built (W-2, item 2) a check debits nothing, so `t1` keeps its balance.
 #[tokio::test]
-#[ignore = "defect: a sealed guard `where {% cond %}[t1]` never lets the receive fire"]
 async fn a_sealed_guard_that_holds_lets_the_receive_fire() {
     let outcome = receive_with_guard("{% r == 1 %}[t1]").await;
     assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
     assert!(outcome.fired, "the receive did not fire");
     assert!(!outcome.datum_left_on_channel);
+    assert_eq!(outcome.t1_balance, 5);
 }
 
-/// Today's behaviour of the same program, so a change to it is noticed.
+/// A sealed guard that does not hold leaves the receive waiting: no error,
+/// the datum stays, and (until W-2 item 2) `t1` is not charged.
 #[tokio::test]
-async fn today_a_sealed_guard_never_fires_reports_nothing_and_charges_nothing() {
-    for guard in ["{% r == 1 %}[t1]", "{% r == 2 %}[t1]"] {
-        let outcome = receive_with_guard(guard).await;
-        assert!(outcome.errors.is_empty(), "{guard}: {:?}", outcome.errors);
-        assert!(!outcome.fired, "{guard}");
-        assert!(outcome.datum_left_on_channel, "{guard}");
-        assert_eq!(outcome.t1_balance, 5, "{guard}");
-    }
+async fn a_sealed_guard_that_does_not_hold_keeps_the_receive_waiting() {
+    let outcome = receive_with_guard("{% r == 2 %}[t1]").await;
+    assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+    assert!(!outcome.fired);
+    assert!(outcome.datum_left_on_channel);
+    assert_eq!(outcome.t1_balance, 5);
 }

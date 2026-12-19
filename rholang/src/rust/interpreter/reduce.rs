@@ -64,6 +64,7 @@ use super::accounting::rev_stack::{RevAmount, RevStackError, RevStacks, WalletOw
 use super::accounting::{_cost, membrane};
 use super::dispatch::{DispatchType, RhoDispatch, RholangAndScalaDispatcher};
 use super::env::Env;
+use super::guard;
 use super::errors::InterpreterError;
 use super::matcher::has_locally_free::HasLocallyFree;
 use super::metrics_constants::{
@@ -908,6 +909,8 @@ impl DebruijnInterpreter {
         if let Some(firing) = membrane::firing() {
             let continuation = TaggedContinuation {
                 tagged_cont: Some(TaggedCont::ParBody(body.clone())),
+                guard_collections: guard.is_some() && self.new_protocol_version(),
+                starved: false,
                 guard: guard.clone(),
                 seal: self.continuation_seal(&body)?,
             };
@@ -958,6 +961,8 @@ impl DebruijnInterpreter {
             TaggedContinuation {
                 seal: self.continuation_seal(&body)?,
                 tagged_cont: Some(TaggedCont::ParBody(body)),
+                guard_collections: guard.is_some() && self.new_protocol_version(),
+                starved: false,
                 guard,
             },
             persistent,
@@ -1388,15 +1393,18 @@ impl DebruijnInterpreter {
             self.check_region_signature(signature, None, env).await?;
         }
 
-        // Optional `where`-clause guard. Substituted at depth=1 so any
-        // variables in scope at the receive site (but not pattern-bound)
-        // get replaced with their values, while pattern-bound free vars
-        // stay as free vars for the matcher to fill in. Stored once on
-        // the TaggedContinuation so it sees every bound variable across
-        // every bind. Plan §7.12.
+        let guard_env = env.shift(receive.bind_count);
         let subst_guard = match receive.condition {
             Some(c) if c != Par::default() => {
-                Some(self.substitute.substitute_and_charge(c, 1, env)?)
+                let sealed = guard::sealed(&c);
+                if let Some(term) = sealed {
+                    self.check_guard_seal(term, &guard_env).await?;
+                }
+                if sealed.is_some() || self.new_protocol_version() {
+                    Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
+                } else {
+                    Some(self.substitute.substitute_and_charge(c, 1, env)?)
+                }
             }
             _ => None,
         };
@@ -1438,6 +1446,19 @@ impl DebruijnInterpreter {
             0,
             &env.shift(receive.bind_count),
         )?;
+
+        if subst_guard.is_some() && self.new_protocol_version() && seal::current().is_none() {
+            let mut printer = super::pretty_printer::PrettyPrinter::new();
+            let names = binds
+                .iter()
+                .map(|(_, channel)| printer.build_channel_string(channel))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(InterpreterError::ReduceError(format!(
+                "a guarded receive on {names} is refused: it is outside every seal, so its \
+                 guard has no payer"
+            )));
+        }
 
         self.consume(
             binds,
@@ -1543,7 +1564,7 @@ impl DebruijnInterpreter {
             // next case. `Some(empty Par)` means no guard, as in eval_receive
             // and Matcher::check_commit.
             let guard_passes = match &case.guard {
-                Some(g) if g != &Par::default() => match rho_pure_eval::eval(g, &case_env) {
+                Some(g) if g != &Par::default() => match self.eval_case_guard(g, &case_env) {
                     Ok(result) => extract_bool(&result) == Some(true),
                     Err(_) => false,
                 },
@@ -1779,6 +1800,20 @@ impl DebruijnInterpreter {
 
     fn seals_recorded(&self) -> bool { self.seal_records.load(Ordering::Relaxed) }
 
+    fn new_protocol_version(&self) -> bool { self.seals_recorded() }
+
+    fn eval_case_guard(
+        &self,
+        guard: &Par,
+        env: &Env<Par>,
+    ) -> Result<Par, rho_pure_eval::EvalError> {
+        if self.new_protocol_version() {
+            rho_pure_eval::eval_metered(guard, env, &mut rho_pure_eval::Evaluating)
+        } else {
+            rho_pure_eval::eval(guard, env)
+        }
+    }
+
     fn stored_seal(&self) -> Option<models::rhoapi::SealRecordProto> {
         if self.seals_recorded() {
             seal::current().map(|record| record.to_proto())
@@ -1920,6 +1955,31 @@ impl DebruijnInterpreter {
             SealKind::Signed
         };
         Ok((owner, kind))
+    }
+
+    async fn check_guard_seal(
+        &self,
+        term: &CostSignedTerm,
+        env: &Env<Par>,
+    ) -> Result<(), InterpreterError> {
+        let signature = unwrap_option_safe(term.signature.clone())?;
+        let condition = unwrap_option_ref(&term.body)?;
+        let written_here = match (seal::current(), &term.seal) {
+            (Some(record), Some(term_seal)) => {
+                term_seal.origin.as_slice() == record.origin_digest()
+            }
+            _ => false,
+        };
+        if !written_here && names_a_signer(&signature) {
+            return Err(InterpreterError::ReduceError(
+                "a sealed guard is refused: it names a signer by index outside the origin that \
+                 wrote it"
+                    .to_string(),
+            ));
+        }
+        self.check_region_signature(signature, Some(condition), env)
+            .await
+            .map(|_| ())
     }
 
     async fn eval_cost_stack(

@@ -818,7 +818,11 @@ where
                     .cloned()
                     .zip(wk.patterns.iter().cloned())
                     .collect();
-                match self.get_comm_and_consume_candidates(&channel_patterns, &comms_list) {
+                match self.get_comm_and_consume_candidates(
+                    &channel_patterns,
+                    &wk.continuation,
+                    &comms_list,
+                ) {
                     None => {
                         tracing::trace!(target: "f1r3fly.rspace.ops", channels = ?consume_ref.channel_hashes, n_recorded_comms = comms_list.len(), "replay.consume STALL-B: recorded COMM exists but matching produce data not present (produce diverged / missing in merged pre-state)");
                         Ok(self.store_waiting_continuation(channels, wk))
@@ -883,14 +887,18 @@ where
     fn get_comm_and_consume_candidates<'c>(
         &self,
         channel_patterns: &[(C, P)],
+        continuation: &K,
         comms: &'c [Arc<COMM>],
     ) -> Option<(&'c COMM, Vec<ConsumeCandidate<C, A>>)> {
-        self.get_comm_or_candidate(comms, |comm| self.run_matcher_consume(channel_patterns, comm))
+        self.get_comm_or_candidate(comms, |comm| {
+            self.run_matcher_consume(channel_patterns, continuation, comm)
+        })
     }
 
     fn run_matcher_consume(
         &self,
         channel_patterns: &[(C, P)],
+        continuation: &K,
         comm: &COMM,
     ) -> Option<Vec<ConsumeCandidate<C, A>>> {
         let channel_to_indexed_data_map: HashMap<C, IndexedData<A>> = channel_patterns
@@ -907,15 +915,11 @@ where
             })
             .collect();
 
-        // Replay narrows per-channel data to exactly the datums the recorded
-        // COMM names, so the search is single-candidate per channel and the
-        // guard necessarily holds (play would not have recorded this COMM
-        // otherwise). The predicate is the default-true no-op.
         self.extract_data_candidates(
             &self.matcher,
             channel_patterns,
             &channel_to_indexed_data_map,
-            |_| true,
+            |matched| self.matcher.check_commit(continuation, matched),
         )
     }
 
