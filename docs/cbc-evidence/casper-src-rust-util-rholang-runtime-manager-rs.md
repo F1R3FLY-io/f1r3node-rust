@@ -1,13 +1,75 @@
-# CbC Evidence: casper/src/rust/util/rholang/runtime_manager.rs
+# CbC evidence: replay diagnostics
 
-- **Status:** discharged
-- **Adapter:** rocq-tlc-rust
-- **Commit:** ab431e72c08e09ab6cd42b42844786feb9db4a4b
-- **Verified:** 2026-12-16T04:00:35Z
+Status: discharged. The named maintainer accepted this record at revision `68312594d` on 2026-10-01 (PR #441, comment 5936251202). The artifact bytes changed on 2026-10-02 through the dev merge `369dbfcc4` (`spawn_runtime` result type). The branch change is unchanged, and the acceptance stands for it.
 
-Claim:
+The diagnostic timers must preserve replay results, cache decisions, semaphore ownership, mergeable-channel persistence, and typed errors.
 
-> Equal parent state cache keys preserve the main parent, the multiset of secondary hashes and the snapshot and buffer context.
+The regression tests provide bounded evidence. No formal proof or waiver covers this change.
+
+The earlier embedded verifier returned exit code 3 because Verus was unavailable. This refresh did not rerun formal verification.
+
+A Rust proof specification and implementation connection remain necessary.
+
+The [work log](../work-logs/task-soak-finalization-attribution-2026-09-17.md) records the test commands and verification limits.
+
+```json
+{
+  "schema": "cbc-claim/v1",
+  "claim_id": "PR441-REPLAY-DIAGNOSTICS",
+  "artifact": {
+    "path": "casper/src/rust/util/rholang/runtime_manager.rs",
+    "commit": "42b990dfde6c2dfe59f25a6463fd1709a741039e",
+    "id": "casper-src-rust-util-rholang-runtime-manager-rs",
+    "sha256": "dc895a96ad3e54d246749e3e1a8476e5ad15760233108577daa3e8a99f66ff9b",
+    "working_tree": false,
+    "commit_is_base": false,
+    "accepted_revision": "68312594d6bb48ab6b57f95eb6e03bf7371eb818",
+    "sha256_at_acceptance": "70e0c44b642b35aa0470a021a16bcda3f456ffeafecffd6bdebe627a272f7809"
+  },
+  "claim": "Diagnostic timers preserve replay results, cache decisions, semaphore ownership, mergeable-channel persistence, and typed errors.",
+  "adapter": "embedded",
+  "status": "discharged",
+  "acceptance": {
+    "accepted_by": "jltatbeach",
+    "record": "https://github.com/F1R3FLY-io/f1r3node-rust/pull/441#issuecomment-5936251202",
+    "revision": "68312594d6bb48ab6b57f95eb6e03bf7371eb818",
+    "reviewed_at": "2026-10-01T16:54:31Z",
+    "statement": "I accept casper-src-rust-validate-rs (29dc4691…768) and casper-src-rust-util-rholang-runtime-manager-rs (70e0c44b…809) at 68312594d on the evidence in task-soak-finalization-attribution-2026-09-17.md."
+  },
+  "evidence": {
+    "kind": "bounded-regression-tests",
+    "ref": "docs/work-logs/task-soak-finalization-attribution-2026-09-17.md",
+    "local_report": "target/soak-attribution-evidence/7f0ae8182-20260919-01/report.json",
+    "local_report_sha256": "63f8934c369271eecf104438594a7b4484a10b55174306bc2a4fcbffa29e52d1",
+    "counterexample": null,
+    "detail": "Formal verification is unavailable. Regression tests do not discharge unrestricted semantic equivalence."
+  },
+  "waiver": null,
+  "verified_at": "2026-10-02T14:33:57+00:00",
+  "previous_record": {
+    "path": "docs/cbc-evidence/casper-src-rust-util-rholang-runtime-manager-rs.md",
+    "sha256": "4641696e0c186799ec8c4e41dbb1095c1649dfb6f7a83a6e61d78d3df5e06652",
+    "status": "discharged",
+    "artifact_sha256": "70e0c44b642b35aa0470a021a16bcda3f456ffeafecffd6bdebe627a272f7809"
+  },
+  "refresh": {
+    "date": "2026-10-02",
+    "reason": "The dev merge 369dbfcc4 changed spawn_runtime and spawn_replay_runtime to return Result<RhoRuntimeImpl, CasperError> and made mergeable_tags crate-private. The branch diagnostic timers are unchanged.",
+    "delta_source": "dev fbeb927f8..369dbfcc4 (PR #469, PR #457)",
+    "branch_bytes_unchanged": true,
+    "evidence": {
+      "cargo check --locked -p casper -p node --tests": "ok",
+      "cargo test -p casper --test mod runtime_manager_test": "36 passed",
+      "cargo test -p casper --test mod repeat_deploy": "24 passed",
+      "cargo test -p casper --lib rust::util::rholang::runtime_manager::tests": "5 passed"
+    },
+    "acceptance_scope": "The acceptance of 2026-10-01 covers the branch change. The merged dev bytes are outside the branch scope and carry their own review in PR #469 and PR #457."
+  }
+}
+```
+
+
+## Claim CLAIM-CASPER-PARENT-CACHE-001
 
 ```json
 {
@@ -50,6 +112,44 @@ Claim:
   },
   "evidence_files": {
     "casper/tests/merging/floor_fallback_spec.rs": "1e4bd33e469fa3d1074698628850d7f8f19b13087bf06dc94399c59e3451c9ef"
+  }
+}
+```
+
+
+## Claim CLAIM-REPORT-CAPTURE-001
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/util/rholang/runtime_manager.rs",
+    "commit": "5f8d8dc22",
+    "id": "casper-src-rust-util-rholang-runtime-manager-rs"
+  },
+  "claim": "CLAIM-REPORT-CAPTURE-001 (docs/claims/report-capture-replay-equivalence.md): with report capture on, the validation replay gives the same post-state, mergeable channel data, block hash leaves, error type, and verdict as with report capture off, and a used captured report has the post-state of its block.",
+  "adapter": "embedded",
+  "status": "discharged",
+  "evidence": {
+    "kind": "tla+rocq+bisimilarity",
+    "ref": "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256",
+    "counterexample": null,
+    "detail": "Evidence is the source digest manifest of the Rocq project, the TLA+ model and configurations, and the area README; the Rocq gate checks it. Refutation: TLC 1.7.4 checks ReportCapture.cfg clean (1,032,687 distinct states) and each of five defect configurations fails on its named invariant with exit 12. Construction: Rocq 9.3.0 and coqchk; five MainTheorem theorems are closed under the global context. Binding: rspace++/tests/report_capture_bisim_spec.rs and casper/tests/batch1/report_capture_spec.rs, with three RED controls on production code. The review round of 2026-12-15 bounds the capture buffer by bytes, bounds pending encodes, requires enabled reporting, skips verification without a pre-state, and removes reports by generation; a skipped capture leaves no report, which the model contains. The new tests of that round and the changed skipped-COMM test run in the pull request CI; they were not run locally. The model and the proof did not change. Trusted assumptions A1 to A4 are in the claim. Maintainer acceptance is pending."
+  },
+  "waiver": null,
+  "verified_at": "2026-12-17T10:12:19Z",
+  "claim_id": "CLAIM-REPORT-CAPTURE-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "878b809e-93e7-47d6-a32c-75cef3a41670",
+  "inputs": {
+    "artifact": "casper/src/rust/util/rholang/runtime_manager.rs",
+    "source_sha256": "608dc627a2d520616432444562e27f1662e2032ea8469f9d53fb04dc95faeeaf",
+    "claim": {
+      "path": "docs/claims/report-capture-replay-equivalence.md",
+      "sha256": "6d615e7d375e26b071f9d8f4709176d5c8abdc61dffaa2b5cd5bff576af773a6"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256": "e1c557b0383baf60a9fb5fd60b0d18cdd2f3ad356ab91cc55dab991ae72b4fc3"
   }
 }
 ```

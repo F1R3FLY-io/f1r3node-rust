@@ -240,7 +240,8 @@ checked >"$WORK/pr"
 for config in "$ROOT"/formal/tlaplus/casper_soak/MC_CasperSoakHarness*.cfg \
     "$ROOT"/formal/tlaplus/finalized_floor/MC_ParentStateCache{,_pre_fix}.cfg \
     "$ROOT"/formal/tlaplus/node_observation/MC_*.cfg \
-    "$ROOT"/formal/tlaplus/heartbeat_wake/*.cfg; do
+    "$ROOT"/formal/tlaplus/heartbeat_wake/*.cfg \
+    "$ROOT"/formal/tlaplus/report_capture/*.cfg; do
     entry="$(basename "$(dirname "$config")")/$(basename "$config" .cfg)"
     for tier in full pr; do
         grep -Fxq "$entry" "$WORK/$tier" || fail "The $tier tier omits $entry."

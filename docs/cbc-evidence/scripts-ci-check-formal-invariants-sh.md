@@ -417,3 +417,41 @@ This record retains the Batch E acceptance on dev at `3c6a46d2`. The maintainer 
   }
 }
 ```
+
+
+## Claim CLAIM-REPORT-CAPTURE-REGISTRATION-001
+
+```json
+{
+  "artifact": {
+    "path": "scripts/ci/check-formal-invariants.sh",
+    "commit": "5f8d8dc22",
+    "id": "scripts-ci-check-formal-invariants-sh"
+  },
+  "claim": "CLAIM-REPORT-CAPTURE-REGISTRATION-001 (docs/claims/report-capture-model-registration.md): the TLA+ gate runs the report capture model and its five negative controls in both tiers, the fixture checks both tiers, and the Rocq runner checks the source digest manifest, builds ReportCapture, and counts five closed theorems.",
+  "adapter": "embedded",
+  "status": "discharged",
+  "evidence": {
+    "kind": "gate-run",
+    "ref": "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256",
+    "counterexample": null,
+    "detail": "check-tla-invariants.sh --soak-pr passed 21 clean configurations and 112 negative controls with the report capture entries before the dev merge; the merge added the finalized_floor/MC_ParentStateCache branch next to the report capture branch. test-check-tla-invariants.sh passed. check-formal-invariants.sh --rocq passed with five closed ReportCapture theorems, and a scratch Admitted made it fail. The manifest check passed on the committed sources and failed after one added byte in Capture.v. The full gates after the merge and the manifest check run in the pull request CI. Maintainer acceptance is pending."
+  },
+  "waiver": null,
+  "verified_at": "2026-12-17T10:12:19Z",
+  "claim_id": "CLAIM-REPORT-CAPTURE-REGISTRATION-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "f2dd5300-3d46-45ba-9e92-e6ba9f9154a7",
+  "inputs": {
+    "artifact": "scripts/ci/check-formal-invariants.sh",
+    "source_sha256": "4c81c29d70ac8ef8942b0352e288ebbbbfd07f69b398bc50569a42ec5218dfa9",
+    "claim": {
+      "path": "docs/claims/report-capture-model-registration.md",
+      "sha256": "1c2b1c89563d68900dca761dd30fe58c46f5624e516401473bdb4faa257b9aa9"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256": "e1c557b0383baf60a9fb5fd60b0d18cdd2f3ad356ab91cc55dab991ae72b4fc3"
+  }
+}
+```

@@ -197,6 +197,16 @@ pub struct ApiServer {
     )]
     pub report_cache_retention_blocks: u32,
 
+    #[serde(rename = "report-capture-in-validation", default)]
+    pub report_capture_in_validation: bool,
+
+    #[serde(
+        rename = "report-capture-verify-every",
+        default,
+        deserialize_with = "de_report_capture_verify_every"
+    )]
+    pub report_capture_verify_every: u32,
+
     #[serde(rename = "exploratory-deploy-max-concurrent")]
     pub exploratory_deploy_max_concurrent: usize,
     #[serde(rename = "exploratory-deploy-phlo-limit")]
@@ -542,14 +552,24 @@ where D: serde::Deserializer<'de> {
 
 // The HOCON deserializer casts integers, so a negative or too large value
 // would wrap into the u32 range; read it as i64 and check the range.
-fn de_report_cache_retention<'de, D>(deserializer: D) -> Result<u32, D::Error>
+fn de_checked_u32<'de, D>(deserializer: D, key: &str) -> Result<u32, D::Error>
 where D: serde::Deserializer<'de> {
     use serde::de::Error as _;
     let value = i64::deserialize(deserializer)?;
     u32::try_from(value).map_err(|_| {
         D::Error::custom(format!(
-            "report-cache-retention-blocks must be between 0 and {}, got {value}",
+            "{key} must be between 0 and {}, got {value}",
             u32::MAX
         ))
     })
+}
+
+fn de_report_cache_retention<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where D: serde::Deserializer<'de> {
+    de_checked_u32(deserializer, "report-cache-retention-blocks")
+}
+
+fn de_report_capture_verify_every<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where D: serde::Deserializer<'de> {
+    de_checked_u32(deserializer, "report-capture-verify-every")
 }

@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 261230ca7c4a95466e72078ef4c3272dac2a38c4896b4927a2410025b071b892 # shrinks to deploys = [[Consume { channels: [0, 2], continuation: 0, persist: false }, Consume { channels: [2], continuation: 1, persist: false }, Consume { channels: [2], continuation: 0, persist: false }, Produce { channel: 2, datum: 1, persist: true }], [Produce { channel: 2, datum: 1, persist: true }, Produce { channel: 1, datum: 0, persist: false }, Produce { channel: 0, datum: 1, persist: true }, Consume { channels: [1], continuation: 0, persist: true }]], divergence = Extra { deploy: 2, op: Consume { channels: [1], continuation: 2, persist: false } }
+cc 0a2014852877f98837474c89868edb840f62ae749e9569f005fec28a8293f5f2 # shrinks to deploys = [[Consume { channels: [1], continuation: 0, persist: false }, Produce { channel: 2, datum: 0, persist: false }], [Produce { channel: 2, datum: 0, persist: true }, Produce { channel: 0, datum: 0, persist: true }, Consume { channels: [1, 2], continuation: 1, persist: true }, Consume { channels: [2], continuation: 2, persist: false }]], divergence = None
+cc 996941d51220c966d0134aad57fa5645805b95224507d8eaf61ad1fd3ba67425 # shrinks to deploys = [[Produce { channel: 0, datum: 0, persist: false }], [Consume { channels: [0], continuation: 0, persist: false }]], divergence = None
