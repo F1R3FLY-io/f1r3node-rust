@@ -4483,6 +4483,34 @@ tasks:
     acceptance:
       - "The workflow tests check that cancellation stops the coverage, Casper, and integration gates, including the integration gates for forks."
       - "On active runs, missing required coverage and failed test results still fail their checks."
+  - id: TASK-012-38
+    title: "Preserve capacity failures in soak reports and checkpoints"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/issue-1187-regression
+    pull_request: 1422
+    claimed_by: codex-session-soak-1187
+    claimed_at: 2026-12-18T04:08:25Z
+    notes: "PR #1422 fixes reporting for issue #1187. Cleanup admission accepted all 25 signed artifacts with zero gaps. The cause of the memory increase remains open."
+    acceptance:
+      - "The [soak harness](Glossary.md#soak-harness) reports passive p50 and p95 from current phase logs and compares eligible runs in the same series."
+      - "A failed or cancelled capacity check remains visible in checkpoints, including a recovered checkpoint, and fails the final verdict."
+      - "The maintainer signs the updated [cleanup evidence](designs/soak-cleanup-verification.md#operator-procedure). The cleanup admission check reports zero gaps."
+  - id: TASK-012-39
+    title: "Make the Casper horizon requester test deterministic and handle HTTP 502 in CI"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/1434-make-lfs-fixture-deterministic-harden-502-lychee
+    claimed_by: codex-session-lfs-1434
+    claimed_at: 2026-12-18T16:23:14Z
+    notes:
+      - "Issue #1434 tracks the intermittent truncation assertion in the test from PR #1334."
+      - "On macOS, the test passed 25 consecutive runs. Casper shard 1 of 2 passed all 1,113 tests twice."
+      - "PR #1433 also failed the [Markdown Link Check](ci.md#markdown-link-check) when GitHub returned HTTP 502 twice for PR #940."
+    acceptance:
+      - "The byte limit forces the exporter to omit a requested value. The requester uses the last path of that page to retrieve it."
+      - "The test verifies all imported values and passes repeatedly in isolation and in the Casper test shard."
+      - "The workflow test verifies that both link checks accept HTTP 502 and reject HTTP 404 and 500."
 ---
 ```
 

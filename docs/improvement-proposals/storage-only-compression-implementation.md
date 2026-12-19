@@ -150,13 +150,14 @@ The wrapper exposes itself through `as_any`, not its LMDB backend.
 Optimized callers therefore cannot downcast through it and write unencoded values accidentally.
 The history and roots stores remain unwrapped, preserving their existing atomic checkpoint publication path.
 
-Cold-GC sweep uses a history-module-only adapter method to scan the physical backend.
-The sweep uses keys and reference counts, not decoded leaf values.
-This avoids codec waits and hash checks while the existing exclusive prune guard is held.
-The backend still copies physical values through its existing paged interface.
+The cold-store sweep scans the physical backend with `scan_key_page`, which returns keys without values.
+The wrapper delegates `scan_key_page` to its backend, so the sweep decodes no rows.
+This avoids codec waits and hash checks while the exclusive prune guard is held.
+A cold key is live when a trie node that the history pass marked holds the key as a leaf value.
+The sweep deletes the keys outside that mark.
+It deletes nothing when the mark reached a trie node that the history store does not hold.
 
 No public raw-store accessor or change to canonical `scan_page` is introduced.
-Retention preconditions, key normalization, paging, deletion rules, and guard ownership remain unchanged.
 Corrupt unreferenced rows can be deleted without decoding.
 Referenced corrupt rows remain stored and still fail value reads.
 
