@@ -2176,7 +2176,7 @@ fn asked_for(
     use casper::rust::errors::CasperError;
 
     match verdict {
-        Either::Left(BlockError::Undecidable(hash)) => Some(hash.clone()),
+        Either::Left(BlockError::Undecidable(hash, _)) => Some(hash.clone()),
         Either::Left(BlockError::BlockException(CasperError::BlockNotHeld(hash, _))) => {
             Some(hash.clone())
         }
