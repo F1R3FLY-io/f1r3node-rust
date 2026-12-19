@@ -20,7 +20,9 @@ use models::rust::casper::protocol::casper_message::{
 use models::rust::casper::protocol::packet_type_tag::encoded_block_message_packet;
 use rspace_plus_plus::rspace::errors::RadixTreeError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
+use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::{
+    BoundedPage, RSpaceExporterItems,
+};
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
 use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::mpsc;
@@ -490,6 +492,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                         req.start_path,
                         req.skip,
                         req.take,
+                        req.max_bytes,
                     )
                     .await
                 } else {
@@ -1063,6 +1066,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         start_path: Vec<(Blake2b256Hash, Option<u8>)>,
         skip: i32,
         take: i32,
+        max_bytes: u64,
     ) -> Result<(), CasperError> {
         if !(0..=STORE_ITEMS_REQUEST_MAX_PAGE).contains(&skip)
             || !(1..=STORE_ITEMS_REQUEST_MAX_PAGE).contains(&take)
@@ -1103,7 +1107,13 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         let (_permit, export) = match tokio::task::spawn_blocking(move || {
             (
                 permit,
-                RSpaceExporterItems::get_history_and_data(exporter, export_path, skip, take),
+                RSpaceExporterItems::get_history_and_data_within(
+                    exporter,
+                    export_path,
+                    skip,
+                    take,
+                    max_bytes,
+                ),
             )
         })
         .await
@@ -1119,8 +1129,12 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             }
         };
 
-        let (history, data) = match export {
-            Ok(items) => items,
+        let BoundedPage {
+            history,
+            data,
+            page_take,
+        } = match export {
+            Ok(page) => page,
             // Issue #1157: a `MissingNode` on an export walk means the
             // responder's retention sweep has deleted the trie subtree the
             // joiner's start_path descends into. Reply with an explicit
@@ -1179,6 +1193,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                 .into_iter()
                 .map(|(k, v)| (k, prost::bytes::Bytes::from(v)))
                 .collect(),
+            page_take: page_take.unwrap_or(0),
         };
         let resp_proto = resp.to_proto();
 

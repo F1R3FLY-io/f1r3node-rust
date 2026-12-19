@@ -7,12 +7,10 @@ use blake2::digest::consts::U32;
 use blake2::{Blake2b, Digest};
 use serde::{Deserialize, Serialize};
 use shared::rust::ByteBuffer;
-use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError, StorePage};
+use shared::rust::store::key_value_store::{KeyPage, KeyValueStore, KvStoreError, StorePage};
 use shared::rust::store::lmdb_key_value_store::LmdbKeyValueStore;
 
-use super::cold_gc::{ColdGc, SweepReport};
 use super::history_repository_impl::CheckpointLeaf;
-use crate::rspace::errors::HistoryError;
 
 const MAGIC: [u8; 8] = *b"F1CLZ4\0\0";
 const HEADER_LEN: usize = 60;
@@ -395,10 +393,6 @@ impl ColdStoreCodec {
         Ok(canonical)
     }
 
-    pub(super) fn sweep_unreferenced(&self, gc: &dyn ColdGc) -> Result<SweepReport, HistoryError> {
-        gc.sweep(self.inner.as_ref())
-    }
-
     pub(super) fn put_checkpoint_if_absent(
         &self,
         leaves: Vec<CheckpointLeaf>,
@@ -552,6 +546,10 @@ impl KeyValueStore for ColdStoreCodec {
             rows,
             next: page.next,
         })
+    }
+
+    fn scan_key_page(&self, after: Option<&[u8]>, limit: usize) -> Result<KeyPage, KvStoreError> {
+        self.inner.scan_key_page(after, limit)
     }
 
     fn clone_box(&self) -> Box<dyn KeyValueStore> { Box::new(self.clone()) }
