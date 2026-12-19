@@ -40,6 +40,7 @@ use crate::rust::engine::snapshot_chunk_wire::{
 };
 use crate::rust::engine::state_export_limiter::{
     StateExportLimiter, MAX_PENDING_REQUESTS_PER_PEER, QUEUED_STREAM_BYTES_BUDGET,
+    QUEUED_STREAM_BYTES_PER_PEER,
 };
 use crate::rust::engine::wal_payload_wire::{
     handle_get_wal_payload_request, handle_has_wal_payload_request,
@@ -1081,7 +1082,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             return Ok(());
         }
 
-        let Some(_slot) = self.state_export_limiter.reserve(&peer) else {
+        let Some(slot) = self.state_export_limiter.reserve(&peer) else {
             tracing::warn!(
                 %peer,
                 max = MAX_PENDING_REQUESTS_PER_PEER,
@@ -1089,15 +1090,21 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             );
             return Ok(());
         };
-        let Some(permit) = self
+        let admitted = self
             .state_export_limiter
-            .acquire(|| self.transport.queued_stream_bytes())
-            .await
-        else {
+            .acquire(
+                &slot,
+                || self.transport.queued_stream_bytes(),
+                || self.transport.peer_stream_queue(&peer).bytes,
+                || self.transport.reserve_stream_slot(&peer),
+            )
+            .await?;
+        let Some((permit, queue_slot)) = admitted else {
             tracing::warn!(
                 %peer,
                 budget = QUEUED_STREAM_BYTES_BUDGET,
-                "Outgoing stream queue stayed over its byte budget; ignoring StoreItemsMessageRequest"
+                peer_budget = QUEUED_STREAM_BYTES_PER_PEER,
+                "Outgoing stream queue stayed full; ignoring StoreItemsMessageRequest"
             );
             return Ok(());
         };
@@ -1167,7 +1174,12 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                     retention_floor,
                 };
                 self.transport
-                    .stream_message_to_peer(&self.conf, &peer, Arc::new(resp.to_proto()))
+                    .stream_message_in_slot(
+                        &self.conf,
+                        &peer,
+                        Arc::new(resp.to_proto()),
+                        queue_slot,
+                    )
                     .await?;
                 return Ok(());
             }
@@ -1198,7 +1210,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         let resp_proto = resp.to_proto();
 
         self.transport
-            .stream_message_to_peer(&self.conf, &peer, Arc::new(resp_proto))
+            .stream_message_in_slot(&self.conf, &peer, Arc::new(resp_proto), queue_slot)
             .await?;
 
         if self.casper.casper_shard_conf().enable_history_pruning {
