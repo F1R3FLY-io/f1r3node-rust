@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use mettail_elab::canonical::RhoValue;
 use mettail_grammar_core::DynamicValue;
@@ -17,21 +18,23 @@ use mettail_rholang_codegen::{
 };
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
-use models::rhoapi::{Par, TaggedContinuation};
+use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::rholang::implicits::GPrivateBuilder;
 use models::rust::utils::{new_boundvar_par, new_etuple_par};
 use prost::Message;
+use rspace_plus_plus::rspace::guard_pass::{GuardVerdict, GuardWork};
+use rspace_plus_plus::rspace::hot_store::HotStore;
 
 use super::accounting::cost_accounting::CostAccounting;
 use super::accounting::costs::{boolean_and_cost, boolean_or_cost, match_steps_cost, Cost};
-use super::accounting::rev_stack::CellStore;
+use super::accounting::rev_stack::{CellStore, HotStoreCells};
 use super::env::Env;
 use super::f1r3lang_ddl::{
     category, parse_term_template, template_ground_term, theory_tag_label, InstalledTheory,
     ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
 use super::f1r3lang_theory_store::{stored_theory, StoredTheory};
-use super::guard::{Decide, Decision, Expressions, Verdict};
+use super::guard::{self, Decide, Decision, Expressions, Verdict};
 use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
 use super::rho_type::{RhoByteArray, RhoList, RhoNumber, RhoString};
 use super::substitute::{Substitute, SubstituteTrait};
@@ -646,6 +649,83 @@ impl Decide for Guards<'_> {
             self.expressions.decide(condition, candidate, budget)
         }
     }
+}
+
+tokio::task_local! {
+    static CELLS: Option<HotStoreCells>;
+}
+
+static IMAGES: LazyLock<LogicImages> = LazyLock::new(LogicImages::new);
+
+type Cells = Arc<Box<dyn HotStore<Par, BindPattern, ListParWithRandom, TaggedContinuation>>>;
+
+pub async fn with_cells<F: Future>(cells: Option<Cells>, operation: F) -> F::Output {
+    CELLS.scope(cells.map(HotStoreCells), operation).await
+}
+
+pub fn decide(
+    continuation: &TaggedContinuation,
+    matched: &[ListParWithRandom],
+    budget: &Cost,
+) -> Option<Decision> {
+    CELLS
+        .try_with(|cells| {
+            cells.as_ref().map(|cells| {
+                guard::decide_by(
+                    &Guards::of_continuation(continuation, cells, &IMAGES),
+                    continuation,
+                    matched,
+                    budget,
+                )
+            })
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| guard::decide(continuation, matched, budget))
+}
+
+fn stopped_by_budget(
+    continuation: &TaggedContinuation,
+    matched: &[ListParWithRandom],
+    stopped: &Decision,
+    budget: i64,
+) -> bool {
+    let is_where =
+        guard::of_continuation(continuation).is_some_and(|guard| is_where_guard(guard.condition));
+    if !is_where {
+        return true;
+    }
+    match decide(continuation, matched, &guard::unlimited()) {
+        Some(whole) => {
+            !(whole.verdict == Verdict::Undecided
+                && whole.cost.value <= budget
+                && whole.cost.value == stopped.cost.value)
+        }
+        None => true,
+    }
+}
+
+pub fn work(
+    continuation: &TaggedContinuation,
+    matched: &[ListParWithRandom],
+    budget: i64,
+) -> Option<GuardWork> {
+    if !guard::charges(continuation) {
+        return None;
+    }
+    let decision = decide(continuation, matched, &Cost::create(budget, "guard budget"))?;
+    let verdict = match decision.verdict {
+        Verdict::Holds => GuardVerdict::Holds,
+        Verdict::DoesNotHold => GuardVerdict::DoesNotHold,
+        Verdict::Undecided if stopped_by_budget(continuation, matched, &decision, budget) => {
+            GuardVerdict::Undecided
+        }
+        Verdict::Undecided => GuardVerdict::DoesNotHold,
+    };
+    Some(GuardWork {
+        verdict,
+        phlo: decision.cost.value,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

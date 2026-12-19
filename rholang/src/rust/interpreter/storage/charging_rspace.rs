@@ -92,6 +92,21 @@ impl ChargingRSpace {
             }
         }
 
+        #[cfg(feature = "f1r3lang-ddl")]
+        impl<T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>> ChargingRSpace<T> {
+            async fn with_theories<F: std::future::Future>(&self, operation: F) -> F::Output {
+                crate::rust::interpreter::f1r3lang_oslf::with_cells(self.space.hot_store(), operation)
+                    .await
+            }
+        }
+
+        #[cfg(not(feature = "f1r3lang-ddl"))]
+        impl<T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>> ChargingRSpace<T> {
+            async fn with_theories<F: std::future::Future>(&self, operation: F) -> F::Output {
+                operation.await
+            }
+        }
+
         #[async_trait]
         impl<T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>>
             ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation> for ChargingRSpace<T>
@@ -122,10 +137,10 @@ impl ChargingRSpace {
 
                 let id = consume_id_bytes(&continuation)?;
                 if self.cost.storage_left_in_space().is_some() {
-                    let consume_res = self.metered(
+                    let consume_res = self.metered(self.with_theories(
                         self.space
                             .consume(channels, patterns, continuation, persist, peeks),
-                    )
+                    ))
                     .await?;
                     match consume_res.as_ref() {
                         Some((cont, data_list)) => {
@@ -144,10 +159,10 @@ impl ChargingRSpace {
                     }
                     return Ok(consume_res);
                 }
-                let consume_res = self.metered(
+                let consume_res = self.metered(self.with_theories(
                     self.space
                         .consume(channels, patterns, continuation, persist, peeks),
-                )
+                ))
                 .await?;
 
                 handle_result(
@@ -185,9 +200,9 @@ impl ChargingRSpace {
                             .charge_reserving(produce_storage.clone(), reserve)?;
                     }
                     with_rule(&self.cost, |rule| rule.announce_datum(&id, seal::current()));
-                    let produce_res = self.metered(
+                    let produce_res = self.metered(self.with_theories(
                         self.space.produce(channel, data, persist),
-                    )
+                    ))
                     .await?;
                     match produce_res.as_ref() {
                         Some((cont, data_list, _)) => left_in_space_match(
@@ -222,9 +237,9 @@ impl ChargingRSpace {
                 }
 
                 let id = data.random_state.clone();
-                let produce_res = self.metered(
+                let produce_res = self.metered(self.with_theories(
                     self.space.produce(channel, data, persist),
-                )
+                ))
                 .await?;
                 handle_result(
                     produce_res
@@ -377,7 +392,8 @@ impl ChargingRSpace {
                 pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
                 term_log: std::ops::Range<usize>,
             ) -> Result<Vec<GuardDebit<TaggedContinuation>>, RSpaceError> {
-                self.space.guard_replay(pre_state, term_log).await
+                self.with_theories(self.space.guard_replay(pre_state, term_log))
+                    .await
             }
 
             async fn is_replay(&self) -> bool { self.space.is_replay().await }
