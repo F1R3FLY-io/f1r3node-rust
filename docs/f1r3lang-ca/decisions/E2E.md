@@ -165,6 +165,11 @@ results on `1d177f1` above stand as early evidence.
 | B6 (util) | `0fe7a26` | 130 | 0 | 3 | 17 min |
 | B4 (engine) | `0fe7a26` | 159 | 0 | 0 | 13 min |
 | B7 (genesis) | `0fe7a26` | 120 | 1 | 0 | 35 min |
+| B8 (slashing a to h) | `0fe7a26` | 126 | 0 | 0 | 17 min |
+| B9 (slashing i to p) | `0fe7a26` | 104 | 0 | 0 | 17 min |
+| B10 (slashing q to z) | `0fe7a26` | 98 | 0 | 0 | 2 min |
+
+Not yet run at `0fe7a26`: B1, B2, B3, and the deploy/admission set.
 
 At `0fe7a26` the binary has 1,523 tests; 1,277 are outside the
 deploy/admission set, which was not run again at this head. The ignored tests
