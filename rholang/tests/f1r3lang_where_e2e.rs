@@ -21,9 +21,9 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
     ParserImageCache, ReflectionAllowance, RuntimeTemplatePiece,
 };
 use rholang::rust::interpreter::f1r3lang_oslf::{
-    lower_where, BoundVariable, Formulae, LogicImages, Span, SurfaceCondition,
-    SurfaceMatches, SurfacePiece, SurfaceTemplate, TheoryLogic, Unresolved, WhereCause, WhereGuard,
-    WhereTheory, WhereVerdict,
+    lower_where, BoundVariable, Formulae, LogicImages, Span, SurfaceCondition, SurfaceMatches,
+    SurfacePiece, SurfaceTemplate, TheoryLogic, Unresolved, WhereCause, WhereGuard, WhereTheory,
+    WhereVerdict,
 };
 use rholang::rust::interpreter::f1r3lang_theory_store::{lookup_theory, StoredTheory};
 use rholang::rust::interpreter::guard::{self, Decide, Decision, Verdict};
@@ -430,9 +430,7 @@ fn pattern(text: &str) -> String {
 }
 
 fn receive(theory: &str, sort: &str, condition: &str) -> String {
-    format!(
-        r#"for (@{theory}:{sort}`${{c}}{PAD}` <- s where {condition}) {{ @"{FIRED}"!(true) }}"#
-    )
+    format!(r#"for (@{theory}:{sort}`${{c}}{PAD}` <- s where {condition}) {{ @"{FIRED}"!(true) }}"#)
 }
 
 fn takes(term: &str, mark: &str) -> String {
@@ -957,7 +955,11 @@ async fn a_withheld_rule_gives_does_not_hold_below_the_budget() {
     );
     pair.step(&withheld_receive("stop"), 4, &[]).await;
     let sent = pair.step(&pull("send-go"), 5, &[]).await;
-    assert_eq!(pair.fired().await, 1, "the rule that is served has a witness");
+    assert_eq!(
+        pair.fired().await,
+        1,
+        "the rule that is served has a witness"
+    );
     assert!(sent.comms >= 2);
 }
 
