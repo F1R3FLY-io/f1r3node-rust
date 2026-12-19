@@ -6,6 +6,7 @@ pub mod logging;
 pub mod rspace;
 pub mod search_charge;
 pub mod guard_pass;
+pub mod guard_walk;
 mod space_matcher;
 mod striped_locks;
 pub mod checkpoint;

@@ -340,6 +340,14 @@ pub trait ISpace<
         term_log: std::ops::Range<usize>,
     ) -> Result<Vec<crate::rspace::search_charge::SearchWork>, RSpaceError>;
 
+    async fn guard_replay(
+        &self,
+        _pre_state: &SoftCheckpoint<C, P, A, K>,
+        _term_log: std::ops::Range<usize>,
+    ) -> Result<Vec<crate::rspace::guard_walk::GuardDebit<K>>, RSpaceError> {
+        Ok(Vec::new())
+    }
+
     async fn is_replay(&self) -> bool;
 
     async fn update_produce(&self, produce: Produce) -> ();
