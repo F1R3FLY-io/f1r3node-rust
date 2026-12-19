@@ -67,6 +67,30 @@ false the assertion fails (run once to check, then restored).
   `merging/f1r3lang_theory_install_spec.rs`.
 - No where clause and no modal condition.
 
+## 4a. The same program under the v6 executor, with a second named wallet
+
+`on_the_v6_executor::a_program_with_binder_terms_sealed_with_a_second_wallet_runs_and_replays`
+is in the same file. It does not use the casper test network. It uses the v6
+`EnvelopeExecutor` on a protocol 7 genesis, as the tests in `casper/tests/v6`
+do, with its own copy of their small rig.
+
+- Block 1 installs `Lambda`. The block is admitted, runs, binds the theory,
+  and replays to the same root.
+- Block 2 runs the program. Its send of the term and its receive by the term
+  pattern stand in a region sealed by the deployer and a cosigner,
+  `{% .. %}[d (*) c]`. The three later receives are outside the seal.
+- The test requires: the gate admits the deploy and commits both wallets; the
+  run does not fail and merges; the four channels hold what the casper test
+  requires of them, the match up to renaming of bound variables included; the
+  cosigner's wallet is charged and its balance falls by exactly that charge;
+  the settlement is balanced; replay gives the same root and the same
+  settlement.
+
+The gate reads the deploy from its skeleton (Session A, `G-1.md`). The seal
+`[d (*) c]` is the form G-1's own shard test uses with a theory that has no
+binder; this test adds the binder theory and the read-back of the results.
+Not covered: a region sealed by the cosigner alone, and a where guard.
+
 ## 5. The casper tests, run by hand
 
 These branches have no CI, so the suites are run by hand before hand-off.
@@ -127,6 +151,16 @@ are diagnostics, soaks and one heavy build test. All are ignored in the source.
 These batches are for finding real failures early. The sign-off run is on
 Meredith's machine. Integration moved past `1d177f1` while the batches ran;
 the batches stay on the `1d177f1` build.
+
+### 5.3a Restart at a later head
+
+Integration moved while B1 to B3 ran, so the batches are run again on a build
+of a later head, `v6` and `util` first. The patterns of 5.2 are unchanged; the
+number of tests in a batch can differ, because the head has more tests. The
+results on `1d177f1` above stand as early evidence.
+
+| Batch | Commit | Passed | Failed | Ignored | Time |
+| --- | --- | --- | --- | --- | --- |
 
 ### 5.4 Failures that are timeouts: to confirm on a faster machine
 
