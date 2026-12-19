@@ -787,3 +787,22 @@ fn a_hole_may_be_written_with_its_sort() {
     assert_eq!(rule("new s : T in { for(@T:X`${a:Y:Z}` <- s) { Nil } }"), 7);
     assert_eq!(rule("new s : T in { for(@T:X`${:Y}` <- s) { Nil } }"), 7);
 }
+
+#[test]
+fn a_where_condition_under_a_membrane_is_left_to_its_own_check_and_its_seal_is_not() {
+    passes("new s : T, t in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[t]) { Nil } }");
+    assert_eq!(
+        rule("new s : T in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[s]) { Nil } }"),
+        5
+    );
+    assert_eq!(
+        rule("new s : T in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[c]) { Nil } }"),
+        4
+    );
+    assert_eq!(
+        rule(
+            "new s : T in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[# { s!(T:X`a`) }]) { Nil } }"
+        ),
+        8
+    );
+}

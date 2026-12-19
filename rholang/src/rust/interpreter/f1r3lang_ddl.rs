@@ -72,6 +72,12 @@ pub use mettail_rholang_codegen::{FltHole, FltPatternReflection, GroundTerm};
 const LANGUAGE_CAPABILITY_ABI: &str = "mettail-language-capability/1";
 const LANGUAGE_POLICY_FINGERPRINT: [u8; 32] = [0; 32];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuleTable {
+    pub rules: usize,
+    pub label_bytes: usize,
+}
+
 pub struct InstalledTheory {
     table: InstalledLanguageTable,
     grant: InstalledLanguageGrant,
@@ -83,6 +89,18 @@ pub struct InstalledTheory {
 impl InstalledTheory {
     pub fn label(&self) -> &str {
         &self.label
+    }
+
+    pub fn rule_table(&self) -> RuleTable {
+        RuleTable {
+            rules: self.grammar.productions.len(),
+            label_bytes: self
+                .grammar
+                .productions
+                .iter()
+                .map(|production| production.label.len())
+                .sum(),
+        }
     }
 }
 

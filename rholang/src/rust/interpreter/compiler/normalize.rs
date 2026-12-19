@@ -211,6 +211,14 @@ fn normalize_ann_proc_level<'ast>(
         })
     }
 
+    #[cfg(feature = "f1r3lang-ddl")]
+    if let Some(lowered) = super::where_check::lowered_for(proc) {
+        return Ok(ProcVisitOutputs {
+            par: models::rust::rholang::implicits::concatenate_pars(input.par, lowered),
+            free_map: input.free_map,
+        });
+    }
+
     match &proc.proc {
         Proc::Foreach { .. } => Err(InterpreterError::NormalizerError(
             "foreach is not supported".to_string(),

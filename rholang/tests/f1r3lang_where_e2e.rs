@@ -519,17 +519,101 @@ async fn a_condition_written_in_source_guards_a_receive_end_to_end() {
     fires_exactly_when_the_condition_holds().await;
 }
 
+fn under_t1() -> String {
+    receive(NAME, "Pattern", &format!("{{% {RETURNS_YES} %}}[t1]"))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_membrane_on_the_condition_is_not_compiled_yet() {
+async fn a_condition_under_a_membrane_is_charged_to_its_seal_and_not_to_the_deployer() {
+    let mut pair = Pair::new().await;
+    let theory = install(&mut pair).await;
+    let guard = theory.guard();
+    let does_not_hold = checker_cost(&pair, &guard, &theory.term("Pattern", "."));
+    let holds = checker_cost(&pair, &guard, &theory.term("Pattern", ".*"));
+    assert!(does_not_hold.cost.value > 0 && holds.cost.value > 0);
+
+    let stored = pair.step(&waiting(under_t1()), 2, &[]).await;
+    assert!(stored.charges.is_empty());
+    assert_eq!(stored.work, 0);
+
+    let first = pair.step(&pull("send-any"), 3, &[]).await;
+    assert_eq!(pair.fired().await, 0, "the condition does not hold on `.`");
+    assert_eq!(first.comms, 1, "only the trigger");
+    assert_eq!(first.charges.len(), 1);
+    assert!(!first.charges[0].starved);
+    assert_eq!(first.charges[0].phlo, does_not_hold.cost.value);
+    assert_eq!(
+        first.work, does_not_hold.cost.value as u64,
+        "the seal t1 pays for the check"
+    );
+
+    let second = pair.step(&pull("send-star"), 4, &[]).await;
+    assert_eq!(pair.fired().await, 1, "the condition holds on `.*`");
+    assert_eq!(second.comms, 2, "the trigger and the receive");
+    assert_eq!(second.charges.len(), 1);
+    assert_eq!(second.charges[0].phlo, holds.cost.value);
+    assert_eq!(second.work, holds.cost.value as u64);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_condition_with_no_membrane_is_charged_to_no_seal() {
     let mut pair = Pair::new().await;
     install(&mut pair).await;
-    let condition = format!("{{% {RETURNS_YES} %}}[t1]");
+    pair.step(&waiting(receive(NAME, "Pattern", RETURNS_YES)), 2, &[])
+        .await;
+    let sent = pair.step(&pull("send-star"), 3, &[]).await;
+    assert_eq!(pair.fired().await, 1);
+    assert_eq!(sent.charges.len(), 1);
+    assert!(sent.charges[0].phlo > 0);
+    assert_eq!(sent.work, 0, "with no membrane the deploy pays");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_underfunded_seal_starves_the_receive_and_it_fires_when_refunded() {
+    let mut pair = Pair::new().await;
+    let theory = install(&mut pair).await;
+    let guard = theory.guard();
+    let star = theory.term("Pattern", ".*");
+    let whole = checker_cost(&pair, &guard, &star).cost.value;
+    let funds = whole / 2;
+    let (stopped, spent) = where_check(&pair, &guard, &star, funds);
+    assert_eq!(
+        stopped,
+        WhereVerdict::Undecided(WhereCause::Checker(Cause::Budget))
+    );
+    assert!(spent > 0 && spent <= funds);
+
+    pair.step(&waiting(under_t1()), 2, &[]).await;
+    pair.funds = funds as u64;
+    let short = pair.step(&pull("send-star"), 3, &[]).await;
+    assert_eq!(pair.fired().await, 0, "t1 cannot cover the check");
+    assert_eq!(short.comms, 1, "only the trigger");
+    assert_eq!(short.charges.len(), 1);
+    assert!(short.charges[0].starved);
+    assert_eq!(
+        short.charges[0].phlo, spent,
+        "at the cost the checker reports"
+    );
+
+    pair.funds = 1_000_000;
+    let funded = pair.step(&pull("send-star-again"), 4, &[]).await;
+    assert_eq!(pair.fired().await, 1, "refunded, the receive takes a term");
+    assert_eq!(funded.comms, 2, "the trigger and the receive");
+    assert!(funded.charges.iter().all(|charge| !charge.starved));
+    assert!(funded.work > 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_membrane_keeps_the_refusals_of_the_condition_inside_it() {
+    let mut pair = Pair::new().await;
+    install(&mut pair).await;
+    let mixed = format!("{{% {RETURNS_YES} and 1 == 1 %}}[t1]");
     let refused = pair
-        .attempt(&waiting(receive(NAME, "Pattern", &condition)), 2, &[])
+        .attempt(&waiting(receive(NAME, "Pattern", &mixed)), 2, &[])
         .await;
     assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
     assert!(
-        refused.errors[0].contains("Sort error (rule 4)"),
+        refused.errors[0].contains("mixed guard"),
         "{}",
         refused.errors[0]
     );
