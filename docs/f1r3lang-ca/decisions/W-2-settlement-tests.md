@@ -46,3 +46,36 @@ fills the record). The fifth fails because replay does not read the record
    replay compares that cost, the test must also lower it.
 4. **The deploy's limit is 100,000.** At 1,000 the deployer's own five sends
    run out of phlo.
+
+## The early-starvation fixture, corrected (2026-12-19)
+
+Session C ran the six tests on a trial merge of W-2 (`7a9b228`), this branch
+and G-1. Five passed. The early-starvation test failed on its own fixture, for
+three reasons that Session C found:
+
+- it cut `deploy_log` and left `user_log` at its old range;
+- it kept the recorded cost of the run that made the COMM;
+- it halved the phlo, and a stop is valid only at an operation boundary.
+
+The fixture no longer forges a record by hand. It signs one deploy and plays
+it twice: once where the seal's wallet covers the guard, and once on a second
+shard where that wallet holds one unit less than the guard's cost times the
+price. The second play is a true starved run, so its record has a consistent
+log, range and cost and stops at an operation boundary. The test replays that
+record on the funded state. This is choice 3 above, replaced.
+
+The assertions are the same: the replay is valid, the seal's wallet pays the
+declared phlo times the price, `fired` holds no datum, and the root differs
+from the root of the true play. Two are added: the true play is not starved
+and does fire, and the record does declare starvation with less than the true
+cost.
+
+Run on the trial merge of W-2 `7a9b228`, this branch and G-1 `1c8cd43`, with
+the feature on: 6 passed. In that run the guard's true cost is 23, the wallet
+of the short play holds 68 at price 3, and the record stops at 11.
+
+Session C's two shape changes need no change here: an arrival with no work at
+a starved receive has no entry (the later-arrival test already requires no
+record there), and the surface of a `[t1]` debit has owner t1 with the
+envelope and price of the receive's record (the tests read debits by t1's
+wallet).

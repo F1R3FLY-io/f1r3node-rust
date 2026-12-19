@@ -276,23 +276,33 @@ async fn an_underfunded_receive_is_drained_and_starved_and_a_later_arrival_charg
 async fn a_record_that_declares_starvation_early_replays_with_the_smaller_charge_and_no_comm() {
     let (alice, carol, proposer) = (party(), party(), party());
     let price = 3;
-    let (rm, pre) = shard(&[(&alice, 1_000_000), (&carol, 100_000)]).await;
+    let carol_funds: u64 = 100_000;
+    let deploy = cosigned(FUNDED, 1, &alice, &carol, LIMIT, price);
+    let (rm, pre) = shard(&[(&alice, 1_000_000), (&carol, carol_funds as u128)]).await;
     let executor = EnvelopeExecutor::new(rm.clone(), 2);
     let played = executor
-        .execute(&pre, vec![cosigned(FUNDED, 1, &alice, &carol, LIMIT, price)], block_data(&proposer))
+        .execute(&pre, vec![deploy.clone()], block_data(&proposer))
         .await
         .expect("the block executes");
     let true_cost = charged_phlo(&played.processed);
+    assert!(guard_charges(&played.processed).iter().all(|charge| !charge.starved));
+    assert_eq!(count_at(&rm, &played.settled_root, "fired").await, 1);
 
-    let mut recorded = played.processed.clone();
-    let arrival = first_charged_arrival(&recorded[0].deploy_log);
-    recorded[0].deploy_log.truncate(arrival + 1);
-    for charge in charges_of(&mut recorded[0].deploy_log[arrival]).iter_mut() {
-        charge.phlo /= 2;
-        charge.starved = true;
-    }
+    let short_funds = (true_cost * price as u64).saturating_sub(1);
+    let (short_rm, short_pre) =
+        shard(&[(&alice, 1_000_000), (&carol, short_funds as u128)]).await;
+    let short = EnvelopeExecutor::new(short_rm.clone(), 2)
+        .execute(&short_pre, vec![deploy], block_data(&proposer))
+        .await
+        .expect("the same deploy executes where the seal's wallet holds less");
+    let recorded = short.processed.clone();
+    assert!(
+        guard_charges(&recorded).iter().any(|charge| charge.starved),
+        "the record declares starvation: {:?}",
+        guard_charges(&recorded)
+    );
     let declared = charged_phlo(&recorded);
-    assert!(declared < true_cost);
+    assert!(declared < true_cost, "the record stops before the true cost: {declared} < {true_cost}");
 
     let replayed = executor
         .replay(&pre, recorded, &played.gate.entries, block_data(&proposer))
@@ -301,7 +311,10 @@ async fn a_record_that_declares_starvation_early_replays_with_the_smaller_charge
     assert_eq!(paid(&replayed, &carol), declared * price as u64, "the smaller charge is the one drawn");
     assert_eq!(count_at(&rm, &replayed.settled_root, "fired").await, 0, "the COMM did not happen");
     assert_ne!(replayed.settled_root, played.settled_root);
-    assert_eq!(balance(&rm, &replayed.settled_root, &carol).await, 100_000 - declared * price as u64);
+    assert_eq!(
+        balance(&rm, &replayed.settled_root, &carol).await,
+        carol_funds - declared * price as u64
+    );
 }
 
 #[tokio::test]
