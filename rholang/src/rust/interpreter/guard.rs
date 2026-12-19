@@ -272,12 +272,23 @@ pub fn budget(
     continuation: &TaggedContinuation,
     meter: Option<&MembraneMeter>,
 ) -> Result<Option<i64>, RevStackError> {
+    budget_within(continuation, meter, None)
+}
+
+pub fn budget_within(
+    continuation: &TaggedContinuation,
+    meter: Option<&MembraneMeter>,
+    phlo_left_on_the_counter: Option<i64>,
+) -> Result<Option<i64>, RevStackError> {
     let (Some(meter), Some(record)) = (meter, payer_record(continuation)?) else {
         return Ok(None);
     };
     let price = record.price();
-    if price == 0 || !meter.gates(&record) {
+    if price == 0 {
         return Ok(None);
+    }
+    if !meter.gates(&record) {
+        return Ok(phlo_left_on_the_counter.map(|left| left.max(0)));
     }
     let phlo = seal::purse_of(&record.owner)
         .iter()
@@ -316,7 +327,8 @@ pub fn arrival_budget(continuation: &TaggedContinuation) -> GuardBudget {
     if is_reissue() {
         return GuardBudget::NotAnArrival;
     }
-    match budget(continuation, seal::meter().as_deref()) {
+    let left = LEDGER.try_with(|cost| cost.get().value).ok();
+    match budget_within(continuation, seal::meter().as_deref(), left) {
         Ok(None) => GuardBudget::Unbounded,
         Ok(Some(phlo)) => GuardBudget::Phlo(phlo),
         Err(_) => GuardBudget::Phlo(0),
@@ -674,6 +686,9 @@ mod tests {
         assert_eq!(budget(&unsealed, Some(&meter(&[]))), Ok(None));
         let ungated = sealed_by(9, 3, equals(bound(0), int(1)));
         assert_eq!(budget(&ungated, Some(&meter(&[]))), Ok(None));
+        assert_eq!(budget_within(&ungated, Some(&meter(&[])), Some(40)), Ok(Some(40)));
+        assert_eq!(budget_within(&ungated, Some(&meter(&[])), Some(-3)), Ok(Some(0)));
+        assert_eq!(budget_within(&unsealed, Some(&meter(&[])), Some(40)), Ok(None));
     }
 
     #[test]

@@ -37,6 +37,16 @@ impl Funding for Limit {
     }
 }
 
+struct OwnWallet;
+
+impl Funding for OwnWallet {
+    fn gates(&self, record: &SealRecord) -> bool {
+        matches!(record.owner, WalletOwner::Unforgeable(_))
+    }
+
+    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { RICH }
+}
+
 fn limit(phlo: u64) -> Arc<Limit> { Arc::new(Limit(AtomicU64::new(phlo))) }
 
 fn env() -> HashMap<String, Par> {
@@ -54,13 +64,17 @@ fn env() -> HashMap<String, Par> {
 fn phlo() -> Cost { Cost::create(i64::MAX, "guard replay spec".to_string()) }
 
 async fn prepare(runtime: &RhoRuntimeImpl, seed: u8, meter: Arc<MembraneMeter>) {
+    prepare_at(runtime, seed, meter, 1).await
+}
+
+async fn prepare_at(runtime: &RhoRuntimeImpl, seed: u8, meter: Arc<MembraneMeter>, price: u64) {
     runtime
         .set_deploy_data(DeployData {
             timestamp: 1,
             deployer_id: PublicKey::from_bytes(&ALICE),
             deploy_id: vec![seed],
             cosigners: vec![],
-            phlo_price: 1,
+            phlo_price: price,
             phlo_limit: 1_000_000,
         })
         .await;
@@ -147,6 +161,63 @@ impl Pair {
             source: source.to_string(),
             seed,
         }
+    }
+
+    async fn play_within(
+        &mut self,
+        source: &str,
+        seed: u8,
+        price: u64,
+        counter: i64,
+    ) -> Result<Played, (Played, String)> {
+        prepare_at(&self.play, seed, MembraneMeter::play(Arc::new(OwnWallet)), price).await;
+        let result = self
+            .play
+            .evaluate(
+                source,
+                Cost::create(counter, "guard replay spec".to_string()),
+                env(),
+                Blake2b512Random::create_from_bytes(&[seed]),
+            )
+            .await
+            .expect("play runs");
+        let played = Played {
+            log: self.play.take_event_log().await,
+            work: guard_work(&self.play),
+            source: source.to_string(),
+            seed,
+        };
+        match result.errors.is_empty() {
+            true => Ok(played),
+            false => Err((played, format!("{:?}", result.errors))),
+        }
+    }
+
+    async fn replay_within(
+        &mut self,
+        played: &Played,
+        price: u64,
+        counter: i64,
+    ) -> Result<(), String> {
+        prepare_at(&self.replay, played.seed, MembraneMeter::replay(Arc::new(OwnWallet)), price)
+            .await;
+        let result = replay_charged(
+            &mut self.replay,
+            played.log.clone(),
+            &played.source,
+            Cost::create(counter, "guard replay spec".to_string()),
+            env(),
+            Blake2b512Random::create_from_bytes(&[played.seed]),
+        )
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+        if !result.errors.is_empty() {
+            return Err(format!("the term failed: {:?}", result.errors));
+        }
+        self.replay
+            .check_replay_data()
+            .await
+            .map_err(|error| format!("{error:?}"))
     }
 
     async fn replay(&mut self, played: &Played, log: Log, funds: u64) -> Result<u64, String> {
@@ -424,3 +495,113 @@ async fn an_arrival_at_a_starved_receive_with_an_empty_payer_records_nothing_and
         .expect_err("replay refuses an entry that records nothing");
     assert!(error.contains("SearchMismatch"), "{error}");
 }
+
+const OWN: &str = r#"for(@r <- @"c" where r == 1) { @"fired"!(true) }"#;
+
+async fn after(receive: &str, price: u64) -> Pair {
+    let mut pair = Pair::new().await;
+    let played = pair
+        .play_within(receive, 1, price, i64::MAX)
+        .await
+        .map_err(|(_, error)| error)
+        .expect("the receive is issued");
+    pair.replay_within(&played, price, i64::MAX)
+        .await
+        .expect("the receive replays");
+    pair.same_state(1).await;
+    pair
+}
+
+async fn smallest_counter_for_the_send(receive: &str, price: u64) -> i64 {
+    for counter in 1..400 {
+        let mut pair = after(receive, price).await;
+        if pair.play_within(SEND_1, 2, price, counter).await.is_ok() {
+            return counter;
+        }
+    }
+    panic!("no counter below 400 lets the send run");
+}
+
+#[tokio::test]
+async fn a_deploy_whose_own_wallet_pays_a_guard_is_stopped_at_its_own_limit() {
+    let enough = smallest_counter_for_the_send(OWN, 1).await;
+    let mut stopped = None;
+    for counter in (1..enough).rev() {
+        let mut pair = after(OWN, 1).await;
+        if let Err((played, error)) = pair.play_within(SEND_1, 2, 1, counter).await {
+            if charges(&played.log).iter().any(|charge| charge.starved) {
+                stopped = Some((pair, played, error, counter));
+                break;
+            }
+        }
+    }
+    let (mut pair, played, error, counter) =
+        stopped.expect("below its limit the deploy's own guard starves");
+    let record = charges(&played.log);
+    assert_eq!(record.len(), 1);
+    assert!(record[0].phlo <= counter, "{:?} within {counter}", record[0]);
+    assert_eq!(comms(&played.log), 0);
+    assert!(error.contains("OutOfPhlogistons"), "{error}");
+    assert_eq!(pair.fired("fired").await, 0);
+
+    let replayed = pair
+        .replay_within(&played, 1, counter)
+        .await
+        .expect_err("the term runs out of phlo in replay as it did in play");
+    assert!(
+        replayed.starts_with("the term failed") && replayed.contains("OutOfPhlogistons"),
+        "the walk accepts the record and the term fails as in play: {replayed}"
+    );
+
+    let mut pair = after(OWN, 1).await;
+    let funded = pair
+        .play_within(SEND_1, 2, 1, enough)
+        .await
+        .map_err(|(_, error)| error)
+        .expect("the send runs at its limit");
+    assert!(!charges(&funded.log)[0].starved);
+    pair.replay_within(&funded, 1, enough)
+        .await
+        .expect("the record replays as valid");
+    pair.same_state(2).await;
+    assert_eq!(pair.fired("fired").await, 1);
+}
+
+#[tokio::test]
+async fn the_counter_does_not_bound_a_guard_with_a_separate_payer() {
+    let counter = smallest_counter_for_the_send(ONE, 1).await;
+    let mut pair = after(ONE, 1).await;
+    let played = pair
+        .play_within(SEND_1, 2, 1, counter)
+        .await
+        .map_err(|(_, error)| error)
+        .expect("the send runs inside its limit");
+    let record = charges(&played.log);
+    assert_eq!(record.len(), 1);
+    assert!(!record[0].starved, "{:?}", record[0]);
+    pair.replay_within(&played, 1, counter)
+        .await
+        .expect("the record replays as valid");
+    pair.same_state(2).await;
+    assert_eq!(pair.fired("fired").await, 1);
+}
+
+#[tokio::test]
+async fn at_price_zero_the_counter_does_not_bound_the_guard() {
+    let counter = smallest_counter_for_the_send(OWN, 0).await;
+    let mut pair = after(OWN, 0).await;
+    let played = pair
+        .play_within(SEND_1, 2, 0, counter)
+        .await
+        .map_err(|(_, error)| error)
+        .expect("the send runs inside its limit");
+    let record = charges(&played.log);
+    assert_eq!(record.len(), 1);
+    assert!(!record[0].starved, "{:?}", record[0]);
+    pair.replay_within(&played, 0, counter)
+        .await
+        .expect("the record replays as valid");
+    pair.same_state(2).await;
+    assert_eq!(pair.fired("fired").await, 1);
+}
+
