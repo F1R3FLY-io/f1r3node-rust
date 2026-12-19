@@ -65,6 +65,15 @@ the two stores are different.
   `merging/f1r3lang_theory_install_spec.rs`.
 - No where clause and no modal condition.
 
-## 5. Figures
+## 5. Open item: the rest of the casper tests
+
+The admission change was run against the casper unit tests (1,050 passed) and
+the 244 casper integration tests whose names contain `deploy`, `admission` or
+`admit` (241 passed, 3 ignored in the source). The other 1,266 casper
+integration tests were not run. The manager accepted this for the merge into
+`f1r3lang-ca/integration`. Running them is a condition for anything leaving
+the `f1r3lang-ca` branches.
+
+## 6. Figures
 
 In this harness the install deploy costs 3,728 and the program deploy 10,995.
