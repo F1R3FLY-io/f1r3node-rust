@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use crypto::rust::public_key::PublicKey;
+use mettail_oslf_image::Cause;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{
     BindPattern, GDeployerId, GUnforgeable, ListParWithRandom, Par, TaggedContinuation,
@@ -21,7 +22,8 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 };
 use rholang::rust::interpreter::f1r3lang_oslf::{
     is_where_guard, lower_where, BoundVariable, Formulae, LogicImages, Span, SurfaceCondition,
-    SurfaceMatches, SurfacePiece, SurfaceTemplate, TheoryLogic, WhereTheory,
+    SurfaceMatches, SurfacePiece, SurfaceTemplate, TheoryLogic, Unresolved, WhereCause, WhereGuard,
+    WhereTheory, WhereVerdict,
 };
 use rholang::rust::interpreter::f1r3lang_theory_store::{lookup_theory, StoredTheory};
 use rholang::rust::interpreter::guard::{self, Decide, Decision, Verdict};
@@ -123,6 +125,7 @@ struct Pair {
     play: Side,
     replay: Side,
     checkpoints: bool,
+    funds: u64,
 }
 
 struct Played {
@@ -188,6 +191,7 @@ impl Pair {
             play: Side { runtime: play },
             replay: Side { runtime: replay },
             checkpoints: true,
+            funds: 1_000_000,
         };
         let root = pair.play.runtime.create_checkpoint().await.root;
         pair.replay.runtime.reset(&root).await.unwrap();
@@ -195,7 +199,7 @@ impl Pair {
     }
 
     async fn step(&mut self, source: &str, seed: u8, extra: &[(&str, Par)]) -> Played {
-        let funds = 1_000_000;
+        let funds = self.funds;
         self.play
             .prepare(seed, MembraneMeter::play(limit(funds)))
             .await;
@@ -277,6 +281,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 struct Theory {
+    name: String,
     stored: StoredTheory,
     parser: Arc<InstalledTheory>,
     logic: Arc<TheoryLogic>,
@@ -329,15 +334,19 @@ impl Theory {
             },
             span: AT,
         };
+        self.lowered("Pattern", matches)
+    }
+
+    fn lowered(&self, sort: &str, matches: SurfaceMatches) -> Par {
         let theory = WhereTheory {
-            name: NAME,
+            name: &self.name,
             hash: self.stored.hash,
             parser: &self.parser,
             logic: &self.logic,
         };
         let bound = [BoundVariable {
             name: "c".to_string(),
-            sort: "Pattern".to_string(),
+            sort: sort.to_string(),
             index: 0,
         }];
         lower_where(&theory, &bound, &matches)
@@ -349,14 +358,18 @@ impl Theory {
 const INSTALL_SEED: u8 = 1;
 
 async fn install(pair: &mut Pair) -> Theory {
+    install_theory(pair, NAME, REGEX).await
+}
+
+async fn install_theory(pair: &mut Pair, name: &str, theory: &str) -> Theory {
     let source = format!(
         r#"new install(`rho:f1r3lang:theory:install`), ack in {{
-             install!("{NAME}", "{}".hexToBytes(), *ack) | for (@_ <- ack) {{ Nil }}
+             install!("{name}", "{}".hexToBytes(), *ack) | for (@_ <- ack) {{ Nil }}
            }}"#,
-        hex(REGEX.as_bytes())
+        hex(theory.as_bytes())
     );
     pair.step(&source, INSTALL_SEED, &[]).await;
-    let stored = lookup_theory(&pair.play.cells(), NAME)
+    let stored = lookup_theory(&pair.play.cells(), name)
         .expect("the store is well formed")
         .expect("the theory is bound");
     let parser = ParserImageCache::new()
@@ -366,6 +379,7 @@ async fn install(pair: &mut Pair) -> Theory {
         .logic(&stored)
         .expect("the logic image builds");
     Theory {
+        name: name.to_string(),
         stored,
         parser,
         logic,
@@ -568,4 +582,177 @@ async fn the_theory_is_read_from_the_state_a_soft_checkpoint_revert_leaves() {
     assert_eq!(sent.comms, 1);
     let (play, replay) = pair.roots().await;
     assert_eq!(play, replay);
+}
+
+fn where_check(pair: &Pair, guard: &Par, datum: &Par, budget: i64) -> (WhereVerdict, i64) {
+    let cells = pair.play.cells();
+    let images = LogicImages::new();
+    Formulae {
+        store: &cells,
+        images: &images,
+    }
+    .check(
+        guard,
+        std::slice::from_ref(datum),
+        &Cost::create(budget, "budget"),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_theory_the_guard_does_not_hold_at_no_cost_and_replay_accepts() {
+    let mut pair = Pair::new().await;
+    let (empty, _) = pair.roots().await;
+    let theory = install(&mut pair).await;
+    let guard = theory.guard();
+    let star = theory.term("Pattern", ".*");
+    pair.reset_both(&empty).await;
+
+    assert_eq!(
+        where_check(&pair, &guard, &star, i64::MAX),
+        (
+            WhereVerdict::Undecided(WhereCause::Unresolved(Unresolved::Theory)),
+            0
+        )
+    );
+    pair.step(RECEIVE, 2, &[(GUARD_URI, guard.clone())]).await;
+    let sent = pair.send(&star, 3).await;
+    assert_eq!(pair.fired().await, 0);
+    assert_eq!(sent.comms, 0);
+    assert_eq!(sent.charges.len(), 1);
+    assert_eq!((sent.charges[0].phlo, sent.charges[0].starved), (0, false));
+    assert_eq!(sent.work, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_budget_stop_starves_the_receive_and_replays() {
+    let mut pair = Pair::new().await;
+    let theory = install(&mut pair).await;
+    let guard = theory.guard();
+    let star = theory.term("Pattern", ".*");
+    let whole = checker_cost(&pair, &guard, &star).cost.value;
+    let funds = whole / 2;
+    let (stopped, spent) = where_check(&pair, &guard, &star, funds);
+    assert_eq!(
+        stopped,
+        WhereVerdict::Undecided(WhereCause::Checker(Cause::Budget))
+    );
+    assert!(spent <= funds);
+
+    pair.step(RECEIVE, 2, &[(GUARD_URI, guard.clone())]).await;
+    pair.funds = funds as u64;
+    let short = pair.send(&star, 3).await;
+    println!(
+        "underfunded: charges {:?} work {}",
+        short.charges, short.work
+    );
+    assert_eq!(pair.fired().await, 0, "the payer cannot cover the check");
+    assert_eq!(short.comms, 0);
+    assert_eq!(short.charges.len(), 1);
+    assert!(short.charges[0].starved);
+    assert_eq!(short.charges[0].phlo, spent);
+
+    pair.funds = 1_000_000;
+    let funded = pair.send(&star, 4).await;
+    println!(
+        "funded again: charges {:?} work {} comms {}",
+        funded.charges, funded.work, funded.comms
+    );
+    assert_eq!(
+        pair.fired().await,
+        1,
+        "funded again, the receive takes a term"
+    );
+    assert_eq!(funded.comms, 1);
+}
+
+const WITHHELD: &str = include_str!("f1r3lang_oslf/withheld.theory");
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withheld_rule_gives_does_not_hold_below_the_budget() {
+    let mut pair = Pair::new().await;
+    let theory = install_theory(&mut pair, "Withheld", WITHHELD).await;
+    assert!(theory
+        .logic
+        .image
+        .rules
+        .iter()
+        .any(|rule| rule.withheld.is_some()));
+    let template = |text: &str| SurfaceTemplate {
+        theory: "Withheld".to_string(),
+        sort: "Proc".to_string(),
+        pieces: vec![SurfacePiece::Text(text.to_string())],
+        span: AT,
+    };
+    let steps_to = |text: &str| SurfaceMatches {
+        subject: "c".to_string(),
+        condition: SurfaceCondition::Modality {
+            context: None,
+            threshold: None,
+            body: Box::new(SurfaceCondition::Template(template(text))),
+            span: AT,
+        },
+        span: AT,
+    };
+    let go = theory.term("Proc", "go");
+
+    let no_witness = theory.lowered("Proc", steps_to("wrap(stop)"));
+    let (verdict, cost) = where_check(&pair, &no_witness, &go, 1_000_000);
+    assert_eq!(
+        verdict,
+        WhereVerdict::Undecided(WhereCause::Checker(Cause::WithheldRule))
+    );
+    assert!(cost > 0 && cost < 1_000_000);
+
+    pair.step(RECEIVE, 2, &[(GUARD_URI, no_witness.clone())])
+        .await;
+    let sent = pair.send(&go, 3).await;
+    println!(
+        "withheld rule: charges {:?} work {}",
+        sent.charges, sent.work
+    );
+    assert_eq!(pair.fired().await, 0);
+    assert_eq!(sent.comms, 0);
+    assert_eq!(sent.charges.len(), 1);
+    assert_eq!(
+        (sent.charges[0].phlo, sent.charges[0].starved),
+        (cost, false)
+    );
+    assert_eq!(sent.work, cost as u64);
+
+    let witness = theory.lowered("Proc", steps_to("stop"));
+    assert_eq!(
+        where_check(&pair, &witness, &go, 1_000_000).0,
+        WhereVerdict::Holds
+    );
+}
+
+#[test]
+#[should_panic(expected = "a where-guard was decided with no theory store in scope")]
+fn a_where_guard_decided_with_no_store_in_scope_is_an_error() {
+    let guard = WhereGuard {
+        theory: [1; 32],
+        image: [2; 32],
+        subject: 0,
+        captures: vec![],
+        written: vec![],
+    }
+    .to_par();
+    let continuation = TaggedContinuation {
+        guard: Some(guard),
+        ..Default::default()
+    };
+    let _ =
+        rholang::rust::interpreter::f1r3lang_oslf::decide(&continuation, &[], &guard::unlimited());
+}
+
+#[test]
+fn an_expression_guard_needs_no_store_in_scope() {
+    let continuation = TaggedContinuation {
+        guard: Some(rholang::rust::interpreter::rho_type::RhoBoolean::create_par(true)),
+        ..Default::default()
+    };
+    let decision =
+        rholang::rust::interpreter::f1r3lang_oslf::decide(&continuation, &[], &guard::unlimited())
+            .expect("the continuation has a guard");
+    assert_eq!(decision.verdict, Verdict::Holds);
 }

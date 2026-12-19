@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use mettail_elab::canonical::RhoValue;
 use mettail_grammar_core::DynamicValue;
 use mettail_oslf_image::{
-    generate, Checker, Condition, CostSchedule, Engine, Label, Literal, LogicDeclaration,
+    generate, Cause, Checker, Condition, CostSchedule, Engine, Label, Literal, LogicDeclaration,
     LogicImage, Matching, ResolvedLabel, Sort, Sorted, SortedCondition, Term, TypedVariable,
     Verdict as Checked, Written,
 };
@@ -18,6 +18,7 @@ use mettail_rholang_codegen::{
 };
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
+use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::rholang::implicits::GPrivateBuilder;
 use models::rust::utils::{new_boundvar_par, new_etuple_par};
@@ -333,7 +334,7 @@ impl Engine for NodeEngine<'_> {
         };
         let pattern = number_wildcards(&pattern.substitute(&known), &mut 0);
         if pattern.repeated_variable().is_some() {
-            return (Matching::LimitReached, 0);
+            return (Matching::Unserved, 0);
         }
         let mut names = Vec::new();
         variables_of(&pattern, &mut names);
@@ -341,13 +342,13 @@ impl Engine for NodeEngine<'_> {
         let (Some(pattern), Some(subject)) =
             (ground_term(&pattern), reflect_term(self.label, subject))
         else {
-            return (Matching::LimitReached, 0);
+            return (Matching::Unserved, 0);
         };
         let Ok(reflected) = reflect_flt_pattern(&pattern, &holes, self.label) else {
-            return (Matching::LimitReached, 0);
+            return (Matching::Unserved, 0);
         };
         if !reflected.linearity_guards.is_empty() {
-            return (Matching::LimitReached, 0);
+            return (Matching::Unserved, 0);
         }
         let limit = usize::try_from(step_limit).unwrap_or(usize::MAX);
         let budget = StepBudget::new(limit);
@@ -370,7 +371,7 @@ impl Engine for NodeEngine<'_> {
                 .get(level)
                 .and_then(|par| stored_term(self.label, par));
             let Some(term) = term else {
-                return (Matching::LimitReached, steps);
+                return (Matching::Unserved, steps);
             };
             found.push((name.clone(), term));
         }
@@ -542,11 +543,27 @@ pub struct Formulae<'a> {
     pub images: &'a LogicImages,
 }
 
-fn no_decision() -> Decision {
-    Decision {
-        verdict: Verdict::Undecided,
-        cost: Cost::create(0, "where condition"),
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unresolved {
+    Guard,
+    Theory,
+    Image,
+    Condition,
+    Engine,
+    Candidate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhereCause {
+    Unresolved(Unresolved),
+    Checker(Cause),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhereVerdict {
+    Holds,
+    DoesNotHold,
+    Undecided(WhereCause),
 }
 
 pub struct Resolved {
@@ -558,28 +575,38 @@ pub struct Resolved {
 }
 
 impl Formulae<'_> {
-    pub fn resolve(&self, guard: &Par, candidate: &[Par]) -> Option<Resolved> {
-        let guard = recognise(guard)?;
+    pub fn resolve(&self, guard: &Par, candidate: &[Par]) -> Result<Resolved, Unresolved> {
+        let guard = recognise(guard).ok_or(Unresolved::Guard)?;
         let logic = self
             .images
             .logic_by_hash(self.store, &guard.theory)
-            .ok()??;
+            .ok()
+            .flatten()
+            .ok_or(Unresolved::Theory)?;
         if logic.digest != guard.image {
-            return None;
+            return Err(Unresolved::Image);
         }
-        let condition = self.images.sorted(&guard.theory, &logic, &guard.written)?;
+        let condition = self
+            .images
+            .sorted(&guard.theory, &logic, &guard.written)
+            .ok_or(Unresolved::Condition)?;
         if unserved(&logic.image, &condition).is_some() {
-            return None;
+            return Err(Unresolved::Engine);
         }
         let label = theory_tag_label(&guard.theory);
-        let term = |index: usize| stored_term(&label, candidate.get(index)?);
+        let term = |index: usize| {
+            candidate
+                .get(index)
+                .and_then(|par| stored_term(&label, par))
+                .ok_or(Unresolved::Candidate)
+        };
         let subject = term(guard.subject)?;
         let captures = guard
             .captures
             .iter()
-            .map(|(name, index)| Some((name.clone(), term(*index)?)))
-            .collect::<Option<Vec<_>>>()?;
-        Some(Resolved {
+            .map(|(name, index)| Ok((name.clone(), term(*index)?)))
+            .collect::<Result<Vec<_>, Unresolved>>()?;
+        Ok(Resolved {
             label,
             logic,
             condition,
@@ -587,12 +614,16 @@ impl Formulae<'_> {
             captures,
         })
     }
-}
 
-impl Decide for Formulae<'_> {
-    fn decide(&self, condition: &Par, candidate: &[Par], budget: &Cost) -> Decision {
-        let Some(resolved) = self.resolve(condition, candidate) else {
-            return no_decision();
+    pub fn check(&self, guard: &Par, candidate: &[Par], budget: &Cost) -> (WhereVerdict, i64) {
+        let resolved = match self.resolve(guard, candidate) {
+            Ok(resolved) => resolved,
+            Err(unresolved) => {
+                return (
+                    WhereVerdict::Undecided(WhereCause::Unresolved(unresolved)),
+                    0,
+                )
+            }
         };
         let schedule = NodeSchedule {
             label: &resolved.label,
@@ -612,13 +643,25 @@ impl Decide for Formulae<'_> {
             &resolved.captures,
             budget,
         );
+        let verdict = match verdict {
+            Checked::Holds => WhereVerdict::Holds,
+            Checked::DoesNotHold => WhereVerdict::DoesNotHold,
+            Checked::Undecided(cause) => WhereVerdict::Undecided(WhereCause::Checker(cause)),
+        };
+        (verdict, i64::try_from(cost).unwrap_or(i64::MAX))
+    }
+}
+
+impl Decide for Formulae<'_> {
+    fn decide(&self, condition: &Par, candidate: &[Par], budget: &Cost) -> Decision {
+        let (verdict, cost) = self.check(condition, candidate, budget);
         Decision {
             verdict: match verdict {
-                Checked::Holds => Verdict::Holds,
-                Checked::DoesNotHold => Verdict::DoesNotHold,
-                Checked::Undecided => Verdict::Undecided,
+                WhereVerdict::Holds => Verdict::Holds,
+                WhereVerdict::Undecided(WhereCause::Checker(Cause::Budget)) => Verdict::Undecided,
+                WhereVerdict::DoesNotHold | WhereVerdict::Undecided(_) => Verdict::DoesNotHold,
             },
-            cost: Cost::create(i64::try_from(cost).unwrap_or(i64::MAX), "where condition"),
+            cost: Cost::create(cost, "where condition"),
         }
     }
 }
@@ -663,12 +706,21 @@ pub async fn with_cells<F: Future>(cells: Option<Cells>, operation: F) -> F::Out
     CELLS.scope(cells.map(HotStoreCells), operation).await
 }
 
+fn receive_name(continuation: &TaggedContinuation) -> String {
+    let id = match continuation.tagged_cont.as_ref() {
+        Some(TaggedCont::ParBody(body)) => body.random_state.clone(),
+        Some(TaggedCont::ScalaBodyRef(reference)) => reference.to_be_bytes().to_vec(),
+        None => Vec::new(),
+    };
+    id.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub fn decide(
     continuation: &TaggedContinuation,
     matched: &[ListParWithRandom],
     budget: &Cost,
 ) -> Option<Decision> {
-    CELLS
+    let in_scope = CELLS
         .try_with(|cells| {
             cells.as_ref().map(|cells| {
                 guard::decide_by(
@@ -680,30 +732,25 @@ pub fn decide(
             })
         })
         .ok()
-        .flatten()
-        .unwrap_or_else(|| guard::decide(continuation, matched, budget))
-}
-
-fn stopped_by_budget(
-    continuation: &TaggedContinuation,
-    matched: &[ListParWithRandom],
-    stopped: &Decision,
-    budget: i64,
-) -> bool {
+        .flatten();
+    if let Some(decision) = in_scope {
+        return decision;
+    }
     let is_where =
         guard::of_continuation(continuation).is_some_and(|guard| is_where_guard(guard.condition));
-    if !is_where {
-        return true;
+    if is_where {
+        let receive = receive_name(continuation);
+        tracing::error!(
+            receive = %receive,
+            "{WHERE_WITHOUT_CELLS} {receive}"
+        );
+        debug_assert!(false, "{WHERE_WITHOUT_CELLS} {receive}");
     }
-    match decide(continuation, matched, &guard::unlimited()) {
-        Some(whole) => {
-            !(whole.verdict == Verdict::Undecided
-                && whole.cost.value <= budget
-                && whole.cost.value == stopped.cost.value)
-        }
-        None => true,
-    }
+    guard::decide(continuation, matched, budget)
 }
+
+pub const WHERE_WITHOUT_CELLS: &str =
+    "a where-guard was decided with no theory store in scope, for the receive";
 
 pub fn work(
     continuation: &TaggedContinuation,
@@ -714,16 +761,12 @@ pub fn work(
         return None;
     }
     let decision = decide(continuation, matched, &Cost::create(budget, "guard budget"))?;
-    let verdict = match decision.verdict {
-        Verdict::Holds => GuardVerdict::Holds,
-        Verdict::DoesNotHold => GuardVerdict::DoesNotHold,
-        Verdict::Undecided if stopped_by_budget(continuation, matched, &decision, budget) => {
-            GuardVerdict::Undecided
-        }
-        Verdict::Undecided => GuardVerdict::DoesNotHold,
-    };
     Some(GuardWork {
-        verdict,
+        verdict: match decision.verdict {
+            Verdict::Holds => GuardVerdict::Holds,
+            Verdict::DoesNotHold => GuardVerdict::DoesNotHold,
+            Verdict::Undecided => GuardVerdict::Undecided,
+        },
         phlo: decision.cost.value,
     })
 }

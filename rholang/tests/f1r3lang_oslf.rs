@@ -26,7 +26,8 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 use rholang::rust::interpreter::f1r3lang_oslf::{
     is_where_guard, lower_where, recognise, reflect_term, stored_term, where_guard_tag,
     BoundVariable, Formulae, Guards, LogicImages, NodeSchedule, Span, SurfaceCondition,
-    SurfaceMatches, SurfacePiece, SurfaceTemplate, TheoryLogic, WhereGuard, WhereTheory,
+    SurfaceMatches, SurfacePiece, SurfaceTemplate, TheoryLogic, Unresolved, WhereCause, WhereGuard,
+    WhereTheory, WhereVerdict,
 };
 use rholang::rust::interpreter::f1r3lang_theory_store::{lookup_theory, StoredTheory};
 use rholang::rust::interpreter::guard::{decide_by, Decide, Decision, Expressions, Verdict};
@@ -327,7 +328,7 @@ impl Installed {
         match verdict {
             Checked::Holds => Verdict::Holds,
             Checked::DoesNotHold => Verdict::DoesNotHold,
-            Checked::Undecided => Verdict::Undecided,
+            Checked::Undecided(_) => Verdict::Undecided,
         }
     }
 
@@ -395,7 +396,7 @@ fn decided(verdict: Verdict, cost: i64) -> Decision {
     }
 }
 
-const NO_DECISION: (Verdict, i64) = (Verdict::Undecided, 0);
+const NO_DECISION: (Verdict, i64) = (Verdict::DoesNotHold, 0);
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stored_terms_read_back_and_reflect_alike() {
@@ -522,7 +523,7 @@ async fn a_where_guard_is_ground_data_read_back_exactly() {
     let subject = [i.stored("Pattern", ".*"), i.stored("NFrames", "nNil")];
     assert_eq!(
         i.decide(&by_hand, &subject, AMPLE),
-        decided(Verdict::Undecided, 0)
+        decided(Verdict::DoesNotHold, 0)
     );
     let as_expression =
         Expressions::default().decide(&by_hand, &subject, &Cost::create(AMPLE, "budget"));
@@ -694,7 +695,7 @@ async fn verdict_and_cost_for_each_tier() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn no_decision_at_no_cost_when_the_guard_cannot_be_checked() {
+async fn a_guard_that_cannot_be_checked_does_not_hold_at_no_cost_and_names_its_cause() {
     let i = installed().await;
     let subject = i.stored("Computation", "forkYes");
     let good = i.guard(0, &[], "Computation", pat("(ForkYes)"));
@@ -702,70 +703,100 @@ async fn no_decision_at_no_cost_when_the_guard_cannot_be_checked() {
         i.decide(&good, &[subject.clone()], AMPLE),
         decided(Verdict::Holds, 0)
     );
-    let no_decision = decided(NO_DECISION.0, NO_DECISION.1);
     let mut read = recognise(&good).expect("the guard reads");
-
-    assert_eq!(
-        i.decide(&RhoBoolean::create_par(true), &[subject.clone()], AMPLE),
-        no_decision
-    );
-    assert_eq!(i.decide(&good, &[], AMPLE), no_decision, "no subject");
-    assert_eq!(
-        i.decide(
-            &good,
-            &[RhoString::create_par("forkYes".to_string())],
-            AMPLE
-        ),
-        no_decision,
-        "the subject is not a term of the theory"
-    );
     let unknown = WhereGuard {
         theory: [7; 32],
         ..read.clone()
     };
-    assert_eq!(
-        i.decide(&unknown.to_par(), &[subject.clone()], AMPLE),
-        no_decision
-    );
     let other_image = WhereGuard {
         image: [7; 32],
         ..read.clone()
     };
-    assert_eq!(
-        i.decide(&other_image.to_par(), &[subject.clone()], AMPLE),
-        no_decision
-    );
     read.written.pop();
-    assert_eq!(
-        i.decide(&read.to_par(), &[subject.clone()], AMPLE),
-        no_decision
+    let graded = Condition::Graded(
+        mettail_oslf_image::Label::Tau,
+        "1/2".to_string(),
+        Box::new(Condition::True),
     );
-
-    let ill_sorted = i.guard(0, &[], "Computation", pat("(PFail)"));
-    assert_eq!(
-        i.decide(&ill_sorted, &[subject.clone()], AMPLE),
-        no_decision
-    );
-    let graded = i.guard(
-        0,
-        &[],
-        "Computation",
-        Condition::Graded(
-            mettail_oslf_image::Label::Tau,
-            "1/2".to_string(),
-            Box::new(Condition::True),
+    let not_a_term = RhoString::create_par("forkYes".to_string());
+    let cases: Vec<(&str, Par, Vec<Par>, Unresolved)> = vec![
+        (
+            "not a where-guard",
+            RhoBoolean::create_par(true),
+            vec![subject.clone()],
+            Unresolved::Guard,
         ),
-    );
-    assert_eq!(i.decide(&graded, &[subject.clone()], AMPLE), no_decision);
-    let missing_capture = i.guard(0, &[("K", "NFrames", 3)], "Computation", pat("(ForkYes)"));
-    assert_eq!(
-        i.decide(&missing_capture, &[subject.clone()], AMPLE),
-        no_decision
-    );
-
-    let pattern = i.stored("Pattern", ".|.");
-    let twice = i.guard(0, &[], "Pattern", pat("(PAlt P P)"));
-    assert_eq!(i.decide(&twice, &[pattern], AMPLE), no_decision);
+        ("no subject", good.clone(), vec![], Unresolved::Candidate),
+        (
+            "not a term",
+            good.clone(),
+            vec![not_a_term],
+            Unresolved::Candidate,
+        ),
+        (
+            "no such theory",
+            unknown.to_par(),
+            vec![subject.clone()],
+            Unresolved::Theory,
+        ),
+        (
+            "another image",
+            other_image.to_par(),
+            vec![subject.clone()],
+            Unresolved::Image,
+        ),
+        (
+            "unreadable bytes",
+            read.to_par(),
+            vec![subject.clone()],
+            Unresolved::Condition,
+        ),
+        (
+            "ill sorted",
+            i.guard(0, &[], "Computation", pat("(PFail)")),
+            vec![subject.clone()],
+            Unresolved::Condition,
+        ),
+        (
+            "graded",
+            i.guard(0, &[], "Computation", graded),
+            vec![subject.clone()],
+            Unresolved::Condition,
+        ),
+        (
+            "missing capture",
+            i.guard(0, &[("K", "NFrames", 3)], "Computation", pat("(ForkYes)")),
+            vec![subject.clone()],
+            Unresolved::Candidate,
+        ),
+        (
+            "a variable twice",
+            i.guard(0, &[], "Pattern", pat("(PAlt P P)")),
+            vec![i.stored("Pattern", ".|.")],
+            Unresolved::Engine,
+        ),
+    ];
+    let formulae = Formulae {
+        store: &i.cells,
+        images: &i.images,
+    };
+    for (what, guard, candidate, cause) in cases {
+        assert_eq!(
+            formulae.check(&guard, &candidate, &Cost::create(AMPLE, "budget")),
+            (WhereVerdict::Undecided(WhereCause::Unresolved(cause)), 0),
+            "{what}"
+        );
+        assert_eq!(
+            i.decide(&guard, &candidate, AMPLE),
+            decided(Verdict::DoesNotHold, 0),
+            "{what}"
+        );
+        assert_eq!(
+            i.decide(&guard, &candidate, 0),
+            decided(Verdict::DoesNotHold, 0),
+            "{what}, with no budget"
+        );
+    }
 }
 
 const AT: Span = Span { start: 0, end: 0 };
