@@ -325,6 +325,19 @@ impl TheoryLookup for Only {
     fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
         Ok((name == "SystemF").then(|| self.0.clone()))
     }
+
+    fn sort_order(
+        &self,
+        name: &str,
+    ) -> Result<Option<Arc<rholang::rust::interpreter::f1r3lang_holes::SortOrder>>, String> {
+        use rholang::rust::interpreter::f1r3lang_ddl::theory_install_outcome;
+        use rholang::rust::interpreter::f1r3lang_holes::SortOrder;
+        if name != "SystemF" {
+            return Ok(None);
+        }
+        let stored = theory_install_outcome("SystemF", SYSTEM_F.as_bytes())?;
+        Ok(Some(Arc::new(SortOrder::of_theory(&stored)?)))
+    }
 }
 
 fn compile_with(per_byte: ReflectionAllowance, source: &str) -> Result<Par, InterpreterError> {
@@ -1079,4 +1092,111 @@ fn the_fixed_part_of_a_conversion_grows_with_the_theorys_constructors() {
     }
     assert!(hundred.work <= base.work);
     assert!(four_hundred.work > base.work + 3 * CONVERSION_ALLOWANCE_PER_BYTE.work);
+}
+
+const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
+const OVERLOADED: &str = include_str!("f1r3lang_oslf/overloaded.theory");
+
+async fn run_installed(
+    theories: &'static [(&'static str, &'static str)],
+    source: &str,
+    channels: &'static [&'static str],
+) -> (EvaluateResult, Vec<usize>) {
+    let source = source.to_string();
+    let mut outcome = None;
+    let slot = &mut outcome;
+    with_runtime("theory-check-holes-", |runtime| async move {
+        for (name, text) in theories {
+            let installed = evaluate(&runtime, &install_deploy(name, text), i64::MAX).await;
+            assert!(installed.errors.is_empty(), "{:?}", installed.errors);
+        }
+        let result = evaluate(&runtime, &source, i64::MAX).await;
+        let mut counts = Vec::new();
+        for channel in channels {
+            counts.push(data_at(&runtime, channel).await.len());
+        }
+        *slot = Some((result, counts));
+    })
+    .await;
+    outcome.expect("the runtime ran")
+}
+
+#[tokio::test]
+async fn a_hole_takes_the_most_general_sort_its_position_allows() {
+    let source = r#"new s : RegexNullable, t : RegexNullable in {
+        s!(RegexNullable:Computation`nEval(.*,nNil)`) |
+        for (@RegexNullable:Computation`nEval(${p},nNil)` <- s
+             where p matches (<|RegexNullable:Computation`nEval(${[]},nNil)`|>
+                              RegexNullable:Computation`nReturn(yes,nNil)`)) {
+          @"general"!(true) | t!(p)
+        } |
+        for (@RegexNullable:Pattern`${q}` <- t) {
+          if (q == RegexNullable:Pattern`.*`) { @"a pattern"!(true) }
+        }
+      }"#;
+    let (result, counts) = run_installed(
+        &[("RegexNullable", REGEX)],
+        source,
+        &["general", "a pattern"],
+    )
+    .await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, vec![1, 1]);
+}
+
+#[tokio::test]
+async fn a_written_sort_wins() {
+    let receive = |datum: &str, mark: &str| {
+        format!(
+            r#"new s : RegexNullable in {{
+                 s!(RegexNullable:Computation`nEval({datum},nNil)`) |
+                 for (@RegexNullable:Computation`nEval(${{p:Scalar}},nNil)` <- s) {{
+                   @"{mark}"!(true)
+                 }}
+               }}"#
+        )
+    };
+    let source = receive(".*", "not a scalar");
+    let (result, counts) =
+        run_installed(&[("RegexNullable", REGEX)], &source, &["not a scalar"]).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(counts, vec![0]);
+
+    let subject = r#"new s : RegexNullable in {
+        for (@RegexNullable:Computation`nEval(${p:Scalar},nNil)` <- s
+             where p matches (RegexNullable:Pattern`.*`)) { Nil }
+      }"#;
+    let (result, _) = run_installed(&[("RegexNullable", REGEX)], subject, &[]).await;
+    let (_, _, problem, _) = theory_error(&result);
+    assert!(problem.contains("where-condition"), "{problem}");
+    assert!(problem.contains("Scalar"), "{problem}");
+
+    let unknown = r#"new s : RegexNullable in {
+        for (@RegexNullable:Computation`nEval(${p:Nope},nNil)` <- s) { Nil } }"#;
+    let (result, _) = run_installed(&[("RegexNullable", REGEX)], unknown, &[]).await;
+    let (_, _, problem, _) = theory_error(&result);
+    assert!(
+        problem.contains("hole `p`") && problem.contains("Nope"),
+        "{problem}"
+    );
+}
+
+#[tokio::test]
+async fn an_overloaded_position_is_a_deploy_error_naming_the_hole() {
+    let source = r#"new s : Overloaded in {
+        for (@Overloaded:Box`box(${x})` <- s) { Nil } }"#;
+    let (result, _) = run_installed(&[("Overloaded", OVERLOADED)], source, &[]).await;
+    let (theory, ty, problem, span) = theory_error(&result);
+    assert_eq!((theory.as_str(), ty.as_str()), ("Overloaded", "Box"));
+    assert!(problem.contains("the hole x"), "{problem}");
+    assert!(
+        problem.contains("Left") && problem.contains("Right"),
+        "{problem}"
+    );
+    assert!(span.contains("at 2:15 - 2:40"), "{span}");
+
+    let written = r#"new s : Overloaded in {
+        for (@Overloaded:Box`box(${x:Right})` <- s) { Nil } }"#;
+    let (result, _) = run_installed(&[("Overloaded", OVERLOADED)], written, &[]).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
 }

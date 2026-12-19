@@ -240,3 +240,53 @@ A term of 31 juxtaposed constants, `k y y ... y`, did not finish compiling in
 taken before the parse is the body's bytes: 61 and 401 phlo. Which step
 grows was not isolated: the parse or the conversion of each parse. The test
 uses a nested term, `(k (k ... y))`, which compiles at once.
+
+## Holes are read with `read_template` (Meredith's ruling of 2026-12-19)
+
+Branch `f1r3lang-ca/holes`, on `f1r3lang-ca/cap-base`. No code comments
+(`AGENTS.md`); the explanation is here.
+
+The ruling: a hole takes the most general sort its position allows; it is an
+error when no single reading is most general; a written sort wins.
+
+1. **The theory check calls `f1r3lang_holes::read_template`** (Session D)
+   where it called `parse_term_template` and `template_ground_term`. It
+   passes `hole_choice()`, the term's type as the root, and the conversion
+   allowance. Every reading is converted under that allowance.
+2. **A written sort.** A hole of a term or of a term pattern is `${x}` or
+   `${x:Sort}`. The sort check's rule 7 accepts both and nothing else. The
+   written sort becomes the hole's category. A sort the theory does not have
+   is a deploy error naming the hole. A hole written at two sorts in one
+   term is a deploy error.
+3. **The sort order** comes from the lookup: `TheoryLookup::sort_order`.
+   `InstalledTheories` reads the stored theory by name and keeps one
+   `SortOrder` for each stored hash, for the life of the process.
+4. **Errors.** `read_template` gives its error as text. Text that holds
+   "limit exhausted" is reported as before, "the term has no stored form",
+   with the allowance. Any other is "the term does not parse as a T:Sort",
+   with `read_template`'s text, which names the hole and the sorts when no
+   reading is most general. Both are `TheoryError` with the term's span.
+5. **A hole that stands alone.** My own treatment (the hole takes the
+   pattern's type) is removed. `read_template` gives the same reading: in
+   RegexNullable `@R:Pattern`${c}`` reads `c` at `Pattern`, and the
+   where-condition tests that bind their subject that way pass unchanged.
+6. **The sort of every hole is recorded** for the receive's where-condition
+   (`TermVariable.sort`), from the reading or from the written sort. So the
+   subject of a where-condition, and a `${x}` value in a template, may be a
+   hole inside a larger pattern. O-5-node decision 5 no longer applies; its
+   error, "the sort of `x` is not known", stays for a hole the reading gives
+   no sort.
+7. **The skeleton** (G-1) reads a hole's name before the colon and looks no
+   sort up.
+
+Tested through the deploy entry point on RegexNullable and on Session D's
+`overloaded.theory`: `nEval(${p},nNil)` fires with `p` at `Pattern`;
+`nEval(${p:Scalar},nNil)` does not match a `Pattern`, and a where-condition
+at sort `Pattern` on that `p` is refused with `Scalar` named;
+`box(${x})` is a deploy error naming the hole `x` and both sorts, and
+`box(${x:Right})` compiles.
+
+Not tested: a receive that fires with a hole bound at `Scalar`, and one
+that fires on `box(..)`. Neither theory text has a term that can be written
+there: the regex excerpt has no token for a `Scalar`, and in the overloaded
+theory `box(r)` reads `r` as a free variable.

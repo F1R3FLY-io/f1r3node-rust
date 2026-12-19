@@ -777,3 +777,13 @@ fn a_seal_holds_nothing_of_a_theory() {
     // and a seal with no theory in it is as before
     passes("new k in { {% Nil %}[# { for(@x <- @1) { @2!(x) } }] | k :: k :: () }");
 }
+
+#[test]
+fn a_hole_may_be_written_with_its_sort() {
+    passes("new s : T in { for(@T:X`f ${a:Y}` <- s) { s!(a) } }");
+    passes("new s : T in { for(@T:X`${ a : Y }` <- s) { s!(T:X`g ${a:Y}`) } }");
+    assert_eq!(rule("new s : T in { for(@T:X`${a:}` <- s) { Nil } }"), 7);
+    assert_eq!(rule("new s : T in { for(@T:X`${a:1}` <- s) { Nil } }"), 7);
+    assert_eq!(rule("new s : T in { for(@T:X`${a:Y:Z}` <- s) { Nil } }"), 7);
+    assert_eq!(rule("new s : T in { for(@T:X`${:Y}` <- s) { Nil } }"), 7);
+}

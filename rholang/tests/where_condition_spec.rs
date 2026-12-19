@@ -268,11 +268,6 @@ async fn a_condition_that_cannot_be_served_is_a_deploy_error_with_its_span() {
             "c matches (<||> true)",
         ),
         (
-            receive("@RegexNullable:NFrames`nAltLeft(.,${c})`", "c matches (<||> true)"),
-            "the sort of `c` is not known",
-            "c",
-        ),
-        (
             receive(alone, "c matches (RegexNullable:Nope`.`)"),
             "where-condition:",
             "RegexNullable:Nope`.`",
@@ -455,4 +450,26 @@ async fn the_written_condition_is_charged_at_the_parsing_rate() {
         played.results[1].cost.value,
         outcome.written
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_subject_may_be_a_hole_inside_a_larger_pattern() {
+    let receive = |pattern: &str, mark: &str| {
+        format!(
+            r#"new s : RegexNullable in {{
+                 s!(RegexNullable:Computation`nEval({pattern},nNil)`) |
+                 for (@RegexNullable:Computation`nEval(${{p}},nNil)` <- s
+                      where p matches (<|RegexNullable:Computation`nEval(${{[]}},nNil)`|>
+                                       RegexNullable:Computation`nReturn(yes,nNil)`)) {{
+                   @"{mark}"!(true)
+                 }}
+               }}"#
+        )
+    };
+    let (star, any) = (receive(".*", "inner star"), receive(".", "inner any"));
+    let played = play_and_replay(&[&star, &any], &["inner star", "inner any"]).await;
+    for result in &played.results {
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+    }
+    assert_eq!(played.counts, vec![1, 0]);
 }
