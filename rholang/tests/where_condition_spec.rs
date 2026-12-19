@@ -30,8 +30,6 @@ const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
 
 const PHLO: i64 = 100_000_000;
 
-const PAD: &str = "                    ";
-
 fn install() -> String {
     let hex: String = REGEX.bytes().map(|byte| format!("{byte:02x}")).collect();
     format!(
@@ -130,8 +128,8 @@ async fn play_and_replay(deploys: &[&str], channels: &[&str]) -> Played {
 fn enabled(pattern: &str, mark: &str) -> String {
     format!(
         r#"new s : RegexNullable in {{
-             s!(RegexNullable:Pattern`{pattern}{PAD}`) |
-             for (@RegexNullable:Pattern`${{c}}{PAD}` <- s
+             s!(RegexNullable:Pattern`{pattern}`) |
+             for (@RegexNullable:Pattern`${{c}}` <- s
                   where c matches (<|RegexNullable:Computation`nEval(${{[]}},nNil)`|> true)) {{
                @"{mark}"!(true)
              }}
@@ -152,8 +150,8 @@ async fn a_receive_with_a_modal_condition_fires_exactly_when_the_condition_holds
 fn returns_yes(pattern: &str, mark: &str) -> String {
     format!(
         r#"new s : RegexNullable in {{
-             s!(RegexNullable:Pattern`{pattern}{PAD}`) |
-             for (@RegexNullable:Pattern`${{c}}{PAD}` <- s
+             s!(RegexNullable:Pattern`{pattern}`) |
+             for (@RegexNullable:Pattern`${{c}}` <- s
                   where c matches (<|RegexNullable:Computation`nEval(${{[]}},nNil)`|>
                                    RegexNullable:Computation`nReturn(yes,nNil)`)) {{
                @"{mark}"!(true)
@@ -175,13 +173,13 @@ async fn the_body_of_the_modality_decides() {
 fn with_frames(frames: &str, first: bool, mark: &str) -> String {
     let (patterns, data) = if first {
         (
-            "@RegexNullable:Pattern`${p}                    `, @RegexNullable:NFrames`${k}                    `",
-            format!("RegexNullable:Pattern`.*{PAD}`, RegexNullable:NFrames`{frames}{PAD}`"),
+            "@RegexNullable:Pattern`${p}`, @RegexNullable:NFrames`${k}`",
+            format!("RegexNullable:Pattern`.*`, RegexNullable:NFrames`{frames}`"),
         )
     } else {
         (
-            "@RegexNullable:NFrames`${k}                    `, @RegexNullable:Pattern`${p}                    `",
-            format!("RegexNullable:NFrames`{frames}{PAD}`, RegexNullable:Pattern`.*{PAD}`"),
+            "@RegexNullable:NFrames`${k}`, @RegexNullable:Pattern`${p}`",
+            format!("RegexNullable:NFrames`{frames}`, RegexNullable:Pattern`.*`"),
         )
     };
     format!(
@@ -249,7 +247,7 @@ async fn a_condition_that_cannot_be_served_is_a_deploy_error_with_its_span() {
     let receive = |patterns: &str, guard: &str| {
         format!("new s : RegexNullable in {{\n for ({patterns} <- s\n where {guard}) {{ Nil }} }}")
     };
-    let alone = "@RegexNullable:Pattern`${c}                    `";
+    let alone = "@RegexNullable:Pattern`${c}`";
     let cases = [
         (
             receive(alone, "c matches (<||> true) and 1 == 1"),
@@ -263,7 +261,7 @@ async fn a_condition_that_cannot_be_served_is_a_deploy_error_with_its_span() {
         ),
         (
             receive(
-                "@RegexNullable:Pattern`${c}                    `, @RegexNullable:NFrames`nAltRight(${d},nAltRight(${d},nNil))`",
+                "@RegexNullable:Pattern`${c}`, @RegexNullable:NFrames`nAltRight(${d},nAltRight(${d},nNil))`",
                 "c matches (<||> true)",
             ),
             "repeated hole with a where-condition",
@@ -305,8 +303,8 @@ async fn a_condition_that_cannot_be_served_is_a_deploy_error_with_its_span() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_expression_guard_over_terms_is_still_an_expression() {
     let source = r#"new s : RegexNullable in {
-        s!(RegexNullable:Pattern`.                    `) | s!(RegexNullable:Pattern`.*                    `) |
-        for (@RegexNullable:Pattern`${c}                    ` <- s where c == RegexNullable:Pattern`.*                    `) {
+        s!(RegexNullable:Pattern`.`) | s!(RegexNullable:Pattern`.*`) |
+        for (@RegexNullable:Pattern`${c}` <- s where c == RegexNullable:Pattern`.*`) {
           @"equal"!(true)
         }
       }"#;
@@ -440,7 +438,7 @@ async fn the_written_condition_is_charged_at_the_parsing_rate() {
     let outcome = decided(std::slice::from_ref(&with_condition))
         .await
         .remove(0);
-    let bodies = format!(".{PAD}").len() + format!("${{c}}{PAD}").len();
+    let bodies = ".".len() + "${c}".len();
     assert!(outcome.written > 0);
     assert_eq!(outcome.charged, (bodies + outcome.written) as i64);
 

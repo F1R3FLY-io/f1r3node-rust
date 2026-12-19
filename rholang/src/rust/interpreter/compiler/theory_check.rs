@@ -110,6 +110,11 @@ pub const CONVERSION_ALLOWANCE_PER_BYTE: ReflectionAllowance = ReflectionAllowan
     bytes: 162,
 };
 
+pub const CONVERSION_ALLOWANCE_BASE: ReflectionAllowance = ReflectionAllowance {
+    work: 1_024,
+    bytes: 4_096,
+};
+
 thread_local! {
     static CONTEXT: RefCell<Option<TheoryContext>> = const { RefCell::new(None) };
     static SOURCE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
@@ -390,13 +395,15 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         .enumerate()
         .map(|(id, hole)| (id as u32, hole.clone()))
         .collect();
-    // One byte more than the body: the smallest term, one constructor in one
-    // byte, measures 39 work, over the 34 a single byte would allow.
     let per_byte = current().allowance_per_byte;
     let counted = term.body.len() + 1;
     let allowance = ReflectionAllowance {
-        work: per_byte.work.saturating_mul(counted as _),
-        bytes: per_byte.bytes.saturating_mul(counted as _),
+        work: CONVERSION_ALLOWANCE_BASE
+            .work
+            .saturating_add(per_byte.work.saturating_mul(counted as _)),
+        bytes: CONVERSION_ALLOWANCE_BASE
+            .bytes
+            .saturating_add(per_byte.bytes.saturating_mul(counted as _)),
     };
     let (ground, _used) = template_ground_term(&theory, &parse, &hole_names, allowance)
         .map_err(|why| {

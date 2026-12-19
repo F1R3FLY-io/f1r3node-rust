@@ -194,3 +194,49 @@ checked" refusals stand exactly as before.
     fires with `f` and `arg` bound, and `f` matches `(lam w. w)` as well as
     `(lam x. x)`. `y` is a constant of the test theory because a free
     variable is an error. No example puts a hole under a binder.
+
+## The conversion allowance has a fixed base (manager's ruling of 2026-12-19)
+
+The bound on converting one parsed term to its stored form is now
+1,024 work and 4,096 bytes, plus 34 work and 162 bytes for each byte of the
+body plus one (`CONVERSION_ALLOWANCE_BASE`, `CONVERSION_ALLOWANCE_PER_BYTE`).
+It is still a bound that makes the conversion stop, not a charge. The
+padding is gone from the where-condition tests.
+
+### What the fixed part is, measured
+
+The cost of converting the smallest term of a theory, with an ample
+allowance (`the_fixed_part_of_a_conversion_grows_with_the_theorys_constructors`):
+
+| theory | term rules | body | work | bytes |
+|---|---|---|---|---|
+| synthetic, 1 constant | 2 | `c0` | 28 | 118 |
+| System F (test) | 5 | `k` | 39 | 138 |
+| synthetic, 10 constants | 11 | `c0` | 64 | 181 |
+| RegexNullable | 23 | `.` | 234 | 387 |
+| synthetic, 100 constants | 101 | `c0` | 514 | 901 |
+| synthetic, 400 constants | 401 | `c0` | 2,314 | 3,601 |
+| synthetic, 10 constants, 100 more types | 11 | `c0` | 64 | 181 |
+| synthetic, 10 constants, names 40 longer | 11 | `c0` | 504 | 621 |
+
+The fixed part grows with the theory. It is linear in the number of term
+rules, at 5 to 6 work and 8 bytes for each, and linear in the total length
+of their labels, at about 1.1 work and 1 byte for each byte of a label. It
+does not change with the number of types. RegexNullable's 234 is its 23
+rules with labels of about 9 bytes. The part that grows with the term is as
+before: `(c0,c0)` costs 63 work more than `c0` in each synthetic theory with
+short labels.
+
+So the base of 1,024 work covers theories of up to about 170 term rules with
+short labels. In the synthetic theory of 400 constants the smallest term
+needs 2,314 work and is refused again. A base that does not depend on the
+theory will refuse the short terms of a large theory.
+
+### Found while writing the bound's test
+
+In the test System F, application is juxtaposition with no associativity.
+A term of 31 juxtaposed constants, `k y y ... y`, did not finish compiling in
+200 seconds, and one of 201 was killed for memory at about 8 GB. The charge
+taken before the parse is the body's bytes: 61 and 401 phlo. Which step
+grows was not isolated: the parse or the conversion of each parse. The test
+uses a nested term, `(k (k ... y))`, which compiles at once.
