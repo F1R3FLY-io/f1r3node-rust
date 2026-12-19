@@ -33,7 +33,7 @@ use crate::rust::api::serde_types::block_info::BlockInfoSerde;
 use crate::rust::api::serde_types::blocks_by_heights_response::BlocksByHeightsResponseSerde;
 use crate::rust::api::serde_types::deploy_info::TransferInfoSerde;
 use crate::rust::api::serde_types::light_block_info::LightBlockInfoSerde;
-use crate::rust::web::block_info_enricher::extract_transfers_from_report;
+use crate::rust::web::block_info_enricher::TransferSummaries;
 use crate::rust::web::version_info::get_version_info_str;
 
 const FIND_DEPLOY_RETRY_INTERVAL_MS: u64 = 50;
@@ -569,18 +569,19 @@ impl WebApiImpl {
             .await
         {
             Ok(report) => {
-                let transfers_by_deploy =
-                    extract_transfers_from_report(&report, &self.transfer_unforgeable);
+                let transfers_by_deploy = TransferSummaries::load(&self.engine_cell)
+                    .await
+                    .by_deploy(&report, &self.transfer_unforgeable);
                 for deploy in deploys {
-                    deploy.transfers = Some(
+                    deploy.transfers = transfers_by_deploy.as_ref().map(|transfers_by_deploy| {
                         transfers_by_deploy
                             .get(&deploy.sig)
                             .cloned()
                             .unwrap_or_default()
                             .into_iter()
                             .map(TransferInfoSerde::from)
-                            .collect(),
-                    );
+                            .collect()
+                    });
                 }
             }
             Err(_) => {

@@ -404,7 +404,7 @@ async fn a_block_above_the_phlo_cap_is_refused_without_replay() {
 }
 
 #[tokio::test]
-async fn a_protocol_7_block_is_refused_without_replay() {
+async fn a_protocol_7_block_without_canonical_execution_is_refused_without_legacy_replay() {
     use casper::rust::v6::resource_policy::PROTOCOL_V7;
     let chain = api_over_a_capped_chain_at(PROTOCOL_V7, 1_000, 1_000, false).await;
 
@@ -414,10 +414,7 @@ async fn a_protocol_7_block_is_refused_without_replay() {
         .await;
     assert!(matches!(
         report,
-        Err(BlockReportError::UnavailableForProtocol {
-            version: PROTOCOL_V7,
-            ..
-        })
+        Err(BlockReportError::ExecutionUnavailable(_))
     ));
     let prewarm = chain
         .api
@@ -425,7 +422,7 @@ async fn a_protocol_7_block_is_refused_without_replay() {
         .await;
     assert!(matches!(
         prewarm,
-        Err(BlockReportError::UnavailableForProtocol { .. })
+        Err(BlockReportError::ExecutionUnavailable(_))
     ));
     assert_eq!(chain.replays.load(Ordering::SeqCst), 0);
 }
@@ -558,7 +555,6 @@ async fn report_recovery_fills_missing_cache_entries_across_pages() {
             assert_eq!(chain[height as usize].block_hash, hash);
             assert!(recovered.insert(hash, height).is_none());
         },
-        |_, _| panic!("every block is reportable"),
     )
     .await
     .unwrap();
@@ -572,15 +568,39 @@ async fn report_recovery_fills_missing_cache_entries_across_pages() {
         &dag,
         |hash| !recovered.contains_key(hash),
         |_, _, _| panic!("report was already recovered"),
-        |_, _| panic!("every block is reportable"),
     )
     .await
     .unwrap();
     assert_eq!(replays.load(Ordering::SeqCst), 32);
 }
 
+#[test]
+fn report_recovery_retries_store_casper_and_execution_errors_only() {
+    let hash = Bytes::from(vec![1; 32]);
+    let errors = [
+        (BlockReportError::StoreError("store".into()), true),
+        (BlockReportError::CasperNotInitialized, true),
+        (BlockReportError::ExecutionUnavailable(hash.clone()), true),
+        (BlockReportError::ReadOnlyRequired, false),
+        (BlockReportError::BlockNotFound(hash.clone()), false),
+        (BlockReportError::StateUnavailable(hash.clone()), false),
+        (
+            BlockReportError::ExcessivePhloLimit {
+                block: hash.clone(),
+                cap: 1,
+            },
+            false,
+        ),
+        (BlockReportError::Busy, false),
+        (BlockReportError::ReplayFailed("replay".into()), false),
+    ];
+    for (error, retryable) in errors {
+        assert_eq!(error.is_retryable(), retryable, "{error}");
+    }
+}
+
 #[tokio::test]
-async fn report_recovery_marks_protocol_7_blocks_unavailable_without_replay() {
+async fn report_recovery_retries_protocol_7_blocks_awaiting_canonical_execution() {
     use block_storage::rust::dag::block_dag_key_value_storage::{
         BlockDagKeyValueStorage, InsertMode,
     };
@@ -616,28 +636,29 @@ async fn report_recovery_marks_protocol_7_blocks_unavailable_without_replay() {
         .await
         .unwrap();
 
-    let mut unavailable = std::collections::HashMap::new();
-    api.recover_finalized_reports(
-        &dag,
-        |_| true,
-        |_, _, _| panic!("a protocol 7 block has no replay report"),
-        |hash, height| assert!(unavailable.insert(hash, height).is_none()),
-    )
-    .await
-    .unwrap();
-    assert_eq!(unavailable.len(), 3);
-    for block in &chain[1..] {
-        assert!(unavailable.contains_key(&block.block_hash));
-    }
+    let result = api
+        .recover_finalized_reports(
+            &dag,
+            |_| true,
+            |_, _, _| panic!("canonical execution is not yet available"),
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(BlockReportError::ExecutionUnavailable(_))
+    ));
 
-    api.recover_finalized_reports(
-        &dag,
-        |hash| !unavailable.contains_key(hash),
-        |_, _, _| panic!("a protocol 7 block has no replay report"),
-        |_, _| panic!("an unavailable block is not tried again"),
-    )
-    .await
-    .unwrap();
+    let result = api
+        .recover_finalized_reports(
+            &dag,
+            |_| true,
+            |_, _, _| panic!("canonical execution is not yet available"),
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(BlockReportError::ExecutionUnavailable(_))
+    ));
     assert_eq!(replays.load(Ordering::SeqCst), 0);
 }
 
@@ -672,14 +693,9 @@ async fn live_prewarm_can_complete_before_the_recovery_scan_finishes() {
     let recovery_started = Notify::new();
     let recovery_finished = AtomicBool::new(false);
     let recovery = async {
-        api.recover_finalized_reports(
-            &dag,
-            |_| true,
-            |_, _, _| recovery_started.notify_one(),
-            |_, _| panic!("every block is reportable"),
-        )
-        .await
-        .unwrap();
+        api.recover_finalized_reports(&dag, |_| true, |_, _, _| recovery_started.notify_one())
+            .await
+            .unwrap();
         recovery_finished.store(true, Ordering::SeqCst);
     };
     let live = async {

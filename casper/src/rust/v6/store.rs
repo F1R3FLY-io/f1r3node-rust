@@ -327,6 +327,17 @@ pub enum Opened {
 }
 
 impl<R: ExecutionRecord> LmdbRecordStore<R> {
+    pub fn stored_anchor(
+        db: &dyn KeyValueStore,
+    ) -> Result<Option<(BlockHash, StateHash)>, KvStoreError> {
+        let Some(bytes) = db.get_one(&META_KEY.to_vec())? else {
+            return Ok(None);
+        };
+        let meta = ExecutorMetaProto::decode(bytes.as_slice())
+            .map_err(|error| corrupt(&error.to_string()))?;
+        Ok((meta.version == EXECUTOR_STATE_VERSION).then_some((meta.anchor, meta.anchor_root)))
+    }
+
     pub fn open(
         db: Arc<dyn KeyValueStore>,
         source: Arc<dyn RecordSource<R>>,

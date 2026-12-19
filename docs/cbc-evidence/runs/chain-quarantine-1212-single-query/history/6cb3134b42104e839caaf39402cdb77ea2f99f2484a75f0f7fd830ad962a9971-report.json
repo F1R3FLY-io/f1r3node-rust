@@ -1,0 +1,103 @@
+{
+  "claim_id": "CLAIM-CHAIN-QUARANTINE-LENGTH-001",
+  "status": "pending",
+  "verified_at": "2026-12-01T06:45:30.279154Z",
+  "implementation_parent": "95511eda1468b33a12d558ae1612d0de5fb05ee3",
+  "merged_dev_commit": "d7b4feb0f0d6b5c19df616db8b4a664f67df715d",
+  "source_identity": "Current working-copy inputs are bound by sources_sha256 and sources.sha256.",
+  "change": "Quarantine is field six of getConsensusParameters; one strict query and decoder replace the separate quarantine read. Genesis must be regenerated.",
+  "rust_tests": [
+    {
+      "command": "cargo test --locked -p casper --lib quarantine_length",
+      "passed": 4,
+      "failed": 0
+    },
+    {
+      "command": "cargo test --locked -p casper --lib consensus_parameters_rejects",
+      "passed": 1,
+      "failed": 0
+    },
+    {
+      "command": "cargo test --locked -p casper --test mod consensus_parameters_",
+      "passed": 5,
+      "failed": 0
+    },
+    {
+      "command": "cargo test --locked -p casper --test mod strict_exploratory_query_propagates_execution_failure",
+      "passed": 1,
+      "failed": 0
+    },
+    {
+      "command": "cargo test --locked -p node --test epoch_spec",
+      "passed": 3,
+      "failed": 0
+    }
+  ],
+  "checks": {
+    "clippy": "cargo clippy --locked -p casper --lib -- -D warnings passed",
+    "formatting": "cargo fmt --all -- --check passed",
+    "whitespace": "git diff --check passed",
+    "relative_links": "Changed Markdown relative targets resolve"
+  },
+  "formal_evidence": {
+    "report": "docs/cbc-evidence/runs/chain-quarantine-1212/report.json",
+    "report_sha256": "cf387cbda49e732baf7ba1eb926e53ba67ecc6966d5d914d2b10db2735c70c0f",
+    "commit": "95511eda1468b33a12d558ae1612d0de5fb05ee3",
+    "unchanged_model_inputs": [
+      "formal/rocq/chain_quarantine/theories/MainTheorem.v",
+      "formal/rocq/chain_quarantine/_CoqProject",
+      "formal/tlaplus/chain_quarantine/ChainQuarantine.tla",
+      "formal/tlaplus/chain_quarantine/MC_ChainQuarantine.cfg",
+      "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_adoption_pre_fix.cfg",
+      "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_hash_pre_fix.cfg",
+      "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_invalid_pre_fix.cfg",
+      "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_local_pre_fix.cfg",
+      "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_state_pre_fix.cfg"
+    ],
+    "execution": "Historical model checks, not rerun in this follow-up. All nine model input digests still match.",
+    "correspondence": "The model classifies the quarantine field of a valid six-field response. Complete tuple shape is checked by Rust tests, not proved by the abstract model."
+  },
+  "claude_review": {
+    "mode": "Auto with follow-up",
+    "verdict": "No blocking code findings. Task ownership, operator documentation and proof-correspondence wording were corrected.",
+    "scope": "Read-only source review; not independent maintainer acceptance."
+  },
+  "limitations": [
+    "Hosted CI for the new commit is pending.",
+    "No local full workspace or live multi-node test.",
+    "Independent maintainer acceptance remains pending.",
+    "CLAIM-CASPER-BUFFER-001 remains unresolved."
+  ],
+  "sources_sha256": {
+    "Cargo.lock": "11f060f656996686d737e441e1c9d6b5f6a47b8327a4818b216bd38b92372c88",
+    "casper/src/main/resources/PoS.rhox": "d9246cfe68c56c12e35f06899a9b26feeda43fb7079ede762f81972c51aa903c",
+    "casper/src/rust/casper.rs": "bb8333a4243be07cd3aa720f04369fd2deae9209da71573113a45f02b6840048",
+    "casper/src/rust/rholang/runtime.rs": "d3b746f68e79157d0f4fdc538d72aabac6db1f3b182feb07cf07232cfb106e58",
+    "casper/tests/helper/test_node.rs": "f9d8c62052f5e93d51d8ec234c03cfc599d05b2ad5ad452124d7ca0541ea1c8d",
+    "casper/tests/util/rholang/runtime_manager_test.rs": "07624baf3e86137f5497ebcc08753744b6b4208ef55aa51ca3910552b47e4fc6",
+    "docs/ToDos.md": "bbf92aedfee24aac0db2cfeef1c24272fcda3959277e6ad3565b416bffd1012f",
+    "docs/casper/CONSENSUS_PROTOCOL.md": "b8d447151126fa993d666f56cb0536bc482bb92d9e9d3daf8a6d1798ba79fa1a",
+    "docs/claims/chain-quarantine-length.md": "f8d27694462cc89d9ca63a6a10e8dfa9c075c18cd81abcc1ebeaab492e0e0ea2",
+    "docs/designs/shard-parameter-governance.md": "99273d2b2bb27565a26f685987590268c45705d6b38e8a1995142e29ea129bd2",
+    "formal/rocq/chain_quarantine/README.md": "3d9f3414c7ae3b00a79373ee1200d059a7d3681224a46d9cdca66494e5a2a6b4",
+    "formal/rocq/chain_quarantine/_CoqProject": "11143f381054f2ca311b4ee6dc4c25a291011ed2faf0119e1fcc9a1b1eadf998",
+    "formal/rocq/chain_quarantine/theories/MainTheorem.v": "f1e8c2cc6b97df6a78eec7e1fb917479d9bb7002a7113bc1fdccb64c4d8d804e",
+    "formal/tlaplus/chain_quarantine/ChainQuarantine.tla": "bce292ba3729538e339b68bd68fed5785999140ec6d898a92a2162e282d79ac0",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine.cfg": "8261dd3ea118d8d004dddc24d270b7369bb1fc5d4771cc5ee3838d2f3c2c61af",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_adoption_pre_fix.cfg": "d7a0331b16526fc874e363e56ce3848324f390c1ff0954b351abcc4603033c0d",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_hash_pre_fix.cfg": "f0478c045f583b1398ee31085b37c6108651e2b4dc5904a8216035c19734a1e4",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_invalid_pre_fix.cfg": "f24f34edb18309b328613b1d1190ec0b015ac55dc1ba574c68b9e8d6e6440e3b",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_local_pre_fix.cfg": "568b6c6497341a0171f9e92201f8f40cca43a501d8515a8076c5bff8f437fc0e",
+    "formal/tlaplus/chain_quarantine/MC_ChainQuarantine_state_pre_fix.cfg": "eab750dece75a6b1d63a12ffdd751141c8c546348528d47ff9f05cea5442a318",
+    "formal/tlaplus/chain_quarantine/README.md": "83107838acfa26c326f1a84fd3a0485c20a923bb1528d7ea395ae79ab4cba3db",
+    "fuzz/Cargo.lock": "af4acf17f84baa16902a885175535a238dbc4511fb2ab3e76b83895becc8928b",
+    "node/src/rust/api/web_api.rs": "3b1162e2f62e57d72c0013f7c62763d3da8489ec4864c95074087395152d0fed",
+    "node/tests/epoch_spec.rs": "fad9b457e8b10a7cbda973b8b4bc7a068cdea9a934d25d079d7d7ccb63998038",
+    "scripts/ci/check-formal-gate.sh": "9a9785f09319bea36018aadae326e05c70d669b088897e58328fb3c9468610e1",
+    "scripts/ci/check-formal-invariants.sh": "8cdee0c0c6af95991625070f093da5486d22bec4e1227eeeb940fee96f427f8d",
+    "scripts/ci/check-tla-invariants.sh": "fcbc79fb5831cc60b693a5efac320b6398c10d7b97bfd7b73632bb92426a97f0",
+    "scripts/ci/test-check-formal-gate.sh": "41eb19c094ebe5908f7518e3d4eb559967c7eef1df0b4c50438587a18924f63d"
+  },
+  "raw_logs": "logs/",
+  "raw_log_digests": "logs.sha256"
+}

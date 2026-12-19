@@ -3568,6 +3568,88 @@ in {
     .unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn exploratory_deploy_preserves_nested_stored_origins_without_committing() {
+    use casper::rust::v6::resource_policy::{PROTOCOL_V1, PROTOCOL_V7};
+
+    with_runtime_manager(|manager, _, genesis| async move {
+        let runtime = manager
+            .spawn_runtime(&genesis.body.state.post_state_hash)
+            .await
+            .unwrap();
+        runtime.set_seal_records(true);
+        let mut ops = RuntimeOps::new(runtime);
+        ops.runtime
+            .reset(&Blake2b256Hash::from_bytes_prost(
+                &genesis.body.state.post_state_hash,
+            ))
+            .await
+            .unwrap();
+        let deploy = construct_deploy::source_deploy_now_full(
+            r#"contract @"sealed-query"(@depth, ret) = {
+                if (depth == 0) { ret!("ok") } else {
+                    new state in {
+                        state!(depth - 1) |
+                        for (@next <- state) { @"sealed-query"!(next, *ret) }
+                    }
+                }
+            }"#
+            .into(),
+            Some(5_000_000),
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let evaluated = ops.evaluate(&deploy).await.unwrap();
+        assert!(evaluated.errors.is_empty(), "{:?}", evaluated.errors);
+        let state = ops.runtime.create_checkpoint().await.root.to_bytes_prost();
+        for depth in [0, 1, 8, 24] {
+            let query =
+                format!(r#"new ret in {{ @"sealed-query"!({depth}, *ret) | @"query-write"!(1) }}"#);
+            let (values, _) = manager
+                .play_exploratory_deploy_for_protocol(
+                    query.clone(),
+                    &state,
+                    None,
+                    Vec::new(),
+                    PROTOCOL_V7,
+                )
+                .await
+                .unwrap();
+            assert_eq!(values, vec![new_gstring_par(
+                "ok".into(),
+                Vec::new(),
+                false
+            )]);
+            assert!(manager
+                .get_data(
+                    state.clone(),
+                    &new_gstring_par("query-write".into(), Vec::new(), false)
+                )
+                .await
+                .unwrap()
+                .is_empty());
+            if depth == 1 {
+                let error = manager
+                    .play_exploratory_deploy_for_protocol(
+                        query,
+                        &state,
+                        None,
+                        Vec::new(),
+                        PROTOCOL_V1,
+                    )
+                    .await
+                    .unwrap_err();
+                assert!(error.to_string().contains("outside the origin"), "{error}");
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
+
 /// Reproduces the replay determinism issue seen with tokio::spawn.
 /// Deploys a contract with parallel composition, plays it, then replays it.
 /// If tokio::spawn introduces non-deterministic evaluation order, the replay

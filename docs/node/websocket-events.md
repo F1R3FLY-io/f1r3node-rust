@@ -70,7 +70,7 @@ Each `amount` is the exact transfer amount in dust as a decimal string. See [64-
 
 On validator nodes, `transfers-available` is never emitted (block replay requires readonly mode).
 
-On a protocol 7 shard, `transfers-available` is not emitted for a block other than genesis. A protocol 7 block does not execute its own deploys: a later block applies them, so the node has no replay report for the block. The node records the block as handled and does not retry it. The HTTP report endpoints answer `501` for the same blocks, and gRPC `getEventByHash` answers with the `error` arm.
+On a protocol 7 shard, the node emits `transfers-available` for a block other than genesis after the block's execution record is available. The record becomes available after a later finalized block cites it, so this event comes after `block-finalised`. If the report is not available when the block is finalized, the node starts report recovery. Recovery tries again at increasing intervals, up to one minute, until the record is available. Until then, the HTTP report endpoints answer `503`, and gRPC `getEventByHash` answers with the `error` arm. The transfer entries come from the execution record, see [Transfer Behavior](api-reference.md#transfer-behavior).
 
 The `transfers-available` payload:
 

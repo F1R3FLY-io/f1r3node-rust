@@ -15,7 +15,9 @@ use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::connect::ConnectionsCell;
 use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
-use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage, CasperMessage};
+use models::rust::casper::protocol::casper_message::{
+    ApprovedBlock, BlockMessage, CasperMessage, StoreItemsMessage,
+};
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 use tokio::time::sleep;
 
@@ -77,6 +79,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisCeremonyMaster<T>
         validator_id: Option<ValidatorIdentity>,
         disable_state_exporter: bool,
         heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
+        state_items_tx: Option<tokio::sync::mpsc::Sender<StoreItemsMessage>>,
     ) -> Result<(), CasperError> {
         let approved_block = loop {
             sleep(Duration::from_secs(2)).await;
@@ -141,10 +144,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisCeremonyMaster<T>
             None,
             &engine_cell,
             event_publisher,
-            // The ceremony master transitions genesis-rooted: its
-            // anchor is height 0, so the settled door never opens and
-            // no runtime state fetch can be needed.
-            None,
+            state_items_tx,
         )
         .await?;
 

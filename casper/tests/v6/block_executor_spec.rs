@@ -66,7 +66,8 @@ fn block(sender: Bytes, deploys: Vec<ProcessedDeploy>) -> BlockMessage {
 #[tokio::test]
 async fn a_block_record_replays_and_a_tampered_one_does_not() {
     with_runtime_manager(|runtime_manager, context, genesis| async move {
-        let executor = BlockExecutor::new(Arc::new(runtime_manager), 2);
+        let runtime_manager = Arc::new(runtime_manager);
+        let executor = BlockExecutor::new(runtime_manager.clone(), 2);
         let pre_root = genesis.body.state.post_state_hash.clone();
         let sender = context.validator_key_pairs[0].1.bytes.clone();
         let b = block(sender, vec![
@@ -99,6 +100,29 @@ async fn a_block_record_replays_and_a_tampered_one_does_not() {
             .expect("the record replays");
         assert_eq!(&post, record.post_root());
 
+        let report =
+            BlockExecutor::report(runtime_manager.clone(), &record, &b, &Default::default())
+                .await
+                .expect("canonical execution reports through the same replay");
+        assert_eq!(
+            report.post_state_hash.as_slice(),
+            record.post_root().as_ref()
+        );
+        assert_eq!(report.deploy_report_result.len(), b.body.deploys.len());
+        assert!(!report.deploy_report_result[0].events.is_empty());
+        assert!(!report.deploy_report_result[0].processed_deploy.is_failed);
+        assert!(report.deploy_report_result[2].processed_deploy.is_failed);
+        assert!(report
+            .deploy_report_result
+            .iter()
+            .flat_map(|d| &d.events)
+            .all(|batch| batch.phase
+                == rspace_plus_plus::rspace::reporting_rspace::ReportPhase::User));
+        assert_eq!(
+            report.system_deploy_report_result.len(),
+            record.system_deploys().len()
+        );
+
         let mut proto_bytes = record.encode().to_vec();
         let mid = record.mid_root().clone();
         let at = proto_bytes
@@ -108,10 +132,20 @@ async fn a_block_record_replays_and_a_tampered_one_does_not() {
         proto_bytes[at] ^= 1;
         let forged = BlockRecord::decode(&proto_bytes).expect("still well formed");
         assert!(executor.replay(&forged, &b).await.is_err());
+        assert!(
+            BlockExecutor::report(runtime_manager.clone(), &forged, &b, &Default::default())
+                .await
+                .is_err()
+        );
 
         let mut reordered = b.clone();
         reordered.body.deploys.swap(0, 1);
         assert!(executor.replay(&record, &reordered).await.is_err());
+        assert!(
+            BlockExecutor::report(runtime_manager, &record, &reordered, &Default::default())
+                .await
+                .is_err()
+        );
     })
     .await
     .unwrap();

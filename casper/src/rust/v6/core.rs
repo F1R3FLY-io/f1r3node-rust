@@ -356,6 +356,31 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
 
     pub fn position_of(&self, block: &BlockHash) -> Option<usize> { self.store.position_of(block) }
 
+    pub fn canonical_prior(
+        &self,
+        target: &BlockHash,
+        number: i64,
+        envelopes: &[Bytes],
+    ) -> Result<Prior, shared::rust::store::key_value_store::KvStoreError> {
+        let position = self.store.position_of(target).ok_or_else(|| {
+            shared::rust::store::key_value_store::KvStoreError::KeyNotFound(hex::encode(target))
+        })?;
+        let mut prior = Prior::new();
+        for envelope in envelopes {
+            if let Some(entry) = self.store.prior(envelope)? {
+                if entry.position < position as u64
+                    && entry
+                        .block_number
+                        .saturating_add(self.params.deploy_lifespan)
+                        > number
+                {
+                    prior.insert(envelope.clone(), entry.status);
+                }
+            }
+        }
+        Ok(prior)
+    }
+
     pub fn count(&mut self, sender: &Bytes, seq_num: i32, attestation: &Attestation) {
         match self.tally.get(sender) {
             Some((seen, _)) if *seen >= seq_num => {}

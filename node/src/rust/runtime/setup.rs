@@ -38,6 +38,7 @@ use crate::rust::configuration::NodeConf;
 use crate::rust::instances::validation_width::resolve_validation_width;
 use crate::rust::runtime::api_servers::APIServers;
 use crate::rust::runtime::node_runtime::{CasperLoop, EngineInit};
+use crate::rust::web::block_info_enricher::TransferSummaries;
 use crate::rust::web::reporting_routes::{ReportingHttpRoutes, ReportingRoutes};
 
 const PROPOSER_QUEUE_MAX_PENDING: usize = 1_024;
@@ -894,6 +895,9 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         let reported = Arc::new(parking_lot::Mutex::new(RecentBlockReports::default()));
         let live_reported = reported.clone();
         let live_report_api = report_api.clone();
+        let live_engine_cell = engine_cell.clone();
+        let recovery_engine_cell = engine_cell.clone();
+        let live_recover = recover.clone();
         let live_transfer = transfer_unforgeable_for_reports.clone();
         let live_events = event_pub_for_reports.clone();
 
@@ -916,10 +920,12 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                     .set(report_rx.len() as f64);
                 handle_block_finalized(
                     &live_report_api,
+                    &live_engine_cell,
                     &live_transfer,
                     &live_events,
                     finalized,
                     &live_reported,
+                    &live_recover,
                 )
                 .await;
             }
@@ -929,6 +935,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                 recover_block_reports(
                     &report_dag,
                     &report_api,
+                    &recovery_engine_cell,
                     &transfer_unforgeable_for_reports,
                     &event_pub_for_reports,
                     &reported,
@@ -1673,9 +1680,12 @@ mod report_event_tests {
 
         let mut outcomes = events.consume();
         let reported = parking_lot::Mutex::new(super::RecentBlockReports::default());
+        let engine_cell = EngineCell::init();
+        let summaries = super::TransferSummaries::load(&engine_cell).await;
         let error = super::recover_block_reports(
             &storage,
             &api,
+            &engine_cell,
             &transfer_channel,
             &events,
             &reported,
@@ -1694,10 +1704,20 @@ mod report_event_tests {
                 BlockEventInfo::default(),
             )])
             .unwrap();
-        super::handle_block_finalized(&api, &transfer_channel, &events, lost, &reported).await;
+        super::handle_block_finalized(
+            &api,
+            &engine_cell,
+            &transfer_channel,
+            &events,
+            lost,
+            &reported,
+            &watch::channel(()).0,
+        )
+        .await;
         reported.lock().publish(
             &events,
             &transfer_channel,
+            &summaries,
             block.block_hash.clone(),
             2,
             1,
@@ -1706,6 +1726,7 @@ mod report_event_tests {
         super::recover_block_reports(
             &storage,
             &api,
+            &engine_cell,
             &transfer_channel,
             &events,
             &reported,
@@ -1733,6 +1754,7 @@ mod report_event_tests {
         super::recover_block_reports(
             &storage,
             &api,
+            &engine_cell,
             &transfer_channel,
             &events,
             &restarted,
@@ -1757,6 +1779,7 @@ mod report_event_tests {
         super::recover_block_reports(
             &storage,
             &api,
+            &engine_cell,
             &transfer_channel,
             &events,
             &restarted,
@@ -1774,20 +1797,112 @@ mod report_event_tests {
         );
         task.abort();
     }
+
+    #[tokio::test]
+    async fn a_retryable_live_report_failure_requests_recovery() {
+        use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+        use casper::rust::engine::engine_cell::EngineCell;
+        use casper::rust::report_store::ReportStore;
+        use casper::rust::safety_oracle::CliqueOracleImpl;
+        use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
+
+        let api = super::BlockReportAPI::new(
+            casper::rust::reporting_casper::noop(),
+            ReportStore::new(Arc::new(InMemoryKeyValueStore::new())),
+            EngineCell::init(),
+            KeyValueBlockStore::new(
+                Arc::new(InMemoryKeyValueStore::new()),
+                Arc::new(InMemoryKeyValueStore::new()),
+            ),
+            CliqueOracleImpl,
+            false,
+        );
+        let F1r3flyEvent::BlockFinalised(block) = finalized(1) else {
+            unreachable!()
+        };
+        let reported = parking_lot::Mutex::new(super::RecentBlockReports::default());
+        let (recover, requested) = watch::channel(());
+        super::handle_block_finalized(
+            &api,
+            &EngineCell::init(),
+            &crate::rust::web::transaction::transfer_unforgeable(),
+            &F1r3flyEvents::new(),
+            block,
+            &reported,
+            &recover,
+        )
+        .await;
+        assert!(
+            requested
+                .has_changed()
+                .expect("the recovery sender is open"),
+            "a report that recovery can retry must request recovery"
+        );
+        assert!(reported.lock().hashes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_protocol_7_report_without_its_execution_record_stays_unreported() {
+        use casper::rust::engine::engine_cell::EngineCell;
+        use casper::rust::v6::resource_policy::PROTOCOL_V7;
+        use futures::{FutureExt, StreamExt};
+        use models::casper::{
+            BlockEventInfo, DeployInfo, DeployInfoWithEventData, LightBlockInfo, ReportPhase,
+            SingleReport,
+        };
+        use models::rust::block_hash::BlockHash;
+
+        let hash = BlockHash::from(vec![9; 32]);
+        let report = BlockEventInfo {
+            block_info: Some(LightBlockInfo {
+                block_hash: hex::encode(&hash),
+                version: PROTOCOL_V7,
+                ..Default::default()
+            }),
+            deploys: vec![DeployInfoWithEventData {
+                deploy_info: Some(DeployInfo {
+                    sig: "deploy".into(),
+                    ..Default::default()
+                }),
+                report: vec![SingleReport {
+                    events: Vec::new(),
+                    phase: ReportPhase::User as i32,
+                }],
+            }],
+            ..Default::default()
+        };
+        let events = F1r3flyEvents::new();
+        let mut outcomes = events.consume();
+        let mut reported = super::RecentBlockReports::default();
+        reported.publish(
+            &events,
+            &crate::rust::web::transaction::transfer_unforgeable(),
+            &super::TransferSummaries::load(&EngineCell::init()).await,
+            hash,
+            3,
+            1,
+            &report,
+        );
+        assert!(reported.hashes.is_empty());
+        assert!(outcomes.next().now_or_never().is_none());
+    }
 }
 
 /// Pre-warm the ReportStore cache for a finalized block, then extract transfers
 /// and publish a `TransfersAvailable` event so WebSocket clients can receive
 /// transfer data without polling the REST API.
 ///
-/// Runs as a fire-and-forget task — errors (e.g. on validators where block
-/// reports are unavailable) are logged at debug level and silently ignored.
+/// Runs as a fire-and-forget task. Errors are logged; an error that report
+/// recovery retries, such as a protocol 7 block that is not yet executed,
+/// also requests recovery.
 async fn handle_block_finalized(
     report_api: &BlockReportAPI,
+    engine_cell: &casper::rust::engine::engine_cell::EngineCell,
     transfer_unforgeable: &models::rhoapi::Par,
     event_publisher: &F1r3flyEvents,
     finalized: BlockFinalised,
     reported: &parking_lot::Mutex<RecentBlockReports>,
+    recover: &watch::Sender<()>,
 ) {
     let BlockFinalised {
         block_hash,
@@ -1812,29 +1927,17 @@ async fn handle_block_finalized(
         .prewarm_block_report(block_hash_bytes.clone())
         .await
     {
-        Ok(report) => reported.lock().publish(
-            event_publisher,
-            transfer_unforgeable,
-            block_hash_bytes,
-            block_number,
-            report_api.recovery_window_start(block_number),
-            &report,
-        ),
-        Err(
-            e @ casper::rust::api::block_report_api::BlockReportError::UnavailableForProtocol {
-                ..
-            },
-        ) => {
-            tracing::debug!(
-                target: "f1r3fly.node.transaction",
-                %block_hash,
-                error = %e,
-                "Block report is not available; not retried"
-            );
-            let start = report_api.recovery_window_start(block_number);
-            reported
-                .lock()
-                .record(block_hash_bytes, block_number, start);
+        Ok(report) => {
+            let summaries = TransferSummaries::load(engine_cell).await;
+            reported.lock().publish(
+                event_publisher,
+                transfer_unforgeable,
+                &summaries,
+                block_hash_bytes,
+                block_number,
+                report_api.recovery_window_start(block_number),
+                &report,
+            )
         }
         Err(e) => {
             tracing::warn!(
@@ -1843,6 +1946,9 @@ async fn handle_block_finalized(
                 error = %e,
                 "Block report pre-cache failed"
             );
+            if e.is_retryable() {
+                recover.send_replace(());
+            }
         }
     }
 }
@@ -1925,6 +2031,7 @@ async fn run_report_recovery<F: Future<Output = eyre::Result<()>>>(
 async fn recover_block_reports(
     storage: &BlockDagKeyValueStorage,
     report_api: &BlockReportAPI,
+    engine_cell: &casper::rust::engine::engine_cell::EngineCell,
     transfer_unforgeable: &models::rhoapi::Par,
     event_publisher: &F1r3flyEvents,
     reported: &parking_lot::Mutex<RecentBlockReports>,
@@ -1934,6 +2041,7 @@ async fn recover_block_reports(
         return Ok(());
     }
     let dag = storage.get_representation_after_finalization().await?;
+    let summaries = TransferSummaries::load(engine_cell).await;
     report_api
         .recover_finalized_reports(
             &dag,
@@ -1947,16 +2055,13 @@ async fn recover_block_reports(
                     reported.publish(
                         event_publisher,
                         transfer_unforgeable,
+                        &summaries,
                         hash,
                         height,
                         start,
                         &report,
                     );
                 }
-            },
-            |hash, height| {
-                let start = report_api.recovery_window_start(height);
-                reported.lock().record(hash, height, start);
             },
         )
         .await?;
@@ -1974,6 +2079,7 @@ impl RecentBlockReports {
         &mut self,
         events: &F1r3flyEvents,
         transfer_unforgeable: &models::rhoapi::Par,
+        summaries: &TransferSummaries,
         hash: BlockHash,
         height: i64,
         start: i64,
@@ -1983,6 +2089,7 @@ impl RecentBlockReports {
             && publish_report_transfers(
                 events,
                 transfer_unforgeable,
+                summaries,
                 hex::encode(&hash),
                 height,
                 report,
@@ -2006,14 +2113,15 @@ impl RecentBlockReports {
 fn publish_report_transfers(
     events: &F1r3flyEvents,
     transfer_unforgeable: &models::rhoapi::Par,
+    summaries: &TransferSummaries,
     hash: String,
     height: i64,
     report: &models::casper::BlockEventInfo,
 ) -> bool {
-    use crate::rust::web::block_info_enricher::extract_transfers_from_report;
-
-    let transfers =
-        build_deploy_transfers(extract_transfers_from_report(report, transfer_unforgeable));
+    let Some(transfers_by_deploy) = summaries.by_deploy(report, transfer_unforgeable) else {
+        return false;
+    };
+    let transfers = build_deploy_transfers(transfers_by_deploy);
     if transfers.is_empty() {
         return true;
     }

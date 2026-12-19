@@ -105,6 +105,28 @@ async fn a_restarted_engine_resumes_its_canonical_prefix_without_replaying_it() 
         .collect();
     assert!(prefix.len() >= canonical);
 
+    let api = casper::rust::api::block_report_api::BlockReportAPI::new(
+        Arc::new(casper::rust::reporting_casper::NoopReportingCasper),
+        casper::rust::report_store::CompressedBlockEventInfoStore::new(Arc::new(
+            rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore::new(),
+        )),
+        nodes[0].engine_cell.clone(),
+        nodes[0].block_store.clone(),
+        casper::rust::safety_oracle::CliqueOracleImpl,
+        true,
+    );
+    let target = &prefix[1].0;
+    let report = api.block_report(target.clone(), true).await.unwrap();
+    assert_eq!(
+        report.block_info.as_ref().unwrap().block_hash,
+        hex::encode(target)
+    );
+    assert_eq!(
+        api.block_report(target.clone(), false).await.unwrap(),
+        report
+    );
+    assert_eq!(first.executed(target), Some(prefix[1].1.clone()));
+
     let node = &nodes[0];
     let source: Arc<dyn RecordSource<BlockRecord>> = Arc::new(node.block_store.clone());
     let (store, opened) = LmdbRecordStore::<BlockRecord>::open(

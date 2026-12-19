@@ -748,6 +748,11 @@ async fn a_firing_set_off_by_the_close_over_its_bound_fails_the_close_and_the_vo
     let record = void_replays(&executor, &genesis, &b, VoidReason::CloseFailed).await;
     assert_eq!(record.executed()[0].outcome, EnvelopeOutcome::Completed);
     assert_eq!(record.close_phlo(), 0);
+    let report = BlockExecutor::report(rm.clone(), &record, &b, &Default::default())
+        .await
+        .unwrap();
+    assert!(report.deploy_report_result[0].processed_deploy.is_failed);
+    assert_eq!(report.post_state_hash.as_slice(), genesis.as_ref());
     let failure = match record.system_deploys() {
         [models::rust::casper::protocol::casper_message::ProcessedSystemDeploy::Failed {
             error_msg,
