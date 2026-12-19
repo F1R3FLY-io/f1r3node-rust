@@ -1,0 +1,348 @@
+use models::rhoapi::Par;
+use rholang_parser::ast::{AnnProc, BinaryExpOp, Proc, UnaryExpOp, Var};
+use rholang_parser::cond::{where_condition, Cond, CondKind, Matches, PieceKind, Template};
+use rholang_parser::{RholangParser, SourcePos, SourceSpan};
+
+use super::theory_check::{self, TermVariable};
+use crate::rust::interpreter::errors::InterpreterError;
+use crate::rust::interpreter::f1r3lang_oslf::{
+    lower_where, BoundVariable, Span, SurfaceCondition, SurfaceMatches, SurfacePiece,
+    SurfaceTemplate, WhereTheory,
+};
+
+const NO_TYPE: &str = "";
+
+fn subjects<'a>(proc: &AnnProc<'a>, found: &mut Vec<&'a str>) {
+    match proc.proc {
+        Proc::BinaryExp {
+            op: BinaryExpOp::Matches,
+            ..
+        } => found.extend(subject_of(proc)),
+        Proc::BinaryExp {
+            op: BinaryExpOp::And | BinaryExpOp::Or | BinaryExpOp::Implies,
+            left,
+            right,
+        } => {
+            subjects(left, found);
+            subjects(right, found);
+        }
+        Proc::UnaryExp {
+            op: UnaryExpOp::Not,
+            arg,
+        } => subjects(arg, found),
+        _ => {}
+    }
+}
+
+fn theory_in_question(guard: &AnnProc<'_>, variables: &[TermVariable]) -> String {
+    let mut named = Vec::new();
+    subjects(guard, &mut named);
+    named
+        .iter()
+        .find_map(|name| variables.iter().find(|v| v.name == *name))
+        .or(variables.first())
+        .map(|variable| variable.theory.clone())
+        .unwrap_or_default()
+}
+
+fn subject_of<'a>(guard: &AnnProc<'a>) -> Option<&'a str> {
+    match guard.proc {
+        Proc::BinaryExp {
+            op: BinaryExpOp::Matches,
+            left,
+            ..
+        } => match left.proc {
+            Proc::ProcVar(Var::Id(id)) => Some(id.name),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn holds_a_condition(proc: &AnnProc<'_>, variables: &[TermVariable]) -> bool {
+    match proc.proc {
+        Proc::Modality(_) => true,
+        Proc::BinaryExp {
+            op: BinaryExpOp::Matches,
+            ..
+        } => subject_of(proc).is_some_and(|name| variables.iter().any(|v| v.name == name)),
+        Proc::BinaryExp {
+            op: BinaryExpOp::And | BinaryExpOp::Or | BinaryExpOp::Implies,
+            left,
+            right,
+        } => holds_a_condition(left, variables) || holds_a_condition(right, variables),
+        Proc::UnaryExp {
+            op: UnaryExpOp::Not,
+            arg,
+        } => holds_a_condition(arg, variables),
+        _ => false,
+    }
+}
+
+pub fn is_where_condition(guard: &AnnProc<'_>, variables: &[TermVariable]) -> bool {
+    holds_a_condition(guard, variables)
+}
+
+fn offset(source: &str, position: SourcePos) -> usize {
+    let mut line = 1;
+    let mut start = 0;
+    for (at, byte) in source.bytes().enumerate() {
+        if line == position.line {
+            break;
+        }
+        if byte == b'\n' {
+            line += 1;
+            start = at + 1;
+        }
+    }
+    (start + position.col.saturating_sub(1)).min(source.len())
+}
+
+fn position(source: &str, offset: usize) -> SourcePos {
+    let before = &source.as_bytes()[..offset.min(source.len())];
+    let line = 1 + before.iter().filter(|byte| **byte == b'\n').count();
+    let start = before
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |at| at + 1);
+    SourcePos {
+        line,
+        col: before.len() - start + 1,
+    }
+}
+
+struct Spans<'s> {
+    source: &'s str,
+}
+
+impl Spans<'_> {
+    fn bytes(&self, span: SourceSpan) -> Span {
+        Span {
+            start: offset(self.source, span.start),
+            end: offset(self.source, span.end),
+        }
+    }
+
+    fn written(&self, span: Span) -> SourceSpan {
+        SourceSpan {
+            start: position(self.source, span.start),
+            end: position(self.source, span.end),
+        }
+    }
+
+    fn template(&self, template: &Template) -> SurfaceTemplate {
+        SurfaceTemplate {
+            theory: template.theory.clone(),
+            sort: template.sort.clone(),
+            pieces: template
+                .pieces
+                .iter()
+                .map(|piece| match &piece.kind {
+                    PieceKind::Text(text) => SurfacePiece::Text(text.clone()),
+                    PieceKind::Local { name, sort } => SurfacePiece::Local {
+                        name: name.clone(),
+                        sort: sort.clone(),
+                    },
+                    PieceKind::Value { name } => SurfacePiece::Value { name: name.clone() },
+                    PieceKind::Wildcard { condition } => SurfacePiece::Wildcard {
+                        condition: condition
+                            .as_ref()
+                            .map(|condition| Box::new(self.condition(condition))),
+                    },
+                    PieceKind::ContextHole => SurfacePiece::ContextHole,
+                })
+                .collect(),
+            span: self.bytes(template.span),
+        }
+    }
+
+    fn condition(&self, condition: &Cond) -> SurfaceCondition {
+        let span = self.bytes(condition.span);
+        let boxed = |condition: &Cond| Box::new(self.condition(condition));
+        match &condition.kind {
+            CondKind::True => SurfaceCondition::True(span),
+            CondKind::Not(inner) => SurfaceCondition::Not(boxed(inner), span),
+            CondKind::And(left, right) => SurfaceCondition::And(boxed(left), boxed(right), span),
+            CondKind::Or(left, right) => SurfaceCondition::Or(boxed(left), boxed(right), span),
+            CondKind::Implies(left, right) => {
+                SurfaceCondition::Implies(boxed(left), boxed(right), span)
+            }
+            CondKind::Template(template) => SurfaceCondition::Template(self.template(template)),
+            CondKind::Modality {
+                context,
+                threshold,
+                body,
+            } => SurfaceCondition::Modality {
+                context: context.as_ref().map(|context| self.template(context)),
+                threshold: threshold.as_ref().map(|threshold| threshold.text.clone()),
+                body: boxed(body),
+                span,
+            },
+        }
+    }
+
+    fn matches(&self, matches: &Matches) -> SurfaceMatches {
+        SurfaceMatches {
+            subject: matches.subject.clone(),
+            condition: self.condition(&matches.condition),
+            span: self.bytes(matches.span),
+        }
+    }
+}
+
+pub fn where_guard<'a>(
+    parser: &'a RholangParser<'a>,
+    guard: &AnnProc<'a>,
+    variables: &[TermVariable],
+    level: impl Fn(&str) -> Option<usize>,
+    repeated_hole: bool,
+) -> Result<Option<Par>, InterpreterError> {
+    if !holds_a_condition(guard, variables) {
+        return Ok(None);
+    }
+    let refused = |theory: &str, ty: &str, problem: String, span: SourceSpan| {
+        Err(theory_check::error(theory, ty, problem, span))
+    };
+    let in_question = theory_in_question(guard, variables);
+    let at_the_top = matches!(guard.proc, Proc::Modality(_))
+        || subject_of(guard).is_some_and(|name| variables.iter().any(|v| v.name == name));
+    if !at_the_top {
+        return refused(
+            &in_question,
+            NO_TYPE,
+            "mixed guard: a guard is either one where-condition, `x matches (cond)`, or an \
+             expression; a where-condition with connectives is written with parentheses, \
+             `x matches (a and b)`, and is not combined with an expression"
+                .to_string(),
+            guard.span,
+        );
+    }
+    let matches = where_condition(parser, guard).map_err(|error| {
+        theory_check::error(
+            &in_question,
+            NO_TYPE,
+            format!("where-condition: {}", error.problem),
+            error.span,
+        )
+    })?;
+    let Some(subject) = variables.iter().find(|v| v.name == matches.subject) else {
+        return refused(
+            &in_question,
+            NO_TYPE,
+            format!(
+                "where-condition: `{}` is not bound to a term by this receive",
+                matches.subject
+            ),
+            matches.subject_span,
+        );
+    };
+    let theory = subject.theory.as_str();
+    if repeated_hole {
+        return refused(
+            theory,
+            NO_TYPE,
+            "repeated hole with a where-condition: a receive whose term pattern repeats a hole \
+             cannot also carry a where-condition"
+                .to_string(),
+            guard.span,
+        );
+    }
+    let Some(sort) = subject.sort.as_deref() else {
+        return refused(
+            theory,
+            NO_TYPE,
+            format!(
+                "where-condition: the sort of `{0}` is not known; the subject is bound by a \
+                 pattern that is the hole alone, `@{theory}:Sort`${{{0}}}``",
+                matches.subject
+            ),
+            matches.subject_span,
+        );
+    };
+    if !theory_check::is_active() {
+        return refused(
+            theory,
+            sort,
+            "where-condition: checked only where the installed theories can be read".to_string(),
+            guard.span,
+        );
+    }
+    let context = theory_check::current();
+    let parts = context
+        .lookup
+        .where_parts(theory)
+        .map_err(|why| {
+            theory_check::error(
+                theory,
+                sort,
+                format!("the installed theory {theory} cannot be read: {why}"),
+                guard.span,
+            )
+        })?
+        .ok_or_else(|| {
+            theory_check::error(
+                theory,
+                sort,
+                format!("no theory named {theory} is installed"),
+                guard.span,
+            )
+        })?;
+    let mut bound = Vec::new();
+    for variable in variables {
+        if variable.theory != theory {
+            continue;
+        }
+        let (Some(sort), Some(index)) = (variable.sort.clone(), level(&variable.name)) else {
+            continue;
+        };
+        bound.push(BoundVariable {
+            name: variable.name.clone(),
+            sort,
+            index,
+        });
+    }
+    let Some(source) = theory_check::source() else {
+        return Err(InterpreterError::BugFoundError(
+            "a where-condition is lowered with no source text to place its spans in".to_string(),
+        ));
+    };
+    let spans = Spans { source: &source };
+    let lowered = lower_where(
+        &WhereTheory {
+            name: theory,
+            hash: parts.hash,
+            parser: &parts.parser,
+            logic: &parts.logic,
+        },
+        &bound,
+        &spans.matches(&matches),
+    )
+    .map_err(|error| {
+        theory_check::error(
+            theory,
+            sort,
+            format!("where-condition: {}", error.message),
+            spans.written(error.span),
+        )
+    })?;
+    let charged = vec![0u8; lowered.written.len()];
+    (context.charge)(std::str::from_utf8(&charged).unwrap_or_default())?;
+    Ok(Some(lowered.guard))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_and_offsets_are_inverse() {
+        let source = "ab\ncde\n\nf";
+        for at in 0..=source.len() {
+            assert_eq!(offset(source, position(source, at)), at);
+        }
+        assert_eq!(position(source, 0), SourcePos { line: 1, col: 1 });
+        assert_eq!(position(source, 3), SourcePos { line: 2, col: 1 });
+        assert_eq!(position(source, 5), SourcePos { line: 2, col: 3 });
+        assert_eq!(position(source, 8), SourcePos { line: 4, col: 1 });
+    }
+}

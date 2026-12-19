@@ -167,6 +167,30 @@ struct Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    fn holds_a_condition(&self, guard: &AnnProc<'a>) -> bool {
+        match guard.proc {
+            Proc::Modality(_) => true,
+            Proc::BinaryExp {
+                op: BinaryExpOp::Matches,
+                left,
+                ..
+            } => match left.proc {
+                Proc::ProcVar(Var::Id(id)) => matches!(self.sort_of(id.name), Sort::Term { .. }),
+                _ => false,
+            },
+            Proc::BinaryExp {
+                op: BinaryExpOp::And | BinaryExpOp::Or | BinaryExpOp::Implies,
+                left,
+                right,
+            } => self.holds_a_condition(left) || self.holds_a_condition(right),
+            Proc::UnaryExp {
+                op: rholang_parser::ast::UnaryExpOp::Not,
+                arg,
+            } => self.holds_a_condition(arg),
+            _ => false,
+        }
+    }
+
     fn sort_of(&self, name: &str) -> Sort {
         self.scope
             .iter()
@@ -327,7 +351,9 @@ impl<'a> Checker<'a> {
                         }
                         self.scope.extend(bound);
                         if let Some(guard) = &receipt.guard {
-                            self.proc(guard, mode)?;
+                            if !self.holds_a_condition(guard) {
+                                self.proc(guard, mode)?;
+                            }
                         }
                     }
                     self.proc(proc, mode)
@@ -1423,6 +1449,7 @@ fn parts_of<'a>(proc: &'a Proc<'a>, parts: &mut Parts<'a>) {
             parts.procs(args);
         }
         Proc::UnaryExp { arg, .. } => parts.proc(arg),
+        Proc::Modality(modality) => parts.proc(&modality.body),
         Proc::BinaryExp { left, right, .. } => {
             parts.proc(left);
             parts.proc(right);

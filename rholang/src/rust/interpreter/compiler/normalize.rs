@@ -216,6 +216,12 @@ fn normalize_ann_proc_level<'ast>(
             "foreach is not supported".to_string(),
         )),
 
+        Proc::Modality(_) => Err(InterpreterError::NormalizerError(format!(
+            "a modality `<|..|>` stands only in the where-condition of a receive, `x matches \
+             (cond)` (at {})",
+            proc.span
+        ))),
+
         // A foreign-language term is syntax only for now: nothing checks or
         // evaluates its guest text. Every position it can occur in (process,
         // quoted name, receive pattern, where clause) is normalized through
@@ -320,6 +326,13 @@ fn normalize_ann_proc_level<'ast>(
                 rholang_parser::ast::BinaryExpOp::Matches => {
                     use crate::rust::interpreter::compiler::normalizer::processes::p_matches_normalizer::normalize_p_matches;
                     normalize_p_matches(left, right, input, _env, parser)
+                }
+                rholang_parser::ast::BinaryExpOp::Implies => {
+                    Err(InterpreterError::NormalizerError(format!(
+                        "`implies` stands only in the where-condition of a receive, `x matches \
+                         (cond)` (at {})",
+                        proc.span
+                    )))
                 }
 
                 // Arithmetic
