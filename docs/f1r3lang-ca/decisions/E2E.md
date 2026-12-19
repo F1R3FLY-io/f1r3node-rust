@@ -89,7 +89,11 @@ do, with its own copy of their small rig.
 The gate reads the deploy from its skeleton (Session A, `G-1.md`). The seal
 `[d (*) c]` is the form G-1's own shard test uses with a theory that has no
 binder; this test adds the binder theory and the read-back of the results.
-Not covered: a region sealed by the cosigner alone, and a where guard.
+A second test,
+`a_program_with_binder_terms_sealed_by_the_cosigner_alone_runs_and_replays`,
+runs the same blocks and the same requirements with the region sealed `[c]`.
+Not covered yet: a where guard under a seal with a condition of the generated
+logic. That waits for Session A's membrane lowering.
 
 ## 5. The casper tests, run by hand
 

@@ -207,13 +207,16 @@ mod on_the_v6_executor {
 
     const LIMIT: i64 = 2_000_000;
 
-    const SEALED_PROGRAM: &str = r#"new d(`rho:system:deployerId`), c(`rho:system:cosignerId:0`), s : Lambda, sf : Lambda, sa : Lambda in {
+    fn sealed_program(seal: &str) -> String {
+        r#"new d(`rho:system:deployerId`), c(`rho:system:cosignerId:0`), s : Lambda, sf : Lambda, sa : Lambda in {
   {% s!( Lambda:Term`((lam x. x) (lam p. (lam q. p)))` )
-     | for( @Lambda:Term`(${f} ${a})` <- s ){ @"fired"!(true) | sf!(f) | sa!(a) } %}[d (*) c]
+     | for( @Lambda:Term`(${f} ${a})` <- s ){ @"fired"!(true) | sf!(f) | sa!(a) } %}[SEAL]
   | for( @Lambda:Term`(lam y. y)` <- sf ){ @"f is the identity, under another name"!(true) }
   | for( @Lambda:Term`(lam a. (lam b. a))` <- sa ){ @"a is the first projection"!(true) }
   | for( @Lambda:Term`(lam a. (lam b. b))` <- sa ){ @"a is the second projection"!(true) }
-}"#;
+}"#
+        .replace("SEAL", seal)
+    }
 
     struct Party {
         sk: PrivateKey,
@@ -288,6 +291,15 @@ mod on_the_v6_executor {
 
     #[tokio::test]
     async fn a_program_with_binder_terms_sealed_with_a_second_wallet_runs_and_replays() {
+        runs_and_replays("d (*) c").await;
+    }
+
+    #[tokio::test]
+    async fn a_program_with_binder_terms_sealed_by_the_cosigner_alone_runs_and_replays() {
+        runs_and_replays("c").await;
+    }
+
+    async fn runs_and_replays(seal: &str) {
         let (alice, carol, proposer) = (party(), party(), party());
         let (rm, genesis) = shard(&[(&alice, 100_000_000), (&carol, 100_000_000)]).await;
         let executor = EnvelopeExecutor::new(rm.clone(), 2);
@@ -320,7 +332,7 @@ mod on_the_v6_executor {
         let played = executor
             .execute(
                 &pre,
-                vec![cosigned(SEALED_PROGRAM, 2, &alice, &carol)],
+                vec![cosigned(&sealed_program(seal), 2, &alice, &carol)],
                 block_data(2, &proposer),
             )
             .await

@@ -12,11 +12,13 @@ pub use mettail_elab::resolve::{MemResolver, ModuleRef};
 pub use mettail_elab::Presentation;
 
 /// Parse the text of one module file (`Module M { ... }`).
+#[allow(clippy::result_large_err)]
 pub fn parse_module(source: &str) -> Result<ModuleFile, Diag> {
     mettail_elab::parse::parse_module(source)
 }
 
 /// Parse one standalone `Theory T(...) { ... }` declaration.
+#[allow(clippy::result_large_err)]
 pub fn parse_theory(source: &str) -> Result<TheoryDecl, Diag> {
     mettail_elab::parse::parse_theory(source)
 }

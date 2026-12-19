@@ -121,6 +121,8 @@ The owner is read from the commit that wrote the line.
 Twenty-five findings in five files. None is fixed here.
 
 Session B's two are `parse_module` and `parse_theory`, which return
-mettail-elab's `Diag` by value. The size is that type's. The choices are to
-box the error, which changes two functions other sessions call, or to allow
-the lint on the two functions. Not decided.
+mettail-elab's `Diag` by value. Ruling of 2026-12-19: the lint is allowed on
+those two functions, and the error is not boxed. The reason: the size is that
+of mettail-elab's own error type, and boxing it would change two functions
+other sessions call. After the change, clippy on the `rholang` library with
+the feature reports only the base's finding in `io/mode.rs`.
