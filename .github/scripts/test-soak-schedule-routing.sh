@@ -17,9 +17,50 @@ ruby -ryaml -e '
   File.write(ARGV[2], pending)
   File.write(ARGV[3], finalizer)
   File.write(ARGV[5], status)
+  jobs = doc.fetch("jobs")
+  verdict = jobs.fetch("soak").fetch("steps").find { |item| item["id"] == "verdict" }
+  File.write(ARGV[6], verdict.fetch("run").sub("/tmp/merge-recovery-soak/report/", "./"))
+  puts %w[retry_within_window capture_diagnostics].map { |job| jobs.fetch(job).fetch("if") }.join(", ")
 ' "$ROOT/.github/workflows/merge-recovery-soak.yml" "$TMP/gate.sh" \
   "$TMP/pending.sh" "$TMP/finalizer.sh" \
-  "$ROOT/.github/workflows/soak-preflight-status.yml" "$TMP/status.sh"
+  "$ROOT/.github/workflows/soak-preflight-status.yml" "$TMP/status.sh" "$TMP/verdict.sh" >"$TMP/recovery.if"
+
+for failures in '[]' '["capacity escalation failed"]' 'null'; do
+	printf '{"verdict":"incomplete","failures":%s}\n' "$failures" >"$TMP/verdict.json"
+	: >"$TMP/verdict.out"
+	if (cd "$TMP" && GITHUB_OUTPUT=verdict.out bash -euo pipefail verdict.sh >/dev/null); then
+		echo "An incomplete verdict must fail the original soak." >&2
+		exit 1
+	fi
+	expected='verdict=incomplete'
+	if [ "$failures" = '[]' ]; then expected+=$'\ninterrupted_only=true'; fi
+	diff -u - "$TMP/verdict.out" <<<"$expected"
+done
+
+conditions="$(sed -e "s/'/\"/g" -e 's/needs\././g' -e 's/!cancelled()/.active/g' \
+	-e 's/always()/true/g' -e 's/&&/ and /g' -e 's/||/ or /g' "$TMP/recovery.if")"
+jq -n '
+	def expect($retry; $diagnostics):
+		['"$conditions"'] as $actual |
+		if $actual == [$retry, $diagnostics] then empty
+		else error("Expected retry=\($retry), diagnostics=\($diagnostics), got \($actual) for \(.)") end;
+	{active:true, schedule_gate:{outputs:{should_run:"true",retry_attempt:"0",canary:"false",preflight_only:"false"}},
+	 launch_runner:{result:"success"},
+	 soak:{result:"abandoned",outputs:{completed:"true",verdict:"incomplete",interrupted_only:"true",preflight:"passed"}}} |
+	expect(true; true),
+	(.soak.result = ("abandoned","failure") | .soak.outputs = {verdict:""} | expect(true; true)),
+	(.soak.result = "failure" | .soak.outputs = {verdict:"regress"} | expect(false; true)),
+	(.launch_runner.result = "failure" | .soak.result = "skipped" | expect(true; false)),
+	(.soak.result = ("cancelled","success","failure") | expect(false; false)),
+	(.soak.outputs.verdict = ("pass","regress") | expect(false; true)),
+	(.soak.outputs.interrupted_only = "" | expect(false; true)),
+	(.soak.outputs.preflight = "failed" | expect(false; true)),
+	(.active = false | expect(false; true)),
+	(.schedule_gate.outputs.retry_attempt = "1" | expect(false; true)),
+	(.schedule_gate.outputs.preflight_only = "true" | expect(false; true)),
+	(.schedule_gate.outputs.canary = "true" | expect(false; true)),
+	(.schedule_gate.outputs.should_run = "false" | expect(false; false))
+'
 
 mkdir -p "$TMP/bin"
 cat >"$TMP/bin/date" <<'SH'
@@ -170,6 +211,8 @@ check_dispatch '' 519 "${restart[@]}" FAKE_PARENT="$cron_parent" FAKE_JOB_STATUS
 check_dispatch manual-520 520 "${restart[@]}" FAKE_PARENT="$cron_parent" FAKE_JOB_STATUS=completed FAKE_JOB_CONCLUSION='"failure"'
 
 workflow="$ROOT/.github/workflows/merge-recovery-soak.yml"
+grep -Fq "interrupted_only: \${{ steps.verdict.outputs.interrupted_only }}" "$workflow"
+grep -Fq "needs.soak.result == 'abandoned' || contains(needs.*.result, 'failure')" "$workflow"
 grep -Fq "name: Restart Failed Soak In Window [\${{ needs.schedule_gate.outputs.kind }}:\${{ needs.schedule_gate.outputs.end_epoch }}]" "$workflow"
 test "$(grep -Fc '|| needs.schedule_gate.outputs.manual_group || needs.schedule_gate.outputs.kind }}' "$workflow")" -eq 2
 grep -Fq "SOAK_LABEL: \${{ needs.schedule_gate.outputs.manual_group && format('f1r3fly-rust-soak-{0}', needs.schedule_gate.outputs.manual_group)" "$workflow"

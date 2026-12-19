@@ -343,34 +343,28 @@ fails, and the soak continues — the run's real result still publishes at the e
 
 ## Restarting a failed soak
 
-An infrastructure failure — no OCI capacity at launch, or a runner lost
-mid-run — used to forfeit the entire night, because the next launch is a day
-away. A soak can instead be restarted **within its original window**: the
-restarted run ends at the instant the original would have, so it can never
-overlap the next scheduled slot, and it publishes what it did cover rather
-than nothing at all.
-
 ### Automatic
 
-The `retry_within_window` job re-dispatches the workflow once, for the
-remainder of the window, when the run died of infrastructure rather than
-results:
+The `retry_within_window` job can restart a soak once after an infrastructure failure.
+A scheduled restart uses the time left in the original window and requires at least two hours.
+A release gate needs a continuous run on the same commit.
+The workflow starts a new 22-hour run for `ca-item` or a full [60h stability soak](Glossary.md#60h-stability-soak) for `ca-release`.
 
-| Outcome | Restarts? |
+| Outcome | Automatic restart |
 |---|---|
-| Runner launch failed | yes |
-| Soak job failed without reaching its completion marker (VM preempted, reaped, frozen) | yes |
-| Soak completed with failing iterations (red verdict) | no — that is a real result, not a lost run |
-| Run cancelled by hand | no — an operator calling the night off is a decision, not a fault |
-| Job timeout, or next slot's concurrency cancel | no |
-| A restart that itself fails | no — the chain caps at one |
+| Runner launch failed | Yes |
+| GitHub reported `abandoned`, even if cleanup set `completed=true` | Yes, if the checks below permit it |
+| Soak job failed before it set `completed=true` | Yes, if the checks below permit it |
+| Soak job reported `failure` and set `completed=true` | No |
+| GitHub cancelled the run or the soak job | No |
+| The restart failed | No |
 
-A lost runner surfaces as job *failure*, not cancellation, which is what lets
-"never restart a cancellation" and "always restart a lost VM" coexist. The cap
-is one attempt: a second failure in the same window is a pattern worth
-investigating, and OCI capacity shortages — the common launch failure — rarely
-clear within the night. Below a **2h floor** the restart is skipped entirely;
-bring-up alone costs ~20 minutes, and a shorter remainder is not worth a VM.
+After runner loss, the workflow collects diagnostics even if it cannot restart the soak.
+A failed preflight or a final `pass` or `regress` verdict blocks a restart.
+The workflow can retry when the [soak harness](Glossary.md#soak-harness) produced no verdict.
+For an `incomplete` verdict, the report must contain an empty `failures` array.
+This preserves failures that the harness recorded before the interruption.
+The original run stays red. Runs with `canary=true` or `preflight_only=true` never restart automatically.
 
 ### By hand
 
