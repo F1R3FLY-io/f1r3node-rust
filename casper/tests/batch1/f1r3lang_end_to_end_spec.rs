@@ -374,4 +374,90 @@ mod on_the_v6_executor {
         assert_eq!(again.settled_root, played.settled_root);
         assert_eq!(again.settlement, played.settlement);
     }
+
+    const REGEX: &str = include_str!("../../../rholang/tests/f1r3lang_oslf/regex_nullable.theory");
+
+    const GUARDED_PROGRAM: &str = r#"new t1(`rho:system:cosignerId:0`), dot : RegexNullable, star : RegexNullable in {
+  for( @RegexNullable:Pattern`${c}                    ` <- dot where {% c matches (<|RegexNullable:Computation`nEval(${[]},nNil)`|> RegexNullable:Computation`nReturn(yes,nNil)`) %}[t1] ){
+    @"the guard let the dot through"!(true)
+  }
+  | for( @RegexNullable:Pattern`${c}                    ` <- star where {% c matches (<|RegexNullable:Computation`nEval(${[]},nNil)`|> RegexNullable:Computation`nReturn(yes,nNil)`) %}[t1] ){
+    @"the guard let the star through"!(true)
+  }
+  | dot!( RegexNullable:Pattern`.                    ` )
+  | star!( RegexNullable:Pattern`.*                    ` )
+}"#;
+
+    fn guard_charges(
+        processed: &[models::rust::casper::protocol::casper_message::ProcessedDeploy],
+    ) -> Vec<models::rust::casper::protocol::casper_message::GuardChargeEvent> {
+        use models::rust::casper::protocol::casper_message::Event;
+        processed
+            .iter()
+            .flat_map(|deploy| deploy.deploy_log.iter())
+            .flat_map(|event| match event {
+                Event::Produce(produce) => produce.guard_charges.clone(),
+                Event::Consume(consume) => consume.guard_charges.clone(),
+                Event::Comm(_) => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_where_condition_of_the_generated_logic_under_a_seal_guards_and_charges_the_seal() {
+        let (alice, carol, proposer) = (party(), party(), party());
+        let (rm, genesis) = shard(&[(&alice, 100_000_000), (&carol, 100_000_000)]).await;
+        let executor = EnvelopeExecutor::new(rm.clone(), 2);
+
+        let installed = executor
+            .execute(
+                &genesis,
+                vec![envelope(&install_source("RegexNullable", REGEX), 1, &alice)],
+                block_data(1, &proposer),
+            )
+            .await
+            .expect("the install block executes");
+        assert!(!installed.runs[0].failed, "the install runs");
+        let pre = installed.settled_root.clone();
+        assert!(stored(&rm, &pre, "RegexNullable").await.is_some());
+
+        let played = executor
+            .execute(
+                &pre,
+                vec![cosigned(GUARDED_PROGRAM, 2, &alice, &carol)],
+                block_data(2, &proposer),
+            )
+            .await
+            .expect("the program block executes");
+        assert_eq!(played.gate.admitted(), vec![true]);
+        assert_eq!(played.merged, vec![true]);
+        assert!(!played.runs[0].failed, "the program runs");
+
+        let root = &played.settled_root;
+        assert_eq!(
+            data(&rm, root, "the guard let the star through").await,
+            vec![RhoBoolean::create_par(true)],
+            "the condition holds on `.*`"
+        );
+        assert!(
+            data(&rm, root, "the guard let the dot through").await.is_empty(),
+            "the condition does not hold on `.`"
+        );
+
+        let charges = guard_charges(&played.processed);
+        assert_eq!(charges.len(), 2, "one check for each guarded receive: {charges:?}");
+        assert!(charges.iter().all(|charge| !charge.starved && charge.phlo > 0));
+        let checked: u64 = charges.iter().map(|charge| charge.phlo as u64).sum();
+        let carol_wallet = wallet_channel_id(&carol.owner);
+        let paid = played.settlement.debits.get(&carol_wallet).copied().unwrap_or(0);
+        assert_eq!(paid, checked, "the seal's wallet pays for the checks, at price 1");
+        assert_eq!(balance(&rm, root, &carol).await, balance(&rm, &pre, &carol).await - paid);
+
+        let again = executor
+            .replay(&pre, played.processed.clone(), &played.gate.entries, block_data(2, &proposer))
+            .await
+            .expect("the program block replays");
+        assert_eq!(again.settled_root, played.settled_root);
+        assert_eq!(again.settlement, played.settlement);
+    }
 }

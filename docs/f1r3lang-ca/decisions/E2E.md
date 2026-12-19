@@ -92,8 +92,21 @@ binder; this test adds the binder theory and the read-back of the results.
 A second test,
 `a_program_with_binder_terms_sealed_by_the_cosigner_alone_runs_and_replays`,
 runs the same blocks and the same requirements with the region sealed `[c]`.
-Not covered yet: a where guard under a seal with a condition of the generated
-logic. That waits for Session A's membrane lowering.
+A third test,
+`a_where_condition_of_the_generated_logic_under_a_seal_guards_and_charges_the_seal`,
+uses Session A's membrane lowering. Block 1 installs `RegexNullable`, the
+theory of `rholang/tests/f1r3lang_oslf/regex_nullable.theory`, because
+`Lambda` has no rewrites and so no modal condition to state. Block 2 has two
+receives, each under `where {% c matches (<|..|> ..) %}[t1]` with t1 the
+cosigner, one sent the pattern `.` and one sent `.*`. The test requires: the
+deploy is admitted, runs and merges; the receive sent `.*` fires and the one
+sent `.` does not; there are two guard-charge records, none starved; the
+cosigner's wallet is debited exactly the sum of their phlo, at price 1, and
+its balance falls by that; replay gives the same root and settlement.
+
+In that run the gate does not commit the cosigner's wallet, though the wallet
+pays. The test does not assert this either way: the gate does not read a
+guard's seal (`G-1.md`, rule 4).
 
 ## 5. The casper tests, run by hand
 
