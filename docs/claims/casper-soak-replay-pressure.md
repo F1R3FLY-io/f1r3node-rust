@@ -189,7 +189,7 @@ That file is an artifact of the discharged harness claim, and a change to it nee
 
 ## Verification review
 
-The [review report](../casper/cbc-evidence/runs/casper-replay-pressure-20261210-01/report.json) binds the four artifacts, this specification, and the check result.
+The [review report](../casper/cbc-evidence/runs/casper-replay-pressure-20261211-01/report.json) binds the four artifacts, this specification, and the check result.
 
 ## Phase obligations
 
@@ -201,19 +201,17 @@ Passing harness verification does not convert that result into a passing soak.
 
 ## Human acceptance
 
-On 2026-12-11, jltatbeach accepted the bounded binding in a PR #1327 comment at revision `f8d0faea03`:
+On 2026-12-12 (UTC), jltatbeach accepted the bounded binding in a PR #1351 comment at revision `7ac21f8c87`:
 
-> I accept the bounded replay-pressure harness binding of CLAIM-CASPER-SOAK-009, including the seal-interning mode, as recorded in review package casper-replay-pressure-20261210-01 at f8d0faea03ec21d21f2df5ff8412bd4d06ca096a.
+> I accept the bounded replay-pressure harness binding of CLAIM-CASPER-SOAK-009, including the seal-interning mode and the v7 series names, as recorded in review package casper-replay-pressure-20261211-01 at 7ac21f8c87f1eb5f6d87b1dcd356a053e81239db.
 
 jltatbeach also signed the acceptance payload with an SSH key in the `cbc-acceptance` namespace.
-The payload binds this specification, the four artifacts, the four pending ledgers, and the review package `casper-replay-pressure-20261210-01`.
-The first signed payload, in package `casper-replay-pressure-acceptance-20261210-01`, copied an incorrect limit from the review report.
-That limit said that CI runs the replay-pressure fixtures. No CI workflow runs them.
-jltatbeach signed a corrected payload in package `casper-replay-pressure-acceptance-20261210-02`. The review report bytes stay unchanged.
-The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261210-02/report.json) records the corrected payload, the signature, the erratum, and the digests after this metadata-only change.
+The payload binds this specification, the four artifacts, the four pending ledgers, and the review package `casper-replay-pressure-20261211-01`.
+The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261211-01/report.json) records the payload, the signature, and the digests after this metadata-only change.
 
-The acceptance of 2026-12-09 in PR #1201 review 6265291926 applied to revision `49ef335c69`.
-This acceptance replaces it for the current revision.
+The acceptance of 2026-12-11 in a PR #1327 comment applied to revision `f8d0faea03` and to package `casper-replay-pressure-acceptance-20261210-02`.
+The profile then changed to read the series `v7.linearizer.alin-holds`.
+This acceptance replaces the earlier acceptance for the current revision.
 
 This discharge covers only the controlled harness binding.
 Node correctness, the suite adapters, the system-integration seal deploy kind, live execution, and the paired comparison stay outside this discharge.

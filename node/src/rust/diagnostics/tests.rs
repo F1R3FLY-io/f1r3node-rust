@@ -85,7 +85,6 @@ mod tests {
             mergeable_channels_gc_depth_buffer: 10,
             enable_block_store_gc: false,
             enable_history_pruning: false,
-            enable_cold_gc_bookkeeping: false,
             enable_cold_gc_sweep: false,
             enable_strict_missing_leaf: false,
             rejection_search_cap_from_height: None,
@@ -188,6 +187,7 @@ mod tests {
             },
             storage: Storage {
                 data_dir: PathBuf::from("/tmp/test"),
+                cold_store_compression: false,
                 file_io_provisioning: Default::default(),
                 cli_oracle_static_files: Vec::new(),
                 cli_oracle_static_dirs: Vec::new(),

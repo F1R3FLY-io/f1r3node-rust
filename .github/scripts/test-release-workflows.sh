@@ -20,6 +20,19 @@ def fail_if(condition, message)
   abort(message) if condition
 end
 
+def pinned_action?(reference, action, workflow_path)
+  name, version = reference.split("@", 2)
+  return false unless name == action && version
+  full_sha = version.match?(/\A[0-9a-f]{40}\z/)
+  lock_path = File.join(File.dirname(workflow_path), "actions.lock")
+  lock = File.file?(lock_path) ? YAML.load_file(lock_path) : {}
+  workflow = ".github/workflows/#{File.basename(workflow_path)}"
+  entries = lock.dig("workflows", workflow)
+  return full_sha if entries.nil?
+  key = "#{name.downcase}@#{version}"
+  entries.include?(key) && lock.dig("dependencies", key, "commit").to_s.match?(/\Asha1-[0-9a-f]{40}\z/)
+end
+
 release_path, evidence_path, soakin_path, canary_path, oci_path, soak_path, ci_path, train_path, pre_push_path = ARGV
 release = YAML.load_file(release_path)
 evidence = YAML.load_file(evidence_path)
@@ -203,7 +216,7 @@ target_body = target_step&.dig("run").to_s
 fail_if(!target_body.include?('compare/${base}...${merge_base}'), "CI must verify synthetic base ancestry")
 fail_if(target_body.include?("stack-children"), "an open child pull request must not bypass protected-branch Integration Pipeline")
 target_upload = build_steps.find { |step| step["name"] == "Upload exact target evidence" }
-fail_if(target_upload&.dig("uses").to_s !~ /\Aactions\/upload-artifact@[0-9a-f]{40}\z/, "CI target evidence upload must use a full action SHA")
+fail_if(!pinned_action?(target_upload&.dig("uses").to_s, "actions/upload-artifact", ci_path), "CI target evidence upload must use a full action SHA or a locked release tag")
 pipeline = ci.dig("jobs", "pipeline")
 fail_if(pipeline["if"] != "needs.build_base.outputs.RUN_HEAVY == 'true'", "Integration Pipeline must use the validated stack decision")
 fail_if(pipeline.dig("with", "checkout_ref") != "${{ needs.build_base.outputs.TARGET_SHA }}", "Integration Pipeline must check out the validated target SHA")
@@ -218,13 +231,33 @@ end
 script_steps = ci.dig("jobs", "script_tests", "steps")
 fail_if(script_steps.none? { |step| step["run"].to_s.include?("test-pre-push-hook.sh") }, "Script Tests must test pre-push hook behavior")
 fail_if(script_steps.none? { |step| step["run"].to_s.include?("test-ci-stack-gate.sh") }, "Script Tests must run CI stack gate tests")
-%w[integration_tests_amd64 integration_tests_arm64].each do |job_name|
-  condition = ci.dig("jobs", job_name, "if").to_s
-  fail_if(!condition.include?("needs.pipeline.result != 'skipped'"), "#{job_name} must fail closed when Integration Pipeline runs")
+def check_gate(workflow, job, *conditions)
+  terms = workflow.dig("jobs", job, "if").to_s.split("&&").map(&:strip)
+  expected = ["!cancelled()", *conditions]
+  fail_if(terms.sort != expected.sort, "#{workflow['name']} / #{job} must require #{expected.join(' && ')}")
 end
-link_condition = ci.dig("jobs", "markdown_link_check", "if").to_s
+
+check_gate(ci, "coverage_summary", "github.event_name == 'pull_request'", "needs.test.result != 'skipped'", "needs.test_casper.result != 'skipped'")
+check_gate(ci, "test_casper_gate", "needs.test_casper.result != 'skipped'")
+fork_ci = YAML.load_file("#{File.dirname(ci_path)}/ci-fork-pr.yml")
+%w[integration_tests_amd64 integration_tests_arm64].each do |job_name|
+  check_gate(ci, job_name, "needs.pipeline.result != 'skipped'")
+  check_gate(fork_ci, job_name, "github.event.pull_request.head.repo.fork == true")
+end
+link_job = ci.dig("jobs", "markdown_link_check")
+link_condition = link_job["if"].to_s
 fail_if(!link_condition.include?("github.event_name != 'pull_request'"), "Markdown link checks must run outside pull requests")
 fail_if(!link_condition.include?("github.base_ref"), "Markdown link checks must limit pull-request bases")
+link_steps = link_job.fetch("steps")
+first_link_check, link_retry = link_steps.select { |step| step["uses"].to_s.start_with?("lycheeverse/lychee-action@") }
+fail_if(first_link_check.nil? || link_retry.nil?, "Markdown Link Check must have an initial check and a retry")
+fail_if(first_link_check["continue-on-error"] != true, "The initial link check must allow the retry to run")
+fail_if(link_retry["if"] != "steps.#{first_link_check.fetch('id')}.outcome == 'failure'", "Retry link checks only after the initial check fails")
+fail_if(link_retry["continue-on-error"] == true || link_retry.dig("with", "fail") != true, "A failed retry must fail Markdown Link Check")
+fail_if(first_link_check["uses"] != link_retry["uses"] || first_link_check["with"] != link_retry["with"], "Both link checks must use the same action and inputs")
+fail_if(first_link_check.dig("with", "args") != '${{ env.MARKDOWN_LINK_CHECK_ARGS }}', "Both link checks must use the shared Markdown link arguments")
+accepted = link_job.dig("env", "MARKDOWN_LINK_CHECK_ARGS").to_s.scan(/--accept\s+(\S+)/).flatten
+fail_if(accepted.size != 1 || accepted.first.split(",").sort != %w[200..=299 403 429 502 503 504], "Markdown Link Check must accept HTTP 502, 503 and 504 and reject 404 and 500")
 
 # Deployment train setup (Phase 5): manual, default-branch only, one job
 # whose only write permission is actions (the optional ci.yml dispatch), no

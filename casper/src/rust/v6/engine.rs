@@ -670,7 +670,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                     let catch_up = self.catching_up.load(Ordering::SeqCst) > 0;
                     if !partial && !catch_up {
                         metrics::histogram!(
-                            crate::rust::metrics_constants::V6_LINEARIZER_ADVANCE_TIME_METRIC,
+                            crate::rust::metrics_constants::V7_LINEARIZER_ADVANCE_TIME_METRIC,
                             "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
                         )
                         .record(elapsed);
@@ -693,7 +693,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                 let mut held = self.held.lock();
                 if held.as_ref() != Some(&proposed) {
                     metrics::counter!(
-                        crate::rust::metrics_constants::V6_LINEARIZER_ALIN_HOLDS_METRIC,
+                        crate::rust::metrics_constants::V7_LINEARIZER_ALIN_HOLDS_METRIC,
                         "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
                     )
                     .increment(1);
@@ -910,7 +910,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         let extension = V6Body::with_records(attestation.clone(), &records);
         let body = Body {
             state: F1r3flyState {
-                pre_state_hash: attestation.root.clone(),
+                pre_state_hash: Bytes::new(),
                 post_state_hash: attestation.root.clone(),
                 bonds,
                 block_number: next_block_number,
@@ -950,7 +950,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         self.core.lock().count(&self_key, seq_num, &attestation);
         Ok(BlockCreatorResult::Created(
             block,
-            attestation.root.clone(),
+            Bytes::new(),
             attestation.root,
             admission,
         ))

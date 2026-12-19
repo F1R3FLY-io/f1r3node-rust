@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::sync::{Arc, RwLock};
 
-use super::key_value_store::{check_scan_limit, KeyValueStore, KvStoreError, StorePage};
+use super::key_value_store::{check_scan_limit, KeyPage, KeyValueStore, KvStoreError, StorePage};
 use super::soak_snapshot::encode_length_prefixed;
 use crate::rust::ByteBuffer;
 
@@ -193,6 +193,23 @@ impl KeyValueStore for MemoryKeyValueStore {
         Ok(StorePage { rows, next })
     }
 
+    fn scan_key_page(&self, after: Option<&[u8]>, limit: usize) -> Result<KeyPage, KvStoreError> {
+        check_scan_limit(limit)?;
+        let encoded_after = after.map(encode_length_prefixed);
+        let start: Bound<Vec<u8>> = match encoded_after {
+            Some(bytes) => Bound::Excluded(bytes),
+            None => Bound::Unbounded,
+        };
+        let keys: Vec<ByteBuffer> = self.with_rows(|rows| {
+            rows.range((start, Bound::Unbounded))
+                .take(limit)
+                .map(|(key, _)| key[8..].to_vec())
+                .collect()
+        });
+        let next = (keys.len() == limit).then(|| keys.last().expect("positive page limit").clone());
+        Ok(KeyPage { keys, next })
+    }
+
     fn clone_box(&self) -> Box<dyn KeyValueStore> { Box::new(self.clone()) }
 
     fn to_map(&self) -> Result<BTreeMap<ByteBuffer, ByteBuffer>, KvStoreError> {
@@ -258,6 +275,27 @@ mod scan_tests {
             }
         }
         assert_eq!(seen, keys);
+    }
+
+    #[test]
+    fn key_pages_match_the_keys_and_cursor_of_scan_page() {
+        let keys: Vec<Vec<u8>> = (0u8..10).map(|n| vec![n; 32]).collect();
+        let refs: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
+        let store = seeded(&refs);
+
+        let mut cursor: Option<ByteBuffer> = None;
+        loop {
+            let page = store.scan_page(cursor.as_deref(), 3).unwrap();
+            let key_page = store.scan_key_page(cursor.as_deref(), 3).unwrap();
+            assert_eq!(key_page, KeyPage {
+                keys: page.rows.into_iter().map(|(k, _)| k).collect(),
+                next: page.next.clone(),
+            });
+            match page.next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
     }
 
     #[test]

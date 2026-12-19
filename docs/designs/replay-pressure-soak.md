@@ -55,6 +55,8 @@ Amendment 1 changed the scaling rules on 2026-12-02 ([review comment](https://gi
 Amendment 2 added the fit-quality checks on 2026-12-02 ([review comment](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1201#pullrequestreview-6142892225)).
 Amendment 3 (proposed on 2026-12-09, not ratified) gives each run stage its own shard and evidence. See [Amendment 3](#amendment-3-proposed-2026-12-09).
 
+Amendment 4 renamed the linearizer series on 2026-12-11. See [Amendment 4](#amendment-4-2026-12-11).
+
 The branch `ca/feature-protocol-7-replay-pressure-soak` targets `ca-canary`.
 It merges after [PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118).
 Before the merge, the maintainer back-merges and runs `ca-sync`.
@@ -221,10 +223,10 @@ The run keeps the effective policy and limits with the evidence.
 | Finalization | Finalization p95 in seconds for each phase, with sample count and interval |
 | Liveness | LFB height for each node over time, stalls and their durations, drain and convergence results |
 | Replay and execution work | The stage metrics that `scripts/bench/extend-issue24-metrics.sh` adds |
-| A-LIN | `v6.linearizer.alin-holds` and `finalizer.commit.alin-violations` on the candidate |
-| Scaling time | For each linearization step that emits blocks: n, and the time of the step (`v6.linearizer.advance.time`) on the candidate. For each merge computation: n, and the times of the `branches`, `conflicts_map`, and `rejection_options` stages on the baseline. |
+| A-LIN | `v7.linearizer.alin-holds` and `finalizer.commit.alin-violations` on the candidate |
+| Scaling time | For each linearization step that emits blocks: n, and the time of the step (`v7.linearizer.advance.time`) on the candidate. For each merge computation: n, and the times of the `branches`, `conflicts_map`, and `rejection_options` stages on the baseline. |
 
-The timer `v6.linearizer.advance.time` measures one linearization step.
+The timer `v7.linearizer.advance.time` measures one linearization step.
 It starts immediately before `Linearizer::advance` and stops after the last block of the step is emitted.
 It does not include replay or execution.
 
@@ -338,8 +340,8 @@ It adds these files:
 
 PR #1234 targets this design branch and adds the candidate telemetry.
 
-- It registers `v6.linearizer.alin-holds` and `finalizer.commit.alin-violations` with the value 0 at node start.
-- It adds the `v6.linearizer.advance.time` timer, with one sample for each emitting linearization step.
+- It registers `v7.linearizer.alin-holds` and `finalizer.commit.alin-violations` with the value 0 at node start.
+- It adds the `v7.linearizer.advance.time` timer, with one sample for each emitting linearization step.
 
 The paired run waits for both telemetry changes to reach the release branches specified in [Roles and pins](#roles-and-pins).
 
@@ -418,3 +420,11 @@ This amendment changes the run stages and the evidence source. It is not ratifie
 2. **Gates for each stage.** Each session has its own ceremony, identity, and smoke records. Each record names its stage. The identity of a node must match the genesis of the ceremony in the same session. A failed, missing, or wrong record in any session gives the outcome `blocked`. The reason names the role and the stage.
 3. **Evidence source.** The pinned suite does not save the node status, the genesis hash, or the `/metrics` text. A system-integration change adds `CAPACITY_EVIDENCE_DIR`. With it, each session writes its ceremony, node identities, smoke result, node logs, and the `/metrics` text at each phase boundary. After that change reaches `main`, this design and the profile pin the new suite revision. Until then, the paired run cannot pass identity capture.
 4. **Baseline sample fields.** The `f1r3fly.merge.sample` line gives the stage times in seconds and the block count as `scope_blocks`. The record producer converts each time to whole nanoseconds, rounded to the nearest value, and records `scope_blocks` as `block_count`.
+
+### Amendment 4 (2026-12-11)
+
+This amendment renames two series. It changes no rule.
+
+1. **Series names.** The series `v7.linearizer.alin-holds` and `v7.linearizer.advance.time` had the prefix `v6` before this amendment. The old prefix came from the name of the `casper/src/rust/v6` module. The series measure Protocol 7, and the node supports no protocol 6. The maintainer selected the new names on 2026-12-11.
+2. **Profile.** The profile reads `v7.linearizer.alin-holds`. A record that names the old series counts as a missing observation.
+3. **Records.** Records that were written before this amendment keep the old names.

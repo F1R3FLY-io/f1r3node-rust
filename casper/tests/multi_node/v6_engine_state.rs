@@ -461,7 +461,7 @@ async fn one_emitting_step_records_one_linearization_sample_with_the_deploys_it_
             .into_iter()
             .filter(|(key, ..)| {
                 key.key().name()
-                    == casper::rust::metrics_constants::V6_LINEARIZER_ADVANCE_TIME_METRIC
+                    == casper::rust::metrics_constants::V7_LINEARIZER_ADVANCE_TIME_METRIC
             })
             .flat_map(|(.., value)| match value {
                 metrics_util::debugging::DebugValue::Histogram(values) => values

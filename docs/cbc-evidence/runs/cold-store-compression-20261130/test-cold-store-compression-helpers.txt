@@ -1,0 +1,1 @@
+Validation helpers: OpenSSL versions, dependency errors, measured reports, and health refusals passed.
