@@ -184,6 +184,7 @@ impl GenesisCeremonyMasterSpec {
                     last_path: vec![],
                     history_items: vec![],
                     data_items: vec![],
+                    page_take: 0,
                 };
                 engine_final
                     .handle(

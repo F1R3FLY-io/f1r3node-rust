@@ -165,7 +165,7 @@ async fn a_restored_node_defers_a_repeat_deploy_rather_than_admitting_it() {
 
         let restored = judge(false, 10);
         assert!(
-            matches!(restored, Either::Left(BlockError::Undecidable(_))),
+            matches!(restored, Either::Left(BlockError::Undecidable(_, _))),
             "coverage starting at the anchor keeps the fast path shut, so the \
              node defers instead of admitting; got {restored:?}"
         );

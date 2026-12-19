@@ -576,6 +576,7 @@ jobs:
           fi
           ratification=(--ratified-from "$BASE_SHA")
           ratified_revisions=("$BASE_SHA")
+          source_bases=
           if [ -n "$source_branch" ] || git show "${BASE_SHA}:.github/scripts/commit-policy-source.sh" > "$source_validator" 2>/dev/null; then
             source_bases="$(bash "$source_validator")"
             while IFS= read -r source_sha; do
@@ -602,6 +603,20 @@ jobs:
               cp .github/scripts/commit-policy-exemptions.sh "$exemptions"
           fi
           bash "$exemptions" > "$exempt"
+          if [ "$BASE_REF" = ca-canary ] && [ "$PR_AUTHOR" = 'f1r3node-promotion[bot]' ] &&
+            [ "$PR_AUTHOR_TYPE" = Bot ] && [[ "$source_bases" =~ ^[0-9a-f]{40}$ ]] &&
+            [ "$HEAD_REF" = "ca/sync-dev-${source_bases:0:12}" ]; then
+            marker="$(git rev-list --first-parent --reverse "$source_bases..$HEAD_SHA" | sed -n '1p')"
+            if [ -n "$marker" ] && [ "$(git show -s --format=%P "$marker")" = "$source_bases" ] &&
+              [ "$(git show -s --format=%T "$marker")" = "$(git show -s --format=%T "$source_bases")" ] &&
+              [ "$(git show -s --format=%B "$marker")" = "chore(ci): sync dev $source_bases into ca-canary" ]; then
+              verified="$(gh api "repos/$GITHUB_REPOSITORY/commits/$marker" --jq '
+                select(.author.login == "f1r3node-promotion[bot]" and .author.type == "Bot" and
+                       .commit.verification.verified == true) | .sha')"
+              [ "$verified" = "$marker" ] || { echo '::error::Unverified sync commit.'; exit 1; }
+              echo "$marker" >> "$exempt"
+            fi
+          fi
           denied="$RUNNER_TEMP/denied-identities.txt"
           checker="$RUNNER_TEMP/check-commit-trailers.sh"
           if [ -n "$source_branch" ]; then
@@ -710,6 +725,12 @@ jobs:
       - name: Verify commit trailer check
         shell: bash -euo pipefail {0}
         run: .github/scripts/test-check-commit-trailers.sh
+
+      - name: Verify cold-store compression scripts
+        shell: bash -euo pipefail {0}
+        run: |
+          bash scripts/ci/test-check-cold-store-compression.sh
+          bash scripts/validation/test-cold-store-compression-helpers.sh
 
       - name: Verify fork cleanup trust configuration
         shell: bash -euo pipefail {0}
@@ -1065,6 +1086,34 @@ jobs:
       || startsWith(github.base_ref, 'feature/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Scope: local file links plus repository-hosting URLs only.
+      # The broad exclude drops every http(s) URL; the includes add
+      # back github.com, raw.githubusercontent.com, and gitlab.com
+      # (lychee includes take precedence over excludes). Local file
+      # links are not http and are always checked. General-web URLs
+      # (DOIs, publisher portals, project sites) were removed from
+      # the blocking gate 2026-08-19: several domains answer GitHub
+      # runner IPs differently from developer machines, so results
+      # were vantage-dependent and not reproducible locally. The
+      # non-blocking external sweep runs with the 60h stability soak
+      # preflight instead. Fragment checking stays off: the repo
+      # carries pre-existing broken anchors in docs/theory/slashing;
+      # enable it after that debt is cleared. The accept list keeps
+      # 403/429 (rate limits, bot checks) and 502/503/504 (transient
+      # gateway states) from failing hosting-domain checks.
+      MARKDOWN_LINK_CHECK_ARGS: >-
+        --no-progress
+        --exclude-path '(^|/)history/[^/]+\.md$'
+        --exclude '^https?://'
+        --include '^https?://(www\.)?github\.com'
+        --include '^https?://raw\.githubusercontent\.com'
+        --include '^https?://(www\.)?gitlab\.com'
+        --max-retries 2
+        --retry-wait-time 5
+        --timeout 45
+        --accept 200..=299,403,429,502,503,504
+        './**/*.md'
     steps:
       - name: Checkout
         uses: actions/checkout@v5.1.0
@@ -1073,35 +1122,22 @@ jobs:
           persist-credentials: false
 
       - name: Link Checker
+        id: link_check
+        continue-on-error: true
         uses: lycheeverse/lychee-action@v2.9.0
         with:
-          # Scope: local file links plus repository-hosting URLs only.
-          # The broad exclude drops every http(s) URL; the includes add
-          # back github.com, raw.githubusercontent.com, and gitlab.com
-          # (lychee includes take precedence over excludes). Local file
-          # links are not http and are always checked. General-web URLs
-          # (DOIs, publisher portals, project sites) were removed from
-          # the blocking gate 2026-08-19: several domains answer GitHub
-          # runner IPs differently from developer machines, so results
-          # were vantage-dependent and not reproducible locally. The
-          # non-blocking external sweep runs with the 60h stability soak
-          # preflight instead. Fragment checking stays off: the repo
-          # carries pre-existing broken anchors in docs/theory/slashing;
-          # enable it after that debt is cleared. The accept list keeps
-          # 403/429 (rate limits, bot checks) and 503/504 (transient
-          # gateway states) from failing hosting-domain checks.
-          args: >-
-            --no-progress
-            --exclude-path '(^|/)history/[^/]+\.md$'
-            --exclude '^https?://'
-            --include '^https?://(www\.)?github\.com'
-            --include '^https?://raw\.githubusercontent\.com'
-            --include '^https?://(www\.)?gitlab\.com'
-            --max-retries 2
-            --retry-wait-time 5
-            --timeout 45
-            --accept 200..=299,403,429,503,504
-            './**/*.md'
+          args: ${{ env.MARKDOWN_LINK_CHECK_ARGS }}
+          fail: true
+
+      - name: Wait before retrying link checks
+        if: steps.link_check.outcome == 'failure'
+        run: sleep 15
+
+      - name: Retry link checks
+        if: steps.link_check.outcome == 'failure'
+        uses: lycheeverse/lychee-action@v2.9.0
+        with:
+          args: ${{ env.MARKDOWN_LINK_CHECK_ARGS }}
           fail: true
 
   # Each test job runs its crate's suite once, instrumented, and reports the
@@ -1293,7 +1329,7 @@ jobs:
     name: Coverage Summary
     needs: [build_base, test, test_casper]
     if: >-
-      always()
+      !cancelled()
       && github.event_name == 'pull_request'
       && needs.test.result != 'skipped'
       && needs.test_casper.result != 'skipped'
@@ -1346,7 +1382,7 @@ jobs:
     needs: [test_casper, coverage_summary]
     # Skip (rather than fail) when the shards never ran — e.g. Static Checks failed —
     # matching how the former single `Test (casper)` leg reported.
-    if: always() && needs.test_casper.result != 'skipped'
+    if: needs.test_casper.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1407,7 +1443,7 @@ jobs:
   integration_tests_amd64:
     name: Integration Gate (amd64)
     needs: [build_base, pipeline]
-    if: always() && needs.pipeline.result != 'skipped'
+    if: needs.pipeline.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1454,7 +1490,7 @@ jobs:
   integration_tests_arm64:
     name: Integration Gate (arm64)
     needs: [build_base, pipeline]
-    if: always() && needs.pipeline.result != 'skipped'
+    if: needs.pipeline.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

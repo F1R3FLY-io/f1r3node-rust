@@ -26,6 +26,42 @@ The migration epics, EPIC-003 through EPIC-008, used a local coordination file, 
 
 ## Active Coordination
 
+### EPIC-032: Storage-only cold-leaf compression
+
+```yaml
+epic_id: EPIC-032
+title: "Preserve canonical state while compressing physical cold leaves"
+status: in_progress
+priority: p2
+user_story: US-009
+tasks:
+  - id: TASK-032-1
+    title: "Implement the approved storage-only compression proposal"
+    status: in_progress
+    claimed_by: codex-session-cold-compression
+    claimed_at: 2026-11-26T08:28:38Z
+    branch: improvement-proposals/storage-only-compression
+    acceptance:
+      - "Codec and store-interface regression tests pass for raw and compressed records."
+      - "Checkpoint, replay, restart, and state-transfer tests preserve canonical values and roots."
+      - "An offline benchmark reports complete physical sizes and round-trip timing."
+      - "Compressed writes default to disabled, with rollback limits documented."
+    notes:
+      - "Implementation requested by the user on 2026-11-26."
+      - "The user requested formal evidence and disposable live-shard validation on 2026-11-26."
+      - "The existing running shard remains outside the validation scope."
+      - "Experimental codec, disabled-by-default node integration, regression tests, and offline benchmark are implemented."
+      - "A positive TLC model, five negative controls, 16 Coq theorems, and Rust model-comparison tests pass; formal acceptance remains pending."
+      - "Disposable live validation finalized 100 counter and 100 synthetic lock-record deploys, checked a late observer and write-disabled restart, and reached finalized height 79 without OOM or automatic restarts."
+      - "After a diagnostic-tool fix, a second fresh-genesis run passed the complete harness with exit zero, including final state verification at height 68 and stopped-store inspection. The earlier diagnostic failure remains recorded."
+      - "Evidence, proof gaps, and release gates are recorded in docs/cbc-evidence/cold-store-compression-2026-11-26.md."
+      - "On 2026-11-27, the user requested removal of redundant hashing on improvement-proposal/storage-only-compression. Raw reads retain structural checks; typed checkpoint leaves reuse their generated hashes. Generic writes and compressed reads retain hash validation."
+      - "On 2026-11-29, the user requested PR #1195 review fixes. Work covers backend presence checks, physical GC scans, the fuzz lockfile, and missing evidence links."
+      - "Review fixes and regressions pass locally. RSpace tests, Clippy, the node build check, dependency scans, and local links pass. Formal acceptance remains pending."
+      - "On 2026-11-30, the user requested the latest PR #1195 review fixes. Work covers conditional insertion, size-error reporting, formal gates, validation reports, and concurrent performance evidence."
+      - "Current evidence and remaining approval decisions are recorded in docs/cbc-evidence/cold-store-compression-review-2026-11-30.md. The shard remains stopped."
+```
+
 - **CbC evidence history bloat (2026-12-11).** The `top-level-gitlab-profile` repository owns the design and the runtime change. The thread is its `docs/ToDos.md` INBOX entry "CbC evidence history bloat (from f1r3node-rust, 2026-12-11)", and the design is its `docs/designs/cbc-history-retention.md`. The maintainer approved the design on 2026-12-11. Runtime revision `d4078ea91ae8da71048d5c490f95e9f2760f319e` contains the change and `cbc-history-prune.py`. `claude-session-f1r3node-rust-d376e13c` claims the consumer work on branch `ci/cbc-evidence-history-git`:
   1. Done: `cbc-history-prune.py --branch origin/dev --apply` from that revision removed 1,501 history files and wrote 51 `INDEX.json` files. Each removed file was compared with its recorded commit and path. The cleanup gate stays accepted, and strict discharge of all 422 tagged files gives the same result as before.
   2. Next: remove the misnamed inventory `docs/cbc-evidence/history/9ba146f7...-casper-src-rust-casper-rs.claims.json` in a separate commit. Its bytes are the same as the correctly named `6a7bbe98...` copy, and no file names it.
@@ -4421,6 +4457,60 @@ tasks:
       - "The checkpoint dispatcher uses fresh credentials after hour 24."
       - "The dispatcher rejects an unrelated run or artifact. A dispatch failure lets the soak continue."
       - "The dashboard shows a checkpoint after hour 24 of a live weekend soak."
+  - id: TASK-012-36
+    title: "Isolate manual soaks from scheduled soaks"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/soak-manual-dispatch-isolation
+    claimed_by: codex-soak-manual-dispatch-isolation
+    claimed_at: 2026-12-15
+    pull_request: 1395
+    review_requested_at: 2026-12-15
+    review_type: multi-provider
+    notes: "Manual run 49570053263 cancelled scheduled run 49455660565 during iteration 49. See [soak routing](ci.md#soak-routing)."
+    acceptance:
+      - "Manual runs use separate concurrency groups and runner labels. They keep their artifacts without updating the scheduled dashboards."
+      - "Retries keep the original routing. Release train gates keep their dedicated groups."
+      - "Reports distinguish an interrupted iteration from a failed test. An interrupted run cannot pass."
+  - id: TASK-012-37
+    title: "Prevent cancelled CI runs from reporting gate failures"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/ci-cancelled-job-gate-handling
+    claimed_by: codex-session-ci-gates
+    claimed_at: 2026-12-16T00:44:22Z
+    notes: "Runs 49675548626 and 49675322612 reported gate failures after cancellation. See [workflow cancellation](ci.md#workflow-cancellation)."
+    acceptance:
+      - "The workflow tests check that cancellation stops the coverage, Casper, and integration gates, including the integration gates for forks."
+      - "On active runs, missing required coverage and failed test results still fail their checks."
+  - id: TASK-012-38
+    title: "Preserve capacity failures in soak reports and checkpoints"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/issue-1187-regression
+    pull_request: 1422
+    claimed_by: codex-session-soak-1187
+    claimed_at: 2026-12-18T04:08:25Z
+    notes: "PR #1422 fixes reporting for issue #1187. Cleanup admission accepted all 25 signed artifacts with zero gaps. The cause of the memory increase remains open."
+    acceptance:
+      - "The [soak harness](Glossary.md#soak-harness) reports passive p50 and p95 from current phase logs and compares eligible runs in the same series."
+      - "A failed or cancelled capacity check remains visible in checkpoints, including a recovered checkpoint, and fails the final verdict."
+      - "The maintainer signs the updated [cleanup evidence](designs/soak-cleanup-verification.md#operator-procedure). The cleanup admission check reports zero gaps."
+  - id: TASK-012-39
+    title: "Make the Casper horizon requester test deterministic and handle HTTP 502 in CI"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/1434-make-lfs-fixture-deterministic-harden-502-lychee
+    claimed_by: codex-session-lfs-1434
+    claimed_at: 2026-12-18T16:23:14Z
+    notes:
+      - "Issue #1434 tracks the intermittent truncation assertion in the test from PR #1334."
+      - "On macOS, the test passed 25 consecutive runs. Casper shard 1 of 2 passed all 1,113 tests twice."
+      - "PR #1433 also failed the [Markdown Link Check](ci.md#markdown-link-check) when GitHub returned HTTP 502 twice for PR #940."
+    acceptance:
+      - "The byte limit forces the exporter to omit a requested value. The requester uses the last path of that page to retrieve it."
+      - "The test verifies all imported values and passes repeatedly in isolation and in the Casper test shard."
+      - "The workflow test verifies that both link checks accept HTTP 502 and reject HTTP 404 and 500."
 ---
 ```
 

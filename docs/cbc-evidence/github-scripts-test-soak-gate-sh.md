@@ -1,49 +1,40 @@
 # CbC Evidence: .github/scripts/test-soak-gate.sh
 
-- **Status:** discharged
-- **Adapter:** shell-regression
-- **Commit:** e06e81fa
-- **Verified:** 2026-12-15T17:18:28Z
 
-Claim:
-
-> docs/claims/soak-release-gates.md
+## Claim CLAIM-SOAK-GATE-001
 
 ```json
 {
   "artifact": {
-    "commit": "e06e81fa",
-    "working_tree": true,
-    "merge_head": "0c9f0d29",
-    "path": ".github/scripts/test-soak-gate.sh"
+    "path": ".github/scripts/test-soak-gate.sh",
+    "commit": "b8884263bf3b5eb35874f68890ab287506255f83",
+    "commit_is_base": true,
+    "working_tree": true
   },
   "claim": "docs/claims/soak-release-gates.md",
-  "adapter": "shell-regression",
+  "adapter": "bounded-script-tests",
   "status": "discharged",
-  "scope": "changed-soak-gate-test-binding",
+  "scope": "soak-release-gate-test-bindings",
   "evidence": {
-    "kind": "source-bound-script-tests",
-    "ref": "docs/cbc-evidence/soak-gate-test-merge-20261215.md",
-    "detail": "Four local gate and workflow fixture commands passed; live soak obligations remain pending"
-  },
-  "tiers": {
-    "refutation": "not-claimed",
-    "construction": "not-applicable",
-    "binding": "passed"
+    "kind": "bounded-script-tests",
+    "ref": "docs/cbc-evidence/formal/soak-checkpoints-20261217.json"
   },
   "soak": "pending",
-  "verified_at": "2026-12-15T17:18:28Z",
-  "verification_id": "020a012f-7fef-4d7f-9724-b848174f942c",
+  "waiver": null,
+  "verified_at": "2026-12-18T04:08:52Z",
+  "claim_id": "CLAIM-SOAK-GATE-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "35f678f3-47f0-4b9c-9a83-4b7a920e8fb8",
   "inputs": {
     "artifact": ".github/scripts/test-soak-gate.sh",
-    "source_sha256": "7c5fc1655a65fd21930c5802923d0a9311b6d670129176e2106abe63248e5a7d",
+    "source_sha256": "5b92bede66320dc561722f3cfc846e4fe99bd56b0a617a2c803794e3fde27a6b",
     "claim": {
       "path": "docs/claims/soak-release-gates.md",
       "sha256": "484316c05819799bd7b7ab1ba6818c7c445572e1e4aae7dc7c92d7caba978e79"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/soak-gate-test-merge-20261215.md": "139679759af7e4e68491d488d3ffbaac8d8b9fe28414c360b4e965617aeaf7f6"
+    "docs/cbc-evidence/formal/soak-checkpoints-20261217.json": "8a5791f9e9642068fa08f049273b5dc1fb9ada912b2e4d2247e149fdd66e9351"
   }
 }
 ```

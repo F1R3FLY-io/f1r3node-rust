@@ -1671,7 +1671,7 @@ async fn repeat_deploy_validation_should_surface_a_storage_failure_not_admit_the
 
         let result = Validate::repeat_deploy(&head, &mut casper_snapshot, &block_store, 50, None);
         assert!(
-            matches!(result, Either::Left(BlockError::Undecidable(_))),
+            matches!(result, Either::Left(BlockError::Undecidable(_, _))),
             "an ancestry this node cannot read must name the block it is missing, not be \
              swallowed (which admits the repeated deploy genesis carries) and not be \
              reported as a storage fault (which becomes a slashable verdict). Validation \
@@ -4552,10 +4552,10 @@ async fn justification_regressions_defer_when_predecessor_evidence_is_missing() 
             .insert(&predecessor, InsertMode::SettledHistory)
             .unwrap();
         let mut snapshot = mk_casper_snapshot(storage.get_representation().unwrap());
-        assert_eq!(
+        assert!(matches!(
             Validate::justification_regressions(&candidate, &mut snapshot),
-            Either::Left(BlockError::Undecidable(witness.block_hash.clone()))
-        );
+            Either::Left(BlockError::Undecidable(hash, _)) if hash == witness.block_hash
+        ));
         storage
             .insert(&witness, InsertMode::SettledHistory)
             .unwrap();

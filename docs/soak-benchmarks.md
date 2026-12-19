@@ -186,6 +186,11 @@ the fixed 60h stability baseline. A Pages deploy replaces the whole site, so whi
 publishes carries the other series forward untouched; a transient fetch failure
 aborts the deploy rather than publishing a site with a series missing.
 
+A [60h stability soak](Glossary.md#60h-stability-soak) on `ca-release` uses only the `ca-release` history for its baseline.
+Baseline selection requires a completed run that reached its workload duration. It excludes restarts, protection breaches, and recorded capacity failures.
+The final verdict includes a failed or cancelled capacity escalation even when the subsequent soak segments pass.
+If passive finalization p95 is missing from either side of a comparison, the report warns that it could not compare passive latency.
+
 Three workflows publish the site — `merge-recovery-soak.yml` (final),
 `soak-checkpoint-publish.yml` (mid-run) and `soak-dashboard-pages.yml`
 (dashboard edits) — and each carries the published data forward from its own
@@ -323,11 +328,10 @@ original start time and iteration numbering all continue and the run behaves as
 one continuous soak. Each segment except the last publishes what has happened so
 far.
 
-**A checkpoint carries no verdict.** It reports `status: in_progress`, and the
-dashboard shows `running · Nh of Mh` on the tab. A partial run has fewer
-iterations, a lower peak RSS and a throughput figure over a shorter window than
-the baseline it would be compared against, so a regression verdict at that point
-would measure the clock rather than the code.
+**A checkpoint reports progress and known failures.** The [soak harness](Glossary.md#soak-harness) keeps the verdict at `in_progress` until the run ends.
+If capacity escalation failed or was cancelled, the dashboard marks the run as failing even when all passive iterations passed.
+The latest checkpoint retains that failure if the runner stops before it uploads the final report.
+Performance comparisons wait until the run ends.
 
 **A checkpoint does not append to history.** The charts and table show completed
 runs only; a partial entry would double-count the night once the run finishes

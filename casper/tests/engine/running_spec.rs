@@ -617,6 +617,7 @@ mod tests {
                 start_path,
                 skip: 0,
                 take: 750,
+                max_bytes: 0,
             })
         };
 
@@ -692,6 +693,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn store_items_request_with_a_byte_limit_gets_a_truncated_page() {
+        use models::rust::casper::protocol::casper_message::{
+            StoreItemsMessage, StoreItemsMessageRequest,
+        };
+        use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+
+        let fixture = TestFixture::new().await;
+        let root = Blake2b256Hash::from_bytes_prost(&fixture.genesis.body.state.post_state_hash);
+        let reply_to = |max_bytes: u64| {
+            let fixture = &fixture;
+            let root = root.clone();
+            async move {
+                fixture
+                    .engine
+                    .handle(
+                        fixture.local.clone(),
+                        CasperMessage::StoreItemsMessageRequest(StoreItemsMessageRequest {
+                            start_path: vec![(root, None)],
+                            skip: 0,
+                            take: 750,
+                            max_bytes,
+                        }),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(fixture.transport_layer.request_count(), 1);
+                let sent = fixture.transport_layer.pop_request().unwrap();
+                let Some(ProtocolMessage::Packet(packet)) = sent.msg.message else {
+                    panic!("Expected a packet");
+                };
+                let proto = casper::rust::protocol::to_casper_message_proto(&packet)
+                    .get()
+                    .unwrap();
+                match casper::rust::protocol::casper_message_from_proto(proto).unwrap() {
+                    CasperMessage::StoreItemsMessage(page) => page,
+                    other => panic!("Expected StoreItemsMessage, got {other:?}"),
+                }
+            }
+        };
+        let bytes = |page: &StoreItemsMessage| -> usize {
+            page.history_items
+                .iter()
+                .chain(&page.data_items)
+                .map(|(_, value)| value.len())
+                .sum()
+        };
+
+        let unbounded = reply_to(0).await;
+        assert_eq!(unbounded.page_take, 0);
+        let max_bytes = (bytes(&unbounded) / 4) as u64;
+
+        let bounded = reply_to(max_bytes).await;
+        assert!(
+            (1..750).contains(&bounded.page_take),
+            "page_take {}",
+            bounded.page_take
+        );
+        assert!(bounded.history_items.len() <= bounded.page_take as usize);
+        assert!(bytes(&bounded) < bytes(&unbounded));
+        assert_ne!(
+            bounded.last_path.len(),
+            1,
+            "a truncated page is not the last one"
+        );
+    }
+
+    #[tokio::test]
     async fn trimmed_approved_block_request_serves_the_last_finalized_block() {
         let fixture = TestFixture::new().await;
         let genesis_block = fixture.genesis.clone();
@@ -755,6 +823,7 @@ mod tests {
                         last_path: vec![],
                         history_items: vec![],
                         data_items: vec![],
+                        page_take: 0,
                     },
                 ),
             )
@@ -831,6 +900,7 @@ mod tests {
                 start_path: vec![(root.clone(), None)],
                 skip,
                 take,
+                max_bytes: 0,
             })
         };
 
