@@ -1,9 +1,12 @@
 # Surface for conditions in where clauses: brief for the parser
 
 Status: Meredith ruled on 2026-12-19 that the condition syntax of this brief
-is final, with a condition after `matches` in parentheses (example 4 in its
-parenthesised form). Wildcard sorts are still open. Session A builds the
-parser.
+is final. Parentheses after `matches` are required only where the
+precedence of Rholang would otherwise split the condition, that is, under
+`and`, `or` and `implies`. `x matches template`, `x matches <|K|> phi` and
+`x matches not phi` may be written bare. Parentheses are always allowed, and
+the examples below keep them. Session A builds the parser, and its parser is
+the authority on where parentheses are needed. Wildcard sorts are still open.
 
 From Session D to Session B. Source: `publications/oslf/oslf-checker-spec.tex`,
 section "Surface syntax", R-SYN-1 and R-SYN-4 to R-SYN-8, and open decision
@@ -12,8 +15,8 @@ D-2. The spec calls its spellings proposals.
 ## Grammar
 
 ```
-guard     ::= x "matches" template           -- x: a variable the receive binds
-            | x "matches" "(" cond ")"       -- any other condition, in parentheses
+guard     ::= x "matches" cond               -- x: a variable the receive binds;
+                                             -- in parentheses when cond has and, or, implies
 cond      ::= cond "implies" cond            -- lowest, right associative
             | cond "or" cond
             | cond "and" cond
