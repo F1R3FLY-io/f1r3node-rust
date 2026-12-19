@@ -185,7 +185,7 @@ pub fn as_skeleton<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
-fn in_skeleton() -> bool {
+pub(super) fn in_skeleton() -> bool {
     SKELETON.with(|cell| cell.get())
 }
 
@@ -219,6 +219,11 @@ fn skeleton_variables(term: &ForeignTerm<'_>) -> Vec<PatternVariable> {
                 }
             } else {
                 seen.push(name);
+                term_variable(TermVariable {
+                    name: name.to_string(),
+                    theory: term.selector.name.to_string(),
+                    sort: None,
+                });
                 PatternVariable {
                     name: name.to_string(),
                     must_equal: None,

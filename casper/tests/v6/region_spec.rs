@@ -2394,13 +2394,7 @@ Theory SystemF() {
         played_and_replayed(GUARD_TERMS, true).await;
     }
 
-    /// On f1r3lang-ca/integration at cb688d93, before G-1, a receive with a
-    /// `where` guard does not replay to the settlement it played to under
-    /// the v6 executor: play charges the guard's evaluation and replay does
-    /// not, with or without a seal, a cosigner or a term, and whether or not
-    /// the guard holds. Reported with G-1; not G-1's to change.
     #[tokio::test]
-    #[ignore = "a where-guard's charge is not reproduced in v6 replay (reported with G-1)"]
     async fn a_where_guard_plays_and_replays_to_the_same_settlement() {
         for term in [
             r#"new x in { x!(1) | for (@v <- x where v == 1) { Nil } }"#,

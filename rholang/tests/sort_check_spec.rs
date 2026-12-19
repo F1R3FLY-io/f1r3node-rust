@@ -688,6 +688,7 @@ fn a_modality_and_implies_stand_only_in_a_where_condition() {
             "{source}: {message}"
         );
     }
+}
 
 // ---- rule 8 (G-1): nothing of a theory inside a seal ----
 

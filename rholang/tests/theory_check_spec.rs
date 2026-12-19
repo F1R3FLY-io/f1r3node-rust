@@ -944,6 +944,26 @@ fn the_skeleton_names_the_wallets_the_program_names() {
 }
 
 #[test]
+fn the_skeleton_puts_a_placeholder_where_a_where_condition_is_lowered() {
+    let source = r#"new d(`rho:system:deployerId`), s : SystemF, k in {
+        for(@SystemF:Term`${c}` <- s where c matches (<|SystemF:Term`${[]} y`|> true)) {
+          {% s!(c) %}[d] | {% Nil %}[k]
+        }
+    }"#;
+    let skeleton = skeleton(source).unwrap();
+    let receive = &skeleton.news[0].p.as_ref().unwrap().receives[0];
+    assert_eq!(receive.condition, Some(theory_check::placeholder()));
+    assert_eq!(receive.bind_count, 1);
+    assert_eq!(read(&skeleton).named.len(), 2);
+    let mixed = source.replace("|> true)", "|> true) and 1 == 1");
+    assert_eq!(read(&super_skeleton(&mixed)).named.len(), 2);
+}
+
+fn super_skeleton(source: &str) -> Par {
+    skeleton(source).unwrap_or_else(|error| panic!("{source}\n skeleton: {error}"))
+}
+
+#[test]
 fn a_guards_seal_is_not_a_named_owner() {
     for source in [
         r#"new d(`rho:system:deployerId`), c in { for(@x <- c where {% x == 1 %}[d]) { Nil } }"#,
