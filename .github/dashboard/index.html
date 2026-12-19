@@ -345,15 +345,12 @@
 
   const SERIES = [
     { key: "weekend", history: "data/history.json", verdict: "data/latest-verdict.json",
-      report: "data/latest-report.md",
-      empty: "No weekend soak runs recorded yet — the first 60h run populates this tab." },
+      report: "data/latest-report.md" },
     { key: "daily", history: "data/history-daily.json", verdict: "data/latest-verdict-daily.json",
-      report: "data/latest-report-daily.md",
-      empty: "No daily soak runs recorded yet — the first nightly run populates this tab." },
+      report: "data/latest-report-daily.md" },
     { key: "ca-release", history: "data/history-ca-release.json",
       verdict: "data/latest-verdict-ca-release.json",
-      report: "data/latest-report-ca-release.md",
-      empty: "No ca-release soak runs recorded yet — the first ca-release gate soak populates this tab." },
+      report: "data/latest-report-ca-release.md" },
   ];
 
   const S = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
@@ -503,10 +500,10 @@
       const done = h(r.elapsed_seconds), total = h(r.duration_seconds);
       text = "running" + (done !== null && total !== null ? ` · ${done}h of ${total}h` : "")
         + (failing ? " — failing" : "");
-    } else if (runs === 0) {
-      text = "no runs yet";
+    } else if (v === null && runs === null) {
+      text = "history unavailable";
     } else if (v === null) {
-      text = "no verdict yet";
+      text = runs === 0 ? "no published reports" : "verdict unavailable";
     } else if (v === "pass") {
       cls = "pass"; text = "✓ pass";
     } else {
@@ -871,9 +868,9 @@
     const [historyRaw, verdict] = await Promise.all([
       loadJSON(def.history), loadJSON(def.verdict),
     ]);
-    const history = Array.isArray(historyRaw) ? historyRaw : [];
+    const history = Array.isArray(historyRaw) ? historyRaw : null;
 
-    renderStatus(document.getElementById("status-" + def.key), verdict, history.length);
+    renderStatus(document.getElementById("status-" + def.key), verdict, history?.length ?? null);
     renderUptime(document.getElementById("uptime-" + def.key), verdict);
     renderProvenance(document.getElementById("provenance-" + def.key), verdict);
     renderProgress(document.getElementById("progress-" + def.key), verdict);
@@ -891,8 +888,14 @@
       addLink(links, COMMIT_URL + soakedSha, `commit ${soakedSha.slice(0, 8)}`);
     }
 
-    if (history.length === 0) {
-      document.getElementById("charts-" + def.key).appendChild(element("p", "empty", def.empty));
+    if (!history?.length) {
+      let message = `No completed ${def.key} soak reports have been published.`;
+      if (!history) message = `Could not load the ${def.key} soak history. Try again later.`;
+      else if (verdict?.verdict === "in_progress") message = "A checkpoint is available. Charts require a completed report.";
+      else if (verdict?.verdict) message = "The latest verdict is available, but the published history is empty.";
+      const note = element("p", "empty", message + " ");
+      addLink(note, "https://github.com/F1R3FLY-io/f1r3node-rust/actions/workflows/merge-recovery-soak.yml", "Check runs and publication status");
+      document.getElementById("charts-" + def.key).appendChild(note);
       continue;
     }
     renderHeatmap(document.getElementById("charts-" + def.key), def.key, history);

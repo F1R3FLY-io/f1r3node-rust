@@ -75,4 +75,76 @@ grep -qx restored "$TMP/ca-site/latest-report-ca-release.md"
 jq -e '.label == "soak · ca-release"' "$TMP/ca-site/badge-soak-ca-release.json" >/dev/null
 jq -e 'length == 1' "$TMP/ca-site/history.json" >/dev/null
 
+backfill() {
+	SITE_DIR="$TMP/site" RESTORE_REPORT_DIR="$TMP/ca-restore" REMOVE_RUN_ID='' \
+		RESTORE_RUN_ID=300 RESTORE_RUN_ATTEMPT=1 RESTORE_SERIES=ca-release \
+		bash "$ROOT/scripts/bench/restore-soak-dashboard-run.sh" "$@"
+}
+
+history="$TMP/site/history-ca-release.json"
+summary="$TMP/ca-restore/weekly-summary.json"
+verdict="$TMP/ca-restore/verdict.json"
+printf '[]\n' >"$history"
+jq '.run += {date:"2026-01-03T00:00:00Z",target_sha:("a" * 40)} | .passive = {iterations:10}' \
+	"$TMP/ca-site/latest-summary-ca-release.json" >"$summary"
+jq '{run, status:"complete", verdict:"pass"}' "$summary" >"$TMP/final"
+for invalid in '.status="in_progress"' '.run.status="in_progress"' '.run.run_attempt=2' '.run.series="weekend"' \
+	'.run.target_sha=("b" * 40)' '.run.run_id="301"' '.verdict="incomplete"'; do
+	jq "$invalid" "$TMP/final" >"$verdict"
+	if backfill >/dev/null 2>&1; then
+		echo "invalid backfill accepted: $invalid" >&2
+		exit 1
+	fi
+	jq -e 'length == 0' "$history" >/dev/null
+	test ! -e "$TMP/site/latest-verdict-ca-release.json"
+done
+cp "$TMP/final" "$verdict"
+mkdir "$TMP/bin"
+cat >"$TMP/bin/gh" <<'BASH'
+#!/usr/bin/env bash
+set -eu
+case "$*" in
+'api repos/fixture/node/actions/runs/300/attempts/1')
+	jq -n --arg title "$TITLE" '{path:".github/workflows/merge-recovery-soak.yml",head_branch:"master",display_title:$title}' ;;
+'api repos/fixture/node/actions/runs/300/attempts/1/jobs?per_page=100')
+	jq -n --arg soak "$SOAK" --arg publish "$PUBLISH" '{jobs:[
+	  {name:"Merge Recovery Soak",conclusion:$soak},{name:"Publish Soak Dashboard",conclusion:$publish}]}' ;;
+'run download 300 --repo fixture/node --name merge-recovery-soak-216000s-300-1 --dir '*)
+	mkdir -p "$9"
+	cp -R "$RESTORE_REPORT_DIR" "$9/report" ;;
+*) exit 1 ;;
+esac
+BASH
+chmod +x "$TMP/bin/gh"
+export PATH="$TMP/bin:$PATH" GITHUB_REPOSITORY=fixture/node RESTORE_DURATION_SECONDS=216000
+export TITLE='Merge Recovery Soak [ca-release]' SOAK=success PUBLISH=failure
+if TITLE='Merge Recovery Soak' backfill --download 2>/dev/null ||
+	SOAK=failure backfill --download 2>/dev/null || PUBLISH=skipped backfill --download 2>/dev/null; then
+	echo 'an ineligible run was accepted' >&2
+	exit 1
+fi
+backfill --download
+backfill
+jq -e 'length == 1 and .[0].run.run_id == "300"' "$history" >/dev/null
+cmp "$summary" "$TMP/site/latest-summary-ca-release.json"
+cmp "$verdict" "$TMP/site/latest-verdict-ca-release.json"
+cmp "$TMP/ca-restore/badge.json" "$TMP/site/badge-soak-ca-release.json"
+
+jq '[.run.run_id="400" | .run.date="2026-01-10T00:00:00Z"]' "$summary" >"$history"
+jq '.run += {run_id:"500",date:"2026-01-15T00:00:00Z",status:"in_progress"}' "$summary" >"$TMP/site/latest-summary-ca-release.json"
+jq '{run,verdict:"in_progress"}' "$TMP/site/latest-summary-ca-release.json" >"$TMP/site/latest-verdict-ca-release.json"
+printf 'checkpoint\n' >"$TMP/site/latest-report-ca-release.md"
+printf '{}\n' >"$TMP/site/badge-soak-ca-release.json"
+backfill
+jq -e 'map(.run.run_id) == ["300","400"]' "$history" >/dev/null
+printf '[]\n' >"$history"
+backfill
+jq -e 'map(.run.run_id) == ["300"]' "$history" >/dev/null
+for f in summary verdict; do
+	jq -e '.run.run_id == "500"' "$TMP/site/latest-$f-ca-release.json" >/dev/null
+done
+grep -qx checkpoint "$TMP/site/latest-report-ca-release.md"
+jq -e '. == {}' "$TMP/site/badge-soak-ca-release.json" >/dev/null
+jq -e 'map(.run.run_id) == ["100"]' "$TMP/site/history-daily.json" >/dev/null
+
 printf 'soak dashboard restoration tests passed\n'

@@ -14,15 +14,25 @@ on:
     - cron: "30 3 * * *"
   workflow_dispatch:
     inputs:
-      scheduled_slot_epoch:
-        description: Intended OCI Resource Scheduler slot in epoch seconds; empty means manual mode
-        required: false
-        default: ""
-        type: string
       target_ref:
-        description: Branch, tag, or SHA to validate
+        description: >-
+          Leave “Use workflow from” set to master.
+          Enter the branch, tag, or SHA to test here.
         required: true
         default: dev
+        type: string
+      test_dev_workflow:
+        description: >-
+          Select this only to test workflow changes from dev.
+          Set “Use workflow from” to dev for this manual test.
+        type: boolean
+        default: false
+      scheduled_slot_epoch:
+        description: >-
+          Intended OCI Resource Scheduler slot in epoch seconds.
+          Leave empty for a manual run.
+        required: false
+        default: ""
         type: string
       campaign_request:
         description: >-
@@ -195,10 +205,43 @@ env:
   CI_RUNNER_COMPARTMENT_OCID: "ocid1.compartment.oc1..aaaaaaaalq6bh2a6dmq4h6i3nrripxlcevv7fa3goaf7wxve52qiuocmehia"
 
 jobs:
+  workflow_ref:
+    name: Check Soak Workflow Branch
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Require master except for manual dev tests
+        env:
+          DEV_TEST: ${{ inputs.test_dev_workflow }}
+          DURATION: ${{ inputs.duration }}
+          SLOT: ${{ inputs.scheduled_slot_epoch }}
+          GATE: ${{ inputs.gate }}
+          CANDIDATE: ${{ inputs.candidate_tag }}
+          CAMPAIGN: ${{ inputs.campaign_request }}
+        shell: bash -euo pipefail {0}
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/master &&
+                "$DEV_TEST" != true ]]; then
+            exit 0
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/dev && "$DEV_TEST" == true &&
+                "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+                -z "$SLOT$GATE$CANDIDATE$CAMPAIGN" &&
+                ( "$DURATION" == daily-24h ||
+                  "$DURATION" == weekend-60h ) ]]; then
+            exit 0
+          fi
+          echo '::error::Leave “Use workflow from” set to master.' \
+            'Select the soak target with target_ref.' \
+            'Only manual tests on dev can use test_dev_workflow.'
+          exit 1
+
   campaign_admission:
     name: Check Manual Campaign Admission
     if: >-
       github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' && !inputs.test_dev_workflow &&
       vars.CASPER_CAMPAIGN_CONFIG_SHA256 == '' &&
       (inputs.campaign_request != '' ||
        startsWith(inputs.duration, 'campaign-'))
@@ -270,6 +313,7 @@ jobs:
 
   campaign_plan:
     name: Prepare Campaign Approval
+    needs: workflow_ref
     if: >-
       github.event_name == 'workflow_dispatch' &&
       vars.CASPER_CAMPAIGN_CONFIG_SHA256 != '' &&
@@ -515,6 +559,7 @@ jobs:
           retention-days: 30
 
   schedule_gate:
+    needs: workflow_ref
     if: >-
       inputs.campaign_request == '' &&
       !startsWith(inputs.duration, 'campaign-')
@@ -1185,7 +1230,9 @@ jobs:
           manual_group=""
           if [ "$trigger_source" = manual ] && [ -z "${INPUT_GATE:-}" ]; then
             manual_group="manual-$GITHUB_RUN_ID"
-            if [ -n "$INPUT_WINDOW_END" ] && [ -z "${INPUT_CANDIDATE_TAG:-}" ] &&
+            if [ "${GITHUB_REF_NAME:-}" = master ] &&
+               [ -n "$INPUT_WINDOW_END" ] &&
+               [ -z "${INPUT_CANDIDATE_TAG:-}" ] &&
                [ "${GITHUB_ACTOR:-}" = 'github-actions[bot]' ] && [[ "${INPUT_RESTART_OF_RUN_ID:-}" =~ ^[1-9][0-9]*$ ]]; then
               original_slot=$((INPUT_WINDOW_END - window_nominal))
               parent_api="repos/$GITHUB_REPOSITORY/actions/runs/$INPUT_RESTART_OF_RUN_ID"
@@ -1855,6 +1902,7 @@ jobs:
           GATE: ${{ needs.schedule_gate.outputs.gate }}
           GATE_PR: ${{ needs.schedule_gate.outputs.gate_pr }}
           WORKFLOW_REF: ${{ github.ref_name }}
+          DEV_TEST: ${{ inputs.test_dev_workflow }}
         shell: bash -euo pipefail {0}
         run: |
           # A release train gate run (issue #791) restarts with a full new
@@ -1894,6 +1942,7 @@ jobs:
             --ref "$WORKFLOW_REF" \
             -f target_ref="$TARGET_REF" \
             -f duration="$dur" \
+            -f test_dev_workflow="${DEV_TEST:-false}" \
             -f window_end_epoch="$END_EPOCH" \
             -f series="$KIND" \
             -f skip_integration_preflight="${SKIP_PREFLIGHT:-false}" \
