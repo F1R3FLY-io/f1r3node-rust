@@ -178,6 +178,11 @@ check_dispatch() {
 		"$@" bash -euo pipefail "$TMP/gate.sh" >"$TMP/gate.log"
 	grep -qx "manual_group=$expected" "$TMP/dispatch"
 	grep -qx 'should_run=true' "$TMP/dispatch"
+	if [ -z "$expected" ] && grep -qx 'gate=' "$TMP/dispatch"; then
+		grep -qx 'trigger_source=scheduled-retry' "$TMP/dispatch"
+	else
+		grep -qx 'trigger_source=manual' "$TMP/dispatch"
+	fi
 	: >"$TMP/dispatch"
 }
 

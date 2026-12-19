@@ -25,6 +25,7 @@ esac
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+origin=local
 if [ "${1:-}" = --download ]; then
 	repo="${GITHUB_REPOSITORY:?}"
 	if ! [[ "${RESTORE_DURATION_SECONDS:-}" =~ ^[1-9][0-9]*$ ]]; then
@@ -33,11 +34,14 @@ if [ "${1:-}" = --download ]; then
 	fi
 	if [ -z "$REMOVE_RUN_ID" ]; then
 		attempt="repos/$repo/actions/runs/$RESTORE_RUN_ID/attempts/$RESTORE_RUN_ATTEMPT"
-		gh api "$attempt" | jq -e --arg series "$RESTORE_SERIES" '
-          .path == ".github/workflows/merge-recovery-soak.yml" and .head_branch == "master"
-          and (if $series == "ca-release" then .display_title == "Merge Recovery Soak [ca-release]"
-               else .event == "schedule" or (.display_title | test("^Merge Recovery Soak \\[scheduled:[0-9]+\\]$")) end)
-        ' >/dev/null || {
+		origin="$(gh api "$attempt" | jq -er --arg series "$RESTORE_SERIES" '
+          select(.path == ".github/workflows/merge-recovery-soak.yml" and .head_branch == "master")
+          | if $series == "ca-release" then select(.display_title == "Merge Recovery Soak [ca-release]") | "gate"
+            elif .event == "schedule" or (.display_title | test("^Merge Recovery Soak \\[scheduled:[0-9]+\\]$")) then "scheduled"
+            elif .event == "workflow_dispatch" and .display_title == "Merge Recovery Soak"
+              and .actor.login == "github-actions[bot]" then "retry"
+            else empty end
+        ')" || {
 			echo "Expected a scheduled soak or the ca-release gate on master" >&2
 			exit 1
 		}
@@ -83,11 +87,14 @@ if [ -n "$REMOVE_RUN_ID" ]; then
         else . end
     ' "$history" >"$tmp"
 else
-	date="$(jq -er --arg series "$RESTORE_SERIES" '
+	jq -e --arg series "$RESTORE_SERIES" --arg origin "$origin" '
       select(.run.kind == (if $series == "ca-release" then "weekend" else $series end)
         and (.run.target_sha | test("^[0-9a-f]{40}$")) and (.passive | type == "object"))
+      | select($origin != "retry" or (.run.trigger_source == "scheduled-retry"
+          and .run.restarted == true and .run.retry_attempt == 1
+          and .run.target_ref == (if $series == "daily" then "dev" else "master" end)))
       | .run.date | fromdateiso8601
-    ' "$summary")"
+    ' "$summary" >/dev/null || { echo "Invalid report or unverified scheduled retry" >&2; exit 1; }
 	jq -es --arg id "$RESTORE_RUN_ID" --arg series "$RESTORE_SERIES" '
       .[0] as $history | .[1] as $new
       | ($history | map(select((.run.run_id | tostring) == $id))) as $existing
@@ -101,10 +108,12 @@ else
 	fi
 	for latest in "$SITE_DIR/latest-summary${suffix}.json" "$SITE_DIR/latest-verdict${suffix}.json"; do
 		[ -e "$latest" ] || continue
-		latest_date="$(jq -er '.run.date | fromdateiso8601' "$latest")"
-		if [ "$latest_date" -ge "$date" ]; then
-			update_latest=false
-		fi
+		decision="$(jq -er --argjson id "$RESTORE_RUN_ID" --argjson attempt "$RESTORE_RUN_ATTEMPT" '
+          [(.run.run_id | tonumber), ((.run.run_attempt // 1) | tonumber)] as $current
+          | if $current > [$id,$attempt] or ($current == [$id,$attempt] and .run.status != "in_progress")
+            then "keep" else "replace" end
+        ' "$latest")"
+		[ "$decision" = replace ] || update_latest=false
 	done
 fi
 mv "$tmp" "$history"

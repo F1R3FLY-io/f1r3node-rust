@@ -560,7 +560,7 @@
   // rides along whenever it is over a minute — an on-time oci dispatch stays
   // a bare "oci". Runs predating the field render nothing.
   function triggerLabel(run) {
-    const src = { "oci-resource-scheduler": "oci", "cron-fallback": "cron", "manual": "manual" }[run.trigger_source] || null;
+    const src = { "oci-resource-scheduler": "oci", "cron-fallback": "cron", "scheduled-retry": "scheduled retry", "manual": "manual" }[run.trigger_source] || null;
     if (!src) return null;
     const d = run.slot_delay_seconds;
     const late = (typeof d === "number" && d >= 60) ? ` +${Math.round(d / 60)}m` : "";

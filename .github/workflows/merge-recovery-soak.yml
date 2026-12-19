@@ -1251,6 +1251,7 @@ jobs:
                       (.status == "in_progress" or .conclusion == "success"))
                   ' >/dev/null; then
                   manual_group=""
+                  trigger_source=scheduled-retry
                 else
                   echo "::warning::Cannot confirm the scheduled retry window. Keep this retry isolated."
                 fi

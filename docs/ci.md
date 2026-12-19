@@ -781,14 +781,18 @@ An uploaded artifact alone does not update the dashboard.
 ### Recover a missing dashboard report
 
 Use [Soak Dashboard Pages](../.github/workflows/soak-dashboard-pages.yml) on `master` before the results artifact expires.
-Select a scheduled run or a `ca-release` gate run from `master`.
+Select a scheduled run, a verified automatic retry, or a `ca-release` gate run from `master`.
 In the same attempt, `Merge Recovery Soak` must have succeeded and `Publish Soak Dashboard` must have failed.
+For a scheduled retry, use the retry run ID and artifact duration.
+The schedule gate sets `run.trigger_source` to `scheduled-retry` after it verifies the parent run and window.
+Recovery rejects retries without this marker.
 
 1. Set `restore_run_id`, `restore_run_attempt`, and `restore_series` to the values for that run.
 2. Set `restore_duration_seconds` to the duration in the artifact name, for example `216000` for a [60h stability soak](Glossary.md#60h-stability-soak).
 3. Leave `remove_run_id` empty. A removal replaces the latest report with the specified predecessor instead.
 4. Run the workflow. Verify that the history contains the run ID once and that any newer checkpoint is still visible.
 
+Recovery compares run IDs first and attempts second to preserve a newer checkpoint, even when an older run finishes later.
 Recovery does not restart the soak or change the gate status.
 
 ### Soak gates

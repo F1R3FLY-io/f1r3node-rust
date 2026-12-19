@@ -75,9 +75,10 @@ grep -qx restored "$TMP/ca-site/latest-report-ca-release.md"
 jq -e '.label == "soak · ca-release"' "$TMP/ca-site/badge-soak-ca-release.json" >/dev/null
 jq -e 'length == 1' "$TMP/ca-site/history.json" >/dev/null
 
+series=ca-release
 backfill() {
 	SITE_DIR="$TMP/site" RESTORE_REPORT_DIR="$TMP/ca-restore" REMOVE_RUN_ID='' \
-		RESTORE_RUN_ID=300 RESTORE_RUN_ATTEMPT=1 RESTORE_SERIES=ca-release \
+		RESTORE_RUN_ID=300 RESTORE_RUN_ATTEMPT=1 RESTORE_SERIES="$series" \
 		bash "$ROOT/scripts/bench/restore-soak-dashboard-run.sh" "$@"
 }
 
@@ -105,11 +106,12 @@ cat >"$TMP/bin/gh" <<'BASH'
 set -eu
 case "$*" in
 'api repos/fixture/node/actions/runs/300/attempts/1')
-	jq -n --arg title "$TITLE" '{path:".github/workflows/merge-recovery-soak.yml",head_branch:"master",display_title:$title}' ;;
+	jq -n --arg title "$TITLE" --arg actor "${ACTOR:-operator}" --arg event "${EVENT:-workflow_dispatch}" \
+		'{path:".github/workflows/merge-recovery-soak.yml",head_branch:"master",display_title:$title,event:$event,actor:{login:$actor}}' ;;
 'api repos/fixture/node/actions/runs/300/attempts/1/jobs?per_page=100')
 	jq -n --arg soak "$SOAK" --arg publish "$PUBLISH" '{jobs:[
 	  {name:"Merge Recovery Soak",conclusion:$soak},{name:"Publish Soak Dashboard",conclusion:$publish}]}' ;;
-'run download 300 --repo fixture/node --name merge-recovery-soak-216000s-300-1 --dir '*)
+"run download 300 --repo fixture/node --name merge-recovery-soak-${RESTORE_DURATION_SECONDS}s-300-1 --dir "*)
 	mkdir -p "$9"
 	cp -R "$RESTORE_REPORT_DIR" "$9/report" ;;
 *) exit 1 ;;
@@ -146,5 +148,56 @@ done
 grep -qx checkpoint "$TMP/site/latest-report-ca-release.md"
 jq -e '. == {}' "$TMP/site/badge-soak-ca-release.json" >/dev/null
 jq -e 'map(.run.run_id) == ["100"]' "$TMP/site/history-daily.json" >/dev/null
+
+check_checkpoint() {
+	local identity="$1" date="$2" expected="$3"
+	jq --argjson key "$identity" --arg date "$date" '.run += {run_id:$key[0],run_attempt:$key[1],status:"in_progress",date:$date}' \
+		"$summary" >"$TMP/site/latest-summary-ca-release.json"
+	jq '{run,verdict:"in_progress"}' "$TMP/site/latest-summary-ca-release.json" >"$TMP/site/latest-verdict-ca-release.json"
+	backfill
+	if [ "$expected" = keep ]; then
+		jq -e --argjson key "$identity" '[.run.run_id,.run.run_attempt] == $key' "$TMP/site/latest-verdict-ca-release.json" >/dev/null
+		grep -qx checkpoint "$TMP/site/latest-report-ca-release.md"
+	else
+		cmp "$verdict" "$TMP/site/latest-verdict-ca-release.json"
+	fi
+}
+check_checkpoint '["1000",1]' 2026-01-01T00:00:00Z keep
+check_checkpoint '["300",2]' 2026-01-01T00:00:00Z keep
+check_checkpoint '["300",1]' 2026-01-05T00:00:00Z replace
+check_checkpoint '["99",3]' 2026-01-05T00:00:00Z replace
+
+export TITLE='Merge Recovery Soak' ACTOR='github-actions[bot]' RESTORE_DURATION_SECONDS=18000
+mkdir "$TMP/soak"
+for series in daily weekend; do
+	suffix=-daily
+	target=dev
+	window=79200
+	if [ "$series" = weekend ]; then suffix=''; target=master; window=216000; fi
+	printf '[]\n' >"$TMP/site/history${suffix}.json"
+	SOAK_OUTPUT_DIR="$TMP/soak" SOAK_METRICS_REGISTRY="$ROOT/scripts/bench/soak-metrics.json" \
+		SOAK_TARGET_REF="$target" SOAK_TARGET_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa SOAK_TRIGGER_SOURCE=scheduled-retry \
+		SOAK_STARTED_AT=1000 SOAK_FINISHED_AT=19000 SOAK_DURATION_SECONDS=18000 SOAK_ITERATIONS=1 SOAK_FAILURES=0 \
+		SOAK_BENCH_SEGMENTS=0 SOAK_BENCH_FAILURES=0 "$ROOT/scripts/bench/write-soak-summary.sh"
+	SOAK_DIR="$TMP/soak" OUT_DIR="$TMP/ca-restore" RUN_ID=300 RUN_ATTEMPT=1 SOAK_KIND="$series" \
+		DURATION_SECONDS=18000 WINDOW_SECONDS="$window" RETRY_ATTEMPT=1 "$ROOT/scripts/bench/aggregate-perf-report.sh"
+	cp "$summary" "$TMP/retry"
+	cp "$verdict" "$TMP/retry-verdict"
+	for invalid in '.run.trigger_source="manual"' '.run.retry_attempt=0' '.run.target_ref="ca-canary"'; do
+		jq "$invalid" "$TMP/retry" >"$summary"
+		jq "$invalid" "$TMP/retry-verdict" >"$verdict"
+		if backfill --download 2>/dev/null; then echo "accepted invalid retry: $invalid" >&2; exit 1; fi
+	done
+	cp "$TMP/retry" "$summary"
+	cp "$TMP/retry-verdict" "$verdict"
+	if ACTOR=operator backfill --download 2>/dev/null || PUBLISH=skipped backfill --download 2>/dev/null; then
+		echo 'accepted an isolated retry' >&2
+		exit 1
+	fi
+	jq -e 'length == 0' "$TMP/site/history${suffix}.json" >/dev/null
+	backfill --download
+	jq -e 'map(.run.run_id) == ["300"]' "$TMP/site/history${suffix}.json" >/dev/null
+	cmp "$verdict" "$TMP/site/latest-verdict${suffix}.json"
+done
 
 printf 'soak dashboard restoration tests passed\n'
