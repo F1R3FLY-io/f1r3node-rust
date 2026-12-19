@@ -575,6 +575,11 @@ pub async fn stream<T: HorizonRequesterOps>(
                             "LFS forward-horizon: no imported chunk for {:?} of {:?}",
                             last_progress.elapsed(), overall_deadline
                         );
+                        metrics::counter!(
+                            crate::rust::metrics_constants::LFS_HORIZON_STALLS_METRIC,
+                            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                        )
+                        .increment(1);
                         stall_report
                             .as_mut()
                             .reset(tokio::time::Instant::now() + request_timeout);
