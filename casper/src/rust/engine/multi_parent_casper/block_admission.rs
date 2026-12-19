@@ -96,6 +96,18 @@ pub(crate) fn admit_deploy(
     let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         interpreter_util::mk_term(&deploy.data.term, normalizer_env)
     }));
+    // A typed channel or a term can only be checked against the theories
+    // installed in the state the deploy runs on, which admission does not
+    // have. The compiler alone refuses them, after its sort check has
+    // passed. Admit such a deploy: the theory check runs when it executes.
+    #[cfg(feature = "f1r3lang-ddl")]
+    let parsed = parsed.map(|compiled| match compiled {
+        Err(
+            rholang::rust::interpreter::errors::InterpreterError::TypedChannelNotYetChecked { .. }
+            | rholang::rust::interpreter::errors::InterpreterError::ForeignTermNotYetChecked { .. },
+        ) => Ok(models::rhoapi::Par::default()),
+        other => other,
+    });
     match parsed {
         Err(panic) => {
             let reason = panic

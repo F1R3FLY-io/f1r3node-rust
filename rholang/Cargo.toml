@@ -27,10 +27,11 @@ path = "src/bin/scaling_report.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "358fda77b3b4adb1b716926198bef29736238f22", optional = true }
-mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "358fda77b3b4adb1b716926198bef29736238f22", optional = true }
-mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "358fda77b3b4adb1b716926198bef29736238f22", optional = true }
-mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "358fda77b3b4adb1b716926198bef29736238f22", optional = true }
+mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "de324c13a16d8da77d899d78f11109e6a640a9ea", optional = true }
+mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "de324c13a16d8da77d899d78f11109e6a640a9ea", optional = true }
+mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "de324c13a16d8da77d899d78f11109e6a640a9ea", optional = true }
+mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "de324c13a16d8da77d899d78f11109e6a640a9ea", optional = true }
+mettail-oslf-image = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "de324c13a16d8da77d899d78f11109e6a640a9ea", optional = true }
 crypto = { path = "../crypto" }
 models = { path = "../models" }
 rho-pure-eval = { path = "../rho-pure-eval" }
@@ -109,6 +110,7 @@ f1r3lang-ddl = [
 	"dep:mettail-grammar-core",
 	"dep:mettail-prattail",
 	"dep:mettail-rholang-codegen",
+	"dep:mettail-oslf-image",
 ]
 scaling-probes = ["shared/scaling-probes"]
 chromadb = [

@@ -94,6 +94,18 @@ pub fn lookup_theory(
     }
 }
 
+pub fn stored_theory(
+    store: &dyn CellStore,
+    hash: &[u8; 32],
+) -> Result<Option<StoredTheory>, TheoryStoreError> {
+    Ok(read_single(store, &theory_value_channel(hash), VALUE_TAG)?.map(|canonical_value| {
+        StoredTheory {
+            hash: *hash,
+            canonical_value,
+        }
+    }))
+}
+
 pub fn theory_name_channel(name: &str) -> Par { domain_channel(NAME_DOMAIN, name.as_bytes()) }
 
 pub fn theory_value_channel(hash: &[u8; 32]) -> Par { domain_channel(VALUE_DOMAIN, hash) }
