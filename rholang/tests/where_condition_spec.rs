@@ -140,7 +140,6 @@ fn enabled(pattern: &str, mark: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "the commit site decides guards with Expressions alone; Guards is not wired in (Session C)"]
 async fn a_receive_with_a_modal_condition_fires_exactly_when_the_condition_holds() {
     let (steps, stuck) = (enabled(".", "steps"), enabled(".?", "stuck"));
     let played = play_and_replay(&[&steps, &stuck], &["steps", "stuck"]).await;
@@ -164,7 +163,6 @@ fn returns_yes(pattern: &str, mark: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "the commit site decides guards with Expressions alone; Guards is not wired in (Session C)"]
 async fn the_body_of_the_modality_decides() {
     let (star, any) = (returns_yes(".*", "star"), returns_yes(".", "any"));
     let played = play_and_replay(&[&star, &any], &["star", "any"]).await;
@@ -199,7 +197,6 @@ fn with_frames(frames: &str, first: bool, mark: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "the commit site decides guards with Expressions alone; Guards is not wired in (Session C)"]
 async fn a_value_the_receive_binds_is_taken_by_its_place_among_the_bound() {
     let deploys = [
         with_frames("nAltLeft(.,nNil)", true, "same first"),
@@ -222,10 +219,14 @@ async fn a_value_the_receive_binds_is_taken_by_its_place_among_the_bound() {
 fn theory_error(result: &EvaluateResult) -> (String, String) {
     match result.errors.as_slice() {
         [InterpreterError::TheoryError {
+            theory,
             problem,
             source_span,
             ..
-        }] => (problem.clone(), source_span.to_string()),
+        }] => {
+            assert_eq!(theory, "RegexNullable", "{problem}");
+            (problem.clone(), source_span.to_string())
+        }
         other => panic!("not one theory error: {other:?}"),
     }
 }

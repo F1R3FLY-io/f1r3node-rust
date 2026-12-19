@@ -12,6 +12,39 @@ use crate::rust::interpreter::f1r3lang_oslf::{
 
 const NO_TYPE: &str = "";
 
+fn subjects<'a>(proc: &AnnProc<'a>, found: &mut Vec<&'a str>) {
+    match proc.proc {
+        Proc::BinaryExp {
+            op: BinaryExpOp::Matches,
+            ..
+        } => found.extend(subject_of(proc)),
+        Proc::BinaryExp {
+            op: BinaryExpOp::And | BinaryExpOp::Or | BinaryExpOp::Implies,
+            left,
+            right,
+        } => {
+            subjects(left, found);
+            subjects(right, found);
+        }
+        Proc::UnaryExp {
+            op: UnaryExpOp::Not,
+            arg,
+        } => subjects(arg, found),
+        _ => {}
+    }
+}
+
+fn theory_in_question(guard: &AnnProc<'_>, variables: &[TermVariable]) -> String {
+    let mut named = Vec::new();
+    subjects(guard, &mut named);
+    named
+        .iter()
+        .find_map(|name| variables.iter().find(|v| v.name == *name))
+        .or(variables.first())
+        .map(|variable| variable.theory.clone())
+        .unwrap_or_default()
+}
+
 fn subject_of<'a>(guard: &AnnProc<'a>) -> Option<&'a str> {
     match guard.proc {
         Proc::BinaryExp {
@@ -170,11 +203,12 @@ pub fn where_guard<'a>(
     let refused = |theory: &str, ty: &str, problem: String, span: SourceSpan| {
         Err(theory_check::error(theory, ty, problem, span))
     };
+    let in_question = theory_in_question(guard, variables);
     let at_the_top = matches!(guard.proc, Proc::Modality(_))
         || subject_of(guard).is_some_and(|name| variables.iter().any(|v| v.name == name));
     if !at_the_top {
         return refused(
-            NO_TYPE,
+            &in_question,
             NO_TYPE,
             "mixed guard: a guard is either one where-condition, `x matches (cond)`, or an \
              expression; a where-condition with connectives is written with parentheses, \
@@ -185,7 +219,7 @@ pub fn where_guard<'a>(
     }
     let matches = where_condition(parser, guard).map_err(|error| {
         theory_check::error(
-            NO_TYPE,
+            &in_question,
             NO_TYPE,
             format!("where-condition: {}", error.problem),
             error.span,
@@ -193,7 +227,7 @@ pub fn where_guard<'a>(
     })?;
     let Some(subject) = variables.iter().find(|v| v.name == matches.subject) else {
         return refused(
-            NO_TYPE,
+            &in_question,
             NO_TYPE,
             format!(
                 "where-condition: `{}` is not bound to a term by this receive",

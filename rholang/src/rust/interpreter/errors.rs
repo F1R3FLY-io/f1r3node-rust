@@ -421,6 +421,9 @@ impl fmt::Display for InterpreterError {
                 problem,
                 source_span,
             } => {
+                if theory.is_empty() {
+                    return write!(f, "Theory error: {} (at {}).", problem, source_span);
+                }
                 write!(
                     f,
                     "Theory error: {} (theory {}{}{}, at {}).",

@@ -1,13 +1,13 @@
 # O-5 on the node: where-conditions at the compile step
 
 Branch `f1r3lang-ca/O-5-node`, cut from `f1r3lang-ca/integration` at
-`1d177f19`. The repository's `AGENTS.md` is followed: no code comments; the
+`1d177f19` and rebased onto `6e4cc8db`. The repository's `AGENTS.md` is followed: no code comments; the
 explanation is here.
 
 ## What was built
 
 1. **The parser pin** moves to rholang-rs `f1r3lang-ca/integration` at
-   `580b4394`. It brings `Proc::Modality` and `BinaryExpOp::Implies`. Outside
+   `360a2861` (the condition syntax as ruled final on 2026-12-19). It brings `Proc::Modality` and `BinaryExpOp::Implies`. Outside
    a where-condition the normalizer refuses both by name with a span.
 2. **The compile step** (`compiler/where_check.rs`, feature `f1r3lang-ddl`).
    When a receive's guard is a where-condition, the normalizer does not
@@ -74,28 +74,41 @@ explanation is here.
     skeleton compile must put a placeholder where `where_guard` lowers. The
     gate does not read a receive's condition.
 
-## Not met: the exit test through the deploy entry point
+## The exit test through the deploy entry point
 
-A receive with a lowered where-condition never fires on this branch. The
-commit site, `Matcher::check_commit`, decides a guard with `guard::decide`,
-which uses `Expressions` alone. `Expressions` reads the where-guard tuple as
-a value that is not a Boolean, and answers "does not hold". Session D's
-`Guards`, which sends a where-guard to `Formulae`, is used only in tests
-(O-5 decision 25: "The commit site is not changed"). The commit site is
-Session C's, and it needs the store and the logic images. It is not changed
-here.
-
-Three tests state the exit test through the deploy entry point, in play and
-in replay, and are ignored with this reason:
+On the first cut (integration `1d177f19`) a receive with a lowered
+where-condition never fired: the commit site decided guards with
+`Expressions` alone. Session D wired `Guards` in at the commit site in
+integration `6e4cc8db`. After the rebase the three tests that state the exit
+test pass, in play and in replay, with the same cost, data and state root:
 `a_receive_with_a_modal_condition_fires_exactly_when_the_condition_holds`,
 `the_body_of_the_modality_decides`,
 `a_value_the_receive_binds_is_taken_by_its_place_among_the_bound`.
 
-What is tested instead: the same eight programs are compiled with the
-theories of a runtime in which the theory is installed by a deploy; the
-compiled pattern is matched against the compiled datum with the node's
-matcher; and `Guards::decide` is given the receive's compiled condition and
-the matched values. It holds exactly when the condition holds, in all eight.
+`the_compiled_guard_holds_exactly_when_the_condition_holds` stays: it gives
+`Guards::decide` the compiled condition and the values the node's matcher
+binds, without the commit site.
+
+## After the manager's message of 2026-12-19, 08:29
+
+14. **The theory is named in every where-condition error.** Before the
+    subject's theory is known, the error names the theory of the first
+    subject the guard writes that the receive binds to a term, or else of
+    the first term variable of the receive. If the receive binds no term,
+    the error has no theory and prints without one.
+15. **A where-condition's subject must be bound by a term pattern.** The
+    condition is a formula of one theory's logic about one term. The
+    theory is the theory of the pattern that binds the subject, and the
+    sort the formula is checked at is the sort of the subject. A variable
+    bound by a rho pattern has neither. So `x matches (cond)` with `x`
+    bound by `@x` is not a where-condition: it is Rholang's `matches`, and
+    the sort check refuses a term in it under its own rules.
+16. **Holes with no sort: nothing more is built here.** Meredith is ruling
+    on one rule for every hole (the most general sort the position
+    allows), and Session D will build one function for both callers.
+    Decision 6, a hole that stands alone takes the pattern's type, is that
+    rule for that case and stands. Until the function exists decision 5
+    holds: a subject inside a larger pattern is refused.
 
 ## Found: the conversion allowance refuses short terms of the regex theory
 
