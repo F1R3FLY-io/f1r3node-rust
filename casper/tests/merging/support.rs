@@ -174,6 +174,8 @@ pub fn dag_with_parents(
         carrier_index: Arc::new(PlRwLock::new(
             block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
         )),
+        committee_handoffs:
+            block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
     }
     .build()
 }

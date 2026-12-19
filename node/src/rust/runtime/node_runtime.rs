@@ -119,11 +119,15 @@ impl NodeRuntime {
         let _metrics = (); // Placeholder
         let _time = (); // Placeholder
 
-        // This shard's chain identity. Empty here: a node restarted on
-        // existing data gets it seeded from storage in `setup`, and a joining
-        // node learns it from its bootstrap peer during the approved-block
+        // This shard's chain identity: the configured genesis pin, or empty
+        // until a node restarted on existing data seeds it from storage in
+        // `setup`, or a joining node learns it during the approved-block
         // exchange. The cell is shared, so every holder sees a late value.
-        let chain_id = comm::rust::rp::chain_id::ChainIdCell::unknown();
+        let chain_id =
+            match crate::rust::configuration::config_check::genesis_block_hash(&self.node_conf)? {
+                Some(genesis) => comm::rust::rp::chain_id::ChainIdCell::known(genesis.into()),
+                None => comm::rust::rp::chain_id::ChainIdCell::unknown(),
+            };
 
         // Create transport client
         let transport = {

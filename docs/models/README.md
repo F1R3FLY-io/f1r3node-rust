@@ -34,8 +34,22 @@ pub struct BlockMetadata {
 ```
 
 **`BlockCommitment`** -- the fields a block's hash and signature cover, with
-the deploys reduced to their Merkle root. A slash's `EquivocationEvidence`
-is two of them, ordered by block hash.
+the deploys reduced to their Merkle root, the statements to theirs, and the
+finalized floor the block commits. A slash's evidence is one of:
+- `EquivocationEvidence` -- two of them, ordered by block hash, each with an
+  `EvidenceLink`: the proof, against the commitment's justifications root and
+  statements root, of the previous block its sender names and of its
+  statements.
+- `LyingCommitmentEvidence` -- a block whose new recovery commitment its
+  signer's own blocks prove false: the block and its previous block with their
+  links, the entry or floor path that shows a later block of the target, and
+  the target's chains down to where they meet.
+
+**`Statement`** -- what a sender states by signing a block, judged against the
+block's finalized floor: a `CommitteeHandoff` (the next epoch's committee, by
+its bonds root), a `RecoveryCommitment` (a promise to a recovering validator to
+hold its last block) or a `Recovery` (a recovering validator's first block,
+continuing above the block its committers held).
 
 ## Deploy & Transfer Types (Protobuf)
 
@@ -57,10 +71,11 @@ See [64-bit integers and token amounts](../node/api-reference.md#64-bit-integers
 **`CasperMessage`** enum wraps all consensus messages:
 - `BlockHashMessage`, `BlockMessage`
 - `ApprovedBlockCandidate`, `ApprovedBlock`, `BlockApproval`
-- `BlockRequest`, `ForkChoiceTipRequest`
+- `BlockRequest`, `ForkChoiceTipRequest` (carries a `RecoveryIntent` while its sender recovers)
 - `HasBlock`, `HasBlockRequest`
 - `StoreItemsMessageRequest`, `StoreItemsMessage` (RSpace trie sync)
 - `MergeableEntryRequest`, `MergeableEntryResponse` (mergeable-channels store sync)
+- `HandoffRecordsRequest`, `HandoffRecordsResponse` (committee handoff records a joiner follows from genesis to its anchor, in pages)
 
 **`ToPacket` trait** -- Converts proto messages to routing `Packet`s for network serialization.
 

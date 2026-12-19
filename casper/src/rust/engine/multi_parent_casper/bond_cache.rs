@@ -10,8 +10,7 @@ use crate::rust::errors::CasperError;
 use crate::rust::validator_identity::ValidatorIdentity;
 
 /// Whether this node's validator is bonded at the persisted LFB. The finalizer
-/// refreshes it after every cycle, so it trails the LFB only while the cycle
-/// that moved the LFB finishes.
+/// refreshes it as soon as it persists an LFB, and again after every cycle.
 #[derive(Clone)]
 pub struct FinalizedBondCache {
     validator: Option<Bytes>,

@@ -19,6 +19,7 @@ imported.
 | `--discovery-port` | Discovery port to listen on (default 40404) |
 | `--allow-private-addresses` | Required when peers advertise private or container addresses — a LAN, a Docker network, or a tunnel |
 | `--no-upnp` | Skip UPnP port mapping; use when you have mapped ports yourself |
+| `casper.genesis-block-hash` (config) | **Required.** The shard's genesis block hash, from a shard member's `GET /api/status` `chainId`. Pins the joiner to that chain from startup; a joiner without it refuses every starting block |
 
 The bootstrap address is an `rnode://` URL:
 
@@ -32,6 +33,50 @@ from that peer's `GET /api/status`, whose `address` field is exactly this URL.
 `--host` is what the joiner advertises about itself. Peers dial it back on the
 handshake, so it must be an address they can actually reach. Getting this wrong
 is the usual cause of a node that connects out but never receives anything.
+
+## What a joiner trusts
+
+The genesis hash in `casper.genesis-block-hash` is the trust root of a joiner.
+The bootstrap only serves data. The joiner checks that data against the pinned
+genesis and the signatures of the shard's validators, so any peer can serve
+it.
+
+The starting block (the anchor) comes with a proof. Before the joiner
+downloads anything, it checks the proof:
+
+1. The genesis commitment in the proof gives the pinned genesis hash, and the
+   genesis bonds match that commitment. The genesis bonds are the first
+   committee.
+2. Each committee handoff record holds against the committee before it. A
+   quorum of the previous committee signed blocks that name the new committee.
+   The proof names the epoch of the last record up to the anchor. The joiner
+   gets the records from the peer that sent the anchor, in pages of at most 64
+   records, oldest first, and checks each page before it asks for the next.
+   The records go from genesis to the anchor, so the joiner knows the committee
+   in force at the anchor.
+3. The bonds of the anchor are in that committee, with equal stakes.
+4. A quorum of that committee signed the anchor or blocks that build on it.
+   The quorum is weighed as finality weighs it.
+
+The fault-tolerance threshold and the epoch length these checks use are the
+shard's: the joiner fetches the pinned genesis block and reads them from its
+state, never from its own configuration.
+
+The joiner refuses an anchor that fails a check and asks again. A short refusal
+is normal right after a committee change: the anchor can be newer than the
+record of that change.
+
+After the check, the joiner downloads the blocks below the anchor and the
+state. It checks the blocks against their hash chain and the state against the
+post-state root of the anchor. Each block commits its own finalized floor,
+which every validator checked, so the joiner takes its finality from the
+blocks.
+
+The check does not protect against keys of validators that left the shard. A
+quorum of old keys can sign a different history after its validators withdraw.
+A node that joins long after can not tell the two histories apart. Join from a
+shard that is still running, and get the genesis hash from a source that you
+trust.
 
 ## Starting a joiner
 
@@ -76,13 +121,35 @@ reconnecting` and is back in about a second. There is no second LFS fetch.
 identity is the TLS certificate inside it, so wiping it produces a new identity
 and a full re-join, while peers keep the old one in their routing tables.
 
+## Restoring a validator
+
+A validator whose data is lost restores from its peers like a joiner. Its
+signing record decides what happens next:
+
+- **Record kept.** The record names the last block the key signed on this
+  chain, so the validator signs above it as soon as it runs.
+- **Record lost.** The node cannot know which blocks the key signed, so it
+  holds its proposals (propose answers `not_ready`, reason `recovering`) and
+  asks its peers to commit to the last block of it they hold. Once a quorum of
+  the committee, weighed as finality weighs it, has committed, its next block
+  carries a `Recovery` statement and continues above the highest block they
+  committed to. `GET /api/status` reports the progress in `recovery`.
+
+A restore of genesis starts no recovery: no block of the chain is lost. A
+validator new to the chain also goes through the recovery before its first
+block, since an empty record looks the same as a lost one.
+
 ## Bonding a joiner as a validator
 
 A node can join as an observer or as a validator; the join itself is identical.
 Start it in its final role rather than converting it later: a node started with
 `--validator-public-key` / `--validator-private-key` that is not yet bonded
 logs that it is not bonded, skips proposing, and picks up its bond when it
-takes effect, with no restart.
+takes effect, with no restart. A validator key also requires
+`--signing-record-path`, a file on a different volume from the data directory
+that records the last block the key signed. Its first block after the bond
+takes effect waits until its peers commit to its recovery (see
+[Restoring a validator](#restoring-a-validator)).
 
 Bond with the PoS contract — `rholang/examples/bond/bond.rho`, or a client that
 wraps it. Three things decide whether it works:
@@ -97,14 +164,17 @@ wraps it. Three things decide whether it works:
    `systemDeployError: "Deploy payment failed: Insufficient funds"`. On a
    running shard, fund it by transfer from an already-funded key; editing
    `wallets.txt` only affects a fresh genesis.
-3. **Wait for the epoch boundary.** Bonds, withdrawals and payouts apply only
-   at a boundary, set by `casper.genesis-block-data.epoch-length`. Between
-   boundaries a bond is recorded but not active, and `GET /api/bond-status/{pk}`
-   reports it as not yet bonded.
+3. **Wait for two epoch boundaries.** Bonds, withdrawals and payouts apply only
+   at a boundary, set by `casper.genesis-block-data.epoch-length`. Each
+   boundary activates the validators picked at the boundary before it and picks
+   the validators for the next epoch. A bond is picked at the first boundary
+   after it and becomes active at the second. Until then it is recorded but not
+   active, and `GET /api/bond-status/{pk}` reports it as not yet bonded.
 
-Unbonding is the mirror image: the withdrawal is recorded, the validator leaves
-the bond set at the next boundary, and stake plus accumulated rewards are paid
-out after `casper.genesis-block-data.quarantine-length`.
+Unbonding is the mirror image: the withdrawal is recorded, and the validator
+leaves the bond set at the next boundary, or at the one after if it was already
+picked for the coming epoch. Stake plus accumulated rewards are paid out
+`casper.genesis-block-data.quarantine-length` blocks after it leaves.
 
 **Only bond a validator you intend to keep running.** A bonded validator that
 does not propose is counted in consensus while contributing nothing to it.
@@ -117,6 +187,7 @@ does not propose is counted in consensus while contributing nothing to it.
 - **It fetches past its own `min_height` and keeps going.** Something is
   dragging the import window below its intended floor. Keep the logs.
 - **It reaches Running but a bonded validator never proposes.** Being bonded is
-  not enough: the validator enters the active set only at an epoch boundary.
+  not enough: the validator enters the active set at the second epoch boundary
+  after its bond.
   `/api/status` reports `isValidator: true` when the node has a configured
   validator key. This field does not report current bond status.

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use casper::rust::blocks::proposer::propose_result::{
-    ProposeFailure, ProposeResult, ProposeStatus,
+    NotReadyReason, ProposeFailure, ProposeResult, ProposeStatus,
 };
 use casper::rust::blocks::proposer::proposer::{
     ProductionProposer, ProposeReturnType, ProposerResult,
@@ -417,10 +417,10 @@ pub(crate) fn classify_propose_error(
 }
 
 fn log_unproposed(propose_result: &ProposeResult) {
-    if propose_result.is_no_new_deploys()
-        || propose_result.is_history_incomplete()
-        || propose_result.is_behind_network()
-    {
+    let holds_until_ready = propose_result
+        .not_ready_reason()
+        .is_some_and(|reason| reason != NotReadyReason::ForeignSigner);
+    if propose_result.is_no_new_deploys() || holds_until_ready {
         tracing::info!("Propose: {}", propose_result.propose_status)
     } else if propose_result.is_not_bonded() {
         tracing::warn!(status = %propose_result.propose_status, "propose failed")
@@ -546,21 +546,33 @@ mod tests {
     }
 
     #[test]
-    fn a_node_still_catching_up_on_its_history_logs_its_refusal_as_info() {
+    fn a_node_not_ready_logs_its_hold_as_info_and_a_foreign_signer_as_an_error() {
         use shared::rust::tracing_init::EventCapture;
         use tracing::Level;
 
+        let not_ready = |reason| {
+            ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
+                CheckProposeConstraintsFailure::NotReady(reason),
+            ))
+        };
         let capture = EventCapture::new();
         {
             let _guard = capture.install();
-            log_unproposed(&ProposeResult::failure(
-                ProposeFailure::CheckConstraintsFailure(
-                    CheckProposeConstraintsFailure::HistoryIncomplete,
-                ),
-            ));
+            log_unproposed(&not_ready(NotReadyReason::HistoryIncomplete));
+            log_unproposed(&not_ready(NotReadyReason::BehindNetwork {
+                local_tip: 12,
+                network_height: 40,
+            }));
+            log_unproposed(&not_ready(NotReadyReason::OwnBlockPending));
+            log_unproposed(&not_ready(NotReadyReason::ForeignSigner));
         }
 
         let levels: Vec<Level> = capture.events().into_iter().map(|e| e.level).collect();
-        assert_eq!(levels, vec![Level::INFO]);
+        assert_eq!(levels, vec![
+            Level::INFO,
+            Level::INFO,
+            Level::INFO,
+            Level::ERROR
+        ]);
     }
 }

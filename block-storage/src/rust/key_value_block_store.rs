@@ -4,10 +4,19 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use models::casper::{ApprovedBlockProto, BlockMessageProto};
+use models::casper::{
+    ApprovedBlockProto, BlockMessageProto, LyingCommitmentEvidenceProto, RecoveryIntentProto,
+    RecoveryStateProto,
+};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage};
+use models::rust::casper::protocol::casper_message::{
+    ApprovedBlock, BlockMessage, LyingCommitmentEvidence, RecoveryIntent, RecoveryState,
+};
+
+const RECOVERY_STATE_KEY: [u8; 1] = [43];
+const RECOVERY_INTENT_PREFIX: [u8; 1] = [44];
+const LIE_PREFIX: [u8; 1] = [45];
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -482,6 +491,124 @@ impl KeyValueBlockStore {
         let bytes = block_proto.encode_to_vec();
         self.store_approved_block
             .put_one(self.approved_block_key.to_vec(), bytes)
+    }
+
+    /// The recovery the last restore started, kept beside the approved block
+    /// so a restart keeps it.
+    pub fn get_recovery_state(&self) -> Result<Option<RecoveryState>, KvStoreError> {
+        self.store_approved_block
+            .get_one(&RECOVERY_STATE_KEY.to_vec())?
+            .map(|bytes| {
+                RecoveryStateProto::decode(&*bytes)
+                    .map(RecoveryState::from_proto)
+                    .map_err(|err| {
+                        KvStoreError::SerializationError(format!(
+                            "Recovery state decoding error. Cause: {err}"
+                        ))
+                    })
+            })
+            .transpose()
+    }
+
+    /// Ends the recovery: this node signed its recovery block.
+    pub fn clear_recovery_state(&self) -> Result<(), KvStoreError> {
+        self.store_approved_block
+            .delete(vec![RECOVERY_STATE_KEY.to_vec()])
+            .map(|_| ())
+    }
+
+    pub fn put_recovery_state(&self, state: &RecoveryState) -> Result<(), KvStoreError> {
+        self.store_approved_block.put_one(
+            RECOVERY_STATE_KEY.to_vec(),
+            state.to_proto().encode_to_vec(),
+        )
+    }
+
+    /// Keeps a peer's recovery intent until this node commits to it; a newer
+    /// intent of the same validator replaces it.
+    pub fn put_recovery_intent(&self, intent: &RecoveryIntent) -> Result<(), KvStoreError> {
+        let mut key = RECOVERY_INTENT_PREFIX.to_vec();
+        key.extend_from_slice(&intent.validator);
+        self.store_approved_block
+            .put_one(key, intent.clone().to_proto().encode_to_vec())
+    }
+
+    /// The recovery intents kept and not yet committed to, by validator.
+    pub fn recovery_intents(&self) -> Result<Vec<RecoveryIntent>, KvStoreError> {
+        let mut intents = Vec::new();
+        let mut after: Option<Vec<u8>> = None;
+        loop {
+            let page = self.store_approved_block.scan_page(after.as_deref(), 256)?;
+            for (key, value) in &page.rows {
+                if key.first() == Some(&RECOVERY_INTENT_PREFIX[0]) {
+                    let proto = RecoveryIntentProto::decode(value.as_slice()).map_err(|err| {
+                        KvStoreError::SerializationError(format!(
+                            "Recovery intent decoding error. Cause: {err}"
+                        ))
+                    })?;
+                    intents.push(RecoveryIntent::from_proto(proto));
+                }
+            }
+            match page.next {
+                Some(next) => after = Some(next),
+                None => return Ok(intents),
+            }
+        }
+    }
+
+    /// Keeps `evidence` that `offender` made a false recovery commitment, until
+    /// a slash takes its stake; one per offender.
+    pub fn put_lie(
+        &self,
+        offender: &[u8],
+        evidence: &LyingCommitmentEvidence,
+    ) -> Result<(), KvStoreError> {
+        let mut key = LIE_PREFIX.to_vec();
+        key.extend_from_slice(offender);
+        self.store_approved_block
+            .put_one(key, evidence.to_proto().encode_to_vec())
+    }
+
+    /// The false recovery commitment kept against `offender`, if any.
+    pub fn lie_of(&self, offender: &[u8]) -> Result<Option<LyingCommitmentEvidence>, KvStoreError> {
+        let mut key = LIE_PREFIX.to_vec();
+        key.extend_from_slice(offender);
+        self.store_approved_block
+            .get_one(&key)?
+            .map(|bytes| {
+                LyingCommitmentEvidenceProto::decode(&*bytes)
+                    .map_err(|err| err.to_string())
+                    .and_then(LyingCommitmentEvidence::from_proto)
+                    .map_err(|err| {
+                        KvStoreError::SerializationError(format!(
+                            "False recovery commitment decoding error. Cause: {err}"
+                        ))
+                    })
+            })
+            .transpose()
+    }
+
+    /// Drops `validator`'s kept intent for the recovery `recovery_id`; a newer
+    /// intent of it stays.
+    pub fn remove_recovery_intent(
+        &self,
+        validator: &[u8],
+        recovery_id: &[u8],
+    ) -> Result<(), KvStoreError> {
+        let mut key = RECOVERY_INTENT_PREFIX.to_vec();
+        key.extend_from_slice(validator);
+        let Some(bytes) = self.store_approved_block.get_one(&key)? else {
+            return Ok(());
+        };
+        let kept = RecoveryIntentProto::decode(bytes.as_slice()).map_err(|err| {
+            KvStoreError::SerializationError(format!(
+                "Recovery intent decoding error. Cause: {err}"
+            ))
+        })?;
+        if kept.recovery_id.as_ref() != recovery_id {
+            return Ok(());
+        }
+        self.store_approved_block.delete(vec![key]).map(|_| ())
     }
 
     pub fn soak_capture_store(&self) -> &Arc<dyn KeyValueStore> { &self.store }
@@ -1045,7 +1172,7 @@ mod tests {
         ApprovedBlock {
             candidate,
             sigs: vec![],
-            floor_seed: None,
+            anchor_proof: None,
         }
     }
 

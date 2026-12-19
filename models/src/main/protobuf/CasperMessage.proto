@@ -207,6 +207,24 @@ message HasWalPayloadProto {
 
 message ForkChoiceTipRequestProto {
   option (scalapb.message).extends = "CasperMessageProto";
+  // Present while the sender recovers its validator's sequence after a
+  // restore that lost its signing record.
+  RecoveryIntentProto recoveryIntent = 1;
+}
+
+// A validator's request that peers commit to the last block of its they
+// hold. Signed by the validator over the other fields and the chain id.
+message RecoveryIntentProto {
+  bytes validator  = 1;
+  bytes recoveryId = 2;
+  bytes anchorHash = 3;
+  bytes sig        = 4;
+}
+
+// The recovery a restore started, kept beside the approved block.
+message RecoveryStateProto {
+  bytes recoveryId = 1;
+  bytes anchorHash = 2;
 }
 
 // ---------- Signing Protocol ---------
@@ -235,14 +253,13 @@ message BlockApprovalProto {
   Signature sig                         = 2 [(scalapb.field).no_box = true];
 }
 
-// The anchor's finalized floor and frontier as the responder derived them,
-// so a node restored from that anchor can start deriving forward instead of
-// re-deriving finality from history it will never hold.
+// A block's finalized floor and its own frontier, which every block commits
+// and every validator re-derives, so that a node restored from a block can
+// start deriving forward without history it will never hold.
 //
-// Both blocks are named by hash AND number because the receiver needs the
-// numbers before it holds the blocks: they size the download window, and the
-// hashes are useless until the blocks they name are on disk.
-message FinalizedFloorSeedProto {
+// Both blocks are named by hash AND number because a restoring node needs the
+// numbers before it holds the blocks: they size the download window.
+message FinalizedFloorProto {
   bytes floorHash       = 1;
   int64 floorNumber     = 2;
   bytes frontierHash    = 3;
@@ -253,44 +270,9 @@ message ApprovedBlockProto  {
   option (scalapb.message).extends = "CasperMessageProto";
   ApprovedBlockCandidateProto candidate = 1 [(scalapb.field).no_box = true];
   repeated Signature sigs               = 2;
-  // Deliberately here and not on the candidate: the candidate's serialized
-  // bytes are the payload the genesis ceremony signs and `Validate::approved_block`
-  // re-derives, so a field there would put unsigned peer-supplied data inside
-  // the signed envelope. Absent from peers that predate it, which the receiver
-  // handles by deferring rather than by assuming a floor.
-  FinalizedFloorSeedProto floorSeed     = 3;
-}
-
-// The finalized-floor cache for a set of blocks, shipped so a restored node
-// receives finality for its window instead of re-deriving it from history it
-// does not keep. Values are pure functions of the named blocks, computed by
-// the responder when it validated them; trust is the same class as the
-// approved block itself — the peer that chose your anchor.
-message FloorCacheRequestProto {
-  repeated bytes hashes = 1;
-}
-
-message FloorCacheEntryProto {
-  bytes blockHash    = 1;
-  bytes floorHash    = 2;
-  bytes frontierHash = 3;
-}
-
-message FloorCacheResponseProto {
-  repeated FloorCacheEntryProto entries = 1;
-  // The shard's genesis block hash (empty when the responder does not hold
-  // it). A truncated requester holds no height-0 block but must seed
-  // newly-bonded latest-message slots with the same network-uniform genesis
-  // sentinel every ceremony node derives locally. Same trust class as the
-  // entries: the peer that chose the anchor.
-  bytes genesisHash = 2;
-  // The genesis block itself (absent when the responder does not hold it).
-  // Hash-addressed: the receiver verifies it against genesisHash before
-  // storing, so the field carries no trust of its own. Holding genesis makes
-  // a truncated node's latest-message structures identical to a ceremony
-  // node's — the newly-bonded sentinel points at it and the propose snapshot
-  // dereferences every slot.
-  BlockMessageProto genesisBlock = 3;
+  reserved 3;
+  // Absent on genesis, which the pin and the ceremony signatures prove.
+  AnchorProofProto anchorProof          = 4;
 }
 
 message ApprovedBlockRequestProto {
@@ -310,7 +292,7 @@ message NoApprovedBlockAvailableProto {
 // --------- Core Protocol  --------
 message BlockMessageProto {
   option (scalapb.message).extends = "CasperMessageProto";
-  bytes                       blockHash      = 1; // Merkle block hash (scheme v3); covers every field except blockHash and sig
+  bytes                       blockHash      = 1; // Merkle block hash (scheme v4); covers every field except blockHash and sig
   HeaderProto                 header         = 2 [(scalapb.field).no_box = true];
   BodyProto                   body           = 3 [(scalapb.field).no_box = true];
   repeated JustificationProto justifications = 4; // latest block of each validator in the current view, in strictly ascending validator order
@@ -444,17 +426,143 @@ message BlockCommitmentProto {
   bytes deploysRoot          = 15;
   bytes sig                  = 16;
   bytes justificationsRoot   = 17;
+  bytes statementsRoot       = 19;
+  FinalizedFloorProto floor  = 20;
 }
 
-// Two blocks one sender signed at one sequence number, ordered by block hash.
+// A slash's evidence: either two blocks one sender signed at one sequence
+// number, ordered by block hash, each with the previous block it names and the
+// statements it carries; or, in `lie`, a recovery commitment its own signer's
+// blocks prove false.
 message SlashSystemDeployDataProto {
   reserved 1, 3;
-  bytes issuerPublicKey       = 2;
-  BlockCommitmentProto first  = 4 [(scalapb.field).no_box = true];
-  BlockCommitmentProto second = 5 [(scalapb.field).no_box = true];
+  bytes issuerPublicKey            = 2;
+  BlockCommitmentProto first       = 4 [(scalapb.field).no_box = true];
+  BlockCommitmentProto second      = 5 [(scalapb.field).no_box = true];
+  EvidenceLinkProto firstLink      = 6 [(scalapb.field).no_box = true];
+  EvidenceLinkProto secondLink     = 7 [(scalapb.field).no_box = true];
+  LyingCommitmentEvidenceProto lie = 8;
+}
+
+// A block whose new recovery commitment names a block of its target below a
+// later block of the target's chain that the committer's own previous block
+// cited, or that its own floor finalized.
+message LyingCommitmentEvidenceProto {
+  LinkedBlockProto block             = 1;
+  // The committer's previous block; absent when the block names genesis.
+  LinkedBlockProto previous          = 2;
+  // The contradiction: the previous block's entry naming the later block, or
+  // the parent path from the block's floor down to it.
+  JustificationEntryProto cited      = 3;
+  repeated BlockCommitmentProto floorPath = 4;
+  // The target's chains, by previous block, from the later block and from the
+  // committed block down to where they meet.
+  repeated LinkedBlockProto above    = 5;
+  repeated LinkedBlockProto named    = 6;
+}
+
+message LinkedBlockProto {
+  BlockCommitmentProto block = 1;
+  EvidenceLinkProto link     = 2;
+}
+
+// The entry of a block's justifications that names its sender's previous
+// block, proven under the justifications root, and every statement the block
+// carries, which its statements root commits.
+message EvidenceLinkProto {
+  uint32 justificationCount        = 1;
+  bytes justificationsTree         = 2;
+  JustificationEntryProto previous = 3;
+  repeated StatementProto statements = 4;
 }
 
 message CloseBlockSystemDeployDataProto{
+  // Set in the block that records a committee handoff into PoS.
+  HandoffRecordProto handoffRecord = 1;
+}
+
+// The committee for `epoch`, and the blocks in which a quorum of the
+// committee before it handed it off.
+message HandoffRecordProto {
+  int64 epoch                               = 1;
+  repeated BondProto committee              = 2;
+  repeated BlockCommitmentProto commitments = 3;
+  // Members of the committee before that no signer had heard from, left out
+  // of the stake the record is weighed against.
+  repeated UnheardProto unheard             = 4;
+  // Per commitment, in order: the path proving the handoff is among the
+  // statements its statements root commits.
+  repeated StatementProofProto handoffProofs = 5;
+}
+
+message StatementProofProto {
+  uint32 index                       = 1;
+  repeated MerkleStepProto path      = 2;
+}
+
+// Evidence that an approved block after genesis is on the chain whose
+// genesis a joiner pins: the committees from genesis on, and blocks in which a
+// quorum of the anchor's committee built on it.
+message AnchorProofProto {
+  // Rebuilds the genesis hash; its bonds root commits `genesisBonds`.
+  BlockCommitmentProto genesis              = 1;
+  repeated BondProto genesisBonds           = 2;
+  reserved 3;
+  repeated WitnessPathProto witnesses       = 4;
+  // Members of the anchor's committee that no witness had heard from, one
+  // proof per witness in the same order.
+  repeated UnheardProto unheard             = 5;
+  // The epoch of the latest handoff record at or below the anchor's floor
+  // epoch, 0 when there is none; the joiner fetches the records up to it with
+  // HandoffRecordsRequestProto.
+  int64 lastRecordEpoch                     = 6;
+}
+
+// Asks for the handoff records of epochs above `afterEpoch`, up to `upToEpoch`.
+message HandoffRecordsRequestProto {
+  option (scalapb.message).extends = "CasperMessageProto";
+  int64 afterEpoch = 1;
+  int64 upToEpoch  = 2;
+}
+
+// Handoff records in ascending epoch order, a bounded page; empty when none
+// is left in the range asked for.
+message HandoffRecordsResponseProto {
+  option (scalapb.message).extends = "CasperMessageProto";
+  repeated HandoffRecordProto records = 1;
+}
+
+// A block its sender signed, then each block down a chain of parents to the
+// anchor itself or to one whose parents include it.
+message WitnessPathProto {
+  repeated BlockCommitmentProto blocks      = 1;
+}
+
+message UnheardProto {
+  bytes validator                    = 1;
+  // One per commitment, in the same order.
+  repeated UnheardProofProto proofs  = 2;
+}
+
+// Proof from one commitment's justifications that a validator is not heard
+// from: its entry names the genesis block, or two neighbouring entries leave
+// no place for it.
+message UnheardProofProto {
+  uint32 justificationCount          = 1;
+  bytes justificationsTree           = 2;
+  JustificationEntryProto below      = 3;
+  JustificationEntryProto above      = 4;
+}
+
+message JustificationEntryProto {
+  JustificationProto justification   = 1;
+  uint32 index                       = 2;
+  repeated MerkleStepProto path      = 3;
+}
+
+message MerkleStepProto {
+  bytes sibling                      = 1;
+  bool siblingIsRight                = 2;
 }
 
 message SystemDeployDataProto{
@@ -491,6 +599,51 @@ message BodyProto {
   // pointers instead of a per-block re-derivation:
   // state(B) = state(mergeBase) + appliedFromScope + deploys.
   bytes mergeBase                                   = 7;
+  // Statements the sender makes by signing the block. They carry no state
+  // effect; each kind is judged against the block's finalized floor.
+  repeated StatementProto statements                = 9;
+}
+
+message StatementProto {
+  oneof statement {
+    CommitteeHandoffProto committeeHandoff     = 1;
+    RecoveryCommitmentProto recoveryCommitment = 2;
+    RecoveryProto recovery                     = 3;
+  }
+}
+
+// A recovering validator's first block after a restore: it continues above
+// `recoveredTo`, the highest block of it its committers held. Valid only on
+// a quorum of their commitments, weighed as finality weighs stake.
+message RecoveryProto {
+  bytes recoveryId               = 1;
+  // Empty when no committer held a block of the validator.
+  bytes recoveredTo              = 2;
+  // Committee members no committer had heard from, one proof per committer
+  // in the order of the block's justifications that carry a commitment.
+  repeated UnheardProto unheard  = 3;
+}
+
+// A committer's promise to a validator recovering its sequence after a
+// restore: the last block of it the committer held when it first promised.
+// Restated in each of the committer's blocks while it is live.
+message RecoveryCommitmentProto {
+  bytes target     = 1;
+  bytes recoveryId = 2;
+  // Empty when the committer held no block of the target.
+  bytes latestHash = 3;
+  int32 latestSeq  = 4;
+  // The epoch of the block that first made the promise; it lapses at the
+  // end of the epoch after this one.
+  int64 sinceEpoch = 5;
+}
+
+// The committee for `epoch`, as picked at the epoch change before it, named
+// by the Merkle root of its bonds (the block bonds root's scheme). Made by a
+// member of the current committee when the next committee differs from it.
+message CommitteeHandoffProto {
+  int64 epoch         = 1;
+  bytes committeeRoot = 2;
 }
 
 message RejectedDeployProto{
@@ -521,6 +674,8 @@ message RChainStateProto {
   //(which will be part of the tuplespace in the real implementation).
   repeated BondProto bonds = 3;
   int64 blockNumber        = 4;
+  // Absent only in genesis, which is its own floor.
+  FinalizedFloorProto floor = 5;
 }
 
 message EventProto {

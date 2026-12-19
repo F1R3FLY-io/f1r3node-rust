@@ -219,6 +219,7 @@ cp run-local/genesis/standalone/wallets.txt run-local/data/standalone/genesis/
 cargo run --release -p node -- run -s \
   --config-file=run-local/conf/standalone.conf \
   --validator-private-key=5f668a7ee96d944a4494cc947e4005e172d7ab3461ee5538f1f2a45a835e9657 \
+  --signing-record-path=run-local/signing/standalone/record \
   --host=localhost \
   --no-upnp
 ```

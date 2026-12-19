@@ -1,6 +1,6 @@
-// No upstream Scala analog: this closes a genesis-contract coverage gap. `PoS.pickActiveValidators`
-// caps the active validator set to `numberOfActiveValidators` via `pks.take(N)` (PoS.rhox ~:770-778,
-// applied at genesis PoS.rhox:168). With the default `number_of_active_validators = 100` and <= 4
+// No upstream Scala analog: this closes a genesis-contract coverage gap. `PoS.pickCommittee`
+// caps the committee, and so the active validator set, to `numberOfActiveValidators` via
+// `take(N)`, applied at genesis. With the default `number_of_active_validators = 100` and <= 4
 // bonded validators, the `take(N)` truncation branch is never reached. Here we override the cap to 2
 // against the default 4-validator genesis so truncation actually happens, then assert
 // `getActiveValidators` returns a set of exactly `number_of_active_validators` (= 2).
@@ -38,7 +38,7 @@ fn active_validators_cap_spec() {
                     .expect("Failed to compile ActiveValidatorsCapTest.rho");
 
                     // The default genesis bonds 4 validators (DEFAULT_VALIDATOR_KEY_PAIRS). Override
-                    // the active-validator cap to 2 (< 4) so `PoS.pickActiveValidators` truncates the
+                    // the active-validator cap to 2 (< 4) so `PoS.pickCommittee` truncates the
                     // active set at genesis. This distinct parameter combination is a fresh genesis
                     // build (GENESIS_CACHE is keyed on the full parameters).
                     let mut genesis_parameters =

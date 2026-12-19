@@ -792,6 +792,9 @@ mod tests {
             carrier_index: Arc::new(parking_lot::RwLock::new(
                 block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
             )),
+            committee_handoffs:
+                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
+                ),
         }
         .build()
     }
@@ -1067,6 +1070,9 @@ mod tests {
             carrier_index: Arc::new(parking_lot::RwLock::new(
                 block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
             )),
+            committee_handoffs:
+                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
+                ),
         }
         .build()
     }

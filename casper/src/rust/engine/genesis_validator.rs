@@ -41,6 +41,7 @@ pub struct GenesisValidator<T: TransportLayer + Send + Sync + Clone + 'static> {
     ingest: IngestHandle,
     casper_shard_conf: CasperShardConf,
     validator_id: ValidatorIdentity,
+    signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
     block_approver: BlockApproverProtocol<T>,
 
     transport_layer: Arc<T>,
@@ -118,6 +119,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisValidator<T> {
         ingest: IngestHandle,
         casper_shard_conf: CasperShardConf,
         validator_id: ValidatorIdentity,
+        signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
         block_approver: BlockApproverProtocol<T>,
         transport_layer: Arc<T>,
         rp_conf_ask: RPConf,
@@ -143,6 +145,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisValidator<T> {
             ingest,
             casper_shard_conf,
             validator_id,
+            signing_record,
             block_approver,
             transport_layer,
             rp_conf_ask,
@@ -214,6 +217,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisValidator<T> {
             &self.ingest,
             &self.casper_shard_conf,
             &validator_id_opt,
+            &self.signing_record,
             init,
             true,
             false,
@@ -233,6 +237,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisValidator<T> {
             &self.heartbeat_signal_ref,
             self.state_items_tx.clone(),
             None,
+            Some(self.block_approver.inputs().clone()),
         )
         .await
     }
@@ -273,6 +278,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisValidator<T> {
             &self.ingest,
             &self.casper_shard_conf,
             &validator_id_opt,
+            &self.signing_record,
             init,
             true,
             false,
@@ -292,6 +298,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisValidator<T> {
             &self.heartbeat_signal_ref,
             self.state_items_tx.clone(),
             None,
+            Some(self.block_approver.inputs().clone()),
         )
         .await
     }

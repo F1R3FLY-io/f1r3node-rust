@@ -10,6 +10,7 @@ use casper::rust::api::block_api::{
 };
 use casper::rust::api::block_report_api::BlockReportAPI;
 use casper::rust::engine::engine_cell::EngineCell;
+use casper::rust::state::instances::ProposerState;
 use casper::rust::ProposeFunction;
 use comm::rust::discovery::node_discovery::NodeDiscovery;
 use comm::rust::rp::connect::ConnectionsCell;
@@ -293,6 +294,7 @@ pub struct WebApiImpl {
     epoch_length: i32,
     quarantine_length: i32,
     is_ready: Arc<AtomicBool>,
+    proposer_state_ref_opt: Option<Arc<tokio::sync::RwLock<ProposerState>>>,
 }
 
 impl WebApiImpl {
@@ -317,6 +319,7 @@ impl WebApiImpl {
         epoch_length: i32,
         quarantine_length: i32,
         is_ready: Arc<AtomicBool>,
+        proposer_state_ref_opt: Option<Arc<tokio::sync::RwLock<ProposerState>>>,
     ) -> Self {
         Self {
             api_max_blocks_limit,
@@ -339,6 +342,7 @@ impl WebApiImpl {
             epoch_length,
             quarantine_length,
             is_ready,
+            proposer_state_ref_opt,
         }
     }
     /// Resolve a block hash to query against. If provided, use it; otherwise use LFB.
@@ -502,6 +506,38 @@ impl WebApi for WebApiImpl {
             0
         };
         let pacing = DeployPacing::read(&self.engine_cell).await?;
+        let recovery = match self.engine_cell.get().await.with_casper() {
+            Some(casper) => match casper.recovery_progress().await {
+                Ok(progress) => progress.map(|(state, progress)| RecoveryStatus {
+                    recovery_id: hex::encode(&state.recovery_id),
+                    anchor_hash: hex::encode(&state.anchor_hash),
+                    committers: u32::try_from(progress.committers)
+                        .expect("fewer than 2^32 committers"),
+                    committed_stake: progress.committed_stake.to_string(),
+                    committee_stake: progress.committee_stake.to_string(),
+                    quorum: progress.quorum,
+                }),
+                Err(error) => {
+                    warn!("Could not read this validator's recovery progress: {error}");
+                    None
+                }
+            },
+            None => None,
+        };
+        let propose_readiness = match &self.proposer_state_ref_opt {
+            Some(state) => state
+                .read()
+                .await
+                .latest_propose_result
+                .as_ref()
+                .map(|(result, _)| {
+                    result
+                        .not_ready_reason()
+                        .map_or("ready", |reason| reason.as_str())
+                        .to_string()
+                }),
+            None => None,
+        };
 
         Ok(ApiStatus {
             version: VersionInfo {
@@ -511,6 +547,7 @@ impl WebApi for WebApiImpl {
             address,
             network_id: self.network_id.clone(),
             shard_id: self.shard_id.clone(),
+            chain_id: rp_conf.chain_id.get().map(hex::encode),
             peers,
             nodes,
             min_phlo_price: min_phlo_price.to_string(),
@@ -529,6 +566,8 @@ impl WebApi for WebApiImpl {
             max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
             max_parent_depth: pacing.map(|p| p.max_parent_depth),
             max_phlo_limit: pacing.map(|p| p.max_phlo_limit),
+            propose_readiness,
+            recovery,
         })
     }
 
@@ -1517,6 +1556,10 @@ pub struct ApiStatus {
     pub network_id: String,
     #[serde(rename = "shardId")]
     pub shard_id: String,
+    /// The genesis block hash, in hex, of the chain this node follows; the
+    /// value `genesis-block-hash` pins. `null` until the node knows it.
+    #[serde(rename = "chainId")]
+    pub chain_id: Option<String>,
     pub peers: i32,
     pub nodes: i32,
     #[serde(rename = "minPhloPrice")]
@@ -1568,6 +1611,38 @@ pub struct ApiStatus {
     /// Largest phlo limit a deploy may declare. `null` until casper is up.
     #[serde(rename = "maxPhloLimit")]
     pub max_phlo_limit: Option<i64>,
+    /// Whether this node's last proposal attempt was free to sign: `ready`,
+    /// or why it was held: `history_incomplete`, `behind_network`,
+    /// `own_block_pending`, `recovering`, `foreign_signer`. `null` on a node
+    /// without a proposer and before its first attempt.
+    #[serde(rename = "proposeReadiness")]
+    pub propose_readiness: Option<String>,
+    /// The recovery of this node's validator, while a restore that lost its
+    /// signing record holds it; `null` otherwise.
+    pub recovery: Option<RecoveryStatus>,
+}
+
+/// A validator's recovery: which one, from which anchor, and how much of its
+/// committee has committed to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RecoveryStatus {
+    /// Hex.
+    #[serde(rename = "recoveryId")]
+    pub recovery_id: String,
+    /// The block the restore started from, hex.
+    #[serde(rename = "anchorHash")]
+    pub anchor_hash: String,
+    /// Peers whose latest block this node holds commits to the recovery.
+    pub committers: u32,
+    /// Their stake, and the committee's with this validator left out, as
+    /// decimal strings.
+    #[serde(rename = "committedStake")]
+    pub committed_stake: String,
+    #[serde(rename = "committeeStake")]
+    pub committee_stake: String,
+    /// Whether the committers hold the quorum the recovery needs; the
+    /// validator signs its recovery at its next proposal once they do.
+    pub quorum: bool,
 }
 
 /// The chain values a deploy client needs to pace and window its deploys,

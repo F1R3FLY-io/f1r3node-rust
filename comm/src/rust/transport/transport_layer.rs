@@ -341,7 +341,7 @@ pub trait TransportLayer {
             .send_message_to_peers(
                 connections_cell,
                 conf,
-                Arc::new(ForkChoiceTipRequestProto {}),
+                Arc::new(ForkChoiceTipRequestProto::default()),
                 None,
             )
             .await;

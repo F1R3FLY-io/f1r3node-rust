@@ -14,7 +14,7 @@ use block_storage::rust::deploy::key_value_deploy_storage::{
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::blocks::ingest::block_ingest::{IngestHandle, IngestPorts};
 use casper::rust::casper::{CasperShardConf, MultiParentCasper};
-use casper::rust::engine::block_approver_protocol::BlockApproverProtocol;
+use casper::rust::engine::block_approver_protocol::{BlockApproverProtocol, GenesisInputs};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::running::Running;
 use casper::rust::errors::CasperError;
@@ -316,8 +316,8 @@ impl TestFixture {
                 block: genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: Vec::new(),
+            anchor_proof: None,
         };
 
         let approved_block_candidate = ApprovedBlockCandidate {
@@ -367,9 +367,6 @@ impl TestFixture {
             signature_algorithm: "secp256k1".to_string(),
         };
 
-        // Scala: val deployTimestamp = 0L (from Setup.scala, used for bap)
-        let deploy_timestamp = 0i64;
-
         // Extract bonds from genesis validators for bap
         let bonds: HashMap<PublicKey, shared::rust::token_amount::TokenAmount> = genesis_params
             .proof_of_stake
@@ -387,10 +384,7 @@ impl TestFixture {
         // Scala: implicit val rpConf = createRPConfAsk[Task](local)
         let rp_conf = create_rp_conf_ask(local.clone(), None, None);
 
-        // Scala: val bap = BlockApproverProtocol.of[Task](...)
-        let bap = BlockApproverProtocol::new(
-            validator_id.clone(),
-            deploy_timestamp,
+        let genesis_inputs = GenesisInputs::new(
             genesis_params.vaults.clone(),
             bonds,
             genesis_params.proof_of_stake.minimum_bond,
@@ -417,6 +411,11 @@ impl TestFixture {
             // their own genesis block with an empty bundle.
             Vec::new(),
             None,
+        );
+        // Scala: val bap = BlockApproverProtocol.of[Task](...)
+        let bap = BlockApproverProtocol::new(
+            validator_id.clone(),
+            genesis_inputs,
             transport_layer.clone(),
             Arc::new(rp_conf.clone()),
         )
@@ -543,6 +542,36 @@ fn endpoint(port: u32) -> Endpoint {
     }
 }
 
+/// The proof an honest peer serves with `anchor`: `genesis`, its bonds, and
+/// a block of each default genesis validator built on the anchor.
+pub fn witnessed(
+    genesis: &BlockMessage,
+    anchor: &BlockMessage,
+) -> models::rust::casper::protocol::casper_message::AnchorProof {
+    use casper::rust::util::proto_util;
+    use models::rust::block_implicits::get_random_block_default;
+
+    let witnesses = crate::util::genesis_builder::DEFAULT_VALIDATOR_KEY_PAIRS
+        .iter()
+        .map(|(secret, _)| {
+            let mut block = get_random_block_default();
+            block.header.parents_hash_list = vec![anchor.block_hash.clone()];
+            block.header.chain_id = genesis.block_hash.clone();
+            block.body.state.block_number = anchor.body.state.block_number + 1;
+            vec![proto_util::block_commitment(
+                &ValidatorIdentity::new(secret).sign_block(&block),
+            )]
+        })
+        .collect();
+    models::rust::casper::protocol::casper_message::AnchorProof {
+        genesis: proto_util::block_commitment(genesis),
+        genesis_bonds: genesis.body.state.bonds.clone(),
+        witnesses,
+        unheard: Vec::new(),
+        last_record_epoch: 0,
+    }
+}
+
 pub fn peer_node(name: &str, port: u32) -> PeerNode {
     PeerNode {
         id: NodeIdentifier {
@@ -564,7 +593,9 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         validator_public_key: None,
         validator_private_key: None,
         validator_private_key_path: None,
+        signing_record_path: None,
         shard_name: "root".to_string(),
+        genesis_block_hash: None,
         parent_shard_id: "".to_string(),
         casper_loop_interval: Duration::from_secs(30),
         finalization_rate: 1,

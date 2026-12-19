@@ -50,6 +50,34 @@ mod tests {
 
     #[async_trait]
     impl MultiParentCasper for ValidatorAwareNoOpsCasper {
+        fn recovery_intent(
+            &self,
+        ) -> Result<
+            Option<models::rust::casper::protocol::casper_message::RecoveryIntent>,
+            CasperError,
+        > {
+            self.inner.recovery_intent()
+        }
+
+        fn note_recovery_intent(
+            &self,
+            intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
+        ) -> Result<bool, CasperError> {
+            self.inner.note_recovery_intent(intent)
+        }
+
+        async fn recovery_progress(
+            &self,
+        ) -> Result<
+            Option<(
+                models::rust::casper::protocol::casper_message::RecoveryState,
+                casper::rust::recovery::RecoveryProgress,
+            )>,
+            CasperError,
+        > {
+            self.inner.recovery_progress().await
+        }
+
         fn normalized_initial_fault(
             &self,
             weights: std::collections::HashMap<
@@ -281,8 +309,8 @@ mod tests {
                     block: genesis_block,
                     required_sigs: 0,
                 },
-                floor_seed: None,
                 sigs: Vec::new(),
+                anchor_proof: None,
             };
 
         fixture
@@ -309,7 +337,7 @@ mod tests {
         let mut fixture = TestFixture::new().await;
 
         // Step 1: Create a request object
-        let request = ForkChoiceTipRequest {};
+        let request = ForkChoiceTipRequest::default();
 
         // Step 2: Create 2 blocks with distinct senders so both can be tips.
         let mut block1 = get_random_block(
@@ -404,8 +432,8 @@ mod tests {
                 block: fixture.genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: Vec::new(),
+            anchor_proof: None,
         };
 
         let running = Running::new(
@@ -495,8 +523,8 @@ mod tests {
                 block: fixture.genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: Vec::new(),
+            anchor_proof: None,
         };
 
         let running = Running::new(
@@ -692,6 +720,57 @@ mod tests {
         }
     }
 
+    /// A request for handoff records is answered from the last finalized
+    /// state with a page, empty when none is left; one asking for no epochs
+    /// is not answered.
+    #[tokio::test]
+    async fn a_handoff_records_request_is_answered_with_a_page() {
+        use models::rust::casper::protocol::casper_message::HandoffRecordsRequest;
+
+        let fixture = TestFixture::new().await;
+        let genesis_block = fixture.genesis.clone();
+        fixture
+            .block_store
+            .put(genesis_block.block_hash.clone(), &genesis_block)
+            .expect("Failed to put genesis block");
+
+        fixture
+            .engine
+            .handle(
+                fixture.local.clone(),
+                CasperMessage::HandoffRecordsRequest(HandoffRecordsRequest {
+                    after_epoch: 0,
+                    up_to_epoch: 5,
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fixture.transport_layer.request_count(), 1);
+        let sent_request = fixture.transport_layer.pop_request().unwrap();
+        assert_eq!(sent_request.peer, fixture.local);
+        let Some(models::routing::protocol::Message::Packet(packet)) = sent_request.msg.message
+        else {
+            panic!("Expected a packet");
+        };
+        assert_eq!(packet.type_id, "HandoffRecordsResponse");
+        let page = models::casper::HandoffRecordsResponseProto::decode(packet.content.as_ref())
+            .expect("HandoffRecordsResponse");
+        assert_eq!(page.records, vec![], "genesis's state holds no record");
+
+        fixture
+            .engine
+            .handle(
+                fixture.local.clone(),
+                CasperMessage::HandoffRecordsRequest(HandoffRecordsRequest {
+                    after_epoch: 5,
+                    up_to_epoch: 5,
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fixture.transport_layer.request_count(), 0);
+    }
+
     #[tokio::test]
     async fn store_items_request_with_a_byte_limit_gets_a_truncated_page() {
         use models::rust::casper::protocol::casper_message::{
@@ -834,55 +913,6 @@ mod tests {
             fixture.transport_layer.request_count(),
             0,
             "neither message produces an outbound request"
-        );
-    }
-
-    #[tokio::test]
-    async fn floor_cache_request_over_the_cap_is_ignored() {
-        let fixture = TestFixture::new().await;
-        let hashes: Vec<BlockHash> = (0..4_097u32)
-            .map(|i| Bytes::from(format!("floor-cache-flood-{i}").into_bytes()))
-            .collect();
-
-        fixture
-            .engine
-            .handle(
-                fixture.local.clone(),
-                CasperMessage::FloorCacheRequest(
-                    models::rust::casper::protocol::casper_message::FloorCacheRequest { hashes },
-                ),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            fixture.transport_layer.request_count(),
-            0,
-            "an over-cap request must not become a scan or a response"
-        );
-    }
-
-    #[tokio::test]
-    async fn floor_cache_request_answers_with_only_fully_cached_entries() {
-        let fixture = TestFixture::new().await;
-
-        fixture
-            .engine
-            .handle(
-                fixture.local.clone(),
-                CasperMessage::FloorCacheRequest(
-                    models::rust::casper::protocol::casper_message::FloorCacheRequest {
-                        hashes: vec![Bytes::from_static(b"floor-cache-uncached-hash")],
-                    },
-                ),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            fixture.transport_layer.request_count(),
-            1,
-            "a within-cap request is answered even when no entry is cached"
         );
     }
 

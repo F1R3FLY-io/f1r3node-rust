@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::connect::ConnectionsCell;
 use comm::rust::rp::rp_conf::RPConf;
@@ -14,8 +15,8 @@ use comm::rust::transport::transport_layer::TransportLayer;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    self, ApprovedBlock, ApprovedBlockCandidate, BlockPrunedResponse, BlockRequest, CasperMessage,
-    FinalizedFloorSeed, HasBlock, HasBlockRequest, StoreItemsPrunedResponse,
+    self, AnchorProof, ApprovedBlock, ApprovedBlockCandidate, BlockMessage, BlockPrunedResponse,
+    BlockRequest, CasperMessage, HasBlock, HasBlockRequest, StoreItemsPrunedResponse,
 };
 use models::rust::casper::protocol::packet_type_tag::encoded_block_message_packet;
 use rspace_plus_plus::rspace::errors::RadixTreeError;
@@ -45,13 +46,11 @@ use crate::rust::engine::wal_payload_wire::{
     handle_get_wal_payload_request, handle_has_wal_payload_request,
 };
 use crate::rust::errors::CasperError;
-use crate::rust::finality::floor::floor_of_block;
 use crate::rust::metrics_constants::{
     BLOCK_HASH_RECEIVED_METRIC, BLOCK_INGEST_LANE_DROPS_METRIC, BLOCK_INGEST_METRICS_SOURCE,
     BLOCK_INGEST_PEER_REPUTATION_DROPPED_MESSAGES_METRIC, BLOCK_REQUEST_RECEIVED_METRIC,
     RUNNING_METRICS_SOURCE,
 };
-use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::util::rspace_history_horizon::{
     compute_forward_horizon_roots_cached, StateRootsCache,
 };
@@ -177,7 +176,28 @@ impl std::error::Error for LastFinalizedBlockNotFoundError {}
  * it has no way to request it after it was broadcasted. So it will never meet synchrony constraint.
  * To mitigate this issue we can update fork choice tips if current fork-choice tip has old timestamp,
  * which means node does not propose new blocks and no new blocks were received recently.
- */
+ * */
+/// Asks every connected peer for its tips, with this node's recovery intent.
+pub async fn send_recovery_intent<T: TransportLayer + Send + Sync + ?Sized>(
+    transport: &T,
+    connections_cell: &ConnectionsCell,
+    conf: &RPConf,
+    intent: casper_message::RecoveryIntent,
+) -> Result<(), CasperError> {
+    let request = casper_message::ForkChoiceTipRequest {
+        recovery_intent: Some(intent),
+    };
+    transport
+        .send_message_to_peers(connections_cell, conf, Arc::new(request.to_proto()), None)
+        .await?;
+    metrics::counter!(
+        crate::rust::metrics_constants::RECOVERY_INTENTS_SENT_METRIC,
+        "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+    )
+    .increment(1);
+    Ok(())
+}
+
 pub async fn update_fork_choice_tips_if_stuck<T: TransportLayer + Send + Sync>(
     engine_cell: &EngineCell,
     transport: &Arc<T>,
@@ -190,6 +210,11 @@ pub async fn update_fork_choice_tips_if_stuck<T: TransportLayer + Send + Sync>(
 
     // Check if we have casper
     if let Some(casper) = engine.with_casper() {
+        // A recovering validator asks every connected peer again each check,
+        // so peers that connected since, or missed it, commit too.
+        if let Some(intent) = casper.recovery_intent()? {
+            send_recovery_intent(transport.as_ref(), connections_cell, conf, intent).await?;
+        }
         // Get latest messages from block dag
         let latest_messages = casper.block_dag().await?.latest_message_hashes();
         let now = SystemTime::now()
@@ -359,7 +384,26 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 self.handle_block_pruned_response(peer, resp);
                 Ok(())
             }
-            CasperMessage::ForkChoiceTipRequest(_) => {
+            CasperMessage::ForkChoiceTipRequest(request) => {
+                if let Some(intent) = request.recovery_intent {
+                    let validator = PrettyPrinter::build_string_bytes(&intent.validator);
+                    match self.casper.note_recovery_intent(intent) {
+                        Ok(true) => {
+                            tracing::info!("Keeping the recovery intent of validator {validator}.")
+                        }
+                        Ok(false) => tracing::info!(
+                            "Ignoring a recovery intent from {}: it is not signed for this chain \
+                             by validator {validator}, or that validator is not bonded in this \
+                             node's view.",
+                            peer
+                        ),
+                        Err(error) => tracing::warn!(
+                            "Could not judge the recovery intent of validator {validator} from \
+                             {}: {error}",
+                            peer
+                        ),
+                    }
+                }
                 self.handle_fork_choice_tip_request(peer).await
             }
             CasperMessage::ApprovedBlockRequest(abr) => {
@@ -393,27 +437,23 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                         CasperError::RuntimeError(LastFinalizedBlockNotFoundError.to_string())
                     })?;
 
-                // Each approved block should be justified by validators signatures
-                // ATM we have signatures only for genesis approved block - we also have to have a procedure
-                // for gathering signatures for each approved block post genesis.
-                // Now new node have to trust bootstrap if it wants to trim state when connecting to the network.
-                // TODO We need signatures of Validators supporting this block -- OLD
+                let anchor_proof = if last_finalized_block.header.parents_hash_list.is_empty() {
+                    None
+                } else {
+                    self.anchor_proof(&last_finalized_block, &dag, conf).await?
+                };
                 let last_approved_block = ApprovedBlock {
                     candidate: ApprovedBlockCandidate {
                         block: last_finalized_block,
                         required_sigs: 0,
                     },
                     sigs: vec![],
-                    // Filled in below, and only for a trimmed response.
-                    floor_seed: None,
+                    anchor_proof,
                 };
 
                 let approved_block = if abr.trim_state {
                     // If Last Finalized State is requested return Last Finalized block as Approved block
-                    ApprovedBlock {
-                        floor_seed: self.floor_seed_for(&last_finalized_block_hash).await,
-                        ..last_approved_block
-                    }
+                    last_approved_block
                 } else {
                     // Respond with approved block that this node is started from.
                     // The very first one is genesis, but this node still might start from later block,
@@ -523,9 +563,6 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 }
                 Ok(())
             }
-            CasperMessage::FloorCacheRequest(req) => {
-                self.handle_floor_cache_request(peer, req.hashes).await
-            }
             // Phase 7b-1 snapshot chunk-fetch dispatch.  Only routed
             // if a `SnapshotChunkContext` has been installed (via
             // `install_snapshot_chunk_context`); otherwise falls
@@ -630,6 +667,9 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 }
                 Ok(())
             }
+            CasperMessage::HandoffRecordsRequest(request) => {
+                self.handle_handoff_records_request(peer, request).await
+            }
             _ => Ok(()),
         }
     }
@@ -672,80 +712,12 @@ pub struct Running<T: TransportLayer + Send + Sync> {
     wal_payload_ctx: std::sync::OnceLock<WalPayloadContext>,
     state_export_limiter: StateExportLimiter,
     export_state_roots: Arc<StateRootsCache>,
+    /// The last anchor proof built, by the anchor it proves: every request
+    /// while the last finalized block stands gets it without a walk.
+    anchor_proof: std::sync::Mutex<Option<(BlockHash, AnchorProof)>>,
 }
 
 impl<T: TransportLayer + Send + Sync> Running<T> {
-    /// The floor and frontier of the block we are about to hand over as a sync
-    /// anchor.
-    ///
-    /// A trimmed response gives the requester nothing below the anchor, and
-    /// `floor(B)` is defined by recursion through B's parents — so the
-    /// requester cannot derive the anchor's own floor no matter how it tries.
-    /// We can: the anchor is our last finalized block and its floor is either
-    /// cached or derivable from history we still hold.
-    ///
-    /// Returns `None` rather than failing the request. A seedless anchor leaves
-    /// the requester deferring — visibly, and without accusing anyone — which is
-    /// strictly better than refusing to serve it at all. Genesis reaches here
-    /// with no frontier (it is its own floor, cached without one) and needs no
-    /// seed: a genesis anchor is not trimmed.
-    async fn floor_seed_for(&self, anchor: &BlockHash) -> Option<FinalizedFloorSeed> {
-        let seed: Result<Option<FinalizedFloorSeed>, CasperError> = async {
-            let dag = self.casper.block_dag().await?;
-            let ftt = FtThreshold::from_ppm(
-                self.casper
-                    .casper_shard_conf()
-                    .fault_tolerance_threshold_ppm,
-            );
-            // Populates BOTH caches from one derivation, so the frontier read
-            // below cannot miss for any block that has parents.
-            let floor = floor_of_block(&dag, self.casper.block_store(), anchor, ftt).await?;
-            let Some(frontier_hash) = dag.get_cached_frontier(anchor)? else {
-                return Ok(None);
-            };
-            let frontier_number = dag
-                .lookup(&frontier_hash)?
-                .map(|meta| meta.block_number)
-                .ok_or_else(|| {
-                    CasperError::BlockNotHeld(
-                        frontier_hash.clone(),
-                        MissingBlockContext::new("floor-seed frontier lookup"),
-                    )
-                })?;
-            Ok(Some(FinalizedFloorSeed {
-                floor_hash: floor.hash,
-                floor_number: floor.block_number,
-                frontier_hash,
-                frontier_number,
-            }))
-        }
-        .await;
-
-        match seed {
-            Ok(Some(seed)) => {
-                tracing::info!(
-                    anchor = %PrettyPrinter::build_string_bytes(anchor),
-                    floor = %PrettyPrinter::build_string_bytes(&seed.floor_hash),
-                    floor_number = seed.floor_number,
-                    frontier = %PrettyPrinter::build_string_bytes(&seed.frontier_hash),
-                    frontier_number = seed.frontier_number,
-                    "Serving trimmed approved block with a finalized-floor seed"
-                );
-                Some(seed)
-            }
-            Ok(None) => None,
-            Err(e) => {
-                tracing::warn!(
-                    anchor = %PrettyPrinter::build_string_bytes(anchor),
-                    error = %e,
-                    "Could not derive a floor seed for the trimmed approved block; the \
-                     requester will not be able to derive finality above it"
-                );
-                None
-            }
-        }
-    }
-
     pub fn new(
         ingest: IngestHandle,
         casper: Arc<dyn MultiParentCasper + Send + Sync>,
@@ -772,6 +744,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             wal_payload_ctx: std::sync::OnceLock::new(),
             state_export_limiter: StateExportLimiter::default(),
             export_state_roots: Arc::new(StateRootsCache::new(4096)),
+            anchor_proof: std::sync::Mutex::new(None),
         }
     }
 
@@ -989,6 +962,121 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         Ok(())
     }
 
+    /// The proof that `anchor`, this node's last finalized block, is on its
+    /// chain. `None`, logged, when this node holds no quorum of witnesses yet:
+    /// the joiner refuses the block and asks again. A proof found is kept for
+    /// as long as `anchor` stands; none found is looked for again, since its
+    /// witnesses may arrive.
+    async fn anchor_proof(
+        &self,
+        anchor: &BlockMessage,
+        dag: &KeyValueDagRepresentation,
+        conf: &crate::rust::casper::CasperShardConf,
+    ) -> Result<Option<AnchorProof>, CasperError> {
+        if let Some((proven, proof)) = self
+            .anchor_proof
+            .lock()
+            .expect("the anchor proof lock is never held across a panic")
+            .as_ref()
+        {
+            if *proven == anchor.block_hash {
+                return Ok(Some(proof.clone()));
+            }
+        }
+        let block_store = self.casper.block_store();
+        let genesis =
+            crate::rust::committee_handoff::held_genesis(block_store, &anchor.header.chain_id)?;
+        let floor_epoch = crate::rust::committee_handoff::anchor_epoch(anchor, conf.epoch_length)
+            .map_err(CasperError::RuntimeError)?;
+        let last_record = crate::rust::committee_handoff::latest_record_at(
+            &self.casper.runtime_manager(),
+            &anchor.body.state.post_state_hash,
+            floor_epoch,
+        )
+        .await?;
+        let proof = crate::rust::committee_handoff::anchor_proof(
+            anchor,
+            &genesis,
+            last_record.as_ref(),
+            dag,
+            block_store,
+            crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                conf.fault_tolerance_threshold_ppm,
+            ),
+        )?;
+        match &proof {
+            Some(proof) => {
+                *self
+                    .anchor_proof
+                    .lock()
+                    .expect("the anchor proof lock is never held across a panic") =
+                    Some((anchor.block_hash.clone(), proof.clone()));
+            }
+            None => tracing::info!(
+                "No quorum of the committee of {} has built on it here yet; it goes without an \
+                 anchor proof.",
+                PrettyPrinter::build_string_bytes(&anchor.block_hash)
+            ),
+        }
+        Ok(proof)
+    }
+
+    /// Answers with a page of the handoff records this node's last finalized
+    /// state holds in the range asked for; an empty page when none is left.
+    async fn handle_handoff_records_request(
+        &self,
+        peer: PeerNode,
+        request: casper_message::HandoffRecordsRequest,
+    ) -> Result<(), CasperError> {
+        if request.after_epoch < 0 || request.up_to_epoch <= request.after_epoch {
+            tracing::debug!(
+                "Ignoring a handoff records request from {} for epochs {} to {}",
+                peer,
+                request.after_epoch,
+                request.up_to_epoch
+            );
+            return Ok(());
+        }
+        let dag = self.casper.block_dag().await?;
+        let lfb_hash = dag.last_finalized_block();
+        let lfb = self.casper.block_store().get(&lfb_hash)?.ok_or_else(|| {
+            CasperError::BlockNotHeld(
+                lfb_hash.clone(),
+                MissingBlockContext::new("handoff records request"),
+            )
+        })?;
+        let state = &lfb.body.state.post_state_hash;
+        let runtime_manager = self.casper.runtime_manager();
+        let page = crate::rust::committee_handoff::records_page(
+            &runtime_manager.recorded_epochs(state).await?,
+            request.after_epoch,
+            request.up_to_epoch,
+        );
+        let records = if page.is_empty() {
+            Vec::new()
+        } else {
+            runtime_manager
+                .handoff_records(state, &page)
+                .await?
+                .into_values()
+                .collect()
+        };
+        tracing::info!(
+            "Sending {} handoff record(s) after epoch {} to {}",
+            records.len(),
+            request.after_epoch,
+            peer
+        );
+        self.transport
+            .stream_message_to_peer(
+                &self.conf,
+                &peer,
+                Arc::new(casper_message::HandoffRecordsResponse { records }.to_proto()),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn handle_approved_block_request(
         &self,
         peer: PeerNode,
@@ -999,64 +1087,6 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             .stream_message_to_peer(&self.conf, &peer, Arc::new(approved_block.to_proto()))
             .await?;
         tracing::info!("ApprovedBlock sent to {}", peer);
-        Ok(())
-    }
-
-    /// Serve cached finalized-floor values for the requested blocks.
-    ///
-    /// The values are pure functions of the named blocks, computed when this
-    /// node validated them. Entries this node does not have BOTH values for
-    /// are omitted — the requester derives those locally from its neighbours.
-    /// Capped so a hostile request cannot turn this into a scan.
-    async fn handle_floor_cache_request(
-        &self,
-        peer: PeerNode,
-        hashes: Vec<BlockHash>,
-    ) -> Result<(), CasperError> {
-        const FLOOR_CACHE_REQUEST_CAP: usize = 4_096;
-        if hashes.len() > FLOOR_CACHE_REQUEST_CAP {
-            tracing::warn!(
-                requested = hashes.len(),
-                cap = FLOOR_CACHE_REQUEST_CAP,
-                %peer,
-                "FloorCacheRequest over cap; ignoring"
-            );
-            return Ok(());
-        }
-        let dag = self.casper.block_dag().await?;
-        let mut entries = Vec::new();
-        for hash in hashes {
-            let (Some(floor), Some(frontier)) = (
-                dag.get_cached_floor(&hash)?,
-                dag.get_cached_frontier(&hash)?,
-            ) else {
-                continue;
-            };
-            entries.push(casper_message::FloorCacheEntry {
-                block_hash: hash,
-                floor_hash: floor,
-                frontier_hash: frontier,
-            });
-        }
-        tracing::info!(
-            entries = entries.len(),
-            %peer,
-            "Serving finalized-floor cache entries"
-        );
-        let genesis_hash = self.casper.genesis_block_hash()?.unwrap_or_default();
-        let genesis_block = if genesis_hash.is_empty() {
-            None
-        } else {
-            self.casper.block_store().get(&genesis_hash)?
-        };
-        let resp = casper_message::FloorCacheResponse {
-            entries,
-            genesis_hash,
-            genesis_block,
-        };
-        self.transport
-            .stream_message_to_peer(&self.conf, &peer, Arc::new(resp.to_proto()))
-            .await?;
         Ok(())
     }
 

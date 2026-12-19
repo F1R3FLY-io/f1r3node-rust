@@ -171,7 +171,7 @@ pub fn new(
                         sig_bytes.extend_from_slice(DeployIndex::SYS_SLASH_DEPLOY_ID);
                         (sig_bytes.into(), DeployIndex::SYS_SLASH_DEPLOY_COST)
                     }
-                    SystemDeployData::CloseBlockSystemDeployData => {
+                    SystemDeployData::CloseBlockSystemDeployData { .. } => {
                         let mut sig_bytes = block_hash.to_vec();
                         sig_bytes.extend_from_slice(DeployIndex::SYS_CLOSE_BLOCK_DEPLOY_ID);
                         (sig_bytes.into(), DeployIndex::SYS_CLOSE_BLOCK_DEPLOY_COST)

@@ -274,6 +274,26 @@ pub(crate) async fn admit_handle_valid_block(
     }
     record_dag_cardinality_metrics(&updated_dag);
 
+    // A block of this node's validator in the DAG answers the recovery
+    // intents its commitments are for.
+    if this
+        .validator_id
+        .as_ref()
+        .is_some_and(|identity| block.sender == identity.public_key.bytes)
+    {
+        for statement in &block.body.statements {
+            if let models::rust::casper::protocol::casper_message::Statement::RecoveryCommitment {
+                target,
+                recovery_id,
+                ..
+            } = statement
+            {
+                this.block_store
+                    .remove_recovery_intent(target, recovery_id)?;
+            }
+        }
+    }
+
     // Publish BlockAdded event
     this.event_publisher
         .publish(super::events::added_event(block))?;

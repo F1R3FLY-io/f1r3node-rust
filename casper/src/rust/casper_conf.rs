@@ -16,9 +16,18 @@ pub struct CasperConf {
     pub validator_private_key: Option<String>,
     #[serde(rename = "validator-private-key-path")]
     pub validator_private_key_path: Option<PathBuf>,
+    /// File holding the last block the validator key signed. Required with a
+    /// validator key; keep it off the data volume, so losing or rolling back
+    /// that volume cannot also lose what the key signed.
+    #[serde(rename = "signing-record-path", default)]
+    pub signing_record_path: Option<PathBuf>,
 
     #[serde(rename = "shard-name")]
     pub shard_name: String,
+    /// The shard's genesis block hash, in hex: the chain identity this node
+    /// holds from startup, instead of learning it from a peer.
+    #[serde(rename = "genesis-block-hash", default)]
+    pub genesis_block_hash: Option<String>,
     #[serde(rename = "parent-shard-id")]
     pub parent_shard_id: String,
 

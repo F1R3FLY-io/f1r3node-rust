@@ -1,6 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/rholang/RuntimeSyntax.scala
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::mem;
 use std::sync::OnceLock;
@@ -12,6 +12,7 @@ use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use crypto::rust::signatures::signed::Signed;
+use models::casper::HandoffRecordProto;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::tagged_continuation::TaggedCont;
@@ -22,7 +23,8 @@ use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
+    Bond, DeployData, Event, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
+    SystemDeployData,
 };
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::normalizer_env::normalizer_env_from_deploy;
@@ -33,6 +35,7 @@ use models::rust::sorted_par_map::SortedParMap;
 use models::rust::utils::new_freevar_par;
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
+use prost::Message;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
@@ -916,13 +919,13 @@ impl RuntimeOps {
                         mcl,
                         system_deploy_result,
                     ))
-                } else if let Some(CloseBlockDeploy { .. }) =
+                } else if let Some(close) =
                     system_deploy.as_any().downcast_ref::<CloseBlockDeploy>()
                 {
                     Ok(SystemDeployResult::play_succeeded(
                         final_state_hash,
                         event_log,
-                        SystemDeployData::create_close(),
+                        SystemDeployData::create_close(close.handoff_record.clone()),
                         mcl,
                         system_deploy_result,
                     ))
@@ -1490,6 +1493,182 @@ impl RuntimeOps {
         }
 
         Self::to_bond_vec(bonds_pars[0].to_owned())
+    }
+
+    /// The committee PoS picked for the epoch of `hash`, with the stakes it
+    /// was picked with.
+    pub async fn current_committee(&mut self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
+        Self::to_bond_vec(
+            self.single_result(Self::pos_query_par("getCurrentCommittee"), hash)
+                .await?,
+        )
+    }
+
+    /// The committees PoS holds at `hash` by the epoch each starts serving:
+    /// the latest recorded handoff's (epoch 0's before any), and each later
+    /// changed one whose handoff is not recorded yet.
+    pub async fn committees(
+        &mut self,
+        hash: &StateHash,
+    ) -> Result<BTreeMap<i64, Vec<Bond>>, CasperError> {
+        let committees = self
+            .single_result(Self::pos_query_par("getCommittees"), hash)
+            .await?;
+        Self::epoch_map(committees, "committees")?
+            .into_iter()
+            .map(|(epoch, committee)| Ok((epoch, Self::to_bond_vec(committee)?)))
+            .collect()
+    }
+
+    fn epoch_map(map: Par, what: &str) -> Result<Vec<(i64, Par)>, CasperError> {
+        let entries = match map.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+            Some(ExprInstance::EMapBody(map)) => ParMapTypeMapper::emap_to_par_map(map.clone()).ps,
+            _ => {
+                return Err(CasperError::RuntimeError(format!(
+                    "PoS {what} are not a map"
+                )))
+            }
+        };
+        entries
+            .map_iter(|(epoch, value)| {
+                match epoch.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+                    Some(ExprInstance::GInt(epoch)) => Ok((*epoch, value.clone())),
+                    _ => Err(CasperError::RuntimeError(format!(
+                        "an epoch of the PoS {what} is not an integer"
+                    ))),
+                }
+            })
+            .collect()
+    }
+
+    /// The epochs whose committee handoff PoS has recorded at `hash`.
+    pub async fn recorded_epochs(
+        &mut self,
+        hash: &StateHash,
+    ) -> Result<BTreeSet<i64>, CasperError> {
+        let recorded = self
+            .single_result(Self::pos_query_par("getRecordedEpochs"), hash)
+            .await?;
+        let malformed = || {
+            CasperError::RuntimeError("PoS recorded epochs are not a set of integers".to_string())
+        };
+        let Some(ExprInstance::ESetBody(set)) = recorded
+            .exprs
+            .first()
+            .and_then(|e| e.expr_instance.as_ref())
+        else {
+            return Err(malformed());
+        };
+        ParSetTypeMapper::eset_to_par_set(set.clone())
+            .ps
+            .map_iter(
+                |epoch| match epoch.exprs.first().and_then(|e| e.expr_instance.as_ref()) {
+                    Some(ExprInstance::GInt(epoch)) => Ok(*epoch),
+                    _ => Err(malformed()),
+                },
+            )
+            .collect()
+    }
+
+    /// The committee handoff records PoS holds at `hash` for those of `epochs`
+    /// it has recorded, by epoch.
+    pub async fn handoff_records(
+        &mut self,
+        hash: &StateHash,
+        epochs: &[i64],
+    ) -> Result<BTreeMap<i64, HandoffRecord>, CasperError> {
+        let listed = epochs
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let query = Compiler::source_to_adt(&format!(
+            r#"
+        new return, rl(`rho:registry:lookup`), poSCh in {{
+          rl!(`rho:system:pos`, *poSCh) |
+          for(@(_, PoS) <- poSCh) {{
+            @PoS!("getHandoffRecords", [{listed}], *return)
+          }}
+        }}
+      "#
+        ))
+        .map_err(|e| CasperError::RuntimeError(format!("handoff records query: {e}")))?;
+        let sent = self.play_exploratory_par(query, hash).await?;
+        let mut records = BTreeMap::new();
+        for pair in sent {
+            let malformed =
+                || CasperError::RuntimeError("PoS sent a handoff record malformed".to_string());
+            let Some(ExprInstance::ETupleBody(tuple)) =
+                pair.exprs.first().and_then(|e| e.expr_instance.as_ref())
+            else {
+                return Err(malformed());
+            };
+            let field = |index: usize| {
+                tuple
+                    .ps
+                    .get(index)
+                    .and_then(|par| par.exprs.first())
+                    .and_then(|e| e.expr_instance.as_ref())
+            };
+            let (Some(ExprInstance::GInt(epoch)), Some(ExprInstance::GByteArray(bytes))) =
+                (field(0), field(1))
+            else {
+                return Err(malformed());
+            };
+            let record = HandoffRecordProto::decode(bytes.as_slice())
+                .map_err(|e| CasperError::RuntimeError(e.to_string()))
+                .and_then(|proto| {
+                    HandoffRecord::from_proto(proto).map_err(CasperError::RuntimeError)
+                })?;
+            if records.insert(*epoch, record).is_some() {
+                return Err(CasperError::RuntimeError(format!(
+                    "PoS sent two handoff records of epoch {epoch}"
+                )));
+            }
+        }
+        Ok(records)
+    }
+
+    async fn single_result(&mut self, query: &Par, hash: &StateHash) -> Result<Par, CasperError> {
+        let mut pars = self.play_exploratory_par(query.clone(), hash).await?;
+        if pars.len() != 1 {
+            return Err(CasperError::RuntimeError(format!(
+                "Expected one result from a PoS query in state {}, got {}",
+                PrettyPrinter::build_string_bytes(hash),
+                pars.len()
+            )));
+        }
+        Ok(pars.remove(0))
+    }
+
+    fn pos_query_source(method: &str) -> String {
+        format!(
+            r#"
+        new return, rl(`rho:registry:lookup`), poSCh in {{
+          rl!(`rho:system:pos`, *poSCh) |
+          for(@(_, PoS) <- poSCh) {{
+            @PoS!("{method}", *return)
+          }}
+        }}
+      "#
+        )
+    }
+
+    fn pos_query_par(method: &'static str) -> &'static Par {
+        static QUERIES: OnceLock<HashMap<&'static str, Par>> = OnceLock::new();
+        QUERIES
+            .get_or_init(|| {
+                ["getCommittees", "getCurrentCommittee", "getRecordedEpochs"]
+                    .into_iter()
+                    .map(|method| {
+                        let query = Compiler::source_to_adt(&Self::pos_query_source(method))
+                            .expect("a PoS query source compiles");
+                        (method, query)
+                    })
+                    .collect()
+            })
+            .get(method)
+            .expect("every PoS query is compiled above")
     }
 
     /// The stake each withdrawn validator still holds in quarantine at

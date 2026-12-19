@@ -5,7 +5,6 @@ pub use models::rust::casper::protocol::packet_type_tag::MessageClass;
 use prost::bytes::Bytes;
 
 use crate::rust::errors::{wrong_chain_id, CommError};
-use crate::rust::peer_node::PeerNode;
 
 /// How much of a chain identity to show in a log line or an error message.
 const DISPLAY_BYTES: usize = 8;
@@ -43,11 +42,13 @@ pub fn classify(type_id: Option<&str>) -> MessageClass {
 /// blocks of a chain that no longer exists. The genesis hash differs between
 /// the two launches and so separates them.
 ///
-/// The value is learned at different times depending on how the node starts:
-/// a node restarted on existing data has it immediately, a node that joins
-/// learns it during bootstrap. The cell is therefore shared and filled in
-/// late. Every `RPConf` clone holds the same `Arc`, so a value published after
-/// the transport was built is visible to the transport.
+/// The value is known at different times depending on how the node starts: a
+/// node whose configuration pins its genesis has it at startup, a node
+/// restarted on existing data has it once its stored genesis is read, and a
+/// genesis ceremony participant has it once the ceremony completes. The cell
+/// is therefore shared and filled in late. Every `RPConf` clone holds the same
+/// `Arc`, so a value published after the transport was built is visible to the
+/// transport.
 #[derive(Clone, Debug, Default)]
 pub struct ChainIdCell {
     inner: Arc<OnceLock<Bytes>>,
@@ -75,8 +76,8 @@ impl ChainIdCell {
     /// Write-once. Publishing the same value again is a no-op; publishing a
     /// different one is an error, because two chain identities on one node is
     /// a bootstrap-integrity violation and never something to paper over.
-    /// This is what verifies a value adopted from the bootstrap peer against
-    /// the genesis the node eventually records for itself.
+    /// This is what verifies a pinned value against the genesis the node
+    /// records for itself.
     pub fn set_once(&self, genesis: Bytes) -> Result<(), CommError> {
         if let Err(rejected) = self.inner.set(genesis) {
             let held = self.inner.get().expect("set failed, so the cell is filled");
@@ -142,54 +143,6 @@ impl ChainIdCell {
             )),
         }
     }
-
-    /// Adopt a chain identity from the configured bootstrap peer.
-    ///
-    /// A joining node cannot verify a chain identity before it holds an
-    /// approved block, so trusting one from an arbitrary peer would let an
-    /// attacker pin the node onto the wrong chain. The bootstrap address is
-    /// already this node's trust root for joining, so only that peer is
-    /// believed, and only while this node knows nothing.
-    ///
-    /// `sender` must be an identity that the transport bound to the peer's TLS
-    /// certificate. Only the unary path calls this. A stream sender is bound
-    /// too (`verify_stream_sender`), but adoption does not need streams: the
-    /// bootstrap's handshake response and heartbeats are unary.
-    ///
-    /// The adopted value is not final: `set_once` later compares it against
-    /// the genesis the node records for itself, and the mismatch fails loudly.
-    ///
-    /// Returns `true` when a value was adopted.
-    pub fn adopt_from_bootstrap(
-        &self,
-        sender: &PeerNode,
-        bootstrap: Option<&PeerNode>,
-        peer_chain_id: &[u8],
-    ) -> bool {
-        if peer_chain_id.is_empty() || self.inner.get().is_some() {
-            return false;
-        }
-        let Some(bootstrap) = bootstrap else {
-            return false;
-        };
-        if bootstrap.id.key != sender.id.key {
-            return false;
-        }
-        if self
-            .inner
-            .set(Bytes::copy_from_slice(peer_chain_id))
-            .is_err()
-        {
-            return false;
-        }
-        tracing::info!(
-            chain_id = %short_id(peer_chain_id),
-            bootstrap = %sender,
-            "Adopted chain identity from the configured bootstrap peer; it is \
-             verified against this node's own genesis once that is recorded"
-        );
-        true
-    }
 }
 
 #[cfg(test)]
@@ -208,11 +161,11 @@ mod tests {
             HasBlockRequestProto::default().mk_packet(),
             ForkChoiceTipRequestProto::default().mk_packet(),
             StoreItemsMessageRequestProto::default().mk_packet(),
-            FloorCacheRequestProto::default().mk_packet(),
             GetSnapshotChunkRequestProto::default().mk_packet(),
             HasSnapshotRequestProto::default().mk_packet(),
             GetWalPayloadRequestProto::default().mk_packet(),
             HasWalPayloadRequestProto::default().mk_packet(),
+            HandoffRecordsRequestProto::default().mk_packet(),
         ];
 
         assert!(chain.check("peer", b"", None).is_ok());
@@ -241,11 +194,11 @@ mod tests {
             NoApprovedBlockAvailableProto::default().mk_packet(),
             HasBlockProto::default().mk_packet(),
             StoreItemsMessageProto::default().mk_packet(),
-            FloorCacheResponseProto::default().mk_packet(),
             SnapshotChunkResponseProto::default().mk_packet(),
             HasSnapshotProto::default().mk_packet(),
             WalPayloadResponseProto::default().mk_packet(),
             HasWalPayloadProto::default().mk_packet(),
+            HandoffRecordsResponseProto::default().mk_packet(),
             models::routing::Packet {
                 type_id: "UnknownPacket".to_string(),
                 content: Bytes::new(),

@@ -11,6 +11,7 @@ use casper::rust::blocks::proposer::proposer::{
 };
 use casper::rust::casper::{Casper, CasperSnapshot};
 use casper::rust::errors::CasperError;
+use casper::rust::signing_record::SigningRecord;
 use casper::rust::validator_identity::ValidatorIdentity;
 use crypto::rust::private_key::PrivateKey;
 use models::rust::casper::protocol::casper_message::BlockMessage;
@@ -21,6 +22,16 @@ use crate::util::genesis_builder::DEFAULT_VALIDATOR_SKS;
 use crate::util::rholang::resources::{
     mk_dummy_casper_snapshot, mk_runtime_manager, new_key_value_dag_representation,
 };
+
+/// An empty signing record: these proposers' effect handlers record nothing,
+/// so the record never holds a block and never holds a proposal back.
+fn signing_record() -> Arc<SigningRecord> {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    Arc::new(
+        SigningRecord::open(&directory.path().join("record"), &[])
+            .expect("an absent record opens empty"),
+    )
+}
 
 // Test implementations for different scenarios
 pub struct TestCasperSnapshotProvider;
@@ -169,6 +180,24 @@ impl ProposeEffectHandler for TestProposeEffectHandler {
     ) -> Result<(), CasperError> {
         Ok(())
     }
+
+    fn keep_own_block(&self, _: &BlockMessage) -> Result<(), CasperError> { Ok(()) }
+
+    fn recovery_state(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryState>, CasperError>
+    {
+        Ok(None)
+    }
+
+    async fn recovery_formable(
+        &self,
+        _: &casper::rust::casper::CasperSnapshot,
+        _: &[u8],
+        _: &models::rust::casper::protocol::casper_message::RecoveryState,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
 }
 
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -201,6 +230,24 @@ impl ProposeEffectHandler for TrackingProposeEffectHandler {
     ) -> Result<(), CasperError> {
         Ok(())
     }
+
+    fn keep_own_block(&self, _: &BlockMessage) -> Result<(), CasperError> { Ok(()) }
+
+    fn recovery_state(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryState>, CasperError>
+    {
+        Ok(None)
+    }
+
+    async fn recovery_formable(
+        &self,
+        _: &casper::rust::casper::CasperSnapshot,
+        _: &[u8],
+        _: &models::rust::casper::protocol::casper_message::RecoveryState,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
 }
 
 fn get_propose_effect_var() -> i32 { PROPOSE_EFFECT_VAR.load(Ordering::SeqCst) }
@@ -227,6 +274,7 @@ async fn proposer_should_reject_to_propose_if_proposer_is_not_active_validator()
             TestBlockCreator,
             TestProposeEffectHandler,
             false, // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -291,6 +339,7 @@ async fn proposer_should_reject_to_propose_if_its_history_is_incomplete() {
             TestBlockCreator,
             TestProposeEffectHandler,
             false,
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -312,17 +361,10 @@ async fn proposer_should_reject_to_propose_if_its_history_is_incomplete() {
                 propose_result_to_send: _,
                 block_message_opt,
             }) => {
-                use casper::rust::blocks::proposer::propose_result::{
-                    CheckProposeConstraintsFailure, ProposeFailure, ProposeStatus,
-                };
+                use casper::rust::blocks::proposer::propose_result::NotReadyReason;
 
                 assert!(
-                    matches!(
-                        propose_result.propose_status,
-                        ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
-                            CheckProposeConstraintsFailure::HistoryIncomplete
-                        ))
-                    ),
+                    propose_result.not_ready_reason() == Some(NotReadyReason::HistoryIncomplete),
                     "a node that cannot build a snapshot must decline to propose, not error; \
                      got {:?}",
                     propose_result.propose_status
@@ -354,6 +396,7 @@ async fn proposer_should_reject_to_propose_if_synchrony_constraint_not_met() {
             TestBlockCreator,
             TestProposeEffectHandler,
             false, // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -523,6 +566,7 @@ async fn lag_past_the_height_threshold_still_mints_recovery() {
             SelectionRecordingBlockCreator(recorded.clone()),
             TestProposeEffectHandler,
             true,
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -583,6 +627,7 @@ async fn height_constraint_degrades_to_an_empty_recovery_mint_on_the_recovery_la
             SelectionRecordingBlockCreator(recorded.clone()),
             TestProposeEffectHandler,
             true, // allow_empty_blocks: the heartbeat/recovery lane
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -629,6 +674,7 @@ async fn proposer_should_reject_to_propose_if_last_finalized_height_constraint_n
             TestBlockCreator,
             TestProposeEffectHandler,
             false, // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -686,6 +732,7 @@ async fn proposer_should_shut_down_the_node_if_block_created_is_not_successfully
             TestBlockCreator,                // creates a block
             TestProposeEffectHandler,        // handles effects
             false,                           // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;
@@ -734,6 +781,7 @@ async fn proposer_should_execute_propose_effects_if_block_created_successfully_r
             TestBlockCreator,                // creates a block
             TrackingProposeEffectHandler::new(10), // tracks effects with value 10
             false,                           // allow_empty_blocks
+            signing_record(),
         );
 
         use std::collections::HashMap;

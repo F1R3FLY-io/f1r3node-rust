@@ -6,6 +6,10 @@ shardConfig:
   # Readonly nodes are used for observing the network. Node doesn't have a validator key.
   readOnlyReplicas: 0
 
+  # The shard's genesis block hash (hex), its GET /api/status chainId once the
+  # shard is up. Required for read-only nodes, which join a running shard.
+  genesisBlockHash: ""
+
 
   # Configure `synchrony-constraint-threshold` of each node
   # The value does set the next config: https://github.com/F1R3FLY-io/f1r3fly/blob/main/node/src/main/resources/defaults.conf#L237C3-L237C33

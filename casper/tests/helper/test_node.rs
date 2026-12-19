@@ -9,7 +9,6 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::blocks::ingest::ingest_view::IngestView;
 use casper::rust::blocks::proposer::block_creator;
 use casper::rust::blocks::proposer::propose_result::BlockCreatorResult;
-use casper::rust::blocks::proposer::proposer::new_proposer;
 use casper::rust::casper::{Casper, CasperShardConf, MultiParentCasper};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::multi_parent_casper::MultiParentCasperImpl;
@@ -113,6 +112,12 @@ async fn seed_rspace(from_scope: &str, to_scope: &str) {
 pub struct TestNode {
     pub name: String,
     pub local: PeerNode,
+    sk: PrivateKey,
+    test_network: TestNetwork,
+    overrides: ShardOverrides,
+    disable_state_exporter: bool,
+    /// The node's stores, which outlive a restart.
+    kvm: Arc<tokio::sync::Mutex<Box<dyn KeyValueStoreManager>>>,
     pub tle: Arc<TransportLayerTestImpl>,
     pub tls: TransportLayerServerTestImpl,
     pub genesis: BlockMessage,
@@ -946,7 +951,6 @@ impl TestNode {
         Ok(nodes)
     }
 
-    #[allow(clippy::type_complexity)]
     async fn create_node(
         name: String,
         current_peer_node: PeerNode,
@@ -955,6 +959,78 @@ impl TestNode {
         test_network: TestNetwork,
         bootstrap_peer: Option<PeerNode>,
         setup: ShardSetup<'_>,
+    ) -> TestNode {
+        // Each TestNode has its own block and DAG scope. The RSpace scope is
+        // the genesis one, shared by every node, unless the node keeps its own.
+        let rspace_scope = if setup.overrides.own_rspace {
+            let scope = resources::generate_scope_id();
+            seed_rspace(&setup.genesis.rspace_scope_id, &scope).await;
+            scope
+        } else {
+            setup.genesis.rspace_scope_id.clone()
+        };
+        let kvm =
+            resources::mk_test_rnode_store_manager_with_shared_rspace(setup.genesis, &rspace_scope)
+                .await
+                .expect("Failed to create store manager with shared RSpace");
+        Self::build_node(
+            name,
+            current_peer_node,
+            sk,
+            is_read_only,
+            test_network,
+            bootstrap_peer,
+            setup,
+            Arc::new(tokio::sync::Mutex::new(kvm)),
+        )
+        .await
+    }
+
+    /// This node after a restart: its name, key and stores, with every part
+    /// held in memory built again.
+    pub async fn reopen(self, genesis: &GenesisContext) -> TestNode {
+        let TestNode {
+            name,
+            local,
+            sk,
+            validator_id_opt,
+            test_network,
+            rp_conf,
+            overrides,
+            disable_state_exporter,
+            kvm,
+            allow_empty_blocks,
+            ..
+        } = self;
+        let mut node = Self::build_node(
+            name,
+            local,
+            sk,
+            validator_id_opt.is_none(),
+            test_network,
+            rp_conf.bootstrap,
+            ShardSetup {
+                genesis,
+                overrides: &overrides,
+                disable_state_exporter,
+            },
+            kvm,
+        )
+        .await;
+        node.allow_empty_blocks = allow_empty_blocks;
+        node
+    }
+
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+    async fn build_node(
+        name: String,
+        current_peer_node: PeerNode,
+        sk: PrivateKey,
+        is_read_only: bool,
+        test_network: TestNetwork,
+        bootstrap_peer: Option<PeerNode>,
+        setup: ShardSetup<'_>,
+        kvm_cell: Arc<tokio::sync::Mutex<Box<dyn KeyValueStoreManager>>>,
     ) -> TestNode {
         let ShardSetup {
             genesis: genesis_context,
@@ -976,24 +1052,8 @@ impl TestNode {
         let tls =
             TransportLayerServerTestImpl::new(current_peer_node.clone(), test_network.clone());
 
-        // With shared LMDB, we don't need to copy storage directories.
-        // Use the shared LMDB path for data_dir (for logging/debugging purposes only).
-        let _new_storage_dir = resources::get_shared_lmdb_path();
-        // Each TestNode has its own block and DAG scope. The RSpace scope is
-        // the genesis one, shared by every node, unless the node keeps its own.
-        let rspace_scope = if overrides.own_rspace {
-            let scope = resources::generate_scope_id();
-            seed_rspace(&genesis_context.rspace_scope_id, &scope).await;
-            scope
-        } else {
-            genesis_context.rspace_scope_id.clone()
-        };
-        let mut kvm = resources::mk_test_rnode_store_manager_with_shared_rspace(
-            genesis_context,
-            &rspace_scope,
-        )
-        .await
-        .expect("Failed to create store manager with shared RSpace");
+        let mut kvm_guard = kvm_cell.lock().await;
+        let kvm = &mut **kvm_guard;
 
         let block_store_base = KeyValueBlockStore::create_from_kvm(&mut *kvm)
             .await
@@ -1039,6 +1099,7 @@ impl TestNode {
             Genesis::default_mergeable_tags_arc(),
             rholang::rust::interpreter::external_services::ExternalServices::noop(),
         );
+        drop(kvm_guard);
         let connections_cell = ConnectionsCell::new();
         let _clique_oracle = CliqueOracleImpl;
         let estimator = Estimator::apply();
@@ -1067,22 +1128,7 @@ impl TestNode {
         } else {
             Some(ValidatorIdentity::new(&sk))
         };
-
-        let _proposer_opt = validator_id_opt.as_ref().map(|vi| {
-            new_proposer(
-                vi.clone(),
-                None,
-                runtime_manager.clone(),
-                block_store.clone(),
-                deploy_storage.clone(),
-                rejected_deploy_buffer.clone(),
-                tle.clone(),
-                connections_cell.clone(),
-                rp_conf.clone(),
-                event_publisher.clone(),
-                false, // allow_empty_blocks - disabled for tests
-            )
-        });
+        let node_overrides = overrides.clone();
 
         let shard_id = "root".to_string();
         let finalization_rate = finalization_rate.unwrap_or(1);
@@ -1092,8 +1138,8 @@ impl TestNode {
                 block: genesis.clone(),
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: vec![],
+            anchor_proof: None,
         };
         let consensus_parameters = runtime_manager
             .get_consensus_parameters(&genesis.body.state.post_state_hash)
@@ -1168,6 +1214,7 @@ impl TestNode {
             deploy_storage: deploy_storage.clone(),
             rejected_deploy_buffer: rejected_deploy_buffer.clone(),
             validator_id: validator_id_opt.clone(),
+            signing_record: None,
             finalized_bond_cache,
             casper_shard_conf: finalization.shard_conf.clone(),
             approved_block: genesis.clone(),
@@ -1237,6 +1284,11 @@ impl TestNode {
             engine_cell,
             packet_handler,
             allow_empty_blocks: false,
+            sk,
+            test_network,
+            overrides: node_overrides,
+            disable_state_exporter,
+            kvm: kvm_cell,
         }
     }
 

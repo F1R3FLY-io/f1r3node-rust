@@ -39,8 +39,6 @@ pub enum CasperMessage {
     StoreItemsMessageRequest(StoreItemsMessageRequest),
     StoreItemsMessage(StoreItemsMessage),
     StoreItemsPrunedResponse(StoreItemsPrunedResponse),
-    FloorCacheRequest(FloorCacheRequest),
-    FloorCacheResponse(FloorCacheResponse),
     // Snapshot chunk-fetch (Wave 3, Phase 7b-1).
     GetSnapshotChunkRequest(GetSnapshotChunkRequest),
     SnapshotChunkResponse(SnapshotChunkResponse),
@@ -51,6 +49,8 @@ pub enum CasperMessage {
     WalPayloadResponse(WalPayloadResponse),
     HasWalPayloadRequest(HasWalPayloadRequest),
     HasWalPayload(HasWalPayload),
+    HandoffRecordsRequest(HandoffRecordsRequest),
+    HandoffRecordsResponse(HandoffRecordsResponse),
 }
 
 impl CasperMessage {
@@ -98,8 +98,8 @@ impl CasperMessage {
         CasperMessage::BlockPrunedResponse(BlockPrunedResponse::from_proto(proto))
     }
 
-    pub fn from_fork_choice_tip_request(_proto: ForkChoiceTipRequestProto) -> Self {
-        CasperMessage::ForkChoiceTipRequest(ForkChoiceTipRequest)
+    pub fn from_fork_choice_tip_request(proto: ForkChoiceTipRequestProto) -> Self {
+        CasperMessage::ForkChoiceTipRequest(ForkChoiceTipRequest::from_proto(proto))
     }
 
     pub fn from_has_block(proto: HasBlockProto) -> Self {
@@ -142,14 +142,6 @@ impl CasperMessage {
         ))
     }
 
-    pub fn from_floor_cache_request(proto: FloorCacheRequestProto) -> Self {
-        CasperMessage::FloorCacheRequest(FloorCacheRequest::from_proto(proto))
-    }
-
-    pub fn from_floor_cache_response(proto: FloorCacheResponseProto) -> Self {
-        CasperMessage::FloorCacheResponse(FloorCacheResponse::from_proto(proto))
-    }
-
     pub fn from_get_snapshot_chunk_request(proto: GetSnapshotChunkRequestProto) -> Self {
         CasperMessage::GetSnapshotChunkRequest(GetSnapshotChunkRequest::from_proto(proto))
     }
@@ -180,6 +172,18 @@ impl CasperMessage {
 
     pub fn from_has_wal_payload(proto: HasWalPayloadProto) -> Self {
         CasperMessage::HasWalPayload(HasWalPayload::from_proto(proto))
+    }
+
+    pub fn from_handoff_records_request(proto: HandoffRecordsRequestProto) -> Self {
+        CasperMessage::HandoffRecordsRequest(HandoffRecordsRequest::from_proto(proto))
+    }
+
+    pub fn from_handoff_records_response(
+        proto: HandoffRecordsResponseProto,
+    ) -> Result<Self, String> {
+        Ok(CasperMessage::HandoffRecordsResponse(
+            HandoffRecordsResponse::from_proto(proto)?,
+        ))
     }
 }
 
@@ -529,11 +533,76 @@ impl HasWalPayload {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ForkChoiceTipRequest;
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ForkChoiceTipRequest {
+    pub recovery_intent: Option<RecoveryIntent>,
+}
 
 impl ForkChoiceTipRequest {
-    pub fn to_proto(self) -> ForkChoiceTipRequestProto { ForkChoiceTipRequestProto {} }
+    pub fn from_proto(proto: ForkChoiceTipRequestProto) -> Self {
+        Self {
+            recovery_intent: proto.recovery_intent.map(RecoveryIntent::from_proto),
+        }
+    }
+
+    pub fn to_proto(self) -> ForkChoiceTipRequestProto {
+        ForkChoiceTipRequestProto {
+            recovery_intent: self.recovery_intent.map(RecoveryIntent::to_proto),
+        }
+    }
+}
+
+/// A validator's request that peers commit to the last block of its they
+/// hold, after a restore that lost its signing record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecoveryIntent {
+    pub validator: ByteString,
+    pub recovery_id: ByteString,
+    pub anchor_hash: ByteString,
+    pub sig: ByteString,
+}
+
+impl RecoveryIntent {
+    pub fn from_proto(proto: RecoveryIntentProto) -> Self {
+        Self {
+            validator: proto.validator,
+            recovery_id: proto.recovery_id,
+            anchor_hash: proto.anchor_hash,
+            sig: proto.sig,
+        }
+    }
+
+    pub fn to_proto(self) -> RecoveryIntentProto {
+        RecoveryIntentProto {
+            validator: self.validator,
+            recovery_id: self.recovery_id,
+            anchor_hash: self.anchor_hash,
+            sig: self.sig,
+        }
+    }
+}
+
+/// The recovery a restore started for this node's validator key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecoveryState {
+    pub recovery_id: ByteString,
+    pub anchor_hash: ByteString,
+}
+
+impl RecoveryState {
+    pub fn from_proto(proto: RecoveryStateProto) -> Self {
+        Self {
+            recovery_id: proto.recovery_id,
+            anchor_hash: proto.anchor_hash,
+        }
+    }
+
+    pub fn to_proto(&self) -> RecoveryStateProto {
+        RecoveryStateProto {
+            recovery_id: self.recovery_id.clone(),
+            anchor_hash: self.anchor_hash.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -617,97 +686,21 @@ impl BlockApproval {
     }
 }
 
-/// Ask a peer for its cached finalized-floor values for the named blocks.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FloorCacheRequest {
-    pub hashes: Vec<ByteString>,
-}
-
-impl FloorCacheRequest {
-    pub fn from_proto(proto: FloorCacheRequestProto) -> Self {
-        Self {
-            hashes: proto.hashes,
-        }
-    }
-
-    pub fn to_proto(self) -> FloorCacheRequestProto {
-        FloorCacheRequestProto {
-            hashes: self.hashes,
-        }
-    }
-}
-
-/// One block's cached floor and frontier, as the responder derived them when
-/// it validated the block.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FloorCacheEntry {
-    pub block_hash: ByteString,
-    pub floor_hash: ByteString,
-    pub frontier_hash: ByteString,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct FloorCacheResponse {
-    pub entries: Vec<FloorCacheEntry>,
-    /// The shard's genesis block hash; empty when the responder does not
-    /// hold it.
-    pub genesis_hash: ByteString,
-    /// The genesis block itself; absent when the responder does not hold
-    /// it. Verified against `genesis_hash` by the receiver before storing.
-    pub genesis_block: Option<BlockMessage>,
-}
-
-impl FloorCacheResponse {
-    pub fn from_proto(proto: FloorCacheResponseProto) -> Self {
-        Self {
-            entries: proto
-                .entries
-                .into_iter()
-                .map(|entry| FloorCacheEntry {
-                    block_hash: entry.block_hash,
-                    floor_hash: entry.floor_hash,
-                    frontier_hash: entry.frontier_hash,
-                })
-                .collect(),
-            genesis_hash: proto.genesis_hash,
-            genesis_block: proto
-                .genesis_block
-                .and_then(|block| BlockMessage::from_proto(block).ok()),
-        }
-    }
-
-    pub fn to_proto(self) -> FloorCacheResponseProto {
-        FloorCacheResponseProto {
-            entries: self
-                .entries
-                .into_iter()
-                .map(|entry| FloorCacheEntryProto {
-                    block_hash: entry.block_hash,
-                    floor_hash: entry.floor_hash,
-                    frontier_hash: entry.frontier_hash,
-                })
-                .collect(),
-            genesis_hash: self.genesis_hash,
-            genesis_block: self.genesis_block.map(|block| block.to_proto()),
-        }
-    }
-}
-
-/// The anchor's finalized floor and frontier, carried with the approved block
-/// so a restored node can start deriving forward from them.
+/// A block's finalized floor and its own frontier, which the block commits
+/// and every validator re-derives.
 ///
-/// Each block is named by hash AND number: the number sizes the receiver's
-/// download window, which it must fix before it holds any block to look up.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FinalizedFloorSeed {
+/// Each block is named by hash AND number: the number sizes a restoring
+/// node's download window, which it must fix before it holds any block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalizedFloor {
     pub floor_hash: ByteString,
     pub floor_number: i64,
     pub frontier_hash: ByteString,
     pub frontier_number: i64,
 }
 
-impl FinalizedFloorSeed {
-    pub fn from_proto(proto: FinalizedFloorSeedProto) -> Self {
+impl FinalizedFloor {
+    pub fn from_proto(proto: FinalizedFloorProto) -> Self {
         Self {
             floor_hash: proto.floor_hash,
             floor_number: proto.floor_number,
@@ -716,8 +709,8 @@ impl FinalizedFloorSeed {
         }
     }
 
-    pub fn to_proto(self) -> FinalizedFloorSeedProto {
-        FinalizedFloorSeedProto {
+    pub fn to_proto(self) -> FinalizedFloorProto {
+        FinalizedFloorProto {
             floor_hash: self.floor_hash,
             floor_number: self.floor_number,
             frontier_hash: self.frontier_hash,
@@ -730,9 +723,7 @@ impl FinalizedFloorSeed {
 pub struct ApprovedBlock {
     pub candidate: ApprovedBlockCandidate,
     pub sigs: Vec<Signature>,
-    /// Absent from peers that predate the seed, and from the non-trim response
-    /// (a node syncing from genesis derives its own floors).
-    pub floor_seed: Option<FinalizedFloorSeed>,
+    pub anchor_proof: Option<AnchorProof>,
 }
 
 impl ApprovedBlock {
@@ -744,7 +735,10 @@ impl ApprovedBlock {
                     .ok_or_else(|| "Missing candidate field".to_string())?,
             )?,
             sigs: proto.sigs,
-            floor_seed: proto.floor_seed.map(FinalizedFloorSeed::from_proto),
+            anchor_proof: proto
+                .anchor_proof
+                .map(AnchorProof::from_proto)
+                .transpose()?,
         })
     }
 
@@ -752,7 +746,128 @@ impl ApprovedBlock {
         ApprovedBlockProto {
             candidate: Some(self.candidate.to_proto()),
             sigs: self.sigs,
-            floor_seed: self.floor_seed.map(FinalizedFloorSeed::to_proto),
+            anchor_proof: self.anchor_proof.as_ref().map(AnchorProof::to_proto),
+        }
+    }
+}
+
+/// Evidence that an approved block after genesis is on the chain whose
+/// genesis a joiner pins: genesis, and blocks in which a quorum of the
+/// anchor's committee built on it. The handoff records that derive that
+/// committee are fetched apart, up to `last_record_epoch`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnchorProof {
+    pub genesis: BlockCommitment,
+    pub genesis_bonds: Vec<Bond>,
+    /// Each path starts at a block its sender signed and ends at the anchor
+    /// itself or at one whose parents include it.
+    pub witnesses: Vec<Vec<BlockCommitment>>,
+    /// One proof per witness, in the same order.
+    pub unheard: Vec<Unheard>,
+    /// The epoch of the latest handoff record at or below the anchor's floor
+    /// epoch; 0 when there is none.
+    pub last_record_epoch: i64,
+}
+
+impl AnchorProof {
+    pub fn from_proto(proto: AnchorProofProto) -> Result<Self, String> {
+        let commitments = |protos: Vec<BlockCommitmentProto>| {
+            protos
+                .into_iter()
+                .map(BlockCommitment::from_proto)
+                .collect::<Result<Vec<_>, String>>()
+        };
+        Ok(Self {
+            genesis: BlockCommitment::from_proto(
+                proto
+                    .genesis
+                    .ok_or_else(|| "Missing genesis commitment".to_string())?,
+            )?,
+            genesis_bonds: proto
+                .genesis_bonds
+                .into_iter()
+                .map(Bond::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+            witnesses: proto
+                .witnesses
+                .into_iter()
+                .map(|path| commitments(path.blocks))
+                .collect::<Result<Vec<_>, String>>()?,
+            unheard: proto
+                .unheard
+                .into_iter()
+                .map(Unheard::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+            last_record_epoch: proto.last_record_epoch,
+        })
+    }
+
+    pub fn to_proto(&self) -> AnchorProofProto {
+        AnchorProofProto {
+            genesis: Some(self.genesis.to_proto()),
+            genesis_bonds: self
+                .genesis_bonds
+                .iter()
+                .cloned()
+                .map(Bond::to_proto)
+                .collect(),
+            witnesses: self
+                .witnesses
+                .iter()
+                .map(|path| WitnessPathProto {
+                    blocks: path.iter().map(BlockCommitment::to_proto).collect(),
+                })
+                .collect(),
+            unheard: self.unheard.iter().map(Unheard::to_proto).collect(),
+            last_record_epoch: self.last_record_epoch,
+        }
+    }
+}
+
+/// Asks a peer for the handoff records of epochs above `after_epoch`, up to
+/// `up_to_epoch`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandoffRecordsRequest {
+    pub after_epoch: i64,
+    pub up_to_epoch: i64,
+}
+
+impl HandoffRecordsRequest {
+    pub fn from_proto(proto: HandoffRecordsRequestProto) -> Self {
+        Self {
+            after_epoch: proto.after_epoch,
+            up_to_epoch: proto.up_to_epoch,
+        }
+    }
+
+    pub fn to_proto(&self) -> HandoffRecordsRequestProto {
+        HandoffRecordsRequestProto {
+            after_epoch: self.after_epoch,
+            up_to_epoch: self.up_to_epoch,
+        }
+    }
+}
+
+/// A page of handoff records in ascending epoch order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HandoffRecordsResponse {
+    pub records: Vec<HandoffRecord>,
+}
+
+impl HandoffRecordsResponse {
+    pub fn from_proto(proto: HandoffRecordsResponseProto) -> Result<Self, String> {
+        Ok(Self {
+            records: proto
+                .records
+                .into_iter()
+                .map(HandoffRecord::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> HandoffRecordsResponseProto {
+        HandoffRecordsResponseProto {
+            records: self.records.iter().map(HandoffRecord::to_proto).collect(),
         }
     }
 }
@@ -931,6 +1046,8 @@ pub struct BlockCommitment {
     pub block_number: i64,
     pub rejected_root: [u8; 32],
     pub applied_from_scope_root: [u8; 32],
+    pub statements_root: [u8; 32],
+    pub floor: Option<FinalizedFloor>,
     pub merge_base: ByteString,
     pub body_extra_bytes: ByteString,
     pub sender: ByteString,
@@ -970,6 +1087,8 @@ impl BlockCommitment {
                 "applied-from-scope root",
                 &proto.applied_from_scope_root,
             )?,
+            statements_root: commitment_root("statements root", &proto.statements_root)?,
+            floor: proto.floor.map(FinalizedFloor::from_proto),
             merge_base: proto.merge_base,
             body_extra_bytes: proto.body_extra_bytes,
             sender: proto.sender,
@@ -993,6 +1112,8 @@ impl BlockCommitment {
             block_number: self.block_number,
             rejected_root: root(&self.rejected_root),
             applied_from_scope_root: root(&self.applied_from_scope_root),
+            statements_root: root(&self.statements_root),
+            floor: self.floor.clone().map(FinalizedFloor::to_proto),
             merge_base: self.merge_base.clone(),
             body_extra_bytes: self.body_extra_bytes.clone(),
             sender: self.sender.clone(),
@@ -1046,6 +1167,109 @@ pub struct Body {
     pub extra_bytes: ByteString,
     pub applied_from_scope: Vec<ByteString>,
     pub merge_base: ByteString,
+    pub statements: Vec<Statement>,
+}
+
+/// A statement the sender makes by signing the block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Statement {
+    /// The committee for `epoch`, named by the Merkle root of its bonds.
+    CommitteeHandoff {
+        epoch: i64,
+        committee_root: ByteString,
+    },
+    /// The last block of `target` the committer held when it first made the
+    /// promise (`latest_hash` empty when none), restated while it is live.
+    RecoveryCommitment {
+        target: ByteString,
+        recovery_id: ByteString,
+        latest_hash: ByteString,
+        latest_seq: i32,
+        since_epoch: i64,
+    },
+    /// The recovering validator continues above `recovered_to` (empty when
+    /// none was held), on its committers' quorum.
+    Recovery {
+        recovery_id: ByteString,
+        recovered_to: ByteString,
+        unheard: Vec<Unheard>,
+    },
+}
+
+impl Statement {
+    pub fn from_proto(proto: StatementProto) -> Result<Self, String> {
+        match proto.statement {
+            Some(statement_proto::Statement::CommitteeHandoff(handoff)) => {
+                Ok(Statement::CommitteeHandoff {
+                    epoch: handoff.epoch,
+                    committee_root: handoff.committee_root,
+                })
+            }
+            Some(statement_proto::Statement::RecoveryCommitment(commitment)) => {
+                Ok(Statement::RecoveryCommitment {
+                    target: commitment.target,
+                    recovery_id: commitment.recovery_id,
+                    latest_hash: commitment.latest_hash,
+                    latest_seq: commitment.latest_seq,
+                    since_epoch: commitment.since_epoch,
+                })
+            }
+            Some(statement_proto::Statement::Recovery(recovery)) => Ok(Statement::Recovery {
+                recovery_id: recovery.recovery_id,
+                recovered_to: recovery.recovered_to,
+                unheard: recovery
+                    .unheard
+                    .into_iter()
+                    .map(Unheard::from_proto)
+                    .collect::<Result<Vec<_>, String>>()?,
+            }),
+            None => Err("Statement without a kind".to_string()),
+        }
+    }
+
+    pub fn to_proto(&self) -> StatementProto {
+        match self {
+            Statement::CommitteeHandoff {
+                epoch,
+                committee_root,
+            } => StatementProto {
+                statement: Some(statement_proto::Statement::CommitteeHandoff(
+                    CommitteeHandoffProto {
+                        epoch: *epoch,
+                        committee_root: committee_root.clone(),
+                    },
+                )),
+            },
+            Statement::RecoveryCommitment {
+                target,
+                recovery_id,
+                latest_hash,
+                latest_seq,
+                since_epoch,
+            } => StatementProto {
+                statement: Some(statement_proto::Statement::RecoveryCommitment(
+                    RecoveryCommitmentProto {
+                        target: target.clone(),
+                        recovery_id: recovery_id.clone(),
+                        latest_hash: latest_hash.clone(),
+                        latest_seq: *latest_seq,
+                        since_epoch: *since_epoch,
+                    },
+                )),
+            },
+            Statement::Recovery {
+                recovery_id,
+                recovered_to,
+                unheard,
+            } => StatementProto {
+                statement: Some(statement_proto::Statement::Recovery(RecoveryProto {
+                    recovery_id: recovery_id.clone(),
+                    recovered_to: recovered_to.clone(),
+                    unheard: unheard.iter().map(Unheard::to_proto).collect(),
+                })),
+            },
+        }
+    }
 }
 
 impl Body {
@@ -1074,6 +1298,11 @@ impl Body {
             extra_bytes: proto.extra_bytes,
             applied_from_scope: proto.applied_from_scope,
             merge_base: proto.merge_base,
+            statements: proto
+                .statements
+                .into_iter()
+                .map(Statement::from_proto)
+                .collect::<Result<Vec<Statement>, String>>()?,
         })
     }
 
@@ -1101,6 +1330,7 @@ impl Body {
             extra_bytes: self.extra_bytes.clone(),
             applied_from_scope: self.applied_from_scope.clone(),
             merge_base: self.merge_base.clone(),
+            statements: self.statements.iter().map(Statement::to_proto).collect(),
         }
     }
 }
@@ -1143,6 +1373,8 @@ pub struct F1r3flyState {
     pub post_state_hash: ByteString,
     pub bonds: Vec<Bond>,
     pub block_number: i64,
+    /// Absent only in genesis, which is its own floor.
+    pub floor: Option<FinalizedFloor>,
 }
 
 impl F1r3flyState {
@@ -1156,6 +1388,7 @@ impl F1r3flyState {
                 .map(|b| Bond::from_proto(b))
                 .collect::<Result<Vec<_>, _>>()?,
             block_number: proto.block_number,
+            floor: proto.floor.map(FinalizedFloor::from_proto),
         })
     }
 
@@ -1170,6 +1403,7 @@ impl F1r3flyState {
                 .map(|b| Bond::to_proto(b))
                 .collect(),
             block_number: self.block_number,
+            floor: self.floor.clone().map(FinalizedFloor::to_proto),
         }
     }
 }
@@ -1277,33 +1511,372 @@ impl ProcessedDeploy {
     }
 }
 
-/// Two blocks one sender signed at one sequence number: proof of an
+/// Two blocks one sender signed at one sequence number, each with the
+/// previous block it names and the statements it carries: proof of an
 /// equivocation that needs nothing else to check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EquivocationEvidence {
     pub first: BlockCommitment,
     pub second: BlockCommitment,
+    pub first_link: EvidenceLink,
+    pub second_link: EvidenceLink,
+}
+
+/// What a slash proves its offender did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SlashEvidence {
+    Equivocation(EquivocationEvidence),
+    LyingCommitment(Box<LyingCommitmentEvidence>),
+}
+
+impl SlashEvidence {
+    /// The offender's block the slash cites.
+    pub fn cited(&self) -> &BlockCommitment {
+        match self {
+            Self::Equivocation(evidence) => &evidence.first,
+            Self::LyingCommitment(evidence) => &evidence.block.block,
+        }
+    }
+}
+
+/// A block with its link: the entry naming its sender's previous block and the
+/// statements it carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkedBlock {
+    pub block: BlockCommitment,
+    pub link: EvidenceLink,
+}
+
+impl LinkedBlock {
+    pub fn from_proto(proto: LinkedBlockProto) -> Result<Self, String> {
+        Ok(Self {
+            block: BlockCommitment::from_proto(proto.block.ok_or("a linked block has no block")?)?,
+            link: EvidenceLink::from_proto(proto.link.ok_or("a linked block has no link")?)?,
+        })
+    }
+
+    pub fn to_proto(&self) -> LinkedBlockProto {
+        LinkedBlockProto {
+            block: Some(self.block.to_proto()),
+            link: Some(self.link.to_proto()),
+        }
+    }
+}
+
+/// What contradicts a recovery commitment: the committer's previous block's
+/// entry naming a later block of the target, or the parent path from the
+/// committing block's floor down to that later block.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Contradiction {
+    Cited(JustificationEntry),
+    Finalized(Vec<BlockCommitment>),
+}
+
+/// A block whose new recovery commitment names a block of its target below a
+/// later block on the target's chain that the committer's own blocks show it
+/// had: `above` runs from that later block, `named` from the committed one,
+/// each down its sender's previous blocks to where the two meet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LyingCommitmentEvidence {
+    pub block: LinkedBlock,
+    pub previous: Option<LinkedBlock>,
+    pub contradiction: Contradiction,
+    pub above: Vec<LinkedBlock>,
+    pub named: Vec<LinkedBlock>,
+}
+
+impl LyingCommitmentEvidence {
+    pub fn from_proto(proto: LyingCommitmentEvidenceProto) -> Result<Self, String> {
+        let linked = |blocks: Vec<LinkedBlockProto>| {
+            blocks
+                .into_iter()
+                .map(LinkedBlock::from_proto)
+                .collect::<Result<Vec<_>, String>>()
+        };
+        Ok(Self {
+            block: LinkedBlock::from_proto(proto.block.ok_or("a lie names no block")?)?,
+            previous: proto.previous.map(LinkedBlock::from_proto).transpose()?,
+            contradiction: match proto.cited {
+                Some(entry) => Contradiction::Cited(JustificationEntry::from_proto(entry)?),
+                None => Contradiction::Finalized(
+                    proto
+                        .floor_path
+                        .into_iter()
+                        .map(BlockCommitment::from_proto)
+                        .collect::<Result<Vec<_>, String>>()?,
+                ),
+            },
+            above: linked(proto.above)?,
+            named: linked(proto.named)?,
+        })
+    }
+
+    pub fn to_proto(&self) -> LyingCommitmentEvidenceProto {
+        let (cited, floor_path) = match &self.contradiction {
+            Contradiction::Cited(entry) => (Some(entry.to_proto()), Vec::new()),
+            Contradiction::Finalized(path) => {
+                (None, path.iter().map(BlockCommitment::to_proto).collect())
+            }
+        };
+        LyingCommitmentEvidenceProto {
+            block: Some(self.block.to_proto()),
+            previous: self.previous.as_ref().map(LinkedBlock::to_proto),
+            cited,
+            floor_path,
+            above: self.above.iter().map(LinkedBlock::to_proto).collect(),
+            named: self.named.iter().map(LinkedBlock::to_proto).collect(),
+        }
+    }
+}
+
+/// The entry of a block's justifications that names its sender's previous
+/// block, proven under the `justification_count` entries of
+/// `justifications_tree`, and every statement the block carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceLink {
+    pub justification_count: u32,
+    pub justifications_tree: [u8; 32],
+    pub previous: JustificationEntry,
+    pub statements: Vec<Statement>,
+}
+
+impl EvidenceLink {
+    pub fn from_proto(proto: EvidenceLinkProto) -> Result<Self, String> {
+        Ok(Self {
+            justification_count: proto.justification_count,
+            justifications_tree: commitment_root("justificationsTree", &proto.justifications_tree)?,
+            previous: JustificationEntry::from_proto(
+                proto
+                    .previous
+                    .ok_or("an evidence link has no previous block entry")?,
+            )?,
+            statements: proto
+                .statements
+                .into_iter()
+                .map(Statement::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> EvidenceLinkProto {
+        EvidenceLinkProto {
+            justification_count: self.justification_count,
+            justifications_tree: self.justifications_tree.to_vec().into(),
+            previous: Some(self.previous.to_proto()),
+            statements: self.statements.iter().map(Statement::to_proto).collect(),
+        }
+    }
+}
+
+/// The committee for `epoch`, and the blocks in which a quorum of the
+/// committee before it handed it off, each with the proof that its
+/// statements carry the handoff.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandoffRecord {
+    pub epoch: i64,
+    pub committee: Vec<Bond>,
+    pub commitments: Vec<BlockCommitment>,
+    pub unheard: Vec<Unheard>,
+    pub handoff_proofs: Vec<crypto::rust::hash::merkle::MerkleProof>,
+}
+
+fn merkle_proof_from_proto(
+    index: u32,
+    path: &[MerkleStepProto],
+) -> Result<crypto::rust::hash::merkle::MerkleProof, String> {
+    Ok(crypto::rust::hash::merkle::MerkleProof {
+        index,
+        siblings: path
+            .iter()
+            .map(|step| {
+                Ok((
+                    commitment_root("sibling", &step.sibling)?,
+                    step.sibling_is_right,
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+    })
+}
+
+fn merkle_path_to_proto(proof: &crypto::rust::hash::merkle::MerkleProof) -> Vec<MerkleStepProto> {
+    proof
+        .siblings
+        .iter()
+        .map(|(sibling, sibling_is_right)| MerkleStepProto {
+            sibling: sibling.to_vec().into(),
+            sibling_is_right: *sibling_is_right,
+        })
+        .collect()
+}
+
+impl HandoffRecord {
+    pub fn from_proto(proto: HandoffRecordProto) -> Result<Self, String> {
+        Ok(Self {
+            epoch: proto.epoch,
+            committee: proto
+                .committee
+                .into_iter()
+                .map(Bond::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+            commitments: proto
+                .commitments
+                .into_iter()
+                .map(BlockCommitment::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+            unheard: proto
+                .unheard
+                .into_iter()
+                .map(Unheard::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+            handoff_proofs: proto
+                .handoff_proofs
+                .iter()
+                .map(|proof| merkle_proof_from_proto(proof.index, &proof.path))
+                .collect::<Result<Vec<_>, String>>()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> HandoffRecordProto {
+        HandoffRecordProto {
+            epoch: self.epoch,
+            committee: self.committee.iter().cloned().map(Bond::to_proto).collect(),
+            commitments: self
+                .commitments
+                .iter()
+                .map(BlockCommitment::to_proto)
+                .collect(),
+            unheard: self.unheard.iter().map(Unheard::to_proto).collect(),
+            handoff_proofs: self
+                .handoff_proofs
+                .iter()
+                .map(|proof| StatementProofProto {
+                    index: proof.index,
+                    path: merkle_path_to_proto(proof),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A member of the committee before that no signer of a handoff record had
+/// heard from: one proof per commitment, in the record's order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unheard {
+    pub validator: ByteString,
+    pub proofs: Vec<UnheardProof>,
+}
+
+impl Unheard {
+    pub fn from_proto(proto: UnheardProto) -> Result<Self, String> {
+        Ok(Self {
+            validator: proto.validator,
+            proofs: proto
+                .proofs
+                .into_iter()
+                .map(UnheardProof::from_proto)
+                .collect::<Result<Vec<_>, String>>()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> UnheardProto {
+        UnheardProto {
+            validator: self.validator.clone(),
+            proofs: self.proofs.iter().map(UnheardProof::to_proto).collect(),
+        }
+    }
+}
+
+/// From one block's justifications, which its justifications root commits as
+/// `justification_count` entries sorted by validator under
+/// `justifications_tree`: either `below` is the validator's own entry, naming
+/// the genesis block, or `below` and `above` are neighbouring entries that
+/// leave no place for it (one of them absent at either end).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnheardProof {
+    pub justification_count: u32,
+    pub justifications_tree: [u8; 32],
+    pub below: Option<JustificationEntry>,
+    pub above: Option<JustificationEntry>,
+}
+
+impl UnheardProof {
+    pub fn from_proto(proto: UnheardProofProto) -> Result<Self, String> {
+        Ok(Self {
+            justification_count: proto.justification_count,
+            justifications_tree: commitment_root("justificationsTree", &proto.justifications_tree)?,
+            below: proto
+                .below
+                .map(JustificationEntry::from_proto)
+                .transpose()?,
+            above: proto
+                .above
+                .map(JustificationEntry::from_proto)
+                .transpose()?,
+        })
+    }
+
+    pub fn to_proto(&self) -> UnheardProofProto {
+        UnheardProofProto {
+            justification_count: self.justification_count,
+            justifications_tree: self.justifications_tree.to_vec().into(),
+            below: self.below.as_ref().map(JustificationEntry::to_proto),
+            above: self.above.as_ref().map(JustificationEntry::to_proto),
+        }
+    }
+}
+
+/// One justification of a block with its position among the sorted entries
+/// and the path that proves it there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JustificationEntry {
+    pub justification: Justification,
+    pub proof: crypto::rust::hash::merkle::MerkleProof,
+}
+
+impl JustificationEntry {
+    pub fn from_proto(proto: JustificationEntryProto) -> Result<Self, String> {
+        Ok(Self {
+            justification: Justification::from_proto(
+                proto
+                    .justification
+                    .ok_or("a justification entry has no justification")?,
+            ),
+            proof: merkle_proof_from_proto(proto.index, &proto.path)?,
+        })
+    }
+
+    pub fn to_proto(&self) -> JustificationEntryProto {
+        JustificationEntryProto {
+            justification: Some(self.justification.to_proto()),
+            index: self.proof.index,
+            path: merkle_path_to_proto(&self.proof),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SystemDeployData {
     Slash {
-        evidence: Box<EquivocationEvidence>,
+        evidence: Box<SlashEvidence>,
         issuer_public_key: PublicKey,
     },
-    CloseBlockSystemDeployData,
+    CloseBlockSystemDeployData {
+        handoff_record: Option<HandoffRecord>,
+    },
     Empty,
 }
 
 impl SystemDeployData {
-    pub fn create_slash(evidence: EquivocationEvidence, issuer_public_key: PublicKey) -> Self {
+    pub fn create_slash(evidence: SlashEvidence, issuer_public_key: PublicKey) -> Self {
         Self::Slash {
             evidence: Box::new(evidence),
             issuer_public_key,
         }
     }
 
-    pub fn create_close() -> Self { Self::CloseBlockSystemDeployData }
+    pub fn create_close(handoff_record: Option<HandoffRecord>) -> Self {
+        Self::CloseBlockSystemDeployData { handoff_record }
+    }
 
     pub fn from_proto(proto: SystemDeployDataProto) -> Result<Self, String> {
         match proto
@@ -1316,16 +1889,45 @@ impl SystemDeployData {
                         proto.ok_or_else(|| "Missing slash evidence commitment".to_string())?,
                     )
                 };
-                Ok(Self::Slash {
-                    evidence: Box::new(EquivocationEvidence {
+                let link = |proto: Option<EvidenceLinkProto>| {
+                    EvidenceLink::from_proto(
+                        proto.ok_or_else(|| "Missing slash evidence link".to_string())?,
+                    )
+                };
+                let pair = [
+                    slash.first.is_some(),
+                    slash.second.is_some(),
+                    slash.first_link.is_some(),
+                    slash.second_link.is_some(),
+                ];
+                let evidence = match slash.lie {
+                    Some(lie) if pair.iter().all(|present| !present) => {
+                        SlashEvidence::LyingCommitment(Box::new(
+                            LyingCommitmentEvidence::from_proto(lie)?,
+                        ))
+                    }
+                    Some(_) => {
+                        return Err("A slash carries both an equivocation and a lie".to_string())
+                    }
+                    None => SlashEvidence::Equivocation(EquivocationEvidence {
                         first: commitment(slash.first)?,
                         second: commitment(slash.second)?,
+                        first_link: link(slash.first_link)?,
+                        second_link: link(slash.second_link)?,
                     }),
+                };
+                Ok(Self::Slash {
+                    evidence: Box::new(evidence),
                     issuer_public_key: PublicKey::from_bytes(&slash.issuer_public_key),
                 })
             }
-            system_deploy_data_proto::SystemDeploy::CloseBlockSystemDeploy(_) => {
-                Ok(Self::CloseBlockSystemDeployData)
+            system_deploy_data_proto::SystemDeploy::CloseBlockSystemDeploy(close) => {
+                Ok(Self::CloseBlockSystemDeployData {
+                    handoff_record: close
+                        .handoff_record
+                        .map(HandoffRecord::from_proto)
+                        .transpose()?,
+                })
             }
         }
     }
@@ -1336,17 +1938,30 @@ impl SystemDeployData {
                 evidence,
                 issuer_public_key,
             } => SystemDeployDataProto {
-                system_deploy: Some(SystemDeploy::SlashSystemDeploy(
-                    SlashSystemDeployDataProto {
+                system_deploy: Some(SystemDeploy::SlashSystemDeploy(match *evidence {
+                    SlashEvidence::Equivocation(evidence) => SlashSystemDeployDataProto {
                         issuer_public_key: issuer_public_key.bytes.into(),
                         first: Some(evidence.first.to_proto()),
                         second: Some(evidence.second.to_proto()),
+                        first_link: Some(evidence.first_link.to_proto()),
+                        second_link: Some(evidence.second_link.to_proto()),
+                        lie: None,
                     },
-                )),
+                    SlashEvidence::LyingCommitment(lie) => SlashSystemDeployDataProto {
+                        issuer_public_key: issuer_public_key.bytes.into(),
+                        first: None,
+                        second: None,
+                        first_link: None,
+                        second_link: None,
+                        lie: Some(lie.to_proto()),
+                    },
+                })),
             },
-            Self::CloseBlockSystemDeployData => SystemDeployDataProto {
+            Self::CloseBlockSystemDeployData { handoff_record } => SystemDeployDataProto {
                 system_deploy: Some(SystemDeploy::CloseBlockSystemDeploy(
-                    CloseBlockSystemDeployDataProto {},
+                    CloseBlockSystemDeployDataProto {
+                        handoff_record: handoff_record.as_ref().map(HandoffRecord::to_proto),
+                    },
                 )),
             },
             Self::Empty => SystemDeployDataProto {
@@ -1986,137 +2601,6 @@ impl StoreItemsPrunedResponse {
 }
 
 #[cfg(test)]
-mod approved_block_tests {
-    use prost::bytes::Bytes;
-
-    use super::*;
-
-    fn candidate() -> ApprovedBlockCandidate {
-        ApprovedBlockCandidate {
-            block: BlockMessage {
-                block_hash: Bytes::from_static(b"anchor"),
-                header: Header {
-                    parents_hash_list: vec![],
-                    timestamp: 0,
-                    version: 0,
-                    extra_bytes: Bytes::new(),
-                    chain_id: Bytes::new(),
-                },
-                body: Body {
-                    state: F1r3flyState {
-                        pre_state_hash: Bytes::new(),
-                        post_state_hash: Bytes::new(),
-                        bonds: vec![],
-                        block_number: 87,
-                    },
-                    deploys: vec![],
-                    rejected_deploys: vec![],
-                    system_deploys: vec![],
-                    extra_bytes: Bytes::new(),
-                    applied_from_scope: vec![],
-                    merge_base: Bytes::new(),
-                },
-                justifications: vec![],
-                sender: Bytes::new(),
-                seq_num: 0,
-                sig: Bytes::new(),
-                sig_algorithm: String::new(),
-                shard_id: "root".to_string(),
-                extra_bytes: Bytes::new(),
-            },
-            required_sigs: 0,
-        }
-    }
-
-    /// The finalized-floor cache travels with the LFS window. A restored node
-    /// cannot derive floors for blocks below its anchor — the derivation
-    /// recurses through history it deliberately does not keep — and without
-    /// them every sibling-branch validation crawls gap-by-gap toward genesis.
-    /// The responder computed these values when it validated the blocks; the
-    /// numbers are hashes only, a few KB for a window whose size is constant
-    /// in chain height.
-    #[test]
-    fn the_floor_cache_survives_the_wire() {
-        let entry = FloorCacheEntry {
-            block_hash: Bytes::from_static(b"window-block"),
-            floor_hash: Bytes::from_static(b"its-floor"),
-            frontier_hash: Bytes::from_static(b"its-frontier"),
-        };
-        let request = FloorCacheRequest {
-            hashes: vec![Bytes::from_static(b"window-block")],
-        };
-        let response = FloorCacheResponse {
-            entries: vec![entry],
-            genesis_hash: Bytes::from_static(b"the-genesis"),
-            genesis_block: Some(crate::rust::block_implicits::get_random_block_default()),
-        };
-
-        assert_eq!(
-            FloorCacheRequest::from_proto(request.clone().to_proto()),
-            request,
-            "the requested hash set must survive the wire"
-        );
-        assert_eq!(
-            FloorCacheResponse::from_proto(response.clone().to_proto()),
-            response,
-            "every entry must survive intact: the receiver writes these into the \
-             same caches its own validation would have filled"
-        );
-    }
-
-    /// The seed rides on the ApprovedBlock, never inside its candidate: the
-    /// candidate's serialized bytes are what the genesis ceremony signs and
-    /// what `Validate::approved_block` re-derives to verify, so a field added
-    /// there would put unsigned peer-supplied data inside the signed envelope
-    /// and make two ceremony participants disagree on the digest.
-    #[test]
-    fn the_floor_seed_survives_the_wire_and_the_candidate_digest_does_not_move() {
-        let seed = FinalizedFloorSeed {
-            floor_hash: Bytes::from_static(b"floor"),
-            floor_number: 37,
-            frontier_hash: Bytes::from_static(b"frontier"),
-            frontier_number: 41,
-        };
-        let seeded = ApprovedBlock {
-            candidate: candidate(),
-            sigs: vec![],
-            floor_seed: Some(seed.clone()),
-        };
-        let bare = ApprovedBlock {
-            candidate: candidate(),
-            sigs: vec![],
-            floor_seed: None,
-        };
-
-        assert_eq!(
-            ApprovedBlock::from_proto(seeded.clone().to_proto()).expect("round trip"),
-            seeded,
-            "the seed must survive the wire intact: the receiver sizes its download \
-             window from these numbers before it requests a single block"
-        );
-        assert_eq!(
-            ApprovedBlock::from_proto(bare.clone().to_proto()).expect("round trip"),
-            bare,
-            "a peer that sends no seed must decode as no seed, not as a zero floor"
-        );
-
-        assert_eq!(
-            seeded
-                .to_proto()
-                .candidate
-                .expect("candidate")
-                .encode_to_vec(),
-            bare.to_proto()
-                .candidate
-                .expect("candidate")
-                .encode_to_vec(),
-            "seeding must not shift one byte of the candidate: those bytes are the \
-             ceremony's signed payload"
-        );
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use proptest::strategy::{Strategy, ValueTree};
     use proptest::test_runner::TestRunner;
@@ -2283,9 +2767,17 @@ mod tests {
             approved_request
         );
 
+        let tip_request = ForkChoiceTipRequest {
+            recovery_intent: Some(RecoveryIntent {
+                validator: Bytes::from_static(&[1; 65]),
+                recovery_id: Bytes::from_static(&[2; 32]),
+                anchor_hash: Bytes::from_static(&[3; 32]),
+                sig: Bytes::from_static(&[4; 64]),
+            }),
+        };
         assert_eq!(
-            ForkChoiceTipRequest.to_proto(),
-            ForkChoiceTipRequestProto {}
+            ForkChoiceTipRequest::from_proto(tip_request.clone().to_proto()),
+            tip_request
         );
     }
 
@@ -2456,6 +2948,28 @@ mod tests {
         );
     }
 
+    fn link(seed: u8) -> EvidenceLink {
+        EvidenceLink {
+            justification_count: u32::from(seed),
+            justifications_tree: [seed; 32],
+            previous: JustificationEntry {
+                justification: Justification {
+                    validator: Bytes::from(vec![0x04; 65]),
+                    latest_block_hash: Bytes::from(vec![seed; 32]),
+                },
+                proof: crypto::rust::hash::merkle::MerkleProof {
+                    index: u32::from(seed),
+                    siblings: vec![([seed + 1; 32], true)],
+                },
+            },
+            statements: vec![Statement::Recovery {
+                recovery_id: Bytes::from(vec![seed; 32]),
+                recovered_to: Bytes::from(vec![seed + 2; 32]),
+                unheard: Vec::new(),
+            }],
+        }
+    }
+
     fn commitment(seed: u8) -> BlockCommitment {
         BlockCommitment {
             header: Header {
@@ -2472,6 +2986,13 @@ mod tests {
             block_number: i64::from(seed),
             rejected_root: [seed + 3; 32],
             applied_from_scope_root: [seed + 4; 32],
+            statements_root: [seed + 5; 32],
+            floor: Some(FinalizedFloor {
+                floor_hash: Bytes::from(vec![seed + 8; 32]),
+                floor_number: i64::from(seed),
+                frontier_hash: Bytes::from(vec![seed + 9; 32]),
+                frontier_number: i64::from(seed),
+            }),
             merge_base: Bytes::new(),
             body_extra_bytes: Bytes::new(),
             sender: Bytes::from(vec![0x04; 65]),
@@ -2497,24 +3018,83 @@ mod tests {
 
     #[test]
     fn system_deploy_data_round_trips_all_variants() {
-        let slash = SystemDeployData::create_slash(
-            EquivocationEvidence {
+        let linked = |seed: u8| LinkedBlock {
+            block: commitment(seed),
+            link: link(seed),
+        };
+        let lie = |contradiction| {
+            SlashEvidence::LyingCommitment(Box::new(LyingCommitmentEvidence {
+                block: linked(1),
+                previous: Some(linked(2)),
+                contradiction,
+                above: vec![linked(3), linked(4)],
+                named: vec![linked(5)],
+            }))
+        };
+        for evidence in [
+            SlashEvidence::Equivocation(EquivocationEvidence {
                 first: commitment(1),
                 second: commitment(9),
-            },
+                first_link: link(1),
+                second_link: link(9),
+            }),
+            lie(Contradiction::Cited(link(6).previous)),
+            lie(Contradiction::Finalized(vec![commitment(7), commitment(8)])),
+        ] {
+            let slash = SystemDeployData::create_slash(evidence, PublicKey::from_bytes(b"issuer"));
+            assert_eq!(
+                SystemDeployData::from_proto(SystemDeployData::to_proto(slash.clone())).unwrap(),
+                slash
+            );
+        }
+        let mut both = SystemDeployData::to_proto(SystemDeployData::create_slash(
+            lie(Contradiction::Finalized(Vec::new())),
             PublicKey::from_bytes(b"issuer"),
-        );
-        assert_eq!(
-            SystemDeployData::from_proto(SystemDeployData::to_proto(slash.clone())).unwrap(),
-            slash
-        );
+        ));
+        if let Some(SystemDeploy::SlashSystemDeploy(slash)) = both.system_deploy.as_mut() {
+            slash.first = Some(commitment(1).to_proto());
+        }
+        assert!(SystemDeployData::from_proto(both).is_err());
 
-        let close = SystemDeployData::create_close();
-        assert_eq!(close, SystemDeployData::CloseBlockSystemDeployData);
-        assert_eq!(
-            SystemDeployData::from_proto(SystemDeployData::to_proto(close.clone())).unwrap(),
-            close
-        );
+        let recorded = HandoffRecord {
+            epoch: 3,
+            committee: vec![Bond {
+                validator: Bytes::from(vec![0x04; 65]),
+                stake: 10.into(),
+            }],
+            commitments: vec![commitment(2)],
+            unheard: vec![Unheard {
+                validator: Bytes::from(vec![0x05; 65]),
+                proofs: vec![UnheardProof {
+                    justification_count: 3,
+                    justifications_tree: [9; 32],
+                    below: Some(JustificationEntry {
+                        justification: Justification {
+                            validator: Bytes::from(vec![0x04; 65]),
+                            latest_block_hash: Bytes::from(vec![1; 32]),
+                        },
+                        proof: crypto::rust::hash::merkle::MerkleProof {
+                            index: 1,
+                            siblings: vec![([2; 32], false), ([3; 32], true)],
+                        },
+                    }),
+                    above: None,
+                }],
+            }],
+            handoff_proofs: vec![crypto::rust::hash::merkle::MerkleProof {
+                index: 2,
+                siblings: vec![([6; 32], true)],
+            }],
+        };
+        for close in [
+            SystemDeployData::create_close(None),
+            SystemDeployData::create_close(Some(recorded)),
+        ] {
+            assert_eq!(
+                SystemDeployData::from_proto(SystemDeployData::to_proto(close.clone())).unwrap(),
+                close
+            );
+        }
 
         assert_eq!(
             SystemDeployData::from_proto(SystemDeployData::to_proto(SystemDeployData::Empty)),
@@ -2526,7 +3106,7 @@ mod tests {
     fn processed_system_deploy_round_trips_and_folds() {
         let succeeded = ProcessedSystemDeploy::Succeeded {
             event_list: vec![Event::Consume(consume_event())],
-            system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+            system_deploy: SystemDeployData::create_close(None),
         };
         assert_eq!(
             ProcessedSystemDeploy::from_proto(succeeded.clone().to_proto()).unwrap(),
@@ -2824,22 +3404,14 @@ mod tests {
             CasperMessage::BlockRequest(BlockRequest { hash: hash.clone() })
         );
         assert_eq!(
-            CasperMessage::from_fork_choice_tip_request(ForkChoiceTipRequestProto {}),
-            CasperMessage::ForkChoiceTipRequest(ForkChoiceTipRequest)
+            CasperMessage::from_fork_choice_tip_request(ForkChoiceTipRequestProto::default()),
+            CasperMessage::ForkChoiceTipRequest(ForkChoiceTipRequest::default())
         );
 
         let block = get_random_block_default();
         assert_eq!(
             CasperMessage::from_block_message(block.to_proto()).unwrap(),
             CasperMessage::BlockMessage(block)
-        );
-
-        let request = FloorCacheRequest {
-            hashes: vec![hash.clone()],
-        };
-        assert_eq!(
-            CasperMessage::from_floor_cache_request(request.clone().to_proto()),
-            CasperMessage::FloorCacheRequest(request)
         );
     }
 

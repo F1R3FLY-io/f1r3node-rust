@@ -36,11 +36,13 @@ All HTTP endpoints return errors as structured JSON. Every non-2xx response body
 | `405` | HTTP method not allowed for this path | `method_not_allowed` |
 | `415` | Unsupported JSON content type | `invalid_request_body` |
 | `422` | Invalid JSON fields or execution failure | `invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`, `aggregate_error` |
-| `409` | Expected state conflict (empty mempool, propose refused) | `no_new_deploys`, `validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized` |
+| `409` | Expected state conflict (empty mempool, propose refused) | `no_new_deploys`, `validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized`, `not_ready` (reason `foreign_signer`) |
 | `410` | The retention sweep deleted the requested block or state; consult an archive | `block_pruned`, `pruned_state` |
 | `500` | Node-side failure | `interpreter_internal_error`, `runtime_error`, `replay_failure`, `signing_error`, `kv_store_error`, `history_error`, `system_runtime_error`, `stream_error`, `lock_error`, `other_error`, `unknown_error` |
 | `502` | Upstream or peer communication failure | `comm_error`, `external_service_error` |
-| `503` | Node cannot serve the request yet, retry later | `observer_busy`, `block_unavailable`, `block_not_held`, `history_incomplete`, `missing_block`, `deploy_pool_busy`, `deploy_admission_busy`, `validator_not_bonded` (a deploy; a refused propose answers `409`) |
+| `503` | Node cannot serve the request yet, retry later | `observer_busy`, `block_unavailable`, `block_not_held`, `not_ready`, `missing_block`, `deploy_pool_busy`, `deploy_admission_busy`, `validator_not_bonded` (a deploy; a refused propose answers `409`) |
+
+A `not_ready` body also carries `reason`: why the node may not sign a block yet. `history_incomplete` and `behind_network` (still catching up), `own_block_pending` (bringing in the last block its signing record holds), `recovering` (a restore lost this key's signing record, and the node waits for its peers to commit to its last block; see `recovery` in the status) and, with `409`, `foreign_signer` (this key has a block its signing record does not hold: another process signs with it, or the record was rolled back).
 
 ### JSON request validation
 
@@ -131,6 +133,7 @@ curl http://localhost:40403/api/status
   "address": "rnode://1e780e5d...@rnode.bootstrap?protocol=40400&discovery=40404",
   "networkId": "testnet",
   "shardId": "root",
+  "chainId": "9f2c...e41a",
   "peers": 4,
   "nodes": 4,
   "minPhloPrice": "1",
@@ -150,7 +153,9 @@ curl http://localhost:40403/api/status
   "deployLifespan": 300,
   "maxUserDeploysPerBlock": 128,
   "maxParentDepth": 25,
-  "maxPhloLimit": 20000000
+  "maxPhloLimit": 20000000,
+  "proposeReadiness": "ready",
+  "recovery": null
 }
 ```
 
@@ -160,6 +165,7 @@ curl http://localhost:40403/api/status
 | `address` | string | Node's rnode:// address |
 | `networkId` | string | Network identifier |
 | `shardId` | string | Shard identifier |
+| `chainId` | string/null | Genesis block hash (hex) of the chain the node follows, the value `genesis-block-hash` pins. `null` until the node knows it |
 | `peers` | int | Connected peer count |
 | `nodes` | int | Discovered node count |
 | `minPhloPrice` | decimal string | Minimum phlogiston price in dust for deploys — the chain-adopted floor once casper is up; until then the local genesis-seed value. `isReady: false` marks every value in this payload provisional |
@@ -178,6 +184,8 @@ curl http://localhost:40403/api/status
 | `maxUserDeploysPerBlock` | int/null | Most user deploys one block carries. `null` until casper is up |
 | `maxParentDepth` | int/null | How far below the tip a block may cite, in blocks. `null` until casper is up |
 | `maxPhloLimit` | int/null | Largest `phloLimit` a deploy may declare, the chain-adopted cap. `null` until casper is up |
+| `proposeReadiness` | string/null | Whether the last proposal attempt was free to sign: `ready`, or the `not_ready` reason that held it (`history_incomplete`, `behind_network`, `own_block_pending`, `recovering`, `foreign_signer`). `null` on a node without a proposer and before its first attempt |
+| `recovery` | object/null | The recovery of this node's validator, while a restore that lost its signing record holds it; `null` otherwise. `recoveryId` and `anchorHash` (hex) name the recovery and the block the restore started from. `committers` is the number of peers whose latest block this node holds commits to it; `committedStake` and `committeeStake` (decimal strings) are their stake and the committee's with this validator left out. `quorum` is `true` once the committers hold the quorum the recovery needs: the validator then signs its recovery at its next proposal |
 
 The values from `latestBlockNumber` to `maxParentDepth` let a deploy client, such as a
 [deploy queue](deploy-queue.md), choose `validAfterBlockNumber` and pace its deploys.
@@ -792,6 +800,17 @@ curl "http://localhost:40453/reporting/trace?blockHash=3bfdf56f...&forceReplay=f
 }
 ```
 
+A slash in `systemDeploys` carries `issuerPublicKey` and its evidence, in one of two forms:
+
+| Evidence | Fields |
+|----------|--------|
+| Equivocation | `first`, `second`: the commitments of the two blocks one sender signed at one sequence number, ordered by block hash; `firstLink`, `secondLink`: each block's proof of the previous block it names and of its statements (base64 protobuf `EvidenceLinkProto`) |
+| False recovery commitment | `lyingBlock`: the commitment of the block carrying the commitment; `lie`: the proof that its signer's own blocks show the commitment false (base64 protobuf `LyingCommitmentEvidenceProto`) |
+
+Fields of the other form are absent.
+
+The close-block system deploy of a block that records a committee handoff carries `handoffRecord`: the new committee, and the commitments of the blocks in which a quorum of the committee before it handed it off, with their proofs (base64 protobuf `HandoffRecordProto`). A close-block system deploy of any other block carries no fields.
+
 | Status | Condition |
 |--------|-----------|
 | `200` | Trace report returned |
@@ -1087,8 +1106,10 @@ curl -X POST http://localhost:40405/api/propose
 | `400` | Read-only node (`readonly_node_required`) |
 | `409` | No new deploys to propose (`no_new_deploys`) |
 | `409` | Propose refused in the current state (`validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized`) |
+| `409` | This key has a block its signing record does not hold (`not_ready`, reason `foreign_signer`) |
 | `500` | Node-side propose failure (`unknown_error`, `replay_failure`) |
-| `503` | Propose refused until the node catches up (`history_incomplete`, `missing_block`) |
+| `503` | Propose refused until the node catches up (`missing_block`, `floor_distance_hold`) |
+| `503` | The node may not sign a block yet (`not_ready`, reason `history_incomplete`, `behind_network`, `own_block_pending` or `recovering`) |
 
 ### Local mempool operator API
 

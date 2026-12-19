@@ -45,7 +45,7 @@ use shared::rust::dag::observation_work::{
 };
 use shared::rust::store::key_value_store::KeyValueStore;
 
-const STORES: [&str; 19] = [
+const STORES: [&str; 21] = [
     "block-metadata",
     "latest-messages",
     "dag-equivocations-v1",
@@ -56,6 +56,8 @@ const STORES: [&str; 19] = [
     "carrier-index",
     "carrier-index-seeds",
     "carrier-index-meta",
+    "committee-handoffs-v1",
+    "recovery-commitments-v1",
     "genesis-hash",
     "blocks",
     "blocks-approved",
@@ -237,6 +239,32 @@ struct AttachedCasper {
 
 #[async_trait]
 impl MultiParentCasper for AttachedCasper {
+    fn recovery_intent(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>
+    {
+        Ok(None)
+    }
+
+    fn note_recovery_intent(
+        &self,
+        _: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
+    async fn recovery_progress(
+        &self,
+    ) -> Result<
+        Option<(
+            models::rust::casper::protocol::casper_message::RecoveryState,
+            casper::rust::recovery::RecoveryProgress,
+        )>,
+        CasperError,
+    > {
+        Ok(None)
+    }
+
     fn attach_observer(
         &self,
         binding: ObserverBinding,
@@ -2031,7 +2059,9 @@ async fn reference_refuses_restore_seeds_without_provenance() {
     use casper::rust::soak_observer::reference::Reference;
     let base = Fixture::new().await;
     let restored = graph_block(&base.chain[0], 10, 10, 7, &[9], &[(7, 9)]);
-    let genesis = graph_block(&base.chain[0], 1, 0, 7, &[], &[]);
+    // Another validator's root: a restored node lands no earlier block of the
+    // restored block's sender unless its chain down to it is held.
+    let genesis = graph_block(&base.chain[0], 1, 0, 8, &[], &[]);
     let fixture = Fixture::from_chain(vec![genesis, restored.clone()]).await;
     let captured = snapshot(&fixture, &[]);
     let mut reference = Reference::new(&captured, meter(work_limits()), 500_000);

@@ -615,13 +615,14 @@ impl ReplayRuntimeOps {
                 Ok(map)
             }
 
-            SystemDeployData::CloseBlockSystemDeployData => {
+            SystemDeployData::CloseBlockSystemDeployData { handoff_record } => {
                 let mut close_block_deploy = CloseBlockDeploy {
                     initial_rand:
                         system_deploy_util::generate_close_deploy_random_seed_from_validator(
                             block_data.sender.bytes.clone(),
                             block_data.seq_num,
                         ),
+                    handoff_record: handoff_record.clone(),
                 };
 
                 self.rig_system_deploy(processed_system_deploy).await?;

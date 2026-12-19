@@ -13,7 +13,8 @@ use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::block::state_hash::{StateHash, StateHashSerde};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
-    Bond, DeployData, Event, ProcessedDeploy, ProcessedSystemDeploy, SystemDeployData,
+    Bond, DeployData, Event, HandoffRecord, ProcessedDeploy, ProcessedSystemDeploy,
+    SystemDeployData,
 };
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::validator::Validator;
@@ -53,7 +54,6 @@ use crate::rust::metrics_constants::{
 use crate::rust::rholang::replay_runtime::ReplayRuntimeOps;
 use crate::rust::rholang::runtime::{ConsensusParameters, ExploratoryCost, RuntimeOps};
 use crate::rust::util::bounded_cache::BoundedCache;
-use crate::rust::util::proto_util;
 use crate::rust::util::rholang::interpreter_util::MAX_PARENT_MERGE_SCOPE_BLOCKS;
 use crate::rust::util::rholang::replay_cache::{
     InMemoryReplayCache, ReplayCache, ReplayCacheEntry, ReplayCacheKey,
@@ -279,6 +279,8 @@ pub struct RuntimeManager {
     pub active_validators_cache: Arc<BoundedCache<StateHash, Vec<Validator>>>,
     pub bonds_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
     pub quarantined_cache: Arc<BoundedCache<StateHash, Vec<Bond>>>,
+    pub recorded_epochs_cache: Arc<BoundedCache<StateHash, std::collections::BTreeSet<i64>>>,
+    pub committees_cache: Arc<BoundedCache<StateHash, std::collections::BTreeMap<i64, Vec<Bond>>>>,
     /// Cache for merged parent post-state computation keyed by parent-set snapshot context.
     pub parents_post_state_cache:
         Arc<BoundedCache<ParentsPostStateCacheKey, ParentsPostStateCacheVal>>,
@@ -499,23 +501,27 @@ impl RuntimeManager {
                 ProcessedSystemDeploy::Succeeded { system_deploy, .. } => {
                     bytes.push(0);
                     match system_deploy {
-                        SystemDeployData::Slash {
-                            evidence,
-                            issuer_public_key,
-                        } => {
+                        SystemDeployData::Slash { .. } => {
                             bytes.push(0);
                             push_len_prefixed(
                                 &mut bytes,
-                                &proto_util::commitment_hash(&evidence.first),
+                                &prost::Message::encode_to_vec(&SystemDeployData::to_proto(
+                                    system_deploy.clone(),
+                                )),
                             );
-                            push_len_prefixed(
-                                &mut bytes,
-                                &proto_util::commitment_hash(&evidence.second),
-                            );
-                            push_len_prefixed(&mut bytes, &issuer_public_key.bytes);
                         }
-                        SystemDeployData::CloseBlockSystemDeployData => {
+                        SystemDeployData::CloseBlockSystemDeployData { handoff_record } => {
                             bytes.push(1);
+                            match handoff_record {
+                                Some(record) => {
+                                    bytes.push(1);
+                                    push_len_prefixed(
+                                        &mut bytes,
+                                        &prost::Message::encode_to_vec(&record.to_proto()),
+                                    );
+                                }
+                                None => bytes.push(0),
+                            }
                         }
                         SystemDeployData::Empty => {
                             bytes.push(2);
@@ -1200,6 +1206,48 @@ impl RuntimeManager {
         Ok(computed)
     }
 
+    pub async fn current_committee(&self, hash: &StateHash) -> Result<Vec<Bond>, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).current_committee(hash).await
+    }
+
+    pub async fn recorded_epochs(
+        &self,
+        hash: &StateHash,
+    ) -> Result<std::collections::BTreeSet<i64>, CasperError> {
+        if let Some(cached) = self.recorded_epochs_cache.get(hash) {
+            return Ok((*cached).clone());
+        }
+        let runtime = self.spawn_runtime(hash).await?;
+        let computed = RuntimeOps::new(runtime).recorded_epochs(hash).await?;
+        self.recorded_epochs_cache
+            .insert(hash.clone(), Arc::new(computed.clone()));
+        Ok(computed)
+    }
+
+    pub async fn handoff_records(
+        &self,
+        hash: &StateHash,
+        epochs: &[i64],
+    ) -> Result<std::collections::BTreeMap<i64, HandoffRecord>, CasperError> {
+        let runtime = self.spawn_runtime(hash).await?;
+        RuntimeOps::new(runtime).handoff_records(hash, epochs).await
+    }
+
+    pub async fn committees(
+        &self,
+        hash: &StateHash,
+    ) -> Result<std::collections::BTreeMap<i64, Vec<Bond>>, CasperError> {
+        if let Some(cached) = self.committees_cache.get(hash) {
+            return Ok((*cached).clone());
+        }
+        let runtime = self.spawn_runtime(hash).await?;
+        let computed = RuntimeOps::new(runtime).committees(hash).await?;
+        self.committees_cache
+            .insert(hash.clone(), Arc::new(computed.clone()));
+        Ok(computed)
+    }
+
     /// The stake a slash can take from each validator at `hash`: its bond
     /// plus any withdrawn stake still in quarantine. Validators with none
     /// are left out.
@@ -1704,6 +1752,8 @@ impl RuntimeManager {
             )),
             bonds_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             quarantined_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            recorded_epochs_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
+            committees_cache: Arc::new(BoundedCache::new(Self::MAX_BONDS_CACHE_ENTRIES)),
             parents_post_state_cache: Arc::new(BoundedCache::new(
                 Self::MAX_PARENTS_POST_STATE_CACHE_ENTRIES,
             )),
