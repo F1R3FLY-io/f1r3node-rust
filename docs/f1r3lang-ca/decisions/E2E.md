@@ -161,6 +161,15 @@ results on `1d177f1` above stand as early evidence.
 
 | Batch | Commit | Passed | Failed | Ignored | Time |
 | --- | --- | --- | --- | --- | --- |
+| B5 (v6) | `0fe7a26` | 140 | 0 | 9 | 24 min |
+| B6 (util) | `0fe7a26` | 130 | 0 | 3 | 17 min |
+| B4 (engine) | `0fe7a26` | 159 | 0 | 0 | 13 min |
+| B7 (genesis) | `0fe7a26` | 120 | 1 | 0 | 35 min |
+
+At `0fe7a26` the binary has 1,523 tests; 1,277 are outside the
+deploy/admission set, which was not run again at this head. The ignored tests
+are measurements and perf runs, ignored in the source. No test with a where
+guard failed replay: Session C's replay walk is in this head.
 
 ### 5.4 Failures that are timeouts: to confirm on a faster machine
 
@@ -172,9 +181,13 @@ checked once on base `8c96f71`.
 | --- | --- | --- | --- |
 | B2 | `multi_node::v6_order_then_execute::protocol_7_exposes_attested_data_continuations_and_a_completed_verdict` | `casper/tests/multi_node/v6_order_then_execute.rs:389`: a round's propose and broadcast passes the test's 10-second limit | Fails here 5 of 5, feature on and off. Meredith ran it on base `8c96f71` on her machine: it passes, in 23.6 seconds. Not yet run on her machine at the integration head. |
 
+| B7 at `0fe7a26` | `genesis::contracts::tree_hash_map_spec::tree_hash_map_spec` | `casper/tests/genesis/contracts/tree_hash_map_spec.rs:32`: "Timeout of 60s expired in phase 'eval-test-source'" | Failed once in the batch, beside another test. Passes alone here, in 45 seconds. |
+
 ```bash
 cargo test --locked -p casper --features f1r3lang-ddl --test mod -- --exact \
   multi_node::v6_order_then_execute::protocol_7_exposes_attested_data_continuations_and_a_completed_verdict
+cargo test --locked -p casper --features f1r3lang-ddl --test mod -- --exact \
+  genesis::contracts::tree_hash_map_spec::tree_hash_map_spec
 ```
 
 The 245 tests of 5.1 were run at `0186531`, not at `1d177f1`.
