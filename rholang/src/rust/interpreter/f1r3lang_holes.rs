@@ -105,21 +105,46 @@ impl SortOrder {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HoleChoice {
+    #[default]
+    MostGeneral,
+    MostSpecific,
+}
+
+pub fn hole_choice() -> HoleChoice {
+    HoleChoice::MostGeneral
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HoleError {
     NoReading,
-    NoMostGeneral { hole: String, sorts: Vec<String> },
+    NoSingleReading {
+        hole: String,
+        sorts: Vec<String>,
+        choice: HoleChoice,
+    },
 }
 
 impl std::fmt::Display for HoleError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             HoleError::NoReading => write!(f, "the template has no reading"),
-            HoleError::NoMostGeneral { hole, sorts } => write!(
-                f,
-                "the hole {hole} can be read at the sorts {} and none of them is the most general; write its sort",
-                sorts.join(", ")
-            ),
+            HoleError::NoSingleReading {
+                hole,
+                sorts,
+                choice,
+            } => {
+                let wanted = match choice {
+                    HoleChoice::MostGeneral => "most general",
+                    HoleChoice::MostSpecific => "most specific",
+                };
+                write!(
+                    f,
+                    "the hole {hole} can be read at the sorts {} and none of them is the {wanted}; write its sort",
+                    sorts.join(", ")
+                )
+            }
         }
     }
 }
@@ -152,8 +177,9 @@ fn hole_sorts(
     }
 }
 
-pub fn most_general_reading(
+pub fn choose_reading(
     order: &SortOrder,
+    choice: HoleChoice,
     root_sort: &str,
     readings: &[GroundTerm],
     holes: &[String],
@@ -176,20 +202,26 @@ pub fn most_general_reading(
             .iter()
             .filter_map(|(_, sorts)| sorts.get(hole))
             .collect();
-        let most_general: Vec<&String> = taken
+        let extreme: Vec<&String> = taken
             .iter()
-            .filter(|high| taken.iter().all(|low| order.is_below(low, high)))
+            .filter(|one| {
+                taken.iter().all(|other| match choice {
+                    HoleChoice::MostGeneral => order.is_below(other, one),
+                    HoleChoice::MostSpecific => order.is_below(one, other),
+                })
+            })
             .copied()
             .collect();
-        match most_general.as_slice() {
+        match extreme.as_slice() {
             [sort] => {
                 top.insert(hole.clone(), (*sort).clone());
             }
             [] if taken.is_empty() => {}
             _ => {
-                return Err(HoleError::NoMostGeneral {
+                return Err(HoleError::NoSingleReading {
                     hole: hole.clone(),
                     sorts: taken.into_iter().cloned().collect(),
+                    choice,
                 })
             }
         }
@@ -211,7 +243,11 @@ pub fn most_general_reading(
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            Err(HoleError::NoMostGeneral { hole, sorts })
+            Err(HoleError::NoSingleReading {
+                hole,
+                sorts,
+                choice,
+            })
         }
     }
 }
@@ -225,6 +261,7 @@ pub struct TemplateReading {
 pub fn read_template(
     theory: &InstalledTheory,
     order: &SortOrder,
+    choice: HoleChoice,
     root: (CategoryId, &str),
     pieces: &[RuntimeTemplatePiece],
     holes: &[RuntimeTemplateHole],
@@ -241,7 +278,7 @@ pub fn read_template(
         .filter(|hole| hole.category.is_none())
         .filter_map(|hole| names.get(&hole.id).cloned())
         .collect();
-    let reading = most_general_reading(order, root.1, &terms, &unsorted)
+    let reading = choose_reading(order, choice, root.1, &terms, &unsorted)
         .map_err(|error| error.to_string())?;
     Ok(TemplateReading {
         parse: parses.swap_remove(reading.index),

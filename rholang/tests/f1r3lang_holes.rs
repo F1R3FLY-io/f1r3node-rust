@@ -8,7 +8,7 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
     RuntimeTemplatePiece,
 };
 use rholang::rust::interpreter::f1r3lang_holes::{
-    most_general_reading, read_template, HoleError, SortOrder,
+    choose_reading, hole_choice, read_template, HoleChoice, HoleError, SortOrder,
 };
 
 const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
@@ -76,11 +76,21 @@ impl Theory {
         root: &str,
         parts: &[Piece],
     ) -> Result<(String, BTreeMap<String, String>), String> {
+        self.read_as(hole_choice(), root, parts)
+    }
+
+    fn read_as(
+        &self,
+        choice: HoleChoice,
+        root: &str,
+        parts: &[Piece],
+    ) -> Result<(String, BTreeMap<String, String>), String> {
         let template = self.template(parts);
         let root = (category(&self.parser, root).expect("a sort"), root);
         read_template(
             &self.parser,
             &self.order,
+            choice,
             root,
             &template.pieces,
             &template.holes,
@@ -269,16 +279,155 @@ fn the_choice_is_a_function_of_the_readings() {
             direct.clone(),
         ],
     ] {
-        let chosen = most_general_reading(&regex.order, "Computation", &readings, &holes)
-            .expect("one reading is most general");
+        let chosen = choose_reading(
+            &regex.order,
+            HoleChoice::MostGeneral,
+            "Computation",
+            &readings,
+            &holes,
+        )
+        .expect("one reading is most general");
         assert_eq!(readings[chosen.index], direct);
         assert_eq!(chosen.sorts, sorts(&[("p", "Pattern")]));
     }
-    let only = most_general_reading(&regex.order, "Computation", &[wrapped.clone()], &holes)
-        .expect("a single reading is the most general");
+    let only = choose_reading(
+        &regex.order,
+        HoleChoice::MostGeneral,
+        "Computation",
+        &[wrapped.clone()],
+        &holes,
+    )
+    .expect("a single reading is the most general");
     assert_eq!(only.sorts, sorts(&[("p", "Scalar")]));
     assert_eq!(
-        most_general_reading(&regex.order, "Computation", &[], &holes),
+        choose_reading(
+            &regex.order,
+            HoleChoice::MostGeneral,
+            "Computation",
+            &[],
+            &holes
+        ),
         Err(HoleError::NoReading)
     );
+}
+
+use HoleChoice::{MostGeneral, MostSpecific};
+
+#[test]
+fn the_default_choice_is_the_most_general() {
+    assert_eq!(hole_choice(), MostGeneral);
+    assert_eq!(HoleChoice::default(), MostGeneral);
+}
+
+#[test]
+fn most_specific_is_the_mirror_image_on_the_regex_theory() {
+    let regex = theory("RegexNullable", REGEX);
+    let pattern = [Text("nEval("), Hole("p", None), Text(",nNil)")];
+    assert_eq!(
+        regex.read_as(MostGeneral, "Computation", &pattern),
+        Ok(("(NEval p (NNil))".to_string(), sorts(&[("p", "Pattern")])))
+    );
+    assert_eq!(
+        regex.read_as(MostSpecific, "Computation", &pattern),
+        Ok((
+            "(NEval (PLiteral p) (NNil))".to_string(),
+            sorts(&[("p", "Scalar")])
+        ))
+    );
+
+    let two = [Hole("p", None), Text("|"), Hole("q", None)];
+    assert_eq!(
+        regex.read_as(MostGeneral, "Pattern", &two),
+        Ok((
+            "(PAlt p q)".to_string(),
+            sorts(&[("p", "Pattern"), ("q", "Pattern")])
+        ))
+    );
+    assert_eq!(
+        regex.read_as(MostSpecific, "Pattern", &two),
+        Ok((
+            "(PAlt (PLiteral p) (PLiteral q))".to_string(),
+            sorts(&[("p", "Scalar"), ("q", "Scalar")])
+        ))
+    );
+
+    let written = [Hole("p", Some("Pattern")), Text("|"), Hole("q", None)];
+    assert_eq!(
+        regex.read_as(MostSpecific, "Pattern", &written),
+        Ok((
+            "(PAlt p (PLiteral q))".to_string(),
+            sorts(&[("p", "Pattern"), ("q", "Scalar")])
+        )),
+        "a written sort wins under the most specific choice too"
+    );
+    let written = [Hole("p", Some("Scalar")), Text("|"), Hole("q", None)];
+    assert_eq!(
+        regex.read_as(MostGeneral, "Pattern", &written),
+        Ok((
+            "(PAlt (PLiteral p) q)".to_string(),
+            sorts(&[("p", "Scalar"), ("q", "Pattern")])
+        ))
+    );
+
+    let one_reading = [
+        Text("nReturn("),
+        Hole("b", None),
+        Text(","),
+        Hole("k", None),
+        Text(")"),
+    ];
+    assert_eq!(
+        regex.read_as(MostSpecific, "Computation", &one_reading),
+        regex.read_as(MostGeneral, "Computation", &one_reading),
+        "holes with one reading are the same under both choices"
+    );
+}
+
+#[test]
+fn neither_choice_reads_the_overloaded_theory_without_a_written_sort() {
+    let overloaded = theory("Overloaded", OVERLOADED);
+    let template = [Text("box("), Hole("x", None), Text(")")];
+    for (choice, wanted) in [
+        (MostGeneral, "most general"),
+        (MostSpecific, "most specific"),
+    ] {
+        let error = overloaded
+            .read_as(choice, "Box", &template)
+            .expect_err("neither sort is above the other");
+        assert!(error.contains("the hole x"), "{error}");
+        assert!(error.contains("Left") && error.contains("Right"), "{error}");
+        assert!(error.contains(wanted), "{error}");
+        assert_eq!(
+            overloaded.read_as(
+                choice,
+                "Box",
+                &[Text("box("), Hole("x", Some("Left")), Text(")")]
+            ),
+            Ok(("(BoxLeft x)".to_string(), sorts(&[("x", "Left")])))
+        );
+    }
+}
+
+#[test]
+fn the_most_specific_choice_is_a_function_of_the_readings() {
+    let regex = theory("RegexNullable", REGEX);
+    let free = |name: &str| GroundTerm::new("^free", vec![GroundTerm::nullary(name)]);
+    let direct = GroundTerm::new("NEval", vec![free("p"), GroundTerm::nullary("NNil")]);
+    let wrapped = GroundTerm::new(
+        "NEval",
+        vec![
+            GroundTerm::new("PLiteral", vec![free("p")]),
+            GroundTerm::nullary("NNil"),
+        ],
+    );
+    let holes = ["p".to_string()];
+    for readings in [
+        vec![direct.clone(), wrapped.clone()],
+        vec![wrapped.clone(), direct.clone()],
+    ] {
+        let chosen = choose_reading(&regex.order, MostSpecific, "Computation", &readings, &holes)
+            .expect("one reading is most specific");
+        assert_eq!(readings[chosen.index], wrapped);
+        assert_eq!(chosen.sorts, sorts(&[("p", "Scalar")]));
+    }
 }
