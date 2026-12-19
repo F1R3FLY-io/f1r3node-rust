@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, parse_term_template, parse_term_template_readings, theory_install_outcome,
-    GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance, RuntimeTemplateHole,
-    RuntimeTemplatePiece,
+    category, parse_term_template, parse_term_template_readings, template_bytes,
+    theory_install_outcome, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
+    RuntimeTemplateHole, RuntimeTemplatePiece,
 };
 use rholang::rust::interpreter::f1r3lang_holes::{
     choose_reading, hole_choice, read_template, HoleChoice, HoleError, SortOrder,
@@ -95,6 +95,7 @@ impl Theory {
             &template.pieces,
             &template.holes,
             &template.names,
+            template_bytes(&template.pieces),
             ALLOWANCE,
         )
         .map(|reading| (show(&reading.term), reading.sorts))
@@ -294,7 +295,7 @@ fn the_choice_is_a_function_of_the_readings() {
         &regex.order,
         HoleChoice::MostGeneral,
         "Computation",
-        &[wrapped.clone()],
+        std::slice::from_ref(&wrapped),
         &holes,
     )
     .expect("a single reading is the most general");

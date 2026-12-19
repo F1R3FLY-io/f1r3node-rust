@@ -40,7 +40,9 @@ use mettail_elab::canonical::{value_to_core, value_to_presentation, RhoValue};
 
 use mettail_grammar_core::{
     CategoryId, DefaultRuntimeHost, GrammarCoreV1, InstalledLanguageGrant,
-    DynamicValue, InstalledLanguageTable, LanguageRight, LanguageRights, RuntimePolicy,
+    DynamicValue, InstalledLanguageTable, InstalledParseError, LanguageRight, LanguageRights,
+    RuntimeError,
+    RuntimePolicy,
     RuntimeSourceViewEvent, RuntimeSourceViewValue, WeightedParse,
 };
 use mettail_prattail::runtime_backend::{
@@ -477,43 +479,46 @@ pub fn category(theory: &InstalledTheory, name: &str) -> Option<CategoryId> {
         .map(|category| category.id)
 }
 
-pub fn parse_term_template(
-    theory: &InstalledTheory,
-    category: CategoryId,
-    pieces: &[RuntimeTemplatePiece],
-    holes: &[RuntimeTemplateHole],
-) -> Result<WeightedParse, String> {
-    let mut parses = theory
-        .table
-        .parse_template(
-            &theory.grant.handle,
-            pieces,
-            holes,
-            Some(category),
-            &DefaultRuntimeHost,
-            RuntimePolicy::default(),
-            LanguageRight::Construct,
-        )
-        .map_err(|error| format!("{error:?}"))?;
-    let first = parses.first().map(parse_signature);
-    let all_one = match &first {
-        Some(Some(first)) => parses[1..]
-            .iter()
-            .all(|parse| parse_signature(parse).as_ref() == Some(first)),
-        _ => false,
-    };
-    match parses.len() {
-        1 => Ok(parses.remove(0)),
-        count if count > 1 && all_one => Ok(parses.remove(0)),
-        count => Err(format!("expected one parse, found {count}")),
-    }
+pub const TERM_BODY_BYTES: usize = 256;
+pub const PARSE_UNITS_PER_BYTE: u32 = 128;
+pub const DISTINCT_PARSES: usize = 64;
+pub const RETURNED_PARSES_PER_BYTE: u32 = 4;
+pub const PARSE_LIMIT: &str = "parse limit: ";
+
+const SHORTEST_HOLE: usize = "${x}".len();
+
+pub fn template_bytes(pieces: &[RuntimeTemplatePiece]) -> usize {
+    pieces
+        .iter()
+        .map(|piece| match piece {
+            RuntimeTemplatePiece::Text(text) => text.len(),
+            _ => SHORTEST_HOLE,
+        })
+        .sum()
 }
 
-pub fn parse_term_template_readings(
+fn parse_units(body: usize) -> u32 {
+    PARSE_UNITS_PER_BYTE.saturating_mul(body as u32 + 1)
+}
+
+fn returned_parses(body: usize) -> u32 {
+    (DISTINCT_PARSES as u32).saturating_add(RETURNED_PARSES_PER_BYTE.saturating_mul(body as u32))
+}
+
+fn too_many_parses() -> String {
+    format!(
+        "{PARSE_LIMIT}the term has more than {DISTINCT_PARSES} parses; write the sorts of its \
+         holes, or declare the associativity its theory leaves open"
+    )
+}
+
+fn parse_within(
     theory: &InstalledTheory,
     category: CategoryId,
     pieces: &[RuntimeTemplatePiece],
     holes: &[RuntimeTemplateHole],
+    body: usize,
+    policy: RuntimePolicy,
 ) -> Result<Vec<WeightedParse>, String> {
     let parses = theory
         .table
@@ -523,10 +528,23 @@ pub fn parse_term_template_readings(
             holes,
             Some(category),
             &DefaultRuntimeHost,
-            RuntimePolicy::default(),
+            policy,
             LanguageRight::Construct,
         )
-        .map_err(|error| format!("{error:?}"))?;
+        .map_err(|error| match error {
+            InstalledParseError::Parse(RuntimeError::ParseItemLimit) => format!(
+                "{PARSE_LIMIT}the term needs more than {} parse items, the limit for a body of \
+                 {body} bytes",
+                policy.max_parse_items
+            ),
+            InstalledParseError::Parse(RuntimeError::ForestNodeLimit) => format!(
+                "{PARSE_LIMIT}the term needs more than {} parse forest nodes, the limit for a \
+                 body of {body} bytes",
+                policy.max_forest_nodes
+            ),
+            InstalledParseError::Parse(RuntimeError::SemanticResultLimit) => too_many_parses(),
+            other => format!("{other:?}"),
+        })?;
     let mut seen: Vec<Vec<String>> = Vec::new();
     let mut readings = Vec::new();
     for parse in parses {
@@ -538,8 +556,75 @@ pub fn parse_term_template_readings(
             }
             None => readings.push(parse),
         }
+        if readings.len() > DISTINCT_PARSES {
+            return Err(too_many_parses());
+        }
     }
     Ok(readings)
+}
+
+pub fn parse_term_template_readings_of(
+    theory: &InstalledTheory,
+    category: CategoryId,
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+    body: usize,
+) -> Result<Vec<WeightedParse>, String> {
+    if body > TERM_BODY_BYTES {
+        return Err(format!(
+            "{PARSE_LIMIT}the term's body is {body} bytes and a body may be at most \
+             {TERM_BODY_BYTES} bytes"
+        ));
+    }
+    parse_within(theory, category, pieces, holes, body, policy_for(body))
+}
+
+fn policy_for(body: usize) -> RuntimePolicy {
+    RuntimePolicy {
+        max_parse_items: parse_units(body),
+        max_forest_nodes: parse_units(body),
+        max_semantic_results: returned_parses(body),
+        ..RuntimePolicy::default()
+    }
+}
+
+pub fn parse_term_template_readings(
+    theory: &InstalledTheory,
+    category: CategoryId,
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+) -> Result<Vec<WeightedParse>, String> {
+    let body = template_bytes(pieces);
+    parse_within(theory, category, pieces, holes, body, policy_for(body))
+}
+
+pub fn parse_term_template(
+    theory: &InstalledTheory,
+    category: CategoryId,
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+) -> Result<WeightedParse, String> {
+    let mut parses = parse_term_template_readings(theory, category, pieces, holes)?;
+    match parses.len() {
+        1 => Ok(parses.remove(0)),
+        count => Err(format!("expected one parse, found {count}")),
+    }
+}
+
+pub fn parse_for_limit_tests(
+    theory: &InstalledTheory,
+    category: CategoryId,
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+    (items, nodes, returned): (u32, u32, u32),
+) -> Result<Vec<WeightedParse>, String> {
+    let policy = RuntimePolicy {
+        max_parse_items: items,
+        max_forest_nodes: nodes,
+        max_semantic_results: returned,
+        ..RuntimePolicy::default()
+    };
+    parse_within(theory, category, pieces, holes, template_bytes(pieces), policy)
 }
 
 // The parser backend can return one parse more than once: the same

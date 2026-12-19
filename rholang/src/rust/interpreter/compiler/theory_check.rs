@@ -27,7 +27,7 @@ use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ddl::{
     category, ground_marker, reflect_receive_pattern, reflect_stored_value, FltHole,
     FltPatternReflection, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
-    RuleTable, RuntimeTemplateHole, RuntimeTemplatePiece,
+    RuleTable, RuntimeTemplateHole, RuntimeTemplatePiece, PARSE_LIMIT,
 };
 use crate::rust::interpreter::f1r3lang_holes::{hole_choice, read_template, SortOrder};
 use crate::rust::interpreter::f1r3lang_oslf::{LogicImages, TheoryLogic};
@@ -507,10 +507,13 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         &pieces,
         &template_holes,
         &hole_names,
+        term.body.len(),
         allowance,
     )
     .map_err(|why| {
-        let problem = if why.contains("limit exhausted") {
+        let problem = if let Some(limit) = why.strip_prefix(PARSE_LIMIT) {
+            limit.to_string()
+        } else if why.contains("limit exhausted") {
             format!(
                 "the term has no stored form: {why} (the conversion allowance is {} work and {} \
                  bytes)",
