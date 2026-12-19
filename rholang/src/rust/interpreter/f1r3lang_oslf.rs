@@ -34,7 +34,7 @@ use super::f1r3lang_ddl::{
     category, theory_tag_label, InstalledTheory, ReflectionAllowance, RuntimeTemplateHole,
     RuntimeTemplatePiece,
 };
-use super::f1r3lang_holes::{read_template, SortOrder};
+use super::f1r3lang_holes::{hole_choice, read_template, SortOrder};
 use super::f1r3lang_theory_store::{stored_theory, StoredTheory};
 use super::guard::{self, Decide, Decision, Expressions, Verdict};
 use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
@@ -992,6 +992,7 @@ impl<'a> Lowering<'a> {
         let reading = read_template(
             self.theory.parser,
             &self.theory.logic.order,
+            hole_choice(),
             (root, &template.sort),
             &pieces,
             &holes,
