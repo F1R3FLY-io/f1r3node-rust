@@ -14,7 +14,6 @@ use models::rust::casper::protocol::casper_message::BlockMessage;
 use prost::Message;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
-use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::{mpsc, Semaphore};
 
 use super::ingest_state::WorkOutcome;
@@ -61,11 +60,12 @@ pub(crate) fn guard_deferral(
     state_pruned_here: bool,
 ) -> ValidBlockProcessing {
     match status {
-        Either::Left(BlockError::Undecidable(hash)) if effective_anchor_number == 0 => {
-            Either::Left(BlockError::BlockException(CasperError::BlockNotHeld(
-                hash,
-                MissingBlockContext::new("genesis-rooted node refuses deferral"),
-            )))
+        Either::Left(BlockError::Undecidable(hash, context)) if effective_anchor_number == 0 => {
+            Either::Left(BlockError::BlockException(CasperError::Other(format!(
+                "block {} missing on a genesis-rooted node — local corruption, not sync{}",
+                PrettyPrinter::build_string_bytes(&hash),
+                context
+            ))))
         }
         Either::Left(BlockError::AwaitingState(root))
             if effective_anchor_number == 0 && !state_pruned_here =>
@@ -266,8 +266,9 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
                 self.announcer.announce(block);
                 WorkOutcome::Settled
             }
-            Either::Left(BlockError::Undecidable(missing)) => {
+            Either::Left(BlockError::Undecidable(missing, context)) => {
                 tracing::warn!(
+                    context = %context,
                     "Block {} could not be judged: this node does not hold {}.",
                     PrettyPrinter::build_string_bytes(&block.block_hash),
                     PrettyPrinter::build_string_bytes(missing)
@@ -462,19 +463,20 @@ mod tests {
     use models::rust::casper::protocol::casper_message::DeployData;
     use prost::bytes::Bytes;
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-    use shared::rust::store::key_value_store::KvStoreError;
+    use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 
     use super::*;
     use crate::rust::block_status::ValidBlock;
     use crate::rust::casper::{CasperSnapshot, DeployError};
 
-    struct StorageFailingCasper {
+    struct ScriptedCasper {
         anchor: BlockMessage,
         dag: BlockDagKeyValueStorage,
+        verdict: Result<ValidBlockProcessing, CasperError>,
     }
 
     #[async_trait]
-    impl Casper for StorageFailingCasper {
+    impl Casper for ScriptedCasper {
         async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
             Ok(CasperSnapshot::new(
                 self.dag.get_representation()?,
@@ -512,9 +514,7 @@ mod tests {
         async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
             Ok(IncomingValidation {
                 dag: self.dag.get_representation()?,
-                verdict: Ok(Either::Left(BlockError::BlockException(
-                    CasperError::KvStoreError(KvStoreError::IoError("disk read failed".into())),
-                ))),
+                verdict: self.verdict.clone(),
             })
         }
 
@@ -593,7 +593,13 @@ mod tests {
             create_rp_conf_ask(local, None, None),
             None,
         );
-        let casper: Arc<dyn Casper + Send + Sync> = Arc::new(StorageFailingCasper { anchor, dag });
+        let casper: Arc<dyn Casper + Send + Sync> = Arc::new(ScriptedCasper {
+            anchor,
+            dag,
+            verdict: Ok(Either::Left(BlockError::BlockException(
+                CasperError::KvStoreError(KvStoreError::IoError("disk read failed".into())),
+            ))),
+        });
         let received = block(1);
 
         assert!(matches!(
@@ -603,6 +609,93 @@ mod tests {
         assert_eq!(
             validation.validate(casper, &received).await,
             WorkOutcome::Failed
+        );
+    }
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_undecidable_verdict_names_the_walk_that_needed_the_missing_block() {
+        let mut manager = InMemoryStoreManager::new();
+        let dag = BlockDagKeyValueStorage::new(&mut manager).await.unwrap();
+        let block_store = KeyValueBlockStore::create_from_kvm(&mut manager)
+            .await
+            .unwrap();
+        let anchor = block(5);
+        dag.insert(&anchor, InsertMode::Approved).unwrap();
+        let local = PeerNode {
+            id: NodeIdentifier {
+                key: Bytes::from_static(b"local"),
+            },
+            endpoint: Endpoint {
+                host: "host".to_string(),
+                tcp_port: 40400,
+                udp_port: 40400,
+            },
+        };
+        let validation = Validation::new(
+            block_store,
+            dag.clone(),
+            Arc::new(TransportLayerStub::new()),
+            ConnectionsCell {
+                peers: Arc::new(std::sync::Mutex::new(Connections::empty())),
+            },
+            create_rp_conf_ask(local, None, None),
+            None,
+        );
+        let missing = BlockHash::from(vec![3u8; 32]);
+        let casper: Arc<dyn Casper + Send + Sync> = Arc::new(ScriptedCasper {
+            anchor,
+            dag,
+            verdict: Err(CasperError::BlockNotHeld(
+                missing.clone(),
+                MissingBlockContext::with_backtrace("settled-lineage body read"),
+            )),
+        });
+        let logs = Captured::default();
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::INFO)
+                .with_writer({
+                    let logs = logs.clone();
+                    move || logs.clone()
+                })
+                .finish(),
+        );
+
+        let outcome = validation.validate(casper, &block(6)).await;
+        let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+
+        assert_eq!(outcome, WorkOutcome::AwaitingBlock(missing));
+        assert!(
+            output
+                .lines()
+                .any(|line| line.contains("could not be judged")
+                    && line.contains("settled-lineage body read")),
+            "the warning must name the accessor: {output}"
+        );
+        assert!(
+            output.contains("caller backtrace"),
+            "the warning must retain the captured backtrace: {output}"
+        );
+        let verdict = output
+            .lines()
+            .find(|line| line.contains(" validated "))
+            .expect("the verdict line");
+        assert!(
+            verdict.contains("settled-lineage body read") && !verdict.contains("fn: "),
+            "the verdict line must name the accessor without the backtrace's frames: {verdict}"
         );
     }
 
@@ -627,14 +720,25 @@ mod tests {
     #[test]
     fn only_a_node_with_a_hole_in_its_history_may_defer() {
         let missing = BlockHash::from(vec![7u8; 32]);
-        let undecidable = || Either::Left(BlockError::Undecidable(missing.clone()));
-        assert!(matches!(
-            guard_deferral(undecidable(), 0, false),
-            Either::Left(BlockError::BlockException(CasperError::BlockNotHeld(..)))
-        ));
+        let undecidable = || {
+            Either::Left(BlockError::Undecidable(
+                missing.clone(),
+                MissingBlockContext::new("settled-lineage body read"),
+            ))
+        };
+        let Either::Left(BlockError::BlockException(refusal)) =
+            guard_deferral(undecidable(), 0, false)
+        else {
+            panic!("a genesis-rooted node must refuse to defer");
+        };
+        let refusal = refusal.to_string();
+        assert!(
+            refusal.contains("genesis-rooted") && refusal.contains("settled-lineage body read"),
+            "the refusal must name both its reason and the walk that needed the block: {refusal}"
+        );
         assert!(matches!(
             guard_deferral(undecidable(), 5, false),
-            Either::Left(BlockError::Undecidable(_))
+            Either::Left(BlockError::Undecidable(_, _))
         ));
         let awaiting = || Either::Left(BlockError::AwaitingState(Blake2b256Hash::new(b"root")));
         assert!(matches!(

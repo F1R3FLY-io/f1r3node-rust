@@ -375,8 +375,9 @@ jobs:
           TARGET_SHA: ${{ inputs.target_sha }}
         shell: bash -euo pipefail {0}
         run: |
-          if [ "$GITHUB_ACTOR" != "github-actions[bot]" ]; then
-            echo "::error::only a repository workflow can report a gate checkpoint"
+          if [ "$GITHUB_ACTOR" != "github-actions[bot]" ] &&
+             { [ "$GITHUB_ACTOR" != "f1r3node-soak-scheduler[bot]" ] || [ "$GITHUB_ACTOR_ID" != "312798271" ]; }; then
+            echo "::error::unauthorized gate checkpoint actor"
             exit 1
           fi
           case "$GATE:$KIND" in

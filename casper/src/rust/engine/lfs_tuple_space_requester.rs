@@ -49,6 +49,10 @@ pub type StatePartPath = Vec<(Blake2b256Hash, Option<u8>)>;
 /// it); independent of `lfs_horizon_requester::PAGE_SIZE`.
 pub const PAGE_SIZE: i32 = 750;
 
+pub fn state_page_byte_budget(max_stream_message_size: u64) -> u64 {
+    max_stream_message_size / 4 * 3
+}
+
 /// Trait that abstracts the network operations needed by the LFS tuple space requester
 ///
 /// **Scala equivalent**: Function parameter `requestForStoreItem: (StatePartPath, Int) => F[Unit]`
@@ -74,6 +78,7 @@ pub trait TupleSpaceRequesterOps: Send + Sync {
         data_items: StoreItems,
         start_path: StatePartPath,
         last_path: StatePartPath,
+        page_take: i32,
         get_from_history: Arc<dyn RSpaceImporter>,
     ) -> Result<ValidChunk, CasperError> {
         validate_store_items(
@@ -82,6 +87,7 @@ pub trait TupleSpaceRequesterOps: Send + Sync {
             start_path,
             last_path,
             PAGE_SIZE,
+            page_take,
             get_from_history,
         )
         .await
@@ -124,24 +130,28 @@ pub async fn validate_store_items(
     start_path: StatePartPath,
     last_path: StatePartPath,
     page_size: i32,
+    page_take: i32,
     get_from_history: Arc<dyn RSpaceImporter>,
 ) -> Result<ValidChunk, CasperError> {
     tokio::task::spawn_blocking(move || {
-        RSpaceImporterInstance::validate_state_items(
-            &history_items,
-            &data_items,
-            start_path,
-            &last_path,
-            page_size,
-            0,
-            get_from_history,
-        )
-        .map(|()| ValidChunk {
-            complete: last_path.len() == 1,
-            history_items,
-            data_items,
-        })
-        .map_err(|e| CasperError::RuntimeError(e.to_string()))
+        RSpaceImporterInstance::page_take(page_size, page_take)
+            .and_then(|take| {
+                RSpaceImporterInstance::validate_state_items(
+                    &history_items,
+                    &data_items,
+                    start_path,
+                    &last_path,
+                    take,
+                    0,
+                    get_from_history,
+                )
+            })
+            .map(|()| ValidChunk {
+                complete: last_path.len() == 1,
+                history_items,
+                data_items,
+            })
+            .map_err(|e| CasperError::RuntimeError(e.to_string()))
     })
     .await
     .map_err(|e| CasperError::RuntimeError(format!("State chunk validation failed: {}", e)))?
@@ -319,6 +329,7 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             last_path,
             history_items,
             data_items,
+            page_take,
         } = message;
 
         // Convert Bytes to Vec<u8> for compatibility
@@ -356,6 +367,7 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
                 data_items,
                 start_path.clone(),
                 last_path.clone(),
+                page_take,
                 self.state_importer.clone(),
             )
             .await

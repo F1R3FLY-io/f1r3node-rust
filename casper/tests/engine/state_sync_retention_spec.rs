@@ -82,6 +82,7 @@ async fn check_checkpoint_retention(serve_descendants: bool) {
             start_path: vec![(start.clone(), None)],
             skip: 0,
             take: 750,
+            max_bytes: 0,
         })
     };
     let sent_packet_type = || {
@@ -228,6 +229,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
     let dag = BlockDagKeyValueStorage::new(&mut stores).await.unwrap();
     dag.record_genesis_hash(serving_node.genesis.block_hash.clone())
         .unwrap();
+    let joiner_dag = dag.clone();
     let (ingest, _ports) = IngestHandle::open(block_store.clone(), dag.clone()).unwrap();
     let deploy_store = key_value_deploy_storage_from_dyn(&mut stores)
         .await
@@ -407,6 +409,18 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
         "joiner did not reach Running"
     );
     assert!(runtime.has_root(&newest_root).unwrap());
+    let restored_pass = prune_history_once(
+        &joiner_dag.get_representation().unwrap(),
+        &block_store,
+        &runtime,
+        &conf,
+    )
+    .unwrap();
+    assert!(restored_pass.marked > 0);
+    assert_eq!(
+        restored_pass.missing_nodes, 0,
+        "the restored joiner must hold every trie node its retention roots reach"
+    );
     assert_eq!(
         block_store
             .get_approved_block()

@@ -2448,6 +2448,7 @@ pub struct StoreItemsMessageRequest {
     pub start_path: Vec<(Blake2b256Hash, Option<Byte>)>,
     pub skip: i32,
     pub take: i32,
+    pub max_bytes: u64,
 }
 
 impl StoreItemsMessageRequest {
@@ -2460,6 +2461,7 @@ impl StoreItemsMessageRequest {
                 .collect::<Result<_, _>>()?,
             skip: proto.skip,
             take: proto.take,
+            max_bytes: u64::try_from(proto.max_bytes).unwrap_or(0),
         })
     }
 
@@ -2468,6 +2470,7 @@ impl StoreItemsMessageRequest {
             start_path: self.start_path.iter().map(StoreNodeKey::to_proto).collect(),
             skip: self.skip,
             take: self.take,
+            max_bytes: i64::try_from(self.max_bytes).unwrap_or(i64::MAX),
         }
     }
 }
@@ -2478,6 +2481,7 @@ pub struct StoreItemsMessage {
     pub last_path: Vec<(Blake2b256Hash, Option<Byte>)>,
     pub history_items: Vec<(Blake2b256Hash, ByteString)>,
     pub data_items: Vec<(Blake2b256Hash, ByteString)>,
+    pub page_take: i32,
 }
 
 impl StoreItemsMessage {
@@ -2535,6 +2539,7 @@ impl StoreItemsMessage {
                     )
                 })
                 .collect(),
+            page_take: proto.page_take,
         })
     }
 
@@ -2558,6 +2563,7 @@ impl StoreItemsMessage {
                     value,
                 })
                 .collect(),
+            page_take: self.page_take,
         }
     }
 }
@@ -3312,6 +3318,7 @@ mod tests {
             start_path: vec![(hash32(1), Some(0)), (hash32(2), None)],
             skip: 5,
             take: 10,
+            max_bytes: 4 << 20,
         };
         assert_eq!(
             StoreItemsMessageRequest::from_proto(request.clone().to_proto()).unwrap(),
@@ -3323,6 +3330,7 @@ mod tests {
             last_path: vec![(hash32(2), Some(3))],
             history_items: vec![(hash32(3), Bytes::from_static(b"history"))],
             data_items: vec![(hash32(4), Bytes::from_static(b"data"))],
+            page_take: 7,
         };
         assert_eq!(
             StoreItemsMessage::from_proto(message.clone().to_proto()).unwrap(),
@@ -3365,6 +3373,7 @@ mod tests {
                 start_path: vec![StoreNodeKey::to_proto(&(hash32(1), None)), key.clone()],
                 skip: 0,
                 take: 1,
+                max_bytes: 0,
             };
             assert!(CasperMessage::from_store_items_message_request(request).is_err());
 
@@ -3373,6 +3382,7 @@ mod tests {
                 last_path: vec![key],
                 history_items: vec![],
                 data_items: vec![],
+                page_take: 0,
             };
             assert!(CasperMessage::from_store_items_message(message).is_err());
         }

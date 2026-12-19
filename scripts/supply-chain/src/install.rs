@@ -70,6 +70,7 @@ pub fn scanner(policy: &Policy, destination: &Path) -> Result<()> {
         .get(&target)
         .ok_or_else(|| eyre!("No scanner checksum for {target}."))?;
     let url = format!("https://github.com/EmbarkStudios/cargo-deny/releases/download/{version}/cargo-deny-{version}-{target}.tar.gz");
+    let download = tempfile::NamedTempFile::new()?;
     let response = Command::new("curl")
         .args([
             "--fail",
@@ -80,15 +81,23 @@ pub fn scanner(policy: &Policy, destination: &Path) -> Result<()> {
             "=https",
             "--proto-redir",
             "=https",
+            "--connect-timeout",
+            "15",
             "--max-time",
             "120",
-            &url,
+            "--retry",
+            "2",
+            "--retry-max-time",
+            "300",
+            "--output",
         ])
+        .arg(download.path())
+        .arg(url)
         .output()?;
     ensure!(
         response.status.success(),
         "Scanner download failed: {}",
         String::from_utf8_lossy(&response.stderr)
     );
-    archive(&response.stdout, expected, destination)
+    archive(&fs::read(download.path())?, expected, destination)
 }

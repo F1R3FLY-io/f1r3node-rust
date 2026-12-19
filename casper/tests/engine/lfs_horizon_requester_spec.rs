@@ -11,7 +11,13 @@ use futures::StreamExt;
 use models::rust::casper::protocol::casper_message::StoreItemsMessage;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use rspace_plus_plus::rspace::history::history_repository::HistoryRepositoryInstances;
+use rspace_plus_plus::rspace::hot_store_trie_action::{
+    HotStoreTrieAction, TrieInsertAction, TrieInsertBinaryProduce,
+};
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
+use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
+use rspace_plus_plus::rspace::state::instances::rspace_exporter_store::RSpaceExporterStore;
 use tokio::sync::mpsc;
 
 use crate::engine::runtime_state_requester_spec::{
@@ -136,6 +142,7 @@ fn forged_chunk(absent_root: &Blake2b256Hash, held_root: &Blake2b256Hash) -> Sto
         last_path: path,
         history_items: vec![(held_root.clone(), Bytes::from_static(b"garbage"))],
         data_items: vec![],
+        page_take: 0,
     }
 }
 
@@ -263,6 +270,7 @@ async fn chunks_that_are_not_imported_do_not_hold_off_the_deadline() {
         last_path: unasked,
         history_items: vec![],
         data_items: vec![],
+        page_take: 0,
     };
     let sender = tokio::spawn(async move {
         loop {
@@ -406,6 +414,7 @@ async fn two_empty_horizon_chunks_do_not_record_an_absent_root() {
                 last_path,
                 history_items: vec![],
                 data_items: vec![],
+                page_take: 0,
             })
             .await
             .unwrap();
@@ -599,6 +608,7 @@ async fn an_empty_answer_for_a_root_ends_the_sync() {
             last_path: path,
             history_items: vec![],
             data_items: vec![],
+            page_take: 0,
         })
         .await
         .unwrap();
@@ -719,4 +729,125 @@ async fn a_lost_response_is_asked_again_with_backoff() {
     assert!(error.is_none(), "sync failed: {:?}", error);
     assert!(final_state.expect("a final state").is_finished());
     assert!(has_root(&root).unwrap());
+}
+
+fn state_with_a_leaf_before_two_branches(store: &RSpaceStore) -> Blake2b256Hash {
+    let repository = HistoryRepositoryInstances::<(), (), (), ()>::lmdb_repository(
+        store.history.clone(),
+        store.roots.clone(),
+        store.cold.clone(),
+    )
+    .unwrap();
+    let datum = |branch, index| {
+        let mut key = vec![0; 32];
+        key[0] = branch;
+        key[1] = index;
+        HotStoreTrieAction::TrieInsertAction(TrieInsertAction::TrieInsertBinaryProduce(
+            TrieInsertBinaryProduce {
+                hash: Blake2b256Hash::from_bytes(key),
+                data: vec![vec![branch, index]],
+            },
+        ))
+    };
+    repository
+        .do_checkpoint(vec![
+            datum(0, 0),
+            datum(1, 0),
+            datum(1, 1),
+            datum(2, 0),
+            datum(2, 1),
+        ])
+        .root()
+}
+
+fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreItemsMessage {
+    const ONE_NODE_BUDGET_BYTES: u64 = 320;
+    let exporter = Arc::new(RSpaceExporterStore::create(
+        store.history.clone(),
+        store.cold.clone(),
+    ));
+    let page = RSpaceExporterItems::get_history_and_data_within(
+        exporter,
+        start_path.clone(),
+        0,
+        PAGE_SIZE,
+        ONE_NODE_BUDGET_BYTES,
+    )
+    .expect("the server holds the path");
+    let bytes = |items: Vec<(Blake2b256Hash, Vec<u8>)>| {
+        items
+            .into_iter()
+            .map(|(key, value)| (key, Bytes::from(value)))
+            .collect()
+    };
+    StoreItemsMessage {
+        start_path: start_path.clone(),
+        last_path: page.history.last_path,
+        history_items: bytes(page.history.items),
+        data_items: bytes(page.data.items),
+        page_take: page.page_take.unwrap_or(0),
+    }
+}
+
+#[tokio::test]
+async fn data_that_a_byte_bounded_chunk_leaves_out_is_asked_for_at_its_last_path() {
+    let server = private_store().await;
+    let root = state_with_a_leaf_before_two_branches(&server);
+    let honest = export_chunks(&server, &root, EXPORT_PAGE).unwrap();
+    assert_eq!(data_keys(&honest).len(), 5);
+
+    let store = private_store().await;
+    let (importer, has_root) = importer_and_has_root(&store);
+    for chunk in &honest {
+        importer.set_history_items(
+            chunk
+                .history_items
+                .iter()
+                .map(|(key, bytes)| (key.clone(), bytes.to_vec()))
+                .collect(),
+        );
+    }
+
+    let ops = RecordingOps::default();
+    let (items_tx, items_rx) = mpsc::channel(64);
+    let run = drive(
+        vec![root.clone()],
+        &store,
+        ops.clone(),
+        items_rx,
+        Duration::from_secs(10),
+        Duration::from_secs(60),
+    )
+    .await;
+    let (path_tx, mut path_rx) = mpsc::unbounded_channel();
+    let source = server.clone();
+    serve(&server, &ops, items_tx, move |page| {
+        let bounded = byte_bounded_page(&source, &page.start_path);
+        if bounded.page_take != 0 && bounded.data_items.is_empty() && !page.data_items.is_empty() {
+            path_tx.send(bounded.last_path.clone()).unwrap();
+        }
+        vec![bounded]
+    });
+
+    let (final_state, error) = tokio::time::timeout(Duration::from_secs(30), run)
+        .await
+        .expect("the horizon sync ends")
+        .unwrap();
+    assert!(error.is_none(), "sync failed: {:?}", error);
+    assert!(final_state.expect("a final state").is_finished());
+    assert!(has_root(&root).unwrap());
+    let path = path_rx.try_recv().expect("no chunk was truncated");
+    assert!(
+        ops.requests_for(&path) > 0,
+        "missing request at the last path"
+    );
+    let imported = export_chunks(&store, &root, EXPORT_PAGE).unwrap();
+    assert_eq!(history_keys(&imported), history_keys(&honest));
+    let values = |chunks: &[StoreItemsMessage]| {
+        chunks
+            .iter()
+            .flat_map(|chunk| chunk.data_items.iter().cloned())
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    assert_eq!(values(&imported), values(&honest));
 }
