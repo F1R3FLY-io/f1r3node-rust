@@ -160,7 +160,77 @@ pub fn within<R>(context: Option<TheoryContext>, f: impl FnOnce() -> R) -> R {
 }
 
 pub fn is_active() -> bool {
-    CONTEXT.with(|cell| cell.borrow().is_some())
+    CONTEXT.with(|cell| cell.borrow().is_some()) || in_skeleton()
+}
+
+// ---- the skeleton (G-1) ----
+
+thread_local! {
+    static SKELETON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Compile with `f` to a program's skeleton: typed channels are accepted
+/// without a theory, and every term is replaced by a placeholder, with no
+/// theory looked up, no body parsed and nothing charged. A term pattern
+/// binds one variable for each appearance of a hole, as the real pattern
+/// does, so every other variable of the program keeps its place.
+///
+/// The skeleton is for reading what does not depend on any term: which
+/// wallets a program names, whether it is sealed, whether it holds a bare
+/// stack. It is never run.
+pub fn as_skeleton<R>(f: impl FnOnce() -> R) -> R {
+    let previous = SKELETON.with(|cell| cell.replace(true));
+    let result = f();
+    SKELETON.with(|cell| cell.set(previous));
+    result
+}
+
+pub(super) fn in_skeleton() -> bool {
+    SKELETON.with(|cell| cell.get())
+}
+
+/// What stands where a term stood in a skeleton: an unforgeable name, which
+/// no source text compiles to, so a placeholder is never equal to anything a
+/// program wrote.
+pub fn placeholder() -> Par {
+    use models::rhoapi::g_unforgeable::UnfInstance;
+    use models::rhoapi::{GPrivate, GUnforgeable};
+    Par::default().with_unforgeables(vec![GUnforgeable {
+        unf_instance: Some(UnfInstance::GPrivateBody(GPrivate {
+            id: b"f1r3lang.skeleton.term".to_vec(),
+        })),
+    }])
+}
+
+/// The variables a term pattern binds, one for each appearance of a hole in
+/// the order written: the first appearance of a hole by its name, a later
+/// one by a name no program can write.
+fn skeleton_variables(term: &ForeignTerm<'_>) -> Vec<PatternVariable> {
+    let mut seen: Vec<&str> = Vec::new();
+    term.holes
+        .iter()
+        .enumerate()
+        .map(|(index, hole)| {
+            let name = hole.name.trim();
+            if seen.contains(&name) {
+                PatternVariable {
+                    name: format!("{name}#{index}"),
+                    must_equal: None,
+                }
+            } else {
+                seen.push(name);
+                term_variable(TermVariable {
+                    name: name.to_string(),
+                    theory: term.selector.name.to_string(),
+                    sort: None,
+                });
+                PatternVariable {
+                    name: name.to_string(),
+                    must_equal: None,
+                }
+            }
+        })
+        .collect()
 }
 
 pub(super) fn current() -> TheoryContext {
@@ -212,6 +282,9 @@ fn installed(
 /// `new s : path`: the theory exists and, if the path names a type, so does
 /// the type.
 pub fn declared_channel(theory: &TheoryRef<'_>) -> Result<(), InterpreterError> {
+    if in_skeleton() {
+        return Ok(());
+    }
     let (name, ty) = match theory.path.split_once('.') {
         Some((name, ty)) => (name, Some(ty)),
         None => (theory.path, None),
@@ -357,6 +430,9 @@ pub fn stored_value(
     depth: i32,
     variable: impl Fn(&str) -> Option<i32>,
 ) -> Result<Par, InterpreterError> {
+    if in_skeleton() {
+        return Ok(placeholder());
+    }
     let parsed = parsed(term, span)?;
     if parsed.holes.is_empty() {
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
@@ -403,6 +479,17 @@ pub fn receive_pattern(
     span: SourceSpan,
     first_level: i32,
 ) -> Result<(Par, Vec<PatternVariable>), InterpreterError> {
+    if in_skeleton() {
+        // A list of the pattern's variables: it binds what the real pattern
+        // binds and matches nothing in particular.
+        let variables = skeleton_variables(term);
+        let elements = (0..variables.len() as i32)
+            .map(|index| models::rust::utils::new_freevar_par(first_level + index, Vec::new()))
+            .collect();
+        let pattern =
+            models::rust::utils::new_elist_par(elements, Vec::new(), true, None, Vec::new(), true);
+        return Ok((pattern, variables));
+    }
     let parsed = parsed(term, span)?;
     let reflected = reflected_pattern(term, span, &parsed)?;
     let alone = hole_alone(term);

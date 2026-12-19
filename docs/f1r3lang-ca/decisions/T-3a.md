@@ -161,3 +161,25 @@ Each is built one way (above or below) and should be ruled.
   receives and call the check on it (unit tests in `sort_check.rs`).
 - The depth bound (decision 18) stands and is to be revisited in T-3d before
   the refusals are lifted.
+
+## Rule 8 (Meredith's ruling of 2026-12-19)
+
+Rule 8 is a rule of the language, not only of the gate.
+
+- A term, a typed channel or a theory-typed variable is refused anywhere
+  inside a seal: the `[..]` after a signed term, a bind or a guard, and each
+  layer of a stack.
+- Anything of a theory is refused inside a process sealed by a hash,
+  `{% P %}[# { Q }]`, alone or in a compound seal.
+
+The reason: no seal may depend on a term, so the gate can read the wallets a
+deploy names without reading state. A hash seal names its wallet by the whole
+of the process it seals, so the process is held to the same rule as the seal.
+
+As built (G-1): the rule reads the seal by name against the scope outside
+it. A seal that binds again, for itself, a name that is typed outside is
+refused with the rest. The error is `SortError` with `rule: 8`, the theory
+named, and the span of the offending term, declaration or identifier. The
+earlier rules keep their numbers where they already applied: a typed channel
+as the seal's own name is rule 5, a theory-typed variable there is rule 4.
+The argument that the rule suffices is in `G-1.md`.

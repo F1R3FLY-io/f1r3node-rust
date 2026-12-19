@@ -2205,3 +2205,205 @@ async fn the_gate_refuses_every_seal_whose_owner_resolves_only_at_run_time() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+// ---- deploys with f1r3lang terms at the gate (G-1) ----
+
+#[cfg(feature = "f1r3lang-ddl")]
+mod with_terms {
+    use super::*;
+
+    const SYSTEM_F: &str = r#"
+Theory SystemF() {
+  Types { Term; Type; }
+  Exports { Term; }
+  Terms {
+    K    . |- "k" : Term;
+    Y    . |- "y" : Term;
+    App  . fun:Term, arg:Term |- fun arg : Term;
+    Unit . |- "unit" : Type;
+  }
+}
+"#;
+
+    const LIMIT: i64 = 2_000_000;
+
+    fn install(ts: i64, who: &Party) -> Signed<DeployData> {
+        let term = format!(
+            r#"new install(`rho:f1r3lang:theory:install`), ack in {{
+                 install!("SystemF", "{}".hexToBytes(), *ack) | for (@_ <- ack) {{ Nil }}
+               }}"#,
+            hex::encode(SYSTEM_F.as_bytes())
+        );
+        envelope(&term, ts, who, LIMIT, 1)
+    }
+
+    fn cosigned_at(term: &str, ts: i64, who: &Party, cosigner: &Party) -> Signed<DeployData> {
+        let mut data = envelope(term, ts, who, LIMIT, 1).data;
+        data.required_cosigners = vec![cosigner.pk.bytes.to_vec()];
+        let mut deploy = Signed::create(data, Box::new(Secp256k1), who.sk.clone()).unwrap();
+        let cosignature = Cosignature::sign(&deploy, &cosigner.sk, &Secp256k1.name()).unwrap();
+        deploy.data.cosignatures.push(cosignature);
+        deploy
+    }
+
+    /// A send of a term and a receive by a term pattern, in a region sealed
+    /// by the deployer and the cosigner together.
+    const JOINT_TERMS: &str = r#"new d(`rho:system:deployerId`), c(`rho:system:cosignerId:0`), s : SystemF in {
+        {% s!(SystemF:Term`k y`) | for (@SystemF:Term`${f} ${a}` <- s) { Nil } %}[d (*) c]
+    }"#;
+
+    /// The cosigner named only by the seal of a guard.
+    const GUARD_TERMS: &str = r#"new d(`rho:system:deployerId`), c(`rho:system:cosignerId:0`), s : SystemF, x in {
+        s!(SystemF:Term`k`) | x!(1) | for (@v <- x where {% v == 1 %}[c]) { Nil }
+    }"#;
+
+    fn data_at(number: i64, proposer: &Party) -> BlockData {
+        BlockData {
+            block_number: number,
+            seq_num: number as i32,
+            ..block_data(proposer)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_deploy_with_terms_that_names_a_second_wallet_has_it_reserved() {
+        let (alice, carol, proposer) = (party(), party(), party());
+        let (rm, genesis) = shard(&[(&alice, 100_000_000), (&carol, 100_000_000)]).await;
+        let executor = EnvelopeExecutor::new(rm.clone(), 2);
+
+        // The theory installed earlier in the same block: the deploys run
+        // side by side, so the term does not find it, but the gate reads the
+        // same two wallets.
+        let together = executor
+            .execute(
+                &genesis,
+                vec![
+                    install(1, &alice),
+                    cosigned_at(JOINT_TERMS, 2, &alice, &carol),
+                ],
+                data_at(1, &proposer),
+            )
+            .await
+            .expect("the block executes");
+        assert_eq!(together.gate.admitted(), vec![true, true]);
+        let same_block = together.gate.entries[1].commitments.clone();
+        assert_eq!(same_block.len(), 2);
+        assert!(!together.runs[0].failed, "the install runs");
+
+        // The theory installed in the block before.
+        let pre = together.settled_root.clone();
+        let played = executor
+            .execute(
+                &pre,
+                vec![cosigned_at(JOINT_TERMS, 3, &alice, &carol)],
+                data_at(2, &proposer),
+            )
+            .await
+            .expect("the block executes");
+        assert_eq!(played.gate.admitted(), vec![true]);
+        assert_eq!(played.merged, vec![true]);
+        assert!(!played.runs[0].failed, "the deploy with terms runs");
+
+        // classified the same way as in the block that installed the theory
+        let entry = &played.gate.entries[0];
+        assert_eq!(entry.commitments, same_block);
+        // no static bound: each wallet is committed the whole limit
+        let committed: Vec<_> = entry.commitments.iter().map(|c| &c.wallet).collect();
+        assert!(committed.contains(&&wallet(&alice)));
+        assert!(
+            committed.contains(&&wallet(&carol)),
+            "the cosigner is reserved"
+        );
+        assert!(entry.commitments.iter().all(|c| c.amount == LIMIT as u64));
+
+        // and the second wallet is charged for the region it sealed
+        let charges = &played.settlement.charges;
+        let carols: Vec<_> = charges
+            .iter()
+            .filter(|c| c.wallet == wallet(&carol))
+            .collect();
+        assert!(carols.iter().any(|c| c.comm_phlo == 1), "{carols:?}");
+        assert!(played.settlement.is_balanced());
+        let spent: u64 = carols.iter().map(|c| c.comm_rev + c.compute_rev).sum();
+        assert!(spent > 0);
+        assert_eq!(
+            balance(&rm, &played.settled_root, &carol).await,
+            balance(&rm, &pre, &carol).await - spent
+        );
+
+        let again = executor
+            .replay(
+                &pre,
+                played.processed.clone(),
+                &played.gate.entries,
+                data_at(2, &proposer),
+            )
+            .await
+            .expect("the block replays");
+        assert_eq!(again.settled_root, played.settled_root);
+        assert_eq!(again.settlement, played.settlement);
+    }
+
+    async fn played_and_replayed(term: &str, limit_check: bool) -> bool {
+        let (alice, carol, proposer) = (party(), party(), party());
+        let (rm, genesis) = shard(&[(&alice, 100_000_000), (&carol, 100_000_000)]).await;
+        let executor = EnvelopeExecutor::new(rm.clone(), 2);
+        let installed = executor
+            .execute(&genesis, vec![install(1, &alice)], data_at(1, &proposer))
+            .await
+            .expect("the block executes");
+        let pre = installed.settled_root.clone();
+        let played = executor
+            .execute(
+                &pre,
+                vec![cosigned_at(term, 3, &alice, &carol)],
+                data_at(2, &proposer),
+            )
+            .await
+            .expect("the block executes");
+        assert_eq!(played.gate.admitted(), vec![true]);
+        assert!(!played.runs[0].failed);
+        if limit_check {
+            let entry = &played.gate.entries[0];
+            assert!(entry.commitments.iter().all(|c| c.wallet != wallet(&carol)));
+            assert!(entry.commitments.iter().any(|c| c.wallet == wallet(&alice)));
+            assert!(entry.commitments.iter().all(|c| c.amount == LIMIT as u64));
+            assert!(played
+                .settlement
+                .charges
+                .iter()
+                .all(|c| c.wallet != wallet(&carol)));
+            let before = balance(&rm, &pre, &carol).await;
+            let after = balance(&rm, &played.settled_root, &carol).await;
+            assert!(after < before, "{before} {after}");
+        }
+        let again = executor
+            .replay(
+                &pre,
+                played.processed.clone(),
+                &played.gate.entries,
+                data_at(2, &proposer),
+            )
+            .await
+            .expect("the block replays");
+        again.settled_root == played.settled_root && again.settlement == played.settlement
+    }
+
+    #[tokio::test]
+    async fn a_cosigner_named_only_by_a_guards_seal_is_not_reserved_and_pays_through_the_meter() {
+        played_and_replayed(GUARD_TERMS, true).await;
+    }
+
+    #[tokio::test]
+    async fn a_where_guard_plays_and_replays_to_the_same_settlement() {
+        for term in [
+            r#"new x in { x!(1) | for (@v <- x where v == 1) { Nil } }"#,
+            r#"new x in { x!(2) | for (@v <- x where v == 1) { Nil } }"#,
+            r#"new d(`rho:system:deployerId`), x in {
+                 x!(1) | for (@v <- x where {% v == 1 %}[d]) { Nil } }"#,
+            GUARD_TERMS,
+        ] {
+            assert!(played_and_replayed(term, false).await, "{term}");
+        }
+    }
+}

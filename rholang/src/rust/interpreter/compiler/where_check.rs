@@ -200,6 +200,9 @@ pub fn where_guard<'a>(
     if !holds_a_condition(guard, variables) {
         return Ok(None);
     }
+    if theory_check::in_skeleton() {
+        return Ok(Some(theory_check::placeholder()));
+    }
     let refused = |theory: &str, ty: &str, problem: String, span: SourceSpan| {
         Err(theory_check::error(theory, ty, problem, span))
     };

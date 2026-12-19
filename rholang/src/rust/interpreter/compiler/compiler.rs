@@ -92,6 +92,20 @@ impl Compiler {
         })
     }
 
+    /// The skeleton of a program that uses typed channels or terms (G-1):
+    /// see `theory_check::as_skeleton`. For a program that uses neither it
+    /// is the compiled program. For the gate's reading of a deploy; never
+    /// to be run.
+    #[cfg(feature = "f1r3lang-ddl")]
+    pub fn source_to_skeleton_with_normalizer_env(
+        source: &str,
+        normalizer_env: HashMap<String, Par>,
+    ) -> Result<Par, InterpreterError> {
+        super::theory_check::as_skeleton(|| {
+            Self::source_to_adt_with_normalizer_env(source, normalizer_env)
+        })
+    }
+
     pub fn source_to_adt_with_normalizer_env(
         source: &str,
         normalizer_env: HashMap<String, Par>,
