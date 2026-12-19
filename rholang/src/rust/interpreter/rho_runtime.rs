@@ -276,6 +276,12 @@ pub trait RhoRuntime: HasCost {
         pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
         term_log: std::ops::Range<usize>,
     ) -> Result<Vec<SearchWork>, InterpreterError>;
+
+    async fn guard_replay(
+        &self,
+        pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+        term_log: std::ops::Range<usize>,
+    ) -> Result<i64, InterpreterError>;
 }
 
 /*
@@ -828,6 +834,32 @@ impl RhoRuntime for RhoRuntimeImpl {
         term_log: std::ops::Range<usize>,
     ) -> Result<Vec<SearchWork>, InterpreterError> {
         Ok(self.reducer.space.search_work(pre_state, term_log).await?)
+    }
+
+    async fn guard_replay(
+        &self,
+        pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+        term_log: std::ops::Range<usize>,
+    ) -> Result<i64, InterpreterError> {
+        if !self.seal_records() {
+            return Ok(0);
+        }
+        let debits = self.reducer.space.guard_replay(pre_state, term_log).await?;
+        let meter = self.reducer.funding.lock().map(|f| f.clone()).unwrap_or(None);
+        let mut total: i64 = 0;
+        for debit in debits {
+            let Some(record) =
+                super::guard::charge_on(meter.as_deref(), &debit.continuation, debit.phlo)
+            else {
+                return Err(InterpreterError::RSpaceError(rspace_plus_plus::rspace::errors::RSpaceError::SearchMismatch(format!(
+                    "the payer of a guard does not cover a recorded charge of {} phlo",
+                    debit.phlo
+                ))));
+            };
+            self.cost.comm_ledger().on_work_of(Some(&record), debit.phlo);
+            total = total.saturating_add(debit.phlo);
+        }
+        Ok(total)
     }
 }
 

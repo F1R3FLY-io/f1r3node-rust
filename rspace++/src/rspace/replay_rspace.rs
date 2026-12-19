@@ -34,6 +34,7 @@ use super::rspace_interface::{
     ContResult, ISpace, MaybeConsumeResult, MaybeProduceCandidate, MaybeProduceResult, RSpaceResult,
 };
 use super::search_charge::{self, GuardSize, ReceiveNote, SearchWork, TermOperations};
+use super::guard_walk::{self, GuardDebit, GuardTerm, ReceiveContent};
 use super::striped_locks::{self, ChannelLockGuard};
 use super::trace::Log;
 use super::trace::event::{COMM, Consume, Event, IOEvent, Produce};
@@ -77,6 +78,8 @@ pub struct ReplayRSpace<C, P, A, K> {
     channels: Arc<dashmap::DashMap<Blake2b256Hash, C>>,
     receives: Arc<dashmap::DashMap<Blake2b256Hash, ReceiveNote<C>>>,
     data_sizes: Arc<dashmap::DashMap<Blake2b256Hash, usize>>,
+    receive_content: Arc<dashmap::DashMap<Blake2b256Hash, ReceiveContent<C, P, K>>>,
+    data_content: Arc<dashmap::DashMap<Blake2b256Hash, A>>,
     logger: Arc<Mutex<Box<dyn RSpaceLogger<C, P, A, K>>>>,
     replay_waiting_continuations_estimate: Arc<AtomicI64>,
     // Fixed-size striped locks — mirrors the RSpace fix in rspace.rs (PR #72).
@@ -149,6 +152,7 @@ where
     A: Clone + Debug + Default + Serialize + 'static + Sync + Send,
     K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
+    fn heeds_starved_mark(&self) -> bool { false }
 }
 
 #[async_trait]
@@ -322,6 +326,13 @@ where
                 .iter()
                 .map(|ch| striped_locks::channel_hash(ch))
                 .collect();
+            self.receive_content
+                .entry(consume_ref.hash.clone())
+                .or_insert_with(|| ReceiveContent {
+                    channels: channels.clone(),
+                    patterns: patterns.clone(),
+                    continuation: continuation.clone(),
+                });
             let _lock_guard = self.consume_lock(&channel_hashes).await;
 
             metrics::counter!("replay_rspace.consume.calls", "source" => "rspace").increment(1);
@@ -354,6 +365,9 @@ where
         self.data_sizes
             .entry(produce_ref.hash.clone())
             .or_insert(size);
+        self.data_content
+            .entry(produce_ref.hash.clone())
+            .or_insert_with(|| data.clone());
         let _lock_guard = self.produce_lock(&channel).await;
         metrics::counter!("replay_rspace.produce.calls", "source" => "rspace").increment(1);
         let start = Instant::now();
@@ -431,6 +445,8 @@ where
         self.channels.clear();
         self.receives.clear();
         self.data_sizes.clear();
+        self.receive_content.clear();
+        self.data_content.clear();
         *self.rigged_log.lock().expect("rigged log lock") = log;
         Ok(())
     }
@@ -475,6 +491,70 @@ where
                 .collect(),
         };
         search_charge::walk_work(&*store, &operations, term)
+    }
+
+    async fn guard_replay(
+        &self,
+        pre_state: &SoftCheckpoint<C, P, A, K>,
+        term_log: std::ops::Range<usize>,
+    ) -> Result<Vec<GuardDebit<K>>, RSpaceError> {
+        let replay = {
+            let log = self.rigged_log.lock().expect("rigged log lock");
+            let term = log.get(term_log.clone()).ok_or_else(|| {
+                RSpaceError::SearchMismatch(format!(
+                    "the deploy's term logged events {}..{}, outside the {} the deploy logged",
+                    term_log.start,
+                    term_log.end,
+                    log.len()
+                ))
+            })?;
+            let history = self.get_history_repository();
+            let history_reader = history.get_history_reader(&history.root())?;
+            let store = HotStoreInstances::create_from_hs_and_hr(
+                pre_state.cache_snapshot.clone(),
+                history_reader.base(),
+            );
+            let content = GuardTerm {
+                channels: self
+                    .channels
+                    .iter()
+                    .map(|entry| (entry.key().clone(), entry.value().clone()))
+                    .collect(),
+                receives: self
+                    .receive_content
+                    .iter()
+                    .map(|entry| (entry.key().clone(), entry.value().clone()))
+                    .collect(),
+                data: self
+                    .data_content
+                    .iter()
+                    .map(|entry| (entry.key().clone(), entry.value().clone()))
+                    .collect(),
+            };
+            guard_walk::walk(&*store, self.matcher.as_ref().as_ref(), &content, term)?
+        };
+        let store = self.get_store();
+        for mark in replay.marks {
+            let waiting = store.get_continuations_arc(&mark.channels);
+            let Some((index, stored)) = waiting.iter().enumerate().find(|(_, wc)| {
+                wc.source.hash == mark.receive
+                    && self.matcher.is_starved(&wc.continuation) != mark.starved
+            }) else {
+                return Err(RSpaceError::SearchMismatch(format!(
+                    "receive {} is not waiting when its starved mark is set",
+                    mark.receive
+                )));
+            };
+            if let Some(marked) = self.matcher.marked_starved(&stored.continuation, mark.starved) {
+                let replaced = WaitingContinuation {
+                    continuation: marked,
+                    ..stored.as_ref().clone()
+                };
+                let _ = store.remove_continuation(&mark.channels, index as i32);
+                let _ = store.put_continuation(&mark.channels, replaced);
+            }
+        }
+        Ok(replay.debits)
     }
 
     async fn check_replay_data(&self) -> Result<(), RSpaceError> {
@@ -580,6 +660,8 @@ where
             channels: Arc::new(dashmap::DashMap::new()),
             receives: Arc::new(dashmap::DashMap::new()),
             data_sizes: Arc::new(dashmap::DashMap::new()),
+            receive_content: Arc::new(dashmap::DashMap::new()),
+            data_content: Arc::new(dashmap::DashMap::new()),
             logger: Arc::new(Mutex::new(Box::new(BasicLogger::new()))),
             replay_waiting_continuations_estimate: Arc::new(AtomicI64::new(0)),
             phase_a_locks: Self::new_striped_locks(),
@@ -613,6 +695,8 @@ where
             channels: Arc::new(dashmap::DashMap::new()),
             receives: Arc::new(dashmap::DashMap::new()),
             data_sizes: Arc::new(dashmap::DashMap::new()),
+            receive_content: Arc::new(dashmap::DashMap::new()),
+            data_content: Arc::new(dashmap::DashMap::new()),
             logger: Arc::new(Mutex::new(logger)),
             replay_waiting_continuations_estimate: Arc::new(AtomicI64::new(0)),
             phase_a_locks: Self::new_striped_locks(),

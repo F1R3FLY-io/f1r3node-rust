@@ -327,10 +327,22 @@ pub fn arrival_budget(continuation: &TaggedContinuation) -> GuardBudget {
 }
 
 pub fn charge(continuation: &TaggedContinuation, phlo: i64) -> bool {
+    let charged = charge_on(seal::meter().as_deref(), continuation, phlo);
+    if let Some(record) = &charged {
+        let _ = LEDGER.try_with(|cost| cost.comm_ledger().on_work_of(Some(record), phlo));
+    }
+    charged.is_some()
+}
+
+pub fn charge_on(
+    meter: Option<&MembraneMeter>,
+    continuation: &TaggedContinuation,
+    phlo: i64,
+) -> Option<SealRecord> {
     let Ok(Some(record)) = payer_record(continuation) else {
-        return false;
+        return None;
     };
-    if let Some(meter) = seal::meter() {
+    if let Some(meter) = meter {
         let price = record.price();
         if price > 0 && meter.gates(&record) {
             let owed = (phlo.max(0) as u64).saturating_mul(price);
@@ -339,12 +351,11 @@ pub fn charge(continuation: &TaggedContinuation, phlo: i64) -> bool {
                 .map(|wallet| (wallet.canonical_bytes(), owed))
                 .collect();
             if !meter.hold(&needs) {
-                return false;
+                return None;
             }
         }
     }
-    let _ = LEDGER.try_with(|cost| cost.comm_ledger().on_work_of(Some(&record), phlo));
-    true
+    Some(record)
 }
 
 pub fn charges(continuation: &TaggedContinuation) -> bool {
