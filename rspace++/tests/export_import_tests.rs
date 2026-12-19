@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use rspace_plus_plus::rspace::errors::RadixTreeError;
+use rspace_plus_plus::rspace::errors::{HistoryError, RadixTreeError, RootError};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::cold_store::{
     ContinuationsLeaf, DataLeaf, JoinsLeaf, PersistedData,
@@ -133,6 +133,46 @@ async fn export_and_import_of_one_page_should_works_correctly() {
 
     let end_point = space2.create_checkpoint().await.unwrap();
     assert_eq!(end_point.root, RadixHistory::empty_root_node_hash())
+}
+
+#[tokio::test]
+async fn a_reader_opens_on_an_imported_root_only_once_it_is_recorded() {
+    let (space1, exporter1, _, space2, _, importer2) = test_setup().await;
+    let channels = 50;
+    for i in 0..channels {
+        space1
+            .produce(format!("ch{}", i), format!("data{}", i), false)
+            .await
+            .unwrap();
+    }
+    let root = space1.create_checkpoint().await.unwrap().root;
+    let (history, data) = RSpaceExporterItems::get_history_and_data(
+        exporter1,
+        vec![(root.clone(), None)],
+        0,
+        100_000,
+    )
+    .unwrap();
+    let repo2 = space2.get_history_repository();
+
+    importer2.set_history_items(history.items);
+    assert!(
+        matches!(
+            repo2.get_history_reader(&root),
+            Err(HistoryError::RootError(RootError::RootNotFound(_)))
+        ),
+        "a root whose leaves have not arrived must not be readable"
+    );
+
+    importer2.set_data_items(data.items);
+    importer2.set_root(&root);
+    let reader = repo2
+        .get_history_reader(&root)
+        .expect("a recorded root is readable");
+    let base = reader.base();
+    for i in 0..channels {
+        assert_eq!(base.get_data(&format!("ch{}", i)).len(), 1);
+    }
 }
 
 #[tokio::test]

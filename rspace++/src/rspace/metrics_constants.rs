@@ -140,6 +140,7 @@ macro_rules! lock_site_metrics {
 lock_site_metrics!(ROOTS_LOCK_RESET_SITE, "roots_repository", "reset");
 lock_site_metrics!(ROOTS_LOCK_RECORD_ROOT_SITE, "roots_repository", "record_root");
 lock_site_metrics!(ROOTS_LOCK_CONTAINS_ROOT_SITE, "roots_repository", "contains_root");
+lock_site_metrics!(ROOTS_LOCK_READER_SITE, "roots_repository", "history_reader");
 lock_site_metrics!(HISTORY_LOCK_RESET_SITE, "current_history", "reset");
 lock_site_metrics!(HISTORY_LOCK_CHECKPOINT_SITE, "current_history", "checkpoint");
 lock_site_metrics!(HISTORY_LOCK_READER_SITE, "current_history", "history_reader");
