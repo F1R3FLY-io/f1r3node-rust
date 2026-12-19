@@ -6,9 +6,13 @@ use models::rhoapi::Par;
 use models::rust::normalizer_env::with_deployer_id;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::genesis::genesis_supply;
-use rholang::rust::interpreter::accounting::rev_stack::{HotStoreCells, RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{
+    HotStoreCells, RevAmount, RevStacks, WalletOwner,
+};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
-use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoNumber, RhoString, RhoTuple2};
+use rholang::rust::interpreter::rho_type::{
+    RhoBigInt, RhoBoolean, RhoNumber, RhoString, RhoTuple2,
+};
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
@@ -42,7 +46,7 @@ fn stacks(runtime: &RhoRuntimeImpl) -> RevStacks {
     RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap())
 }
 
-fn supply(runtime: &RhoRuntimeImpl) -> u64 {
+fn supply(runtime: &RhoRuntimeImpl) -> RevAmount {
     genesis_supply(&HotStoreCells(runtime.reducer.space.hot_store().unwrap())).unwrap()
 }
 
@@ -290,5 +294,201 @@ async fn a_genesis_handle_kept_past_genesis_is_refused_by_the_handler() {
     );
     assert!(take(&runtime, "out").await.is_empty());
     assert_eq!(stacks(&runtime).balance(&alice.owner).unwrap(), 0);
+    assert_eq!(supply(&runtime), 0);
+}
+
+fn pow2(bits: usize) -> RevAmount {
+    RevAmount::from_biguint(&(num_bigint::BigUint::from(1u8) << bits)).unwrap()
+}
+
+fn literal(amount: RevAmount) -> String {
+    match amount.to_i64() {
+        Some(small) => small.to_string(),
+        None => format!("{amount}n"),
+    }
+}
+
+fn genesis_call(command: &str, items: &[String], out: &str) -> String {
+    format!(
+        r#"new g(`rho:rev:genesis`) in {{ g!("{command}", [{}], "{out}") }}"#,
+        items.join(", ")
+    )
+}
+
+fn wallet_line(key: &Key, amount: &str) -> String { format!("(\"{}\", {amount})", key.address) }
+
+fn bond_line(key: &Key, amount: &str) -> String {
+    format!(
+        "(\"{}\".hexToBytes(), {amount})",
+        hex::encode(&key.pk.bytes)
+    )
+}
+
+async fn answer(runtime: &RhoRuntimeImpl, out: &str) -> (bool, Par) {
+    let reply = take(runtime, out).await;
+    assert_eq!(reply.len(), 1, "one answer on {out}");
+    let (ok, value) = RhoTuple2::unapply(&reply[0]).unwrap();
+    (RhoBoolean::unapply(&ok).unwrap(), value)
+}
+
+fn bond_of(runtime: &RhoRuntimeImpl, key: &Key) -> RevAmount {
+    rholang::rust::interpreter::accounting::rev_stack::bond::bond_balance(
+        std::sync::Arc::new(HotStoreCells(runtime.reducer.space.hot_store().unwrap())),
+        &key.pk.bytes,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn genesis_carries_wallets_and_bonds_above_the_signed_64_bit_bound_exactly() {
+    let runtime = runtime().await;
+    let _genesis = runtime.enter_genesis_phase();
+    let (genesis, alice, bob, v1, v2) = (key(), key(), key(), key(), key());
+    let five_tokens = RevAmount::from(5_000_000_000_000_000_000u64);
+    let above_i64 = RevAmount::from(i64::MAX as u64 + 1);
+    let above_u64 = RevAmount::from(u64::MAX as u128 + 1);
+    let wallets = genesis_call(
+        "mint",
+        &[
+            wallet_line(&alice, &literal(five_tokens)),
+            wallet_line(&bob, &literal(above_u64)),
+        ],
+        "w",
+    );
+    assert!(eval_as(&runtime, &genesis, &wallets).await.is_empty());
+    let (ok, _) = answer(&runtime, "w").await;
+    assert!(ok);
+    let bonds = genesis_call(
+        "bonds",
+        &[
+            bond_line(&v1, &literal(five_tokens)),
+            bond_line(&v2, &literal(above_i64)),
+        ],
+        "b",
+    );
+    assert!(eval_as(&runtime, &genesis, &bonds).await.is_empty());
+    let (ok, value) = answer(&runtime, "b").await;
+    assert!(ok);
+    let total = RevAmount::checked_sum([five_tokens, above_u64, five_tokens, above_i64]).unwrap();
+    assert_eq!(RhoBigInt::unapply(&value), Some(total.to_bigint()));
+    assert_eq!(RhoNumber::unapply(&value), None);
+
+    let stacks = stacks(&runtime);
+    assert_eq!(stacks.balance(&alice.owner).unwrap(), five_tokens);
+    assert_eq!(stacks.balance(&bob.owner).unwrap(), above_u64);
+    assert_eq!(bond_of(&runtime, &v1), five_tokens);
+    assert_eq!(bond_of(&runtime, &v2), above_i64);
+    assert_eq!(supply(&runtime), total);
+    assert!(
+        five_tokens.checked_add(five_tokens).unwrap() > RevAmount::from(i64::MAX as u64),
+        "five tokens in a wallet and five in a bond pass the old bound together"
+    );
+}
+
+#[tokio::test]
+async fn genesis_reaches_a_supply_of_exactly_two_to_the_256_minus_one() {
+    let runtime = runtime().await;
+    let _genesis = runtime.enter_genesis_phase();
+    let (genesis, alice, bob, v1) = (key(), key(), key(), key());
+    let half = pow2(255);
+    let rest = RevAmount::MAX.checked_sub(half).unwrap();
+    let wallets = genesis_call("mint", &[wallet_line(&alice, &literal(half))], "w");
+    assert!(eval_as(&runtime, &genesis, &wallets).await.is_empty());
+    assert!(answer(&runtime, "w").await.0);
+    let bonds = genesis_call("bonds", &[bond_line(&v1, &literal(rest))], "b");
+    assert!(eval_as(&runtime, &genesis, &bonds).await.is_empty());
+    let (ok, value) = answer(&runtime, "b").await;
+    assert!(ok);
+    assert_eq!(RhoBigInt::unapply(&value), Some(RevAmount::MAX.to_bigint()));
+    assert_eq!(supply(&runtime), RevAmount::MAX);
+    assert_eq!(stacks(&runtime).balance(&alice.owner).unwrap(), half);
+    assert_eq!(bond_of(&runtime, &v1), rest);
+
+    let one_more = genesis_call("mint", &[wallet_line(&bob, "1")], "over");
+    assert!(eval_as(&runtime, &genesis, &one_more).await.is_empty());
+    assert!(!answer(&runtime, "over").await.0);
+    assert_eq!(stacks(&runtime).balance(&bob.owner).unwrap(), 0);
+    assert_eq!(supply(&runtime), RevAmount::MAX);
+}
+
+#[tokio::test]
+async fn genesis_refuses_an_overflowing_supply_before_it_writes_anything() {
+    let half = pow2(255);
+    let cases: [(&str, bool); 3] = [("wallets", true), ("bonds", false), ("combined", true)];
+    for (case, wallets_first) in cases {
+        let runtime = runtime().await;
+        let _genesis = runtime.enter_genesis_phase();
+        let (genesis, alice, bob, v1, v2) = (key(), key(), key(), key(), key());
+        let refused = match case {
+            "wallets" => genesis_call(
+                "mint",
+                &[
+                    wallet_line(&alice, &literal(half)),
+                    wallet_line(&bob, &literal(half)),
+                ],
+                "out",
+            ),
+            "bonds" => genesis_call(
+                "bonds",
+                &[
+                    bond_line(&v1, &literal(half)),
+                    bond_line(&v2, &literal(half)),
+                ],
+                "out",
+            ),
+            _ => {
+                let first = genesis_call("mint", &[wallet_line(&alice, &literal(half))], "first");
+                assert!(eval_as(&runtime, &genesis, &first).await.is_empty());
+                assert!(answer(&runtime, "first").await.0);
+                genesis_call("bonds", &[bond_line(&v1, &literal(half))], "out")
+            }
+        };
+        assert!(
+            eval_as(&runtime, &genesis, &refused).await.is_empty(),
+            "{case}"
+        );
+        assert!(!answer(&runtime, "out").await.0, "{case}");
+        let expected = if case == "combined" {
+            half
+        } else {
+            RevAmount::ZERO
+        };
+        assert_eq!(supply(&runtime), expected, "{case}");
+        assert_eq!(
+            stacks(&runtime).balance(&alice.owner).unwrap(),
+            if wallets_first && case == "combined" {
+                half
+            } else {
+                RevAmount::ZERO
+            },
+            "{case}"
+        );
+        assert_eq!(stacks(&runtime).balance(&bob.owner).unwrap(), 0, "{case}");
+        assert_eq!(bond_of(&runtime, &v1), 0, "{case}");
+        assert_eq!(bond_of(&runtime, &v2), 0, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn genesis_refuses_negative_and_too_wide_amounts() {
+    let runtime = runtime().await;
+    let _genesis = runtime.enter_genesis_phase();
+    let (genesis, alice, v1) = (key(), key(), key());
+    let too_wide = format!("{}n", RevAmount::MAX.to_biguint() + 1u8);
+    for (i, amount) in ["-1", "-1n", "0", "0n", too_wide.as_str()]
+        .iter()
+        .enumerate()
+    {
+        let out = format!("w{i}");
+        let term = genesis_call("mint", &[wallet_line(&alice, amount)], &out);
+        assert!(eval_as(&runtime, &genesis, &term).await.is_empty());
+        assert!(!answer(&runtime, &out).await.0, "{amount}");
+        let out = format!("b{i}");
+        let term = genesis_call("bonds", &[bond_line(&v1, amount)], &out);
+        assert!(eval_as(&runtime, &genesis, &term).await.is_empty());
+        assert!(!answer(&runtime, &out).await.0, "{amount}");
+    }
+    assert_eq!(stacks(&runtime).balance(&alice.owner).unwrap(), 0);
+    assert_eq!(bond_of(&runtime, &v1), 0);
     assert_eq!(supply(&runtime), 0);
 }

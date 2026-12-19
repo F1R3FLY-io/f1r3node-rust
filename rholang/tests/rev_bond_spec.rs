@@ -7,7 +7,9 @@ use models::rust::normalizer_env::with_deployer_id;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::bond::{bond_balance, bond_owner};
 use rholang::rust::interpreter::accounting::rev_stack::compute::compute_wallet_owner;
-use rholang::rust::interpreter::accounting::rev_stack::{HotStoreCells, RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{
+    HotStoreCells, RevAmount, RevStacks, WalletOwner,
+};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoString, RhoTuple2};
 use rholang::rust::interpreter::system_processes::DeployData;
@@ -81,7 +83,9 @@ fn cells(runtime: &RhoRuntimeImpl) -> std::sync::Arc<HotStoreCells> {
 async fn a_deployer_bonds_its_own_rev_natively() {
     let (runtime, _) = runtimes().await;
     let alice = key();
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
     let term = r#"new b(`rho:rev:bond`), deployerId(`rho:system:deployerId`) in {
                     b!("bond", (*deployerId, 300), "out")
                   }"#;
@@ -106,7 +110,7 @@ async fn only_a_holder_of_the_bond_admin_name_can_release_or_slash_a_bond() {
     let (runtime, _) = runtimes().await;
     let (alice, mallory) = (key(), key());
     stacks(&runtime)
-        .deposit(&bond_owner(&alice.pk.bytes), 500)
+        .deposit(&bond_owner(&alice.pk.bytes), RevAmount::from(500u64))
         .unwrap();
     let pk = hex::encode(&alice.pk.bytes);
 

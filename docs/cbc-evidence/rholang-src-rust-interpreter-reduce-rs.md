@@ -11,6 +11,8 @@ Claim:
 
 ```json
 {
+  "schema": "cbc-claim/v1",
+  "claim_id": "PR1322-SEAL-INTERNING",
   "artifact": {
     "path": "rholang/src/rust/interpreter/reduce.rs",
     "commit": "d4d0023db8",
@@ -38,5 +40,43 @@ Claim:
     "claim": null
   },
   "evidence_files": {}
+}
+```
+
+
+## Claim CLAIM-REV-AMOUNT-256-001
+
+```json
+{
+  "artifact": {
+    "path": "rholang/src/rust/interpreter/reduce.rs",
+    "commit": "e5b7a5ddf",
+    "id": "rholang-src-rust-interpreter-reduce-rs"
+  },
+  "claim": "CLAIM-REV-AMOUNT-256-001 (docs/claims/rev-amount-uint256.md), stack payment part: stack_payees counts one RevAmount unit for each cost signature of a payee, and pay_stacks_from adds the units with checked_sum. The total is the exact sum, or the payment is refused before it writes a cell. For each payee list, the units and the total are the same as with the u64 arithmetic before the change.",
+  "adapter": "embedded",
+  "status": "pending",
+  "evidence": {
+    "kind": "property-and-regression-tests",
+    "ref": "docs/work-logs/task-rev-amount-cbc-evidence-2026-12-15.md",
+    "counterexample": null,
+    "detail": "Binding tier only. New rev_stack tests compile amount_literal for 0, 2^256 - 1, 2^k - 1, 2^k, and 2^k + 1 (k = 1, 32, 63, 64, 127, 128, 160, 192, 255) and for random 256-bit amounts, and require amount_par, amount_arg, and stored_amount to give the same amount. Property tests compare checked_sum and saturating_add with BigUint addition. v6_genesis_wallets_spec (5), rev_genesis_spec (14), and signed_region_spec (13) pass. Mutants (a literal without the n suffix, two units for a repeated signature) fail these tests. No TLA+ model, Rocq theorem, or Kani harness covers the claim. Sampled tests do not cover the whole amount domain."
+  },
+  "waiver": null,
+  "verified_at": null,
+  "claim_id": "CLAIM-REV-AMOUNT-256-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "c1c7df95-dd74-431f-8945-015b1da2e922",
+  "inputs": {
+    "artifact": "rholang/src/rust/interpreter/reduce.rs",
+    "source_sha256": "ef05096be13e6add410abc1b2914b925183817afd98266af3324cd89c185a97b",
+    "claim": {
+      "path": "docs/claims/rev-amount-uint256.md",
+      "sha256": "3ef54a3ca060316c46e440da74804ea40ad3a8f5c76a7b597fe016ff516bb95f"
+    }
+  },
+  "evidence_files": {
+    "docs/work-logs/task-rev-amount-cbc-evidence-2026-12-15.md": "d29626729d99fe0f6cfdcd1b0ac061ef936a66b626fe071909d0c1fe6cf6cda6"
+  }
 }
 ```

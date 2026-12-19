@@ -12,7 +12,7 @@ use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::rust::block::state_hash::StateHash;
-use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use crate::util::genesis_builder::GenesisBuilder;
@@ -80,7 +80,11 @@ fn metered(comms: u64, compute: u64) -> EnvelopeRun {
 }
 
 async fn balance(rm: &RuntimeManager, root: &StateHash, who: &Party) -> u64 {
-    read_wallet_balance(rm, root, &who.owner).await.unwrap()
+    read_wallet_balance(rm, root, &who.owner)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -223,6 +227,8 @@ async fn compute_wallet(rm: &RuntimeManager, root: &StateHash) -> u64 {
         std::sync::Arc::new(cells),
     )
     .unwrap()
+    .to_u64()
+    .unwrap()
 }
 
 #[tokio::test]
@@ -332,7 +338,7 @@ async fn settlement_releases_unspent_commitments_and_conserves_the_supply() {
         let audit = audit(std::sync::Arc::new(cells), &wallets).unwrap();
         assert_eq!(audit.legacy_bonds, 0);
         assert!(bonds > 0);
-        assert_eq!(audit.supply as u128, 200_000 + bonds);
+        assert_eq!(audit.supply, RevAmount::from(200_000 + bonds));
         assert!(audit.conserved(), "{audit:?}");
     }
 }
@@ -348,8 +354,16 @@ async fn a_chain_of_moves_in_one_run_settles_in_any_order() {
     let reader = StoreReader::at(&rm, &pre).await.unwrap();
     let gate = gate_block(&reader, &PhloLimitDemand, &inputs).unwrap();
     let journal = vec![
-        JournalEntry::transfer(bob.owner.clone(), carol.owner.clone(), 40),
-        JournalEntry::transfer(alice.owner.clone(), bob.owner.clone(), 40),
+        JournalEntry::transfer(
+            bob.owner.clone(),
+            carol.owner.clone(),
+            RevAmount::from(40u64),
+        ),
+        JournalEntry::transfer(
+            alice.owner.clone(),
+            bob.owner.clone(),
+            RevAmount::from(40u64),
+        ),
     ];
     let mut settled_roots = Vec::new();
     for order in [journal.clone(), journal.into_iter().rev().collect()] {

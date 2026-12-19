@@ -7,12 +7,13 @@ use models::rhoapi::{GPrivate, GUnforgeable, ListParWithRandom, Par};
 use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::trace::event::Produce;
 
+use super::amount::{amount_par, positive_amount_arg, stored_amount};
 use super::bond::bond_owner;
 use super::hooks::{install_genesis_hooks, HookAuthority};
 use super::native::RhoHotStore;
 use super::ops::{CellStore, HotStoreCells, RevStacks};
 use super::owner::WalletOwner;
-use super::{RevAmount, RevStackError, MAX_AMOUNT};
+use super::{RevAmount, RevStackError};
 use crate::rust::interpreter::rho_type::{
     RhoBoolean, RhoByteArray, RhoList, RhoNumber, RhoString, RhoTuple2,
 };
@@ -38,7 +39,7 @@ pub fn supply_channel() -> Par {
 pub fn genesis_supply(store: &dyn CellStore) -> Result<RevAmount, RevStackError> {
     let data = store.get_data(&supply_channel());
     match data.as_slice() {
-        [] => Ok(0),
+        [] => Ok(RevAmount::ZERO),
         [datum] => supply_amount(datum).ok_or_else(|| {
             RevStackError::CorruptWallet("the genesis supply datum is malformed".into())
         }),
@@ -61,7 +62,7 @@ pub fn legacy_bonds_channel() -> Par {
 pub fn legacy_bonds(store: &dyn CellStore) -> Result<RevAmount, RevStackError> {
     let data = store.get_data(&legacy_bonds_channel());
     match data.as_slice() {
-        [] => Ok(0),
+        [] => Ok(RevAmount::ZERO),
         [datum] => supply_amount(datum).ok_or_else(|| {
             RevStackError::CorruptWallet("the legacy bond datum is malformed".into())
         }),
@@ -76,12 +77,12 @@ pub fn mint_bonds(
     bonds: &[(Vec<u8>, RevAmount)],
 ) -> Result<RevAmount, RevStackError> {
     let stacks = RevStacks::new(store.clone());
-    let mut total: RevAmount = 0;
+    let mut total = RevAmount::ZERO;
     for (pk, stake) in bonds {
-        if *stake == 0 || *stake > MAX_AMOUNT {
+        if stake.is_zero() {
             return Err(RevStackError::InvalidAmount(*stake));
         }
-        if stacks.balance(&bond_owner(pk))? > 0 {
+        if !stacks.balance(&bond_owner(pk))?.is_zero() {
             return Err(RevStackError::CorruptWallet(
                 "a genesis bond is already minted".into(),
             ));
@@ -118,16 +119,16 @@ pub fn mint(
     store: Arc<dyn CellStore>,
     lines: &[(WalletOwner, RevAmount)],
 ) -> Result<RevAmount, RevStackError> {
-    let mut batch: RevAmount = 0;
+    let mut batch = RevAmount::ZERO;
     let mut per_wallet: BTreeMap<Vec<u8>, (WalletOwner, RevAmount)> = BTreeMap::new();
     for (owner, amount) in lines {
-        if *amount == 0 || *amount > MAX_AMOUNT {
+        if amount.is_zero() {
             return Err(RevStackError::InvalidAmount(*amount));
         }
         batch = add(batch, *amount)?;
         let entry = per_wallet
             .entry(owner.canonical_bytes())
-            .or_insert_with(|| (owner.clone(), 0));
+            .or_insert_with(|| (owner.clone(), RevAmount::ZERO));
         entry.1 = add(entry.1, *amount)?;
     }
     let before = genesis_supply(store.as_ref())?;
@@ -151,14 +152,14 @@ pub fn handle(store: Option<RhoHotStore>, command: &str, arg: &Par) -> Option<Pa
             let store = store.ok_or_else(|| "native REV layer unavailable".to_string())?;
             let cells: Arc<dyn CellStore> = Arc::new(HotStoreCells(store));
             mint(cells, &lines)
-                .map(|supply| RhoNumber::create_par(supply as i64))
+                .map(amount_par)
                 .map_err(|e| e.to_string())
         }),
         "bonds" => bonds_args(arg).and_then(|bonds| {
             let store = store.ok_or_else(|| "native REV layer unavailable".to_string())?;
             let cells: Arc<dyn CellStore> = Arc::new(HotStoreCells(store));
             mint_bonds(cells, &bonds)
-                .map(|supply| RhoNumber::create_par(supply as i64))
+                .map(amount_par)
                 .map_err(|e| e.to_string())
         }),
         "hooks" => hooks_args(arg).and_then(|authority| {
@@ -187,10 +188,9 @@ fn mint_args(arg: &Par) -> Result<Vec<(WalletOwner, RevAmount)>, String> {
             let (address, amount) = RhoTuple2::unapply(item).ok_or_else(|| usage.to_string())?;
             let address = RhoString::unapply(&address).ok_or_else(|| usage.to_string())?;
             let owner = WalletOwner::from_address(&address).map_err(|e| e.to_string())?;
-            let amount = RhoNumber::unapply(&amount)
-                .filter(|a| *a > 0)
+            let amount = positive_amount_arg(&amount)
                 .ok_or_else(|| "a genesis amount must be positive".to_string())?;
-            Ok((owner, amount as RevAmount))
+            Ok((owner, amount))
         })
         .collect()
 }
@@ -203,10 +203,9 @@ fn bonds_args(arg: &Par) -> Result<Vec<(Vec<u8>, RevAmount)>, String> {
         .map(|item| {
             let (pk, stake) = RhoTuple2::unapply(item).ok_or_else(|| usage.to_string())?;
             let pk = RhoByteArray::unapply(&pk).ok_or_else(|| usage.to_string())?;
-            let stake = RhoNumber::unapply(&stake)
-                .filter(|s| *s > 0)
+            let stake = positive_amount_arg(&stake)
                 .ok_or_else(|| "a genesis stake must be positive".to_string())?;
-            Ok((pk, stake as RevAmount))
+            Ok((pk, stake))
         })
         .collect()
 }
@@ -229,16 +228,14 @@ fn hooks_args(arg: &Par) -> Result<HookAuthority, String> {
 }
 
 fn add(a: RevAmount, b: RevAmount) -> Result<RevAmount, RevStackError> {
-    a.checked_add(b)
-        .filter(|t| *t <= MAX_AMOUNT)
-        .ok_or(RevStackError::Overflow)
+    a.checked_add(b).ok_or(RevStackError::Overflow)
 }
 
 fn make_supply_datum(channel: &Par, amount: RevAmount) -> Datum<ListParWithRandom> {
     let a = ListParWithRandom {
         pars: vec![RhoTuple2::create_par((
             RhoString::create_par(SUPPLY_TAG.to_string()),
-            RhoNumber::create_par(amount as i64),
+            amount_par(amount),
         ))],
         random_state: Vec::new(),
         seal: None,
@@ -264,7 +261,5 @@ fn supply_amount(datum: &Datum<ListParWithRandom>) -> Option<RevAmount> {
     if RhoString::unapply(&tag)?.as_str() != SUPPLY_TAG {
         return None;
     }
-    RhoNumber::unapply(&amount)
-        .filter(|a| *a >= 0)
-        .map(|a| a as RevAmount)
+    stored_amount(&amount)
 }

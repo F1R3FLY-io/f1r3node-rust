@@ -40,12 +40,12 @@ in {
                     for (@(_, native) <- nativeCh) {
                       new admittedCh, admit in {
                         contract admit(@(amount, handleCh), @(s, total), r) = {
-                          if (total + amount <= native) {
+                          if (total + amount <= native.toBigInt()) {
                             new handleOfCh in {
                               RevBondAdmin!("handleOf", pk, *handleOfCh) |
                               for (@(_, handle) <- handleOfCh) {
                                 @handleCh!((true, handle)) |
-                                r!((s.set("allBonds", s.get("allBonds").set(pk, s.get("allBonds").getOrElse(pk, 0) + amount)),
+                                r!((s.set("allBonds", s.get("allBonds").set(pk, s.get("allBonds").getOrElse(pk, 0n) + amount)),
                                     total + amount))
                               }
                             }
@@ -55,16 +55,16 @@ in {
                           }
                         } |
                         new withdrawingCh, sumOne in {
-                          @ListOps!("fold", current.get("releases").toList(), 0, *sumOne, *withdrawingCh) |
-                          contract sumOne(@(_, entry), @sum, sumCh) = { sumCh!(sum + entry.getOrElse(pk, 0)) } |
+                          @ListOps!("fold", current.get("releases").toList(), 0n, *sumOne, *withdrawingCh) |
+                          contract sumOne(@(_, entry), @sum, sumCh) = { sumCh!(sum + entry.getOrElse(pk, 0n)) } |
                           for (@withdrawing <- withdrawingCh) {
-                            @ListOps!("fold", pendings, (current, current.get("allBonds").getOrElse(pk, 0) + withdrawing), *admit, *admittedCh)
+                            @ListOps!("fold", pendings, (current, current.get("allBonds").getOrElse(pk, 0n) + withdrawing), *admit, *admittedCh)
                           }
                         } |
                         for (@(s, total) <- admittedCh) {
-                          if (native > total) {
+                          if (native.toBigInt() > total) {
                             new releaseCh in {
-                              RevBondAdmin!("release", (pk, native - total), *releaseCh) |
+                              RevBondAdmin!("release", (pk, native.toBigInt() - total), *releaseCh) |
                               for (_ <- releaseCh) { retCh!(s) }
                             }
                           } else {
@@ -143,9 +143,9 @@ in {
                         resultCh!(state, (false, "This bond receipt is already spent."))
                       } else if (state.get("allBonds").contains(userPk)) {
                         resultCh!(state, (false, "Public key is already bonded."))
-                      } else if (not (amount matches Int)) {
-                        resultCh!(state, (false, "Bond amount must be an Int."))
-                      } else if (amount <= 0) {
+                      } else if (not (amount matches Int) and not (amount matches BigInt)) {
+                        resultCh!(state, (false, "Bond amount must be an Int or a BigInt."))
+                      } else if (amount.toBigInt() <= 0n) {
                         resultCh!(state, (false, "Bond amount must be positive."))
                       } else if (amount.toBigInt() < $$minimumBond$$n) {
                         resultCh!(state, (false, "Bond is less than minimum!"))
@@ -154,7 +154,7 @@ in {
                       } else {
                         resultCh!(state.set("pendingBonds",
                                             state.get("pendingBonds").set(userPk,
-                                              state.get("pendingBonds").getOrElse(userPk, []) ++ [(amount, *handleCh)]))
+                                              state.get("pendingBonds").getOrElse(userPk, []) ++ [(amount.toBigInt(), *handleCh)]))
                                        .set("spentReceipts", state.get("spentReceipts").add(receipt)),
                                   (true, Nil))
                       }
@@ -215,7 +215,7 @@ in {
                       new slashCh in {
                         match invalidBlocks.get(blockHash) {
                           validator => {
-                            if (state.get("allBonds").getOrElse(validator, 0) <= 0) {
+                            if (state.get("allBonds").getOrElse(validator, 0n) <= 0n) {
                               stateUpdateCh!(state, (true, Nil))
                             } else {
                               RevBondAdmin!("slash", validator, *slashCh) |
@@ -223,7 +223,7 @@ in {
                                 match slashResult {
                                   (true, _) => {
                                     stateUpdateCh!(state
-                                      .set("allBonds", state.get("allBonds").set(validator, 0))
+                                      .set("allBonds", state.get("allBonds").set(validator, 0n))
                                       .set("activeValidators", state.get("activeValidators").delete(validator))
                                       .set("committedRewards", state.get("committedRewards").delete(validator)),
                                       (true, Nil))
@@ -317,7 +317,7 @@ in {
                                     }
                                   } |
                                   contract release(@(pk, bonds)) = {
-                                    if (bonds <= 0) {
+                                    if (bonds <= 0n) {
                                       resultsCh!((pk, true, bonds))
                                     } else {
                                       new releaseCh in {
@@ -338,7 +338,7 @@ in {
                                     } else {
                                       for (@(pk, ok, bonds) <- resultsCh) {
                                         if (ok) { collect!(remaining - 1, failed) }
-                                        else    { collect!(remaining - 1, failed.set(pk, failed.getOrElse(pk, 0) + bonds)) }
+                                        else    { collect!(remaining - 1, failed.set(pk, failed.getOrElse(pk, 0n) + bonds)) }
                                       }
                                     }
                                   } |

@@ -149,7 +149,11 @@ async fn run_record(
 }
 
 async fn balance(rm: &RuntimeManager, root: &StateHash, owner: &WalletOwner) -> u64 {
-    read_wallet_balance(rm, root, owner).await.unwrap()
+    read_wallet_balance(rm, root, owner)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap()
 }
 
 struct Close {

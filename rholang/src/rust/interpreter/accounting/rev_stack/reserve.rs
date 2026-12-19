@@ -4,11 +4,12 @@ use models::rhoapi::{GPrivate, GUnforgeable, ListParWithRandom, Par};
 use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::trace::event::Produce;
 
+use super::amount::{amount_par, stored_amount};
 use super::channel::wallet_channel_id;
 use super::ops::CellStore;
 use super::owner::WalletOwner;
-use super::{RevAmount, RevStackError, MAX_AMOUNT};
-use crate::rust::interpreter::rho_type::{RhoNumber, RhoString, RhoTuple2};
+use super::{RevAmount, RevStackError};
+use crate::rust::interpreter::rho_type::{RhoString, RhoTuple2};
 
 pub const RESERVATION_DOMAIN: &[u8] = b"f1r3fly/rev-stack/reservation/v1";
 
@@ -54,18 +55,13 @@ pub fn set_reservation(
     if reservation == Reservation::default() {
         return Ok(());
     }
-    for amount in [reservation.visible, reservation.held] {
-        if amount > MAX_AMOUNT {
-            return Err(RevStackError::InvalidAmount(amount));
-        }
-    }
     let channel = reservation_channel(owner);
     let a = ListParWithRandom {
         pars: vec![RhoTuple2::create_par((
             RhoString::create_par(RESERVATION_TAG.to_string()),
             RhoTuple2::create_par((
-                RhoNumber::create_par(reservation.visible as i64),
-                RhoNumber::create_par(reservation.held as i64),
+                amount_par(reservation.visible),
+                amount_par(reservation.held),
             )),
         ))],
         random_state: Vec::new(),
@@ -104,7 +100,7 @@ fn decode(datum: &Datum<ListParWithRandom>) -> Option<Reservation> {
     }
     let (visible, held) = RhoTuple2::unapply(&value)?;
     Some(Reservation {
-        visible: RevAmount::try_from(RhoNumber::unapply(&visible)?).ok()?,
-        held: RevAmount::try_from(RhoNumber::unapply(&held)?).ok()?,
+        visible: stored_amount(&visible)?,
+        held: stored_amount(&held)?,
     })
 }

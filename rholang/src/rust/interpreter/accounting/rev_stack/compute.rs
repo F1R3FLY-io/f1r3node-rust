@@ -49,7 +49,7 @@ pub fn charge_recorded_work(
     >,
 ) -> Result<RevAmount, RevStackError> {
     let stacks = RevStacks::new(store.clone());
-    let mut charged: RevAmount = 0;
+    let mut charged = RevAmount::ZERO;
     for (surface, phlo) in work {
         let Some(surface) = surface else { continue };
         let Some(owner) = WalletOwner::from_canonical_bytes(&surface.owner) else {
@@ -59,8 +59,8 @@ pub fn charge_recorded_work(
             .checked_mul(surface.phlo_price)
             .ok_or(RevStackError::InvalidAmount(RevAmount::MAX))?;
         for payer in super::seal::purse_of(&owner) {
-            let drawn = owed;
-            if drawn == 0 {
+            let drawn = RevAmount::from(owed);
+            if drawn.is_zero() {
                 continue;
             }
             stacks.spend(&payer, drawn)?;

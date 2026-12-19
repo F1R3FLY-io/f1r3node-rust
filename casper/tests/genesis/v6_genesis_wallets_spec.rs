@@ -8,10 +8,11 @@ use casper::rust::v6::genesis_wallets::{
 use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
-use rholang::rust::interpreter::accounting::rev_stack::{WalletOwner, MAX_AMOUNT};
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoNumber};
 use rholang::rust::interpreter::system_processes::BlockData;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
+use shared::rust::token_amount::TokenAmount;
 
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_runtime_manager;
@@ -32,6 +33,14 @@ fn fresh_vault(initial_balance: u128) -> Vault {
         vault_address: VaultAddress::from_public_key(&pk).unwrap(),
         initial_balance: shared::rust::token_amount::TokenAmount::new((initial_balance).into())
             .unwrap(),
+    }
+}
+
+fn token_vault(initial_balance: TokenAmount) -> Vault {
+    let (_, pk) = Secp256k1.new_key_pair();
+    Vault {
+        vault_address: VaultAddress::from_public_key(&pk).unwrap(),
+        initial_balance,
     }
 }
 
@@ -141,14 +150,12 @@ async fn a_v6_genesis_holds_wallets_txt_on_native_stacks() {
     assert_eq!(wallets_supply(&vaults).unwrap(), expected);
     let bonds = bonds_total(&genesis.proof_of_stake).unwrap();
     assert!(bonds > 0);
+    let total = RevAmount::from(expected).checked_add(bonds).unwrap();
     assert_eq!(
         genesis_supply_of(&vaults, &genesis.proof_of_stake).unwrap(),
-        expected + bonds
+        total
     );
-    assert_eq!(
-        read_genesis_supply(&rm, post).await.unwrap(),
-        expected + bonds
-    );
+    assert_eq!(read_genesis_supply(&rm, post).await.unwrap(), total);
     assert_eq!(read_legacy_bonds(&rm, post).await.unwrap(), 0);
     for v in &genesis.proof_of_stake.validators {
         assert_eq!(
@@ -174,11 +181,13 @@ async fn a_v6_genesis_holds_wallets_txt_on_native_stacks() {
             .unwrap(),
         0
     );
-    let mut held = 0;
+    let mut held = RevAmount::from(1_005u64 + 250);
     for v in vaults.iter().take(230) {
-        held += read_wallet_balance(&rm, post, &owner(v)).await.unwrap();
+        held = held
+            .checked_add(read_wallet_balance(&rm, post, &owner(v)).await.unwrap())
+            .unwrap();
     }
-    assert_eq!(held + 1_005 + 250, expected);
+    assert_eq!(held, expected);
 
     for (v, held) in [(&alice, 1_005), (&bob, 250)] {
         assert_eq!(
@@ -222,21 +231,90 @@ async fn a_legacy_genesis_mints_no_native_stacks() {
 #[tokio::test]
 async fn a_v6_genesis_refuses_a_supply_beyond_the_largest_amount() {
     let rm = runtime_manager().await;
-    let too_big = parameters(PROTOCOL_V7, vec![fresh_vault(MAX_AMOUNT as u128 + 1)]);
-    assert!(
-        Genesis::create_genesis_block_with_policy(&rm, &too_big, Some(&policy()))
-            .await
-            .is_err()
-    );
-    let overflow = parameters(PROTOCOL_V7, vec![
-        fresh_vault(MAX_AMOUNT as u128),
+    let wallets_overflow = parameters(PROTOCOL_V7, vec![
+        token_vault(TokenAmount::max()),
         fresh_vault(1),
     ]);
-    assert!(
-        Genesis::create_genesis_block_with_policy(&rm, &overflow, Some(&policy()))
-            .await
-            .is_err()
+    let mut bonds_overflow = parameters(PROTOCOL_V7, vec![fresh_vault(1)]);
+    for v in bonds_overflow.proof_of_stake.validators.iter_mut() {
+        v.stake = TokenAmount::max();
+    }
+    let combined_overflow = parameters(PROTOCOL_V7, vec![token_vault(TokenAmount::max())]);
+    for genesis in [&wallets_overflow, &bonds_overflow, &combined_overflow] {
+        assert!(genesis_supply_of(&genesis.vaults, &genesis.proof_of_stake).is_err());
+        assert!(
+            Genesis::create_genesis_block_with_policy(&rm, genesis, Some(&policy()))
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_v6_genesis_at_18_decimals_holds_wallets_and_bonds_past_the_signed_64_bit_bound() {
+    let rm = runtime_manager().await;
+    let token = 1_000_000_000_000_000_000u128;
+    let alice = fresh_vault(5 * token);
+    let whale = fresh_vault(u64::MAX as u128 + 7);
+    let mut genesis = parameters(PROTOCOL_V7, vec![alice.clone(), whale.clone()]);
+    genesis.native_token_decimals = 18;
+    for v in genesis.proof_of_stake.validators.iter_mut() {
+        v.stake = TokenAmount::new((5 * token).into()).unwrap();
+    }
+    let bonds = bonds_total(&genesis.proof_of_stake).unwrap();
+    let expected = RevAmount::from(5 * token)
+        .checked_add(RevAmount::from(u64::MAX as u128 + 7))
+        .and_then(|w| w.checked_add(bonds))
+        .unwrap();
+    assert!(RevAmount::from(10 * token) > RevAmount::from(i64::MAX as u64));
+    assert_eq!(
+        genesis_supply_of(&genesis.vaults, &genesis.proof_of_stake).unwrap(),
+        expected
     );
+
+    let block = Genesis::create_genesis_block_with_policy(&rm, &genesis, Some(&policy()))
+        .await
+        .expect("a protocol 7 genesis with 18 decimals builds");
+    assert!(block.body.deploys.iter().all(|d| !d.is_failed));
+    let post = &block.body.state.post_state_hash;
+    assert_eq!(read_genesis_supply(&rm, post).await.unwrap(), expected);
+    let owner = |v: &Vault| WalletOwner::from_vault_address(v.vault_address.clone());
+    assert_eq!(
+        read_wallet_balance(&rm, post, &owner(&alice))
+            .await
+            .unwrap(),
+        RevAmount::from(5 * token)
+    );
+    assert_eq!(
+        read_wallet_balance(&rm, post, &owner(&whale))
+            .await
+            .unwrap(),
+        RevAmount::from(u64::MAX as u128 + 7)
+    );
+    for v in &genesis.proof_of_stake.validators {
+        assert_eq!(
+            read_bond_balance(&rm, post, &v.pk.bytes).await.unwrap(),
+            RevAmount::from(5 * token)
+        );
+    }
+
+    let replayed = rm
+        .replay_compute_state(
+            &block.body.state.pre_state_hash,
+            block.body.deploys.clone(),
+            Vec::new(),
+            &BlockData::from_block(&block),
+            None,
+            true,
+        )
+        .await
+        .expect("genesis replays");
+    assert_eq!(&replayed, post);
+
+    let again = Genesis::create_genesis_block_with_policy(&rm, &genesis, Some(&policy()))
+        .await
+        .expect("the same genesis builds again");
+    assert_eq!(&again.body.state.post_state_hash, post);
 }
 
 #[test]

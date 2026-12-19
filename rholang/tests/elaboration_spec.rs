@@ -7,7 +7,7 @@ use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{CostSignature, GDeployerId, GUnforgeable, Par};
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::seal::of_continuation;
-use rholang::rust::interpreter::accounting::rev_stack::{RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, RevStacks, WalletOwner};
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::reduce::is_elaborated_deployment;
@@ -90,8 +90,12 @@ where
     with_runtime("elaboration-", |runtime: RhoRuntimeImpl| async move {
         runtime.set_seal_records(true);
         let stacks = RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap());
-        stacks.deposit(&owner(&ALICE), 1_000_000).unwrap();
-        stacks.deposit(&owner(&BOB), 1_000_000).unwrap();
+        stacks
+            .deposit(&owner(&ALICE), RevAmount::from(1_000_000u64))
+            .unwrap();
+        stacks
+            .deposit(&owner(&BOB), RevAmount::from(1_000_000u64))
+            .unwrap();
         f(runtime).await
     })
     .await
@@ -296,7 +300,7 @@ async fn a_seal_in_data_naming_the_running_owner_runs_and_the_owner_pays() {
         assert_eq!(sent(&runtime, "ran").await.len(), 1);
         assert_eq!(
             stacks.balance(&owner(&ALICE)).unwrap(),
-            before - 1,
+            before.checked_sub(RevAmount::from(1u64)).unwrap(),
             "u1 pays the stack cell"
         );
     })

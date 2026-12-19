@@ -8,7 +8,7 @@ use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::bond::bond_balance;
 use rholang::rust::interpreter::accounting::rev_stack::seal::{of_continuation, SealKind};
 use rholang::rust::interpreter::accounting::rev_stack::{
-    HotStoreCells, RevStacks, TokenKind, WalletOwner,
+    HotStoreCells, RevAmount, RevStacks, TokenKind, WalletOwner,
 };
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -113,8 +113,12 @@ where
 {
     with_runtime("seal-record-", |runtime: RhoRuntimeImpl| async move {
         runtime.set_seal_records(true);
-        stacks(&runtime).deposit(&owner(&ALICE), 1_000).unwrap();
-        stacks(&runtime).deposit(&owner(&BOB), 1_000).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(1_000u64))
+            .unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&BOB), RevAmount::from(1_000u64))
+            .unwrap();
         f(runtime).await
     })
     .await
@@ -378,7 +382,12 @@ async fn route(contract: &str, deliveries: &[&str]) {
             );
             assert_eq!(
                 balances,
-                (expect.alice, expect.bob, expect.slot, expect.bonded),
+                (
+                    RevAmount::from(expect.alice),
+                    RevAmount::from(expect.bob),
+                    RevAmount::from(expect.slot),
+                    RevAmount::from(expect.bonded),
+                ),
                 "{name} on route {n}: {errors:?}"
             );
             assert_eq!(refused, expect.refused, "{name} on route {n}: {errors:?}");

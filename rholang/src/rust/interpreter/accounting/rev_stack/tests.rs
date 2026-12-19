@@ -17,6 +17,8 @@ use super::*;
 use crate::rust::interpreter::matcher::r#match::Matcher;
 use crate::rust::interpreter::util::vault_address::VaultAddress;
 
+fn rev(n: u64) -> RevAmount { RevAmount::from(n) }
+
 #[derive(Default)]
 struct MemCells(Mutex<HashMap<Par, Vec<Datum<ListParWithRandom>>>>);
 
@@ -91,7 +93,7 @@ proptest! {
         let (store_b, b) = mem_stacks();
 
         for x in &amounts {
-            a.deposit(&owner, *x).unwrap();
+            a.deposit(&owner, rev(*x)).unwrap();
         }
         let mut shuffled = amounts.clone();
         let mut s = seed;
@@ -100,7 +102,7 @@ proptest! {
             shuffled.swap(i, (s >> 33) as usize % (i + 1));
         }
         for x in &shuffled {
-            b.deposit(&owner, *x).unwrap();
+            b.deposit(&owner, rev(*x)).unwrap();
         }
 
         let total: u64 = amounts.iter().sum();
@@ -132,12 +134,12 @@ async fn deposits_commute_to_same_state_root() {
     let s1 = rspace().await;
     let r1 = rspace_stacks(&s1);
     for (w, x) in deposits.iter() {
-        r1.deposit(w, *x).unwrap();
+        r1.deposit(w, rev(*x)).unwrap();
     }
     let s2 = rspace().await;
     let r2 = rspace_stacks(&s2);
     for (w, x) in deposits.iter().rev() {
-        r2.deposit(w, *x).unwrap();
+        r2.deposit(w, rev(*x)).unwrap();
     }
     for r in [&r1, &r2] {
         assert_eq!(r.combine(&alice).unwrap(), 33);
@@ -147,8 +149,8 @@ async fn deposits_commute_to_same_state_root() {
 
     let s3 = rspace().await;
     let r3 = rspace_stacks(&s3);
-    r3.deposit(&alice, 33).unwrap();
-    r3.deposit(&bob, 20).unwrap();
+    r3.deposit(&alice, rev(33)).unwrap();
+    r3.deposit(&bob, rev(20)).unwrap();
     assert_eq!(root(&s1).await, root(&s3).await);
 }
 
@@ -162,7 +164,7 @@ async fn concurrent_deposits_all_land() {
             let (stacks, payee) = (&stacks, &payee);
             scope.spawn(move || {
                 for i in 1..=50u64 {
-                    stacks.deposit(payee, t * 100 + i).unwrap();
+                    stacks.deposit(payee, rev(t * 100 + i)).unwrap();
                 }
             });
         }
@@ -182,21 +184,21 @@ fn spend_combines_and_refuses_overdraft() {
     let (store, stacks) = mem_stacks();
     let w = unforgeable(b"w");
     for x in [10, 20, 30] {
-        stacks.deposit(&w, x).unwrap();
+        stacks.deposit(&w, rev(x)).unwrap();
     }
-    assert_eq!(stacks.spend(&w, 25).unwrap(), 35);
+    assert_eq!(stacks.spend(&w, rev(25)).unwrap(), 35);
     assert_eq!(store.get_data(&wallet_channel(&w)).len(), 1);
 
     assert_eq!(
-        stacks.spend(&w, 40),
+        stacks.spend(&w, rev(40)),
         Err(RevStackError::InsufficientFunds {
-            balance: 35,
-            requested: 40
+            balance: rev(35),
+            requested: rev(40)
         })
     );
     assert_eq!(stacks.balance(&w).unwrap(), 35);
 
-    assert_eq!(stacks.spend(&w, 35).unwrap(), 0);
+    assert_eq!(stacks.spend(&w, rev(35)).unwrap(), 0);
     assert!(store.get_data(&wallet_channel(&w)).is_empty());
     assert_eq!(stacks.balance(&w).unwrap(), 0);
 }
@@ -207,8 +209,8 @@ async fn spends_from_one_wallet_serialize() {
     let stacks = rspace_stacks(&space);
     let w = unforgeable(b"hot-wallet");
     let other = unforgeable(b"other-wallet");
-    stacks.deposit(&w, 1_000).unwrap();
-    stacks.deposit(&other, 1_000).unwrap();
+    stacks.deposit(&w, rev(1_000)).unwrap();
+    stacks.deposit(&other, rev(1_000)).unwrap();
 
     let spent = Mutex::new(0u64);
     let refused = Mutex::new(0u64);
@@ -218,21 +220,21 @@ async fn spends_from_one_wallet_serialize() {
             scope.spawn(move || {
                 for i in 0..40u64 {
                     let amount = 1 + (t * 7 + i * 3) % 13;
-                    match stacks.spend(w, amount) {
+                    match stacks.spend(w, rev(amount)) {
                         Ok(_) => *spent.lock().unwrap() += amount,
                         Err(RevStackError::InsufficientFunds { .. }) => {
                             *refused.lock().unwrap() += 1
                         }
                         Err(e) => panic!("unexpected error: {e}"),
                     }
-                    stacks.spend(other, 1).ok();
+                    stacks.spend(other, rev(1)).ok();
                 }
             });
         }
         let (stacks, w) = (&stacks, &w);
         scope.spawn(move || {
             for _ in 0..100 {
-                stacks.deposit(w, 2).unwrap();
+                stacks.deposit(w, rev(2)).unwrap();
             }
         });
     });
@@ -263,7 +265,7 @@ fn key_and_wallets_txt_address_find_same_wallet() {
 
     let (_, stacks) = mem_stacks();
     stacks
-        .deposit(&from_file, balance_field.parse().unwrap())
+        .deposit(&from_file, rev(balance_field.parse().unwrap()))
         .unwrap();
     assert_eq!(stacks.balance(&from_key).unwrap(), 1_000_000);
 }
@@ -332,22 +334,30 @@ fn compound_is_canonical() {
 #[test]
 fn cells_round_trip_and_reject_bad_amounts() {
     let channel = wallet_channel(&unforgeable(b"c"));
-    let cell = make_cell(&channel, 42).unwrap();
-    assert_eq!(cell_amount(&cell), Some(42));
+    let cell = make_cell(&channel, rev(42)).unwrap();
+    assert_eq!(cell_amount(&cell), Some(rev(42)));
     assert!(!cell.persist);
-    assert_eq!(make_cell(&channel, 0), Err(RevStackError::InvalidAmount(0)));
     assert_eq!(
-        make_cell(&channel, MAX_AMOUNT + 1),
-        Err(RevStackError::InvalidAmount(MAX_AMOUNT + 1))
+        make_cell(&channel, RevAmount::ZERO),
+        Err(RevStackError::InvalidAmount(RevAmount::ZERO))
     );
-    assert!(make_cell(&channel, MAX_AMOUNT).is_ok());
+    for amount in [
+        rev(i64::MAX as u64),
+        rev(i64::MAX as u64 + 1),
+        rev(u64::MAX),
+        RevAmount::from(u64::MAX as u128 + 1),
+        MAX_AMOUNT,
+    ] {
+        let cell = make_cell(&channel, amount).unwrap();
+        assert_eq!(cell_amount(&cell), Some(amount));
+    }
 }
 
 #[test]
 fn zero_deposit_writes_nothing() {
     let (store, stacks) = mem_stacks();
     let w = unforgeable(b"z");
-    stacks.deposit(&w, 0).unwrap();
+    stacks.deposit(&w, RevAmount::ZERO).unwrap();
     assert!(store.get_data(&wallet_channel(&w)).is_empty());
 }
 
@@ -356,9 +366,9 @@ fn overflowing_wallet_is_refused() {
     let (_, stacks) = mem_stacks();
     let w = unforgeable(b"big");
     stacks.deposit(&w, MAX_AMOUNT).unwrap();
-    stacks.deposit(&w, 1).unwrap();
+    stacks.deposit(&w, rev(1)).unwrap();
     assert_eq!(stacks.balance(&w), Err(RevStackError::Overflow));
-    assert_eq!(stacks.spend(&w, 1), Err(RevStackError::Overflow));
+    assert_eq!(stacks.spend(&w, rev(1)), Err(RevStackError::Overflow));
 }
 
 #[test]
@@ -366,7 +376,7 @@ fn foreign_datum_marks_wallet_corrupt() {
     let (store, stacks) = mem_stacks();
     let w = unforgeable(b"corrupt");
     let channel = wallet_channel(&w);
-    let mut bad = make_cell(&channel, 5).unwrap();
+    let mut bad = make_cell(&channel, rev(5)).unwrap();
     bad.persist = true;
     store.put_datum(&channel, bad);
     assert!(matches!(
@@ -410,7 +420,7 @@ fn term_builders_accept_only_valid_addresses_and_amounts() {
 fn balance_results_parse() {
     use crate::rust::interpreter::rho_type::{RhoBoolean, RhoNumber, RhoString, RhoTuple2};
     let ok = RhoTuple2::create_par((RhoBoolean::create_par(true), RhoNumber::create_par(42)));
-    assert_eq!(super::native::parse_balance(&ok), Ok(42));
+    assert_eq!(super::native::parse_balance(&ok), Ok(rev(42)));
     let failed = RhoTuple2::create_par((
         RhoBoolean::create_par(false),
         RhoString::create_par("invalid".to_string()),
@@ -429,14 +439,16 @@ fn kinds_are_located_stacks_apart_from_rev() {
     let tokens = rev.of_kind(&kind);
     let owner = unforgeable(&[1; 32]);
     let other = unforgeable(&[2; 32]);
-    tokens.deposit(&owner, 5).unwrap();
-    rev.deposit(&owner, 100).unwrap();
-    tokens.transfer(&owner, &other, 2).unwrap();
+    tokens.deposit(&owner, RevAmount::from(5u64)).unwrap();
+    rev.deposit(&owner, RevAmount::from(100u64)).unwrap();
+    tokens
+        .transfer(&owner, &other, RevAmount::from(2u64))
+        .unwrap();
     assert_eq!(tokens.balance(&owner).unwrap(), 3);
     assert_eq!(tokens.balance(&other).unwrap(), 2);
     assert_eq!(rev.balance(&owner).unwrap(), 100);
     assert_eq!(rev.balance(&other).unwrap(), 0);
-    assert!(tokens.spend(&other, 3).is_err());
+    assert!(tokens.spend(&other, RevAmount::from(3u64)).is_err());
 }
 
 #[test]
@@ -450,24 +462,29 @@ fn the_journal_marks_mints_and_keeps_kinds_apart() {
     let kind = TokenKind::from_name(vec![3; 32]).unwrap();
     let (alice, bob) = (unforgeable(&[1; 32]), unforgeable(&[2; 32]));
     open_journal(cells).unwrap();
-    let mint = JournalEntry::mint(kind.clone(), alice.clone(), 4).unwrap();
+    let mint = JournalEntry::mint(kind.clone(), alice.clone(), rev(4)).unwrap();
     assert!(mint.is_mint());
     record(cells, &mint).unwrap();
-    assert!(journaled_transfers(cells, 0, 0, &kind, &alice, &[(bob.clone(), 3)]).is_err());
-    journaled_transfers(cells, 3, 0, &kind, &alice, &[(bob.clone(), 3)]).unwrap();
-    assert!(journaled_transfers(cells, 3, 0, &kind, &alice, &[(bob.clone(), 4)]).is_err());
+    let zero = RevAmount::ZERO;
+    assert!(
+        journaled_transfers(cells, zero, zero, &kind, &alice, &[(bob.clone(), rev(3))]).is_err()
+    );
+    journaled_transfers(cells, rev(3), zero, &kind, &alice, &[(bob.clone(), rev(3))]).unwrap();
+    assert!(
+        journaled_transfers(cells, rev(3), zero, &kind, &alice, &[(bob.clone(), rev(4))]).is_err()
+    );
     assert!(journaled_transfer(
         cells,
-        0,
-        0,
-        JournalEntry::transfer(alice.clone(), bob.clone(), 1)
+        zero,
+        zero,
+        JournalEntry::transfer(alice.clone(), bob.clone(), rev(1))
     )
     .is_err());
-    assert_eq!(net(cells, &kind, &alice).unwrap(), (3, 4));
-    assert_eq!(net(cells, &TokenKind::rev(), &alice).unwrap(), (0, 0));
+    assert_eq!(net(cells, &kind, &alice).unwrap(), (rev(3), rev(4)));
+    assert_eq!(net(cells, &TokenKind::rev(), &alice).unwrap(), (zero, zero));
     assert_eq!(entries(cells).unwrap(), vec![
         mint.clone(),
-        JournalEntry::transfer_of(kind.clone(), alice.clone(), bob.clone(), 3)
+        JournalEntry::transfer_of(kind.clone(), alice.clone(), bob.clone(), rev(3))
     ]);
     assert_eq!(close_journal(cells).unwrap()[0].from, Source::Mint);
 }
@@ -480,19 +497,86 @@ fn no_journal_entry_can_mint_rev() {
     let alice = unforgeable(&[1; 32]);
     open_journal(cells).unwrap();
     assert_eq!(
-        JournalEntry::mint(TokenKind::rev(), alice.clone(), 1),
+        JournalEntry::mint(TokenKind::rev(), alice.clone(), rev(1)),
         Err(RevStackError::RevMint)
     );
     let forged = JournalEntry {
         kind: TokenKind::rev(),
         from: Source::Mint,
         to: alice.clone(),
-        amount: 1,
+        amount: rev(1),
     };
     assert_eq!(record(cells, &forged), Err(RevStackError::RevMint));
     assert_eq!(
-        journaled_transfer(cells, 0, 0, forged),
+        journaled_transfer(cells, RevAmount::ZERO, RevAmount::ZERO, forged),
         Err(RevStackError::RevMint)
     );
     assert!(entries(cells).unwrap().is_empty());
+}
+
+fn boundary_amounts() -> Vec<RevAmount> {
+    let pow2 =
+        |bits: u32| RevAmount::from_biguint(&(num_bigint::BigUint::from(1u8) << bits)).unwrap();
+    let mut amounts = vec![RevAmount::ZERO, MAX_AMOUNT];
+    for bits in [1, 32, 63, 64, 127, 128, 160, 192, 255] {
+        let power = pow2(bits);
+        amounts.push(power);
+        amounts.push(power.saturating_sub(rev(1)));
+        amounts.push(power.saturating_add(rev(1)));
+    }
+    amounts
+}
+
+fn any_amount() -> impl Strategy<Value = RevAmount> {
+    prop_oneof![
+        any::<[u8; 32]>().prop_map(RevAmount::from_be_bytes),
+        any::<u64>().prop_map(RevAmount::from),
+        prop::sample::select(boundary_amounts()),
+    ]
+}
+
+fn literal_round_trip(amount: RevAmount) {
+    use super::amount::{amount_arg, amount_literal, amount_par, stored_amount};
+    let par = crate::rust::interpreter::compiler::compiler::Compiler::source_to_adt(
+        &amount_literal(amount),
+    )
+    .unwrap();
+    assert_eq!(amount_arg(&par), Some(amount), "{amount}");
+    assert_eq!(stored_amount(&par), Some(amount), "{amount}");
+    assert_eq!(par, amount_par(amount), "{amount}");
+}
+
+#[test]
+fn every_boundary_amount_literal_compiles_to_the_same_canonical_amount() {
+    for amount in boundary_amounts() {
+        literal_round_trip(amount);
+    }
+}
+
+proptest! {
+    #[test]
+    fn an_amount_literal_compiles_to_the_same_canonical_amount(amount in any_amount()) {
+        literal_round_trip(amount);
+    }
+
+    #[test]
+    fn checked_sum_is_the_exact_sum_or_refuses_an_overflow(
+        amounts in prop::collection::vec(any_amount(), 0..6)
+    ) {
+        let exact: num_bigint::BigUint = amounts.iter().map(|amount| amount.to_biguint()).sum();
+        match RevAmount::checked_sum(amounts.iter().copied()) {
+            Some(total) => prop_assert_eq!(total.to_biguint(), exact),
+            None => prop_assert!(exact > MAX_AMOUNT.to_biguint()),
+        }
+    }
+
+    #[test]
+    fn saturating_add_is_the_exact_sum_capped_at_the_largest_amount(
+        left in any_amount(),
+        right in any_amount()
+    ) {
+        let exact = left.to_biguint() + right.to_biguint();
+        let expected = exact.min(MAX_AMOUNT.to_biguint());
+        prop_assert_eq!(left.saturating_add(right).to_biguint(), expected);
+    }
 }
