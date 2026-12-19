@@ -2459,6 +2459,7 @@ jobs:
         uses: ./ci-control/.github/actions/soak-segment
         with:
           label: segment-1
+          capacity_outcome: ${{ steps.capacity.outcome }}
           deadline_epoch: ${{ needs.schedule_gate.outputs.checkpoint_1 }}
           gate: ${{ needs.schedule_gate.outputs.gate }}
           gate_pr: ${{ needs.schedule_gate.outputs.gate_pr }}
@@ -2485,6 +2486,7 @@ jobs:
         uses: ./ci-control/.github/actions/soak-segment
         with:
           label: segment-2
+          capacity_outcome: ${{ steps.capacity.outcome }}
           deadline_epoch: ${{ needs.schedule_gate.outputs.checkpoint_2 }}
           gate: ${{ needs.schedule_gate.outputs.gate }}
           gate_pr: ${{ needs.schedule_gate.outputs.gate_pr }}
@@ -2511,6 +2513,7 @@ jobs:
         uses: ./ci-control/.github/actions/soak-segment
         with:
           label: segment-3
+          capacity_outcome: ${{ steps.capacity.outcome }}
           deadline_epoch: ${{ needs.schedule_gate.outputs.checkpoint_3 }}
           gate: ${{ needs.schedule_gate.outputs.gate }}
           gate_pr: ${{ needs.schedule_gate.outputs.gate_pr }}
@@ -2537,6 +2540,7 @@ jobs:
         uses: ./ci-control/.github/actions/soak-segment
         with:
           label: segment-4
+          capacity_outcome: ${{ steps.capacity.outcome }}
           deadline_epoch: ${{ needs.schedule_gate.outputs.checkpoint_4 }}
           gate: ${{ needs.schedule_gate.outputs.gate }}
           gate_pr: ${{ needs.schedule_gate.outputs.gate_pr }}
@@ -2563,6 +2567,7 @@ jobs:
         uses: ./ci-control/.github/actions/soak-segment
         with:
           label: segment-5
+          capacity_outcome: ${{ steps.capacity.outcome }}
           deadline_epoch: ${{ needs.schedule_gate.outputs.checkpoint_5 }}
           gate: ${{ needs.schedule_gate.outputs.gate }}
           gate_pr: ${{ needs.schedule_gate.outputs.gate_pr }}
@@ -2589,6 +2594,7 @@ jobs:
         uses: ./ci-control/.github/actions/soak-segment
         with:
           label: final
+          capacity_outcome: ${{ steps.capacity.outcome }}
           # Normal run: no deadline, i.e. run to the overall budget measured
           # from the original start. Restart: end on the window's absolute
           # instant instead. The gate measures the remainder before the runner
@@ -2644,6 +2650,7 @@ jobs:
           DASHBOARD_URL: https://f1r3fly-io.github.io/f1r3node-rust/
           SERIES_SUFFIX: ${{ needs.schedule_gate.outputs.publish_suffix }}
           BASELINE_LOOKUP_REQUIRED: ${{ needs.schedule_gate.outputs.gate == '' && 'true' || 'false' }}
+          CAPACITY_OUTCOME: ${{ steps.capacity.outcome }}
         run: |
           # Cache-busted so the week-over-week deltas are not computed against
           # a stale CDN copy. Unlike the history fetch this stays soft: a 60h
@@ -2675,10 +2682,15 @@ jobs:
                 # a partial span, so their lower iteration count and peak RSS
                 # would make the next full-window run look like a regression
                 # purely because the spans differ.
-                jq --arg run_id "$RUN_ID" \
-                  '[.[] | select((.run.status // "complete") != "in_progress")
+                jq --arg run_id "$RUN_ID" --arg series "$SOAK_SERIES" \
+                  '[.[] | select((.run.series // .run.kind) == $series)
+                        | select(.run.status == "complete")
                         | select((.run.restarted // false) | not)
-                        | select((.run.run_id // "" | tostring) != $run_id)]
+                        | select((.run.protection_breach // false) | not)
+                        | select(.run.capacity_outcome != "failure" and .run.capacity_outcome != "cancelled")
+                        | select((.run.duration_seconds | type) == "number" and .run.duration_seconds > 0)
+                        | select((.run.elapsed_seconds | type) == "number" and .run.elapsed_seconds >= .run.duration_seconds)
+                        | select((.run.run_id // "" | tostring) as $id | $id != "" and $id != "unknown" and $id != $run_id)]
                    | sort_by(.run.date // "") | last // empty' \
                   /tmp/soak-history.json > /tmp/soak-baseline.json
                 if [ -s /tmp/soak-baseline.json ]; then

@@ -22,6 +22,14 @@ pub struct StorePage {
     pub next: Option<ByteBuffer>,
 }
 
+/// The keys of the page [`KeyValueStore::scan_page`] would return, with the
+/// same cursor semantics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPage {
+    pub keys: Vec<ByteBuffer>,
+    pub next: Option<ByteBuffer>,
+}
+
 /// Maximum entries a single `scan_page` call may return. Matches the limit
 /// `atomic_store::AtomicStoreGroup::scan` already enforces, and the
 /// block-store GC's `GC_PAGE_SIZE` convention.
@@ -119,6 +127,30 @@ pub trait KeyValueStore: Send + Sync + 'static {
         let next =
             (rows.len() == limit).then(|| rows.last().expect("positive page limit").0.clone());
         Ok(StorePage { rows, next })
+    }
+
+    /// [`scan_page`][Self::scan_page] without the values. A sweep that only
+    /// decides by key holds a page of keys instead of a page of values.
+    fn scan_key_page(&self, after: Option<&[u8]>, limit: usize) -> Result<KeyPage, KvStoreError> {
+        check_scan_limit(limit)?;
+        let mut keys: Vec<ByteBuffer> = Vec::with_capacity(limit);
+        let cursor_owned = after.map(|c| c.to_vec());
+        let mut past_cursor = cursor_owned.is_none();
+        self.iterate_while(&mut |key, _| {
+            if !past_cursor {
+                if let Some(cursor) = cursor_owned.as_ref() {
+                    if key.as_slice() > cursor.as_slice() {
+                        past_cursor = true;
+                    }
+                }
+            }
+            if past_cursor && keys.len() < limit {
+                keys.push(key);
+            }
+            Ok(keys.len() < limit)
+        })?;
+        let next = (keys.len() == limit).then(|| keys.last().expect("positive page limit").clone());
+        Ok(KeyPage { keys, next })
     }
 
     fn clone_box(&self) -> Box<dyn KeyValueStore>;
