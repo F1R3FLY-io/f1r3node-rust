@@ -827,3 +827,163 @@ async fn deploys_with_terms_play_and_replay_to_the_same_cost_and_state_root() {
         "replay reaches the state root of play"
     );
 }
+
+// ---- the skeleton the gate classifies from (G-1) ----
+
+const GATE_ALICE: [u8; 65] = [4; 65];
+
+fn gate_env() -> HashMap<String, Par> {
+    use models::rhoapi::g_unforgeable::UnfInstance;
+    use models::rhoapi::{GDeployerId, GUnforgeable};
+    let id = Par::default().with_unforgeables(vec![GUnforgeable {
+        unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId {
+            public_key: GATE_ALICE.to_vec(),
+        })),
+    }]);
+    HashMap::from([("rho:system:deployerId".to_string(), id)])
+}
+
+/// What the gate reads from a compiled deploy.
+#[derive(Debug, PartialEq)]
+struct Read {
+    named: Vec<rholang::rust::interpreter::accounting::rev_stack::WalletOwner>,
+    sealed: Option<rholang::rust::interpreter::accounting::rev_stack::WalletOwner>,
+    bare_stack: bool,
+}
+
+fn read(term: &Par) -> Read {
+    use rholang::rust::interpreter::accounting::rev_stack::process::{
+        has_bare_stack, self_sealed_envelope,
+    };
+    use rholang::rust::interpreter::accounting::rev_stack::region::named_owners;
+    Read {
+        named: named_owners(term),
+        sealed: self_sealed_envelope(term),
+        bare_stack: has_bare_stack(term),
+    }
+}
+
+fn really(source: &str) -> Result<Par, InterpreterError> {
+    let language = elaborate_theory(SYSTEM_F).expect("SystemF elaborates");
+    let installed = Arc::new(install_theory(&language).expect("SystemF installs"));
+    theory_check::within(
+        Some(TheoryContext {
+            lookup: Arc::new(Only(installed)),
+            charge: Arc::new(|_| Ok(())),
+            allowance_per_byte: theory_check::CONVERSION_ALLOWANCE_PER_BYTE,
+        }),
+        || Compiler::source_to_adt_with_normalizer_env(source, gate_env()),
+    )
+}
+
+fn skeleton(source: &str) -> Result<Par, InterpreterError> {
+    Compiler::source_to_skeleton_with_normalizer_env(source, gate_env())
+}
+
+/// Programs with terms that name wallets every way a program can: by the
+/// deployer's id, by a fresh name, by a received name, by a free name, by a
+/// hash, by a compound, on a bind, on a guard, in a stack, and from inside
+/// the scope of term patterns that bind variables before and after them.
+const WALLET_NAMING: &[&str] = &[
+    // no seal at all
+    r#"new s : SystemF in { s!(SystemF:Term`k`) | for(@SystemF:Term`${f} ${a}` <- s) { s!(f) } }"#,
+    // the deployer, around terms
+    r#"new d(`rho:system:deployerId`), s : SystemF in {
+         {% s!(SystemF:Term`k y`) | for(@SystemF:Term`${f} ${a}` <- s) { s!(a) } %}[d] }"#,
+    // a second wallet named under the variables of a term pattern, with a
+    // repeated hole (three variables) between its binder and its use
+    r#"new d(`rho:system:deployerId`), s : SystemF, k in {
+         for(@SystemF:Term`${f} ${f}` <- s; @x <- k) {
+           {% s!(f) %}[d] | {% Nil %}[k] | for(other <- k) { {% Nil %}[other] }
+         } }"#,
+    // a wallet bound after two term patterns in one receive
+    r#"new d(`rho:system:deployerId`), s : SystemF, t : SystemF in {
+         for(@SystemF:Term`${f} ${a}` <- s & @SystemF:Term`${g} ${g}` <- t) {
+           new e(`rho:system:deployerId`) in { {% s!(SystemF:Term`${f} ${g}`) %}[e (*) d] }
+         } }"#,
+    // a free name and a hash beside terms
+    r#"new s : SystemF in { s!(SystemF:Term`k`) | {% Nil %}[bob] | {% 1 %}[# { 1 }] }"#,
+    // a sealed bind and a sealed guard
+    r#"new d(`rho:system:deployerId`), s : SystemF, c, k in {
+         for({% @x <- c %}[d]) { s!(SystemF:Term`y`) } |
+         for(@x <- c where {% x == 1 %}[k]) { s!(SystemF:Term`k`) } |
+         for(@x <- c where {% x == 1 %}[d]) { Nil }
+       }"#,
+    // a stack, bare and sealed, beside terms
+    r#"new d(`rho:system:deployerId`), s : SystemF, k in {
+         s!(SystemF:Term`k`) | d :: k :: () | {% d :: () %}[k] }"#,
+    // terms compared, matched and let-bound around a seal
+    r#"new d(`rho:system:deployerId`), k in {
+         let t = SystemF:Term`k y` in {
+           match t { SystemF:Term`${f} ${a}` => {% Nil %}[d]  SystemF:Term`k` => {% Nil %}[k] }
+         } | if (SystemF:Term`k` == SystemF:Term`y`) { {% Nil %}[k] } }"#,
+    // a contract on a typed channel
+    r#"new d(`rho:system:deployerId`), s : SystemF in {
+         contract s(@SystemF:Term`${f} ${a}`) = { {% s!(f) %}[d] } | s!(SystemF:Term`k y`) }"#,
+];
+
+#[test]
+fn the_skeleton_names_the_wallets_the_program_names() {
+    let mut compared = 0;
+    for source in WALLET_NAMING {
+        let real = match really(source) {
+            Ok(real) => real,
+            // a shape the real compile does not take (logged) is no evidence
+            Err(error) => panic!("{source}\n does not compile: {error}"),
+        };
+        let skeleton = skeleton(source).unwrap_or_else(|e| panic!("{source}\n skeleton: {e}"));
+        assert_ne!(real, skeleton, "{source}");
+        assert_eq!(read(&real), read(&skeleton), "{source}");
+        compared += 1;
+    }
+    assert_eq!(compared, WALLET_NAMING.len());
+    // the comparison is not vacuous: wallets are named
+    let named = read(&skeleton(WALLET_NAMING[2]).unwrap()).named;
+    assert!(named.len() >= 3, "{named:?}");
+    assert!(read(&skeleton(WALLET_NAMING[6]).unwrap()).bare_stack);
+}
+
+#[test]
+fn a_guards_seal_is_a_named_owner() {
+    use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
+    let alice = WalletOwner::from_public_key(&crypto::rust::public_key::PublicKey::from_bytes(
+        &GATE_ALICE,
+    ))
+    .unwrap();
+    // without terms, by the ordinary compile
+    let plain = Compiler::source_to_adt_with_normalizer_env(
+        r#"new d(`rho:system:deployerId`), c in { for(@x <- c where {% x == 1 %}[d]) { Nil } }"#,
+        gate_env(),
+    )
+    .unwrap();
+    assert_eq!(read(&plain).named, vec![alice.clone()]);
+    let foreign = Compiler::source_to_adt_with_normalizer_env(
+        r#"new c, k in { for(@x <- c where {% x == 1 %}[k]) { Nil } }"#,
+        gate_env(),
+    )
+    .unwrap();
+    let named = read(&foreign).named;
+    assert_eq!(named.len(), 1);
+    assert_ne!(named[0], alice);
+}
+
+#[test]
+fn a_program_sealed_by_its_hash_holds_no_term_in_either_compile() {
+    // sealed and term-free: the skeleton compile is the ordinary one
+    let sealed = r#"{% @1!(2) %}[# { @1!(2) }]"#;
+    let plain = Compiler::source_to_adt_with_normalizer_env(sealed, gate_env()).unwrap();
+    assert!(read(&plain).sealed.is_some());
+    assert_eq!(read(&skeleton(sealed).unwrap()), read(&plain));
+    // with a term under the hash, both compiles refuse by rule 8
+    for source in [
+        r#"new s : SystemF in { {% s!(SystemF:Term`k`) %}[# { s!(SystemF:Term`k`) }] }"#,
+        r#"{% let t = SystemF:Term`k` in { Nil } %}[# { let t = 1 in { Nil } }]"#,
+    ] {
+        for outcome in [really(source), skeleton(source)] {
+            assert!(
+                matches!(outcome, Err(InterpreterError::SortError { rule: 8, .. })),
+                "{source}: {outcome:?}"
+            );
+        }
+    }
+}

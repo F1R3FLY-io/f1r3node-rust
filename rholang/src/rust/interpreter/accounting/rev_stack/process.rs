@@ -77,6 +77,7 @@ pub fn has_bare_stack(term: &Par) -> bool {
         }
         for receive in &par.receives {
             pending.extend(receive.binds.iter().filter_map(|b| b.source.as_ref()));
+            pending.extend(receive.condition.as_ref());
             pending.extend(receive.body.iter());
         }
         pending.extend(par.news.iter().filter_map(|n| n.p.as_ref()));
