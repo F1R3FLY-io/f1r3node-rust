@@ -177,3 +177,189 @@ fn the_compiler_alone_refuses_the_program_which_is_why_admission_must_not_ask_it
     ));
     assert!(mk_term("new s in { s!(1) | for (@x <- s) { Nil } }", HashMap::new()).is_ok());
 }
+
+mod on_the_v6_executor {
+    use std::sync::Arc;
+
+    use casper::rust::genesis::contracts::vault::Vault;
+    use casper::rust::genesis::genesis::Genesis;
+    use casper::rust::util::construct_deploy;
+    use casper::rust::util::rholang::runtime_manager::RuntimeManager;
+    use casper::rust::v6::executor::EnvelopeExecutor;
+    use casper::rust::v6::genesis_wallets::read_wallet_balance;
+    use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
+    use crypto::rust::private_key::PrivateKey;
+    use crypto::rust::public_key::PublicKey;
+    use crypto::rust::signatures::secp256k1::Secp256k1;
+    use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+    use crypto::rust::signatures::signed::Signed;
+    use models::rust::block::state_hash::StateHash;
+    use models::rust::casper::protocol::casper_message::{Cosignature, DeployData};
+    use rholang::rust::interpreter::accounting::rev_stack::{wallet_channel_id, WalletOwner};
+    use rholang::rust::interpreter::f1r3lang_ddl::theory_install_outcome;
+    use rholang::rust::interpreter::rho_type::RhoBoolean;
+    use rholang::rust::interpreter::system_processes::BlockData;
+    use rholang::rust::interpreter::util::vault_address::VaultAddress;
+
+    use super::{data, install_source, stored, LAMBDA};
+    use crate::util::genesis_builder::GenesisBuilder;
+    use crate::util::rholang::resources::mk_runtime_manager;
+
+    const LIMIT: i64 = 2_000_000;
+
+    const SEALED_PROGRAM: &str = r#"new d(`rho:system:deployerId`), c(`rho:system:cosignerId:0`), s : Lambda, sf : Lambda, sa : Lambda in {
+  {% s!( Lambda:Term`((lam x. x) (lam p. (lam q. p)))` )
+     | for( @Lambda:Term`(${f} ${a})` <- s ){ @"fired"!(true) | sf!(f) | sa!(a) } %}[d (*) c]
+  | for( @Lambda:Term`(lam y. y)` <- sf ){ @"f is the identity, under another name"!(true) }
+  | for( @Lambda:Term`(lam a. (lam b. a))` <- sa ){ @"a is the first projection"!(true) }
+  | for( @Lambda:Term`(lam a. (lam b. b))` <- sa ){ @"a is the second projection"!(true) }
+}"#;
+
+    struct Party {
+        sk: PrivateKey,
+        pk: PublicKey,
+        owner: WalletOwner,
+    }
+
+    fn party() -> Party {
+        let (sk, pk): (PrivateKey, PublicKey) = Secp256k1.new_key_pair();
+        let owner = WalletOwner::from_public_key(&pk).unwrap();
+        Party { sk, pk, owner }
+    }
+
+    async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
+        let rm = mk_runtime_manager("f1r3lang-e2e-v6", Some(Genesis::default_mergeable_tags_arc()))
+            .await;
+        let (_, _, mut genesis) =
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
+        genesis.version = PROTOCOL_V7;
+        genesis.vaults = funded
+            .iter()
+            .map(|(p, balance)| Vault {
+                vault_address: VaultAddress::from_public_key(&p.pk).unwrap(),
+                initial_balance: shared::rust::token_amount::TokenAmount::new((*balance).into())
+                    .unwrap(),
+            })
+            .collect();
+        let block = Genesis::create_genesis_block_with_policy(
+            &rm,
+            &genesis,
+            Some(&ShardResourcePolicy::default()),
+        )
+        .await
+        .unwrap();
+        (Arc::new(rm), block.body.state.post_state_hash.clone())
+    }
+
+    fn envelope(term: &str, ts: i64, who: &Party) -> Signed<DeployData> {
+        construct_deploy::source_deploy(
+            term.to_string(),
+            ts,
+            Some(LIMIT),
+            Some(shared::rust::token_amount::TokenAmount::new(1u64.into()).unwrap()),
+            Some(who.sk.clone()),
+            None,
+            Some("root".to_string()),
+        )
+        .unwrap()
+    }
+
+    fn cosigned(term: &str, ts: i64, who: &Party, cosigner: &Party) -> Signed<DeployData> {
+        let mut data = envelope(term, ts, who).data;
+        data.required_cosigners = vec![cosigner.pk.bytes.to_vec()];
+        let mut deploy = Signed::create(data, Box::new(Secp256k1), who.sk.clone()).unwrap();
+        let cosignature = Cosignature::sign(&deploy, &cosigner.sk, &Secp256k1.name()).unwrap();
+        deploy.data.cosignatures.push(cosignature);
+        deploy
+    }
+
+    fn block_data(number: i64, proposer: &Party) -> BlockData {
+        BlockData {
+            time_stamp: 1,
+            block_number: number,
+            sender: proposer.pk.clone(),
+            seq_num: number as i32,
+        }
+    }
+
+    async fn balance(rm: &RuntimeManager, root: &StateHash, who: &Party) -> u64 {
+        read_wallet_balance(rm, root, &who.owner).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_program_with_binder_terms_sealed_with_a_second_wallet_runs_and_replays() {
+        let (alice, carol, proposer) = (party(), party(), party());
+        let (rm, genesis) = shard(&[(&alice, 100_000_000), (&carol, 100_000_000)]).await;
+        let executor = EnvelopeExecutor::new(rm.clone(), 2);
+        let expected =
+            theory_install_outcome("Lambda", LAMBDA.as_bytes()).expect("Lambda elaborates");
+
+        let installed = executor
+            .execute(
+                &genesis,
+                vec![envelope(&install_source("Lambda", LAMBDA), 1, &alice)],
+                block_data(1, &proposer),
+            )
+            .await
+            .expect("the install block executes");
+        assert_eq!(installed.gate.admitted(), vec![true]);
+        assert!(!installed.runs[0].failed, "the install runs");
+        let pre = installed.settled_root.clone();
+        assert_eq!(stored(&rm, &pre, "Lambda").await, Some(expected));
+        let installed_again = executor
+            .replay(
+                &genesis,
+                installed.processed.clone(),
+                &installed.gate.entries,
+                block_data(1, &proposer),
+            )
+            .await
+            .expect("the install block replays");
+        assert_eq!(installed_again.settled_root, installed.settled_root);
+
+        let played = executor
+            .execute(
+                &pre,
+                vec![cosigned(SEALED_PROGRAM, 2, &alice, &carol)],
+                block_data(2, &proposer),
+            )
+            .await
+            .expect("the program block executes");
+        assert_eq!(played.gate.admitted(), vec![true]);
+        assert_eq!(played.merged, vec![true]);
+        assert!(!played.runs[0].failed, "the program runs");
+
+        let committed: Vec<_> =
+            played.gate.entries[0].commitments.iter().map(|c| c.wallet.clone()).collect();
+        assert!(committed.contains(&wallet_channel_id(&alice.owner)));
+        assert!(
+            committed.contains(&wallet_channel_id(&carol.owner)),
+            "the gate reserves the second wallet named by the seal"
+        );
+
+        let root = &played.settled_root;
+        let yes = vec![RhoBoolean::create_par(true)];
+        assert_eq!(data(&rm, root, "fired").await, yes);
+        assert_eq!(data(&rm, root, "f is the identity, under another name").await, yes);
+        assert_eq!(data(&rm, root, "a is the first projection").await, yes);
+        assert!(data(&rm, root, "a is the second projection").await.is_empty());
+
+        let spent: u64 = played
+            .settlement
+            .charges
+            .iter()
+            .filter(|c| c.wallet == wallet_channel_id(&carol.owner))
+            .map(|c| c.comm_rev + c.compute_rev)
+            .sum();
+        assert!(spent > 0, "the second wallet pays for the region it sealed");
+        assert!(played.settlement.is_balanced());
+        assert_eq!(balance(&rm, root, &carol).await, balance(&rm, &pre, &carol).await - spent);
+
+        let again = executor
+            .replay(&pre, played.processed.clone(), &played.gate.entries, block_data(2, &proposer))
+            .await
+            .expect("the program block replays");
+        assert_eq!(again.settled_root, played.settled_root);
+        assert_eq!(again.settlement, played.settlement);
+    }
+}
