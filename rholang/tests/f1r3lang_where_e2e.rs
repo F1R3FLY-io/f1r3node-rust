@@ -21,12 +21,13 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
     ParserImageCache, ReflectionAllowance, RuntimeTemplatePiece,
 };
 use rholang::rust::interpreter::f1r3lang_oslf::{
-    is_where_guard, lower_where, BoundVariable, Formulae, LogicImages, Span, SurfaceCondition,
-    SurfaceMatches, SurfacePiece, SurfaceTemplate, TheoryLogic, Unresolved, WhereCause, WhereGuard,
-    WhereTheory, WhereVerdict,
+    lower_where, BoundVariable, Formulae, LogicImages, Span, SurfaceCondition, SurfaceMatches,
+    SurfacePiece, SurfaceTemplate, TheoryLogic, Unresolved, WhereCause, WhereGuard, WhereTheory,
+    WhereVerdict,
 };
 use rholang::rust::interpreter::f1r3lang_theory_store::{lookup_theory, StoredTheory};
 use rholang::rust::interpreter::guard::{self, Decide, Decision, Verdict};
+use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::rho_runtime::{
     create_replay_rho_runtime, create_rho_runtime, RhoRuntime, RhoRuntimeImpl,
@@ -68,7 +69,7 @@ fn limit(phlo: u64) -> Arc<Limit> {
 }
 
 fn phlo() -> Cost {
-    Cost::create(i64::MAX, "where end to end".to_string())
+    Cost::create(100_000_000, "where end to end".to_string())
 }
 
 type Space = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
@@ -102,12 +103,10 @@ impl Side {
         self.runtime.set_funding(Some(meter));
     }
 
-    fn guard_work(&self) -> u64 {
-        self.runtime
-            .cost
-            .comm_ledger()
-            .take_work()
-            .into_iter()
+    fn work(&self) -> (u64, u64) {
+        let work = self.runtime.cost.comm_ledger().take_work();
+        let of_seals = work
+            .iter()
             .filter(|(surface, _)| {
                 surface.as_ref().is_some_and(|surface| {
                     matches!(
@@ -117,7 +116,8 @@ impl Side {
                 })
             })
             .map(|(_, phlo)| phlo)
-            .sum()
+            .sum();
+        (of_seals, work.iter().map(|(_, phlo)| phlo).sum())
     }
 }
 
@@ -129,6 +129,7 @@ struct Pair {
 }
 
 struct Played {
+    errors: Vec<String>,
     charges: Vec<GuardCharge>,
     work: u64,
     comms: usize,
@@ -199,6 +200,12 @@ impl Pair {
     }
 
     async fn step(&mut self, source: &str, seed: u8, extra: &[(&str, Par)]) -> Played {
+        let played = self.attempt(source, seed, extra).await;
+        assert!(played.errors.is_empty(), "errors: {:?}", played.errors);
+        played
+    }
+
+    async fn attempt(&mut self, source: &str, seed: u8, extra: &[(&str, Par)]) -> Played {
         let funds = self.funds;
         self.play
             .prepare(seed, MembraneMeter::play(limit(funds)))
@@ -214,11 +221,21 @@ impl Pair {
             )
             .await
             .expect("play runs");
-        assert!(result.errors.is_empty(), "play errors: {:?}", result.errors);
+        let shown = |result: &EvaluateResult| {
+            result
+                .errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        let errors = shown(&result);
+        let cost = result.cost.value;
         let log = self.play.runtime.take_event_log().await;
+        let (work, booked) = self.play.work();
         let played = Played {
+            errors,
             charges: charges(&log),
-            work: self.play.guard_work(),
+            work,
             comms: log
                 .iter()
                 .filter(|event| matches!(event, Event::Comm(_)))
@@ -238,20 +255,21 @@ impl Pair {
         )
         .await
         .expect("replay runs");
-        assert!(
-            result.errors.is_empty(),
-            "replay errors: {:?}",
-            result.errors
-        );
+        assert_eq!(shown(&result), played.errors, "errors on replay");
         self.replay
             .runtime
             .check_replay_data()
             .await
             .expect("replay uses every recorded event");
+        let (work_on_replay, booked_on_replay) = self.replay.work();
         assert_eq!(
-            self.replay.guard_work(),
-            played.work,
-            "guard phlo on replay, deploy {seed}"
+            work_on_replay, played.work,
+            "phlo of the seals on replay, deploy {seed}"
+        );
+        assert_eq!(
+            result.cost.value as u64 + booked_on_replay,
+            cost as u64 + booked,
+            "phlo in all on replay, deploy {seed}"
         );
         if self.checkpoints {
             let (play, replay) = self.roots().await;
@@ -270,7 +288,7 @@ impl Pair {
     async fn fired(&self) -> usize {
         self.play
             .runtime
-            .get_data(&RhoString::create_par("where-e2e-fired".to_string()))
+            .get_data(&RhoString::create_par(FIRED.to_string()))
             .await
             .len()
     }
@@ -402,12 +420,126 @@ fn checker_cost(pair: &Pair, guard: &Par, datum: &Par) -> Decision {
     .decide(guard, std::slice::from_ref(datum), &guard::unlimited())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_generated_logic_condition_guards_a_receive_end_to_end() {
+const PAD: &str = "                    ";
+const FIRED: &str = "where-e2e-fired";
+const RETURNS_YES: &str = "c matches (<|RegexNullable:Computation`nEval(${[]},nNil)`|> \
+                           RegexNullable:Computation`nReturn(yes,nNil)`)";
+
+fn pattern(text: &str) -> String {
+    format!("RegexNullable:Pattern`{text}{PAD}`")
+}
+
+fn receive(theory: &str, sort: &str, condition: &str) -> String {
+    format!(r#"for (@{theory}:{sort}`${{c}}{PAD}` <- s where {condition}) {{ @"{FIRED}"!(true) }}"#)
+}
+
+fn takes(term: &str, mark: &str) -> String {
+    format!(r#"for (@{term} <- s) {{ @"{mark}"!(true) }}"#)
+}
+
+fn on(trigger: &str, process: &str) -> String {
+    format!(r#"for (_ <- @"{trigger}") {{ {process} }}"#)
+}
+
+fn send(term: &str) -> String {
+    format!("s!({term})")
+}
+
+fn program(theory: &str, parts: &[String]) -> String {
+    format!("new s : {theory}, t1 in {{ {} }}", parts.join(" | "))
+}
+
+fn pull(trigger: &str) -> String {
+    format!(r#"@"{trigger}"!(Nil)"#)
+}
+
+fn waiting(receive: String) -> String {
+    program(
+        NAME,
+        &[
+            receive,
+            on("send-any", &send(&pattern("."))),
+            on("send-star", &send(&pattern(".*"))),
+            on("send-star-again", &send(&pattern(".*"))),
+        ],
+    )
+}
+
+impl Pair {
+    async fn count(&self, mark: &str) -> usize {
+        self.play
+            .runtime
+            .get_data(&RhoString::create_par(mark.to_string()))
+            .await
+            .len()
+    }
+}
+
+async fn fires_exactly_when_the_condition_holds() {
     let mut pair = Pair::new().await;
     let theory = install(&mut pair).await;
     let guard = theory.guard();
-    assert!(is_where_guard(&guard));
+    let does_not_hold = checker_cost(&pair, &guard, &theory.term("Pattern", "."));
+    let holds = checker_cost(&pair, &guard, &theory.term("Pattern", ".*"));
+    assert_eq!(does_not_hold.verdict, Verdict::DoesNotHold);
+    assert_eq!(holds.verdict, Verdict::Holds);
+    assert!(does_not_hold.cost.value > 0 && holds.cost.value > 0);
+
+    let written = receive(NAME, "Pattern", RETURNS_YES);
+    let stored = pair.step(&waiting(written), 2, &[]).await;
+    assert!(stored.charges.is_empty());
+    assert_eq!(pair.fired().await, 0);
+
+    let first = pair.step(&pull("send-any"), 3, &[]).await;
+    println!(
+        "send of `.`: charges {:?} seal's phlo {} comms {}",
+        first.charges, first.work, first.comms
+    );
+    assert_eq!(pair.fired().await, 0, "the condition does not hold on `.`");
+    assert_eq!(first.comms, 1, "only the trigger");
+    assert_eq!(first.charges.len(), 1);
+    assert!(!first.charges[0].starved);
+    assert_eq!(first.charges[0].phlo, does_not_hold.cost.value);
+    assert_eq!(first.work, 0, "no seal pays");
+
+    let second = pair.step(&pull("send-star"), 4, &[]).await;
+    println!(
+        "send of `.*`: charges {:?} seal's phlo {} comms {}",
+        second.charges, second.work, second.comms
+    );
+    assert_eq!(pair.fired().await, 1, "the condition holds on `.*`");
+    assert_eq!(second.comms, 2, "the trigger and the receive");
+    assert_eq!(second.charges.len(), 1);
+    assert_eq!(second.charges[0].phlo, holds.cost.value);
+    assert_eq!(second.work, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_condition_written_in_source_guards_a_receive_end_to_end() {
+    fires_exactly_when_the_condition_holds().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_membrane_on_the_condition_is_not_compiled_yet() {
+    let mut pair = Pair::new().await;
+    install(&mut pair).await;
+    let condition = format!("{{% {RETURNS_YES} %}}[t1]");
+    let refused = pair
+        .attempt(&waiting(receive(NAME, "Pattern", &condition)), 2, &[])
+        .await;
+    assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
+    assert!(
+        refused.errors[0].contains("Sort error (rule 4)"),
+        "{}",
+        refused.errors[0]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_seal_on_the_guard_pays_for_the_check_with_the_guard_handed_in() {
+    let mut pair = Pair::new().await;
+    let theory = install(&mut pair).await;
+    let guard = theory.guard();
 
     let any = theory.term("Pattern", ".");
     let star = theory.term("Pattern", ".*");
@@ -452,35 +584,47 @@ async fn a_receive_that_arrives_at_stored_terms_takes_the_one_the_condition_hold
     let mut pair = Pair::new().await;
     let theory = install(&mut pair).await;
     let guard = theory.guard();
-    let any = theory.term("Pattern", ".");
-    let star = theory.term("Pattern", ".*");
-    let cost = checker_cost(&pair, &guard, &any).cost.value
-        + checker_cost(&pair, &guard, &star).cost.value;
+    let cost = checker_cost(&pair, &guard, &theory.term("Pattern", "."))
+        .cost
+        .value
+        + checker_cost(&pair, &guard, &theory.term("Pattern", ".*"))
+            .cost
+            .value;
 
-    pair.step(SEND, 2, &[(DATUM_URI, any.clone())]).await;
-    pair.step(SEND, 3, &[(DATUM_URI, star.clone())]).await;
-    let receive = pair.step(RECEIVE, 4, &[(GUARD_URI, guard.clone())]).await;
+    let stored = program(
+        NAME,
+        &[
+            send(&pattern(".")),
+            send(&pattern(".*")),
+            on("receive", &receive(NAME, "Pattern", RETURNS_YES)),
+            on(
+                "drain",
+                &format!(
+                    "{} | {}",
+                    takes(&pattern("."), "left-any"),
+                    takes(&pattern(".*"), "left-star")
+                ),
+            ),
+        ],
+    );
+    let sends = pair.step(&stored, 2, &[]).await;
+    assert!(sends.charges.is_empty());
+    let arrived = pair.step(&pull("receive"), 3, &[]).await;
     println!(
-        "receive at two stored terms: charges {:?} work {} comms {}",
-        receive.charges, receive.work, receive.comms
+        "receive at two stored terms: charges {:?} comms {}",
+        arrived.charges, arrived.comms
     );
     assert_eq!(pair.fired().await, 1);
-    assert_eq!(receive.comms, 1);
-    let charged: i64 = receive.charges.iter().map(|charge| charge.phlo).sum();
+    assert_eq!(arrived.comms, 2, "the trigger and the receive");
+    let charged: i64 = arrived.charges.iter().map(|charge| charge.phlo).sum();
     assert!(
         charged > 0 && charged <= cost,
         "charged {charged}, both candidates cost {cost}"
     );
-    assert_eq!(receive.work, charged as u64);
-    let left = pair
-        .play
-        .runtime
-        .get_data(&RhoString::create_par("where-e2e".to_string()))
-        .await;
-    assert_eq!(left.len(), 1);
+    pair.step(&pull("drain"), 4, &[]).await;
     assert_eq!(
-        left[0].a.pars,
-        vec![any],
+        (pair.count("left-any").await, pair.count("left-star").await),
+        (1, 0),
         "the term the condition does not hold on stays"
     );
 }
@@ -494,18 +638,28 @@ impl Pair {
         self.play.runtime.reset(root).await.unwrap();
         self.replay.runtime.reset(root).await.unwrap();
     }
+
+    async fn refused_for_its_theory(&mut self, source: &str, seed: u8) {
+        let refused = self.attempt(source, seed, &[]).await;
+        assert_eq!(refused.errors.len(), 1, "{:?}", refused.errors);
+        assert!(
+            refused.errors[0].contains("Theory error") && refused.errors[0].contains(NAME),
+            "{}",
+            refused.errors[0]
+        );
+        assert_eq!(refused.comms, 0);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_theory_is_read_from_the_state_a_checkpoint_leaves() {
     let mut pair = Pair::new().await;
-    let theory = install(&mut pair).await;
-    let guard = theory.guard();
-    let star = theory.term("Pattern", ".*");
+    install(&mut pair).await;
     pair.roots().await;
-    pair.step(RECEIVE, 2, &[(GUARD_URI, guard.clone())]).await;
+    pair.step(&waiting(receive(NAME, "Pattern", RETURNS_YES)), 2, &[])
+        .await;
     pair.roots().await;
-    let sent = pair.send(&star, 3).await;
+    let sent = pair.step(&pull("send-star"), 3, &[]).await;
     assert_eq!(
         pair.fired().await,
         1,
@@ -517,6 +671,28 @@ async fn the_theory_is_read_from_the_state_a_checkpoint_leaves() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_theory_is_read_from_the_state_a_reset_goes_to() {
+    let mut pair = Pair::new().await;
+    let (empty, _) = pair.roots().await;
+    install(&mut pair).await;
+    let (installed, _) = pair.roots().await;
+    let written = waiting(receive(NAME, "Pattern", RETURNS_YES));
+
+    pair.reset_both(&empty).await;
+    pair.refused_for_its_theory(&written, 2).await;
+
+    pair.reset_both(&installed).await;
+    pair.step(&written, 2, &[]).await;
+    let sent = pair.step(&pull("send-star"), 3, &[]).await;
+    assert_eq!(
+        pair.fired().await,
+        1,
+        "at the state with the theory it holds"
+    );
+    assert_eq!(sent.comms, 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_theory_is_read_from_the_state_a_reset_goes_to_with_the_guard_handed_in() {
     let mut pair = Pair::new().await;
     let (empty, _) = pair.roots().await;
     let theory = install(&mut pair).await;
@@ -547,6 +723,39 @@ async fn the_theory_is_read_from_the_state_a_reset_goes_to() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_theory_is_read_from_the_state_a_soft_checkpoint_revert_leaves() {
+    let mut pair = Pair::new().await;
+    pair.checkpoints = false;
+    let play_before = pair.play.runtime.create_soft_checkpoint().await;
+    let replay_before = pair.replay.runtime.create_soft_checkpoint().await;
+    install(&mut pair).await;
+    let written = waiting(receive(NAME, "Pattern", RETURNS_YES));
+
+    pair.play
+        .runtime
+        .revert_to_soft_checkpoint(play_before)
+        .await;
+    pair.replay
+        .runtime
+        .revert_to_soft_checkpoint(replay_before)
+        .await;
+    pair.refused_for_its_theory(&written, 2).await;
+
+    install(&mut pair).await;
+    pair.step(&written, 3, &[]).await;
+    let sent = pair.step(&pull("send-star"), 4, &[]).await;
+    assert_eq!(
+        pair.fired().await,
+        1,
+        "installed again, the condition is decided"
+    );
+    assert_eq!(sent.comms, 2);
+    let (play, replay) = pair.roots().await;
+    assert_eq!(play, replay);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_theory_is_read_from_the_state_a_soft_checkpoint_revert_leaves_with_the_guard_handed_in(
+) {
     let mut pair = Pair::new().await;
     pair.checkpoints = false;
     let play_before = pair.play.runtime.create_soft_checkpoint().await;
@@ -599,7 +808,16 @@ fn where_check(pair: &Pair, guard: &Par, datum: &Par, budget: i64) -> (WhereVerd
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn with_no_theory_the_guard_does_not_hold_at_no_cost_and_replay_accepts() {
+async fn with_no_theory_a_condition_written_in_source_is_a_deploy_error() {
+    let mut pair = Pair::new().await;
+    pair.refused_for_its_theory(&waiting(receive(NAME, "Pattern", RETURNS_YES)), 2)
+        .await;
+    assert_eq!(pair.fired().await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_theory_the_guard_does_not_hold_at_no_cost_and_replay_accepts_with_the_guard_handed_in(
+) {
     let mut pair = Pair::new().await;
     let (empty, _) = pair.roots().await;
     let theory = install(&mut pair).await;
@@ -624,7 +842,7 @@ async fn with_no_theory_the_guard_does_not_hold_at_no_cost_and_replay_accepts() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_budget_stop_starves_the_receive_and_replays() {
+async fn a_budget_stop_starves_the_receive_and_replays_with_the_guard_handed_in() {
     let mut pair = Pair::new().await;
     let theory = install(&mut pair).await;
     let guard = theory.guard();
@@ -667,6 +885,38 @@ async fn a_budget_stop_starves_the_receive_and_replays() {
 
 const WITHHELD: &str = include_str!("f1r3lang_oslf/withheld.theory");
 
+fn steps_to(text: &str) -> SurfaceMatches {
+    SurfaceMatches {
+        subject: "c".to_string(),
+        condition: SurfaceCondition::Modality {
+            context: None,
+            threshold: None,
+            body: Box::new(SurfaceCondition::Template(SurfaceTemplate {
+                theory: "Withheld".to_string(),
+                sort: "Proc".to_string(),
+                pieces: vec![SurfacePiece::Text(text.to_string())],
+                span: AT,
+            })),
+            span: AT,
+        },
+        span: AT,
+    }
+}
+
+fn withheld_receive(target: &str) -> String {
+    program(
+        "Withheld",
+        &[
+            receive(
+                "Withheld",
+                "Proc",
+                &format!("c matches (<||> Withheld:Proc`{target}`)"),
+            ),
+            on("send-go", &send(&format!("Withheld:Proc`go{PAD}`"))),
+        ],
+    )
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_withheld_rule_gives_does_not_hold_below_the_budget() {
     let mut pair = Pair::new().await;
@@ -677,22 +927,6 @@ async fn a_withheld_rule_gives_does_not_hold_below_the_budget() {
         .rules
         .iter()
         .any(|rule| rule.withheld.is_some()));
-    let template = |text: &str| SurfaceTemplate {
-        theory: "Withheld".to_string(),
-        sort: "Proc".to_string(),
-        pieces: vec![SurfacePiece::Text(text.to_string())],
-        span: AT,
-    };
-    let steps_to = |text: &str| SurfaceMatches {
-        subject: "c".to_string(),
-        condition: SurfaceCondition::Modality {
-            context: None,
-            threshold: None,
-            body: Box::new(SurfaceCondition::Template(template(text))),
-            span: AT,
-        },
-        span: AT,
-    };
     let go = theory.term("Proc", "go");
 
     let no_witness = theory.lowered("Proc", steps_to("wrap(stop)"));
@@ -703,27 +937,30 @@ async fn a_withheld_rule_gives_does_not_hold_below_the_budget() {
     );
     assert!(cost > 0 && cost < 1_000_000);
 
-    pair.step(RECEIVE, 2, &[(GUARD_URI, no_witness.clone())])
-        .await;
-    let sent = pair.send(&go, 3).await;
-    println!(
-        "withheld rule: charges {:?} work {}",
-        sent.charges, sent.work
-    );
+    pair.step(&withheld_receive("wrap(stop)"), 2, &[]).await;
+    let sent = pair.step(&pull("send-go"), 3, &[]).await;
+    println!("withheld rule: charges {:?}", sent.charges);
     assert_eq!(pair.fired().await, 0);
-    assert_eq!(sent.comms, 0);
+    assert_eq!(sent.comms, 1, "only the trigger");
     assert_eq!(sent.charges.len(), 1);
     assert_eq!(
         (sent.charges[0].phlo, sent.charges[0].starved),
         (cost, false)
     );
-    assert_eq!(sent.work, cost as u64);
 
     let witness = theory.lowered("Proc", steps_to("stop"));
     assert_eq!(
         where_check(&pair, &witness, &go, 1_000_000).0,
         WhereVerdict::Holds
     );
+    pair.step(&withheld_receive("stop"), 4, &[]).await;
+    let sent = pair.step(&pull("send-go"), 5, &[]).await;
+    assert_eq!(
+        pair.fired().await,
+        1,
+        "the rule that is served has a witness"
+    );
+    assert!(sent.comms >= 2);
 }
 
 #[test]
