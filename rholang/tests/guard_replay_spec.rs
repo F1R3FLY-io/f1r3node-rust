@@ -259,15 +259,42 @@ async fn a_starved_receive_recovers_when_its_payer_is_refunded_in_play_and_repla
 }
 
 #[tokio::test]
-#[ignore = "W-2 escalation R-1: a recovered receive fires with a stored datum; the COMM does not             name the arriving send, replay cannot make it, and play loses the arriving datum"]
-async fn a_recovered_receive_that_fires_with_a_stored_datum_replays() {
+async fn a_recovered_receive_fires_only_with_the_send_that_arrives() {
     let mut pair = Pair::new().await;
     pair.step(ONE, 1, RICH).await;
-    pair.step(SEND_1, 2, POOR).await;
-    let recovered = pair.step(SEND_2, 3, RICH).await;
-    assert!(!charges(&recovered.log)[0].starved);
+    let starved = pair.step(SEND_1, 2, POOR).await;
+    assert!(charges(&starved.log)[0].starved);
+
+    let refunding = pair.step(SEND_2, 3, RICH).await;
+    let record = charges(&refunding.log);
+    assert_eq!(record.len(), 1);
+    assert!(!record[0].starved);
+    assert_eq!(comms(&refunding.log), 0);
+    assert_eq!(pair.fired("fired").await, 0);
+    assert_eq!(pair.fired("c").await, 2, "the refunding send is stored");
+
+    let matching = pair.step(SEND_1, 4, RICH).await;
+    assert_eq!(charges(&matching.log)[0].phlo * 2, record[0].phlo);
+    let arrived = matching
+        .log
+        .iter()
+        .find_map(|event| match event {
+            Event::IoEvent(IOEvent::Produce(produce)) => Some(produce.hash.clone()),
+            _ => None,
+        })
+        .expect("the send is logged");
+    let consumed: Vec<Blake2b256Hash> = matching
+        .log
+        .iter()
+        .filter_map(|event| match event {
+            Event::Comm(comm) => Some(comm.produces.iter().map(|p| p.hash.clone())),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(consumed, vec![arrived]);
     assert_eq!(pair.fired("fired").await, 1);
-    assert_eq!(pair.fired("c").await, 1);
+    assert_eq!(pair.fired("c").await, 2, "the two earlier sends still wait");
 }
 
 #[tokio::test]

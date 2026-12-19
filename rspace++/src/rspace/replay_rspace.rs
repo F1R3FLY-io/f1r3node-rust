@@ -153,6 +153,8 @@ where
     K: Clone + Debug + Default + Serialize + 'static + Sync + Send,
 {
     fn heeds_starved_mark(&self) -> bool { false }
+
+    fn send_must_be_used(&self) -> bool { false }
 }
 
 #[async_trait]

@@ -182,6 +182,10 @@ async fn an_underfunded_receive_is_drained_and_starved_and_recovers_when_refunde
         assert!(!refunded.charges[0].starved);
         assert!(refunded.charges[0].phlo > 2 * drained);
         assert_eq!(refunded.work, refunded.charges[0].phlo as u64);
+        assert!(!fired(&runtime).await);
+
+        let matching = deploy(&mut runtime, HOLDS, 1, &rich, 4).await;
+        assert!(!matching.charges[0].starved);
         assert!(fired(&runtime).await);
     })
     .await;
