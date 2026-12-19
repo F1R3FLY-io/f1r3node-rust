@@ -119,8 +119,10 @@ as cargo runs it. On two cores a batch takes about 70 minutes.
 | --- | --- | --- | --- | --- |
 | B1 | 146 | 0 | 0 | 72 min |
 | B2 | 99 | 1 | 3 | 31 min |
+| B3 | 132 | 0 | 5 | 85 min |
 
-The three tests ignored in B2 are perf benchmarks, ignored in the source.
+The three tests ignored in B2 are perf benchmarks, and the five ignored in B3
+are diagnostics, soaks and one heavy build test. All are ignored in the source.
 
 These batches are for finding real failures early. The sign-off run is on
 Meredith's machine. Integration moved past `1d177f1` while the batches ran;
