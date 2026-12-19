@@ -5,7 +5,7 @@ use mettail_grammar_core::{CategoryId, WeightedParse};
 use mettail_rholang_codegen::{GroundTerm, FREE_VAR_REFLECT_LABEL};
 
 use super::f1r3lang_ddl::{
-    parse_term_template_readings, template_ground_term, InstalledTheory, ReflectionAllowance,
+    parse_term_template_readings_of, template_ground_term, InstalledTheory, ReflectionAllowance,
     RuntimeTemplateHole, RuntimeTemplatePiece,
 };
 use super::f1r3lang_theory_store::StoredTheory;
@@ -266,9 +266,10 @@ pub fn read_template(
     pieces: &[RuntimeTemplatePiece],
     holes: &[RuntimeTemplateHole],
     names: &BTreeMap<u32, String>,
+    body: usize,
     allowance: ReflectionAllowance,
 ) -> Result<TemplateReading, String> {
-    let mut parses = parse_term_template_readings(theory, root.0, pieces, holes)?;
+    let mut parses = parse_term_template_readings_of(theory, root.0, pieces, holes, body)?;
     let terms = parses
         .iter()
         .map(|parse| template_ground_term(theory, parse, names, allowance).map(|(term, _)| term))

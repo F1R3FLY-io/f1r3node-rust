@@ -550,15 +550,15 @@ async fn verdict_and_cost_for_each_tier() {
 
     let subject = i.stored("Computation", "nEval(.*,nNil)");
     let guard = i.guard(0, &[], "Computation", pat("(NEval (PStar P) K)"));
-    assert_eq!(i.tier(&guard, &[subject.clone()]), Tier::S);
+    assert_eq!(i.tier(&guard, std::slice::from_ref(&subject)), Tier::S);
     let (matched, steps) = i.steps("(NEval (PStar P) K)", &subject);
     assert!(matched && steps > 0);
     assert_eq!(
-        i.decide(&guard, &[subject.clone()], AMPLE),
+        i.decide(&guard, std::slice::from_ref(&subject), AMPLE),
         decided(Verdict::Holds, steps)
     );
     assert_eq!(
-        i.in_crate(&guard, &[subject.clone()], AMPLE),
+        i.in_crate(&guard, std::slice::from_ref(&subject), AMPLE),
         Verdict::Holds
     );
 
@@ -566,13 +566,13 @@ async fn verdict_and_cost_for_each_tier() {
     let (matched, steps) = i.steps("(NEval (PAlt P Q) K)", &subject);
     assert!(!matched);
     assert_eq!(
-        i.decide(&guard, &[subject.clone()], AMPLE),
+        i.decide(&guard, std::slice::from_ref(&subject), AMPLE),
         decided(Verdict::Holds, steps)
     );
     assert_eq!(i.in_crate(&guard, &[subject], AMPLE), Verdict::Holds);
 
     let guard = i.guard(0, &[], "Pattern", dia("(NEval [] (NNil))", Condition::True));
-    assert_eq!(i.tier(&guard, &[star.clone()]), Tier::E);
+    assert_eq!(i.tier(&guard, std::slice::from_ref(&star)), Tier::E);
     let tried = [
         "(PFail)",
         "(PEpsilon)",
@@ -588,10 +588,13 @@ async fn verdict_and_cost_for_each_tier() {
     let matching: i64 = outcomes.iter().map(|o| o.1).sum();
     let reduct = len(&i.stored("Computation", "nReturn(yes,nNil)"));
     assert_eq!(
-        i.decide(&guard, &[star.clone()], AMPLE),
+        i.decide(&guard, std::slice::from_ref(&star), AMPLE),
         decided(Verdict::Holds, matching + reduct)
     );
-    assert_eq!(i.in_crate(&guard, &[star.clone()], AMPLE), Verdict::Holds);
+    assert_eq!(
+        i.in_crate(&guard, std::slice::from_ref(&star), AMPLE),
+        Verdict::Holds
+    );
 
     let candidate = [star.clone(), frames.clone()];
     let condition = dia("(NEval [] K)", pat("(NReturn (BTrue) K)"));
@@ -611,7 +614,7 @@ async fn verdict_and_cost_for_each_tier() {
     let condition =
         Condition::tau(pat("(NullableCore (NReturn B (NNil)))")).and(pat("(NDone B)").not());
     let guard = i.guard(0, &[], "Computation", condition);
-    assert_eq!(i.tier(&guard, &[subject.clone()]), Tier::M);
+    assert_eq!(i.tier(&guard, std::slice::from_ref(&subject)), Tier::M);
     assert!(RULES.iter().all(|(_, left, _)| !i.steps(left, &subject).0));
     assert!(RULES[..6]
         .iter()
@@ -626,25 +629,25 @@ async fn verdict_and_cost_for_each_tier() {
     assert!(holds && !done);
     let whole = before_reduct + reduct + body + right;
     assert_eq!(
-        i.decide(&guard, &[subject.clone()], AMPLE),
+        i.decide(&guard, std::slice::from_ref(&subject), AMPLE),
         decided(Verdict::Holds, whole)
     );
     assert_eq!(
-        i.in_crate(&guard, &[subject.clone()], AMPLE),
+        i.in_crate(&guard, std::slice::from_ref(&subject), AMPLE),
         Verdict::Holds
     );
     assert_eq!(
-        i.decide(&guard, &[subject.clone()], whole),
+        i.decide(&guard, std::slice::from_ref(&subject), whole),
         decided(Verdict::Holds, whole)
     );
 
     let short = before_reduct + reduct - 1;
     assert_eq!(
-        i.decide(&guard, &[subject.clone()], short),
+        i.decide(&guard, std::slice::from_ref(&subject), short),
         decided(Verdict::Undecided, before_reduct)
     );
     assert_eq!(
-        i.decide(&guard, &[subject.clone()], whole - 1),
+        i.decide(&guard, std::slice::from_ref(&subject), whole - 1),
         decided(
             Verdict::Undecided,
             whole - right
@@ -656,24 +659,24 @@ async fn verdict_and_cost_for_each_tier() {
     let cut = i.steps_within(RULES[4].1, &subject, 1);
     assert!(!cut.0 && cut.1 <= 1);
     assert_eq!(
-        i.decide(&guard, &[subject.clone()], four + 1),
+        i.decide(&guard, std::slice::from_ref(&subject), four + 1),
         decided(Verdict::Undecided, four + cut.1)
     );
     assert_eq!(
-        i.decide(&guard, &[subject.clone()], 0),
+        i.decide(&guard, std::slice::from_ref(&subject), 0),
         decided(Verdict::Undecided, 0)
     );
     for budget in [short, whole - 1, four + 1, 0] {
         println!(
             "budget {budget}: the in-crate engine gives {:?}",
-            i.in_crate(&guard, &[subject.clone()], budget)
+            i.in_crate(&guard, std::slice::from_ref(&subject), budget)
         );
     }
 
     let subject = i.stored("Computation", "forkYes");
     let condition = Condition::tau(pat("(DoneBool (BFalse))")).or(pat("(TwinYes)"));
     let guard = i.guard(0, &[], "Computation", condition);
-    assert_eq!(i.tier(&guard, &[subject.clone()]), Tier::M);
+    assert_eq!(i.tier(&guard, std::slice::from_ref(&subject)), Tier::M);
     let first = i.stored("Computation", "doneBool(yes)");
     let second = reflect_term(i.label(), &t(RULES[1].2)).expect("the reduct reflects");
     assert!(i.steps(RULES[0].1, &subject).0 && i.steps(RULES[1].1, &subject).0);
@@ -688,7 +691,7 @@ async fn verdict_and_cost_for_each_tier() {
         + i.steps("(DoneBool (BFalse))", &second).1
         + i.steps("(TwinYes)", &subject).1;
     assert_eq!(
-        i.decide(&guard, &[subject.clone()], AMPLE),
+        i.decide(&guard, std::slice::from_ref(&subject), AMPLE),
         decided(Verdict::DoesNotHold, cost)
     );
     assert_eq!(i.in_crate(&guard, &[subject], AMPLE), Verdict::DoesNotHold);
@@ -700,7 +703,7 @@ async fn a_guard_that_cannot_be_checked_does_not_hold_at_no_cost_and_names_its_c
     let subject = i.stored("Computation", "forkYes");
     let good = i.guard(0, &[], "Computation", pat("(ForkYes)"));
     assert_eq!(
-        i.decide(&good, &[subject.clone()], AMPLE),
+        i.decide(&good, std::slice::from_ref(&subject), AMPLE),
         decided(Verdict::Holds, 0)
     );
     let mut read = recognise(&good).expect("the guard reads");

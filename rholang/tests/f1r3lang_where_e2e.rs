@@ -117,7 +117,7 @@ impl Side {
             })
             .map(|(_, phlo)| phlo)
             .sum();
-        (of_seals, work.iter().map(|(_, phlo)| phlo).sum())
+        (of_seals, work.values().sum())
     }
 }
 

@@ -831,6 +831,19 @@ pub enum SurfacePiece {
     ContextHole,
 }
 
+pub fn written_bytes(pieces: &[SurfacePiece]) -> usize {
+    pieces
+        .iter()
+        .map(|piece| match piece {
+            SurfacePiece::Text(text) => text.len(),
+            SurfacePiece::Local { name, sort } => "${:}".len() + name.len() + sort.len(),
+            SurfacePiece::Value { name } => "${}".len() + name.len(),
+            SurfacePiece::Wildcard { .. } => "${_}".len(),
+            SurfacePiece::ContextHole => "${[]}".len(),
+        })
+        .sum()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundVariable {
     pub name: String,
@@ -997,6 +1010,7 @@ impl<'a> Lowering<'a> {
             &pieces,
             &holes,
             &names,
+            written_bytes(&template.pieces),
             TEMPLATE_ALLOWANCE,
         )
         .map_err(|error| refuse(format!("the template does not parse: {error}")))?;
