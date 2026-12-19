@@ -98,11 +98,28 @@ async fn a_theory_installed_in_one_block_types_a_channel_in_a_later_block_on_two
         }
     }
 
-    let block1 =
-        TestNode::propagate_block_at_index(&mut nodes, 0, &[install])
-            .await
-            .expect("the proposer makes the install block and the network takes it");
+    let block1 = nodes[0]
+        .add_block_from_deploys(&[install])
+        .await
+        .expect("the proposer makes the install block");
     assert!(!block1.body.deploys[0].is_failed, "the install deploy does not fail");
+    assert!(!nodes[1].contains(&block1.block_hash), "the second validator has not seen block 1");
+    let installed = RhoString::create_par("installed".to_string());
+    let proposer_read = nodes[0]
+        .runtime_manager
+        .get_data(block1.body.state.post_state_hash.clone(), &installed)
+        .await
+        .expect("the proposer holds the state after block 1");
+    assert_eq!(proposer_read.len(), 1);
+    assert!(
+        nodes[1]
+            .runtime_manager
+            .get_data(block1.body.state.post_state_hash.clone(), &installed)
+            .await
+            .is_err(),
+        "the second validator's store does not hold a state that only the proposer has computed"
+    );
+    TestNode::sync_all(&mut nodes).await.expect("the second validator takes block 1");
     assert!(nodes[1].contains(&block1.block_hash), "the second validator accepts block 1");
 
     let block2 = TestNode::propagate_block_at_index(&mut nodes, 0, &[program])

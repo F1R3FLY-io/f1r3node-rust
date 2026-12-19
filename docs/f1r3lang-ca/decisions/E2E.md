@@ -51,9 +51,11 @@ The harness can give each validator its own store: `ShardOverrides` has
 `own_rspace`, which copies the genesis tuple space into a new scope for each
 node. The test now builds its network with it. Validator 1 therefore holds the
 installed theory and the program's data only because it replayed the blocks
-into its own store. That `own_rspace` separates the stores is read from
-`casper/tests/helper/test_node.rs`; the test has no assertion of its own that
-the two stores are different.
+into its own store. The test asserts the separation. The proposer makes block 1 and adds it to
+itself only. The proposer then reads the state after block 1, and the same
+read on validator 1 must fail, because validator 1's store does not hold that
+state. Only then does validator 1 take the block. With `own_rspace` set to
+false the assertion fails (run once to check, then restored).
 
 ## 4. What the test does not show
 
