@@ -359,6 +359,10 @@ fn the_conversion_allowance_is_proportional_to_the_body() {
     assert_eq!(CONVERSION_ALLOWANCE_PER_BYTE.bytes, 162);
     assert_eq!(theory_check::CONVERSION_ALLOWANCE_BASE.work, 1_024);
     assert_eq!(theory_check::CONVERSION_ALLOWANCE_BASE.bytes, 4_096);
+    assert_eq!(theory_check::CONVERSION_ALLOWANCE_PER_RULE.work, 4);
+    assert_eq!(theory_check::CONVERSION_ALLOWANCE_PER_RULE.bytes, 10);
+    assert_eq!(theory_check::CONVERSION_ALLOWANCE_PER_LABEL_BYTE.work, 2);
+    assert_eq!(theory_check::CONVERSION_ALLOWANCE_PER_LABEL_BYTE.bytes, 2);
     // Enough for the densest terms the test theory has, where every byte
     // but the separating space is a constructor of its own (`k y` is three
     // constructors in three bytes), and a binder adds a leaf for no byte.
@@ -1098,17 +1102,34 @@ fn the_fixed_part_of_a_conversion_grows_with_the_theorys_constructors() {
     let named = smallest(10, 0, 40);
     assert!(named.work >= ten.work + 10 * 40, "{}", named.work);
 
-    let base = theory_check::CONVERSION_ALLOWANCE_BASE;
+    let fixed = theory_check::CONVERSION_ALLOWANCE_BASE;
+    assert!(four_hundred.work > fixed.work + 3 * CONVERSION_ALLOWANCE_PER_BYTE.work);
+
+    let base_of = |source: &str| {
+        let language = elaborate_theory(source).expect("the theory elaborates");
+        theory_check::conversion_base(
+            install_theory(&language)
+                .expect("the theory installs")
+                .rule_table(),
+        )
+    };
+    let wide = constants(100, 0, 40);
     for (source, ty, body) in [
-        (SYSTEM_F, "Term", "k"),
-        (regex, "Pattern", "."),
-        (regex, "NFrames", "nNil"),
+        (SYSTEM_F.to_string(), "Term", "k"),
+        (regex.to_string(), "Pattern", "."),
+        (regex.to_string(), "NFrames", "nNil"),
+        (constants(1, 0, 0), "T", "c0"),
+        (constants(100, 0, 0), "T", "c0"),
+        (constants(400, 0, 0), "T", "c0"),
+        (constants(10, 0, 40), "T", "c0"),
+        (wide, "T", "c0"),
     ] {
-        let used = conversion_used(source, ty, body);
-        assert!(used.work <= base.work && used.bytes <= base.bytes, "{body}");
+        let (used, base) = (conversion_used(&source, ty, body), base_of(&source));
+        assert!(
+            2 * used.work <= base.work && 2 * used.bytes <= base.bytes,
+            "{body}: used {used:?}, base {base:?}"
+        );
     }
-    assert!(hundred.work <= base.work);
-    assert!(four_hundred.work > base.work + 3 * CONVERSION_ALLOWANCE_PER_BYTE.work);
 }
 
 const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");

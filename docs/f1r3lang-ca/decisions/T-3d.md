@@ -290,3 +290,38 @@ Not tested: a receive that fires with a hole bound at `Scalar`, and one
 that fires on `box(..)`. Neither theory text has a term that can be written
 there: the regex excerpt has no token for a `Scalar`, and in the overloaded
 theory `box(r)` reads `r` as a free variable.
+
+## The conversion base is a function of the theory (branch `f1r3lang-ca/cap-formula`)
+
+The fixed base of 1,024 work and 4,096 bytes refused the smallest term of a
+theory of 400 rules. The base is now
+
+    work  = 1,024 + 4 x rules + 2 x label bytes
+    bytes = 4,096 + 10 x rules + 2 x label bytes
+
+where `rules` is the number of productions of the installed grammar and
+`label bytes` the total length of their labels
+(`InstalledTheory::rule_table`, added to `f1r3lang_ddl.rs`;
+`theory_check::conversion_base`). The per-byte part is unchanged. It is
+still a bound that makes the conversion stop, not a charge.
+
+The measured fixed part fits
+
+    work  = 19 + 1.7 x rules + 1.1 x label bytes
+    bytes = 103 + 4.7 x rules + 1.1 x label bytes
+
+to within 2 percent on the eight theories measured (System F, RegexNullable
+and six synthetic ones of 2 to 401 rules and labels of 6 to 4,294 bytes in
+all). The coefficients built are about twice those, and the ruled base is
+kept as the constant. The test asserts that the base is at least twice the
+measured fixed part on each theory.
+
+Decisions:
+
+1. The ruled 1,024 and 4,096 stay as the constant term. The formula adds to
+   them and never gives less.
+2. Productions are counted as the installed grammar has them, which is what
+   the conversion walks. In the theories measured that is the number of term
+   rules written.
+3. The table is read from the installed theory each time a term is parsed:
+   one pass over the productions, uncharged, as the lookup is.

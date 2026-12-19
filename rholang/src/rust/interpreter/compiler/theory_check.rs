@@ -27,7 +27,7 @@ use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ddl::{
     category, ground_marker, reflect_receive_pattern, reflect_stored_value, FltHole,
     FltPatternReflection, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
-    RuntimeTemplateHole, RuntimeTemplatePiece,
+    RuleTable, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
 use crate::rust::interpreter::f1r3lang_holes::{hole_choice, read_template, SortOrder};
 use crate::rust::interpreter::f1r3lang_oslf::{LogicImages, TheoryLogic};
@@ -136,6 +136,42 @@ pub const CONVERSION_ALLOWANCE_BASE: ReflectionAllowance = ReflectionAllowance {
     work: 1_024,
     bytes: 4_096,
 };
+
+pub const CONVERSION_ALLOWANCE_PER_RULE: ReflectionAllowance =
+    ReflectionAllowance { work: 4, bytes: 10 };
+
+pub const CONVERSION_ALLOWANCE_PER_LABEL_BYTE: ReflectionAllowance =
+    ReflectionAllowance { work: 2, bytes: 2 };
+
+pub fn conversion_base(table: RuleTable) -> ReflectionAllowance {
+    let (rules, labels) = (table.rules, table.label_bytes);
+    ReflectionAllowance {
+        work: CONVERSION_ALLOWANCE_BASE
+            .work
+            .saturating_add(
+                CONVERSION_ALLOWANCE_PER_RULE
+                    .work
+                    .saturating_mul(rules as _),
+            )
+            .saturating_add(
+                CONVERSION_ALLOWANCE_PER_LABEL_BYTE
+                    .work
+                    .saturating_mul(labels as _),
+            ),
+        bytes: CONVERSION_ALLOWANCE_BASE
+            .bytes
+            .saturating_add(
+                CONVERSION_ALLOWANCE_PER_RULE
+                    .bytes
+                    .saturating_mul(rules as _),
+            )
+            .saturating_add(
+                CONVERSION_ALLOWANCE_PER_LABEL_BYTE
+                    .bytes
+                    .saturating_mul(labels as _),
+            ),
+    }
+}
 
 thread_local! {
     static CONTEXT: RefCell<Option<TheoryContext>> = const { RefCell::new(None) };
@@ -454,11 +490,12 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         .collect();
     let per_byte = current().allowance_per_byte;
     let counted = term.body.len() + 1;
+    let base = conversion_base(theory.rule_table());
     let allowance = ReflectionAllowance {
-        work: CONVERSION_ALLOWANCE_BASE
+        work: base
             .work
             .saturating_add(per_byte.work.saturating_mul(counted as _)),
-        bytes: CONVERSION_ALLOWANCE_BASE
+        bytes: base
             .bytes
             .saturating_add(per_byte.bytes.saturating_mul(counted as _)),
     };
