@@ -19,7 +19,7 @@ use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::rho_type::RhoString;
 use rholang::rust::interpreter::system_processes::BlockData;
-use rspace_plus_plus::rspace::guard_pass::GuardWork;
+use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardWork};
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace::RSpace;
 use rspace_plus_plus::rspace::search_charge::GuardSize;
@@ -58,6 +58,14 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for CommitsAnythi
 
     fn charges_guard(&self, k: &TaggedContinuation) -> bool {
         Matcher.charges_guard(k)
+    }
+
+    fn guard_budget(&self, k: &TaggedContinuation) -> GuardBudget {
+        Matcher.guard_budget(k)
+    }
+
+    fn guard_charge(&self, k: &TaggedContinuation, phlo: i64) -> bool {
+        Matcher.guard_charge(k, phlo)
     }
 
     fn is_starved(&self, k: &TaggedContinuation) -> bool {
