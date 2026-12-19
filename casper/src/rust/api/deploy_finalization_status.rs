@@ -206,7 +206,7 @@ pub fn resolve(
             .unwrap_or_else(DeployFinalizationStatus::pending_unknown),
         (None, None) => DeployFinalizationStatus::pending_unknown(),
     };
-    tracing::info!(
+    tracing::debug!(
         target: "f1r3fly.casper.deploy_lifecycle",
         event = "status_resolved",
         deploy_sig = %hex::encode(sig),

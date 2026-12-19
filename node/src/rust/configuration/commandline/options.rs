@@ -384,6 +384,10 @@ pub struct RunOptions {
     #[arg(long = "max-parent-depth")]
     pub max_parent_depth: Option<i32>,
 
+    /// Blocks a deploy stays valid after its valid-after block
+    #[arg(long = "deploy-lifespan")]
+    pub deploy_lifespan: Option<i64>,
+
     /// Node will request for fork choice tips if the latest FCT is more then forkChoiceStaleThreshold old
     #[arg(long = "fork-choice-stale-threshold", value_parser = ValueParser::new(parse_duration))]
     pub fork_choice_stale_threshold: Option<Duration>,
@@ -563,6 +567,10 @@ pub struct RunOptions {
     /// Takes precedence over --enable-block-store-gc if both are provided.
     #[arg(long = "disable-block-store-gc", action = ArgAction::SetTrue)]
     pub disable_block_store_gc: bool,
+
+    /// Interval between mergeable-channel GC passes, which also run block-store GC.
+    #[arg(long = "mergeable-channels-gc-interval", value_parser = ValueParser::new(parse_duration))]
+    pub mergeable_channels_gc_interval: Option<Duration>,
 
     /// Enable heartbeat block proposing for liveness
     #[arg(long = "heartbeat-enabled", action = ArgAction::SetTrue)]
