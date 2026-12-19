@@ -83,7 +83,7 @@ utoipa = "6"
 validated = "1.0"
 serial_test = "3.1"
 metrics-util = "0.17"
-rholang-parser = { version = "0.1.0", git = "https://github.com/F1R3FLY-io/rholang-rs", rev = "37edb066d33fbc014c0c39e0309ad86298e411a2" }
+rholang-parser = { version = "0.1.0", git = "https://github.com/F1R3FLY-io/rholang-rs", rev = "580b4394bc29d345563222d6c0861ce660209ce5" }
 reqwest = "0.12"
 
 # mettail-rust's rholang-codegen names this repository's crates by git revision. Patch that

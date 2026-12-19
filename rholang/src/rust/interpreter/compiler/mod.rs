@@ -12,5 +12,7 @@ pub mod receive_binds_sort_matcher;
 pub mod sort_check;
 #[cfg(feature = "f1r3lang-ddl")]
 pub mod theory_check;
+#[cfg(feature = "f1r3lang-ddl")]
+pub mod where_check;
 pub mod span_utils;
 pub mod utils;
