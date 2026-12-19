@@ -2,7 +2,7 @@
 
 Branch `f1r3lang-ca/canary-sync` merges `ca-canary` into
 `f1r3lang-ca/integration`. See the [CI guide](../../ci.md) for the canary
-queue. The glossary anchors are in [Glossary](../Glossary.md).
+queue. The glossary anchors are in [Glossary](../../Glossary.md).
 
 ## What the canary changed that touches our work
 
