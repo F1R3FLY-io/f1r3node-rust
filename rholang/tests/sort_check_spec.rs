@@ -657,3 +657,35 @@ fn the_depth_bound_refuses_only_what_the_normalizer_refuses() {
         );
     }
 }
+
+#[test]
+fn a_where_condition_is_left_to_its_own_check() {
+    passes("new s : T in { for(@T:X`${c}` <- s where c matches (<||> true)) { Nil } }");
+    passes(
+        "new s : T in { for(@T:X`${c}` <- s where c matches (<|T:Y`k ${[]}`|> T:Y`${c} k`)) { Nil } }",
+    );
+    passes("new s : T in { for(@T:X`${c}` <- s where c matches <||> true and 1 == 1) { Nil } }");
+    assert_eq!(
+        rule("new c in { for(@x <- c where x matches T:X`a`) { Nil } }"),
+        4
+    );
+    assert_eq!(
+        rule("new s : T in { for(@T:X`${c}` <- s where c matches (<||> true)) { @1!(c) } }"),
+        4
+    );
+}
+
+#[test]
+fn a_modality_and_implies_stand_only_in_a_where_condition() {
+    for (source, word) in [
+        ("@1!(<||> true)", "modality"),
+        ("new c in { for(@x <- c where <||> true) { Nil } }", "<|"),
+        ("@1!(true implies false)", "implies"),
+    ] {
+        let message = Compiler::source_to_adt(source).unwrap_err().to_string();
+        assert!(
+            message.contains(word) || message.contains("where-condition"),
+            "{source}: {message}"
+        );
+    }
+}

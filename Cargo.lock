@@ -5787,7 +5787,7 @@ dependencies = [
 [[package]]
 name = "rholang-parser"
 version = "0.1.0"
-source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=37edb066d33fbc014c0c39e0309ad86298e411a2#37edb066d33fbc014c0c39e0309ad86298e411a2"
+source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=360a286142421d349504fdedce0f2d5d8e78391f#360a286142421d349504fdedce0f2d5d8e78391f"
 dependencies = [
  "bitvec",
  "nonempty-collections",
@@ -5802,7 +5802,7 @@ dependencies = [
 [[package]]
 name = "rholang-tree-sitter"
 version = "0.1.2"
-source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=37edb066d33fbc014c0c39e0309ad86298e411a2#37edb066d33fbc014c0c39e0309ad86298e411a2"
+source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=360a286142421d349504fdedce0f2d5d8e78391f#360a286142421d349504fdedce0f2d5d8e78391f"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -5811,7 +5811,7 @@ dependencies = [
 [[package]]
 name = "rholang-tree-sitter-proc-macro"
 version = "0.1.2"
-source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=37edb066d33fbc014c0c39e0309ad86298e411a2#37edb066d33fbc014c0c39e0309ad86298e411a2"
+source = "git+https://github.com/F1R3FLY-io/rholang-rs?rev=360a286142421d349504fdedce0f2d5d8e78391f#360a286142421d349504fdedce0f2d5d8e78391f"
 dependencies = [
  "anyhow",
  "quote 1.0.47",

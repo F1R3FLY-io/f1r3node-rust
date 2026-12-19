@@ -234,13 +234,22 @@ where
             Some(full) if full.candidates > 0 => full,
             _ => return Ok(None),
         };
+        let was_starved = self.matcher.is_starved(continuation);
         let Some(at) = record.iter().position(|charge| &charge.receive == receive) else {
+            if was_starved {
+                return Ok(None);
+            }
             return Err(mismatch(format!(
                 "receive {receive} had new candidates at an arrival that records no guard charge \
                  for it"
             )));
         };
         let charge = record.remove(at);
+        if was_starved && charge.starved && charge.phlo == 0 {
+            return Err(mismatch(format!(
+                "receive {receive} is recorded with no guard work and no change of its mark"
+            )));
+        }
         if charge.starved {
             let stopped = run(Some(charge.phlo));
             let valid = charge.phlo >= 0

@@ -11,6 +11,7 @@ use rand::seq::SliceRandom;
 use serde::Serialize;
 
 use super::RSpace;
+use crate::rspace::space_matcher::ARRIVING_DATUM_INDEX;
 use crate::rspace::errors::RSpaceError;
 use crate::rspace::internal::*;
 use crate::rspace::metrics_constants::{
@@ -131,7 +132,7 @@ where
             let data_vec = self.get_store().get_data_arc(&channel);
             let mut shuffled_data = self.shuffle_with_index(data_vec);
             if &channel == bat_channel {
-                shuffled_data.insert(0, (data.clone(), -1));
+                shuffled_data.insert(0, (data.clone(), ARRIVING_DATUM_INDEX));
             }
             (channel, shuffled_data)
         };

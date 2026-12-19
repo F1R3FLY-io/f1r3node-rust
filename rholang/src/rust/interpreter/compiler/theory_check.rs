@@ -28,6 +28,8 @@ use crate::rust::interpreter::f1r3lang_ddl::{
     template_ground_term, FltHole, FltPatternReflection, GroundTerm, InstalledTheory,
     ParserImageCache, ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
+use crate::rust::interpreter::f1r3lang_oslf::{LogicImages, TheoryLogic};
+use crate::rust::interpreter::f1r3lang_theory_store::lookup_theory;
 
 /// Where installed theories are found. The name is the one a program writes:
 /// the selector of a term, the first segment of a channel's theory path.
@@ -35,6 +37,22 @@ use crate::rust::interpreter::f1r3lang_ddl::{
 /// read.
 pub trait TheoryLookup {
     fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String>;
+
+    fn where_parts(&self, _name: &str) -> Result<Option<WhereParts>, String> {
+        Err("this lookup serves no where-conditions".to_string())
+    }
+}
+
+#[derive(Clone)]
+pub struct WhereParts {
+    pub hash: [u8; 32],
+    pub parser: Arc<InstalledTheory>,
+    pub logic: Arc<TheoryLogic>,
+}
+
+fn logic_images() -> &'static LogicImages {
+    static IMAGES: OnceLock<LogicImages> = OnceLock::new();
+    IMAGES.get_or_init(LogicImages::new)
 }
 
 /// The theories installed in a space (Session B's T-3c install): a name is
@@ -54,6 +72,18 @@ fn parser_images() -> &'static ParserImageCache {
 impl TheoryLookup for InstalledTheories {
     fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
         parser_images().image_by_name(&self.0, name)
+    }
+
+    fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
+        let Some(theory) = lookup_theory(&self.0, name).map_err(|error| format!("{error:?}"))?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(WhereParts {
+            hash: theory.hash,
+            parser: parser_images().image(&theory)?,
+            logic: logic_images().logic(&theory)?,
+        }))
     }
 }
 
@@ -82,6 +112,43 @@ pub const CONVERSION_ALLOWANCE_PER_BYTE: ReflectionAllowance = ReflectionAllowan
 
 thread_local! {
     static CONTEXT: RefCell<Option<TheoryContext>> = const { RefCell::new(None) };
+    static SOURCE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+    static TERM_VARIABLES: RefCell<Option<Vec<TermVariable>>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TermVariable {
+    pub name: String,
+    pub theory: String,
+    pub sort: Option<String>,
+}
+
+pub fn with_source<R>(source: &str, f: impl FnOnce() -> R) -> R {
+    let previous = SOURCE.with(|cell| cell.replace(Some(Arc::from(source))));
+    let result = f();
+    SOURCE.with(|cell| cell.replace(previous));
+    result
+}
+
+pub(super) fn source() -> Option<Arc<str>> {
+    SOURCE.with(|cell| cell.borrow().clone())
+}
+
+pub fn collecting_term_variables<R>(f: impl FnOnce() -> R) -> (R, Vec<TermVariable>) {
+    let outer = TERM_VARIABLES.with(|cell| cell.replace(Some(Vec::new())));
+    let result = f();
+    let variables = TERM_VARIABLES
+        .with(|cell| cell.replace(outer))
+        .unwrap_or_default();
+    (result, variables)
+}
+
+fn term_variable(variable: TermVariable) {
+    TERM_VARIABLES.with(|cell| {
+        if let Some(variables) = cell.borrow_mut().as_mut() {
+            variables.push(variable);
+        }
+    })
 }
 
 /// Run `f` with the theory check active (or, with `None`, inactive).
@@ -96,13 +163,13 @@ pub fn is_active() -> bool {
     CONTEXT.with(|cell| cell.borrow().is_some())
 }
 
-fn current() -> TheoryContext {
+pub(super) fn current() -> TheoryContext {
     CONTEXT
         .with(|cell| cell.borrow().clone())
         .expect("the theory check is called only while it is active")
 }
 
-fn error(
+pub(super) fn error(
     theory: &str,
     ty: &str,
     problem: impl Into<String>,
@@ -208,6 +275,13 @@ fn pieces(
     Ok((pieces, names))
 }
 
+fn hole_alone(term: &ForeignTerm<'_>) -> bool {
+    match term.holes.as_slice() {
+        [hole] => term.body.trim() == format!("${{{}}}", hole.name),
+        _ => false,
+    }
+}
+
 fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, InterpreterError> {
     let name = term.selector.name;
     let ty = term.ty.path;
@@ -223,8 +297,12 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         )
     })?;
     let (pieces, holes) = pieces(term, span)?;
+    let alone = hole_alone(term);
     let template_holes: Vec<RuntimeTemplateHole> = (0..holes.len() as u32)
-        .map(|id| RuntimeTemplateHole { id, category: None })
+        .map(|id| RuntimeTemplateHole {
+            id,
+            category: alone.then_some(of_type),
+        })
         .collect();
     let parse = parse_term_template(&theory, of_type, &pieces, &template_holes).map_err(|why| {
         error(
@@ -327,6 +405,14 @@ pub fn receive_pattern(
 ) -> Result<(Par, Vec<PatternVariable>), InterpreterError> {
     let parsed = parsed(term, span)?;
     let reflected = reflected_pattern(term, span, &parsed)?;
+    let alone = hole_alone(term);
+    for name in &parsed.holes {
+        term_variable(TermVariable {
+            name: name.clone(),
+            theory: term.selector.name.to_string(),
+            sort: alone.then(|| term.ty.path.to_string()),
+        });
+    }
     let mut first_seen: Vec<&str> = Vec::new();
     let variables = reflected
         .hole_bindings

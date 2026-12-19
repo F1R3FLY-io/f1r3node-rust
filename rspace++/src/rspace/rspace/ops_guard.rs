@@ -141,10 +141,13 @@ where
             return None;
         }
         let covered = outcome.phlo == 0 || self.matcher.guard_charge(continuation, outcome.phlo);
-        Some(GuardCharge {
+        let charge = GuardCharge {
             receive: receive.clone(),
             phlo: if covered { outcome.phlo } else { 0 },
             starved: outcome.starved || !covered,
-        })
+        };
+        let no_work_no_change =
+            charge.phlo == 0 && charge.starved && self.matcher.is_starved(continuation);
+        (!no_work_no_change).then_some(charge)
     }
 }
