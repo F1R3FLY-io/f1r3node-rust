@@ -32,6 +32,16 @@ impl Funding for Limit {
     }
 }
 
+struct PayerOnly(u64);
+
+impl Funding for PayerOnly {
+    fn gates(&self, record: &SealRecord) -> bool {
+        matches!(record.owner, WalletOwner::Unforgeable(_))
+    }
+
+    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { self.0 }
+}
+
 struct Deploy {
     errors: Vec<InterpreterError>,
     charges: Vec<GuardCharge>,
@@ -45,6 +55,16 @@ async fn deploy(
     limit: &Arc<Limit>,
     seed: u8,
 ) -> Deploy {
+    deploy_funded(runtime, source, price, MembraneMeter::play(limit.clone()), seed).await
+}
+
+async fn deploy_funded(
+    runtime: &mut RhoRuntimeImpl,
+    source: &str,
+    price: u64,
+    meter: Arc<MembraneMeter>,
+    seed: u8,
+) -> Deploy {
     runtime
         .set_deploy_data(DeployData {
             timestamp: 1,
@@ -55,7 +75,7 @@ async fn deploy(
             phlo_limit: 1_000_000,
         })
         .await;
-    runtime.set_funding(Some(MembraneMeter::play(limit.clone())));
+    runtime.set_funding(Some(meter));
     let mut env = HashMap::new();
     env.insert("rho:system:deployerId".to_string(), Par {
         unforgeables: vec![GUnforgeable {
@@ -202,9 +222,7 @@ async fn a_later_arrival_at_an_empty_payer_does_no_guard_work_and_charges_nothin
         assert!(first.charges[0].starved);
         assert_eq!(first.charges[0].phlo, 0);
         let second = deploy(&mut runtime, HOLDS, 1, &empty, 3).await;
-        assert_eq!(second.charges.len(), 1);
-        assert!(second.charges[0].starved);
-        assert_eq!(second.charges[0].phlo, 0);
+        assert!(second.charges.is_empty(), "{:?}", second.charges);
         assert_eq!(second.work, 0);
         assert!(!fired(&runtime).await);
     })
@@ -237,6 +255,29 @@ async fn a_receive_that_arrives_at_waiting_data_is_charged_on_its_own_event() {
         assert!(!receive.charges[0].starved);
         assert_eq!(receive.work, receive.charges[0].phlo as u64);
         assert!(fired(&runtime).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_budget_is_that_of_the_guards_payer_when_the_meter_does_not_gate_the_receive() {
+    in_runtime(|mut runtime| async move {
+        let rich = Arc::new(Limit(AtomicU64::new(1_000_000)));
+        deploy(&mut runtime, RECEIVE, 1, &rich, 1).await;
+        let send = deploy_funded(
+            &mut runtime,
+            HOLDS,
+            1,
+            MembraneMeter::play(Arc::new(PayerOnly(15))),
+            2,
+        )
+        .await;
+        assert!(send.errors.is_empty(), "{:?}", send.errors);
+        let charges = send.charges;
+        assert_eq!(charges.len(), 1);
+        assert!(charges[0].starved);
+        assert!(charges[0].phlo > 0 && charges[0].phlo <= 15, "{:?}", charges[0]);
+        assert!(!fired(&runtime).await);
     })
     .await;
 }

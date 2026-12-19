@@ -395,3 +395,32 @@ async fn a_recorded_charge_that_the_payer_does_not_cover_is_refused() {
         .expect_err("replay refuses the record");
     assert!(error.contains("does not cover"), "{error}");
 }
+
+#[tokio::test]
+async fn an_arrival_at_a_starved_receive_with_an_empty_payer_records_nothing_and_replays() {
+    let mut pair = Pair::new().await;
+    pair.step(ONE, 1, RICH).await;
+    let first = pair.step(SEND_1, 2, 0).await;
+    assert_eq!(charges(&first.log).len(), 1);
+    assert!(charges(&first.log)[0].starved);
+    let later = pair.step(SEND_1, 3, 0).await;
+    assert!(charges(&later.log).is_empty());
+    assert_eq!(later.work, 0);
+    assert_eq!(pair.fired("fired").await, 0);
+
+    let played = pair.play(SEND_1, 4, 0).await;
+    let mut forged = played.log.clone();
+    let receive = charges(&first.log)[0].receive.clone();
+    rewrite(&mut forged, |record| {
+        record.push(GuardCharge {
+            receive: receive.clone(),
+            phlo: 0,
+            starved: true,
+        })
+    });
+    let error = pair
+        .replay(&played, forged, 0)
+        .await
+        .expect_err("replay refuses an entry that records nothing");
+    assert!(error.contains("SearchMismatch"), "{error}");
+}

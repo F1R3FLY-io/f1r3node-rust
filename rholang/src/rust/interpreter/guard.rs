@@ -272,17 +272,14 @@ pub fn budget(
     continuation: &TaggedContinuation,
     meter: Option<&MembraneMeter>,
 ) -> Result<Option<i64>, RevStackError> {
-    let (Some(meter), Some(record)) = (meter, seal::of_continuation(continuation)?) else {
+    let (Some(meter), Some(record)) = (meter, payer_record(continuation)?) else {
         return Ok(None);
     };
     let price = record.price();
     if price == 0 || !meter.gates(&record) {
         return Ok(None);
     }
-    let Some(owner) = payer(continuation)? else {
-        return Ok(None);
-    };
-    let phlo = seal::purse_of(&owner)
+    let phlo = seal::purse_of(&record.owner)
         .iter()
         .map(|wallet| meter.available(wallet) / price)
         .min()
