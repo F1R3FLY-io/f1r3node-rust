@@ -67,14 +67,59 @@ false the assertion fails (run once to check, then restored).
   `merging/f1r3lang_theory_install_spec.rs`.
 - No where clause and no modal condition.
 
-## 5. Open item: the rest of the casper tests
+## 5. The casper tests, run by hand
+
+These branches have no CI, so the suites are run by hand before hand-off.
+
+### 5.1 What was run before the merge
 
 The admission change was run against the casper unit tests (1,050 passed) and
-the 244 casper integration tests whose names contain `deploy`, `admission` or
-`admit` (241 passed, 3 ignored in the source). The other 1,266 casper
-integration tests were not run. The manager accepted this for the merge into
-`f1r3lang-ca/integration`. Running them is a condition for anything leaving
-the `f1r3lang-ca` branches.
+the casper integration tests whose names contain `deploy`, `admission` or
+`admit` (244 selected, 241 passed, 3 ignored in the source), at `0186531`.
+The manager accepted this for the merge into `f1r3lang-ca/integration`.
+
+### 5.2 The rest, in ten batches
+
+At integration `1d177f1` the casper integration test binary has 1,513 tests.
+245 have `deploy`, `admission` or `admit` in their names. The other 1,268 are
+split by module into ten batches. Each test is in exactly one batch.
+
+| Batch | Tests | Pattern on the test name |
+| --- | --- | --- |
+| B1 | 146 | `^(add_block\|api\|batch1\|blocks\|compute_parents_post_state_regression_spec\|differential\|helper)::` |
+| B2 | 103 | `^(merging\|multi_node\|fork_choice\|finalized_floor)::` |
+| B3 | 137 | `^batch2::` |
+| B4 | 159 | `^engine::` |
+| B5 | 141 | `^v6::` |
+| B6 | 133 | `^util::` |
+| B7 | 121 | `^genesis::` |
+| B8 | 126 | `^slashing::[a-h]` |
+| B9 | 104 | `^slashing::[i-p]` |
+| B10 | 98 | `^slashing::[q-z]` |
+
+To run a batch again, build the binary with the feature on, list its tests,
+drop the 245, keep the names the pattern matches, and run exactly those:
+
+```bash
+cargo test --locked -p casper --features f1r3lang-ddl --test mod --no-run
+cd casper
+BIN=<the mod-* test binary that cargo names>
+$BIN --list | grep ': test$' | sed 's/: test$//' \
+  | grep -vE 'deploy|admission|admit' | grep -E "$PATTERN" > names.txt
+RUST_MIN_STACK=8388608 $BIN --test-threads=2 --exact $(cat names.txt)
+```
+
+`RUST_MIN_STACK=8388608` is the value the repository's cargo configuration
+sets; a test binary run directly does not get it. The run is from `casper/`,
+as cargo runs it. On two cores a batch takes about 70 minutes.
+
+### 5.3 Results
+
+| Batch | Passed | Failed | Ignored | Time |
+| --- | --- | --- | --- | --- |
+| B1 | 146 | 0 | 0 | 72 min |
+
+The 245 tests of 5.1 were run at `0186531`, not at `1d177f1`.
 
 ## 6. Figures
 
