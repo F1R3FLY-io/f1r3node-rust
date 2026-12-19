@@ -1,6 +1,7 @@
 mod base_protection_spec;
 mod finalized_protection_spec;
 mod conflict_detection_perf_spec;
+mod failed_precharge_state_spec;
 mod floor_fallback_spec;
 mod merge_number_channel_spec;
 mod merge_sample_spec;

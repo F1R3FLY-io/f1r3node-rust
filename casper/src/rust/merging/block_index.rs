@@ -136,10 +136,10 @@ pub fn new(
         .zip(sys_mergeable_chs.iter())
         .collect();
 
-    // Create user deploy indices - filter out failed deploys
     let mut usr_deploy_indices = Vec::new();
     for (deploy, merge_chs) in usr_deploys_with_mergeable {
-        if !deploy.is_failed {
+        // A failed precharge can still create a vault whose state must survive the merge.
+        if !deploy.is_failed || deploy.system_deploy_error.is_some() {
             let event_log_index = create_event_log_index(
                 &deploy.deploy_log,
                 history_repository.clone(),
