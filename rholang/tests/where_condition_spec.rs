@@ -358,7 +358,7 @@ async fn decided(sources: &[String]) -> Vec<Decided> {
             .get(
                 &BindPattern {
                     patterns: bind.patterns.clone(),
-                    remainder: bind.remainder.clone(),
+                    remainder: bind.remainder,
                     free_count: bind.free_count,
                 },
                 &ListParWithRandom {
