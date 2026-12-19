@@ -4511,6 +4511,18 @@ tasks:
       - "The byte limit forces the exporter to omit a requested value. The requester uses the last path of that page to retrieve it."
       - "The test verifies all imported values and passes repeatedly in isolation and in the Casper test shard."
       - "The workflow test verifies that both link checks accept HTTP 502 and reject HTTP 404 and 500."
+  - id: TASK-012-40
+    title: "Recover an abandoned soak after the runner finishes cleanup"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/soak-abandoned-run-recovery
+    claimed_by: codex-session-soak-recovery
+    claimed_at: 2026-12-19T04:23:15Z
+    notes: "Run 49963938731 lost contact with the runner during iteration 224. Cleanup finished, but the workflow skipped recovery."
+    acceptance:
+      - "The routing tests cover one [automatic restart](soak-benchmarks.md#automatic) and diagnostic capture for an abandoned soak with an incomplete verdict."
+      - "The tests exclude cancellations, recorded failures, completed verdicts, and second retries."
+      - "The cleanup verification passes and the maintainer signs the updated evidence."
 ---
 ```
 
