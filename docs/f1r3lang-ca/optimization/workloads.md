@@ -138,6 +138,24 @@ for (@x <- @"mg{i}" where {% x == {i} %}[t1]) { @"w7-guard"!(x) } | @"mg{i}"!({i
 Probes the three paths together; its `produces`/`consumes` are three times a
 single-path workload's at the same `n`.
 
+### W8 — n data on one channel, one waiting receive
+
+`n` sends on one channel and a single receive that matches only the highest
+value, so the receive's search scans all `n` stored data.
+
+```
+@"w8c"!(0) | @"w8c"!(1) | … | @"w8c"!(n-1) | for (@{n-1} <- @"w8c") { @"w8-done"!(true) }
+```
+
+For Session Q's suspect 1 (a receive's search matches every stored datum on
+its channel and clones it). `produces` is `n`, `consumes` is `1`.
+
+## Seeding
+
+Each deploy in the harness draws a fresh seed, so `new` names never repeat
+across deploys in one runtime. With a fixed seed, repeated deploys reuse the
+same `new` names and data pile up on shared channels, distorting counts.
+
 ## Sizes
 
 The baseline report uses sizes `[1, 8, 32, 64]` for the non-theory
