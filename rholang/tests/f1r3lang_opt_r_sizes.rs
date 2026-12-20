@@ -599,3 +599,157 @@ fn a_stored_term_that_holds_a_binder_has_no_read_back() {
     }
     assert_eq!(rows.map(|(_, read_back)| read_back), [true, true, false, false, false]);
 }
+
+mod waiting {
+    use std::sync::Arc;
+
+    use models::rhoapi::{Par, Receive};
+    use prost::Message;
+    use rholang::rust::interpreter::compiler::compiler::Compiler;
+    use rholang::rust::interpreter::compiler::theory_check::{
+        self, TheoryContext, TheoryLookup, WhereParts, CONVERSION_ALLOWANCE_PER_BYTE,
+    };
+    use rholang::rust::interpreter::f1r3lang_ddl::InstalledTheory;
+    use rholang::rust::interpreter::f1r3lang_holes::SortOrder;
+    use rholang::rust::interpreter::f1r3lang_oslf::{stored_theory_logic, TheoryLogic};
+
+    use super::{theory, MONOID, REGEX};
+
+    struct Only {
+        name: &'static str,
+        hash: [u8; 32],
+        parser: Arc<InstalledTheory>,
+        order: Arc<SortOrder>,
+        logic: Arc<TheoryLogic>,
+    }
+
+    impl TheoryLookup for Only {
+        fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
+            Ok((name == self.name).then(|| self.parser.clone()))
+        }
+
+        fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String> {
+            Ok((name == self.name).then(|| self.order.clone()))
+        }
+
+        fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
+            Ok((name == self.name).then(|| WhereParts {
+                hash: self.hash,
+                parser: self.parser.clone(),
+                logic: self.logic.clone(),
+            }))
+        }
+    }
+
+    fn lookup(name: &'static str, source: &str) -> Arc<Only> {
+        let found = theory(name, source);
+        Arc::new(Only {
+            name,
+            hash: found.stored.hash,
+            order: Arc::new(SortOrder::of_theory(&found.stored).expect("the sort order")),
+            logic: Arc::new(stored_theory_logic(&found.stored).expect("the logic")),
+            parser: Arc::new(found.installed),
+        })
+    }
+
+    fn receive_of(par: &Par) -> Option<&Receive> {
+        par.receives
+            .first()
+            .or_else(|| par.news.iter().find_map(|new| receive_of(new.p.as_ref()?)))
+    }
+
+    fn row(lookup: &Arc<Only>, what: &str, receive: &str) {
+        let source = format!("new s : {} in {{ {receive} }}", lookup.name);
+        let compiled = theory_check::within(
+            Some(TheoryContext {
+                lookup: lookup.clone(),
+                charge: Arc::new(|_| Ok(())),
+                allowance_per_byte: CONVERSION_ALLOWANCE_PER_BYTE,
+            }),
+            || Compiler::source_to_adt(&source),
+        )
+        .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        let receive = receive_of(&compiled).expect("a receive");
+        let patterns: usize = receive
+            .binds
+            .iter()
+            .flat_map(|bind| &bind.patterns)
+            .map(Message::encoded_len)
+            .sum();
+        let guard = receive
+            .condition
+            .as_ref()
+            .and_then(rholang::rust::interpreter::f1r3lang_oslf::recognise);
+        println!(
+            "\nR-WAIT theory={} what={what} source_bytes={} receive_bytes={} pattern_bytes={patterns} \
+             condition_bytes={} is_where_guard={} written_condition_bytes={} captures={}",
+            lookup.name,
+            source.len(),
+            receive.encoded_len(),
+            receive.condition.as_ref().map_or(0, Message::encoded_len),
+            guard.is_some(),
+            guard.as_ref().map_or(0, |guard| guard.written.len()),
+            guard.as_ref().map_or(0, |guard| guard.captures.len()),
+        );
+    }
+
+    #[test]
+    fn stored_bytes_of_a_waiting_receive_on_a_typed_channel() {
+        let regex = lookup("RegexNullable", REGEX);
+        let on = |pattern: &str, condition: &str| {
+            format!("for(@RegexNullable:{pattern} <- s{condition}) {{ Nil }}")
+        };
+        row(&regex, "hole_alone", &on("Pattern`${c}`", ""));
+        row(&regex, "closed_3_constructors", &on("Computation`nEval(.,nNil)`", ""));
+        row(&regex, "one_hole_under_1", &on("Computation`nEval(${p},nNil)`", ""));
+        row(&regex, "two_holes_under_1", &on("Computation`nEval(${p},${k})`", ""));
+        row(
+            &regex,
+            "one_hole_under_5",
+            &on("Computation`nEval(.,nAltLeft((),nAltLeft((),nAltLeft((),nAltLeft((),${k})))))`", ""),
+        );
+        row(
+            &regex,
+            "where_structural",
+            &on("Pattern`${c}`", " where c matches (RegexNullable:Pattern`.`)"),
+        );
+        row(
+            &regex,
+            "where_true",
+            &on("Pattern`${c}`", " where c matches (true)"),
+        );
+        row(
+            &regex,
+            "where_modal",
+            &on(
+                "Pattern`${c}`",
+                " where c matches (<|RegexNullable:Computation`nEval(${[]},nNil)`|> \
+                 RegexNullable:Computation`nReturn(yes,nNil)`)",
+            ),
+        );
+        row(
+            &regex,
+            "where_capture",
+            &on(
+                "Computation`nEval(${p},${k})`",
+                " where p matches (<|RegexNullable:Computation`nEval(${[]},${k})`|> \
+                 RegexNullable:Computation`nReturn(yes,${k})`)",
+            ),
+        );
+        row(
+            &regex,
+            "where_modal_and_structural",
+            &on(
+                "Pattern`${c}`",
+                " where c matches ((<|RegexNullable:Computation`nEval(${[]},nNil)`|> \
+                 RegexNullable:Computation`nReturn(yes,nNil)`) and (RegexNullable:Pattern`.`))",
+            ),
+        );
+        let monoid = lookup("Monoid", MONOID);
+        let on = |pattern: &str| format!("for(@Monoid:Elem`{pattern}` <- s) {{ Nil }}");
+        row(&monoid, "hole_alone", &on("${f}"));
+        row(&monoid, "two_holes", &on("(${f}*${g})"));
+        row(&monoid, "repeated_hole_2", &on("(${f}*${f})"));
+        row(&monoid, "repeated_hole_3", &on("(${f}*(${f}*${f}))"));
+    }
+}
