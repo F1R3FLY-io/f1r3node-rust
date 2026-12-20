@@ -292,7 +292,7 @@ pub fn grammar_admission(grammar: &GrammarCoreV1) -> Result<(), String> {
     }
 }
 
-fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
+fn elaborated(name: &str, source: &str) -> Result<ElaboratedLanguage, String> {
     let language = elaborate_theory(source).map_err(|diagnostic| {
         match unsupported_construct(source, &diagnostic) {
             Some((construct, line, column)) => {
@@ -304,11 +304,26 @@ fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, Strin
     if language.grammar_core.name != name {
         return Err(REFUSED_NAME_MISMATCH.to_string());
     }
-    grammar_admission(&language.grammar_core)?;
-    Ok(StoredTheory {
-        hash: language_content_commitment(&language),
+    Ok(language)
+}
+
+fn stored(language: &ElaboratedLanguage) -> StoredTheory {
+    StoredTheory {
+        hash: language_content_commitment(language),
         canonical_value: language.canonical_value.canonical_bytes(),
-    })
+    }
+}
+
+fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
+    let language = elaborated(name, source)?;
+    grammar_admission(&language.grammar_core)?;
+    Ok(stored(&language))
+}
+
+/// For tests only. It elaborates a theory without the LALR(1) admission check,
+/// so it must never be called from a deploy path.
+pub fn unadmitted_theory_for_tests(name: &str, source: &[u8]) -> Result<StoredTheory, String> {
+    elaborated(name, admit_source(name, source)?).map(|language| stored(&language))
 }
 
 pub fn theory_install_outcome(name: &str, source: &[u8]) -> Result<StoredTheory, String> {
