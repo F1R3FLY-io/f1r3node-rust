@@ -179,3 +179,17 @@ the receive at the cost the checker reports, and the receive fires when
 `t1` is funded again. Session D's
 `a_membrane_on_the_condition_is_not_compiled_yet` is replaced by
 `a_condition_under_a_membrane_is_charged_to_its_seal_and_not_to_the_deployer`.
+
+24. **A hash seal on a where-condition is refused under rule 8** (replaces
+    decision 23). Rule 8 refuses anything of a theory inside a process
+    sealed by a hash, and a where-condition is of a theory: its subject is a
+    theory-typed variable. The sort check applies the rule to the condition
+    when the membrane's seal holds a hash, alone or in a compound. The error
+    is at the subject, or at the first term or typed name the condition
+    writes. An expression guard under a hash seal is as before.
+25. **A membrane that is one operand of a connective is not looked
+    through** (decision 21, restated at the manager's request).
+    `{% c matches (cond) %}[t] and e` is not a where-condition: the compile
+    step looks through a membrane only when it is the whole guard. The
+    guard is checked as an expression and the sort check refuses the subject
+    under rule 4.

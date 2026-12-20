@@ -371,7 +371,10 @@ impl<'a> Checker<'a> {
                                 Proc::SignedTerm {
                                     proc: sealed, sig, ..
                                 } if self.holds_a_condition(sealed) => {
-                                    self.signature(sig, guard.span, mode)?
+                                    self.signature(sig, guard.span, mode)?;
+                                    if has_hash(sig) {
+                                        self.theory_free(vec![*sealed], None, UNDER_A_HASH)?;
+                                    }
                                 }
                                 _ if self.holds_a_condition(guard) => {}
                                 _ => self.proc(guard, mode)?,
