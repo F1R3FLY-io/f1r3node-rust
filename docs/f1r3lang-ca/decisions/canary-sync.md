@@ -72,3 +72,29 @@ Verified by running (stable toolchain):
   passes.
 - casper f1r3lang end-to-end + theory-install: 6 passed.
 - `cargo clippy -p rho-pure-eval --lib`: clean.
+
+## Landed in integration
+
+Merged into `f1r3lang-ca/integration` as a merge commit (no squash, no
+force) at `b2eb7d7b`, parents integration `3211ffd4` and canary-sync
+`031dc45d`. From this commit on, integration follows the canary's pre-state
+rule: a v6 block carries an empty pre-state hash and `post_state_hash ==
+attestation.root`. A node built from integration before `b2eb7d7b` and one
+built from it afterward refuse each other's v6 blocks, so the soak and all
+nodes must move to `b2eb7d7b` or later together.
+
+Open branches that build, validate, or test a v6 block must re-merge
+integration at `b2eb7d7b` before they produce or check blocks against a
+synced node. A branch that is purely interpreter-level needs nothing.
+
+Step 4 at `031dc45d` (integration `3211ffd4` absorbed), all green:
+
+- `cargo check --workspace --tests`, feature on: pass (feature off checked
+  at the prior canary-sync tip).
+- rholang suite feature off: 2770 passed, 0 failed, 71 ignored.
+- rholang suite feature on: 2895 passed, 0 failed, 71 ignored.
+- casper v6 + merging + f1r3lang end-to-end (feature, default filter):
+  203 passed, 0 failed, 12 ignored; all six settlement tests, the five
+  end-to-end tests, and the region where-guard test pass. The ignored
+  `one_envelope_profile` measurement test is excluded by the default
+  filter; it fails on ca-canary alone, is closed, and touches none of this.
