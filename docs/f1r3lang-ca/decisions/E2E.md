@@ -186,7 +186,33 @@ results on `1d177f1` above stand as early evidence.
 | B9 (slashing i to p) | `0fe7a26` | 104 | 0 | 0 | 17 min |
 | B10 (slashing q to z) | `0fe7a26` | 98 | 0 | 0 | 2 min |
 
-Not yet run at `0fe7a26`: B1, B2, B3, and the deploy/admission set.
+| B2 | `388e7ed` | 99 | 1 | 3 | 26 min |
+| Deploy/admission set | `388e7ed` | 243 | 0 | 3 | 41 min |
+| B1 | `388e7ed` | 149 | 0 | 0 | 65 min |
+| B3 | `388e7ed` | 132 | 0 | 5 | 81 min, in two runs |
+
+B3 was stopped by this workspace's two-hour limit on a background command
+after 105 of its 137 tests. The other 32 were run on their own, by name, on the
+same build.
+
+So every casper integration test has been run once on `0fe7a26` or `388e7ed`:
+1,525 tests at `388e7ed`, of which B4 to B10 (890) were run at `0fe7a26` and
+not again. Two failures, both timeouts (5.4).
+
+### 5.3b The other suites, at `388e7ed`
+
+| Suite | Command | Passed | Failed | Ignored |
+| --- | --- | --- | --- | --- |
+| Node crate, feature on | `cargo test --locked -p node --features f1r3lang-ddl --no-fail-fast` | 588 | 0 | 1 |
+| Casper unit tests, feature off | `cargo test --locked -p casper --lib` | 1,054 | 0 | 1 |
+| Workspace check, feature off | `cargo check --locked --workspace` | exit 0, no warnings | | |
+
+The node crate's tests are its 518 unit tests and 12 integration test files.
+
+B1, B2, B3 and the deploy/admission set were not run at `0fe7a26`. They are
+run at `388e7ed`, which has Session A's membrane merge. The deploy/admission
+set is the 246 tests whose names contain `deploy`, `admission` or `admit`. The
+one failure in B2 is the `protocol_7` timeout of 5.4, at the same line.
 
 At `0fe7a26` the binary has 1,523 tests; 1,277 are outside the
 deploy/admission set, which was not run again at this head. The ignored tests
