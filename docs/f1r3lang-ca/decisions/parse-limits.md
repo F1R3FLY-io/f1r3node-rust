@@ -50,3 +50,23 @@ the parser may return `64 + 4 x b` parses; a body of at most 256 bytes.
    item limit. Nothing but tests may call it.
 10. **Files of other sessions changed**: `compiler/theory_check.rs`, the
     `read_template` call and its error mapping (7 lines).
+
+11. **The quadratic time and memory of long juxtaposition and postfix
+    chains: cause found, not confirmed.** Two of three stack samples of a
+    1,400-dot regex parse were in prattail's
+    `OwnedSemanticKeys::content_key`, which builds a sub-term's semantic
+    key by walking that whole sub-term. A left-nested chain of n has n
+    sub-terms of growing size, so the walks and the stored keys are
+    quadratic. No run with a patched parser has confirmed it. No limit
+    that can be set today bounds it: `max_key_bytes` caps one key and
+    comes from the image's admission limits, and the cache's entry count
+    already follows `max_forest_nodes`. Two fixes, neither made: a limit
+    on the keys' total bytes in `RuntimePolicy`, or composing a term's
+    key from its children's cached keys. The 256-byte cap is the bound
+    until then.
+12. **The three test helpers carry a doc comment** that they must never
+    be called from a deploy path (ruled 2026-12-19); the raw cap refusing
+    four adjacent unsorted holes and the reconstructed length for
+    where-conditions stand as ruled.
+13. **`InstalledTheory::grammar`** returns the theory's grammar core, for
+    the table construction and its tests.
