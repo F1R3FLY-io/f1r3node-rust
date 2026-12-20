@@ -37,6 +37,7 @@ use prost::Message;
 use rspace_plus_plus::rspace::merger::merging_logic::MergeType;
 use rspace_plus_plus::rspace::util::unpack_option_with_peek;
 use shared::rust::stack::with_stack_headroom;
+use shared::rust::perf_counters as perf;
 use tokio::sync::RwLock;
 use tokio::task::{JoinError, JoinHandle};
 
@@ -207,6 +208,7 @@ struct DeferredDispatches {
 
 impl DeferredDispatches {
     fn lock(&self) -> std::sync::MutexGuard<'_, DeferredState> {
+        perf::count(perf::Counter::LockAcquire);
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -460,6 +462,7 @@ impl DebruijnInterpreter {
     /// Call at deploy boundary (checkpoint / reset / soft-revert) to
     /// hand the ids to the rspace sweep and leave an empty set behind.
     pub(crate) fn drain_trapped(&self) -> Vec<Vec<u8>> {
+        perf::count(perf::Counter::LockAcquire);
         let mut g = self
             .trapped_gprivates
             .lock()
@@ -647,6 +650,7 @@ impl DebruijnInterpreter {
         let env = Env::new();
 
         let record = self.deployment_record().await;
+        perf::count(perf::Counter::LockAcquire);
         let funding = self.funding.lock().map(|f| f.clone()).unwrap_or(None);
         let mut errors: Vec<InterpreterError> = Vec::new();
         if let Err(err) = DEFERRED_DISPATCHES
@@ -1167,6 +1171,7 @@ impl DebruijnInterpreter {
 
     async fn update_mergeable_channels(&self, chan: &Par) -> () {
         if let Some(merge_type) = self.is_mergeable_channel(chan) {
+            perf::count(perf::Counter::LockAcquire);
             let mut merge_chs_write = self.merge_chs.write().await;
             merge_chs_write.insert(chan.clone(), merge_type);
         }
@@ -1178,6 +1183,7 @@ impl DebruijnInterpreter {
     ) {
         for (chan, _, _, _) in data_list {
             if self.is_mergeable_channel(chan) == Some(MergeType::BitmaskOr) {
+                perf::count(perf::Counter::LockAcquire);
                 self.merge_chs
                     .write()
                     .await
@@ -1685,6 +1691,7 @@ impl DebruijnInterpreter {
             // and resolves to de Bruijn index `bind_count - 1 - i` in the body.
             let body_db_index = (new.bind_count as usize) - 1 - i;
             if crate::rust::interpreter::garbage::is_scope_trapped(body_db_index, body_for_scan) {
+                perf::count(perf::Counter::LockAcquire);
                 self.trapped_gprivates
                     .lock()
                     .expect("trapped_gprivates lock")
@@ -1861,6 +1868,7 @@ impl DebruijnInterpreter {
         if !self.seals_recorded() {
             return None;
         }
+        perf::count(perf::Counter::LockAcquire);
         let data = self.deploy_data.read().await;
         let signers = std::iter::once(&data.deployer_id)
             .chain(data.cosigners.iter())
@@ -1885,6 +1893,7 @@ impl DebruijnInterpreter {
         if self.seals_recorded() {
             return Err(refused("the code runs outside every seal".to_string()));
         }
+        perf::count(perf::Counter::LockAcquire);
         let data = self.deploy_data.read().await;
         std::iter::once(&data.deployer_id)
             .chain(data.cosigners.iter())
@@ -1905,6 +1914,7 @@ impl DebruijnInterpreter {
                 "a stack outside every seal has no payer".to_string(),
             ));
         }
+        perf::count(perf::Counter::LockAcquire);
         WalletOwner::from_public_key(&self.deploy_data.read().await.deployer_id)
             .map_err(|e| refused(e.to_string()))
     }
