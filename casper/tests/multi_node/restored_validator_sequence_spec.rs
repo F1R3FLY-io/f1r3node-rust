@@ -2754,3 +2754,145 @@ async fn an_anchor_proof_stops_at_the_witnesses_that_first_hold_a_quorum() {
         everyone.len()
     );
 }
+
+const WAITING_PEER: usize = 3;
+
+/// Four validators, one restored: peers 1 and 2 commit, the restored
+/// validator recovers, and every node holds the recovery. Peer 3 builds
+/// nothing meanwhile, and keeps the intent before the recovery when
+/// `noted_early`.
+struct RecoveredWhileOnePeerWaits {
+    _directory: tempfile::TempDir,
+    nodes: Vec<TestNode>,
+    restored: TestNode,
+    record: std::path::PathBuf,
+    intent: RecoveryIntent,
+    recovery: BlockMessage,
+}
+
+async fn recovered_while_one_peer_waits(noted_early: bool) -> RecoveredWhileOnePeerWaits {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (_, mut nodes, mut restored, lost) =
+        restored_with(&directory.path().join("signing-record"), equal(4), 4, 1).await;
+    let mut restored = restored.remove(0);
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    let record = directory.path().join("record-of-a-new-volume");
+
+    if noted_early {
+        assert!(nodes[WAITING_PEER]
+            .casper
+            .note_recovery_intent(intent.clone())
+            .expect("intent"));
+    }
+    for peer in 1..WAITING_PEER {
+        commit(&mut nodes, peer, &intent, &mut [&mut restored]).await;
+    }
+    let recovery = propose(&restored, &record)
+        .await
+        .block_message_opt
+        .expect("the restored validator signs its recovery");
+    assert_eq!(recovery_of(&recovery), Some(lost.block_hash.clone()));
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
+    RecoveredWhileOnePeerWaits {
+        _directory: directory,
+        nodes,
+        restored,
+        record,
+        intent,
+        recovery,
+    }
+}
+
+/// The waiting peer builds, the recovered validator proposes again, and the
+/// waiting peer builds once more: neither block commits, and each cites the
+/// recovered validator at its newest block.
+async fn the_waiting_peer_follows_the_recovered_validator(mut shard: RecoveredWhileOnePeerWaits) {
+    let target = shard.recovery.sender.clone();
+    let cited = |block: &BlockMessage| {
+        block
+            .justifications
+            .iter()
+            .find(|j| j.validator == target)
+            .map(|j| j.latest_block_hash.clone())
+    };
+    let first = shard.nodes[WAITING_PEER]
+        .create_block_unsafe(&[])
+        .await
+        .expect("block");
+    assert_eq!(
+        commitments(&first),
+        vec![],
+        "no commitment to a recovery the peer holds"
+    );
+    assert_eq!(cited(&first), Some(shard.recovery.block_hash.clone()));
+    assert!(
+        shard.nodes[WAITING_PEER]
+            .block_store
+            .recovery_intents()
+            .expect("intents")
+            .is_empty(),
+        "the intent of a recovery the peer holds is dropped"
+    );
+    for node in shard.nodes.iter_mut().skip(1) {
+        admit(node, &first).await;
+    }
+    admit(&mut shard.restored, &first).await;
+
+    let next = propose(&shard.restored, &shard.record)
+        .await
+        .block_message_opt
+        .expect("the recovered validator proposes again");
+    for node in shard.nodes.iter_mut().skip(1) {
+        admit(node, &next).await;
+    }
+    let second = shard.nodes[WAITING_PEER]
+        .create_block_unsafe(&[])
+        .await
+        .expect("block");
+    assert_eq!(commitments(&second), vec![]);
+    assert_eq!(
+        cited(&second),
+        Some(next.block_hash.clone()),
+        "the waiting peer cites the recovered validator's newest block"
+    );
+    admit(&mut shard.nodes[1], &second).await;
+}
+
+/// A peer keeps the intent before the recovery but builds only once it
+/// holds the recovery. A commitment then would name the recovery, which no
+/// later block keeps, and would hold the peer's citations there.
+#[tokio::test]
+async fn a_peer_that_builds_after_the_recovery_makes_no_commitment_for_it() {
+    let shard = recovered_while_one_peer_waits(true).await;
+    assert!(
+        shard.nodes[WAITING_PEER]
+            .block_store
+            .recovery_intents()
+            .expect("intents")
+            .iter()
+            .any(|kept| kept.recovery_id == shard.intent.recovery_id),
+        "the peer still holds the intent when it builds"
+    );
+    the_waiting_peer_follows_the_recovered_validator(shard).await;
+}
+
+/// The intent reaches a peer only once the peer holds the recovery.
+#[tokio::test]
+async fn an_intent_for_a_recovery_already_held_is_refused() {
+    let shard = recovered_while_one_peer_waits(false).await;
+    assert!(
+        !shard.nodes[WAITING_PEER]
+            .casper
+            .note_recovery_intent(shard.intent.clone())
+            .expect("intent"),
+        "the peer refuses the intent of a recovery it holds"
+    );
+    the_waiting_peer_follows_the_recovered_validator(shard).await;
+}

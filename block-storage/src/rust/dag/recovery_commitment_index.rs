@@ -3,7 +3,8 @@
 //! block must restate are read from its sender's previous block, and a
 //! validator's earlier recoveries from its own chain.
 //! Keys are the block number, big-endian so keys sort by height, then the
-//! block hash.
+//! block hash. Each recovery is also kept under its validator and recovery
+//! id, so a node knows which recoveries it holds.
 
 use std::sync::Arc;
 
@@ -33,10 +34,30 @@ impl RecoveryCommitmentIndex {
         Ok(key)
     }
 
-    /// The row `block` adds: its recovery commitments, when it carries any.
+    /// A block number is never negative, so its big-endian first byte is at
+    /// most `0x7f`: no block key starts with this tag.
+    const RECOVERY_TAG: u8 = 0xff;
+
+    fn recovery_key(validator: &[u8], recovery_id: &[u8]) -> Vec<u8> {
+        let mut key = vec![Self::RECOVERY_TAG];
+        key.extend_from_slice(&(validator.len() as u32).to_be_bytes());
+        key.extend_from_slice(validator);
+        key.extend_from_slice(recovery_id);
+        key
+    }
+
+    /// The rows `block` adds: its recovery commitments and recoveries, when
+    /// it carries any, and each recovery under its validator and id.
     pub fn rows(&self, block: &BlockMessage) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvStoreError> {
         let mut encoded = Vec::new();
+        let mut rows = Vec::new();
         for statement in &block.body.statements {
+            if let Statement::Recovery { recovery_id, .. } = statement {
+                rows.push((
+                    Self::recovery_key(&block.sender, recovery_id),
+                    block.block_hash.to_vec(),
+                ));
+            }
             if matches!(
                 statement,
                 Statement::RecoveryCommitment { .. } | Statement::Recovery { .. }
@@ -50,10 +71,23 @@ impl RecoveryCommitmentIndex {
         if encoded.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(vec![(
+        rows.push((
             Self::key(block.body.state.block_number, &block.block_hash)?,
             encoded,
-        )])
+        ));
+        Ok(rows)
+    }
+
+    /// Whether a held block of `validator` carries its recovery `recovery_id`.
+    pub fn holds_recovery(
+        &self,
+        validator: &[u8],
+        recovery_id: &[u8],
+    ) -> Result<bool, KvStoreError> {
+        Ok(self
+            .store
+            .get_one(&Self::recovery_key(validator, recovery_id))?
+            .is_some())
     }
 
     /// Writes `block`'s row directly, for storage without a transactional
@@ -122,5 +156,30 @@ mod tests {
         ]);
         assert_eq!(index.commitments_of(13, &plain.block_hash).unwrap(), vec![]);
         assert_eq!(index.commitments_of(13, &block.block_hash).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn a_held_recovery_is_known_by_its_validator_and_id() {
+        let index = RecoveryCommitmentIndex::in_memory();
+        let recovery_id = Bytes::from_static(&[2; 32]);
+        let mut block = get_random_block_default();
+        block.body.state.block_number = 12;
+        block.body.statements = vec![commitment(1), Statement::Recovery {
+            recovery_id: recovery_id.clone(),
+            recovered_to: Bytes::from_static(&[3; 32]),
+            unheard: Vec::new(),
+        }];
+        assert!(!index.holds_recovery(&block.sender, &recovery_id).unwrap());
+        index.record(&block).unwrap();
+
+        assert!(index.holds_recovery(&block.sender, &recovery_id).unwrap());
+        assert!(!index
+            .holds_recovery(&block.sender, &Bytes::from_static(&[4; 32]))
+            .unwrap());
+        assert!(!index.holds_recovery(&[1; 65], &recovery_id).unwrap());
+        assert_eq!(
+            index.commitments_of(12, &block.block_hash).unwrap().len(),
+            2
+        );
     }
 }

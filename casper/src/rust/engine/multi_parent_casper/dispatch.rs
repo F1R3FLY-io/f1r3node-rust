@@ -306,8 +306,9 @@ impl MultiParentCasper for MultiParentCasperImpl {
 }
 
 impl MultiParentCasperImpl {
-    /// Keeps `intent` when its validator signed it for this chain and is
-    /// bonded at the last finalized block.
+    /// Keeps `intent` when its validator signed it for this chain, is bonded
+    /// at the last finalized block, and this node holds no block carrying
+    /// the recovery it asks for.
     fn keep_recovery_intent(
         &self,
         intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
@@ -316,10 +317,16 @@ impl MultiParentCasperImpl {
         if !crate::rust::recovery::signed_for(&intent, &chain_id) {
             return Ok(false);
         }
+        let dag = self.block_dag_storage.get_representation()?;
+        if dag
+            .recovery_commitments
+            .holds_recovery(&intent.validator, &intent.recovery_id)?
+        {
+            return Ok(false);
+        }
         // Bonded at the last finalized block, or in the bonds of the latest
         // block of some validator: a validator just activated holds stake
         // finality may need, so its intent cannot wait for finality.
-        let dag = self.block_dag_storage.get_representation()?;
         let lfb_hash = dag.last_finalized_block();
         let lfb = self.block_store.get(&lfb_hash)?.ok_or_else(|| {
             CasperError::BlockNotHeld(

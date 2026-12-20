@@ -1057,6 +1057,8 @@ pub struct Owed {
 /// naming the target's block `justifications` cite, unless a later block of
 /// the target is finalized at `floor`. A commitment for itself would hold its
 /// own next block to an older one of its blocks, which it would sign again.
+/// A recovery this node already holds needs no commitment: none made now
+/// can count toward it, and no later block would keep it.
 pub fn owed_commitments(
     own: &[u8],
     own_latest: Option<&BlockHash>,
@@ -1102,7 +1104,13 @@ pub fn owed_commitments(
             matches!(statement, Statement::RecoveryCommitment { target, .. } if *target == intent.validator)
         });
         let bonded = bonds.iter().any(|bond| bond.validator == intent.validator);
-        if committed || !bonded || intent.validator.as_ref() == own {
+        if committed
+            || !bonded
+            || intent.validator.as_ref() == own
+            || dag
+                .recovery_commitments
+                .holds_recovery(&intent.validator, &intent.recovery_id)?
+        {
             continue;
         }
         let (latest_hash, latest_seq) = match cited_in(justifications, &intent.validator, genesis) {
