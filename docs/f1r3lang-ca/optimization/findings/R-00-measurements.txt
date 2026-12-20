@@ -81,3 +81,55 @@ R-WAIT theory=Monoid what=hole_alone source_bytes=58 receive_bytes=38 pattern_by
 R-WAIT theory=Monoid what=two_holes source_bytes=65 receive_bytes=187 pattern_bytes=158 condition_bytes=0 is_where_guard=false written_condition_bytes=0 captures=0
 R-WAIT theory=Monoid what=repeated_hole_2 source_bytes=65 receive_bytes=226 pattern_bytes=158 condition_bytes=37 is_where_guard=false written_condition_bytes=0 captures=0
 R-WAIT theory=Monoid what=repeated_hole_3 source_bytes=72 receive_bytes=430 pattern_bytes=306 condition_bytes=93 is_where_guard=false written_condition_bytes=0 captures=0
+R-PROBE2 what=match_case errors=[] marks=1
+R-PROBE2 what=let_pattern errors=["Parser error: Parser error: Parse failed: UnexpectedQuote at SourceSpan { start: SourcePos { line: 1, col: 24 }, end: SourcePos { line: 1, col: 161 } "] marks=0
+R-PROBE2 what=contract_formal errors=[] marks=1
+R-PROBE2 what=new_in_pattern errors=[] marks=1
+R-PROBE2 what=match_in_pattern errors=[] marks=1
+R-PROBE2 what=join_rebinds_a_hole errors=["Parser error: Free variable a is used twice as a binder (at 1:83 - 1:83 and 1:58 - 1:75) in name context."] marks=0
+R-PROBE2 what=sequential_receipt_rebinds_a_hole errors=[] marks=1
+R-PROBE2 what=condition_beside_a_rho_test errors=["Theory error: mixed guard: a guard is either one where-condition, `x matches (cond)`, or an expression; a where-condition with connectives is written "] marks=0
+L-SIZE theory=Monoid body_bytes=1 present=222 present_model=218 tag_only=87 marker_only=116 leaves_only=218 tag_and_marker=52 rung_a=52 rung_b=71 rung_c=65
+L-SIZE theory=Monoid body_bytes=5 present=673 present_model=661 tag_only=267 marker_only=355 leaves_only=661 tag_and_marker=162 rung_a=162 rung_b=122 rung_c=103
+L-SIZE theory=Monoid body_bytes=13 present=1575 present_model=1547 tag_only=629 marker_only=835 leaves_only=1547 tag_and_marker=384 rung_a=384 rung_b=229 rung_c=183
+L-SIZE theory=Monoid body_bytes=61 present=6987 present_model=6863 tag_only=2801 marker_only=3715 leaves_only=6863 tag_and_marker=1716 rung_a=1716 rung_b=877 rung_c=675
+L-SIZE theory=SystemF body_bytes=1 present=220 present_model=216 tag_only=87 marker_only=114 leaves_only=216 tag_and_marker=52 rung_a=52 rung_b=69 rung_c=65
+L-SIZE theory=SystemF body_bytes=3 present=668 present_model=656 tag_only=267 marker_only=350 leaves_only=656 tag_and_marker=162 rung_a=162 rung_b=117 rung_c=103
+L-SIZE theory=SystemF body_bytes=9 present=475 present_model=467 tag_only=185 marker_only=367 leaves_only=224 tag_and_marker=150 rung_a=58 rung_b=77 rung_c=71
+L-SIZE theory=SystemF body_bytes=12 present=923 present_model=907 tag_only=366 marker_only=604 leaves_only=664 tag_and_marker=261 rung_a=168 rung_b=125 rung_c=109
+L-SIZE theory=SystemF body_bytes=34 present=1881 present_model=1849 tag_only=745 marker_only=1349 leaves_only=1120 tag_and_marker=570 rung_a=291 rung_b=194 rung_c=161
+L-SIZE theory=SystemF body_bytes=65 present=2932 present_model=2882 tag_only=1165 marker_only=2082 leaves_only=1771 tag_and_marker=885 rung_a=453 rung_b=264 rung_c=212
+L-SIZE theory=RegexNullable body_bytes=13 present=676 present_model=664 tag_only=267 marker_only=358 leaves_only=664 tag_and_marker=162 rung_a=162 rung_b=125 rung_c=103
+L-SIZE theory=RegexNullable body_bytes=17 present=1359 present_model=1335 tag_only=540 marker_only=726 leaves_only=1335 tag_and_marker=327 rung_a=327 rung_b=213 rung_c=162
+L-SIZE theory=RegexNullable body_bytes=65 present=2516 present_model=2472 tag_only=991 marker_only=1354 leaves_only=2472 tag_and_marker=606 rung_a=606 rung_b=379 rung_c=265
+L-SIZE theory=RegexNullable body_bytes=221 present=8036 present_model=7896 tag_only=3163 marker_only=4342 leaves_only=7896 tag_and_marker=1938 rung_a=1938 rung_b=1135 rung_c=757
+L-EXPR present_model=427 hashed_tag_marker=226 boolean_marker=66
+W1 size=1: produces=1 consumes=1 guard_charges=0 seal_phlo=0 cost=67 alloc_count=4909 alloc_bytes=1337653
+W2 size=1: produces=1 consumes=1 guard_charges=1 seal_phlo=0 cost=98 alloc_count=2417 alloc_bytes=599698
+W5 size=1: produces=1 consumes=1 guard_charges=1 seal_phlo=23 cost=85 alloc_count=2360 alloc_bytes=561576
+W7 size=1: produces=3 consumes=3 guard_charges=2 seal_phlo=23 cost=214 alloc_count=4649 alloc_bytes=1221909
+W8 size=1: produces=1 consumes=1 guard_charges=0 seal_phlo=0 cost=72 alloc_count=1843 alloc_bytes=427426
+W1 size=8: produces=8 consumes=8 guard_charges=0 seal_phlo=0 cost=424 alloc_count=8966 alloc_bytes=2424988
+W2 size=8: produces=8 consumes=8 guard_charges=8 seal_phlo=0 cost=707 alloc_count=12890 alloc_bytes=3776683
+W5 size=8: produces=8 consumes=8 guard_charges=8 seal_phlo=184 cost=603 alloc_count=12434 alloc_bytes=3515926
+W7 size=8: produces=24 consumes=24 guard_charges=16 seal_phlo=184 cost=1635 alloc_count=30686 alloc_bytes=8881570
+W8 size=8: produces=8 consumes=1 guard_charges=0 seal_phlo=0 cost=163 alloc_count=3148 alloc_bytes=936893
+W1 size=32: produces=32 consumes=32 guard_charges=0 seal_phlo=0 cost=1714 alloc_count=33071 alloc_bytes=9460686
+W2 size=32: produces=32 consumes=32 guard_charges=32 seal_phlo=0 cost=2861 alloc_count=48731 alloc_bytes=14762673
+W5 size=32: produces=32 consumes=32 guard_charges=32 seal_phlo=736 cost=2467 alloc_count=46899 alloc_bytes=13802244
+W7 size=32: produces=96 consumes=96 guard_charges=64 seal_phlo=736 cost=6727 alloc_count=119818 alloc_bytes=34858232
+W8 size=32: produces=32 consumes=1 guard_charges=0 seal_phlo=0 cost=498 alloc_count=7627 alloc_bytes=2786771
+W1 size=64: produces=64 consumes=64 guard_charges=0 seal_phlo=0 cost=3442 alloc_count=65173 alloc_bytes=18712402
+W2 size=64: produces=64 consumes=64 guard_charges=64 seal_phlo=0 cost=5741 alloc_count=96484 alloc_bytes=29279197
+W5 size=64: produces=64 consumes=64 guard_charges=64 seal_phlo=1472 cost=4963 alloc_count=92822 alloc_bytes=27348584
+W7 size=64: produces=192 consumes=192 guard_charges=128 seal_phlo=1472 cost=13543 alloc_count=238550 alloc_bytes=68982572
+W8 size=64: produces=64 consumes=1 guard_charges=0 seal_phlo=0 cost=946 alloc_count=13592 alloc_bytes=5241875
+W3 size=1: produces=2 consumes=1 guard_charges=0 seal_phlo=0 cost=7447 alloc_count=2623 alloc_bytes=850695 store_read=2
+W4 size=1: produces=1 consumes=1 guard_charges=0 seal_phlo=0 cost=213 alloc_count=80901 alloc_bytes=19621940 bytes_hashed=11686 store_read=10 lock_acquire=3 parse_item=10 term_reflect=2
+W6 size=1: produces=1 consumes=1 guard_charges=1 seal_phlo=687 cost=669 alloc_count=21522 alloc_bytes=3974865 store_read=14 lock_acquire=4 parse_item=24 term_reflect=2
+W3 size=4: produces=2 consumes=1 guard_charges=0 seal_phlo=0 cost=7447 alloc_count=2637 alloc_bytes=852149 store_read=2
+W4 size=4: produces=4 consumes=4 guard_charges=0 seal_phlo=0 cost=762 alloc_count=10982 alloc_bytes=2823682 store_read=34 lock_acquire=9 parse_item=40 term_reflect=8
+W6 size=4: produces=4 consumes=4 guard_charges=4 seal_phlo=10992 cost=2586 alloc_count=60825 alloc_bytes=21561114 store_read=74 lock_acquire=13 parse_item=96 term_reflect=8
+W3 size=16: produces=2 consumes=1 guard_charges=0 seal_phlo=0 cost=7447 alloc_count=2680 alloc_bytes=851195 store_read=2
+W4 size=16: produces=16 consumes=16 guard_charges=0 seal_phlo=0 cost=2964 alloc_count=91271 alloc_bytes=15541160 store_read=130 lock_acquire=33 parse_item=160 term_reflect=32
+W6 size=16: produces=16 consumes=16 guard_charges=16 seal_phlo=175872 cost=10260 alloc_count=839407 alloc_bytes=303457816 store_read=674 lock_acquire=49 parse_item=384 term_reflect=32

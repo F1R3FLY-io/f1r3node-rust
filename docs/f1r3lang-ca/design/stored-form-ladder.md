@@ -15,11 +15,11 @@ checker were not run.
 - **Measured**: from `rholang/tests/f1r3lang_opt_r_sizes.rs` and
   `f1r3lang_opt_r_runtime.rs` on this branch; rows in
   `docs/f1r3lang-ca/optimization/findings/R-00-measurements.txt`.
-- **Scratch**: from a test I wrote for this note, ran once and did not
-  commit, because the note was to carry no code. It builds each form as a
-  value and takes its encoded length, as the committed test does for the
-  earlier variants. Its rows are in section 8. Say the word and I commit
-  it, so the figures can be re-run.
+- **Ladder test**: `f1r3lang_opt_r_sizes.rs`, module `ladder`, test
+  `bytes_of_each_part_of_each_rung`. It builds each part of each rung as a
+  value and takes its encoded length. Nothing in the node writes or reads
+  these forms. Its rows are in section 8. Run it with
+  `cargo test -p rholang --features f1r3lang-ddl,shared/perf-counters --test f1r3lang_opt_r_sizes ladder -- --nocapture`.
 - **Arithmetic**: worked from the measured sizes. Marked where used.
 
 Bytes are `prost` encoded lengths, which is what a send is charged.
@@ -61,7 +61,8 @@ back. So A1 includes: a literal leaf is stored as the rho value itself (a
 string, an integer, a boolean, a byte array). A bound variable is A4.
 
 **A2. The marker is a boolean** at index 1, `true` for ground. A node that
-has no marker today still has none.
+has no marker today still has none. Ruled 2026-12-20: the ground marker is
+kept, as a boolean under A.
 
 **A3. The marker of a node above a hole** (R-03). With A2 the expression
 T-3e writes is the conjunction itself,
@@ -73,11 +74,12 @@ dropped; the theory's binder table says which field binds.
 
 **A5. Guard-charge records** (R-10). On a consume event the record drops
 the receive's hash, which is the event's own. Not a part of the stored
-term. It is in `rspace++`, `models` and `casper`, outside my layer.
+term. It is in `rspace++`, `models` and `casper`. **A5 is Session P's**
+when the ladder is scheduled.
 
 ### 1.2 Bytes, part by part
 
-Scratch, except the first column, which is measured.
+From the ladder test, except the first column, which is measured.
 
 | term | present | A1 alone | A2 alone | A4 alone | A1 + A2 | all of A |
 |---|---|---|---|---|---|---|
@@ -97,8 +99,8 @@ binders, as it should.
 
 A constructor costs 222 to 229 bytes today and about 55 under A.
 
-**A3**, the expression at each node above a hole (scratch, within a few
-bytes): about 430 present, 226 with A1 alone, 66 with A2. A term in use grows,
+**A3**, the expression at each node above a hole (ladder test, within a
+few bytes): about 430 present, 226 with A1 alone, 66 with A2. A term in use grows,
 for each level above its hole (two constructors a level, Monoid):
 
 | | closed | with the hole |
@@ -118,7 +120,7 @@ A consume event with one record goes from 106 to about 72.
 | A2 | A1, A4, A5 | nothing | 3 alone, 1 with A1 |
 | A3 | A1, A4, A5 | A2 | 1, tests only |
 | A4 | A1, A2, A5 | Session D's decision on R-11, since both rewrite the reader of a binder | 4 alone, 3 with A1 |
-| A5 | all of the stored term | whoever owns replay's guard walk | 1 consume side, 3 with the produce side |
+| A5 (Session P) | all of the stored term | nothing in this note | 1 consume side, 3 with the produce side |
 | differential and replay tests, pins | | | 3 |
 
 All of A: 12 to 14 days, 15 with the produce side of A5.
@@ -190,7 +192,7 @@ A bare variable or a wildcard as the whole pattern stays refused (rule 3).
 
 ### 2.5 Bytes
 
-Scratch; A for comparison.
+From the ladder test; A for comparison.
 
 | term | present | A | B | C |
 |---|---|---|---|---|
@@ -263,9 +265,42 @@ Under C, what stops a forged node:
 Points 1 and 2 are the matcher's. Point 3 is the sort check's alone, and
 there is no second line behind it: a variable of the wrong theory is not
 caught at the next pattern as it is today. Hence the gate on R-12, and a
-second gate for C: a review of the sort check for any other path by which
-a name changes sort (T-3a decision 15 was one; the rest of its "decisions
-of mine" list has not been read with that question).
+second gate for C, adopted by the manager on 2026-12-20: a review of the
+sort check for any other path by which a name changes sort.
+
+**The review, first pass (2026-12-20).** `sort_check.rs` is now read
+whole. A name's sort is decided in one place, `sort_of`, from one scope,
+and the scope is written at these sites: `new`; the patterns of a receive,
+a `select` branch, a contract's formals, a `match` case and a `let`
+(all through `pattern_at` or `bind_holes`); `let` of a term; lambda, pi
+and `foreach` parameters. I found one defect, the one of R-12, and it is
+wider than R-12's program. Probes
+(`f1r3lang_opt_r_runtime.rs`,
+`probe_other_paths_by_which_a_name_might_change_sort`), each ending with
+the integer 42 bound to a Monoid variable unless noted:
+
+| path | result |
+|---|---|
+| a `for` inside the pattern of a receive (R-12) | 42 bound |
+| the same pattern as a `match` case | 42 bound |
+| the same pattern as a contract's formal | 42 bound |
+| `new s in {..}` inside a pattern | 42 bound |
+| `match 1 { s => .. }` inside a pattern | 42 bound |
+| the same pattern on the left of a `let` | not reachable: the parser refuses the quote |
+| a join that binds a hole's name again, `& a <- c` | refused by the normalizer: bound twice |
+| a later receipt that binds a hole's name again, `; @a <- c` | accepted, and correct: the name is rho in the body in both passes |
+| a where-condition joined to a rho test, `(a matches (..)) and (a == 5)` | refused by the theory check: mixed guard |
+
+So the defect is one arm of `pattern_at`, reached from three kinds of
+pattern, for every kind of binder inside the pattern. Session S's repair
+must be tested at each. The other direction, a name the normalizer binds
+and the sort check does not, I did not find: every binder of `parts_of`
+has an arm in `proc_at` that scopes it.
+
+Not judged by the sort check at all, by design: a guard that holds a
+where-condition (`holds_a_condition`) is skipped whole and left to the
+lowering. The probe above shows the lowering refuses a mixed guard. I did
+not probe a modality whose body mentions a typed channel.
 
 A hole-variable has no type within its theory and is let through onto a
 channel restricted to one type (T-3a ruling 2). That is so today and is
@@ -346,14 +381,33 @@ is keyed by the 33-byte id. Under B by label. Under C it is a vector. The
 where-guard's side reaches it through the guard's theory hash, as it
 reaches the logic image today.
 
-In mettail-rust, read in part only (`rho_net_lower.rs`, the head of
-`dynamic_reflection.rs`): `reflect_tag` is shared by every rho-backed
-language of that repository, and by readers I have not read
-(`run::decode_reflected_term`, `native_contract::par_to_ground_term`,
-`rho_net_pattern_guard`, `native_shift.rs`, the AC carriers). **The
-node's stored form should get its own writer and reader there, not a
-change to `reflect_tag`**, or every other user of it moves too. Which of
-those readers the node can reach is a question for Sessions B and D.
+**Agreed with the manager, 2026-12-20: the node's stored form gets its own
+writer and reader in mettail-rust, and `reflect_tag` is not changed.**
+`reflect_tag` is shared by every rho-backed language of that repository.
+
+Which of mettail-rust's other readers the node can reach, read at
+`48b1f0d` against the node's `Cargo.lock` and its imports:
+
+| reader | where | reached by the node? |
+|---|---|---|
+| `run::decode_reflected_term` | named in comments of `rho_net_lower.rs` and `runtime/src/language.rs`; no function of that name exists at `48b1f0d` | no |
+| `native_contract::par_to_ground_term` | crate `rholang-runtime` | no: `rholang-runtime` is not in the node's `Cargo.lock` |
+| `rho_net_pattern_guard` | crate `rholang-codegen`, which the node links | no: its entry points (`naive_kt_*`) are called by nothing the node calls. It writes receivers with `reflect_tag`; it does not read a stored term |
+| `native_shift.rs` (`reflected_tag`, `shift_reflected_par_by`) | crate `rholang-codegen` | no: `shift_reflected_par_by` has no caller in the crates the node links, and the node does not call it |
+| `reflected_codec.rs`, `read_head` (not on the manager's list) | crate `rholang-codegen` | not traced to the end. It calls `parse_reflected_tag`. The node's entry points into that file are `encode_dynamic_native_label` and `decode_dynamic_native_label`, which I did not follow into `read_head` |
+
+What the node does call in `rholang-codegen`, in full:
+`dynamic_syntax_to_ground_term_with_binders`, `reflect_ground_term_par`,
+`reflect_flt_pattern`, `reflect_flt_construction`,
+`ground_marker_tag_par`, `is_ground_marker_par`,
+`is_marked_object_label`, `parse_reflected_tag`,
+`encode_dynamic_native_label`, `decode_dynamic_native_label`. The new
+writer and reader replace the second to the eighth of these for the node.
+`rho_net_flt.rs`, which holds the two `reflect_flt` functions, imports none
+of the four readers above.
+
+"Reached" here means by a call path from the node's own code. The linked
+crate still contains the unreached code.
 
 ### 4.3 The tests that show behaviour unchanged
 
@@ -414,10 +468,9 @@ id = D ‖ H( "f1r3lang/term-tag/v1" ‖ theory hash (32 bytes) ‖ label (UTF-8
   `overloaded.theory` overloads the syntax `box(..)`, not a label: its
   rules are `BoxLeft` and `BoxRight`. Adding sort or arity would change
   no identity and would make the tag depend on how they are spelled.
-- **Which hash.** BLAKE3 if the tag is computed in mettail-rust, where
-  the theory's fingerprint is already BLAKE3; BLAKE2b-256 if in the node.
-  One or the other, fixed in the protocol. I propose BLAKE3, with the
-  writer in mettail-rust.
+- **Which hash.** Ruled by Meredith, 2026-12-20: BLAKE3, for now. It may
+  change when the post-quantum work resumes. Section 5.1 makes it a named
+  constant and lists what depends on it.
 
 **The domain byte, and how long a `new` name is.** Checked:
 `reduce.rs` makes a `new` name from `Blake2b512Random::next()`, which
@@ -436,10 +489,86 @@ Under B the tag is `D ‖ label`. It is 32 bytes when a label is 31 bytes
 long, and then equals a `new` name only if 31 random bytes agree. If
 "by construction" is wanted there too, install refuses a label of 31
 bytes, or the tag becomes its own kind of unforgeable in the `models`
-protocol. The second is cleaner and costs a field in the protocol. For
-Meredith or the manager to choose when B is opened.
+protocol. The second is cleaner and costs a field in the protocol. This
+waits until B is opened (manager, 2026-12-20).
 
 The marker is a boolean and has no tag.
+
+### 5.1 The hash is a named protocol constant
+
+Two constants, each fixed by the protocol version:
+
+| constant | today | used for |
+|---|---|---|
+| `THEORY_HASH` | BLAKE3, 32 bytes | the fingerprint of a theory's canonical value |
+| `TERM_TAG_HASH` | BLAKE3, 32 bytes | `H` in the tag |
+
+They need not be the same function. The tag is derived from the theory's
+hash, so a change of `THEORY_HASH` changes every tag even if
+`TERM_TAG_HASH` stays.
+
+**A change of hash is a new version of the domain string under a new
+protocol version.** `"f1r3lang/term-tag/v1"` names the pair (function,
+layout of the input). A different `TERM_TAG_HASH`, or a different length
+of theory hash in the input, is `"f1r3lang/term-tag/v2"`. The input has no
+separators, so its layout is fixed only because each field before the
+label has a fixed length within one version. Two versions never meet in
+one shard: a protocol version begins at a fresh genesis (ruling of
+2026-12-11). Nothing is re-hashed in place.
+
+**What depends on the output size of `TERM_TAG_HASH`** (call it `n`, 32
+today):
+
+1. The tag's id is `1 + n` bytes: 33.
+2. **The rule that separates a tag from a `new` name.** A `new` name is 32
+   bytes because `Blake2b512Random::next` hands out half of a 64-byte
+   block. The rule is `1 + n` is not the length of a `new` name. At `n` of
+   48 or 64 the tag is 49 or 65 bytes and the rule holds. It would fail
+   only if `new` names were made one byte longer than `n`. If the
+   post-quantum work changes the length of `new` names, this rule must be
+   checked again; a test should pin both lengths side by side.
+3. The key of the tag table under A.
+4. The bytes of every node under A, one for one:
+
+   | | `n` = 32 | 48 | 64 |
+   |---|---|---|---|
+   | a constructor under A | 55 | 71 | 87 |
+   | M31 under A | 1,716 | 2,212 | 2,708 |
+   | R35 under A | 1,938 | 2,498 | 3,058 |
+
+   (Arithmetic: 16 or 32 bytes more for each tag. The length prefix of the
+   id stays one byte up to 127.)
+5. Nothing under B and C: their tags hold no hash.
+
+**What depends on the output size of `THEORY_HASH`** (32 today):
+
+1. The tag's input, and so the version of the domain string.
+2. The root under B and C: `1 +` that size, 33 bytes, once a datum. At 48
+   or 64: 16 or 32 bytes more for each datum, whatever its size.
+3. In the node, every place that holds the hash as `[u8; 32]` or checks
+   for 32 bytes: `StoredTheory.hash`; `lookup_theory` ("a hash that is not
+   32 bytes"); the name datum, which stores the hash (70 bytes today); the
+   preimage of the value channel; the install's reply and its replayed
+   record (`recorded_install`, "the hash is not 32 bytes"); the keys of
+   the parser-image, logic-image, sort-order and sorted-condition caches;
+   the where-guard, which holds the theory's hash and the logic image's
+   digest (64 of its 138 bytes of envelope, R-14); `theory_tag_label` and
+   `language_tag_label`, which write it as 64 hex digits and go away with
+   rung A.
+4. In mettail-rust, `RhoValue::fingerprint`, which is where the function
+   is chosen.
+
+**What a 48- or 64-byte output would change, in sum.** Rung A pays for the
+hash at every node: a constructor grows from 55 bytes to 71 or 87, against
+226 today, so A keeps 91 or 81 percent of what it saved. Rungs B and C pay
+once a datum. A longer hash is therefore a reason to go on to B, and not
+a reason to change the ladder. No rule of this note breaks at either
+size; item 2 above is the one to re-check.
+
+Not covered here: the hashes of the tuple space itself (the event and
+channel hashes of `rspace++`, among them the receive's hash in a
+guard-charge record). They are a different constant and are not derived
+from the theory's hash.
 
 ## 6. Compatibility with an e-graph layer
 
@@ -459,9 +588,7 @@ bound variable is an index into its context, so a sub-term with a bound
 variable is not closed, and two equal open sub-terms under different
 binders mean different things. Hash-consing them as values is sound;
 merging their classes by an equation is not, in general. The ground bit
-is what tells the two cases apart. So whether to drop the marker from a
-stored term (R-02, step 2) should be decided with the e-graph design, not
-before.
+is what tells the two cases apart. Ruled 2026-12-20: the marker is kept.
 
 **B and C: the identity needs the theory.** A bare node says only a label
 or an index. To intern it, the key must be `(theory hash, node)`, or
@@ -487,7 +614,7 @@ encoding of an e-graph's extracted term; it cannot be the e-graph's node.
 |---|---|---|---|
 | A1 with literals, A2, A3 | the tag, the tag table, the boolean marker | 6 | none |
 | A4 | binder and bound-variable leaves | 3 | Session D's decision on R-11 |
-| A5 | guard-charge records | 1 to 4 | the owner of the guard walk |
+| A5 | guard-charge records | 1 to 4 | Session P |
 | A, tests | translation, differential, replay, pins | 3 | |
 | B | the root, the normalizer's two records, the send | 8 | R-12 merged and reviewed |
 | C | the index, its definition in the protocol, reserved indices | 3 | a review of the sort check for other changes of sort |
@@ -516,9 +643,9 @@ What each rung buys, on the 31-constructor Monoid term: 6,987 bytes to
 and gives up the least. B takes half of what is left and gives up the
 most. C takes a quarter of what B leaves.
 
-## 8. The scratch rows
+## 8. The ladder test's rows
 
-As printed by the uncommitted test. `tag_only` is A1, `marker_only` A2,
+As printed by `bytes_of_each_part_of_each_rung`. `tag_only` is A1, `marker_only` A2,
 `leaves_only` A4. `present_model` is my model of the present form, 4 bytes
 a constructor under the measured `present`.
 
@@ -531,10 +658,10 @@ theory=SystemF body_bytes=34 present=1881 present_model=1849 tag_only=745 marker
 theory=SystemF body_bytes=65 present=2932 present_model=2882 tag_only=1165 marker_only=2082 leaves_only=1771 tag_and_marker=885 rung_a=453 rung_b=264 rung_c=212
 theory=RegexNullable body_bytes=13 present=676 present_model=664 tag_only=267 marker_only=358 leaves_only=664 tag_and_marker=162 rung_a=162 rung_b=125 rung_c=103
 theory=RegexNullable body_bytes=221 present=8036 present_model=7896 tag_only=3163 marker_only=4342 leaves_only=7896 tag_and_marker=1938 rung_a=1938 rung_b=1135 rung_c=757
-marker expression: present=427 hashed_tag_marker=226 boolean_marker=66
+marker expression: present_model=427 hashed_tag_marker=226 boolean_marker=66
 ```
 
-In the scratch forms the root and the A tag are 33-byte ids, the B tag is
+In these forms the root and the A tag are 33-byte ids, the B tag is
 one byte and the label, the C tag is the production's position in the
 installed grammar, and a regex literal does not occur (the text frontend
 has no token for a `Scalar`).
