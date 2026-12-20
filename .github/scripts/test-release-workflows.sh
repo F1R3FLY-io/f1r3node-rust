@@ -201,6 +201,11 @@ fail_if(rerun && record && rerun["steps"].index(record) > rerun["steps"].index {
 fail_if(rerun && rerun.fetch("steps", []).any? { |step| step.dig("with", "ref") }, "CI Heavy Label must check out the base branch")
 fail_if(!File.read(ci_path).include?("pull_request_has_heavy_label"), "Resolve Target must read the current ci-heavy label for a rerun")
 promote_flow = YAML.load_file("#{File.dirname(ci_path)}/promote-and-backmerge.yml")
+{ "target_ref" => YAML.load_file(soak_path), "operation" => promote_flow }.each do |field, workflow|
+  inputs = trigger(workflow).fetch("workflow_dispatch").fetch("inputs")
+  fail_if(inputs.keys.first != field || !inputs.dig(field, "description").to_s.start_with?("Leave “Use workflow from” set to master."),
+          "#{workflow.fetch("name")} must show the master branch instruction on its first input (#{field})")
+end
 fail_if(trigger(promote_flow).dig("workflow_dispatch", "inputs", "operation", "options") != %w[promote backmerge ca-promote ca-sync], "Promote and Back-merge must offer promote, backmerge, ca-promote, and ca-sync")
 open_step = promote_flow.dig("jobs", "open", "steps").to_a.find { |step| step["name"] == "Open the pull request" }
 fail_if(open_step.nil? || open_step["run"].to_s !~ /ca-sync\)\s*\n\s*BACKMERGE_SOURCE=dev BACKMERGE_TARGET=ca-canary \\\n.*open-backmerge-pr\.sh/m, "The ca-sync operation must open a dev -> ca-canary sync with open-backmerge-pr.sh")

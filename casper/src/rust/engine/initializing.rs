@@ -1227,17 +1227,21 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         let (tuple_space_stream, tuple_space_err) = tuple_space_stream_result?;
 
         // **Scala equivalent**: `blockRequestAddDagStream = blockRequestStream.last.unNoneTerminate.evalMap { st => populateDag(...) }`
-        // Process block request stream and return the final state for later DAG population
+        // Process block request stream and return the final state for later DAG population.
+        // The stream yields `Arc<Mutex<ST<BlockHash>>>` aliases of the processor's state to
+        // avoid per-block deep clones; only the terminal snapshot is cloned once here.
         let block_request_future = async move {
-            // Process the stream to completion and get the last state
             let mut stream = Box::pin(block_request_stream);
             let mut last_st = None;
             while let Some(st) = stream.next().await {
                 last_st = Some(st);
             }
-            last_st.filter(|state| state.is_finished()).ok_or_else(|| {
-                CasperError::StreamError("LFS block download did not finish".to_string())
-            })
+            last_st
+                .map(|arc| arc.lock().expect("LFS state mutex poisoned").clone())
+                .filter(|state| state.is_finished())
+                .ok_or_else(|| {
+                    CasperError::StreamError("LFS block download did not finish".to_string())
+                })
         };
 
         // **Scala equivalent**: `tupleSpaceLogStream = tupleSpaceStream ++ fs2.Stream.eval(Log[F].info(...)).drain`
