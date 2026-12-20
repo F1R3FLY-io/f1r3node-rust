@@ -148,6 +148,12 @@ pub fn install_theory(language: &ElaboratedLanguage) -> Result<InstalledTheory, 
     )
 }
 
+impl InstalledTheory {
+    pub fn grammar(&self) -> &GrammarCoreV1 {
+        &self.grammar
+    }
+}
+
 fn install_grammar(
     grammar: GrammarCoreV1,
     scopes: Vec<(String, String, String)>,
@@ -590,6 +596,8 @@ fn policy_for(body: usize) -> RuntimePolicy {
     }
 }
 
+/// For tests only. It applies the parser limits but not the 256-byte cap on a
+/// body, so it must never be called from a deploy path.
 pub fn parse_term_template_readings(
     theory: &InstalledTheory,
     category: CategoryId,
@@ -600,6 +608,8 @@ pub fn parse_term_template_readings(
     parse_within(theory, category, pieces, holes, body, policy_for(body))
 }
 
+/// For tests only. It applies the parser limits but not the 256-byte cap on a
+/// body, so it must never be called from a deploy path.
 pub fn parse_term_template(
     theory: &InstalledTheory,
     category: CategoryId,
@@ -613,6 +623,8 @@ pub fn parse_term_template(
     }
 }
 
+/// For tests only. The caller chooses the limits and no cap on the body
+/// applies, so it must never be called from a deploy path.
 pub fn parse_for_limit_tests(
     theory: &InstalledTheory,
     category: CategoryId,
