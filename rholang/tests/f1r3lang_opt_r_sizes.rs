@@ -1,0 +1,585 @@
+#![cfg(feature = "f1r3lang-ddl")]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::{BTreeMap, BTreeSet};
+
+use models::rhoapi::expr::ExprInstance;
+use models::rhoapi::g_unforgeable::UnfInstance;
+use models::rhoapi::Par;
+use models::rust::rholang::implicits::GPrivateBuilder;
+use models::rust::utils::{new_elist_par, new_gbool_par, new_gint_par};
+use prost::Message;
+use rholang::rust::interpreter::f1r3lang_ddl::{
+    category, elaborate_theory, install_theory, language_content_commitment,
+    parse_term_template, reflect_stored_value, stored_theory_image, template_ground_term,
+    theory_tag_label, GroundTerm, InstalledTheory, ReflectionAllowance,
+    RuntimeTemplatePiece,
+};
+use rholang::rust::interpreter::f1r3lang_oslf::{stored_term, stored_theory_logic};
+use rholang::rust::interpreter::f1r3lang_theory_store::{
+    theory_name_datum, theory_value_datum, StoredTheory,
+};
+use shared::rust::perf_counters::{self, Counter};
+
+struct Counting;
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        perf_counters::count(Counter::AllocCount);
+        perf_counters::add(Counter::AllocBytes, layout.size() as u64);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(pointer, layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        perf_counters::count(Counter::AllocCount);
+        perf_counters::add(Counter::AllocBytes, size as u64);
+        unsafe { System.realloc(pointer, layout, size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn allocations<R>(f: impl FnOnce() -> R) -> (R, u64, u64) {
+    let before = perf_counters::snapshot();
+    let result = f();
+    let used = perf_counters::snapshot().since(&before);
+    (
+        result,
+        used.get(Counter::AllocCount),
+        used.get(Counter::AllocBytes),
+    )
+}
+
+const MONOID: &str = r#"
+Theory Monoid() {
+  Types { Elem; }
+  Exports { Elem; }
+  Terms {
+    One  . |- "1" : Elem;
+    Mult . x:Elem, y:Elem |- "(" x "*" y ")" : Elem;
+  }
+  Equations {
+    (Mult (Mult x y) z) == (Mult x (Mult y z));
+    (Mult x (One)) == x;
+    (Mult (One) x) == x;
+  }
+}
+"#;
+
+const SYSTEM_F: &str = r#"
+Theory SystemF() {
+  Types { Term; Type; }
+  Exports { Term; }
+  Terms {
+    K    . |- "k" : Term;
+    Y    . |- "y" : Term;
+    Lam  . ^x.body:[Term -> Term] |- "(" "lam" x "." body ")" : Term;
+    App  . fun:Term, arg:Term |- fun arg : Term;
+    Unit . |- "unit" : Type;
+  }
+}
+"#;
+
+const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
+
+const GENEROUS: ReflectionAllowance = ReflectionAllowance {
+    work: 1 << 30,
+    bytes: 1 << 30,
+};
+
+struct Theory {
+    name: &'static str,
+    stored: StoredTheory,
+    installed: InstalledTheory,
+}
+
+fn theory(name: &'static str, source: &str) -> Theory {
+    let language = elaborate_theory(source).expect("the theory elaborates");
+    let stored = StoredTheory {
+        hash: language_content_commitment(&language),
+        canonical_value: language.canonical_value.canonical_bytes(),
+    };
+    let installed = install_theory(&language).expect("the theory installs");
+    Theory {
+        name,
+        stored,
+        installed,
+    }
+}
+
+struct Converted {
+    term: GroundTerm,
+    work: u64,
+    bytes: usize,
+    parse_allocs: u64,
+    parse_alloc_bytes: u64,
+    signature_entries: u64,
+    convert_allocs: u64,
+    convert_alloc_bytes: u64,
+}
+
+fn ground(theory: &Theory, sort: &str, body: &str) -> Converted {
+    let of_sort = category(&theory.installed, sort).expect("the sort exists");
+    let pieces = [RuntimeTemplatePiece::Text(body.to_string())];
+    let entries = perf_counters::get(Counter::ParseItem);
+    let (parse, parse_allocs, parse_alloc_bytes) =
+        allocations(|| parse_term_template(&theory.installed, of_sort, &pieces, &[]));
+    let signature_entries = perf_counters::get(Counter::ParseItem) - entries;
+    let parse = parse.expect("one parse");
+    let (converted, convert_allocs, convert_alloc_bytes) = allocations(|| {
+        template_ground_term(&theory.installed, &parse, &BTreeMap::new(), GENEROUS)
+    });
+    let (term, used) = converted.expect("the term converts");
+    Converted {
+        term,
+        work: used.work,
+        bytes: used.bytes,
+        parse_allocs,
+        parse_alloc_bytes,
+        signature_entries,
+        convert_allocs,
+        convert_alloc_bytes,
+    }
+}
+
+fn nodes(term: &GroundTerm) -> (usize, usize) {
+    let reserved = term.constructor.starts_with('^') as usize;
+    term.children
+        .iter()
+        .map(nodes)
+        .fold((1 - reserved, reserved), |(constructors, leaves), (c, l)| {
+            (constructors + c, leaves + l)
+        })
+}
+
+#[derive(Default)]
+struct Shape {
+    lists: usize,
+    private_names: usize,
+    private_id_bytes: usize,
+    distinct: BTreeSet<Vec<u8>>,
+}
+
+fn shape(par: &Par, into: &mut Shape) {
+    for unforgeable in &par.unforgeables {
+        if let Some(UnfInstance::GPrivateBody(private)) = &unforgeable.unf_instance {
+            into.private_names += 1;
+            into.private_id_bytes += private.id.len();
+            into.distinct.insert(private.id.clone());
+        }
+    }
+    for expr in &par.exprs {
+        if let Some(ExprInstance::EListBody(list)) = &expr.expr_instance {
+            into.lists += 1;
+            list.ps.iter().for_each(|element| shape(element, into));
+        }
+    }
+}
+
+fn list(elements: Vec<Par>) -> Par {
+    new_elist_par(elements, Vec::new(), false, None, Vec::new(), false)
+}
+
+fn private(id: Vec<u8>) -> Par {
+    use models::rhoapi::{GPrivate, GUnforgeable};
+    Par::default().with_unforgeables(vec![GUnforgeable {
+        unf_instance: Some(UnfInstance::GPrivateBody(GPrivate { id })),
+    }])
+}
+
+fn marked(constructor: &str) -> bool {
+    !constructor.starts_with('^')
+}
+
+fn hashed_tags(term: &GroundTerm, label: &str) -> Par {
+    let digest = |name: &str| {
+        crypto::rust::hash::blake2b256::Blake2b256::hash(
+            format!("mettail.term.{label}.{name}").into_bytes(),
+        )
+    };
+    let mut elements = vec![private(digest(&term.constructor))];
+    if marked(&term.constructor) {
+        elements.push(new_gbool_par(true, Vec::new(), false));
+    }
+    elements.extend(term.children.iter().map(|child| hashed_tags(child, label)));
+    list(elements)
+}
+
+fn short_tags(term: &GroundTerm) -> Par {
+    let mut elements = vec![private(term.constructor.clone().into_bytes())];
+    if marked(&term.constructor) {
+        elements.push(new_gbool_par(true, Vec::new(), false));
+    }
+    elements.extend(term.children.iter().map(short_tags));
+    list(elements)
+}
+
+fn rooted(hash: &[u8; 32], body: Par) -> Par {
+    list(vec![private(hash.to_vec()), body])
+}
+
+fn indexed_tags(term: &GroundTerm, index: &BTreeMap<String, i64>) -> Par {
+    let next = index.len() as i64;
+    let mut elements = vec![new_gint_par(
+        index.get(&term.constructor).copied().unwrap_or(next),
+        Vec::new(),
+        false,
+    )];
+    if marked(&term.constructor) {
+        elements.push(new_gbool_par(true, Vec::new(), false));
+    }
+    elements.extend(term.children.iter().map(|child| indexed_tags(child, index)));
+    list(elements)
+}
+
+fn preorder(term: &GroundTerm, index: &BTreeMap<String, i64>, out: &mut Vec<u8>) {
+    let next = index.len() as i64;
+    let mut number = index.get(&term.constructor).copied().unwrap_or(next) as u64;
+    loop {
+        let byte = (number & 0x7f) as u8;
+        number >>= 7;
+        if number == 0 {
+            out.push(byte);
+            break;
+        }
+        out.push(byte | 0x80);
+    }
+    term.children
+        .iter()
+        .for_each(|child| preorder(child, index, out));
+}
+
+fn row(theory: &Theory, sort: &str, body: &str) {
+    let label = theory_tag_label(&theory.stored.hash);
+    let Converted {
+        term,
+        work,
+        bytes: conversion_bytes,
+        parse_allocs,
+        parse_alloc_bytes,
+        signature_entries,
+        convert_allocs,
+        convert_alloc_bytes,
+    } = ground(theory, sort, body);
+    let (constructors, leaves) = nodes(&term);
+    let (stored, reflect_allocs, reflect_alloc_bytes) =
+        allocations(|| reflect_stored_value(&theory.installed, &term));
+    let present = stored.encoded_len();
+    let mut found = Shape::default();
+    shape(&stored, &mut found);
+
+    let index: BTreeMap<String, i64> = theory
+        .installed
+        .grammar()
+        .productions
+        .iter()
+        .enumerate()
+        .map(|(position, production)| (production.label.clone(), position as i64))
+        .collect();
+    let hashed = hashed_tags(&term, &label).encoded_len();
+    let short = rooted(&theory.stored.hash, short_tags(&term)).encoded_len();
+    let indexed = rooted(&theory.stored.hash, indexed_tags(&term, &index)).encoded_len();
+    let mut packed = Vec::new();
+    preorder(&term, &index, &mut packed);
+    let packed = rooted(
+        &theory.stored.hash,
+        models::rust::utils::new_gbytearray_par(packed, Vec::new(), false),
+    )
+    .encoded_len();
+
+    let (read_back, read_allocs, read_alloc_bytes) =
+        allocations(|| stored_term(&label, &stored));
+    let (_, clone_allocs, clone_alloc_bytes) = allocations(|| stored.clone());
+    let (_, encode_allocs, _) = allocations(|| stored.encode_to_vec());
+
+    println!(
+        "\nR-SIZE theory={} sort={sort} body={body:?} body_bytes={} constructors={constructors} \
+         reserved_leaves={leaves} lists={} present_bytes={present} per_constructor={} \
+         private_names={} private_id_bytes={} distinct_private_ids={} \
+         proposed_hashed_tag={hashed} proposed_root_short_label={short} \
+         proposed_root_index={indexed} proposed_root_packed={packed} \
+         conversion_work={work} conversion_bytes={conversion_bytes} \
+         parse_allocs={parse_allocs} parse_alloc_bytes={parse_alloc_bytes} \
+         signature_entries={signature_entries} \
+         convert_allocs={convert_allocs} convert_alloc_bytes={convert_alloc_bytes} \
+         reflect_allocs={reflect_allocs} reflect_alloc_bytes={reflect_alloc_bytes} \
+         read_back_ok={} read_back_allocs={read_allocs} read_back_alloc_bytes={read_alloc_bytes} \
+         clone_allocs={clone_allocs} clone_alloc_bytes={clone_alloc_bytes} \
+         encode_allocs={encode_allocs}",
+        theory.name,
+        body.len(),
+        found.lists,
+        present / constructors.max(1),
+        found.private_names,
+        found.private_id_bytes,
+        found.distinct.len(),
+        read_back.is_some(),
+    );
+}
+
+fn nested_product(products: usize) -> String {
+    let mut term = String::new();
+    for _ in 0..products {
+        term.push_str("(1*");
+    }
+    term.push('1');
+    for _ in 0..products {
+        term.push(')');
+    }
+    term
+}
+
+fn nested_application(depth: usize) -> String {
+    let mut term = String::new();
+    for _ in 0..depth {
+        term.push_str("(lam x.");
+    }
+    term.push('x');
+    for _ in 0..depth {
+        term.push(')');
+    }
+    term
+}
+
+fn nested_frames(depth: usize) -> String {
+    let mut term = String::from("nEval(.,");
+    for _ in 0..depth {
+        term.push_str("nAltLeft((),");
+    }
+    term.push_str("nNil");
+    for _ in 0..depth {
+        term.push(')');
+    }
+    term.push(')');
+    term
+}
+
+#[test]
+fn stored_bytes_of_terms_present_and_proposed() {
+    println!("\nR-SIZE counters_enabled={}", perf_counters::enabled());
+    let monoid = theory("Monoid", MONOID);
+    for products in [0, 1, 3, 15, 63] {
+        row(&monoid, "Elem", &nested_product(products));
+    }
+    let system_f = theory("SystemF", SYSTEM_F);
+    for body in [
+        "k",
+        "k y",
+        "(lam x.x)",
+        "(lam x. x) y",
+        "(lam x. (lam z. (x z))) (lam w. w)",
+    ] {
+        row(&system_f, "Term", body);
+    }
+    for depth in [8, 32] {
+        row(&system_f, "Term", &nested_application(depth));
+    }
+    let regex = theory("RegexNullable", REGEX);
+    row(&regex, "Pattern", ".");
+    row(&regex, "Pattern", "()*");
+    row(&regex, "Computation", "nEval(.,nNil)");
+    row(&regex, "Computation", "nEval(.|()*,nNil)");
+    for depth in [4, 16] {
+        row(&regex, "Computation", &nested_frames(depth));
+    }
+}
+
+#[test]
+fn bytes_and_work_of_a_theory_in_store_and_in_memory() {
+    println!("\nR-THEORY counters_enabled={}", perf_counters::enabled());
+    for (name, source) in [
+        ("Monoid", MONOID),
+        ("SystemF", SYSTEM_F),
+        ("RegexNullable", REGEX),
+    ] {
+        let found = theory(name, source);
+        let value = theory_value_datum(&found.stored);
+        let bound = theory_name_datum(name, &found.stored.hash);
+        let value_bytes: usize = value.pars.iter().map(Message::encoded_len).sum();
+        let name_bytes: usize = bound.pars.iter().map(Message::encoded_len).sum();
+        let (image, image_allocs, image_alloc_bytes) =
+            allocations(|| stored_theory_image(&found.stored));
+        let image = image.expect("the stored value has an image");
+        let (logic, logic_allocs, logic_alloc_bytes) =
+            allocations(|| stored_theory_logic(&found.stored));
+        logic.expect("the stored value has a logic");
+        let (_, label_allocs, label_alloc_bytes) =
+            allocations(|| theory_tag_label(&found.stored.hash));
+        let (_, table_allocs, _) = allocations(|| image.rule_table());
+        let table = image.rule_table();
+        let (_, marker_allocs, marker_alloc_bytes) = allocations(|| {
+            rholang::rust::interpreter::f1r3lang_ddl::ground_marker(&image, true)
+        });
+        println!(
+            "R-THEORY theory={name} source_bytes={} canonical_value_bytes={} \
+             value_datum_bytes={value_bytes} name_datum_bytes={name_bytes} rules={} \
+             label_bytes={} tag_label_bytes={} image_build_allocs={image_allocs} \
+             image_build_alloc_bytes={image_alloc_bytes} logic_build_allocs={logic_allocs} \
+             logic_build_alloc_bytes={logic_alloc_bytes} tag_label_allocs={label_allocs} \
+             tag_label_alloc_bytes={label_alloc_bytes} rule_table_allocs={table_allocs} \
+             ground_marker_allocs={marker_allocs} ground_marker_alloc_bytes={marker_alloc_bytes}",
+            source.len(),
+            found.stored.canonical_value.len(),
+            table.rules,
+            table.label_bytes,
+            image.label().len(),
+        );
+    }
+}
+
+#[test]
+fn a_tag_is_the_prefix_the_theory_label_and_the_constructor() {
+    let monoid = theory("Monoid", MONOID);
+    let term = ground(&monoid, "Elem", "1").term;
+    let stored = reflect_stored_value(&monoid.installed, &term);
+    let label = theory_tag_label(&monoid.stored.hash);
+    assert_eq!(label.len(), "f1r3lang-theory:".len() + 64);
+    let expected = list(vec![
+        GPrivateBuilder::new_par_from_string(format!("mettail.term.{label}.One")),
+        GPrivateBuilder::new_par_from_string(format!("mettail.term.{label}.^gnd")),
+    ]);
+    assert_eq!(stored, expected);
+}
+
+mod in_use {
+    use std::sync::Arc;
+
+    use models::rhoapi::Par;
+    use prost::Message;
+    use rholang::rust::interpreter::compiler::compiler::Compiler;
+    use rholang::rust::interpreter::compiler::theory_check::{
+        self, TheoryContext, TheoryLookup, CONVERSION_ALLOWANCE_PER_BYTE,
+    };
+    use rholang::rust::interpreter::f1r3lang_ddl::InstalledTheory;
+    use rholang::rust::interpreter::f1r3lang_holes::SortOrder;
+
+    use super::{allocations, theory, MONOID};
+
+    struct Only(Arc<InstalledTheory>, Arc<SortOrder>);
+
+    impl TheoryLookup for Only {
+        fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
+            Ok((name == "Monoid").then(|| self.0.clone()))
+        }
+
+        fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String> {
+            Ok((name == "Monoid").then(|| self.1.clone()))
+        }
+    }
+
+    fn lookup() -> Arc<Only> {
+        let found = theory("Monoid", MONOID);
+        let order = SortOrder::of_theory(&found.stored).expect("the sort order");
+        Arc::new(Only(Arc::new(found.installed), Arc::new(order)))
+    }
+
+    fn compile(lookup: &Arc<Only>, source: &str) -> Par {
+        theory_check::within(
+            Some(TheoryContext {
+                lookup: lookup.clone(),
+                charge: Arc::new(|_| Ok(())),
+                allowance_per_byte: CONVERSION_ALLOWANCE_PER_BYTE,
+            }),
+            || Compiler::source_to_adt(source),
+        )
+        .unwrap_or_else(|error| panic!("{source}: {error:?}"))
+    }
+
+    fn above(depth: usize, innermost: &str) -> String {
+        let mut term = String::new();
+        for _ in 0..depth {
+            term.push_str("(1*");
+        }
+        term.push_str(innermost);
+        for _ in 0..depth {
+            term.push(')');
+        }
+        term
+    }
+
+    fn wide(holes: usize) -> String {
+        let mut term = String::from("${a}");
+        for _ in 1..holes {
+            term = format!("({term}*${{a}})");
+        }
+        term
+    }
+
+    fn program(sent: &str) -> String {
+        format!(
+            "new s : Monoid in {{ for(@Monoid:Elem`${{a}}` <- s) {{ s!(Monoid:Elem`{sent}`) }} }}"
+        )
+    }
+
+    #[test]
+    fn compiled_bytes_of_a_term_in_use_as_its_hole_gets_deeper() {
+        let lookup = lookup();
+        for depth in [0, 1, 2, 4, 8, 16, 32, 48] {
+            let source = program(&above(depth, "1"));
+            let (closed, closed_allocs, closed_alloc_bytes) =
+                allocations(|| compile(&lookup, &source));
+            let source = program(&above(depth, "${a}"));
+            let (open, allocs, alloc_bytes) = allocations(|| compile(&lookup, &source));
+            println!(
+                "\nR-INUSE shape=one_hole depth={depth} program_bytes_closed={} \
+                 program_bytes_with_hole={} closed_compile_allocs={closed_allocs} \
+                 closed_compile_alloc_bytes={closed_alloc_bytes} compile_allocs={allocs} \
+                 compile_alloc_bytes={alloc_bytes}",
+                closed.encoded_len(),
+                open.encoded_len(),
+            );
+        }
+        for holes in [1, 2, 4, 8, 16] {
+            let source = program(&wide(holes));
+            let (open, allocs, alloc_bytes) = allocations(|| compile(&lookup, &source));
+            println!(
+                "\nR-INUSE shape=left_comb_same_hole appearances={holes} \
+                 program_bytes_with_hole={} compile_allocs={allocs} \
+                 compile_alloc_bytes={alloc_bytes}",
+                open.encoded_len(),
+            );
+        }
+    }
+}
+
+#[test]
+fn encoded_bytes_of_a_guard_charge_record() {
+    use models::casper::{ConsumeEventProto, GuardChargeProto, ProduceEventProto};
+
+    for (phlo, starved) in [(0, true), (100, false), (10_000, false), (10_000, true)] {
+        let one = GuardChargeProto {
+            receive: vec![7u8; 32].into(),
+            phlo,
+            starved,
+        };
+        let bare_produce = ProduceEventProto {
+            channels_hash: vec![1u8; 32].into(),
+            hash: vec![2u8; 32].into(),
+            ..Default::default()
+        };
+        let mut charged_produce = bare_produce.clone();
+        charged_produce.guard_charges = vec![one.clone()];
+        let bare_consume = ConsumeEventProto {
+            channels_hashes: vec![vec![1u8; 32].into()],
+            hash: vec![2u8; 32].into(),
+            ..Default::default()
+        };
+        let mut charged_consume = bare_consume.clone();
+        charged_consume.guard_charges = vec![one.clone()];
+        println!(
+            "\nR-GUARD phlo={phlo} starved={starved} record_bytes={} produce_event_bytes={} \
+             produce_event_with_one_record={} consume_event_bytes={} \
+             consume_event_with_one_record={}",
+            one.encoded_len(),
+            bare_produce.encoded_len(),
+            charged_produce.encoded_len(),
+            bare_consume.encoded_len(),
+            charged_consume.encoded_len(),
+        );
+    }
+}

@@ -181,6 +181,7 @@ fn read_single(
 ) -> Result<Option<Vec<u8>>, TheoryStoreError> {
     let malformed = || TheoryStoreError::Corrupt(format!("the {tag} datum is malformed"));
     let data = store.get_data(channel);
+    shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::StoreRead);
     match data.as_slice() {
         [] => Ok(None),
         [datum] => {

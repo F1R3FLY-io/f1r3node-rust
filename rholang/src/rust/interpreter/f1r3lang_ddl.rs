@@ -56,6 +56,7 @@ use mettail_rholang_codegen::{
     BinderScope, BinderTable, ReflectedCodecBudget,
 };
 use models::rhoapi::Par;
+use shared::rust::perf_counters::{self, Counter};
 
 use super::accounting::_cost;
 use super::accounting::costs::parsing_cost;
@@ -434,6 +435,7 @@ pub async fn perform_theory_install(
 pub fn stored_theory_image(theory: &StoredTheory) -> Result<InstalledTheory, String> {
     let value = RhoValue::from_canonical_bytes(&theory.canonical_value)
         .map_err(|error| error.to_string())?;
+    perf_counters::add(Counter::BytesHashed, theory.canonical_value.len() as u64);
     if value.fingerprint() != theory.hash {
         return Err("the stored value does not have the stored hash".to_string());
     }
@@ -457,6 +459,7 @@ impl ParserImageCache {
 
     pub fn image(&self, theory: &StoredTheory) -> Result<Arc<InstalledTheory>, String> {
         let mut images = self.images.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        perf_counters::count(Counter::LockAcquire);
         if let Some(image) = images.get(&theory.hash) {
             return Ok(image.clone());
         }
@@ -559,6 +562,7 @@ fn parse_within(
         match parse_signature(&parse) {
             Some(signature) if seen.contains(&signature) => {}
             Some(signature) => {
+                perf_counters::add(Counter::ParseItem, signature.len() as u64);
                 seen.push(signature);
                 readings.push(parse);
             }
