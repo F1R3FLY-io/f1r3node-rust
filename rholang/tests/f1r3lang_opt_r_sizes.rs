@@ -583,3 +583,19 @@ fn encoded_bytes_of_a_guard_charge_record() {
         );
     }
 }
+
+#[test]
+fn a_stored_term_that_holds_a_binder_has_no_read_back() {
+    let system_f = theory("SystemF", SYSTEM_F);
+    let label = theory_tag_label(&system_f.stored.hash);
+    let read = |body: &str| {
+        let term = ground(&system_f, "Term", body).term;
+        let stored = reflect_stored_value(&system_f.installed, &term);
+        stored_term(&label, &stored).is_some()
+    };
+    let rows = ["k", "k y", "(lam x.k)", "(lam x.x)", "k (lam x.k)"].map(|body| (body, read(body)));
+    for (body, read_back) in rows {
+        println!("\nR-11 body={body:?} read_back={read_back}");
+    }
+    assert_eq!(rows.map(|(_, read_back)| read_back), [true, true, false, false, false]);
+}
