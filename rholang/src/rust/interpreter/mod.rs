@@ -16,6 +16,8 @@ pub mod external_services;
 #[cfg(feature = "f1r3lang-ddl")]
 pub mod f1r3lang_ddl;
 #[cfg(feature = "f1r3lang-ddl")]
+pub mod f1r3lang_holes;
+#[cfg(feature = "f1r3lang-ddl")]
 pub mod f1r3lang_oslf;
 pub mod f1r3lang_theory_store;
 pub mod garbage;

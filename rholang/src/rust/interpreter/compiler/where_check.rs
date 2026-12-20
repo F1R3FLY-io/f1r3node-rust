@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use models::rhoapi::Par;
 use rholang_parser::ast::{AnnProc, BinaryExpOp, Proc, UnaryExpOp, Var};
 use rholang_parser::cond::{where_condition, Cond, CondKind, Matches, PieceKind, Template};
@@ -11,6 +13,38 @@ use crate::rust::interpreter::f1r3lang_oslf::{
 };
 
 const NO_TYPE: &str = "";
+
+thread_local! {
+    static LOWERED: RefCell<Option<(usize, Par)>> = const { RefCell::new(None) };
+}
+
+fn address(proc: &AnnProc<'_>) -> usize {
+    std::ptr::from_ref(proc.proc) as usize
+}
+
+pub fn with_lowered<R>(condition: &AnnProc<'_>, lowered: Par, f: impl FnOnce() -> R) -> R {
+    let previous = LOWERED.with(|cell| cell.replace(Some((address(condition), lowered))));
+    let result = f();
+    LOWERED.with(|cell| cell.replace(previous));
+    result
+}
+
+pub fn lowered_for(proc: &AnnProc<'_>) -> Option<Par> {
+    LOWERED.with(|cell| match cell.borrow().as_ref() {
+        Some((at, lowered)) if *at == address(proc) => Some(lowered.clone()),
+        _ => None,
+    })
+}
+
+pub fn under_a_membrane<'a, 'p>(
+    guard: &'p AnnProc<'a>,
+    variables: &[TermVariable],
+) -> Option<&'p AnnProc<'a>> {
+    match guard.proc {
+        Proc::SignedTerm { proc: inner, .. } if holds_a_condition(inner, variables) => Some(inner),
+        _ => None,
+    }
+}
 
 fn subjects<'a>(proc: &AnnProc<'a>, found: &mut Vec<&'a str>) {
     match proc.proc {
@@ -199,6 +233,9 @@ pub fn where_guard<'a>(
 ) -> Result<Option<Par>, InterpreterError> {
     if !holds_a_condition(guard, variables) {
         return Ok(None);
+    }
+    if theory_check::in_skeleton() {
+        return Ok(Some(theory_check::placeholder()));
     }
     let refused = |theory: &str, ty: &str, problem: String, span: SourceSpan| {
         Err(theory_check::error(theory, ty, problem, span))

@@ -67,14 +67,152 @@ false the assertion fails (run once to check, then restored).
   `merging/f1r3lang_theory_install_spec.rs`.
 - No where clause and no modal condition.
 
-## 5. Open item: the rest of the casper tests
+## 4a. The same program under the v6 executor, with a second named wallet
+
+`on_the_v6_executor::a_program_with_binder_terms_sealed_with_a_second_wallet_runs_and_replays`
+is in the same file. It does not use the casper test network. It uses the v6
+`EnvelopeExecutor` on a protocol 7 genesis, as the tests in `casper/tests/v6`
+do, with its own copy of their small rig.
+
+- Block 1 installs `Lambda`. The block is admitted, runs, binds the theory,
+  and replays to the same root.
+- Block 2 runs the program. Its send of the term and its receive by the term
+  pattern stand in a region sealed by the deployer and a cosigner,
+  `{% .. %}[d (*) c]`. The three later receives are outside the seal.
+- The test requires: the gate admits the deploy and commits both wallets; the
+  run does not fail and merges; the four channels hold what the casper test
+  requires of them, the match up to renaming of bound variables included; the
+  cosigner's wallet is charged and its balance falls by exactly that charge;
+  the settlement is balanced; replay gives the same root and the same
+  settlement.
+
+The gate reads the deploy from its skeleton (Session A, `G-1.md`). The seal
+`[d (*) c]` is the form G-1's own shard test uses with a theory that has no
+binder; this test adds the binder theory and the read-back of the results.
+A second test,
+`a_program_with_binder_terms_sealed_by_the_cosigner_alone_runs_and_replays`,
+runs the same blocks and the same requirements with the region sealed `[c]`.
+A third test,
+`a_where_condition_of_the_generated_logic_under_a_seal_guards_and_charges_the_seal`,
+uses Session A's membrane lowering. Block 1 installs `RegexNullable`, the
+theory of `rholang/tests/f1r3lang_oslf/regex_nullable.theory`, because
+`Lambda` has no rewrites and so no modal condition to state. Block 2 has two
+receives, each under `where {% c matches (<|..|> ..) %}[t1]` with t1 the
+cosigner, one sent the pattern `.` and one sent `.*`. The test requires: the
+deploy is admitted, runs and merges; the receive sent `.*` fires and the one
+sent `.` does not; there are two guard-charge records, none starved; the
+cosigner's wallet is debited exactly the sum of their phlo, at price 1, and
+its balance falls by that; replay gives the same root and settlement.
+
+In that run the gate does not commit the cosigner's wallet, though the wallet
+pays. The test does not assert this either way: the gate does not read a
+guard's seal (`G-1.md`, rule 4).
+
+## 5. The casper tests, run by hand
+
+These branches have no CI, so the suites are run by hand before hand-off.
+
+### 5.1 What was run before the merge
 
 The admission change was run against the casper unit tests (1,050 passed) and
-the 244 casper integration tests whose names contain `deploy`, `admission` or
-`admit` (241 passed, 3 ignored in the source). The other 1,266 casper
-integration tests were not run. The manager accepted this for the merge into
-`f1r3lang-ca/integration`. Running them is a condition for anything leaving
-the `f1r3lang-ca` branches.
+the casper integration tests whose names contain `deploy`, `admission` or
+`admit` (244 selected, 241 passed, 3 ignored in the source), at `0186531`.
+The manager accepted this for the merge into `f1r3lang-ca/integration`.
+
+### 5.2 The rest, in ten batches
+
+At integration `1d177f1` the casper integration test binary has 1,513 tests.
+245 have `deploy`, `admission` or `admit` in their names. The other 1,268 are
+split by module into ten batches. Each test is in exactly one batch.
+
+| Batch | Tests | Pattern on the test name |
+| --- | --- | --- |
+| B1 | 146 | `^(add_block\|api\|batch1\|blocks\|compute_parents_post_state_regression_spec\|differential\|helper)::` |
+| B2 | 103 | `^(merging\|multi_node\|fork_choice\|finalized_floor)::` |
+| B3 | 137 | `^batch2::` |
+| B4 | 159 | `^engine::` |
+| B5 | 141 | `^v6::` |
+| B6 | 133 | `^util::` |
+| B7 | 121 | `^genesis::` |
+| B8 | 126 | `^slashing::[a-h]` |
+| B9 | 104 | `^slashing::[i-p]` |
+| B10 | 98 | `^slashing::[q-z]` |
+
+To run a batch again, build the binary with the feature on, list its tests,
+drop the 245, keep the names the pattern matches, and run exactly those:
+
+```bash
+cargo test --locked -p casper --features f1r3lang-ddl --test mod --no-run
+cd casper
+BIN=<the mod-* test binary that cargo names>
+$BIN --list | grep ': test$' | sed 's/: test$//' \
+  | grep -vE 'deploy|admission|admit' | grep -E "$PATTERN" > names.txt
+RUST_MIN_STACK=8388608 $BIN --test-threads=2 --exact $(cat names.txt)
+```
+
+`RUST_MIN_STACK=8388608` is the value the repository's cargo configuration
+sets; a test binary run directly does not get it. The run is from `casper/`,
+as cargo runs it. On two cores a batch takes about 70 minutes.
+
+### 5.3 Results
+
+| Batch | Passed | Failed | Ignored | Time |
+| --- | --- | --- | --- | --- |
+| B1 | 146 | 0 | 0 | 72 min |
+| B2 | 99 | 1 | 3 | 31 min |
+| B3 | 132 | 0 | 5 | 85 min |
+
+The three tests ignored in B2 are perf benchmarks, and the five ignored in B3
+are diagnostics, soaks and one heavy build test. All are ignored in the source.
+
+These batches are for finding real failures early. The sign-off run is on
+Meredith's machine. Integration moved past `1d177f1` while the batches ran;
+the batches stay on the `1d177f1` build.
+
+### 5.3a Restart at a later head
+
+Integration moved while B1 to B3 ran, so the batches are run again on a build
+of a later head, `v6` and `util` first. The patterns of 5.2 are unchanged; the
+number of tests in a batch can differ, because the head has more tests. The
+results on `1d177f1` above stand as early evidence.
+
+| Batch | Commit | Passed | Failed | Ignored | Time |
+| --- | --- | --- | --- | --- | --- |
+| B5 (v6) | `0fe7a26` | 140 | 0 | 9 | 24 min |
+| B6 (util) | `0fe7a26` | 130 | 0 | 3 | 17 min |
+| B4 (engine) | `0fe7a26` | 159 | 0 | 0 | 13 min |
+| B7 (genesis) | `0fe7a26` | 120 | 1 | 0 | 35 min |
+| B8 (slashing a to h) | `0fe7a26` | 126 | 0 | 0 | 17 min |
+| B9 (slashing i to p) | `0fe7a26` | 104 | 0 | 0 | 17 min |
+| B10 (slashing q to z) | `0fe7a26` | 98 | 0 | 0 | 2 min |
+
+Not yet run at `0fe7a26`: B1, B2, B3, and the deploy/admission set.
+
+At `0fe7a26` the binary has 1,523 tests; 1,277 are outside the
+deploy/admission set, which was not run again at this head. The ignored tests
+are measurements and perf runs, ignored in the source. No test with a where
+guard failed replay: Session C's replay walk is in this head.
+
+### 5.4 Failures that are timeouts: to confirm on a faster machine
+
+A test that fails by passing its own time limit in this workspace (two cores,
+debug build) goes here, with the command to run it. Any other failure is
+checked once on base `8c96f71`.
+
+| Batch | Test | Where it stops | Status |
+| --- | --- | --- | --- |
+| B2 | `multi_node::v6_order_then_execute::protocol_7_exposes_attested_data_continuations_and_a_completed_verdict` | `casper/tests/multi_node/v6_order_then_execute.rs:389`: a round's propose and broadcast passes the test's 10-second limit | Fails here 5 of 5, feature on and off. Meredith ran it on base `8c96f71` on her machine: it passes, in 23.6 seconds. Not yet run on her machine at the integration head. |
+
+| B7 at `0fe7a26` | `genesis::contracts::tree_hash_map_spec::tree_hash_map_spec` | `casper/tests/genesis/contracts/tree_hash_map_spec.rs:32`: "Timeout of 60s expired in phase 'eval-test-source'" | Failed once in the batch, beside another test. Passes alone here, in 45 seconds. |
+
+```bash
+cargo test --locked -p casper --features f1r3lang-ddl --test mod -- --exact \
+  multi_node::v6_order_then_execute::protocol_7_exposes_attested_data_continuations_and_a_completed_verdict
+cargo test --locked -p casper --features f1r3lang-ddl --test mod -- --exact \
+  genesis::contracts::tree_hash_map_spec::tree_hash_map_spec
+```
+
+The 245 tests of 5.1 were run at `0186531`, not at `1d177f1`.
 
 ## 6. Figures
 

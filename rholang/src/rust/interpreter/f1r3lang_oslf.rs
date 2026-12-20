@@ -31,9 +31,10 @@ use super::accounting::costs::{boolean_and_cost, boolean_or_cost, match_steps_co
 use super::accounting::rev_stack::{CellStore, HotStoreCells};
 use super::env::Env;
 use super::f1r3lang_ddl::{
-    category, parse_term_template, template_ground_term, theory_tag_label, InstalledTheory,
-    ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
+    category, theory_tag_label, InstalledTheory, ReflectionAllowance, RuntimeTemplateHole,
+    RuntimeTemplatePiece,
 };
+use super::f1r3lang_holes::{hole_choice, read_template, SortOrder};
 use super::f1r3lang_theory_store::{stored_theory, StoredTheory};
 use super::guard::{self, Decide, Decision, Expressions, Verdict};
 use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
@@ -47,6 +48,7 @@ pub fn logic_declaration() -> LogicDeclaration {
 pub struct TheoryLogic {
     pub image: LogicImage,
     pub digest: [u8; 32],
+    pub order: SortOrder,
 }
 
 pub fn stored_theory_logic(theory: &StoredTheory) -> Result<TheoryLogic, String> {
@@ -57,7 +59,12 @@ pub fn stored_theory_logic(theory: &StoredTheory) -> Result<TheoryLogic, String>
     }
     let image = generate(&value, &logic_declaration()).map_err(|error| error.to_string())?;
     let digest = image.digest();
-    Ok(TheoryLogic { image, digest })
+    let order = SortOrder::of_value(&value);
+    Ok(TheoryLogic {
+        image,
+        digest,
+        order,
+    })
 }
 
 const SORTED_CONDITIONS_KEPT: usize = 1024;
@@ -824,6 +831,19 @@ pub enum SurfacePiece {
     ContextHole,
 }
 
+pub fn written_bytes(pieces: &[SurfacePiece]) -> usize {
+    pieces
+        .iter()
+        .map(|piece| match piece {
+            SurfacePiece::Text(text) => text.len(),
+            SurfacePiece::Local { name, sort } => "${:}".len() + name.len() + sort.len(),
+            SurfacePiece::Value { name } => "${}".len() + name.len(),
+            SurfacePiece::Wildcard { .. } => "${_}".len(),
+            SurfacePiece::ContextHole => "${[]}".len(),
+        })
+        .sum()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoundVariable {
     pub name: String,
@@ -854,15 +874,6 @@ const TEMPLATE_ALLOWANCE: ReflectionAllowance = ReflectionAllowance {
     work: 1 << 20,
     bytes: 1 << 20,
 };
-
-const UNSORTED_HOLES: usize = 3;
-
-fn size(term: &Term) -> usize {
-    match term {
-        Term::Apply(_, arguments) => 1 + arguments.iter().map(size).sum::<usize>(),
-        _ => 1,
-    }
-}
 
 const WILDCARD_MARK: &str = "#w";
 const CONDITION_MARK: &str = "#c";
@@ -991,71 +1002,20 @@ impl<'a> Lowering<'a> {
             )));
         }
         let root = sort(&template.sort)?;
-        let read = |holes: &[RuntimeTemplateHole]| {
-            let parse = parse_term_template(self.theory.parser, root, &pieces, holes)?;
-            let (ground, _) =
-                template_ground_term(self.theory.parser, &parse, &names, TEMPLATE_ALLOWANCE)?;
-            ground_to_term(&ground).ok_or_else(|| "it is not a first-order term".to_string())
-        };
-        let open: Vec<usize> = (0..holes.len())
-            .filter(|index| holes[*index].category.is_none())
-            .collect();
-        let term = match read(&holes) {
-            Ok(term) => term,
-            Err(error) if open.is_empty() => {
-                return Err(refuse(format!("the template does not parse: {error}")));
-            }
-            Err(_) if open.len() > UNSORTED_HOLES => {
-                return Err(refuse(format!(
-                    "the template has more than {UNSORTED_HOLES} holes with no sort"
-                )));
-            }
-            Err(error) => {
-                let sorts: Vec<_> = self
-                    .theory
-                    .logic
-                    .image
-                    .sorts
-                    .iter()
-                    .filter_map(|name| category(self.theory.parser, name))
-                    .collect();
-                let mut readings: Vec<Term> = Vec::new();
-                let mut choice = vec![0usize; open.len()];
-                'assignments: loop {
-                    let mut sorted = holes.clone();
-                    for (at, index) in open.iter().enumerate() {
-                        sorted[*index].category = Some(sorts[choice[at]]);
-                    }
-                    if let Ok(term) = read(&sorted) {
-                        if !readings.contains(&term) {
-                            readings.push(term);
-                        }
-                    }
-                    for digit in choice.iter_mut() {
-                        *digit += 1;
-                        if *digit < sorts.len() {
-                            continue 'assignments;
-                        }
-                        *digit = 0;
-                    }
-                    break;
-                }
-                let least = readings.iter().map(size).min();
-                let mut smallest = readings.iter().filter(|term| Some(size(term)) == least);
-                match (smallest.next(), smallest.next()) {
-                    (Some(term), None) => term.clone(),
-                    (None, _) => {
-                        return Err(refuse(format!("the template does not parse: {error}")));
-                    }
-                    (Some(_), Some(_)) => {
-                        return Err(refuse(
-                            "the template reads in more than one way; a hole has no sort"
-                                .to_string(),
-                        ));
-                    }
-                }
-            }
-        };
+        let reading = read_template(
+            self.theory.parser,
+            &self.theory.logic.order,
+            hole_choice(),
+            (root, &template.sort),
+            &pieces,
+            &holes,
+            &names,
+            written_bytes(&template.pieces),
+            TEMPLATE_ALLOWANCE,
+        )
+        .map_err(|error| refuse(format!("the template does not parse: {error}")))?;
+        let term = ground_to_term(&reading.term)
+            .ok_or_else(|| refuse("the template is not a first-order term".to_string()))?;
         Ok(ReadTemplate { term, conditions })
     }
 

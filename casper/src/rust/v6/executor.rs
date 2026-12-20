@@ -25,6 +25,8 @@ use rholang::rust::interpreter::accounting::rev_stack::{
     wallet_channel_id, wallet_channel_id_of, HotStoreCells, WalletOwner,
 };
 use rholang::rust::interpreter::compiler::compiler::Compiler;
+#[cfg(feature = "f1r3lang-ddl")]
+use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::system_processes::BlockData;
 use rspace_plus_plus::rspace::checkpoint::SoftCheckpoint;
@@ -820,15 +822,41 @@ fn envelope_signatures(
     }
 }
 
+/// The compiled term the gate reads a deploy's wallets from, and whether a
+/// static bound may be taken from it.
+///
+/// A deploy that uses typed channels or terms cannot be compiled without the
+/// theories installed in the state it will run on, which the gate does not
+/// read. It is classified from its skeleton instead (G-1): the same program
+/// with each term replaced by a placeholder. The sort check keeps everything
+/// of a theory out of every seal, so the skeleton names the wallets the
+/// program names. It gives no static bound: the placeholder says nothing of
+/// what the terms cost, and the full limit is committed.
+fn gate_term(deploy: &Signed<DeployData>) -> Option<(Par, bool)> {
+    let env = normalizer_env_from_deploy(deploy).ok()?;
+    match Compiler::source_to_adt_with_normalizer_env(&deploy.data.term, env.clone()) {
+        Ok(term) => Some((term, true)),
+        #[cfg(feature = "f1r3lang-ddl")]
+        Err(
+            InterpreterError::TypedChannelNotYetChecked { .. }
+            | InterpreterError::ForeignTermNotYetChecked { .. },
+        ) => Compiler::source_to_skeleton_with_normalizer_env(&deploy.data.term, env)
+            .ok()
+            .map(|skeleton| (skeleton, false)),
+        Err(_) => None,
+    }
+}
+
 fn classify_envelope(deploy: &Signed<DeployData>) -> EnvelopeSignatures {
-    let Some(term) = normalizer_env_from_deploy(deploy)
-        .ok()
-        .and_then(|env| Compiler::source_to_adt_with_normalizer_env(&deploy.data.term, env).ok())
-    else {
+    let Some((term, bounded)) = gate_term(deploy) else {
         return EnvelopeSignatures::Unnormalized;
     };
     let bare_stack = has_bare_stack(&term);
-    let bound = DeltaEstimate::of_source(&term, deploy.data.term.len() as u64).bound();
+    let bound = if bounded {
+        DeltaEstimate::of_source(&term, deploy.data.term.len() as u64).bound()
+    } else {
+        None
+    };
     match self_sealed_envelope(&term) {
         Some(process) => EnvelopeSignatures::Sealed(process, bare_stack, bound),
         None => EnvelopeSignatures::Named(named_owners(&term), bare_stack, bound),
@@ -1385,6 +1413,184 @@ mod tests {
     use models::rust::casper::protocol::casper_message::{CommEvent, ConsumeEvent, ProduceEvent};
 
     use super::*;
+
+    // ---- the gate's reading of a deploy (G-1) ----
+
+    fn deploy(source: &str) -> Signed<DeployData> {
+        crate::rust::util::construct_deploy::source_deploy_now_full(
+            source.to_string(),
+            Some(1_000),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the deploy is signed")
+    }
+
+    fn inputs(sources: &[&str]) -> Vec<GateInput> {
+        let deploys: Vec<_> = sources.iter().map(|source| deploy(source)).collect();
+        gate_inputs(deploys.iter()).expect("the gate reads the deploys")
+    }
+
+    /// What the gate reads from the program, apart from the deploy around it.
+    fn reading(input: &GateInput) -> (Vec<WalletOwner>, Vec<WalletOwner>, bool, Vec<WalletOwner>) {
+        (
+            input.named.clone(),
+            input.sealed.clone(),
+            input.bare_stack,
+            input.paying_wallets(),
+        )
+    }
+
+    #[test]
+    fn deploys_without_terms_classify_as_before() {
+        for source in [
+            r#"new x in { x!(1) }"#,
+            r#"new d(`rho:system:deployerId`), k in { {% @1!(2) %}[d] | {% Nil %}[k] }"#,
+            r#"{% @1!(2) %}[# { @1!(2) }]"#,
+            r#"new k in { k :: () }"#,
+        ] {
+            let signed = deploy(source);
+            let input = gate_inputs([&signed].into_iter()).unwrap().remove(0);
+            // the reading the gate took before the skeleton was added
+            let env = normalizer_env_from_deploy(&signed).unwrap();
+            let term = Compiler::source_to_adt_with_normalizer_env(source, env).unwrap();
+            let sealed: Vec<_> = self_sealed_envelope(&term).into_iter().collect();
+            let named = match sealed.is_empty() {
+                true => named_owners(&term),
+                false => Vec::new(),
+            };
+            assert_eq!(input.named, named, "{source}");
+            assert_eq!(input.sealed, sealed, "{source}");
+            assert_eq!(input.bare_stack, has_bare_stack(&term), "{source}");
+            assert_eq!(
+                input.static_bound,
+                DeltaEstimate::of_source(&term, source.len() as u64).bound(),
+                "{source}"
+            );
+        }
+        let sealed = inputs(&[r#"{% @1!(2) %}[# { @1!(2) }]"#]).remove(0);
+        assert_eq!(sealed.sealed.len(), 1);
+        assert_eq!(sealed.paying_wallets(), sealed.sealed);
+        // a program that does not parse is still read as nothing
+        let unread = inputs(&["this is not rholang"]).remove(0);
+        assert_eq!(reading(&unread).0, Vec::new());
+        assert_eq!(unread.static_bound, None);
+    }
+
+    #[cfg(feature = "f1r3lang-ddl")]
+    mod with_terms {
+        use super::*;
+
+        use rholang::rust::interpreter::accounting::rev_stack::RevAmount;
+
+        struct Funded(RevAmount);
+
+        impl crate::rust::v6::gate::WalletReader for Funded {
+            fn balance(&self, _: &WalletOwner) -> Result<RevAmount, CasperError> {
+                Ok(self.0)
+            }
+        }
+
+        const SECOND_WALLET: &str = r#"new d(`rho:system:deployerId`), s : SystemF, k in {
+            {% s!(SystemF:Term`k y`) %}[d] |
+            for(@SystemF:Term`${f} ${a}` <- s) { {% s!(f) %}[k] }
+        }"#;
+        /// The same program with the theory taken out by hand.
+        const SECOND_WALLET_PLAIN: &str = r#"new d(`rho:system:deployerId`), s, k in {
+            {% s!(1) %}[d] |
+            for(@[f, a] <- s) { {% s!(f) %}[k] }
+        }"#;
+
+        #[test]
+        fn a_deploy_with_terms_that_names_a_second_wallet_has_it_reserved() {
+            let with_terms = inputs(&[SECOND_WALLET]).remove(0);
+            let plain = inputs(&[SECOND_WALLET_PLAIN]).remove(0);
+            // before G-1 this deploy was read as naming nobody
+            assert_eq!(with_terms.named.len(), 2);
+            assert_eq!(with_terms.named[0], with_terms.deployer);
+            let second = with_terms.named[1].clone();
+            assert_ne!(second, with_terms.deployer);
+            // the same owners, by kind, as the program without the theory
+            assert_eq!(plain.named.len(), 2);
+            assert_eq!(plain.named[0], plain.deployer);
+            assert_eq!(
+                std::mem::discriminant(&second),
+                std::mem::discriminant(&plain.named[1])
+            );
+            assert!(with_terms.paying_wallets().contains(&second));
+            assert!(with_terms.paying_wallets().contains(&with_terms.deployer));
+
+            // no static bound: the whole limit is the demand
+            assert_eq!(with_terms.static_bound, None);
+            // The second wallet here is a fresh name nobody signs for, so
+            // the gate refuses the deploy as it refuses the plain one.
+            // Before G-1 it admitted the deploy on the deployer's wallet
+            // alone. A cosigned second wallet, reserved and charged, is in
+            // tests/v6/region_spec.rs.
+            for input in [&with_terms, &plain] {
+                let out = gate_block(
+                    &Funded(1_000_000),
+                    &BoundDemand,
+                    std::slice::from_ref(input),
+                )
+                .unwrap();
+                assert_eq!(
+                    out.entries[0].verdict,
+                    super::super::super::gate::Verdict::Refused(
+                        super::super::super::gate::Refusal::ForeignSignature
+                    )
+                );
+            }
+        }
+
+        #[test]
+        fn a_deploy_that_seals_itself_is_classified_as_sealed_and_holds_no_term() {
+            // sealed, in a block with deploys that use terms
+            let sealed = r#"{% @1!(2) %}[# { @1!(2) }]"#;
+            let read = inputs(&[SECOND_WALLET, sealed]).remove(1);
+            assert_eq!(read.sealed.len(), 1);
+            assert_eq!(read.named, Vec::new());
+            assert_eq!(read.paying_wallets(), read.sealed);
+            // a term under the hash is a sort error (rule 8) in every
+            // compile, so the deploy names nobody and fails when it runs
+            let refused = inputs(&[
+                r#"new s : SystemF in { {% s!(SystemF:Term`k`) %}[# { s!(SystemF:Term`k`) }] }"#,
+            ])
+            .remove(0);
+            assert_eq!(reading(&refused).0, Vec::new());
+            assert_eq!(refused.sealed, Vec::new());
+            assert_eq!(refused.paying_wallets(), vec![refused.deployer.clone()]);
+        }
+
+        #[test]
+        fn a_deploy_using_a_theory_installed_earlier_in_the_block_classifies_the_same() {
+            // the gate reads no state, so it cannot matter whether the
+            // theory is installed before the block, in it, or never
+            let install = r#"new install(`rho:f1r3lang:theory:install`), ack in {
+                install!("SystemF", "00".hexToBytes(), *ack) }"#;
+            let signed = deploy(SECOND_WALLET);
+            let alone = gate_inputs([&signed].into_iter()).unwrap().remove(0);
+            let installer = deploy(install);
+            let after = gate_inputs([&installer, &signed].into_iter())
+                .unwrap()
+                .remove(1);
+            assert_eq!(after, alone);
+            assert_eq!(after.named.len(), 2);
+        }
+
+        #[test]
+        fn a_guards_seal_is_not_among_the_paying_wallets() {
+            let guarded = inputs(&[r#"new d(`rho:system:deployerId`), s : SystemF, c, k in {
+                    for(@x <- c where {% x == 1 %}[k]) { s!(SystemF:Term`k`) } |
+                    for(@SystemF:Term`${f} ${a}` <- s where {% true %}[d]) { Nil }
+                }"#])
+            .remove(0);
+            assert_eq!(guarded.named, Vec::new());
+            assert_eq!(guarded.paying_wallets(), vec![guarded.deployer.clone()]);
+        }
+    }
 
     fn produce() -> ProduceEvent {
         ProduceEvent {

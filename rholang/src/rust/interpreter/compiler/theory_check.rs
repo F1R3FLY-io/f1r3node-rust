@@ -15,19 +15,21 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use models::rhoapi::Par;
 use rholang_parser::ast::{ForeignTerm, TheoryRef};
 use rholang_parser::SourceSpan;
 
+use super::sort_check::hole_parts;
 use crate::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ddl::{
-    category, ground_marker, parse_term_template, reflect_receive_pattern, reflect_stored_value,
-    template_ground_term, FltHole, FltPatternReflection, GroundTerm, InstalledTheory,
-    ParserImageCache, ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
+    category, ground_marker, reflect_receive_pattern, reflect_stored_value, FltHole,
+    FltPatternReflection, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
+    RuleTable, RuntimeTemplateHole, RuntimeTemplatePiece, PARSE_LIMIT,
 };
+use crate::rust::interpreter::f1r3lang_holes::{hole_choice, read_template, SortOrder};
 use crate::rust::interpreter::f1r3lang_oslf::{LogicImages, TheoryLogic};
 use crate::rust::interpreter::f1r3lang_theory_store::lookup_theory;
 
@@ -37,6 +39,8 @@ use crate::rust::interpreter::f1r3lang_theory_store::lookup_theory;
 /// read.
 pub trait TheoryLookup {
     fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String>;
+
+    fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String>;
 
     fn where_parts(&self, _name: &str) -> Result<Option<WhereParts>, String> {
         Err("this lookup serves no where-conditions".to_string())
@@ -74,6 +78,24 @@ impl TheoryLookup for InstalledTheories {
         parser_images().image_by_name(&self.0, name)
     }
 
+    fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String> {
+        let Some(theory) = lookup_theory(&self.0, name).map_err(|error| format!("{error:?}"))?
+        else {
+            return Ok(None);
+        };
+        static ORDERS: OnceLock<Mutex<BTreeMap<[u8; 32], Arc<SortOrder>>>> = OnceLock::new();
+        let mut orders = ORDERS
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(order) = orders.get(&theory.hash) {
+            return Ok(Some(order.clone()));
+        }
+        let order = Arc::new(SortOrder::of_theory(&theory)?);
+        orders.insert(theory.hash, order.clone());
+        Ok(Some(order))
+    }
+
     fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
         let Some(theory) = lookup_theory(&self.0, name).map_err(|error| format!("{error:?}"))?
         else {
@@ -109,6 +131,47 @@ pub const CONVERSION_ALLOWANCE_PER_BYTE: ReflectionAllowance = ReflectionAllowan
     work: 34,
     bytes: 162,
 };
+
+pub const CONVERSION_ALLOWANCE_BASE: ReflectionAllowance = ReflectionAllowance {
+    work: 1_024,
+    bytes: 4_096,
+};
+
+pub const CONVERSION_ALLOWANCE_PER_RULE: ReflectionAllowance =
+    ReflectionAllowance { work: 4, bytes: 10 };
+
+pub const CONVERSION_ALLOWANCE_PER_LABEL_BYTE: ReflectionAllowance =
+    ReflectionAllowance { work: 2, bytes: 2 };
+
+pub fn conversion_base(table: RuleTable) -> ReflectionAllowance {
+    let (rules, labels) = (table.rules, table.label_bytes);
+    ReflectionAllowance {
+        work: CONVERSION_ALLOWANCE_BASE
+            .work
+            .saturating_add(
+                CONVERSION_ALLOWANCE_PER_RULE
+                    .work
+                    .saturating_mul(rules as _),
+            )
+            .saturating_add(
+                CONVERSION_ALLOWANCE_PER_LABEL_BYTE
+                    .work
+                    .saturating_mul(labels as _),
+            ),
+        bytes: CONVERSION_ALLOWANCE_BASE
+            .bytes
+            .saturating_add(
+                CONVERSION_ALLOWANCE_PER_RULE
+                    .bytes
+                    .saturating_mul(rules as _),
+            )
+            .saturating_add(
+                CONVERSION_ALLOWANCE_PER_LABEL_BYTE
+                    .bytes
+                    .saturating_mul(labels as _),
+            ),
+    }
+}
 
 thread_local! {
     static CONTEXT: RefCell<Option<TheoryContext>> = const { RefCell::new(None) };
@@ -160,7 +223,77 @@ pub fn within<R>(context: Option<TheoryContext>, f: impl FnOnce() -> R) -> R {
 }
 
 pub fn is_active() -> bool {
-    CONTEXT.with(|cell| cell.borrow().is_some())
+    CONTEXT.with(|cell| cell.borrow().is_some()) || in_skeleton()
+}
+
+// ---- the skeleton (G-1) ----
+
+thread_local! {
+    static SKELETON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Compile with `f` to a program's skeleton: typed channels are accepted
+/// without a theory, and every term is replaced by a placeholder, with no
+/// theory looked up, no body parsed and nothing charged. A term pattern
+/// binds one variable for each appearance of a hole, as the real pattern
+/// does, so every other variable of the program keeps its place.
+///
+/// The skeleton is for reading what does not depend on any term: which
+/// wallets a program names, whether it is sealed, whether it holds a bare
+/// stack. It is never run.
+pub fn as_skeleton<R>(f: impl FnOnce() -> R) -> R {
+    let previous = SKELETON.with(|cell| cell.replace(true));
+    let result = f();
+    SKELETON.with(|cell| cell.set(previous));
+    result
+}
+
+pub(super) fn in_skeleton() -> bool {
+    SKELETON.with(|cell| cell.get())
+}
+
+/// What stands where a term stood in a skeleton: an unforgeable name, which
+/// no source text compiles to, so a placeholder is never equal to anything a
+/// program wrote.
+pub fn placeholder() -> Par {
+    use models::rhoapi::g_unforgeable::UnfInstance;
+    use models::rhoapi::{GPrivate, GUnforgeable};
+    Par::default().with_unforgeables(vec![GUnforgeable {
+        unf_instance: Some(UnfInstance::GPrivateBody(GPrivate {
+            id: b"f1r3lang.skeleton.term".to_vec(),
+        })),
+    }])
+}
+
+/// The variables a term pattern binds, one for each appearance of a hole in
+/// the order written: the first appearance of a hole by its name, a later
+/// one by a name no program can write.
+fn skeleton_variables(term: &ForeignTerm<'_>) -> Vec<PatternVariable> {
+    let mut seen: Vec<&str> = Vec::new();
+    term.holes
+        .iter()
+        .enumerate()
+        .map(|(index, hole)| {
+            let name = hole_parts(hole.name).0;
+            if seen.contains(&name) {
+                PatternVariable {
+                    name: format!("{name}#{index}"),
+                    must_equal: None,
+                }
+            } else {
+                seen.push(name);
+                term_variable(TermVariable {
+                    name: name.to_string(),
+                    theory: term.selector.name.to_string(),
+                    sort: None,
+                });
+                PatternVariable {
+                    name: name.to_string(),
+                    must_equal: None,
+                }
+            }
+        })
+        .collect()
 }
 
 pub(super) fn current() -> TheoryContext {
@@ -212,6 +345,9 @@ fn installed(
 /// `new s : path`: the theory exists and, if the path names a type, so does
 /// the type.
 pub fn declared_channel(theory: &TheoryRef<'_>) -> Result<(), InterpreterError> {
+    if in_skeleton() {
+        return Ok(());
+    }
     let (name, ty) = match theory.path.split_once('.') {
         Some((name, ty)) => (name, Some(ty)),
         None => (theory.path, None),
@@ -234,6 +370,7 @@ struct Parsed {
     theory: Arc<InstalledTheory>,
     term: GroundTerm,
     holes: Vec<String>,
+    sorts: BTreeMap<String, String>,
 }
 
 /// The body as template pieces: the text between holes, and each hole by
@@ -241,9 +378,10 @@ struct Parsed {
 fn pieces(
     term: &ForeignTerm<'_>,
     span: SourceSpan,
-) -> Result<(Vec<RuntimeTemplatePiece>, Vec<String>), InterpreterError> {
+) -> Result<(Vec<RuntimeTemplatePiece>, Vec<String>, Vec<Option<String>>), InterpreterError> {
     let mut pieces = Vec::new();
     let mut names: Vec<String> = Vec::new();
+    let mut written_sorts: Vec<Option<String>> = Vec::new();
     let mut rest = term.body;
     for hole in &term.holes {
         let written = format!("${{{}}}", hole.name);
@@ -258,28 +396,35 @@ fn pieces(
         if at > 0 {
             pieces.push(RuntimeTemplatePiece::Text(rest[..at].to_string()));
         }
-        let name = hole.name.trim();
+        let (name, sort) = hole_parts(hole.name);
         let id = match names.iter().position(|known| known == name) {
             Some(id) => id,
             None => {
                 names.push(name.to_string());
+                written_sorts.push(None);
                 names.len() - 1
             }
         };
+        if let Some(sort) = sort {
+            match &written_sorts[id] {
+                Some(earlier) if earlier != sort => {
+                    return Err(error(
+                        term.selector.name,
+                        term.ty.path,
+                        format!("hole `{name}` is written at the sorts {earlier} and {sort}"),
+                        span,
+                    ))
+                }
+                _ => written_sorts[id] = Some(sort.to_string()),
+            }
+        }
         pieces.push(RuntimeTemplatePiece::Hole(id as u32));
         rest = &rest[at + written.len()..];
     }
     if !rest.is_empty() {
         pieces.push(RuntimeTemplatePiece::Text(rest.to_string()));
     }
-    Ok((pieces, names))
-}
-
-fn hole_alone(term: &ForeignTerm<'_>) -> bool {
-    match term.holes.as_slice() {
-        [hole] => term.body.trim() == format!("${{{}}}", hole.name),
-        _ => false,
-    }
+    Ok((pieces, names, written_sorts))
 }
 
 fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, InterpreterError> {
@@ -296,51 +441,100 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
             span,
         )
     })?;
-    let (pieces, holes) = pieces(term, span)?;
-    let alone = hole_alone(term);
-    let template_holes: Vec<RuntimeTemplateHole> = (0..holes.len() as u32)
-        .map(|id| RuntimeTemplateHole {
-            id,
-            category: alone.then_some(of_type),
-        })
-        .collect();
-    let parse = parse_term_template(&theory, of_type, &pieces, &template_holes).map_err(|why| {
-        error(
-            name,
-            ty,
-            format!("the term does not parse as a {name}:{ty}: {why}"),
-            span,
-        )
-    })?;
+    let (pieces, holes, written_sorts) = pieces(term, span)?;
+    let mut template_holes = Vec::new();
+    for (id, sort) in written_sorts.iter().enumerate() {
+        let category = match sort {
+            Some(sort) => Some(category(&theory, sort).ok_or_else(|| {
+                error(
+                    name,
+                    ty,
+                    format!(
+                        "hole `{}` is written at the sort {sort}, and theory {name} has no type \
+                         named {sort}",
+                        holes[id]
+                    ),
+                    span,
+                )
+            })?),
+            None => None,
+        };
+        template_holes.push(RuntimeTemplateHole {
+            id: id as u32,
+            category,
+        });
+    }
+    let order = current()
+        .lookup
+        .sort_order(name)
+        .map_err(|why| {
+            error(
+                name,
+                ty,
+                format!("the installed theory {name} cannot be read: {why}"),
+                span,
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                name,
+                ty,
+                format!("no theory named {name} is installed"),
+                span,
+            )
+        })?;
     let hole_names: BTreeMap<u32, String> = holes
         .iter()
         .enumerate()
         .map(|(id, hole)| (id as u32, hole.clone()))
         .collect();
-    // One byte more than the body: the smallest term, one constructor in one
-    // byte, measures 39 work, over the 34 a single byte would allow.
     let per_byte = current().allowance_per_byte;
     let counted = term.body.len() + 1;
+    let base = conversion_base(theory.rule_table());
     let allowance = ReflectionAllowance {
-        work: per_byte.work.saturating_mul(counted as _),
-        bytes: per_byte.bytes.saturating_mul(counted as _),
+        work: base
+            .work
+            .saturating_add(per_byte.work.saturating_mul(counted as _)),
+        bytes: base
+            .bytes
+            .saturating_add(per_byte.bytes.saturating_mul(counted as _)),
     };
-    let (ground, _used) = template_ground_term(&theory, &parse, &hole_names, allowance)
-        .map_err(|why| {
-            error(
-                name,
-                ty,
-                format!(
-                    "the term has no stored form: {why} (the conversion allowance is {} work and {} bytes)",
-                    allowance.work, allowance.bytes
-                ),
-                span,
+    let reading = read_template(
+        &theory,
+        &order,
+        hole_choice(),
+        (of_type, ty),
+        &pieces,
+        &template_holes,
+        &hole_names,
+        term.body.len(),
+        allowance,
+    )
+    .map_err(|why| {
+        let problem = if let Some(limit) = why.strip_prefix(PARSE_LIMIT) {
+            limit.to_string()
+        } else if why.contains("limit exhausted") {
+            format!(
+                "the term has no stored form: {why} (the conversion allowance is {} work and {} \
+                 bytes)",
+                allowance.work, allowance.bytes
             )
-        })?;
+        } else {
+            format!("the term does not parse as a {name}:{ty}: {why}")
+        };
+        error(name, ty, problem, span)
+    })?;
+    let mut sorts = reading.sorts;
+    for (id, sort) in written_sorts.into_iter().enumerate() {
+        if let Some(sort) = sort {
+            sorts.insert(holes[id].clone(), sort);
+        }
+    }
     Ok(Parsed {
         theory,
-        term: ground,
+        term: reading.term,
         holes,
+        sorts,
     })
 }
 
@@ -357,6 +551,9 @@ pub fn stored_value(
     depth: i32,
     variable: impl Fn(&str) -> Option<i32>,
 ) -> Result<Par, InterpreterError> {
+    if in_skeleton() {
+        return Ok(placeholder());
+    }
     let parsed = parsed(term, span)?;
     if parsed.holes.is_empty() {
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
@@ -403,14 +600,24 @@ pub fn receive_pattern(
     span: SourceSpan,
     first_level: i32,
 ) -> Result<(Par, Vec<PatternVariable>), InterpreterError> {
+    if in_skeleton() {
+        // A list of the pattern's variables: it binds what the real pattern
+        // binds and matches nothing in particular.
+        let variables = skeleton_variables(term);
+        let elements = (0..variables.len() as i32)
+            .map(|index| models::rust::utils::new_freevar_par(first_level + index, Vec::new()))
+            .collect();
+        let pattern =
+            models::rust::utils::new_elist_par(elements, Vec::new(), true, None, Vec::new(), true);
+        return Ok((pattern, variables));
+    }
     let parsed = parsed(term, span)?;
     let reflected = reflected_pattern(term, span, &parsed)?;
-    let alone = hole_alone(term);
     for name in &parsed.holes {
         term_variable(TermVariable {
             name: name.clone(),
             theory: term.selector.name.to_string(),
-            sort: alone.then(|| term.ty.path.to_string()),
+            sort: parsed.sorts.get(name).cloned(),
         });
     }
     let mut first_seen: Vec<&str> = Vec::new();

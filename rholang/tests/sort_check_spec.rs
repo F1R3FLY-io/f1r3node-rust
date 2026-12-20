@@ -689,3 +689,120 @@ fn a_modality_and_implies_stand_only_in_a_where_condition() {
         );
     }
 }
+
+// ---- rule 8 (G-1): nothing of a theory inside a seal ----
+
+#[test]
+fn a_seal_holds_nothing_of_a_theory() {
+    // a hashed seal names its wallet by the whole of its process, so a term
+    // or a typed channel in it, however well sorted, would make the wallet
+    // depend on the term
+    for (source, name) in [
+        (
+            "new s : T in { {% Nil %}[# { s!(T:X`a`) }] }",
+            "a send of a term in a hashed seal",
+        ),
+        (
+            "new s : T in { {% Nil %}[# { for(@T:X`${h}` <- s) { Nil } }] }",
+            "a typed receive in a hashed seal",
+        ),
+        (
+            "{% Nil %}[# { T:X`a` == T:X`b` }]",
+            "a comparison of terms in a hashed seal",
+        ),
+        (
+            "{% Nil %}[# { let t = T:X`a` in { Nil } }]",
+            "a let-bound term in a hashed seal",
+        ),
+        (
+            "{% Nil %}[# { new s : T in { Nil } }]",
+            "a typed channel declared in a hashed seal",
+        ),
+        (
+            "new s : T, k in { {% Nil %}[k (*) # { s!(T:X`a`) }] }",
+            "inside a compound seal",
+        ),
+        (
+            "new s : T, c in { for({% @x <- c %}[# { s!(T:X`a`) }]) { Nil } }",
+            "the seal of a bind",
+        ),
+        (
+            "new s : T, c in { for(@x <- c where {% x == 1 %}[# { s!(T:X`a`) }]) { Nil } }",
+            "the seal of a guard",
+        ),
+        (
+            "new s : T in { # { s!(T:X`a`) } :: () }",
+            "a layer of a stack",
+        ),
+        // the self-sealed envelope: neither the hash nor what it seals
+        (
+            "new s : T in { {% s!(T:X`a`) %}[# { s!(T:X`a`) }] }",
+            "a self-sealed process that holds a term",
+        ),
+        // a hash runs only when it is the hash of the body, so a body with a
+        // term under a hash without one could name its wallet only by the
+        // stored form of the term
+        (
+            "{% let t = T:X`a` in { Nil } %}[# { let t = 1 in { Nil } }]",
+            "a term under a hash seal that holds none",
+        ),
+        (
+            "new s : T in { {% for(@x <- @1) { s!(T:X`a`) } %}[# { 1 }] }",
+            "a typed channel used under a hash seal",
+        ),
+        (
+            "new k in { {% new s : T in { Nil } %}[k (*) # { 1 }] }",
+            "a typed channel declared under a compound seal with a hash",
+        ),
+    ] {
+        let (number, _, theory) = rejected(source);
+        assert_eq!((number, theory.as_str()), (8, "T"), "{name}");
+    }
+    let message = compiled("new s : T in { {% Nil %}[# { s!(T:X`a`) }] }")
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("inside a seal"), "{message}");
+
+    // the cases the earlier rules already refuse keep their rules
+    assert_eq!(rule("new s : T in { {% Nil %}[s] }"), 5);
+    assert_eq!(
+        rule("new s : T in { for(@T:X`${h}` <- s) { {% Nil %}[h] } }"),
+        4
+    );
+
+    // terms under a seal are fine: it is the seal itself that holds none
+    passes("new s : T, k in { {% s!(T:X`a`) | for(@T:X`${h}` <- s) { s!(h) } %}[k] }");
+    passes("new s : T, k in { {% Nil %}[# { Nil }] | {% s!(T:X`a`) %}[k] }");
+    passes("new s : T, c, k in { for(@x <- c where {% x == 1 %}[k]) { s!(T:X`a`) } }");
+    // and a seal with no theory in it is as before
+    passes("new k in { {% Nil %}[# { for(@x <- @1) { @2!(x) } }] | k :: k :: () }");
+}
+
+#[test]
+fn a_hole_may_be_written_with_its_sort() {
+    passes("new s : T in { for(@T:X`f ${a:Y}` <- s) { s!(a) } }");
+    passes("new s : T in { for(@T:X`${ a : Y }` <- s) { s!(T:X`g ${a:Y}`) } }");
+    assert_eq!(rule("new s : T in { for(@T:X`${a:}` <- s) { Nil } }"), 7);
+    assert_eq!(rule("new s : T in { for(@T:X`${a:1}` <- s) { Nil } }"), 7);
+    assert_eq!(rule("new s : T in { for(@T:X`${a:Y:Z}` <- s) { Nil } }"), 7);
+    assert_eq!(rule("new s : T in { for(@T:X`${:Y}` <- s) { Nil } }"), 7);
+}
+
+#[test]
+fn a_where_condition_under_a_membrane_is_left_to_its_own_check_and_its_seal_is_not() {
+    passes("new s : T, t in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[t]) { Nil } }");
+    assert_eq!(
+        rule("new s : T in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[s]) { Nil } }"),
+        5
+    );
+    assert_eq!(
+        rule("new s : T in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[c]) { Nil } }"),
+        4
+    );
+    assert_eq!(
+        rule(
+            "new s : T in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[# { s!(T:X`a`) }]) { Nil } }"
+        ),
+        8
+    );
+}

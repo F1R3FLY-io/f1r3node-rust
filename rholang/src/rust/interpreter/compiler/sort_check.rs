@@ -23,7 +23,9 @@
 //! Two further refusals, numbered after the five:
 //!
 //! 6. a typed channel that is also bound to a URI, `new s : T(uri)`;
-//! 7. a hole `${...}` whose text is not a single identifier.
+//! 7. a hole `${...}` whose text is not a single identifier;
+//! 8. a term, a typed channel or a theory-typed variable anywhere inside a
+//!    seal (G-1): which wallet a program charges never depends on a term.
 //!
 //! A program that passes and uses typed channels or terms is still refused
 //! by the normalizer's "not yet checked" errors. The readings of the rules
@@ -40,6 +42,20 @@ use crate::rust::interpreter::nesting::MAX_NESTING_DEPTH;
 
 /// Where no channel is involved in a violation.
 pub const NO_CHANNEL: &str = "(none)";
+
+const IN_A_SEAL: &str = "inside a seal; a seal names a wallet";
+const UNDER_A_HASH: &str =
+    "inside a process sealed by a hash `# { .. }`; the hash names a wallet by the whole process";
+
+fn has_hash(sig: &Signature<'_>) -> bool {
+    match sig {
+        Signature::Ground(_) => false,
+        Signature::Hash(_) => true,
+        Signature::Compound(left, right) | Signature::Transfer(left, right) => {
+            has_hash(left) || has_hash(right)
+        }
+    }
+}
 
 /// What a variable in scope stands for.
 #[derive(Clone, Debug)]
@@ -351,8 +367,14 @@ impl<'a> Checker<'a> {
                         }
                         self.scope.extend(bound);
                         if let Some(guard) = &receipt.guard {
-                            if !self.holds_a_condition(guard) {
-                                self.proc(guard, mode)?;
+                            match guard.proc {
+                                Proc::SignedTerm {
+                                    proc: sealed, sig, ..
+                                } if self.holds_a_condition(sealed) => {
+                                    self.signature(sig, guard.span, mode)?
+                                }
+                                _ if self.holds_a_condition(guard) => {}
+                                _ => self.proc(guard, mode)?,
                             }
                         }
                     }
@@ -621,6 +643,25 @@ impl<'a> Checker<'a> {
                 outcome
             }
 
+            // A sealed process, which is also the form of a sealed guard, and
+            // a stack: the seal is held to rule 8.
+            Proc::SignedTerm {
+                proc: sealed, sig, ..
+            } => {
+                self.proc(sealed, mode)?;
+                self.signature(sig, proc.span, mode)?;
+                // `{% P %}[# { Q }]` runs only when Q is P, and then names
+                // its wallet by the whole of P: P is held to the seal's rule.
+                if has_hash(sig) {
+                    self.theory_free(vec![*sealed], None, UNDER_A_HASH)?;
+                }
+                Ok(())
+            }
+            Proc::TokenStack { stack } => stack
+                .layers
+                .iter()
+                .try_for_each(|sig| self.signature(sig, proc.span, mode)),
+
             // Everything else binds nothing and gives a term no place to
             // stand: check each part as code (or payload) in turn.
             other => {
@@ -678,13 +719,121 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A seal: `[..]` after a signed term, a bind or a guard, and a layer of
+    /// a stack. It is checked as code, and then held to rule 8: nothing of a
+    /// theory stands anywhere inside it, however correctly used. The wallet
+    /// a seal names must not depend on a term (G-1), and a hashed seal
+    /// `# { P }` names its wallet by the whole of `P`.
     fn signature(&mut self, sig: &Signature<'a>, span: SourceSpan, mode: Mode<'_>) -> Checked {
+        self.signature_as(sig, span, mode)?;
+        self.nothing_of_a_theory_in(sig, span)
+    }
+
+    /// Rule 8, by reading rather than by scope: a term, a typed declaration,
+    /// or any identifier that outside the seal names a typed channel or a
+    /// theory-typed variable. A seal that binds such a name again for itself
+    /// is refused with the rest; that is the safe side. A loop over a work
+    /// list, so its stack use does not grow with the seal.
+    fn nothing_of_a_theory_in(&self, sig: &Signature<'a>, span: SourceSpan) -> Checked {
+        let mut pending: Vec<AnnProc<'a>> = Vec::new();
+        let mut layers = vec![sig];
+        while let Some(layer) = layers.pop() {
+            match layer {
+                Signature::Ground(Name::NameVar(Var::Id(id))) => {
+                    self.theory_free(Vec::new(), Some((id, span)), IN_A_SEAL)?
+                }
+                Signature::Ground(Name::NameVar(Var::Wildcard)) => {}
+                Signature::Ground(Name::Quote(quoted)) => pending.push(*quoted),
+                Signature::Hash(proc) => pending.push(*proc),
+                Signature::Compound(left, right) | Signature::Transfer(left, right) => {
+                    layers.push(left);
+                    layers.push(right);
+                }
+            }
+        }
+        self.theory_free(pending, None, IN_A_SEAL)
+    }
+
+    /// The reading behind rule 8, over the processes in `pending` and one
+    /// name beside them.
+    fn theory_free(
+        &self,
+        mut pending: Vec<AnnProc<'a>>,
+        name: Option<(&Id<'a>, SourceSpan)>,
+        place: &str,
+    ) -> Checked {
+        let refused = |theory: &str, what: String, at: SourceSpan| {
+            Err(violation(
+                8,
+                NO_CHANNEL,
+                theory,
+                format!("{what} stands {place}, and the wallet may not depend on a term"),
+                at,
+            ))
+        };
+        let named = |id: &Id<'a>, at: SourceSpan| match self.sort_of(id.name) {
+            Sort::Rho => Ok(()),
+            Sort::Term { theory, .. } => refused(
+                &theory,
+                format!("`{}`, a variable bound to a term of `{theory}`,", id.name),
+                at,
+            ),
+            Sort::Channel { path } => refused(
+                &path,
+                format!("`{}`, a channel typed `{path}`,", id.name),
+                at,
+            ),
+        };
+        if let Some((id, at)) = name {
+            named(id, at)?;
+        }
+        while let Some(next) = pending.pop() {
+            match next.proc {
+                Proc::ForeignTerm(term) => {
+                    return refused(
+                        term.selector.name,
+                        format!("the term {}", written(term)),
+                        next.span,
+                    )
+                }
+                other => {
+                    if let Proc::New { decls, .. } = other {
+                        if let Some((decl, theory)) = decls
+                            .iter()
+                            .find_map(|decl| decl.theory.as_ref().map(|theory| (decl, theory)))
+                        {
+                            return refused(
+                                theory.path,
+                                format!("`{}`, a channel typed `{}`,", decl.id.name, theory.path),
+                                theory.span,
+                            );
+                        }
+                    }
+                    let mut parts = Parts::default();
+                    parts_of(other, &mut parts);
+                    for part in parts.in_order {
+                        match part {
+                            Part::Proc(proc) => pending.push(proc),
+                            Part::Name(Name::Quote(quoted)) => pending.push(*quoted),
+                            Part::Name(Name::NameVar(Var::Id(id))) => named(id, at(id))?,
+                            Part::Var(Var::Id(id)) => named(&id, at(&id))?,
+                            Part::Name(Name::NameVar(Var::Wildcard)) | Part::Var(Var::Wildcard) => {
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn signature_as(&mut self, sig: &Signature<'a>, span: SourceSpan, mode: Mode<'_>) -> Checked {
         match sig {
             Signature::Ground(name) => self.name_as_rho(name, span, mode),
             Signature::Hash(proc) => self.proc(proc, mode),
             Signature::Compound(left, right) | Signature::Transfer(left, right) => {
-                self.signature(left, span, mode)?;
-                self.signature(right, span, mode)
+                self.signature_as(left, span, mode)?;
+                self.signature_as(right, span, mode)
             }
         }
     }
@@ -1179,6 +1328,13 @@ impl<'a> Checker<'a> {
 
 /// The variables a term pattern binds: one per hole, of the term's theory
 /// and of no known type within it.
+pub fn hole_parts(written: &str) -> (&str, Option<&str>) {
+    match written.split_once(':') {
+        Some((name, sort)) => (name.trim(), Some(sort.trim())),
+        None => (written.trim(), None),
+    }
+}
+
 fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) -> Checked {
     for hole in &term.holes {
         bound.push((
@@ -1198,13 +1354,20 @@ fn hole_variable<'a>(
     term: &ForeignTerm<'a>,
     hole: &rholang_parser::ast::ForeignTermHole<'a>,
 ) -> Result<&'a str, InterpreterError> {
-    let name = hole.name.trim();
-    let mut chars = name.chars();
+    let (name, sort) = hole_parts(hole.name);
     let rest_ok = |chars: std::str::Chars<'_>| {
         chars
             .clone()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
     };
+    let sort_ok = sort.is_none_or(|sort| {
+        let mut chars = sort.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic())
+            && rest_ok(chars)
+    });
+    let mut chars = name.chars();
     // The parser's `var`: a letter then identifier characters, or an
     // underscore followed by at least one.
     let is_identifier = match chars.next() {
@@ -1212,7 +1375,7 @@ fn hole_variable<'a>(
         Some('_') => chars.clone().next().is_some() && rest_ok(chars),
         _ => false,
     };
-    if is_identifier {
+    if is_identifier && sort_ok {
         Ok(name)
     } else {
         Err(violation(
@@ -1220,7 +1383,8 @@ fn hole_variable<'a>(
             NO_CHANNEL,
             term.selector.name,
             format!(
-                "hole `${{{}}}` of a {} term is not a single identifier",
+                "hole `${{{}}}` of a {} term is not a single identifier, or one with its sort, \
+                 `${{x:Sort}}`",
                 hole.name,
                 written(term)
             ),
