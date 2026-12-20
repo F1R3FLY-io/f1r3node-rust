@@ -89,7 +89,8 @@ impl ChainEnd {
 
     pub fn hash(&self) -> &BlockHash { &self.hash }
 
-    fn recovery(&self, index: &RecoveryCommitmentIndex) -> Result<Option<Bytes>, KvStoreError> {
+    /// The id of the recovery this block carries, if it carries one.
+    pub fn recovery(&self, index: &RecoveryCommitmentIndex) -> Result<Option<Bytes>, KvStoreError> {
         match &self.recovery {
             Recovery::Carried(carried) => Ok(carried.clone()),
             Recovery::Indexed => {

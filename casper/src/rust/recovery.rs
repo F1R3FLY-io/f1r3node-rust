@@ -2,7 +2,7 @@
 //! record asks its peers which of its blocks they hold; this is that request.
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
-use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
+use block_storage::rust::dag::recovery_lines::{walk_to_meeting, ChainEnd, Side};
 use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
@@ -319,11 +319,41 @@ fn chain_below(
     })
 }
 
-/// Whether the target's chain, from `cited` down to above `latest_seq`,
-/// holds the recovery `recovery_id`: then the promise is kept, and blocks
-/// descending from it may be cited. A block of that span this node does not
-/// hold is a missing block, since it may be the recovery.
+/// Whether the target's chain from `cited` holds the recovery `recovery_id`
+/// above where it meets the chain of the committed block `latest_hash`:
+/// then the promise is kept, and blocks descending from it may be cited.
+/// When the committed block is in `cited`'s chain they meet there; a
+/// recovery on another line kept it too, since it continues below the
+/// committed block. A promise of no block is kept by the recovery above
+/// `latest_seq`. A block of the walk this node does not hold is a missing
+/// block, since it may be the recovery.
 fn fulfilled(
+    cited: &BlockHash,
+    latest_hash: &ByteString,
+    latest_seq: i32,
+    recovery_id: &ByteString,
+    dag: &KeyValueDagRepresentation,
+) -> Result<bool, CasperError> {
+    if latest_hash.is_empty() {
+        return recovered_above(cited, latest_seq, recovery_id, dag);
+    }
+    let end = |hash: &BlockHash| dag.lookup_unsafe(hash).map(|meta| ChainEnd::held(&meta));
+    let Some([above_meeting, _]) =
+        walk_to_meeting(end(cited)?, end(latest_hash)?, |hash| dag.lookup(hash))?
+    else {
+        return Ok(false);
+    };
+    for block in above_meeting {
+        if block.recovery(&dag.recovery_commitments)?.as_ref() == Some(recovery_id) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether the target's chain, from `cited` down to above `latest_seq`,
+/// holds the recovery `recovery_id`.
+fn recovered_above(
     cited: &BlockHash,
     latest_seq: i32,
     recovery_id: &ByteString,
@@ -363,11 +393,12 @@ fn kept_by(
         (
             Statement::RecoveryCommitment {
                 recovery_id,
+                latest_hash,
                 latest_seq,
                 ..
             },
             Some(cited),
-        ) => fulfilled(cited, *latest_seq, recovery_id, dag),
+        ) => fulfilled(cited, latest_hash, *latest_seq, recovery_id, dag),
         _ => Ok(false),
     }
 }

@@ -2896,3 +2896,92 @@ async fn an_intent_for_a_recovery_already_held_is_refused() {
     );
     the_waiting_peer_follows_the_recovered_validator(shard).await;
 }
+
+/// A peer holds the validator's pre-crash block at the recovery's sequence
+/// number, which no committer held, and builds before the recovery reaches
+/// it, committing to that block. The recovery stands on another line, above
+/// where it meets the committed block's chain, and keeps the commitment: the
+/// peer then cites the recovered validator's newest block.
+#[tokio::test]
+async fn a_recovery_on_another_line_keeps_a_commitment_to_a_pre_crash_twin() {
+    use casper::rust::block_status::ValidBlock;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (mut nodes, mut restored, lost) = restored_after_losing_the_latest_block(&record).await;
+    let target = lost.sender.clone();
+    let late = 3;
+    let stale = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    let lost_record = directory.path().join("record-of-a-new-volume");
+
+    assert!(nodes[late]
+        .casper
+        .note_recovery_intent(intent.clone())
+        .expect("intent"));
+    for peer in 1..late {
+        commit(&mut nodes, peer, &intent, &mut [&mut restored]).await;
+    }
+    let recovery = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("the restored validator signs its recovery");
+    assert_eq!(
+        recovery.seq_num, stale.seq_num,
+        "the recovery reuses the twin's sequence number"
+    );
+    for node in nodes.iter_mut().take(late).skip(1) {
+        admit(node, &recovery).await;
+    }
+
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &stale).await;
+    }
+    admit(&mut restored, &stale).await;
+    let x = nodes[late].create_block_unsafe(&[]).await.expect("block");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &x).await;
+    }
+    admit(&mut restored, &x).await;
+    admit(&mut nodes[late], &recovery).await;
+
+    let next = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("the recovered validator proposes again");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &next).await;
+    }
+
+    let cited = |block: &BlockMessage| {
+        block
+            .justifications
+            .iter()
+            .find(|j| j.validator == target)
+            .map(|j| j.latest_block_hash.clone())
+    };
+    let on_time = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    let y = nodes[late].create_block_unsafe(&[]).await.expect("block");
+    let y_verdict = nodes[1].add_block(y.clone()).await.expect("process");
+    assert_eq!(
+        commitments(&x),
+        vec![(target.clone(), stale.block_hash.clone(), stale.seq_num)],
+        "a peer holding the twin but not the recovery commits to the twin"
+    );
+    assert_eq!(cited(&on_time), Some(next.block_hash.clone()));
+    assert_eq!(
+        cited(&y),
+        Some(next.block_hash.clone()),
+        "the recovery keeps the commitment, and the peer cites the newest block"
+    );
+    assert_eq!(commitments(&y), vec![], "a kept commitment is not restated");
+    assert!(
+        matches!(y_verdict, Either::Right(ValidBlock::Valid)),
+        "{y_verdict:?}"
+    );
+}
