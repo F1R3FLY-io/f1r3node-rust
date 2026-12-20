@@ -8,6 +8,7 @@ use blake2::{Blake2b, Digest};
 use hex::ToHex;
 use proptest_derive::Arbitrary;
 use serde::{Deserialize, Serialize};
+use shared::rust::perf_counters as perf;
 
 // See src/firefly/f1r3fly/rspace/src/main/scala/coop/rchain/rspace/hashing/
 // Blake2b256Hash.scala The 'Hash' macro is needed here for test util function
@@ -20,6 +21,7 @@ pub const LENGTH: i64 = 32;
 
 impl Blake2b256Hash {
     pub fn new(data: &[u8]) -> Self {
+        perf::add(perf::Counter::BytesHashed, data.len() as u64);
         let mut hasher = Blake2b::<U32>::new();
         hasher.update(data);
         let hash = hasher.finalize();

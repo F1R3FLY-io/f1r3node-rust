@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use dashmap::DashMap;
+use shared::rust::perf_counters as perf;
 #[cfg(test)]
 use proptest::prelude::*;
 #[cfg(test)]
@@ -104,6 +105,7 @@ where
     }
 
     fn get(&self, k: &K) -> Option<V> {
+        perf::count(perf::Counter::LockAcquire);
         self.shards[shard_of(k)]
             .read()
             .expect("shard read lock")
@@ -112,6 +114,7 @@ where
     }
 
     fn contains_key(&self, k: &K) -> bool {
+        perf::count(perf::Counter::LockAcquire);
         self.shards[shard_of(k)]
             .read()
             .expect("shard read lock")
@@ -119,6 +122,7 @@ where
     }
 
     fn insert(&self, k: K, v: V) -> Option<V> {
+        perf::count(perf::Counter::LockAcquire);
         let idx = shard_of(&k);
         self.shards[idx]
             .write()
@@ -132,11 +136,13 @@ where
     // in-place (COW) mutation of that shard's persistent map.
     fn with_entry<R>(&self, k: &K, f: impl FnOnce(&mut imbl::HashMap<K, V>) -> R) -> R {
         let idx = shard_of(k);
+        perf::count(perf::Counter::LockAcquire);
         let mut guard = self.shards[idx].write().expect("shard write lock");
         f(&mut guard)
     }
 
     fn len(&self) -> usize {
+        perf::add(perf::Counter::LockAcquire, NUM_SHARDS as u64);
         self.shards
             .iter()
             .map(|s| s.read().expect("shard read lock").len())
@@ -144,6 +150,7 @@ where
     }
 
     fn clear(&self) {
+        perf::add(perf::Counter::LockAcquire, NUM_SHARDS as u64);
         for s in self.shards.iter() {
             *s.write().expect("shard write lock") = imbl::HashMap::new();
         }
@@ -152,12 +159,14 @@ where
     // O(NUM_SHARDS): clone each shard's current persistent map. This is the
     // whole point of the sharded design -- see the type-level doc comment.
     fn snapshot_shards(&self) -> Box<[imbl::HashMap<K, V>; NUM_SHARDS]> {
+        perf::add(perf::Counter::LockAcquire, NUM_SHARDS as u64);
         Box::new(std::array::from_fn(|i| self.shards[i].read().expect("shard read lock").clone()))
     }
 
     // O(NUM_SHARDS): atomically (per-shard) replace this map's contents with
     // a previously captured sharded snapshot.
     fn restore_shards(&self, shards: Box<[imbl::HashMap<K, V>; NUM_SHARDS]>) {
+        perf::add(perf::Counter::LockAcquire, NUM_SHARDS as u64);
         for (slot, new_map) in self.shards.iter().zip(*shards) {
             *slot.write().expect("shard write lock") = new_map;
         }
@@ -167,6 +176,7 @@ where
     // for non-hot paths (changes(), to_map(), print(), metrics), never on
     // the per-deploy checkpoint path.
     fn iter_flat(&self) -> Vec<(K, V)> {
+        perf::add(perf::Counter::LockAcquire, NUM_SHARDS as u64);
         self.shards
             .iter()
             .flat_map(|s| {
@@ -443,6 +453,7 @@ where
     K: Clone + Debug + Send + Sync,
 {
     fn snapshot(&self) -> HotStoreState<C, P, A, K> {
+        perf::count(perf::Counter::LockAcquire);
         let _guard = self.checkpoint_lock.lock().expect("checkpoint lock");
         HotStoreState {
             continuations: self.continuations.snapshot_shards(),
@@ -466,6 +477,7 @@ where
     }
 
     fn get_continuations_arc(&self, channels: &[C]) -> Vec<Arc<WaitingContinuation<P, K>>> {
+        perf::count(perf::Counter::StoreRead);
         metrics::counter!(HOT_STORE_GET_CONT_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
         let channels_vec = channels.to_vec();
@@ -506,6 +518,7 @@ where
     }
 
     fn put_continuation(&self, channels: &[C], wc: WaitingContinuation<P, K>) -> Option<()> {
+        perf::count(perf::Counter::StoreWrite);
         let __put_start = std::time::Instant::now();
         metrics::counter!(HOT_STORE_PUT_CONT_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
@@ -536,12 +549,14 @@ where
     }
 
     fn install_continuation(&self, channels: &[C], wc: WaitingContinuation<P, K>) -> Option<()> {
+        perf::count(perf::Counter::StoreWrite);
         self.installed_continuations
             .insert(channels.to_vec(), Arc::new(wc));
         Some(())
     }
 
     fn remove_continuation(&self, channels: &[C], index: i32) -> Option<()> {
+        perf::count(perf::Counter::StoreWrite);
         let channels_vec = channels.to_vec();
         let is_installed = self.installed_continuations.contains_key(&channels_vec);
         let removing_installed = is_installed && index == 0;
@@ -588,6 +603,7 @@ where
     fn get_data(&self, channel: &C) -> Vec<Datum<A>> { owned(&self.get_data_arc(channel)) }
 
     fn get_data_arc(&self, channel: &C) -> Vec<Arc<Datum<A>>> {
+        perf::count(perf::Counter::StoreRead);
         metrics::counter!(HOT_STORE_GET_DATA_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
         if let Some(data) = self.data.get(channel) {
@@ -602,6 +618,7 @@ where
     }
 
     fn get_data_at(&self, state: &HotStoreState<C, P, A, K>, channel: &C) -> Vec<Datum<A>> {
+        perf::count(perf::Counter::StoreRead);
         match state.data[shard_of(channel)].get(channel) {
             Some(data) => owned(data),
             None => owned(&self.get_data_from_history_store(channel)),
@@ -609,6 +626,7 @@ where
     }
 
     fn put_datum(&self, channel: &C, d: Datum<A>) {
+        perf::count(perf::Counter::StoreWrite);
         let __start = std::time::Instant::now();
         metrics::counter!(HOT_STORE_PUT_DATUM_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
@@ -630,6 +648,7 @@ where
     }
 
     fn remove_datum(&self, channel: &C, index: i32) -> Result<(), RSpaceError> {
+        perf::count(perf::Counter::StoreWrite);
         self.data
             .with_entry(channel, |map| match map.get_mut(channel) {
                 Some(existing) => {
@@ -667,6 +686,7 @@ where
     // Joins
 
     fn get_joins(&self, channel: &C) -> Vec<Vec<C>> {
+        perf::count(perf::Counter::StoreRead);
         metrics::counter!(HOT_STORE_GET_JOINS_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
         let joins = self.joins.get(channel);
@@ -697,6 +717,7 @@ where
     }
 
     fn put_join(&self, channel: &C, join: &[C]) -> Option<()> {
+        perf::count(perf::Counter::StoreWrite);
         let __start = std::time::Instant::now();
         metrics::counter!(HOT_STORE_PUT_JOIN_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
@@ -722,6 +743,7 @@ where
     }
 
     fn install_join(&self, channel: &C, join: &[C]) -> Option<()> {
+        perf::count(perf::Counter::StoreWrite);
         self.installed_joins
             .with_entry(channel, |map| match map.get_mut(channel) {
                 Some(existing) => {
@@ -737,6 +759,7 @@ where
     }
 
     fn remove_join(&self, channel: &C, join: &[C]) -> Option<()> {
+        perf::count(perf::Counter::StoreWrite);
         let has_join_in_state = self.joins.contains_key(channel);
         let join_vec = join.to_vec();
         // Only emptiness matters here — avoid deep-cloning continuations.
@@ -783,6 +806,7 @@ where
     }
 
     fn changes(&self) -> Vec<HotStoreAction<C, P, A, K>> {
+        perf::count(perf::Counter::LockAcquire);
         let _guard = self.checkpoint_lock.lock().expect("checkpoint lock");
         let continuations: Vec<HotStoreAction<C, P, A, K>> = self
             .continuations
@@ -844,6 +868,7 @@ where
     // and every external caller (rspace/replay_rspace/reporting_rspace) delegates
     // from outside any checkpoint-lock scope.
     fn to_map(&self) -> HashMap<Vec<C>, Row<P, A, K>> {
+        perf::count(perf::Counter::LockAcquire);
         let _guard = self.checkpoint_lock.lock().expect("checkpoint lock");
         let data: HashMap<Vec<C>, Vec<Datum<A>>> = self
             .data
@@ -912,6 +937,7 @@ where
     }
 
     fn clear(&self) {
+        perf::count(perf::Counter::LockAcquire);
         let _guard = self.checkpoint_lock.lock().expect("checkpoint lock");
         self.continuations.clear();
         self.installed_continuations.clear();
@@ -949,6 +975,7 @@ where
     }
 
     fn set_state(&self, new_state: HotStoreState<C, P, A, K>) {
+        perf::count(perf::Counter::LockAcquire);
         let _guard = self.checkpoint_lock.lock().expect("checkpoint lock");
         self.data.restore_shards(new_state.data);
         self.continuations.restore_shards(new_state.continuations);

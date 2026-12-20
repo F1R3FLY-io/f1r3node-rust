@@ -10,6 +10,7 @@
 
 use std::hash::Hash;
 use std::sync::Arc;
+use shared::rust::perf_counters as perf;
 
 pub(crate) const NUM_LOCK_STRIPES: usize = 4096;
 
@@ -63,6 +64,7 @@ pub(crate) async fn acquire_locks(
             Ok(guard) => guard,
             Err(_) => stripes[idx].clone().lock_owned().await,
         };
+        perf::count(perf::Counter::LockAcquire);
         held.push(HeldLock { _guard: guard });
     }
 

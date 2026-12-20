@@ -1,6 +1,7 @@
 // See rspace/src/main/scala/coop/rchain/rspace/SpaceMatcher.scala
 
 use std::collections::{HashMap, HashSet};
+use shared::rust::perf_counters as perf;
 
 use super::r#match::Match;
 use super::rspace_interface::ISpace;
@@ -108,6 +109,7 @@ where
                 }
             }
             if matches.is_empty() {
+                perf::add(perf::Counter::MatcherCall, probes);
                 metrics::counter!("rspace.matcher.get_calls", "source" => "rspace")
                     .increment(probes);
                 metrics::counter!("rspace.matcher.fold_match_ns", "source" => "rspace")
@@ -116,6 +118,7 @@ where
             }
             per_channel.push(matches);
         }
+        perf::add(perf::Counter::MatcherCall, probes);
         metrics::counter!("rspace.matcher.get_calls", "source" => "rspace").increment(probes);
         metrics::counter!("rspace.matcher.fold_match_ns", "source" => "rspace")
             .increment(match_start.elapsed().as_nanos() as u64);
@@ -195,7 +198,12 @@ fn heeds_starved_mark(&self) -> bool { true }
                 &channel_pattern_pairs,
                 &channel_to_index_data,
                 self.send_must_be_used().then_some(ARRIVING_DATUM_INDEX),
-                |matched| matcher.check_commit(&cont.continuation, matched),
+                |matched| {
+                    if cont.guard_size.is_some() {
+                        perf::count(perf::Counter::GuardEval);
+                    }
+                    matcher.check_commit(&cont.continuation, matched)
+                },
             );
 
             if let Some(data_candidates) = data_candidates {
@@ -251,6 +259,7 @@ where
             .enumerate()
             .map(|(i, &match_idx)| per_channel[i][match_idx].datum.a.clone())
             .collect();
+        perf::count(perf::Counter::MatcherCall);
         return check_commit(&matched);
     }
     let (channel, _) = &channel_pattern_pairs[idx];

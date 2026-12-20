@@ -7,6 +7,7 @@ use std::hash::Hash;
 use std::time::Instant;
 
 use serde::Serialize;
+use shared::rust::perf_counters as perf;
 
 use super::RSpace;
 use crate::rspace::errors::RSpaceError;
@@ -125,7 +126,12 @@ where
             &self.matcher,
             &zipped,
             &channel_to_indexed_data,
-            |matched| self.matcher.check_commit(continuation, matched),
+            |matched| {
+                if guard_size.is_some() {
+                    perf::count(perf::Counter::GuardEval);
+                }
+                self.matcher.check_commit(continuation, matched)
+            },
         );
         metrics::counter!("rspace.consume.match_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t2.elapsed().as_nanos() as u64);

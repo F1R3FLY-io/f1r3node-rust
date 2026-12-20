@@ -1,6 +1,7 @@
 use super::hashing::blake2b256_hash::Blake2b256Hash;
 use super::internal::Datum;
 use super::r#match::Match;
+use shared::rust::perf_counters as perf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GuardVerdict {
@@ -61,6 +62,7 @@ pub fn pass<P, A: Clone, K, C: PartialEq>(
         .iter()
         .zip(data)
         .map(|(pattern, on_channel)| {
+            perf::add(perf::Counter::MatcherCall, on_channel.len() as u64);
             let mut matched: Vec<Matched<A>> = on_channel
                 .iter()
                 .enumerate()
@@ -92,6 +94,7 @@ pub fn pass<P, A: Clone, K, C: PartialEq>(
             let Some(work) = matcher.guard_work(continuation, &values, left) else {
                 return Some(outcome);
             };
+            perf::count(perf::Counter::GuardEval);
             outcome.candidates += 1;
             outcome.phlo = outcome.phlo.saturating_add(work.phlo.clamp(0, left));
             if work.verdict == GuardVerdict::Undecided {
