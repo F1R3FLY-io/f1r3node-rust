@@ -54,6 +54,17 @@ session workspace. Glossary anchors: [Glossary](../../Glossary.md).
 - Verdict: a gain ratio with a bootstrap interval, `MIN_REPLAYED_BLOCKS =
   500` per window.
 
+### The v6 scaling test (P3-06, commit cb09a7c3)
+
+- `casper/tests/v6/exit_spec.rs`, with the runbook
+  `docs/rev-stacks/runbook-soak-and-scaling.md`. It profiles the v6
+  envelope path — where an envelope's run time goes — and includes the
+  ignored measurement test `one_envelope_profile`.
+- `one_envelope_profile` is `#[ignore]`d (a measurement, not a correctness
+  test) and fails on the canary with `RootNotFound` at
+  `spawn_runtime(&pre)`; it is excluded by the default test filter and
+  touches none of the execution paths this survey tunes. Context only.
+
 ### `scripts/casper-soak`
 
 - A Rust harness (its own crate) plus shell drivers (`campaign*.sh`,
