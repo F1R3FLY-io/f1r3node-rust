@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use costs::Cost;
 use shared::rust::lock_probe::{timed_lock, Site};
+use shared::rust::perf_counters as perf;
 
 use super::errors::InterpreterError;
 
@@ -92,6 +93,7 @@ impl CostManager {
             None => false,
         };
         let exhausted = {
+            perf::count(perf::Counter::LockAcquire);
             let mut current_cost = timed_lock(Site::CostState, &self.state).map_err(|_| {
                 InterpreterError::SetupError("Failed to lock cost state".to_string())
             })?;
@@ -104,6 +106,7 @@ impl CostManager {
                 None
             } else {
                 if amount.value < 0 {
+                    perf::count(perf::Counter::LockAcquire);
                     let mut credits = self.credits.lock().map_err(|_| {
                         InterpreterError::SetupError("Failed to lock cost credits".to_string())
                     })?;
@@ -158,6 +161,7 @@ impl CostManager {
 
     fn push_log(&self, amount: Cost) {
         if self.max_log_entries > 0 {
+            perf::count(perf::Counter::LockAcquire);
             let mut log = timed_lock(Site::CostLog, &self.log).unwrap();
             if log.len() >= self.max_log_entries {
                 let _ = log.pop_front();
@@ -167,11 +171,13 @@ impl CostManager {
     }
 
     pub fn get(&self) -> Cost {
+        perf::count(perf::Counter::LockAcquire);
         let current_cost = self.state.lock().expect("cost state lock");
         current_cost.clone()
     }
 
     pub fn set(&self, new_value: Cost) {
+        perf::add(perf::Counter::LockAcquire, 2);
         let mut current_cost = self.state.lock().expect("cost state lock");
         *current_cost = new_value;
         *self.credits.lock().expect("cost credits lock") = 0;

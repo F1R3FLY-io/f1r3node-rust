@@ -3,6 +3,7 @@ use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
 use shared::rust::lock_probe::{timed_lock, Site};
+use shared::rust::perf_counters as perf;
 
 use super::rev_stack::seal::SealRecord;
 
@@ -149,6 +150,7 @@ impl CommLedger {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, LedgerState> {
+        perf::count(perf::Counter::LockAcquire);
         timed_lock(Site::CommLedger, &self.state).unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
