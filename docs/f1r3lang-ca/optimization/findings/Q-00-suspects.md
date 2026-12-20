@@ -125,9 +125,8 @@ have a part that needs a ruling before it is class 1; they say so.
   hashes the channel's whole structure twice (the shard and the map), and
   `get_continuations_arc` first clones the channel list to make a key. One
   send calls `get_joins` twice, and each call clones every join group. It
-  fetches the continuations of a group up to three times and the data of a
-  channel up to three times (guard pass, search, charge of the groups after a
-  match). The search keys a `HashMap` and a `HashSet` by channel, and the set
+  fetches the continuations of a group twice and the data of a channel twice
+  (the guard pass, then the search, or the charge of a group after a match). The search keys a `HashMap` and a `HashSet` by channel, and the set
   clones the channel at each step.
 - **Proposed.** Hash a channel once per operation (the event already holds
   its hash) and fetch each group once.
@@ -174,7 +173,7 @@ have a part that needs a ruling before it is class 1; they say so.
 - **Path read.** Each space operation is wrapped in three task-local scopes
   and at least two boxed futures, and clones the cost manager for each. One
   charge reads two task-locals and takes three locks (the cost state, the
-  COMM ledger, the cost log), four for a refund. `handle_result` makes six or
+  COMM ledger, the cost log), four for a refund. `handle_result` makes five or
   more charges for one COMM, some of amount zero.
 - **Proposed.** Enter the scopes once per evaluation where that is
   equivalent; batch a COMM's charges under one lock.
