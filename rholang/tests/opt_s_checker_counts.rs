@@ -1,7 +1,7 @@
 #![cfg(feature = "f1r3lang-ddl")]
 
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
@@ -140,6 +140,7 @@ struct Counts {
     price_substitution_calls: Cell<u64>,
     reduct_nodes_to_par: Cell<u64>,
     price_boolean_calls: Cell<u64>,
+    head_mismatch_steps: RefCell<BTreeMap<(String, String), BTreeSet<u64>>>,
 }
 
 fn bump(cell: &Cell<u64>, by: u64) {
@@ -177,6 +178,14 @@ impl Engine for Counting<'_> {
                 bump(&c.failed, 1);
                 bump(&c.steps_failed, steps);
                 if other_head {
+                    c.head_mismatch_steps
+                        .borrow_mut()
+                        .entry((
+                            pattern.to_string(),
+                            head(subject).unwrap_or_default().to_string(),
+                        ))
+                        .or_default()
+                        .insert(steps);
                     bump(&c.failed_other_head, 1);
                     bump(&c.steps_failed_other_head, steps);
                 }
@@ -292,11 +301,6 @@ impl Installed {
         );
         assert_eq!(plain_cost as u64, cost, "counting changes no charge");
         let _ = plain;
-        println!(
-            "    subject {} nodes, {} stored bytes",
-            nodes(subject),
-            stored.encoded_len()
-        );
         (verdict, cost, counts)
     }
 }
@@ -363,15 +367,20 @@ async fn counts_of_the_checker_on_the_node_engine() {
         heads.len()
     );
     let fails = Condition::pattern("(TwinYes)").expect("a pattern");
-    let guard_evals =
-        shared::rust::perf_counters::get(shared::rust::perf_counters::Counter::GuardEval);
-    let mut runs = 0u64;
+    let mut mismatches: BTreeMap<(String, String), BTreeSet<u64>> = BTreeMap::new();
     for budget in [1_000_000u64, i64::MAX as u64] {
         println!("budget {budget}");
         for literals in [1usize, 4, 16, 64] {
             let term = subject(literals);
+            let label = rholang::rust::interpreter::f1r3lang_ddl::theory_tag_label(&i.theory.hash);
+            println!(
+                "    subject {} nodes, {} stored bytes",
+                nodes(&term),
+                reflect_term(&label, &term)
+                    .expect("the subject reflects")
+                    .encoded_len()
+            );
             for depth in [1usize, 4, 16] {
-                runs += 2;
                 let (verdict, cost, counts) =
                     i.run(&term, steps_deep(depth, Condition::True), budget);
                 report(
@@ -388,15 +397,70 @@ async fn counts_of_the_checker_on_the_node_engine() {
                     cost,
                     &counts,
                 );
+                for (pair, steps) in counts.head_mismatch_steps.borrow().iter() {
+                    mismatches.entry(pair.clone()).or_default().extend(steps);
+                }
             }
         }
     }
-    let counted = shared::rust::perf_counters::get(shared::rust::perf_counters::Counter::GuardEval)
-        - guard_evals;
-    println!("guard_eval counter: {counted} over {runs} decisions made through Formulae::check");
-    if shared::rust::perf_counters::enabled() {
-        assert_eq!(counted, runs);
-    } else {
-        assert_eq!(counted, 0);
+    let varying = mismatches.values().filter(|steps| steps.len() > 1).count();
+    println!(
+        "head mismatches: {} (rule left side, subject head) pairs, {} with more than one step count",
+        mismatches.len(),
+        varying
+    );
+    let mut by_count: BTreeMap<u64, usize> = BTreeMap::new();
+    for steps in mismatches.values() {
+        for step in steps {
+            *by_count.entry(*step).or_default() += 1;
+        }
     }
+    println!("head mismatches: pairs by steps charged {by_count:?}");
+    for ((left, subject_head), steps) in &mismatches {
+        println!("    {left} against {subject_head}: {steps:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_budget_below_the_cost_is_undecided_and_at_the_cost_decides_alike() {
+    let i = installed().await;
+    let fails = Condition::pattern("(TwinYes)").expect("a pattern");
+    let mut cases = 0u64;
+    let mut budgets = 0u64;
+    for literals in [1usize, 4] {
+        let term = subject(literals);
+        for depth in [1usize, 2, 4, 8] {
+            for body in [Condition::True, fails.clone()] {
+                let condition = steps_deep(depth, body.clone())
+                    .and(steps_deep(1, body.clone()).not())
+                    .or(steps_deep(depth, body));
+                let (unlimited, cost, _) = i.run(&term, condition.clone(), i64::MAX as u64);
+                assert!(!unlimited.is_undecided());
+                cases += 1;
+                let below: Vec<u64> = if cost <= 400 {
+                    (0..cost).collect()
+                } else {
+                    (0..200)
+                        .chain((200..cost - 200).step_by(97))
+                        .chain(cost - 200..cost)
+                        .collect()
+                };
+                for budget in below {
+                    let (verdict, charged, _) = i.run(&term, condition.clone(), budget);
+                    assert_eq!(
+                        verdict,
+                        Checked::Undecided(mettail_oslf_image::Cause::Budget)
+                    );
+                    assert!(charged <= budget);
+                    budgets += 1;
+                }
+                for budget in [cost, cost + 1, cost * 2] {
+                    let (verdict, charged, _) = i.run(&term, condition.clone(), budget);
+                    assert_eq!((verdict, charged), (unlimited, cost));
+                    budgets += 1;
+                }
+            }
+        }
+    }
+    println!("budget sweep: {cases} conditions, {budgets} budgets");
 }

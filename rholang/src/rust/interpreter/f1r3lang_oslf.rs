@@ -623,7 +623,6 @@ impl Formulae<'_> {
     }
 
     pub fn check(&self, guard: &Par, candidate: &[Par], budget: &Cost) -> (WhereVerdict, i64) {
-        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::GuardEval);
         let resolved = match self.resolve(guard, candidate) {
             Ok(resolved) => resolved,
             Err(unresolved) => {

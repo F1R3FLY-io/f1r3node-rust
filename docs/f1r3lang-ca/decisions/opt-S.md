@@ -16,3 +16,11 @@
    counter API. The counter asked for is `source_compile`.
 5. `rholang/Cargo.toml` is not edited. The feature is turned on from the
    command line: `--features f1r3lang-ddl,shared/perf-counters`.
+6. 2026-12-20, on the manager's word: the `guard_eval` call in
+   `Formulae::check` is removed (item 2 is superseded). Session Q counts
+   `GuardEval` in rspace++. The count returns as `where_check` when Session
+   P publishes that counter; at `7e9cd2b6` it is not yet in
+   `perf_counters.rs`.
+7. `source_compile` will be placed in
+   `Compiler::source_to_adt_with_normalizer_env`, the one function every
+   compile passes through, when the counter exists.
