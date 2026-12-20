@@ -16,6 +16,7 @@ Session C owns this ledger; other sessions send findings and C merges them.
 | ID | Session | Area | Finding | Risk | State |
 | --- | --- | --- | --- | --- | --- |
 | P-001 | C | accounting | `ca/fix-cost-charge-hot-path` (cb49f4fc): narrowed cost lock, base58 `OnceLock` cache, `as_base58` call sites. All three already in the candidate (evolved: separate credits lock, `on_work_of`). Not merged. | R1 | closed, already present |
+| P-003 | C | where / generated logic | Baseline counts (W1-W7, `opt_workloads.rs`): all workloads scale linearly except W6 (generated-logic where), whose seal phlo grows super-linearly (687 -> 10,992 -> 175,872 at size 1/4/16). W6 is the heaviest per-arrival path in the set and the first target for allocation/hashing counters. | R0 | open, measured |
 | P-002 | C | casper replay | `replay_runtime.rs:552` compares deploy cost alone (`processed_deploy.cost.cost != user_eval_result.cost.value`), not seal-record-aware. Under seal records gated guard/search work is booked on the payer ledger, off `cost`; the invariant is `cost + ledger`. Holds today only because gated work lands on the ledger on both play and replay. If replay's `charge_search` (line 523) adds to `cost` what play booked to the ledger, the check false-positives a `ReplayCostMismatch`. Interpreter-level divergence already visible (install deploy: cost 7524 play / 8805 replay, ledgers 36,896 / 35,615, sums equal; `f1r3lang_where_e2e.rs`, "phlo in all on replay"). | R0 | open, for ruling |
 
 ## Counters
