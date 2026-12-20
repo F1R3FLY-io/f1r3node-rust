@@ -41,6 +41,7 @@ signal-hook-registry = "1.4"
 
 [features]
 scaling-probes = []
+perf-counters = []
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
