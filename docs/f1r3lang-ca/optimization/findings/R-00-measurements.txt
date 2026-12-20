@@ -67,3 +67,17 @@ R-11 body="k y" read_back=true
 R-11 body="(lam x.k)" read_back=false
 R-11 body="(lam x.x)" read_back=false
 R-11 body="k (lam x.k)" read_back=false
+R-WAIT theory=RegexNullable what=hole_alone source_bytes=75 receive_bytes=38 pattern_bytes=11 condition_bytes=0 is_where_guard=false written_condition_bytes=0 captures=0
+R-WAIT theory=RegexNullable what=closed_3_constructors source_bytes=88 receive_bytes=701 pattern_bytes=676 condition_bytes=0 is_where_guard=false written_condition_bytes=0 captures=0
+R-WAIT theory=RegexNullable what=one_hole_under_1 source_bytes=91 receive_bytes=401 pattern_bytes=372 condition_bytes=0 is_where_guard=false written_condition_bytes=0 captures=0
+R-WAIT theory=RegexNullable what=two_holes_under_1 source_bytes=91 receive_bytes=188 pattern_bytes=159 condition_bytes=0 is_where_guard=false written_condition_bytes=0 captures=0
+R-WAIT theory=RegexNullable what=one_hole_under_5 source_bytes=140 receive_bytes=1877 pattern_bytes=1848 condition_bytes=0 is_where_guard=false written_condition_bytes=0 captures=0
+R-WAIT theory=RegexNullable what=where_structural source_bytes=118 receive_bytes=350 pattern_bytes=11 condition_bytes=309 is_where_guard=true written_condition_bytes=171 captures=0
+R-WAIT theory=RegexNullable what=where_true source_bytes=98 receive_bytes=325 pattern_bytes=11 condition_bytes=284 is_where_guard=true written_condition_bytes=146 captures=0
+R-WAIT theory=RegexNullable what=where_modal source_bytes=187 receive_bytes=513 pattern_bytes=11 condition_bytes=472 is_where_guard=true written_condition_bytes=334 captures=0
+R-WAIT theory=RegexNullable what=where_capture source_bytes=203 receive_bytes=694 pattern_bytes=159 condition_bytes=503 is_where_guard=true written_condition_bytes=345 captures=1
+R-WAIT theory=RegexNullable what=where_modal_and_structural source_bytes=220 receive_bytes=581 pattern_bytes=11 condition_bytes=540 is_where_guard=true written_condition_bytes=402 captures=0
+R-WAIT theory=Monoid what=hole_alone source_bytes=58 receive_bytes=38 pattern_bytes=11 condition_bytes=0 is_where_guard=false written_condition_bytes=0 captures=0
+R-WAIT theory=Monoid what=two_holes source_bytes=65 receive_bytes=187 pattern_bytes=158 condition_bytes=0 is_where_guard=false written_condition_bytes=0 captures=0
+R-WAIT theory=Monoid what=repeated_hole_2 source_bytes=65 receive_bytes=226 pattern_bytes=158 condition_bytes=37 is_where_guard=false written_condition_bytes=0 captures=0
+R-WAIT theory=Monoid what=repeated_hole_3 source_bytes=72 receive_bytes=430 pattern_bytes=306 condition_bytes=93 is_where_guard=false written_condition_bytes=0 captures=0

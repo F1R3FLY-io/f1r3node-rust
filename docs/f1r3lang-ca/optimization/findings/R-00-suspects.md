@@ -93,6 +93,8 @@ Added 2026-12-20, not optimizations: R-11 (a stored term with a binder has
 no read-back) and R-12 (a binder inside a rho pattern hides a typed
 channel). Run-time measurements were added to R-03 and R-05, and the study
 of variants B and C to R-01.
+R-13 (run-time allocations quadratic in a term's depth, for Session Q) and
+R-14 (the where-guard's encoding) followed.
 
 ## The brief's suspects, one by one
 
