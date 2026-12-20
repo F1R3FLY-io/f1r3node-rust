@@ -212,3 +212,13 @@ Counter: rule-table passes per term; readings converted per term.
 | settlement work per record | confirmed (8, 9) |
 
 Not studied, as instructed: the old term parser.
+
+## Status after the second report (2026-12-20)
+
+- Suspects 1, 2 and 3 have finding files: [S-01](S-01.md), [S-02](S-02.md),
+  [S-03](S-03.md). 1 and 2 are counted by a test; 3 is counted by reading.
+- Suspect 2: a failed match is charged, so the head index is class 2.
+- Suspect 5, third part (replay trusting the record without elaborating) is
+  closed: Meredith ruled on 2026-12-14 that replay re-elaborates and
+  compares. It is not proposed.
+- Suspects 8 and 9 have their classes: [S-08](S-08.md), [S-09](S-09.md).
