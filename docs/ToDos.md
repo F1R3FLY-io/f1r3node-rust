@@ -4511,6 +4511,32 @@ tasks:
       - "The byte limit forces the exporter to omit a requested value. The requester uses the last path of that page to retrieve it."
       - "The test verifies all imported values and passes repeatedly in isolation and in the Casper test shard."
       - "The workflow test verifies that both link checks accept HTTP 502 and reject HTTP 404 and 500."
+  - id: TASK-012-40
+    title: "Recover an abandoned soak after the runner finishes cleanup"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/soak-abandoned-run-recovery
+    claimed_by: codex-session-soak-recovery
+    claimed_at: 2026-12-19T04:23:15Z
+    notes: "Run 49963938731 lost contact with the runner during iteration 224. Cleanup finished, but the workflow skipped recovery."
+    acceptance:
+      - "The routing tests cover one [automatic restart](soak-benchmarks.md#automatic) and diagnostic capture for an abandoned soak with an incomplete verdict."
+      - "The tests exclude cancellations, recorded failures, completed verdicts, and second retries."
+      - "The cleanup verification passes and the maintainer signs the updated evidence."
+  - id: TASK-012-41
+    title: "Recover completed soak reports after dashboard publication fails"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/soak-dashboard-publication-recovery
+    claimed_by: pi-soak-dashboard-recovery
+    claimed_at: 2026-12-19T20:27:23Z
+    finding: "Issue #1218. The [60h stability soak](Glossary.md#60h-stability-soak) in run 49222361212 completed, but the dashboard job failed. The repair script required an existing history entry."
+    acceptance:
+      - "A maintainer can restore a missing report once without deleting another run or replacing a newer checkpoint."
+      - "Tests reject incomplete reports and reports from a different series or attempt."
+      - "The dashboard distinguishes unavailable history from an empty list of published reports."
+      - "Soak and promotion inputs identify master as the workflow branch. Only an explicit manual soak test can use the dev workflow."
+      - "The workflow branch does not select the soak target. Tests on dev cannot publish a dashboard series or release evidence."
 ---
 ```
 

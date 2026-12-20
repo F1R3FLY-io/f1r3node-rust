@@ -50,7 +50,11 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "promote opens dev -> master. backmerge opens master -> dev. ca-promote opens ca-canary -> ca-release. ca-sync opens dev -> ca-canary."
+        description: >-
+          Leave “Use workflow from” set to master.
+          promote opens dev -> master. backmerge opens master -> dev.
+          ca-promote opens ca-canary -> ca-release.
+          ca-sync opens dev -> ca-canary.
         type: choice
         options:
           - promote
