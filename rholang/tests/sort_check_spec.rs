@@ -806,3 +806,30 @@ fn a_where_condition_under_a_membrane_is_left_to_its_own_check_and_its_seal_is_n
         8
     );
 }
+
+#[test]
+fn a_hash_seal_on_a_where_condition_is_refused() {
+    for seal in ["# { Nil }", "# { 1 }", "t (*) # { Nil }", "# { Nil } (*) t"] {
+        let source = format!(
+            "new s : T, t in {{ for(@T:X`${{c}}` <- s where {{% c matches (<||> true) %}}[{seal}]) {{ Nil }} }}"
+        );
+        let (number, _, theory) = rejected(&source);
+        assert_eq!((number, theory.as_str()), (8, "T"), "{seal}");
+        let message = compiled(&source).unwrap_err().to_string();
+        assert!(message.contains("sealed by a hash"), "{message}");
+    }
+    let modal = "new s : T in { for(@T:X`${c}` <- s where {% c matches (<|T:Y`k ${[]}`|> T:Y`a`) %}[# { Nil }]) { Nil } }";
+    assert_eq!(rule(modal), 8);
+    passes("new s : T, t in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[t]) { Nil } }");
+    passes("new c, t in { for(@x <- c where {% x == 1 %}[# { Nil }]) { Nil } }");
+}
+
+#[test]
+fn a_membrane_that_is_one_operand_of_a_connective_is_not_looked_through() {
+    assert_eq!(
+        rule(
+            "new s : T, t in { for(@T:X`${c}` <- s where {% c matches (<||> true) %}[t] and true) { Nil } }"
+        ),
+        4
+    );
+}
