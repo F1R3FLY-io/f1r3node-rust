@@ -753,3 +753,244 @@ mod waiting {
         row(&monoid, "repeated_hole_3", &on("(${f}*(${f}*${f}))"));
     }
 }
+
+mod ladder {
+    use std::collections::BTreeMap;
+
+    use models::rhoapi::expr::ExprInstance;
+    use models::rhoapi::{EEq, EMethod, Expr, Par};
+    use models::rust::utils::{
+        new_boundvar_par, new_emap_par, new_gbool_par, new_gint_par, new_key_value_pair,
+    };
+    use prost::Message;
+    use rholang::rust::interpreter::f1r3lang_ddl::{
+        reflect_stored_value, theory_tag_label, GroundTerm,
+    };
+
+    use super::{ground, list, private, theory, Theory, MONOID, REGEX, SYSTEM_F};
+
+    #[derive(Clone, Copy)]
+    enum Tag {
+        Present,
+        Hashed,
+        Label,
+        Index,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Form {
+        tag: Tag,
+        boolean_marker: bool,
+        plain_leaves: bool,
+        rooted: bool,
+    }
+
+    const fn form(tag: Tag, boolean_marker: bool, plain_leaves: bool, rooted: bool) -> Form {
+        Form {
+            tag,
+            boolean_marker,
+            plain_leaves,
+            rooted,
+        }
+    }
+
+    fn hashed() -> Par {
+        private(vec![7u8; 33])
+    }
+
+    fn tag(form: Form, label: &str, name: &str, index: &BTreeMap<String, i64>) -> Par {
+        match form.tag {
+            Tag::Present => private(format!("mettail.term.{label}.{name}").into_bytes()),
+            Tag::Hashed => hashed(),
+            Tag::Label => {
+                let mut id = vec![7u8];
+                id.extend_from_slice(name.as_bytes());
+                private(id)
+            }
+            Tag::Index => new_gint_par(index.get(name).copied().unwrap_or(0), Vec::new(), false),
+        }
+    }
+
+    fn marker(form: Form, label: &str, index: &BTreeMap<String, i64>) -> Par {
+        match (form.boolean_marker, form.tag) {
+            (true, _) => new_gbool_par(true, Vec::new(), false),
+            (false, Tag::Present) => tag(form, label, "^gnd", index),
+            (false, _) => hashed(),
+        }
+    }
+
+    fn node(
+        form: Form,
+        term: &GroundTerm,
+        label: &str,
+        index: &BTreeMap<String, i64>,
+    ) -> Option<Par> {
+        if form.plain_leaves {
+            if term.constructor == "^dynamic-binder" {
+                return None;
+            }
+            if let Some(depth) = term.constructor.strip_prefix("^dynamic-bound:") {
+                let depth = depth.parse().expect("a de Bruijn index");
+                return Some(new_gint_par(depth, Vec::new(), false));
+            }
+        }
+        let mut elements = vec![tag(form, label, &term.constructor, index)];
+        if !term.constructor.starts_with('^') {
+            elements.push(marker(form, label, index));
+        }
+        elements.extend(
+            term.children
+                .iter()
+                .filter_map(|child| node(form, child, label, index)),
+        );
+        Some(list(elements))
+    }
+
+    fn bytes(form: Form, found: &Theory, term: &GroundTerm) -> usize {
+        let label = theory_tag_label(&found.stored.hash);
+        let index: BTreeMap<String, i64> = found
+            .installed
+            .grammar()
+            .productions
+            .iter()
+            .enumerate()
+            .map(|(position, production)| (production.label.clone(), position as i64))
+            .collect();
+        let body = node(form, term, &label, &index).expect("a node");
+        if form.rooted {
+            list(vec![hashed(), body]).encoded_len()
+        } else {
+            body.encoded_len()
+        }
+    }
+
+    fn marker_expression(ground: Par, not_ground: Option<Par>) -> usize {
+        let free = || models::create_bit_vector(&[0]);
+        let wrap = |instance: ExprInstance| Par {
+            exprs: vec![Expr {
+                expr_instance: Some(instance),
+            }],
+            locally_free: free(),
+            ..Default::default()
+        };
+        let slice = wrap(ExprInstance::EMethodBody(EMethod {
+            method_name: "slice".to_string(),
+            target: Some(new_boundvar_par(0, free(), false)),
+            arguments: vec![
+                new_gint_par(1, Vec::new(), false),
+                new_gint_par(2, Vec::new(), false),
+            ],
+            locally_free: free(),
+            connective_used: false,
+        }));
+        let is_ground = wrap(ExprInstance::EEqBody(EEq {
+            p1: Some(slice),
+            p2: Some(list(vec![ground.clone()])),
+        }));
+        let Some(not_ground) = not_ground else {
+            return is_ground.encoded_len();
+        };
+        let markers = new_emap_par(
+            vec![
+                new_key_value_pair(new_gbool_par(true, Vec::new(), false), ground),
+                new_key_value_pair(new_gbool_par(false, Vec::new(), false), not_ground),
+            ],
+            Vec::new(),
+            false,
+            None,
+            Vec::new(),
+            false,
+        );
+        wrap(ExprInstance::EMethodBody(EMethod {
+            method_name: "get".to_string(),
+            target: Some(markers),
+            arguments: vec![is_ground],
+            locally_free: free(),
+            connective_used: false,
+        }))
+        .encoded_len()
+    }
+
+    const FORMS: [(&str, Form); 8] = [
+        ("present_model", form(Tag::Present, false, false, false)),
+        ("tag_only", form(Tag::Hashed, false, false, false)),
+        ("marker_only", form(Tag::Present, true, false, false)),
+        ("leaves_only", form(Tag::Present, false, true, false)),
+        ("tag_and_marker", form(Tag::Hashed, true, false, false)),
+        ("rung_a", form(Tag::Hashed, true, true, false)),
+        ("rung_b", form(Tag::Label, true, true, true)),
+        ("rung_c", form(Tag::Index, true, true, true)),
+    ];
+
+    fn frames(depth: usize) -> String {
+        format!(
+            "nEval(.,{}nNil{})",
+            "nAltLeft((),".repeat(depth),
+            ")".repeat(depth)
+        )
+    }
+
+    #[test]
+    fn bytes_of_each_part_of_each_rung() {
+        let products = |count: usize| format!("{}1{}", "(1*".repeat(count), ")".repeat(count));
+        let lambdas = |count: usize| format!("{}x{}", "(lam x.".repeat(count), ")".repeat(count));
+        let cases: [(&str, &str, &str, Vec<String>); 3] = [
+            (
+                "Monoid",
+                MONOID,
+                "Elem",
+                vec![products(0), products(1), products(3), products(15)],
+            ),
+            (
+                "SystemF",
+                SYSTEM_F,
+                "Term",
+                vec![
+                    "k".to_string(),
+                    "k y".to_string(),
+                    lambdas(1),
+                    "(lam x. x) y".to_string(),
+                    "(lam x. (lam z. (x z))) (lam w. w)".to_string(),
+                    lambdas(8),
+                ],
+            ),
+            (
+                "RegexNullable",
+                REGEX,
+                "Computation",
+                vec![
+                    frames(0),
+                    "nEval(.|()*,nNil)".to_string(),
+                    frames(4),
+                    frames(16),
+                ],
+            ),
+        ];
+        for (name, source, sort, bodies) in cases {
+            let found = theory(name, source);
+            for body in bodies {
+                let term = ground(&found, sort, &body).term;
+                let present = reflect_stored_value(&found.installed, &term).encoded_len();
+                let row: Vec<String> = FORMS
+                    .iter()
+                    .map(|(what, form)| format!("{what}={}", bytes(*form, &found, &term)))
+                    .collect();
+                println!(
+                    "\nL-SIZE theory={name} body_bytes={} present={present} {}",
+                    body.len(),
+                    row.join(" ")
+                );
+            }
+        }
+        let long = |name: &str| {
+            let theory = format!("f1r3lang-theory:{}", "0".repeat(64));
+            private(format!("mettail.term.{theory}.{name}").into_bytes())
+        };
+        println!(
+            "\nL-EXPR present_model={} hashed_tag_marker={} boolean_marker={}",
+            marker_expression(long("^gnd"), Some(long("^nog"))),
+            marker_expression(hashed(), Some(hashed())),
+            marker_expression(new_gbool_par(true, Vec::new(), false), None),
+        );
+    }
+}

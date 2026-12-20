@@ -213,3 +213,76 @@ async fn probe_a_binder_inside_a_pattern_that_hides_a_typed_channel() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn probe_other_paths_by_which_a_name_might_change_sort() {
+    let fires = "for(@Monoid:Elem`${a}` <- s) { @\"MARK\"!(true) }";
+    let hidden = "for(s <- @Nil){ Nil }";
+    let sent = "for(x <- @Nil){ Nil }";
+    let cases: [(&str, String); 8] = [
+        (
+            "match_case",
+            format!("match {{{sent}}} {{ {{{hidden}}} => {{ s!(42) }} }} | {fires}"),
+        ),
+        (
+            "let_pattern",
+            format!("let @{{{hidden}}} = {{{sent}}} in {{ s!(42) }} | {fires}"),
+        ),
+        (
+            "contract_formal",
+            format!("contract c(@{{{hidden}}}) = {{ s!(42) }} | c!({sent}) | {fires}"),
+        ),
+        (
+            "new_in_pattern",
+            format!("c!(new x in {{ x!(1) }}) | for(@{{new s in {{ s!(1) }}}} <- c) {{ s!(42) }} | {fires}"),
+        ),
+        (
+            "match_in_pattern",
+            format!(
+                "c!(match 1 {{ x => Nil }}) | for(@{{match 1 {{ s => Nil }}}} <- c) {{ s!(42) }} | {fires}"
+            ),
+        ),
+        (
+            "join_rebinds_a_hole",
+            "s!(Monoid:Elem`1`) | c!(7) | for(@Monoid:Elem`${a}` <- s & a <- c) { @\"MARK\"!(a) }"
+                .to_string(),
+        ),
+        (
+            "sequential_receipt_rebinds_a_hole",
+            "s!(Monoid:Elem`1`) | c!(7) | for(@Monoid:Elem`${a}` <- s ; @a <- c) { @\"MARK\"!(a) }"
+                .to_string(),
+        ),
+        (
+            "condition_beside_a_rho_test",
+            "s!(Monoid:Elem`1`) | for(@Monoid:Elem`${a}` <- s where (a matches (true)) and (a == 5)) \
+             { @\"MARK\"!(true) }"
+                .to_string(),
+        ),
+    ];
+    for (what, body) in cases {
+        with_runtime("opt-r-probe2-", |runtime| async move {
+            let installed = evaluate(&runtime, &install_deploy("Monoid", MONOID)).await;
+            assert!(installed.result.errors.is_empty(), "{:?}", installed.result.errors);
+            let mark = format!("opt-r-probe-{what}");
+            let source = format!("new s : Monoid, c in {{ {} }}", body.replace("MARK", &mark));
+            let run = evaluate(&runtime, &source).await;
+            let data = runtime
+                .get_data(&RhoString::create_par(mark))
+                .await
+                .into_iter()
+                .flat_map(|datum| datum.a.pars)
+                .map(|par| par.exprs.len() + par.unforgeables.len())
+                .collect::<Vec<_>>();
+            println!(
+                "\nR-PROBE2 what={what} errors={:?} marks={}",
+                run.result
+                    .errors
+                    .iter()
+                    .map(|error| error.to_string().chars().take(150).collect::<String>())
+                    .collect::<Vec<_>>(),
+                data.len(),
+            );
+        })
+        .await;
+    }
+}
