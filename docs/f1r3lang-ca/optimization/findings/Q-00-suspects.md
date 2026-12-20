@@ -11,7 +11,8 @@ counters on; suspects 1, 2 and 4 now say what was counted and what is still
 only read. The ranking is by the work per COMM that the code path shows, and
 it can change as counts arrive. Each suspect becomes its own file `Q-nn.md`
 when it has a count. [Q-01](Q-01.md) is a finding about what is charged, not
-a suspect.
+a suspect. [Q-02](Q-02.md) is the measured cause of Session R's growth with
+term depth.
 
 This log cites no Glossary anchors. The STE Check and the reference checker
 were not run.
@@ -158,6 +159,8 @@ file is not on this branch. The numbers of the suspects below are kept.
   at its COMM by the refund and the copy cost. `Matcher::get` computes
   `data.encoded_len() + pattern.encoded_len()` on every probe, though the
   datum's size and the pattern sizes are already stored with them.
+- **Measured in part.** The nesting check does not only walk the term; it
+  deep-clones it at every level of nesting. See [Q-02](Q-02.md).
 - **Proposed.** Compute each size once and carry it with the term. Use the
   stored sizes in the matcher. Build `wk` only when the receive is stored.
 - **Gains.** Every COMM, by the size of its body and data.
