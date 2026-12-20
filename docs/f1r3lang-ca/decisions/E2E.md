@@ -104,9 +104,9 @@ sent `.` does not; there are two guard-charge records, none starved; the
 cosigner's wallet is debited exactly the sum of their phlo, at price 1, and
 its balance falls by that; replay gives the same root and settlement.
 
-In that run the gate does not commit the cosigner's wallet, though the wallet
-pays. The test does not assert this either way: the gate does not read a
-guard's seal (`G-1.md`, rule 4).
+The test also requires that the gate commits the deployer's wallet and does
+not commit the cosigner's: the gate does not read a guard's seal (`G-1.md`,
+rule 4), though that wallet pays for the checks.
 
 ## 5. The casper tests, run by hand
 
