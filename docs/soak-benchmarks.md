@@ -409,13 +409,31 @@ the bar a real 60h weekend is judged against.
 Checkpoints still work — the shortened window is enumerated for the 07:30 and
 13:00 Pacific instants that remain inside it.
 
+### Test a soak workflow change on dev
+
+For normal runs of **Merge Recovery Soak**, leave **Use workflow from** set to `master`.
+Set `target_ref` to the branch, tag, or commit that the [soak harness](Glossary.md#soak-harness) must test.
+To test node code from `dev`, set `target_ref` to `dev` without changing the workflow branch.
+
+To test the workflow itself before promotion, select `dev` under **Use workflow from** and select `test_dev_workflow`.
+For example, this command runs only the integration preflight:
+
+```bash
+gh workflow run merge-recovery-soak.yml --ref dev \
+  -f test_dev_workflow=true -f target_ref=dev -f preflight_only=true
+```
+
+The test can start an OCI runner.
+A manual test and its retry do not publish to the dashboard.
+Scheduled runs, release gates, candidate runs, and campaigns require the `master` workflow.
+
 ### Running a soak without the integration preflight
 
 A manual dispatch can set `skip_integration_preflight=true` to start the soak
 segments without the full integration preflight, for any duration:
 
 ```bash
-gh workflow run merge-recovery-soak.yml --ref dev \
+gh workflow run merge-recovery-soak.yml --ref master \
   -f target_ref=master -f duration=weekend-60h -f skip_integration_preflight=true
 ```
 
@@ -428,8 +446,8 @@ restart carries the flag forward, so a restarted run skips the preflight too.
 integration preflight commit status is written for it, and the published
 summary and verdict carry `integration_preflight: "skipped"` and
 `gate_qualifying: false` (also stamped into `run.integration_preflight` in
-the history entry). The soak numbers are real and stay in the series. The
-candidate is not promotable on that run.
+the report). The manual run keeps its metrics in the results artifact.
+The run does not qualify the candidate for promotion.
 
 ## Previewing the dashboard locally
 

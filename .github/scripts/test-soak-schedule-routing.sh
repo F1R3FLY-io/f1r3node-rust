@@ -178,6 +178,11 @@ check_dispatch() {
 		"$@" bash -euo pipefail "$TMP/gate.sh" >"$TMP/gate.log"
 	grep -qx "manual_group=$expected" "$TMP/dispatch"
 	grep -qx 'should_run=true' "$TMP/dispatch"
+	if [ -z "$expected" ] && grep -qx 'gate=' "$TMP/dispatch"; then
+		grep -qx 'trigger_source=scheduled-retry' "$TMP/dispatch"
+	else
+		grep -qx 'trigger_source=manual' "$TMP/dispatch"
+	fi
 	: >"$TMP/dispatch"
 }
 
@@ -209,6 +214,8 @@ check_dispatch manual-518 518 "${restart[@]}" FAKE_WINDOW=weekend:1785889800 \
 	FAKE_PARENT="$(jq '.display_title="Merge Recovery Soak [scheduled:1785810600]"' <<<"$parent")"
 check_dispatch '' 519 "${restart[@]}" FAKE_PARENT="$cron_parent" FAKE_JOB_STATUS=completed FAKE_JOB_CONCLUSION='"success"'
 check_dispatch manual-520 520 "${restart[@]}" FAKE_PARENT="$cron_parent" FAKE_JOB_STATUS=completed FAKE_JOB_CONCLUSION='"failure"'
+check_dispatch manual-521 521 GITHUB_REF_NAME=dev INPUT_TARGET_REF=master
+check_dispatch manual-522 522 "${restart[@]}" GITHUB_REF_NAME=dev FAKE_PARENT="$(jq '.head_branch="dev"' <<<"$cron_parent")"
 
 workflow="$ROOT/.github/workflows/merge-recovery-soak.yml"
 grep -Fq "interrupted_only: \${{ steps.verdict.outputs.interrupted_only }}" "$workflow"
