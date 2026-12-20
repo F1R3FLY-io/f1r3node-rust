@@ -111,7 +111,11 @@ fn manifest_tracks_rendered_panels_and_omits_all_zero_alert_panels() {
               "iterations_per_hour": 12.5,
               "too_far_ahead_errors": 0,
               "tracked_metrics": {
-                "lfb_spread": { "p95": 2, "max": 4 }
+                "lfb_spread": { "p95": 2, "max": 4 },
+                "ca_envelope_mean_us": { "p50": 180.5, "p95": 240.0, "max": 400.0 },
+                "ca_seal_attribution_mean_us": { "p50": 15.0, "p95": 20.0, "max": 31.0 },
+                "ca_conservation_audit_failures": { "max": 0 },
+                "ca_conservation_audit_runs": { "max": 12 }
               }
             }
           }
@@ -142,6 +146,9 @@ fn manifest_tracks_rendered_panels_and_omits_all_zero_alert_panels() {
     assert!(throughput.contains(">08-10</text>"));
     assert!(!throughput.contains(">date</text>"));
     assert!(!files.iter().any(|file| file.contains("too-far-ahead")));
+    assert!(files.contains(&"chart-ca-overhead-daily-light.svg".to_string()));
+    assert!(files.contains(&"chart-ca-overhead-daily-dark.svg".to_string()));
+    assert!(!files.iter().any(|file| file.contains("ca-audit-failures")));
     assert!(files
         .iter()
         .all(|file| test_dir.path().join("output").join(file).is_file()));
@@ -173,13 +180,45 @@ fn empty_history_writes_an_empty_manifest_without_svg_files() {
 }
 
 #[test]
+fn ca_release_series_writes_its_own_manifest_and_charts() {
+    let test_dir = TestDir::new("ca-release");
+    let output = run_renderer(
+        &test_dir,
+        r#"[
+          {
+            "run": { "date": "2026-12-07T00:00:00Z" },
+            "passive": {
+              "iterations": 20,
+              "failures": 1,
+              "iterations_per_hour": 12.5
+            }
+          }
+        ]"#,
+        "ca-release",
+    );
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let files = manifest(&test_dir, "ca-release");
+    assert!(files.contains(&"failure-heatmap-ca-release-light.svg".to_string()));
+    assert!(files.contains(&"chart-throughput-ca-release-dark.svg".to_string()));
+    for file in &files {
+        assert!(test_dir.path().join("output").join(file).is_file());
+    }
+}
+
+#[test]
 fn unsupported_series_is_rejected_before_output_is_created() {
     let test_dir = TestDir::new("invalid-series");
     let output = run_renderer(&test_dir, "[]", "monthly");
 
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("--series must be weekend or daily, got monthly"));
+        .contains("--series must be weekend, daily, or ca-release, got monthly"));
     assert!(!test_dir.path().join("output").exists());
 }
 

@@ -47,10 +47,11 @@ pub fn check_structure<R: ExecutionRecord>(
         .attestation
         .as_ref()
         .ok_or_else(|| "a v6 block must carry an attestation".to_string())?;
-    if body.state.pre_state_hash != attestation.root
-        || body.state.post_state_hash != attestation.root
-    {
-        return Err("state hashes must equal the attested root".to_string());
+    if !body.state.pre_state_hash.is_empty() {
+        return Err("a v6 block must not carry a pre-state hash".to_string());
+    }
+    if body.state.post_state_hash != attestation.root {
+        return Err("the post-state hash must equal the attested root".to_string());
     }
     match block_number_of(&attestation.block_hash) {
         Some(n) if n < number => {}
@@ -199,22 +200,27 @@ mod tests {
 
     #[test]
     fn a_well_formed_block_passes() {
-        assert!(check(
-            &block(&ext(vec![record("t")]), "r", "r"),
-            &Limits::default()
-        )
-        .is_ok());
+        assert!(check(&block(&ext(vec![record("t")]), "", "r"), &Limits::default()).is_ok());
     }
 
     #[test]
-    fn state_hashes_must_be_the_attested_root() {
-        assert!(check(&block(&ext(vec![]), "r", "other"), &Limits::default()).is_err());
+    fn the_post_state_hash_must_be_the_attested_root() {
+        assert!(check(&block(&ext(vec![]), "", "other"), &Limits::default())
+            .unwrap_err()
+            .contains("post-state hash must equal the attested root"));
+    }
+
+    #[test]
+    fn a_pre_state_hash_is_refused() {
+        assert!(check(&block(&ext(vec![]), "r", "r"), &Limits::default())
+            .unwrap_err()
+            .contains("must not carry a pre-state hash"));
     }
 
     #[test]
     fn records_must_name_known_earlier_blocks() {
         assert!(check(
-            &block(&ext(vec![record("zz")]), "r", "r"),
+            &block(&ext(vec![record("zz")]), "", "r"),
             &Limits::default()
         )
         .is_err());
@@ -223,12 +229,12 @@ mod tests {
     #[test]
     fn duplicate_records_are_rejected() {
         let e = ext(vec![record("t"), record("t")]);
-        assert!(check(&block(&e, "r", "r"), &Limits::default()).is_err());
+        assert!(check(&block(&e, "", "r"), &Limits::default()).is_err());
     }
 
     #[test]
     fn the_merge_base_must_be_the_main_parent() {
-        let mut b = block(&ext(vec![]), "r", "r");
+        let mut b = block(&ext(vec![]), "", "r");
         b.header.parents_hash_list = vec![h("E")];
         assert!(check(&b, &Limits::default()).is_err());
         b.body.merge_base = h("E");
@@ -237,7 +243,7 @@ mod tests {
 
     #[test]
     fn legacy_blocks_are_not_v6_blocks() {
-        let mut b = block(&ext(vec![]), "r", "r");
+        let mut b = block(&ext(vec![]), "", "r");
         b.body.v6 = None;
         assert!(check(&b, &Limits::default())
             .unwrap_err()
@@ -249,11 +255,11 @@ mod tests {
         let e = ext(vec![record("t")]);
         let mut prefixed = e.to_proto().encode_to_vec();
         prefixed.splice(0..0, b"F1R3V6\x02".iter().copied());
-        let mut b = block(&e, "r", "r");
+        let mut b = block(&e, "", "r");
         b.body.v6 = None;
         b.body.extra_bytes = Bytes::from(prefixed);
         assert!(check(&b, &Limits::default()).is_err());
-        let mut both = block(&e, "r", "r");
+        let mut both = block(&e, "", "r");
         both.body.extra_bytes = Bytes::from_static(b"anything");
         assert!(check(&both, &Limits::default())
             .unwrap_err()
@@ -267,7 +273,7 @@ mod tests {
 
     #[test]
     fn an_envelope_with_nonzero_cost_is_rejected() {
-        let mut b = block(&ext(vec![]), "r", "r");
+        let mut b = block(&ext(vec![]), "", "r");
         let mut pd = fresh_envelope();
         pd.cost.cost = 1;
         b.body.deploys = vec![pd];
@@ -280,7 +286,7 @@ mod tests {
 
     #[test]
     fn an_envelope_with_a_log_is_rejected() {
-        let mut b = block(&ext(vec![]), "r", "r");
+        let mut b = block(&ext(vec![]), "", "r");
         let mut pd = fresh_envelope();
         pd.deploy_log.push(
             models::rust::casper::protocol::casper_message::Event::Consume(
@@ -303,7 +309,7 @@ mod tests {
 
     #[test]
     fn an_envelope_marked_failed_is_rejected() {
-        let mut b = block(&ext(vec![]), "r", "r");
+        let mut b = block(&ext(vec![]), "", "r");
         let mut pd = fresh_envelope();
         pd.is_failed = true;
         b.body.deploys = vec![pd];
@@ -317,7 +323,7 @@ mod tests {
     #[test]
     fn records_over_the_byte_cap_are_rejected() {
         let e = ext(vec![record("t")]);
-        let b = block(&e, "r", "r");
+        let b = block(&e, "", "r");
         let fits = Limits {
             max_record_bytes: e.record_bytes(),
             ..Limits::default()
@@ -335,7 +341,7 @@ mod tests {
     fn an_unreadable_record_is_rejected() {
         let mut e = ext(vec![]);
         e.records.push(h("not a record"));
-        assert!(check(&block(&e, "r", "r"), &Limits::default()).is_err());
+        assert!(check(&block(&e, "", "r"), &Limits::default()).is_err());
     }
 
     fn envelope(
@@ -386,7 +392,7 @@ mod tests {
     fn ordered_block(
         envelopes: Vec<models::rust::casper::protocol::casper_message::ProcessedDeploy>,
     ) -> BlockMessage {
-        let mut b = block(&ext(vec![record("t")]), "r", "r");
+        let mut b = block(&ext(vec![record("t")]), "", "r");
         b.body.deploys = envelopes;
         b
     }

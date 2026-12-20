@@ -82,7 +82,20 @@ cat >"$TMP/bin2/curl" <<'SH'
 printf '%s\n' "$*" >>"$PROBES"
 exit 7
 SH
-chmod +x "$TMP/bin2/docker" "$TMP/bin2/curl"
+cat >"$TMP/bin2/date" <<'SH'
+#!/usr/bin/env bash
+if [ -f "$OUT_DIR/clock" ]; then
+	cat "$OUT_DIR/clock"
+else
+	echo 0
+fi
+SH
+cat >"$TMP/bin2/sleep" <<'SH'
+#!/usr/bin/env bash
+now=$(date +%s)
+printf '%s\n' "$((now + $1))" >"$OUT_DIR/clock"
+SH
+chmod +x "$TMP/bin2/docker" "$TMP/bin2/curl" "$TMP/bin2/date" "$TMP/bin2/sleep"
 status=0
 CONFIG_JSON="$TMP/config-ok.json" CALLS="$TMP/calls" PROBES="$TMP/probes" READY_TIMEOUT=1 \
 	PATH="$TMP/bin2:$PATH" NODE_REPO_DIR="$TMP/repo" OUT_DIR="$TMP/out2" \
@@ -151,6 +164,10 @@ grep -Fq "compose --env-file $TMP/repo5/docker/.env.example -f $TMP/repo5/docker
 	cat "$TMP/calls5" >&2
 	exit 1
 }
+
+for probes in "$TMP/probes" "$TMP/probes4" "$TMP/probes5"; do
+	[ "$(wc -l <"$probes")" -eq 1 ] || { echo "expected one readiness probe before timeout in $probes" >&2; exit 1; }
+done
 
 # Without docker/.env, docker/.env.example and DEPLOYER_KEY, the segment
 # stops before compose and names the env file it read.

@@ -239,7 +239,7 @@ async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay(
 
     let samples = histograms(&snapshotter);
     for phase in ["play", "replay"] {
-        let times = histogram(&samples, "v6.envelope.time", phase);
+        let times = histogram(&samples, "v7.envelope.time", phase);
         let attribution = histogram(&samples, "accounting.seal-attribution.time", phase);
         let spans = histogram(&samples, "accounting.seal-attribution.spans", phase);
         assert_eq!(
@@ -274,7 +274,7 @@ async fn each_envelope_records_its_time_and_seal_attribution_in_play_and_replay(
         let attribution: f64 = histogram(&samples, "accounting.seal-attribution.time", phase)
             .iter()
             .sum();
-        let times: f64 = histogram(&samples, "v6.envelope.time", phase).iter().sum();
+        let times: f64 = histogram(&samples, "v7.envelope.time", phase).iter().sum();
         assert_eq!(timings.seal_spans as f64, spans, "{phase}");
         assert!(
             (timings.seal_attribution.as_secs_f64() - attribution).abs() < 1e-6,

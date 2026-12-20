@@ -394,7 +394,8 @@ pub struct RuntimeManager {
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 pub struct ParentsPostStateCacheKey {
-    pub sorted_parent_hashes: Vec<BlockHash>,
+    pub main_parent_hash: BlockHash,
+    pub sorted_secondary_parent_hashes: Vec<BlockHash>,
     // Snapshot LFB participates in visible-ancestor filtering, so cache key must include it.
     pub snapshot_lfb_hash: BlockHash,
     // The finalized-floor merge base is derived from the block's frozen
@@ -1536,7 +1537,7 @@ impl RuntimeManager {
         let is_genesis = block.header.parents_hash_list.is_empty();
         let computed_post_state = self
             .replay_compute_state(
-                &block.body.state.pre_state_hash,
+                &proto_util::pre_state_hash(block),
                 block.body.deploys.clone(),
                 block.body.system_deploys.clone(),
                 &block_data,
@@ -1847,29 +1848,21 @@ impl RuntimeManager {
         exploratory_deploy_config: ExploratoryDeployConfig,
         replay_lock: Arc<ReplayLock>,
     ) -> (RuntimeManager, RhoHistoryRepository) {
-        use rspace_plus_plus::rspace::history::cold_gc::NoopColdGc;
-        Self::create_with_history_config_with_cold_gc(
+        Self::create_with_history_config_and_strict_missing_leaf(
             store,
             mergeable_store,
             mergeable_tags,
             external_services,
             exploratory_deploy_config,
             replay_lock,
-            Arc::new(NoopColdGc),
             false,
         )
     }
 
     /// Variant of [`create_with_history_config`][Self::create_with_history_config]
-    /// that wires an explicit cold-store GC implementation (issue
-    /// #1181) and the issue #1225 `strict_missing_leaf` flag. The
-    /// production path reads `casper.enable_cold_gc_bookkeeping`:
-    /// when on, it opens the refcount + retention sub-DBs via
-    /// `rspace_store_manager::get_or_create_cold_gc_stores` and
-    /// constructs an `LmdbColdGc`; when off (the default), it passes
-    /// `NoopColdGc` and no sub-DBs are opened. `strict_missing_leaf`
-    /// is wired from `casper.enable_strict_missing_leaf`.
-    pub fn create_with_history_config_with_cold_gc(
+    /// that wires the `strict_missing_leaf` flag from
+    /// `casper.enable_strict_missing_leaf`.
+    pub fn create_with_history_config_and_strict_missing_leaf(
         store: RSpaceStore,
         mergeable_store: MergeableStore,
         mergeable_tags: std::sync::Arc<
@@ -1881,13 +1874,11 @@ impl RuntimeManager {
         external_services: ExternalServices,
         exploratory_deploy_config: ExploratoryDeployConfig,
         replay_lock: Arc<ReplayLock>,
-        cold_gc: Arc<dyn rspace_plus_plus::rspace::history::cold_gc::ColdGc>,
         strict_missing_leaf: bool,
     ) -> (RuntimeManager, RhoHistoryRepository) {
-        let (rspace, replay_rspace) = RSpace::create_with_replay_and_cold_gc(
+        let (rspace, replay_rspace) = RSpace::create_with_replay_and_strict_missing_leaf(
             store,
             Arc::new(Box::new(Matcher)),
-            cold_gc,
             strict_missing_leaf,
         )
         .expect("Failed to create RSpaceWithReplay");

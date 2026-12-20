@@ -43,6 +43,7 @@ fn store_items_request_packet(root: &Blake2b256Hash, skip: i32, take: i32) -> Pa
         start_path: vec![(root.clone(), None)],
         skip,
         take,
+        max_bytes: 0,
     }
     .to_proto()
     .mk_packet()

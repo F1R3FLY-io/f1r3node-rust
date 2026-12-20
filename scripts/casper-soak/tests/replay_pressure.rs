@@ -583,7 +583,7 @@ fn a_missing_alin_series_is_unknown_not_zero() {
     );
     let (_, v) = f.run();
     assert_eq!(v["candidate_qualification"], "incomplete");
-    assert!(missing(&v).contains(&"alin:readonly:v6.linearizer.alin-holds".to_owned()));
+    assert!(missing(&v).contains(&"alin:readonly:v7.linearizer.alin-holds".to_owned()));
 }
 #[test]
 fn a_baseline_product_failure_is_comparison_evidence() {
@@ -751,7 +751,7 @@ fn the_baseline_has_no_alin_verdict() {
         "baseline",
         "alin",
         "validator-1",
-        json!({"series":"v6.linearizer.alin-holds","samples":"1","increase":"5","resets":"0"}),
+        json!({"series":"v7.linearizer.alin-holds","samples":"1","increase":"5","resets":"0"}),
     );
     let (code, v) = f.run();
     assert_eq!(code, 0, "{v}");
@@ -1084,7 +1084,7 @@ fn a_baseline_alin_event_counts_against_the_baseline_in_the_seal_mode() {
         |r| {
             is(r, "baseline", "alin")
                 && r["node_id"] == "validator-1"
-                && r["payload"]["series"] == "v6.linearizer.alin-holds"
+                && r["payload"]["series"] == "v7.linearizer.alin-holds"
         },
         |r| r["payload"]["increase"] = "2".into(),
     );

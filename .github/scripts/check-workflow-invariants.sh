@@ -489,7 +489,14 @@ puts "soak job does not expose its preflight result" unless soak.dig("outputs", 
 puts "soak job does not expose telemetry reset status" unless soak.dig("outputs", "telemetry_reset").to_s.include?("reset_telemetry.outcome")
 segment_steps = steps.select { |step| step["name"].to_s.match?(/^Soak (segment [1-5]|final segment)$/) }
 puts "expected six soak segments behind the preflight" unless segment_steps.length == 6
+segment = YAML.safe_load(File.read(".github/actions/soak-segment/action.yml"))
+job_token = /github\s*\.\s*token|GITHUB_TOKEN|gh_token/i
+puts "the soak segment must not use the job token" if segment.to_s.match?(job_token)
+publish = segment.fetch("runs").fetch("steps").find { |step| step["name"].to_s.start_with?("Publish checkpoint") }
+puts "checkpoint dispatch must use the OCI Function" unless publish && publish["run"].include?("fn function invoke") &&
+  soak.dig("env", "SOAK_CHECKPOINT_FUNCTION_ID") == "${{ vars.SOAK_CHECKPOINT_FUNCTION_ID }}"
 segment_steps.each do |step|
+  puts "#{step['name']} passes the job token to a soak segment" if step.to_s.match?(job_token)
   condition = step["if"].to_s
   duration = step.dig("with", "duration_seconds").to_s
   puts "#{step['name']} runs during preflight-only dispatches" unless condition.include?("preflight_only != 'true'")
@@ -654,6 +661,43 @@ else
 	else
 		ok "composite actions do not read the vars or secrets context"
 	fi
+fi
+
+pages_publishers=(
+	.github/workflows/merge-recovery-soak.yml
+	.github/workflows/soak-checkpoint-publish.yml
+	.github/workflows/soak-dashboard-pages.yml
+)
+if ! pages_upload_ref="$(
+	ruby -ryaml - "${pages_publishers[@]}" 2>&1 <<'RUBY'
+def pages_uploads(workflow)
+  steps = workflow.fetch("jobs").values.flat_map { |job| job.fetch("steps", []) }
+  steps.map { |step| step["uses"] }.grep(%r{\Aactions/upload-pages-artifact@})
+end
+
+probe = YAML.safe_load(<<~YAML)
+  jobs:
+    publish:
+      steps:
+        # - uses: actions/upload-pages-artifact@old
+        - run: 'echo uses: actions/upload-pages-artifact@old'
+        - uses: "actions/upload-pages-artifact@current"
+YAML
+abort "Pages upload self-test failed" unless pages_uploads(probe) == ["actions/upload-pages-artifact@current"]
+
+refs = ARGV.map do |path|
+  uploads = pages_uploads(YAML.safe_load(File.read(path)))
+  abort "#{path} must use actions/upload-pages-artifact exactly once, found #{uploads.size}" unless uploads.size == 1
+  uploads.first
+end.uniq
+abort "the Pages publishers must use one commit of actions/upload-pages-artifact, found #{refs.join(', ')}" unless refs.size == 1
+abort "the Pages upload must use a full commit SHA, found #{refs.first}" unless refs.first.match?(%r{\Aactions/upload-pages-artifact@[0-9a-fA-F]{40}\z})
+puts refs.first
+RUBY
+)"; then
+	err "$pages_upload_ref"
+else
+	ok "the Pages publishers use one commit of actions/upload-pages-artifact ($pages_upload_ref)"
 fi
 
 if [ "$fail" -ne 0 ]; then

@@ -159,7 +159,7 @@ fn eval_expr_to_par(
                     ps: SortedParHashSet::create_from_vec(ps),
                     connective_used: set.connective_used,
                     locally_free: set.locally_free.clone(),
-                    remainder: set.remainder.clone(),
+                    remainder: set.remainder,
                 }),
             )))
         }
@@ -185,7 +185,7 @@ fn eval_expr_to_par(
                     ps: SortedParMap::create_from_vec(entries),
                     connective_used: map.connective_used,
                     locally_free: map.locally_free.clone(),
-                    remainder: map.remainder.clone(),
+                    remainder: map.remainder,
                 }),
             )))
         }

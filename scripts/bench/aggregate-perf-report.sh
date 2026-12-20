@@ -25,6 +25,8 @@
 #   OUT_DIR (required)    report output directory
 #   THRESHOLDS_JSON       gate config (default: sibling soak-gate-thresholds.json)
 #   BASELINE_JSON         previous weekly-summary.json (absent on first run)
+#   BASELINE_LOOKUP       found | bootstrap | failed (default: from BASELINE_JSON)
+#   BASELINE_LOOKUP_REQUIRED  true makes a failed lookup a verdict failure
 #   SOAK_STATUS           complete (default) | in_progress
 #   RUN_ID, DURATION_SECONDS, DASHBOARD_URL   metadata
 #
@@ -41,6 +43,14 @@ SOAK_DIR="${SOAK_DIR:?SOAK_DIR is required}"
 OUT_DIR="${OUT_DIR:?OUT_DIR is required}"
 THRESHOLDS_JSON="${THRESHOLDS_JSON:-$SCRIPT_DIR/soak-gate-thresholds.json}"
 BASELINE_JSON="${BASELINE_JSON:-}"
+CAPACITY_OUTCOME="${CAPACITY_OUTCOME:-}"
+case "$CAPACITY_OUTCOME" in
+'' | success | failure | skipped | cancelled) ;;
+*)
+	echo "Invalid capacity escalation outcome: $CAPACITY_OUTCOME" >&2
+	exit 2
+	;;
+esac
 SOAK_STATUS="${SOAK_STATUS:-complete}"
 case "$SOAK_STATUS" in
 complete | in_progress) ;;
@@ -53,6 +63,19 @@ esac
 # dropping the baseline here means none of the comparison branches can fire
 # even if that override is later changed.
 [ "$SOAK_STATUS" = "in_progress" ] && BASELINE_JSON=""
+BASELINE_LOOKUP="${BASELINE_LOOKUP:-}"
+if [ -z "$BASELINE_LOOKUP" ]; then
+	BASELINE_LOOKUP=bootstrap
+	if [ -n "$BASELINE_JSON" ] && [ -s "$BASELINE_JSON" ]; then BASELINE_LOOKUP=found; fi
+fi
+case "$BASELINE_LOOKUP" in
+found | bootstrap | failed) ;;
+*)
+	echo "BASELINE_LOOKUP must be 'found', 'bootstrap', or 'failed'" >&2
+	exit 2
+	;;
+esac
+BASELINE_LOOKUP_REQUIRED="${BASELINE_LOOKUP_REQUIRED:-false}"
 RUN_ID="${RUN_ID:-unknown}"
 RUN_ATTEMPT="${RUN_ATTEMPT:-1}"
 SOAK_KIND="${SOAK_KIND:-unknown}"
@@ -64,6 +87,14 @@ case "$SOAK_KIND" in
 daily | weekend | unknown) ;;
 *)
 	echo "SOAK_KIND must be 'daily', 'weekend', or 'unknown'" >&2
+	exit 2
+	;;
+esac
+SOAK_SERIES="${SOAK_SERIES:-$SOAK_KIND}"
+case "$SOAK_SERIES" in
+daily | weekend | ca-release | unknown) ;;
+*)
+	echo "SOAK_SERIES must be 'daily', 'weekend', 'ca-release', or 'unknown'" >&2
 	exit 2
 	;;
 esac
@@ -168,6 +199,20 @@ if [ -s "$SOAK_DIR/summary.json" ]; then
 	PASSIVE_FILE="$SOAK_DIR/summary.json"
 fi
 
+interrupted=null
+counted=false
+if grep -q '^interrupted_iteration:' "$SOAK_DIR/early-exit.txt" 2>/dev/null; then
+	interrupted="$(sed -nE 's/^interrupted_iteration: iteration ([1-9][0-9]*) .*/\1/p' "$SOAK_DIR/early-exit.txt")"
+	counted=true
+elif grep -qx 'INFLIGHT_ITERATION=1' "$SOAK_DIR/.soak-state" 2>/dev/null; then
+	interrupted="$(sed -nE 's/^ITERATIONS=([1-9][0-9]*)$/\1/p' "$SOAK_DIR/.soak-state")"
+fi
+if [ "$interrupted" != null ]; then
+	[[ "$interrupted" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid interrupted iteration" >&2; exit 2; }
+	SOAK_STATUS=incomplete
+	BASELINE_JSON=""
+fi
+
 BASELINE_FILE="$NULL_JSON"
 if [ -n "$BASELINE_JSON" ] && [ -s "$BASELINE_JSON" ]; then
 	BASELINE_FILE="$BASELINE_JSON"
@@ -185,15 +230,24 @@ jq -n \
 	--arg run_id "$RUN_ID" \
 	--argjson run_attempt "$RUN_ATTEMPT" \
 	--arg kind "$SOAK_KIND" \
+	--arg series "$SOAK_SERIES" \
 	--argjson duration "$DURATION_SECONDS" \
 	--argjson retry_attempt "$RETRY_ATTEMPT" \
 	--argjson window "$WINDOW_SECONDS" \
+	--argjson interrupted "$interrupted" \
+	--argjson counted "$counted" \
 	--argjson protection_breach "$PROTECTION_BREACH" \
 	--arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
 	--arg status "$SOAK_STATUS" \
+	--arg capacity_outcome "$CAPACITY_OUTCOME" \
 	'
   def median: sort | if length == 0 then null else .[(length - 1) / 2 | floor] end;
-  ($passive_file[0]) as $passive
+  ($passive_file[0] | if $interrupted != null and .iterations == $interrupted then
+      .iterations -= 1
+      | if $counted and .failures > 0 then .failures -= 1 else . end
+      | .failure_rate = (if .iterations > 0 then .failures / .iterations else null end)
+      | .iterations_per_hour = (if .elapsed_seconds > 0 then (.iterations * 360000 / .elapsed_seconds | floor) / 100 else null end)
+    else . end) as $passive
   | ($segments[0]) as $segs
   | ($segs | map(select(.ok == true))) as $ok
   | {
@@ -202,6 +256,7 @@ jq -n \
         run_id: $run_id,
         run_attempt: $run_attempt,
         kind: $kind,
+        series: $series,
         target_ref: ($passive.target_ref // "unknown"),
         target_sha: ($passive.target_sha // "unknown"),
         # How the run was triggered and how late it started relative to its
@@ -224,6 +279,8 @@ jq -n \
         restarted: ($retry_attempt > 0),
         retry_attempt: $retry_attempt,
         status: $status,
+        capacity_outcome: (if $capacity_outcome == "" then null else $capacity_outcome end),
+        interrupted_iteration: $interrupted,
         protection_breach: $protection_breach,
         # Seconds actually soaked so far, against the run
         # budget — lets the dashboard show progress on a checkpoint.
@@ -274,6 +331,8 @@ jq -n \
 	--slurpfile thresholds_file "$THRESHOLDS_JSON" \
 	--argjson protection_breach "$PROTECTION_BREACH" \
 	--arg status "$SOAK_STATUS" \
+	--arg baseline_lookup "$BASELINE_LOOKUP" \
+	--arg baseline_lookup_required "$BASELINE_LOOKUP_REQUIRED" \
 	'
   def pct_over(cur; base; pct):
     (cur != null and base != null and base > 0 and cur > (base * (1 + pct)));
@@ -297,11 +356,17 @@ jq -n \
           then . + ["\($p.failures) passive soak iteration(s) failed"] else . end
       | if $protection_breach
           then . + ["host protection breach aborted the soak"] else . end
+      | if $current.run.capacity_outcome == "failure"
+          then . + ["capacity escalation failed"]
+        elif $current.run.capacity_outcome == "cancelled"
+          then . + ["capacity escalation was cancelled"] else . end
     ) as $midrun_failures
   | (
       $midrun_failures
       | if $p == null
           then . + ["no passive soak summary was produced (no data)"] else . end
+      | if $baseline_lookup == "failed" and $baseline_lookup_required == "true"
+          then . + ["baseline lookup failed, so the verdict has no performance comparison"] else . end
       | if $bp != null and $p != null and $p.failure_rate != null and $bp.failure_rate != null
            and $p.failure_rate > ($bp.failure_rate + $thresholds.failure_rate_max_increase_pts)
           then . + ["failure rate \($p.failure_rate) exceeds baseline \($bp.failure_rate) by more than \($thresholds.failure_rate_max_increase_pts * 100)pts"] else . end
@@ -318,6 +383,12 @@ jq -n \
           then . + ["\($a.segments_failed) active benchmark segment(s) failed"] else . end
       | if (($a.segments_total > 0) or (($a.segments_failed // 0) > 0)) and ($a.segments_ok == 0)
           then . + ["all active benchmark segments failed"] else . end
+      | if $baseline_lookup == "failed" and $baseline_lookup_required != "true"
+          then . + ["baseline lookup failed, so the verdict has no performance comparison"] else . end
+      | if ($p.iterations // 0) > 0 and $p.finalization_p95_ms == null
+          then . + ["passive finalization p95 is unavailable, so the verdict has no passive latency comparison"]
+        elif $bp != null and $p.finalization_p95_ms != null and $bp.finalization_p95_ms == null
+          then . + ["baseline passive finalization p95 is unavailable, so the verdict has no passive latency comparison"] else . end
       | if $ba != null and pct_over($a.p95_ms; $ba.p95_ms; $thresholds.active_p95_warn_increase_pct)
           then . + ["active-segment p95 \($a.p95_ms)ms > baseline \($ba.p95_ms)ms +\($thresholds.active_p95_warn_increase_pct * 100)%"] else . end
       | if $ba != null and pct_under($a.throughput; $ba.throughput; $thresholds.active_throughput_warn_decrease_pct)
@@ -332,12 +403,14 @@ jq -n \
       # tab for 14 hours while every iteration failed. The verdict stays
       # in_progress (a checkpoint is still not a release-gate result);
       # consumers read .failures for the provisional state.
-      verdict: (if $status == "in_progress" then "in_progress"
+      verdict: (if $status != "complete" then $status
                 elif ($failures | length) > 0 then "regress" else "pass" end),
       status: $status,
-      bootstrap: ($status != "in_progress" and $baseline == null),
-      failures: (if $status == "in_progress" then $midrun_failures else $failures end),
-      warnings: (if $status == "in_progress" then [] else $warnings end),
+      bootstrap: ($status == "complete" and $baseline == null and $baseline_lookup != "failed"),
+      baseline_lookup: (if $status == "complete" then $baseline_lookup else null end),
+      failures: (if $status == "complete" then $failures else $midrun_failures end),
+      warnings: (if $status == "incomplete" then ["Iteration \($current.run.interrupted_iteration) was interrupted before the harness recorded its outcome."]
+                 elif $status == "in_progress" then [] else $warnings end),
       thresholds: $thresholds,
       run: $current.run,
       baseline_run: ($baseline.run // null)
@@ -360,7 +433,7 @@ jq \
     # manual dispatch can pass either.
     (.run.target_ref // "") as $r
     | if ($r | test("^[A-Za-z0-9._/-]{1,24}$")) and (($r | test("^[0-9a-f]{7,40}$")) | not)
-      then $r else (.run.kind // "soak") end;
+      then $r else (.run.series // .run.kind // "soak") end;
   def hours: if . == null then null else (. / 3600 * 10 | floor / 10) end;
   {
     schemaVersion: 1,
@@ -375,12 +448,14 @@ jq \
                 | if $e == null or $t == null then "in progress"
                   else "\($e)h/\($t)h" end)
                + (if (.failures | length) > 0 then " · failing" else "" end))
+       elif .verdict == "incomplete" then "incomplete"
        elif .verdict == "regress" then "regress"
        elif .bootstrap then "pass · no baseline"
        else "pass" end),
     color:
       (if .verdict == "in_progress"
          then (if (.failures | length) > 0 then "orange" else "lightgrey" end)
+       elif .verdict == "incomplete" then "orange"
        elif .verdict == "regress" then "red"
        elif .bootstrap then "yellowgreen"
        else "brightgreen" end)
@@ -402,7 +477,7 @@ jq \
 	'
   ($verdict_file[0]) as $verdict
   | (.passive // null) as $p
-  | ($verdict.verdict == "in_progress") as $partial
+  | ($verdict.status != "complete") as $partial
   | if $p == null or (($p.iterations // 0) == 0)
     then {schemaVersion: 1, label: "stability", message: "no data", color: "lightgrey"}
     else (((1 - ($p.failure_rate // 0)) * 1000 | round) / 10) as $pct
@@ -459,7 +534,7 @@ jq -r \
   | ($baseline_file[0]) as $baseline
   | ($baseline.passive // {}) as $bp
   | ($baseline.active // {}) as $ba
-  | "# \(if .run.kind == "daily" then "Daily" elif .run.kind == "weekend" then "Weekend" else "Soak" end) Soak Benchmark Report",
+  | "# \(if .run.series == "ca-release" then "CA Release" elif .run.kind == "daily" then "Daily" elif .run.kind == "weekend" then "Weekend" else "Soak" end) Soak Benchmark Report",
   "",
   "- **Date:** \(.run.date)",
   "- **Target:** `\(.run.target_ref)` @ `\(.run.target_sha[0:12])`",
@@ -467,7 +542,8 @@ jq -r \
     + (if .run.restarted
        then " — restarted; covered \((.run.elapsed_seconds // 0) / 3600 | floor)h of the \(.run.window_seconds / 3600 | floor)h window"
        else "" end)),
-  "- **Baseline:** \($verdict.baseline_run.date // "none (bootstrap)")",
+  "- **Baseline:** \($verdict.baseline_run.date // (if $verdict.baseline_lookup == "failed" then "lookup failed (no comparison)" else "none (bootstrap)" end))",
+  (if .run.capacity_outcome != null then "- **Capacity escalation:** \(.run.capacity_outcome)" else empty end),
   "- **Dashboard:** \($dashboard)",
   "",
   "## Verdict: \($verdict.verdict | ascii_upcase)",

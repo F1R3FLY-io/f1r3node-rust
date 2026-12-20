@@ -1,0 +1,667 @@
+   Compiling rspace_plus_plus v0.1.0 (/workspace/f1r3node-rust/rspace++)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 00s
+     Running unittests src/lib.rs (target/debug/deps/rspace_plus_plus-7f484e0c84ad94e8)
+
+running 221 tests
+test rspace::gc_roots::tests::empty_registry_pins_nothing ... ok
+test rspace::gc_roots::tests::handle_survives_registry_drop ... ok
+test rspace::gc_roots::tests::explicit_release_short_circuits_drop ... ok
+test rspace::gc_roots::tests::independent_keys_track_independently ... ok
+test rspace::gc_roots::tests::single_pin_blocks_until_drop ... ok
+test rspace::gc_roots::tests::refcount_requires_matching_drops ... ok
+test rspace::history::cold_gc::tests::leaves_from_roots_tolerates_missing_node ... ok
+test rspace::history::cold_gc::tests::noop_cold_gc_is_a_noop ... ok
+test rspace::history::cold_gc::tests::leaves_from_roots_collects_reachable_cold_hashes ... ok
+test rspace::history::cold_gc::tests::leaves_from_roots_deduplicates_shared_subtrees ... ok
+test rspace::history::cold_gc_lmdb::tests::advance_retention_first_pass_retires_nothing ... ok
+test rspace::history::cold_gc_lmdb::tests::audit_detects_extra_refcount ... ok
+test rspace::history::cold_gc_lmdb::tests::advance_retention_decrements_on_retiring_root ... ok
+test rspace::history::cold_gc_lmdb::tests::advance_retention_fresh_node_first_call_does_not_double_count ... ok
+test rspace::history::cold_gc_lmdb::tests::advance_retention_init_pass_seeds_refcounts_on_flag_flip ... ok
+test rspace::history::cold_gc_lmdb::tests::advance_retention_handles_multiple_retiring_roots ... ok
+test rspace::history::cold_gc_lmdb::tests::audit_reports_no_divergence_on_healthy_state ... ok
+test rspace::history::cold_gc_lmdb::tests::audit_detects_mismatched_refcount ... ok
+test rspace::history::cold_gc_lmdb::tests::cold_key_to_refcount_key_strips_bincode_prefix ... ok
+test rspace::history::cold_gc_lmdb::tests::advance_retention_survives_when_still_retained ... ok
+test rspace::history::cold_gc_lmdb::tests::cold_key_to_refcount_key_passes_raw_32_bytes_through ... ok
+test rspace::history::cold_gc_lmdb::tests::audit_sample_list_is_bounded ... ok
+test rspace::history::cold_gc_lmdb::tests::encode_decode_round_trip ... ok
+test rspace::history::cold_gc_lmdb::tests::audit_tolerates_unwalkable_retention_root ... ok
+test rspace::history::cold_gc_lmdb::tests::expire_does_not_underflow_when_never_incremented ... ok
+test rspace::history::cold_gc_lmdb::tests::checkpoint_increments_every_reachable_leaf_once ... ok
+test rspace::history::cold_gc_lmdb::tests::expire_decrements_and_zero_deletes_the_key ... ok
+test rspace::history::cold_gc_lmdb::tests::on_checkpoint_is_idempotent_for_same_root ... ok
+test rspace::history::cold_gc_lmdb::tests::exposes_a_stable_prune_guard ... ok
+test rspace::history::cold_gc_lmdb::tests::sweep_deletes_only_unreferenced_cold_entries ... ok
+test rspace::history::cold_gc_lmdb::tests::sweep_skips_when_retention_set_is_empty ... ok
+test rspace::history::cold_gc_lmdb::tests::shared_leaf_survives_until_last_referencing_root_expires ... ok
+test rspace::history::cold_gc_lmdb::tests::sweep_removes_leaves_of_retired_root ... ok
+test rspace::history::cold_gc_lmdb::tests::two_distinct_roots_both_increment_shared_leaves ... ok
+test rspace::history::cold_gc_lmdb::tests::audit_detects_missing_refcount ... ok
+test rspace::history::cold_gc_lmdb::tests::sweep_handles_bincode_encoded_cold_store_keys ... ok
+test rspace::history::cold_store_codec::tests::canonical_validation_rejects_wrong_keys_tags_lengths_and_trailing_bytes ... ok
+test rspace::history::cold_gc_lmdb::tests::sweep_blocks_while_prune_guard_write_is_held ... ok
+test rspace::history::cold_store_codec::tests::budget_limits_and_clones_share_reservations ... ok
+test rspace::history::cold_store_codec::tests::compressed_headers_fail_closed_before_decode_allocation ... ok
+test rspace::history::cold_store_codec::tests::conditional_batch_preserves_a_row_inserted_after_the_presence_probe ... ok
+test rspace::history::cold_store_codec::tests::concurrent_conditional_insertion_has_exactly_one_winner ... ok
+test rspace::history::cold_store_codec::tests::conditional_batches_validate_each_input_only_once ... ok
+test rspace::history::cold_store_codec::tests::conditional_delete_retries_equivalent_representation_and_preserves_other_values ... ok
+test rspace::history::cold_store_codec::tests::corruption_propagates_from_value_reads_and_conditional_deletion ... ok
+test rspace::history::cold_store_codec::tests::digest_protects_kind_while_leaf_hash_protects_key ... ok
+test rspace::history::cold_store_codec::tests::arbitrary_physical_records_never_panic ... ok
+test rspace::history::cold_store_codec::tests::disabled_writes_still_verify_compressed_reads ... ok
+test rspace::gc_roots::tests::concurrent_pins_and_releases ... ok
+test rspace::history::cold_store_codec::tests::invalid_batch_does_not_commit_earlier_valid_entries ... ok
+test rspace::history::cold_store_codec::tests::formal_budget_model_agrees_with_reservation_traces ... ok
+test rspace::history::cold_store_codec::tests::every_store_read_exposes_canonical_bytes_and_preserves_pages ... ok
+test rspace::history::cold_store_codec::tests::legacy_variants_and_both_key_formats_remain_exact ... ok
+test rspace::history::cold_store_codec::tests::checkpoint_leaves_reuse_generated_hashes ... ok
+test rspace::history::cold_store_codec::tests::lmdb_adapter_preserves_batches_pages_sizes_and_conditional_operations ... ok
+test rspace::history::cold_store_codec::tests::mixed_writes_and_conditional_deletes_use_canonical_values ... ok
+test rspace::history::cold_store_codec::tests::lmdb_conditional_batch_preserves_the_first_duplicate_key ... ok
+test rspace::history::cold_store_codec::tests::only_sufficiently_large_profitable_continuations_are_compressed ... ok
+test rspace::history::cold_store_codec::tests::malformed_lz4_blocks_never_panic_or_retain_budget ... ok
+test rspace::history::cold_store_codec::tests::repeated_representation_races_return_contention_not_false_or_unconditional_delete ... ok
+test rspace::history::cold_store_codec::tests::presence_checks_need_no_codec_budget_or_value_validation ... ok
+test rspace::history::cold_store_codec::tests::short_decode_cannot_succeed_with_zero_padding ... ok
+test rspace::history::cold_store_codec::tests::truncation_extra_input_and_corruption_never_fall_back_to_raw ... ok
+test rspace::history::cold_store_codec::tests::size_failure_is_not_reported_as_empty_storage ... ok
+test rspace::history::cold_store_codec::tests::raw_reads_do_not_rehash_leaf_payloads ... ok
+test rspace::history::prune_guard::tests::begin_pass_evicts_pins_older_than_retention ... ok
+test rspace::history::cold_store_codec::tests::waiting_decoder_resumes_after_reservation_release ... ok
+test rspace::history::prune_guard::tests::begin_pass_reports_counts ... ok
+test rspace::history::cold_store_codec::tests::untrusted_writes_reject_wrong_hashes_before_committing ... ok
+test rspace::history::prune_guard::tests::pin_count_stays_at_cap_when_exceeded ... ok
+test rspace::history::prune_guard::tests::pin_deduplicates ... ok
+test rspace::history::prune_guard::tests::repin_refreshes_generation ... ok
+test rspace::history::prune_guard::tests::enter_write_blocks_while_sweep_holds_exclusive ... ok
+test rspace::history::prune_guard::tests::pin_eviction_order_is_oldest_first ... ok
+test rspace::history::prune_guard::tests::write_and_sweep_are_mutually_exclusive ... ok
+test rspace::history::radix_tree::load_node_arc_tests::missing_pointer_without_no_assert_returns_typed_error ... ok
+test rspace::history::root_repository::tests::contains_root_does_not_update_current_root_pointer ... ok
+test rspace::history::root_repository::tests::contains_root_returns_false_for_absent_root ... ok
+test rspace::history::root_repository::tests::contains_root_returns_true_for_present_root ... ok
+test rspace::hot_store::behavior_tests::clear_resets_state_and_refills_from_history ... ok
+test rspace::hot_store::behavior_tests::get_continuations_prepends_installed_before_history_fill ... ok
+test rspace::hot_store::behavior_tests::get_joins_merges_installed_with_history_fill_and_cache ... ok
+test rspace::history::radix_tree::load_node_arc_tests::missing_pointer_with_no_assert_returns_empty_node ... ok
+test rspace::hot_store::behavior_tests::is_empty_ignores_cached_empty_reads_and_changes_reports_deletes ... ok
+test rspace::history::prune_guard::tests::repin_refreshes_lru_position ... ok
+test rspace::hot_store::behavior_tests::to_map_combines_data_with_continuations_and_skips_empty_rows ... ok
+test rspace::hot_store::tests::default_hot_store_state_has_num_shards_shards ... ok
+test rspace::hot_store::behavior_tests::history_cache_eviction_is_transparent_to_reads ... ok
+test rspace::hot_store::tests::snapshot_shards_share_structure_when_unchanged ... ok
+test rspace::internal::tests::multiset_multimap_add_binding_increments_existing_count ... ok
+test rspace::merger::channel_change::tests::combine_is_commutative_as_multiset ... ok
+test rspace::merger::channel_change::tests::combine_should_net_dependent_chain_intermediate_data ... ok
+test rspace::merger::channel_change::tests::finding_a_max_union_combine_is_non_associative ... ignored, Finding A: pins the shipped max-union combine's NON-associativity (disclosed, not a fix)
+test rspace::internal::tests::multiset_multimap_remove_binding_decrements_before_removing ... ok
+test rspace::merger::channel_change::tests::fixed_net_is_order_independent ... ok
+test rspace::merger::channel_change::tests::combine_should_not_duplicate_when_combining_identical_changes_from_sibling_blocks ... ok
+test rspace::merger::event_log_index::event_log_index_new_tests::new_classifies_produces_consumes_and_comms ... ok
+test rspace::merger::event_log_index::event_log_index_new_tests::new_records_persistent_consume_from_comm_and_mergeable_from_comm_produce ... ok
+test rspace::merger::event_log_index::event_log_index_new_tests::new_with_empty_log_equals_empty ... ok
+test rspace::merger::event_log_index::fold_equivalence_tests::an_empty_fold_is_the_empty_index ... ok
+test rspace::merger::event_log_index::fold_equivalence_tests::a_produce_copied_early_and_created_later_is_not_copied_in_the_result ... ok
+test rspace::merger::channel_change::tests::shipped_combine_is_order_independent_under_no_duplication ... ok
+test rspace::merger::event_log_index::fold_equivalence_tests::integer_add_overflow_fails_at_the_same_partial_sum_as_the_pairwise_fold ... ok
+test rspace::merger::event_log_index::fold_equivalence_tests::merge_type_mismatch_fails_with_the_pairwise_error ... ok
+test rspace::merger::event_log_index::merge_algebra_p2_tests::split_then_recombine_equals_monolithic_for_conflicts ... ok
+test rspace::merger::event_log_index::tests::combine_accepts_non_overflowing_integer_add ... ok
+test rspace::history::cold_store_codec::tests::arbitrary_canonical_leaves_roundtrip_exactly ... ok
+test rspace::merger::event_log_index::tests::combine_bitmask_is_associative_and_monotonic ... ok
+test rspace::merger::event_log_index::tests::combine_bitmask_is_commutative ... ok
+test rspace::merger::event_log_index::tests::combine_or_folds_two_bitmask_diffs_on_same_channel ... ok
+test rspace::merger::event_log_index::tests::combine_rejects_integer_add_overflow ... ok
+test rspace::merger::event_log_index::tests::combine_bitmask_is_idempotent_on_same_index ... ok
+test rspace::merger::event_log_index::tests::ordering_compares_equal_for_identical_instances ... ok
+test rspace::merger::event_log_index::tests::ordering_distinguishes_by_entry_count ... ok
+test rspace::merger::event_log_index::tests::combine_returns_err_on_mergetype_mismatch ... ok
+test rspace::merger::event_log_index::tests::ordering_distinguishes_same_keys_different_values ... ok
+test rspace::merger::event_log_index::tests::ordering_is_consistent_and_antisymmetric ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_map_agrees_with_pairwise_are_conflicting ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_map_base_join_branch_conflicts_with_every_other_branch ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_map_detects_consume_race ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_map_detects_potential_comm_from_persistent_events ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_map_exempts_consume_race_when_both_mergeable ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_map_skips_persistent_produce_races ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_map_with_fewer_than_two_branches_is_empty ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_reason_is_none_when_no_conflict ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_reason_names_both_race_kinds ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_reason_names_consume_race ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_reason_names_potential_comm ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_reason_names_produce_race ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_reason_names_produce_touching_base_join ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::conflict_reason_skips_mergeable_and_persistent_races ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::depends_map_agrees_with_relation_map_over_depends ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::depends_map_excludes_mergeable_produces ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::depends_map_ignores_internally_destroyed_events ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::depends_map_links_consume_source_to_producing_target ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::depends_map_links_persistent_produce_source ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::depends_map_links_produce_source_to_consuming_target ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::depends_map_with_fewer_than_two_branches_is_empty ... ok
+test rspace::merger::merging_logic::conflict_reason_and_event_indexed_tests::gather_related_sets_returns_singletons_when_no_relations ... ok
+test rspace::merger::event_log_index::tests::ordering_distinguishes_different_number_channels_data_keys ... ok
+test rspace::merger::merging_logic::merge_algebra_gap3_tests::produce_only_writes_are_not_conflicts ... ok
+test rspace::merger::merging_logic::tests::apply_mergeable_value_enforces_channel_range ... ok
+test rspace::merger::merging_logic::tests::bitmask_or_dominates_each_input ... ok
+test rspace::merger::merging_logic::merge_algebra_gap3_tests::removed_predicate_is_subsumed_by_retained_or_number_channel ... ok
+test rspace::merger::merging_logic::tests::bitmask_or_is_commutative ... ok
+test rspace::merger::merging_logic::tests::bitmask_or_is_associative ... ok
+test rspace::merger::merging_logic::tests::bitmask_or_is_idempotent ... ok
+test rspace::merger::merging_logic::tests::compute_rejection_options_deterministic_regardless_of_iteration ... ok
+test rspace::merger::merging_logic::tests::event_indexed_conflict_map_allows_disjoint_consumed_writers ... ok
+test rspace::merger::merging_logic::tests::event_indexed_conflict_map_allows_identical_roundtrip_emits ... ok
+test rspace::merger::merging_logic::tests::compute_rejection_options_deterministic_with_larger_conflict_maps ... ok
+test rspace::merger::merging_logic::tests::event_indexed_conflict_map_allows_mergeable_roundtrip_channel_writers ... ok
+test rspace::merger::merging_logic::tests::event_indexed_conflict_map_detects_roundtrip_channel_writers ... ok
+test rspace::merger::merging_logic::tests::integer_add_is_associative ... ok
+test rspace::merger::merging_logic::tests::integer_add_is_commutative ... ok
+test rspace::merger::merging_logic::tests::integer_add_rejects_overflow_and_underflow ... ok
+test rspace::merger::merging_logic::tests::mergeable_value_diff_matches_merge_type ... ok
+test rspace::merger::merging_logic::tests::test_combine_produces_copied_by_peek ... ok
+test rspace::merger::merging_logic::tests::integer_add_is_exact_past_i64 ... ok
+test rspace::merger::merging_logic::tests::test_compute_related_sets ... ok
+test rspace::merger::merging_logic::tests::test_conflicts_and_are_conflicting ... ok
+test rspace::merger::merging_logic::tests::test_depends ... ok
+test rspace::merger::merging_logic::tests::test_edge_cases ... ok
+test rspace::merger::merging_logic::tests::test_produces_and_consumes_affected ... ok
+test rspace::merger::merging_logic::tests::test_produces_and_consumes_created ... ok
+test rspace::merger::merging_logic::tests::test_produces_and_consumes_created_and_not_destroyed ... ok
+test rspace::merger::merging_logic::tests::test_relation_map ... ok
+test rspace::merger::state_change::tests::combine_accumulates_distinct_values_on_shared_channels ... ok
+test rspace::merger::state_change::tests::combine_inserts_entries_present_only_on_one_side ... ok
+test rspace::merger::state_change::tests::combine_join_map_takes_other_sides_value_on_shared_key ... ok
+test rspace::merger::state_change::tests::combine_nets_producer_consumer_pair_on_shared_channel ... ok
+test rspace::merger::state_change::tests::empty_state_change_has_no_entries ... ok
+test rspace::merger::state_change::tests::eq_detects_cont_and_join_mismatches ... ok
+test rspace::merger::state_change::tests::eq_detects_size_and_value_mismatches ... ok
+test rspace::merger::state_change::tests::eq_holds_for_identical_state_changes ... ok
+test rspace::merger::state_change::tests::hash_is_deterministic_for_equal_state_changes ... ok
+test rspace::merger::state_change::tests::multiset_diff_ignores_absent_removals_and_empty_inputs ... ok
+test rspace::merger::state_change::tests::multiset_diff_removes_each_item_exactly_once ... ok
+test rspace::merger::state_change::tests::ordering_compares_by_total_entry_count ... ok
+test rspace::merger::state_change_merger::branch_tests::all_base_datums_removed_deletes_produce ... ok
+test rspace::merger::state_change_merger::branch_tests::all_base_konts_removed_deletes_consume_and_removes_join ... ok
+test rspace::merger::state_change_merger::branch_tests::cont_added_on_empty_base_inserts_consume_and_adds_join ... ok
+test rspace::merger::state_change_merger::branch_tests::cont_change_that_claims_content_but_produces_no_delta_is_an_error ... ok
+test rspace::merger::state_change_merger::branch_tests::datum_change_that_claims_content_but_produces_no_delta_is_an_error ... ok
+test rspace::merger::state_change_merger::branch_tests::kont_update_with_consume_still_present_emits_insert_without_join_change ... ok
+test rspace::merger::state_change_merger::branch_tests::missing_serialized_join_for_join_action_is_an_error ... ok
+test rspace::merger::state_change_merger::branch_tests::number_channel_override_replaces_datum_fold ... ok
+test rspace::merger::state_change_merger::branch_tests::removed_join_keeps_remaining_base_joins_as_insert ... ok
+test rspace::merger::state_change_merger::tests::compute_trie_actions_should_not_duplicate_data_when_merging_identical_sibling_changes ... ok
+test rspace::merger::state_change_merger::tests::netted_install_fire_cont_change_is_a_noop_not_an_error ... ok
+test rspace::merger::state_change_merger::tests::netted_produce_consume_datum_change_is_a_noop_not_an_error ... ok
+test rspace::merger::state_change_merger::tests::removal_absent_from_base_is_an_error_not_a_noop ... ok
+test rspace::merger::event_log_index::fold_equivalence_tests::combine_equals_pairwise_reference ... ok
+test rspace::operation_context::tests::persistent_path_append_preserves_vec_projection ... ok
+test rspace::operation_context::tests::persistent_paths_preserve_vec_order ... ok
+test rspace::history::cold_store_codec::tests::cold_gc_sweeps_physical_rows_without_decoding ... ok
+test rspace::replay_rspace::tests::a_linear_produce_matches_a_comm_only_at_its_recorded_count ... ok
+test rspace::operation_context::tests::shared_prefix_paths_preserve_vec_order ... ok
+test rspace::rspace::tests::a_guarded_receive_is_charged_for_its_guard_against_every_candidate ... ok
+test rspace::merger::event_log_index::fold_equivalence_tests::fold_equals_left_fold_of_pairwise_combine ... ok
+test rspace::rspace::tests::a_search_outside_the_charging_scope_its_space_requires_fails ... ok
+test rspace::rspace::tests::a_search_is_priced_without_measuring_what_waits_again ... ok
+test rspace::operation_context::tests::causal_path_sort_preserves_vec_sort ... ok
+test rspace::replay_rspace::tests::par_branch_replay_produce_completes_at_rholang_par_scale ... ok
+test rspace::rspace::tests::get_store_read_lock_isolated_cost_at_rholang_par_scale ... ok
+test rspace::rspace::tests::event_log_mutex_does_not_contend_under_concurrent_produces ... ok
+test rspace::shared::env_cache::tests::an_environment_opened_normally_syncs_each_commit ... ok
+test rspace::shared::env_cache::tests::an_environment_opened_without_sync_stays_without_sync_for_later_consumers ... ok
+test rspace::shared::env_cache::tests::concurrent_openings_without_sync_share_one_environment_without_sync ... ok
+test rspace::shared::env_cache::tests::environment_stays_open_after_every_consumer_drops ... ok
+test rspace::shared::env_cache::tests::opening_without_sync_refuses_a_path_already_open_with_a_durable_sync ... ok
+test rspace::shared::in_mem_key_value_store::tests::concurrent_conditional_deletes_remove_one_memory_record ... ok
+test rspace::shared::in_mem_key_value_store::tests::conditional_delete_preserves_different_and_absent_values ... ok
+test rspace::space_matcher::tests::a_candidate_that_fails_after_matching_one_channel_twice_leaves_its_data_for_the_next ... ok
+test rspace::rspace::tests::par_branch_event_log_does_not_contend_at_rholang_par_scale ... ok
+test rspace::history::cold_store_codec::tests::formal_store_model_agrees_with_operation_traces ... ok
+test rspace::history::cold_store_codec::tests::oversized_valid_legacy_values_are_raw_not_rejected ... ok
+test rspace::rspace::tests::event_log_isolated_cost_at_rholang_par_scale ... ok
+test rspace::merger::merging_logic::tests::test_compute_rejection_options ... ok
+test rspace::rspace::tests::event_log_and_produce_counter_isolated_cost_at_rholang_par_scale ... ok
+test rspace::history::cold_gc_lmdb::tests::property_refcount_matches_mark_walk_count_across_random_ops ... ok
+
+test result: ok. 220 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.62s
+
+     Running unittests src/bin/bench_par_branches.rs (target/debug/deps/bench_par_branches-2071472728fcb205)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/bench_par_branches_channel_reuse.rs (target/debug/deps/bench_par_branches_channel_reuse-a9872ee6477a0a45)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/deps/rspace_plus_plus-f980b878fb4e00ca)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cold_store_compression.rs (target/debug/deps/cold_store_compression-a34ef25023e79316)
+
+running 7 tests
+test raw_and_compressed_checkpoints_have_identical_roots_and_canonical_exports ... ok
+test cold_gc_factory_preserves_compression_and_installs_decoder_after_reopen ... ok
+test cold_gc_sweep_guard_blocks_checkpoint_leaf_publication ... ok
+test canonical_state_transfers_in_both_compression_directions ... ok
+test corrupt_raw_priority_key_never_uses_valid_serialized_fallback ... ok
+test lmdb_restart_and_aborted_transaction_preserve_mixed_rows_and_retained_roots ... ok
+test persisted_multi_channel_peek_replays_to_the_same_root ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.28s
+
+     Running tests/concurrent_rspace_test.rs (target/debug/deps/concurrent_rspace_test-c9ea869cf3436e91)
+
+running 4 tests
+test event_log_insert_complexity_is_not_quadratic ... ignored, timing-sensitive: run in isolation, not as part of the full suite
+test hot_store_concurrent_branches_scale_linearly ... ignored, timing-sensitive: run in isolation, not as part of the full suite
+test small_workload_does_not_slow_down_with_more_worker_threads ... ignored, timing-sensitive: run in isolation, not as part of the full suite
+test soft_checkpoint_cost_does_not_scale_with_accumulated_store_size ... ok
+
+test result: ok. 1 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 1.27s
+
+     Running tests/export_import_tests.rs (target/debug/deps/export_import_tests-23e9708251319c7f)
+
+running 12 tests
+test imported_state_exports_its_data_items ... ok
+test malformed_radix_bytes_at_the_start_path_are_an_error_not_a_panic ... ok
+test export_with_an_unknown_or_malformed_start_path_returns_an_error ... ok
+test export_and_import_of_one_page_should_works_correctly ... ok
+test an_export_from_an_unknown_path_or_a_missing_node_is_an_error ... ok
+test a_page_with_a_forged_last_path_is_rejected ... ok
+test a_skip_drops_exactly_the_leading_nodes ... ok
+test a_page_with_a_swapped_leaf_kind_is_rejected ... ok
+test pages_of_any_size_join_into_the_depth_first_export ... ok
+test multipage_export_should_work_correctly ... ok
+test multipage_export_with_skip_should_work_correctly ... ok
+test the_export_time_of_a_page_is_linear_in_its_size ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.00s
+
+     Running tests/hot_store_spec.rs (target/debug/deps/hot_store_spec-562df0977b5f93ae)
+
+running 47 tests
+test bitmap_backed_maps_preserve_snapshots_across_dense_and_colliding_keys ... ok
+test add_join_should_add_join_for_a_channel ... ok
+test bitmap_backed_hot_store_restores_large_snapshots_after_removal_and_clear ... ok
+test get_data_at_should_read_the_snapshot_and_fall_back_to_history ... ok
+test get_data_when_cache_contains_data_should_read_from_cache_ignoring_history ... ok
+test concurrent_data_operations_on_disjoint_channels_should_not_mess_up_the_cache ... ok
+test get_data_when_cache_is_empty_should_read_from_history_and_put_into_the_cache ... ok
+test get_joins_when_cache_is_empty_should_read_from_history_and_put_into_the_cache ... ok
+test get_joins_when_cache_contains_data_should_read_from_cache_ignoring_history ... ok
+test install_join_should_cache_installed_joins_separately ... ok
+test install_join_should_not_allow_installing_duplicate_joins_per_channel ... ok
+test changes_should_return_information_to_be_persisted_in_history has been running for over 60 seconds
+test concurrent_coninuation_operations_on_disjoint_channels_should_not_mess_up_the_cache has been running for over 60 seconds
+test get_continuations_should_include_installed_continuations has been running for over 60 seconds
+test get_continuations_when_cache_contains_data_should_read_from_cache_ignoring_history has been running for over 60 seconds
+test get_continuations_when_cache_is_empty_should_read_from_history_and_put_into_cache has been running for over 60 seconds
+test install_continuation_should_cache_installed_continuations_separately has been running for over 60 seconds
+test get_continuations_when_cache_is_empty_should_read_from_history_and_put_into_cache ... ok
+test put_datum_should_append_datum_if_channel_already_exists ... ok
+test put_datum_should_put_datum_in_a_new_channel ... ok
+test put_datum_when_cache_is_empty_should_read_from_history_and_add_to_it ... ok
+test put_datum_when_contains_data_should_read_from_cache_and_add_to_it ... ok
+test get_continuations_should_include_installed_continuations ... ok
+test put_continuation_when_cache_contains_data_should_read_from_cache_and_add_to_it has been running for over 60 seconds
+test put_continuation_when_cache_is_empty_should_read_from_history_and_add_to_it has been running for over 60 seconds
+test put_continuation_when_cache_is_empty_should_read_from_history_and_add_to_it ... ok
+test changes_should_return_information_to_be_persisted_in_history ... ok
+test put_waiting_continuation_should_append_continuation_if_channel_already_exists ... ok
+test put_waiting_continuation_should_put_waiting_continuation_in_a_new_channel ... ok
+test put_join_should_not_allow_inserting_duplicate_joins ... ok
+test install_continuation_should_cache_installed_continuations_separately ... ok
+test put_join_when_cache_is_empty_should_read_from_history_and_add_to_it ... ok
+test remove_datum_should_remove_datum_at_index ... ok
+test put_join_when_cache_contains_data_should_read_from_cache_and_add_to_it ... ok
+test remove_datum_when_cache_is_empty_should_read_from_history_and_remove_datum_at_index ... ok
+test remove_datum_when_cache_contains_data_should_read_from_cache_and_remove_datum ... ok
+test remove_join_should_remove_join_for_a_channel ... ok
+test remove_join_should_remove_only_passed_in_joins_for_a_channel ... ok
+test remove_join_when_cache_contains_data_should_read_from_the_cache_and_remove_join ... ok
+test remove_join_should_not_remove_a_join_when_a_continuation_is_present ... ok
+test remove_join_when_cache_is_empty_should_read_from_history_and_remove_join ... ok
+test remove_waiting_continuation_should_remove_waiting_continuation_from_index ... ok
+test remove_continuation_when_cache_is_empty_should_read_from_history_and_remove_the_continuation_from_loaded_data ... ok
+test snapshot_should_be_unaffected_by_later_install_join ... ok
+test remove_join_when_installed_joins_are_present_should_not_allow_removing_them ... ok
+test snapshot_should_be_unaffected_by_later_put_datum ... ok
+test snapshot_should_be_unaffected_by_later_put_join ... ok
+test snapshot_should_create_a_copy_of_the_cache ... ok
+test remove_continuation_when_cache_contains_data_should_read_from_cache_and_remove_continuation_from_loaded_data has been running for over 60 seconds
+test get_continuations_when_cache_contains_data_should_read_from_cache_ignoring_history ... ok
+test put_continuation_when_cache_contains_data_should_read_from_cache_and_add_to_it ... ok
+test snapshot_should_be_unaffected_by_later_install_continuation ... ok
+test remove_continuation_when_installed_continuation_is_present_should_not_allow_its_removal has been running for over 60 seconds
+test concurrent_coninuation_operations_on_disjoint_channels_should_not_mess_up_the_cache ... ok
+test snapshot_should_be_unaffected_by_later_put_continuation ... ok
+test remove_continuation_when_installed_continuation_is_present_should_not_allow_its_removal ... ok
+test remove_continuation_when_cache_contains_data_should_read_from_cache_and_remove_continuation_from_loaded_data ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 168.65s
+
+     Running tests/install_test.rs (target/debug/deps/install_test-e1a10645fa5165d1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/main.rs (target/debug/deps/main-ccf3fe1ec7c08d21)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mod.rs (target/debug/deps/mod-f6841c5993373da1)
+
+running 181 tests
+test concurrent_rspace_test::event_log_insert_complexity_is_not_quadratic ... ignored, timing-sensitive: run in isolation, not as part of the full suite
+test concurrent_rspace_test::hot_store_concurrent_branches_scale_linearly ... ignored, timing-sensitive: run in isolation, not as part of the full suite
+test concurrent_rspace_test::small_workload_does_not_slow_down_with_more_worker_threads ... ignored, timing-sensitive: run in isolation, not as part of the full suite
+test export_import_tests::imported_state_exports_its_data_items ... ok
+test export_import_tests::a_skip_drops_exactly_the_leading_nodes ... ok
+test export_import_tests::export_with_an_unknown_or_malformed_start_path_returns_an_error ... ok
+test export_import_tests::a_page_with_a_swapped_leaf_kind_is_rejected ... ok
+test export_import_tests::export_and_import_of_one_page_should_works_correctly ... ok
+test export_import_tests::malformed_radix_bytes_at_the_start_path_are_an_error_not_a_panic ... ok
+test export_import_tests::an_export_from_an_unknown_path_or_a_missing_node_is_an_error ... ok
+test export_import_tests::a_page_with_a_forged_last_path_is_rejected ... ok
+test history::cold_compact_script_tests::compact_script_shrinks_cold_env_and_preserves_data ... ok
+test history::history_action_tests::creating_and_read_one_record_should_work ... ok
+test history::history_action_tests::creating_ten_records_should_work ... ok
+test history::history_action_tests::adding_already_existing_records_should_not_change_history ... ok
+test history::history_action_tests::collision_detecting_in_kvdb_should_work ... ok
+test history::history_action_tests::deletion_of_a_non_existing_records_should_not_throw_error ... ok
+test history::history_action_tests::history_should_allow_to_store_different_length_key_records_in_different_branches ... ok
+test history::history_action_tests::history_should_correctly_build_the_same_trees_in_different_ways ... ok
+test history::history_action_tests::history_should_not_allow_to_process_history_actions_with_same_keys ... ok
+test history::history_action_tests::history_after_deleting_all_records_should_be_empty ... ok
+test history::history_action_tests::history_should_not_allow_to_store_different_length_key_records_in_same_branch ... ok
+test history::history_action_tests::reset_method_of_history_should_work ... ok
+test history::history_action_tests::reading_of_a_non_existing_records_should_return_none ... ok
+test history::history_action_tests::update_of_a_record_should_not_change_past_history ... ok
+test history::history_repository_tests::checkpoint_attribution_preserves_roots_and_records_only_executed_stages ... ok
+test history::history_repository_tests::checkpoint_rejects_a_stored_node_with_a_different_value_and_accepts_an_equal_one ... ok
+test history::history_repository_tests::checkpoint_with_no_actions_returns_repository_at_same_root ... ok
+test history::history_repository_tests::checkpoint_writes_its_state_while_the_roots_mutex_is_free ... ok
+test history::history_repository_tests::do_checkpoint_binary_trie_actions_roundtrip_and_delete ... ok
+test history::history_repository_tests::empty_checkpoint_writes_nothing_and_keeps_the_current_root ... ok
+test history::history_repository_tests::checkpoint_handles_large_action_batches ... ok
+test history::history_repository_tests::history_reader_generic_getters_return_inserted_values ... ok
+test history::history_repository_tests::history_repository_should_allow_insert_of_joins_datum_continuation_on_same_channel ... ok
+test history::history_repository_tests::history_repository_should_not_allow_switching_to_a_not_existing_root ... ok
+test history::history_repository_tests::failed_checkpoint_write_leaves_the_store_at_the_previous_root ... ok
+test history::history_repository_tests::history_repository_should_process_insert_one_datum ... ok
+test history::history_repository_tests::history_repository_should_process_insert_and_delete_of_thirty_mixed_elements ... ok
+test history::history_repository_tests::history_repository_should_record_next_root_as_valid ... ok
+test history::history_repository_tests::lock_site_metrics_count_each_call_site_separately ... ok
+test history::history_repository_tests::prune_history_atomic::do_checkpoint_pins_new_root_automatically ... ok
+test history::history_repository_tests::prune_history_atomic::empty_roots_list_is_a_total_sweep ... ok
+test history::history_repository_tests::prune_history_atomic::pin_is_evicted_after_retention_window_and_its_subtree_is_swept ... ok
+test history::history_repository_tests::prune_history_atomic::missing_root_subtree_is_tolerated ... ok
+test history::history_repository_tests::prune_history_atomic::pinned_root_retains_content_addressed_shared_node ... ok
+test history::history_repository_tests::prune_history_atomic::pinned_root_from_checkpoint_survives_sweep_with_unrelated_caller_set ... ok
+test history::history_repository_tests::prune_history_atomic::prune_history_atomic_reports_pin_and_batch_counters ... ok
+test history::history_repository_tests::prune_history_atomic::repinned_root_survives_age_eviction_indefinitely ... ok
+test history::history_repository_tests::prune_history_atomic::reset_pins_target_root_automatically ... ok
+test history::history_repository_tests::prune_history_atomic::retains_reachable_nodes_and_sweeps_the_rest ... ok
+test history::history_repository_tests::record_root_makes_root_visible_to_contains_root ... ok
+test history::history_repository_tests::prune_history_atomic::shared_subtrees_are_marked_once_and_retained ... ok
+test history::history_repository_tests::reset_does_not_move_the_current_root_pointer ... ok
+test history::roots_lock_contention_tests::checkpoint_makes_the_new_state_durable_in_one_history_environment_transaction ... ok
+test history::roots_lock_contention_tests::lmdb_repository_reopens_at_the_last_committed_root_after_resets ... ok
+test history::roots_lock_contention_tests::lmdb_roots_store_record_root_commits_both_keys_in_one_write ... ok
+test export_import_tests::pages_of_any_size_join_into_the_depth_first_export ... ok
+test history::roots_lock_contention_tests::lmdb_roots_store_reset_reads_once_and_never_writes ... ok
+test history::roots_lock_contention_tests::repository_reopened_after_a_checkpoint_starts_at_the_new_root_and_reads_its_data ... ok
+test hot_store_spec::add_join_should_add_join_for_a_channel ... ok
+test hot_store_spec::bitmap_backed_maps_preserve_snapshots_across_dense_and_colliding_keys ... ok
+test hot_store_spec::bitmap_backed_hot_store_restores_large_snapshots_after_removal_and_clear ... ok
+test export_import_tests::multipage_export_should_work_correctly ... ok
+test export_import_tests::multipage_export_with_skip_should_work_correctly ... ok
+test hot_store_spec::concurrent_data_operations_on_disjoint_channels_should_not_mess_up_the_cache ... ok
+test concurrent_rspace_test::soft_checkpoint_cost_does_not_scale_with_accumulated_store_size ... ok
+test history::roots_lock_contention_tests::checkpoint_larger_than_the_read_cache_completes_and_reads_back_its_data ... ok
+test hot_store_spec::get_data_at_should_read_the_snapshot_and_fall_back_to_history ... ok
+test hot_store_spec::get_data_when_cache_contains_data_should_read_from_cache_ignoring_history ... ok
+test hot_store_spec::get_data_when_cache_is_empty_should_read_from_history_and_put_into_the_cache ... ok
+test export_import_tests::the_export_time_of_a_page_is_linear_in_its_size ... ok
+test hot_store_spec::get_joins_when_cache_is_empty_should_read_from_history_and_put_into_the_cache ... ok
+test hot_store_spec::get_joins_when_cache_contains_data_should_read_from_cache_ignoring_history ... ok
+test history::history_action_tests::randomly_insert_or_delete_should_return_the_correct_result ... ok
+test hot_store_spec::install_join_should_cache_installed_joins_separately ... ok
+test hot_store_spec::install_join_should_not_allow_installing_duplicate_joins_per_channel ... ok
+test hot_store_spec::changes_should_return_information_to_be_persisted_in_history has been running for over 60 seconds
+test hot_store_spec::concurrent_coninuation_operations_on_disjoint_channels_should_not_mess_up_the_cache has been running for over 60 seconds
+test hot_store_spec::get_continuations_should_include_installed_continuations has been running for over 60 seconds
+test hot_store_spec::get_continuations_when_cache_contains_data_should_read_from_cache_ignoring_history has been running for over 60 seconds
+test hot_store_spec::get_continuations_when_cache_is_empty_should_read_from_history_and_put_into_cache has been running for over 60 seconds
+test hot_store_spec::get_continuations_should_include_installed_continuations ... ok
+test hot_store_spec::install_continuation_should_cache_installed_continuations_separately has been running for over 60 seconds
+test hot_store_spec::put_datum_should_append_datum_if_channel_already_exists ... ok
+test hot_store_spec::put_datum_should_put_datum_in_a_new_channel ... ok
+test hot_store_spec::put_datum_when_cache_is_empty_should_read_from_history_and_add_to_it ... ok
+test hot_store_spec::put_datum_when_contains_data_should_read_from_cache_and_add_to_it ... ok
+test hot_store_spec::install_continuation_should_cache_installed_continuations_separately ... ok
+test hot_store_spec::put_continuation_when_cache_contains_data_should_read_from_cache_and_add_to_it has been running for over 60 seconds
+test hot_store_spec::get_continuations_when_cache_is_empty_should_read_from_history_and_put_into_cache ... ok
+test hot_store_spec::put_join_should_not_allow_inserting_duplicate_joins ... ok
+test hot_store_spec::put_waiting_continuation_should_append_continuation_if_channel_already_exists ... ok
+test hot_store_spec::put_waiting_continuation_should_put_waiting_continuation_in_a_new_channel ... ok
+test hot_store_spec::put_continuation_when_cache_is_empty_should_read_from_history_and_add_to_it has been running for over 60 seconds
+test hot_store_spec::changes_should_return_information_to_be_persisted_in_history ... ok
+test hot_store_spec::put_join_when_cache_is_empty_should_read_from_history_and_add_to_it ... ok
+test hot_store_spec::put_join_when_cache_contains_data_should_read_from_cache_and_add_to_it ... ok
+test hot_store_spec::remove_datum_should_remove_datum_at_index ... ok
+test hot_store_spec::remove_datum_when_cache_contains_data_should_read_from_cache_and_remove_datum ... ok
+test hot_store_spec::remove_datum_when_cache_is_empty_should_read_from_history_and_remove_datum_at_index ... ok
+test hot_store_spec::put_continuation_when_cache_is_empty_should_read_from_history_and_add_to_it ... ok
+test hot_store_spec::remove_join_should_remove_join_for_a_channel ... ok
+test hot_store_spec::remove_join_should_remove_only_passed_in_joins_for_a_channel ... ok
+test hot_store_spec::remove_join_should_not_remove_a_join_when_a_continuation_is_present ... ok
+test hot_store_spec::remove_join_when_cache_contains_data_should_read_from_the_cache_and_remove_join ... ok
+test hot_store_spec::remove_join_when_cache_is_empty_should_read_from_history_and_remove_join ... ok
+test hot_store_spec::remove_waiting_continuation_should_remove_waiting_continuation_from_index ... ok
+test hot_store_spec::remove_continuation_when_cache_contains_data_should_read_from_cache_and_remove_continuation_from_loaded_data has been running for over 60 seconds
+test hot_store_spec::remove_continuation_when_cache_is_empty_should_read_from_history_and_remove_the_continuation_from_loaded_data ... ok
+test hot_store_spec::snapshot_should_be_unaffected_by_later_install_join ... ok
+test hot_store_spec::get_continuations_when_cache_contains_data_should_read_from_cache_ignoring_history ... ok
+test hot_store_spec::snapshot_should_be_unaffected_by_later_put_datum ... ok
+test hot_store_spec::snapshot_should_be_unaffected_by_later_put_join ... ok
+test hot_store_spec::snapshot_should_create_a_copy_of_the_cache ... ok
+test merger::state_change_tests::state_change_computes_cont_diff_and_join_for_removed_continuation ... ok
+test merger::state_change_tests::state_change_computes_datum_diff_between_pre_and_post_state ... ok
+test merger::state_change_tests::state_change_drops_channels_whose_pre_and_post_values_are_identical ... ok
+test merger::state_change_tests::state_change_from_empty_event_log_is_empty ... ok
+test replay_rspace_tests::a_matched_continuation_defined_for_multiple_channels_some_peeked_should_replay_correctly ... ok
+test replay_rspace_tests::an_install_should_be_available_after_resetting_to_a_checkpoint ... ok
+test replay_rspace_tests::check_replay_data_should_proceed_if_replay_data_is_empty ... ok
+test replay_rspace_tests::check_replay_data_should_throw_error_if_replay_data_contains_elements ... ok
+test replay_rspace_tests::clear_should_empty_the_replay_store_reset_the_replay_event_log_reset_the_replay_trie_updates_log_and_reset_the_replay_data ... ok
+test replay_rspace_tests::creating_a_comm_event_should_replay_correctly ... ok
+test replay_rspace_tests::creating_a_comm_event_with_peek_consume_first_should_replay_correctly ... ok
+test replay_rspace_tests::creating_a_comm_event_with_peek_produce_first_should_replay_correctly ... ok
+test replay_rspace_tests::creating_comm_events_on_many_channels_with_peek_should_replay_correctly ... ok
+test replay_rspace_tests::creating_multiple_comm_events_with_peeking_a_produce_should_replay_correctly ... ok
+test replay_rspace_tests::peeking_data_stored_at_two_channels_in_100_continuations_should_replay_correctly ... ok
+test replay_rspace_tests::pick_n_continuations_from_m_waiting_continuations_stored_at_two_channels_should_replay_correctly ... ok
+test replay_rspace_tests::picking_n_continuations_from_m_persistent_waiting_continuations_should_replay_correctly ... ok
+test replay_rspace_tests::picking_n_continuations_from_m_persistent_waiting_continuations_while_doing_a_bunch_of_other_junk_should_replay_correctly ... ok
+test replay_rspace_tests::picking_n_continuations_from_m_waiting_continuations_should_replay_correctly ... ok
+test replay_rspace_tests::picking_n_datums_from_m_persistent_waiting_datums_should_replay_correctly ... ok
+test replay_rspace_tests::picking_n_datums_from_m_waiting_datums_should_replay_correctly ... ok
+test replay_rspace_tests::picking_n_datums_from_m_waiting_datums_while_doing_a_bunch_of_other_junk_should_replay_correctly ... ok
+test replay_rspace_tests::producing_should_return_same_stable_checkpoint_root_hashes ... ok
+test replay_rspace_tests::replay_rspace_is_replay_returns_true ... ok
+test replay_rspace_tests::replay_rspace_should_correctly_remove_things_from_replay_data ... ok
+test replay_rspace_tests::replay_should_not_allow_for_ambiguous_executions ... ok
+test replay_rspace_tests::reset_should_empty_the_replay_store_and_reset_the_replay_trie_updates_log_and_reset_the_replay_data ... ok
+test replay_rspace_tests::reset_to_a_checkpoint_from_a_different_branch_should_work ... ok
+test storage_actions_test::an_install_should_not_allow_installing_after_a_produce_operation ... ok
+test storage_actions_test::clear_should_reset_to_the_same_hash_on_multiple_runs ... ok
+test storage_actions_test::consume_and_produce_a_match_and_then_checkpoint_should_result_in_an_empty_triestore ... ok
+test storage_actions_test::consuming_and_doing_persistent_produce_should_work ... ok
+test storage_actions_test::consuming_and_producing_twice_with_non_trivial_matches_should_work ... ok
+test storage_actions_test::consuming_and_producing_with_non_trivial_matches_should_work ... ok
+test storage_actions_test::consuming_on_one_channel_should_persist_continuation_in_store ... ok
+test storage_actions_test::consuming_on_three_channels_should_persist_continuation_in_store ... ok
+test storage_actions_test::consuming_on_two_channels_then_consuming_on_one_then_producing_on_both_separately_should_return_cont_paired_with_one_data ... ok
+test storage_actions_test::consuming_on_two_channels_then_producing_on_each_should_return_cont_with_both_data ... ok
+test storage_actions_test::consuming_then_persistent_produce_then_consuming_should_work ... ok
+test storage_actions_test::consuming_then_producing_on_same_channel_with_peek_should_return_continuation_and_data_and_remove_peeked_data ... ok
+test storage_actions_test::consuming_then_producing_on_same_channel_with_persistent_flag_should_return_continuation_and_data_and_not_insert_persistent_data ... ok
+test storage_actions_test::consuming_then_producing_three_times_on_same_channel_should_return_conts_each_paired_with_distinct_data ... ok
+test storage_actions_test::consuming_then_producing_three_times_on_same_channel_with_non_trivial_matches_should_return_three_conts_each_paired_with_matching_data ... ok
+test storage_actions_test::consuming_then_producing_twice_on_same_channel_with_different_patterns_should_return_cont_with_expected_data ... ok
+test storage_actions_test::consuming_with_different_pattern_and_channel_lengths_should_error - should panic ... ok
+test storage_actions_test::create_checkpoint_on_an_empty_store_should_return_the_expected_hash ... ok
+test storage_actions_test::create_checkpoint_should_clear_the_store_contents ... ok
+test storage_actions_test::create_soft_checkpoint_should_capture_the_current_state_of_the_store ... ok
+test storage_actions_test::create_soft_checkpoint_should_clear_the_event_log ... ok
+test storage_actions_test::create_soft_checkpoint_should_create_checkpoints_which_have_separate_state ... ok
+test storage_actions_test::doing_persistent_consume_and_producing_multiple_times_should_work ... ok
+test storage_actions_test::doing_persistent_produce_and_consuming_twice_should_work ... ok
+test storage_actions_test::joined_consume_with_same_channel_given_twice_followed_by_produce_should_not_error ... ok
+test storage_actions_test::persistent_produce_should_be_available_for_multiple_matches ... ok
+test storage_actions_test::produce_a_bunch_and_then_create_checkpoint_then_consume_on_same_channels_should_result_in_checkpoint_pointing_at_empty_state ... ok
+test storage_actions_test::produce_should_persist_data_in_store ... ok
+test storage_actions_test::producing_on_channel_then_consuming_on_that_channel_and_another_then_producing_on_other_channel_should_return_continuation_and_all_data ... ok
+test storage_actions_test::producing_on_three_channels_then_consuming_once_should_return_cont_and_all_data ... ok
+test storage_actions_test::producing_then_consuming_on_same_channel_should_return_continuation_and_data ... ok
+test storage_actions_test::producing_then_consuming_on_same_channel_with_peek_should_return_continuation_and_data_and_remove_peeked_data ... ok
+test storage_actions_test::producing_then_consuming_three_times_on_same_channel_should_return_three_pairs_of_conts_and_data ... ok
+test storage_actions_test::producing_then_persistent_consume_on_same_channel_should_return_cont_and_data ... ok
+test storage_actions_test::producing_then_persistent_consume_then_producing_again_on_same_channel_should_return_cont_for_first_and_second_produce ... ok
+test storage_actions_test::producing_three_times_then_consuming_three_times_should_work ... ok
+test storage_actions_test::producing_three_times_then_doing_persistent_consume_should_work ... ok
+test storage_actions_test::producing_twice_on_same_channel_should_persist_two_pieces_of_data_in_store ... ok
+test storage_actions_test::reset_should_change_the_state_of_the_store_and_reset_the_trie_updates_log ... ok
+test storage_actions_test::revert_to_soft_checkpoint_should_inject_the_event_log ... ok
+test storage_actions_test::revert_to_soft_checkpoint_should_revert_the_state_of_the_store_to_the_given_checkpoint ... ok
+test hot_store_spec::remove_join_when_installed_joins_are_present_should_not_allow_removing_them ... ok
+test hot_store_spec::remove_continuation_when_installed_continuation_is_present_should_not_allow_its_removal has been running for over 60 seconds
+test hot_store_spec::concurrent_coninuation_operations_on_disjoint_channels_should_not_mess_up_the_cache ... ok
+test hot_store_spec::snapshot_should_be_unaffected_by_later_install_continuation ... ok
+test hot_store_spec::remove_continuation_when_installed_continuation_is_present_should_not_allow_its_removal ... ok
+test hot_store_spec::snapshot_should_be_unaffected_by_later_put_continuation ... ok
+test hot_store_spec::put_continuation_when_cache_contains_data_should_read_from_cache_and_add_to_it ... ok
+test hot_store_spec::remove_continuation_when_cache_contains_data_should_read_from_cache_and_remove_continuation_from_loaded_data ... ok
+
+test result: ok. 178 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 182.00s
+
+     Running tests/replay_rspace_tests.rs (target/debug/deps/replay_rspace_tests-c0e95f34f52cc2de)
+
+running 24 tests
+test creating_a_comm_event_with_peek_consume_first_should_replay_correctly ... ok
+test clear_should_empty_the_replay_store_reset_the_replay_event_log_reset_the_replay_trie_updates_log_and_reset_the_replay_data ... ok
+test check_replay_data_should_proceed_if_replay_data_is_empty ... ok
+test check_replay_data_should_throw_error_if_replay_data_contains_elements ... ok
+test an_install_should_be_available_after_resetting_to_a_checkpoint ... ok
+test creating_a_comm_event_with_peek_produce_first_should_replay_correctly ... ok
+test creating_a_comm_event_should_replay_correctly ... ok
+test a_matched_continuation_defined_for_multiple_channels_some_peeked_should_replay_correctly ... ok
+test creating_multiple_comm_events_with_peeking_a_produce_should_replay_correctly ... ok
+test creating_comm_events_on_many_channels_with_peek_should_replay_correctly ... ok
+test picking_n_datums_from_m_waiting_datums_should_replay_correctly ... ok
+test picking_n_continuations_from_m_waiting_continuations_should_replay_correctly ... ok
+test pick_n_continuations_from_m_waiting_continuations_stored_at_two_channels_should_replay_correctly ... ok
+test picking_n_datums_from_m_persistent_waiting_datums_should_replay_correctly ... ok
+test replay_rspace_is_replay_returns_true ... ok
+test picking_n_continuations_from_m_persistent_waiting_continuations_should_replay_correctly ... ok
+test producing_should_return_same_stable_checkpoint_root_hashes ... ok
+test replay_rspace_should_correctly_remove_things_from_replay_data ... ok
+test picking_n_continuations_from_m_persistent_waiting_continuations_while_doing_a_bunch_of_other_junk_should_replay_correctly ... ok
+test reset_to_a_checkpoint_from_a_different_branch_should_work ... ok
+test replay_should_not_allow_for_ambiguous_executions ... ok
+test reset_should_empty_the_replay_store_and_reset_the_replay_trie_updates_log_and_reset_the_replay_data ... ok
+test picking_n_datums_from_m_waiting_datums_while_doing_a_bunch_of_other_junk_should_replay_correctly ... ok
+test peeking_data_stored_at_two_channels_in_100_continuations_should_replay_correctly ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/reporting_rspace_tests.rs (target/debug/deps/reporting_rspace_tests-c1d1fb0f9f6b1888)
+
+running 10 tests
+test concurrent_get_report_and_set_report_phase_do_not_deadlock ... ok
+test get_report_resets_phase_to_unspecified ... ok
+test create_checkpoint_clears_buffers_and_resets_phase ... ok
+test reporting_rspace_should_capture_peeks_in_comm_event ... ok
+test reporting_rspace_should_capture_produce_event_only ... ok
+test events_before_first_phase_call_survive_as_unspecified ... ok
+test reporting_rspace_should_capture_consume_event_only ... ok
+test set_report_phase_tags_segments_in_order ... ok
+test set_report_phase_with_empty_soft_buffer_produces_no_segment ... ok
+test reporting_rspace_should_capture_comm_event_in_soft_report ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/state_walk_tests.rs (target/debug/deps/state_walk_tests-bdfa151cf3be0587)
+
+running 8 tests
+test a_node_that_is_still_missing_after_its_import_is_an_error ... ok
+test missing_data_of_leaves_of_several_kinds_in_a_root_is_requested ... ok
+test data_stored_by_a_checkpoint_counts_as_held ... ok
+test an_unchanged_state_needs_no_request ... ok
+test a_held_node_does_not_hide_its_missing_subtree ... ok
+test only_the_changed_part_of_a_state_is_requested ... ok
+test any_partial_store_is_completed ... ok
+test a_node_shared_by_several_roots_is_requested_once ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.40s
+
+     Running tests/storage_actions_test.rs (target/debug/deps/storage_actions_test-5ee6aae5648e643f)
+
+running 41 tests
+test consume_and_produce_a_match_and_then_checkpoint_should_result_in_an_empty_triestore ... ok
+test clear_should_reset_to_the_same_hash_on_multiple_runs ... ok
+test an_install_should_not_allow_installing_after_a_produce_operation ... ok
+test consuming_on_one_channel_should_persist_continuation_in_store ... ok
+test consuming_and_doing_persistent_produce_should_work ... ok
+test consuming_on_three_channels_should_persist_continuation_in_store ... ok
+test consuming_and_producing_with_non_trivial_matches_should_work ... ok
+test consuming_and_producing_twice_with_non_trivial_matches_should_work ... ok
+test consuming_then_persistent_produce_then_consuming_should_work ... ok
+test consuming_then_producing_on_same_channel_with_peek_should_return_continuation_and_data_and_remove_peeked_data ... ok
+test consuming_then_producing_three_times_on_same_channel_should_return_conts_each_paired_with_distinct_data ... ok
+test create_checkpoint_on_an_empty_store_should_return_the_expected_hash ... ok
+test consuming_on_two_channels_then_producing_on_each_should_return_cont_with_both_data ... ok
+test consuming_then_producing_on_same_channel_with_persistent_flag_should_return_continuation_and_data_and_not_insert_persistent_data ... ok
+test consuming_with_different_pattern_and_channel_lengths_should_error - should panic ... ok
+test consuming_then_producing_three_times_on_same_channel_with_non_trivial_matches_should_return_three_conts_each_paired_with_matching_data ... ok
+test consuming_on_two_channels_then_consuming_on_one_then_producing_on_both_separately_should_return_cont_paired_with_one_data ... ok
+test consuming_then_producing_twice_on_same_channel_with_different_patterns_should_return_cont_with_expected_data ... ok
+test create_soft_checkpoint_should_capture_the_current_state_of_the_store ... ok
+test doing_persistent_produce_and_consuming_twice_should_work ... ok
+test create_checkpoint_should_clear_the_store_contents ... ok
+test doing_persistent_consume_and_producing_multiple_times_should_work ... ok
+test persistent_produce_should_be_available_for_multiple_matches ... ok
+test joined_consume_with_same_channel_given_twice_followed_by_produce_should_not_error ... ok
+test create_soft_checkpoint_should_clear_the_event_log ... ok
+test create_soft_checkpoint_should_create_checkpoints_which_have_separate_state ... ok
+test producing_on_channel_then_consuming_on_that_channel_and_another_then_producing_on_other_channel_should_return_continuation_and_all_data ... ok
+test producing_then_consuming_on_same_channel_with_peek_should_return_continuation_and_data_and_remove_peeked_data ... ok
+test producing_then_consuming_on_same_channel_should_return_continuation_and_data ... ok
+test producing_then_consuming_three_times_on_same_channel_should_return_three_pairs_of_conts_and_data ... ok
+test producing_on_three_channels_then_consuming_once_should_return_cont_and_all_data ... ok
+test producing_then_persistent_consume_on_same_channel_should_return_cont_and_data ... ok
+test producing_then_persistent_consume_then_producing_again_on_same_channel_should_return_cont_for_first_and_second_produce ... ok
+test producing_three_times_then_doing_persistent_consume_should_work ... ok
+test produce_should_persist_data_in_store ... ok
+test producing_twice_on_same_channel_should_persist_two_pieces_of_data_in_store ... ok
+test producing_three_times_then_consuming_three_times_should_work ... ok
+test revert_to_soft_checkpoint_should_revert_the_state_of_the_store_to_the_given_checkpoint ... ok
+test reset_should_change_the_state_of_the_store_and_reset_the_trie_updates_log ... ok
+test revert_to_soft_checkpoint_should_inject_the_event_log ... ok
+test produce_a_bunch_and_then_create_checkpoint_then_consume_on_same_channels_should_result_in_checkpoint_pointing_at_empty_state ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.86s
+
