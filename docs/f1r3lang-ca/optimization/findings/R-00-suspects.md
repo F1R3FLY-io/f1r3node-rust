@@ -89,6 +89,11 @@ matches terms. Each has its own file.
 | 9 | Each conversion rebuilds the theory's label table; every reading is converted | confirmed, part measured | 1 | R-09 |
 | 10 | A guard-charge record is 36 to 39 bytes, 34 of them a hash the event often already holds | confirmed, measured | 3 | R-10 |
 
+Added 2026-12-20, not optimizations: R-11 (a stored term with a binder has
+no read-back) and R-12 (a binder inside a rho pattern hides a typed
+channel). Run-time measurements were added to R-03 and R-05, and the study
+of variants B and C to R-01.
+
 ## The brief's suspects, one by one
 
 - "About 226 bytes per constructor": confirmed. R-01, R-02.
