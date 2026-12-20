@@ -92,4 +92,5 @@ Nothing in the tree yet reports the per-operation COUNTS this survey wants
 evaluations, parse items). The existing apparatus reports times and
 throughput, from real or multi-host runs. OPT-P adds the counter feature
 (below) and in-process workloads W1..W7 that read counts from the workspace;
-times stay on Meredith's hosts.
+times stay on Meredith's hosts. The W1..W7 definitions are in
+[workloads.md](workloads.md).

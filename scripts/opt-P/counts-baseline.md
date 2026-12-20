@@ -1,5 +1,7 @@
 # OPT-P baseline: per-workload counts (from the workspace)
 
+The W1–W7 definitions are in [workloads.md](../../docs/f1r3lang-ca/optimization/workloads.md).
+
 Read in process on the opt-P branch with the counter feature on:
 
 ```
