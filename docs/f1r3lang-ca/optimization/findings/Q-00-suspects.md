@@ -5,10 +5,13 @@ Session Q, 2026-12-20. Base: `f1r3lang-ca/integration` at `6b5996f4`.
 **Every suspect here is read, not run.** A later session on 2026-12-20
 merged `f1r3lang-ca/opt-P` at `fbc77e9e` (Session P's counter API, commit
 `5f5a4804`), added counter call sites in `rspace++` and in `reduce.rs`, and
-applied the manager's rulings on suspects 2, 3, 5, 7 and 9. No workload has
-run, so no count is measured yet. The ranking is by the work per COMM that
-the code path shows, and it can change when counts arrive. Each suspect
-becomes its own file `Q-nn.md` when it has a count.
+applied the manager's rulings on suspects 2, 3, 5, 7 and 9. A third pass
+merged opt-P at `7e9cd2b6` (workloads W1 to W7) and ran them with the
+counters on; suspects 1, 2 and 4 now say what was counted and what is still
+only read. The ranking is by the work per COMM that the code path shows, and
+it can change as counts arrive. Each suspect becomes its own file `Q-nn.md`
+when it has a count. [Q-01](Q-01.md) is a finding about what is charged, not
+a suspect.
 
 This log cites no Glossary anchors. The STE Check and the reference checker
 were not run.
@@ -24,14 +27,25 @@ Suspect 9's part (c) is class 2 by ruling. Suspect 3 is Session S's.
 - **Where.** `rspace++/src/rspace/space_matcher.rs`,
   `extract_data_candidates_using` and `dfs_over_matches`; called for each
   waiting receive from `extract_first_match`.
-- **Path read.** In play a send must be used by the COMM it starts
-  (`send_must_be_used`, ruling R-1). The search still matches each bind's
-  pattern against every datum on the bind's channel, and for each datum that
-  matches it clones the whole datum (`removed_datum: datum.a.clone()`) and its
-  event. The depth-first search then walks every combination and asks at the
-  leaf whether the arriving datum is in it. For a receive with one bind and n
-  stored data, that is n + 1 pattern matches and up to n + 1 clones where one
-  match is enough.
+- **Counted.** W1 and W5 cannot show this suspect. Each COMM of W1 and W5
+  is on its own channel, so no datum waits when a send or a receive arrives.
+  W1 makes 2 matcher calls for each COMM at every size (2 at size 1, 128 at
+  size 64): one pattern probe and one `check_commit`. The workloads that put
+  every send and receive on one channel grow with the square of the size:
+  W4 makes 2, 32 and 512 matcher calls at sizes 1, 4 and 16, which is 2n²,
+  and W6 makes 3, 48 and 768, which is 3n². That is the shape this suspect
+  predicts, a search that grows with what waits on the channel. The counters
+  do not yet say which arrivals make those calls, and datum clones have no
+  counter until Session P's lands.
+- **Still read, not counted.** In play a send must be used by the COMM it
+  starts (`send_must_be_used`, ruling R-1). The search still matches each
+  bind's pattern against every datum on the bind's channel, and for each
+  datum that matches it clones the whole datum (`removed_datum:
+  datum.a.clone()`) and its event. The depth-first search then walks every
+  combination and asks at the leaf whether the arriving datum is in it.
+- **Workload asked for.** One channel with n stored data and one waiting
+  receive that takes one of them, at n of 1, 8 and 64, so that the probes
+  and clones for one send can be read against n.
 - **Proposed.** Fix the arriving datum in each bind on its channel in turn,
   and match stored data only for the other binds. Clone a datum only for the
   chosen candidate.
@@ -44,12 +58,18 @@ Suspect 9's part (c) is class 2 by ruling. Suspect 3 is Session S's.
 - **Where.** `rspace++/src/rspace/guard_pass.rs`, `pass`; then
   `Matcher::check_commit` in `rholang/src/rust/interpreter/matcher/match.rs`,
   called from the search.
-- **Path read.** At an arrival the pass runs the guard on each new candidate
-  to price it, and keeps only the phlo. The search then matches the same
-  patterns again and runs the guard again on the same candidates for the
-  verdict. On a receive's arrival both run over all candidates. The pass also
-  matches every datum on every channel and walks the whole product, although
-  for a send only candidates with the arriving datum are new.
+- **Counted.** On W5 every guarded COMM has 2 guard decisions and 1 guard
+  charge: `guard_eval` is 2 at size 1, 16 at 8, 64 at 32 and 128 at 64. W2
+  is the same. A guarded COMM also has 3 matcher calls where a plain COMM of
+  W1 has 2; the third is the pass's probe of the pattern that the search
+  then probes again. On W6, where all receives wait on one channel, the
+  decisions are 2, 32 and 512 at sizes 1, 4 and 16, which is 2n², for 1, 4
+  and 16 guard charges.
+- **What the count does not say.** `GuardEval` adds the pass and the search
+  together. That one of the two decisions is the pass's and the other the
+  search's is read from the code (the pass runs the guard on each new
+  candidate and keeps only the phlo; the search runs it again for the
+  verdict). Session P's two counters will show the split.
 - **Proposed.** Keep the pass's verdicts for the search of the same arrival,
   where the pass decided the candidate. The search decides for itself any
   candidate the pass did not decide.
@@ -119,7 +139,15 @@ file is not on this branch. The numbers of the suspects below are kept.
   (`storage_cost_consume`, `storage_cost_produce`, `comm_body_copy_bytes`,
   `comm_data_copy_bytes`); `nesting.rs`; `rspace++` `trace/event.rs`
   (`Consume::create`, `Produce::create`); `matcher/match.rs` (`get`).
-- **Path read.** A receive's continuation body is walked whole by: the
+- **Counted.** Only the bytes given to Blake2b have a counter. One COMM of
+  W1, a send of an integer and a receive whose body is one send, hashes
+  2,758 bytes in play at size 1 and 2,762 bytes for each COMM at size 64
+  (176,782 in all). One guarded COMM of W5 hashes 3,319 bytes at size 1. The
+  counter does not say which hashes these are, so it does not show a term
+  hashed twice. Walks by `encoded_len`, the nesting probe and the
+  serialiser, and clones of a continuation, have no counter; Session P's
+  clone counters will cover the clones.
+- **Still read, not counted.** A receive's continuation body is walked whole by: the
   nesting check, the storage cost, the event hash (which also serialises it),
   and then at its COMM by the storage refund, the copy cost, the body's seal
   facts, and three clones (`ProduceCandidate`, the `wk` built in
@@ -318,6 +346,41 @@ file is not on this branch. The numbers of the suspects below are kept.
   from the continuation, for each waiting receive at each arrival.
 - `self.space.is_replay().await` is a boxed call after every operation.
 
+## Counts
+
+Session P's workloads at `7e9cd2b6`, run in the session workspace on this
+branch, debug build:
+
+```
+cargo test -p rholang --features "f1r3lang-ddl shared/perf-counters" \
+  --test opt_workloads -- --ignored --nocapture baseline
+```
+
+The harness reads the counters around play's evaluation only. Replay and
+the checkpoint are not in these counts, so suspect 5 has none. The lock
+count includes the charge path's locks.
+
+| W | size | COMMs | guard charges | matcher_call | guard_eval | store_read | store_write | lock_acquire | bytes_hashed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| W1 | 1 | 1 | 0 | 2 | 0 | 3 | 3 | 60 | 2,758 |
+| W1 | 8 | 8 | 0 | 16 | 0 | 24 | 24 | 382 | 22,064 |
+| W1 | 64 | 64 | 0 | 128 | 0 | 192 | 192 | 2,958 | 176,782 |
+| W5 | 1 | 1 | 1 | 3 | 2 | 3 | 3 | 65 | 3,319 |
+| W5 | 8 | 8 | 8 | 24 | 16 | 24 | 24 | 422 | 26,552 |
+| W5 | 64 | 64 | 64 | 192 | 128 | 192 | 192 | 3,278 | 212,686 |
+| W4 | 1 | 1 | 0 | 2 | 0 | 13 | 3 | 92 | 4,043 |
+| W4 | 4 | 4 | 0 | 32 | 0 | 46 | 12 | 305 | 14,186 |
+| W4 | 16 | 16 | 0 | 512 | 0 | 178 | 48 | 1,157 | 54,764 |
+| W6 | 1 | 1 | 1 | 3 | 2 | 17 | 3 | 103 | 5,423 |
+| W6 | 4 | 4 | 4 | 48 | 32 | 86 | 12 | 376 | 19,706 |
+| W6 | 16 | 16 | 16 | 768 | 512 | 722 | 48 | 1,828 | 76,844 |
+
+W1 and W5 were asked for. W4 and W6 are in the same run and are given
+because they are the only workloads with a backlog on one channel. A plain
+COMM of W1 takes about 46 lock acquisitions (2,958 for 64); that count is for
+suspects 6 and 9 and is not broken down yet. W6's store reads also grow
+faster than its size (17, 86, 722); Session S has that path.
+
 ## Found while reading
 
 - **A COMM can commit on a candidate whose guard the pass never priced.**
@@ -325,9 +388,8 @@ file is not on this branch. The numbers of the suspects below are kept.
   channel take the same datum. `space_matcher::dfs_over_matches` allows it
   when the datum is persistent. For `for (x <- c & y <- c where ...)` and a
   persistent datum on `c`, the search can decide the guard on a candidate
-  that no pass ran, and the guard payer is not charged for that work. This is
-  a question of what is charged, so it needs a ruling. It is read, not run,
-  and this session did not look at what replay does with such a COMM.
+  that no pass ran, and the guard payer is not charged for that work. It is
+  written up in [Q-01](Q-01.md) for Session P to confirm or refute.
 
 ## Counters
 
@@ -340,7 +402,7 @@ Call sites use `shared::rust::perf_counters` and need the feature
 | `GuardEval` | `guard_pass.rs`: each `guard_work` that returns work. `space_matcher.rs` (`extract_first_match`) and `rspace/ops_consume.rs` (`locked_consume`): each `check_commit` for a receive that has a guard size. |
 | `StoreRead` | `hot_store.rs`: `get_continuations_arc`, `get_data_arc`, `get_data_at`, `get_joins`. One for each read, whether the hot store or history serves it. |
 | `StoreWrite` | `hot_store.rs`: `put_`, `install_` and `remove_` of continuations, data and joins. |
-| `LockAcquire` | `striped_locks.rs`: each stripe. `hot_store.rs`: each shard lock of `ShardedMap` and the checkpoint lock. `reduce.rs`: the deferred-dispatch queue, `trapped_gprivates`, `funding`, `merge_chs`, `deploy_data`. |
+| `LockAcquire` | `striped_locks.rs`: each stripe. `hot_store.rs`: each shard lock of `ShardedMap` and the checkpoint lock. `reduce.rs`: the deferred-dispatch queue, `trapped_gprivates`, `funding`, `merge_chs`, `deploy_data`. `accounting/mod.rs`: the cost state, the credits and the cost log in `charge`, `push_log`, `get` and `set`. `accounting/comm_ledger.rs`: each lock of the ledger. |
 | `BytesHashed` | `hashing/blake2b256_hash.rs`, `Blake2b256Hash::new`: every Blake2b-256 hash made by `rspace++`, the history trie's included. |
 
 What was checked in the session workspace:
@@ -349,15 +411,16 @@ What was checked in the session workspace:
   `--features shared/perf-counters`: both pass.
 - `cargo test -p rspace_plus_plus --lib`, feature off and feature on: 211
   passed, 1 ignored, both ways.
-- `rholang` was **not compiled**. The workspace has no `protoc`, and the
-  install was refused. The edit to `reduce.rs` is ten statements of the form
-  that compiles in `rspace++`; `rustfmt` parses the file. It is its own
-  commit so that it can be reverted alone. Someone must run
-  `cargo check -p rholang` with the feature off and on before the branch is
-  merged anywhere.
+- `rholang` now builds here, with the `protoc` of `grpcio-tools`
+  (libprotoc 35.1). `cargo check -p rholang` passes with the feature off.
+  The workload test builds with `f1r3lang-ddl` and `shared/perf-counters`,
+  and its seven correctness tests pass. The manager compiled `297fdf58` with
+  the counters off and on and ran four guard and seal specs.
+- Not run here: the rest of the `rholang` test set, and any `casper` test.
 
-What the published counters cannot tell apart. Each line is a request to
-Session P for a counter, or a note that a suspect stays uncounted.
+What the published counters cannot tell apart. Session P is adding counters
+for the guard split, the clones, the history reads and the charges; the
+others stay uncounted.
 
 - `GuardEval` by pass and by search (suspect 2).
 - Clones of a datum and of a continuation, and bytes cloned (suspects 1, 4,
@@ -369,8 +432,6 @@ Session P for a counter, or a note that a suspect stays uncounted.
 - Structural hash passes over a channel by the store's maps (suspect 6).
   `BytesHashed` counts Blake2b only.
 - Elements moved and lists copied by a put or a removal (suspect 8).
-- Charges made, and the locks of `CostManager::charge` and of the COMM
-  ledger (suspect 9). Those sites are in `rholang` accounting, outside
-  "`rspace++` and the reducer"; say if they are Session Q's.
+- Charges made (suspect 9). The locks of the charge path are now counted.
 - Metrics calls and clock reads executed (suspect 10).
 - The `DashMap` history caches lock inside the map and are not counted.
