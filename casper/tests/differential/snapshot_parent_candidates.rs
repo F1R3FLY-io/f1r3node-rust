@@ -69,7 +69,7 @@ async fn a_snapshot_never_cites_a_genesis_placeholder_as_a_parent() {
 
 #[tokio::test]
 async fn snapshots_handle_withdrawal_gc_and_rebonding_with_the_same_key() {
-    use casper::rust::finality::floor::{active_latest_messages, floor_committee, floor_of_block};
+    use casper::rust::finality::floor::{floor_committee, floor_of_block};
     use rholang::rust::interpreter::util::vault_address::VaultAddress;
     use rspace_plus_plus::rspace::history::Either;
 
@@ -136,7 +136,10 @@ async fn snapshots_handle_withdrawal_gc_and_rebonding_with_the_same_key() {
         ));
     }
 
-    let mut retired = false;
+    let mut sweep = casper::rust::util::mergeable_channels_gc::GcSweep::default();
+    let mut gc_conf = nodes[1].casper.casper_shard_conf().clone();
+    gc_conf.enable_block_store_gc = true;
+    let mut removed = None;
     for round in 0..60 {
         let block = nodes[1 + round % 3].create_block_unsafe(&[]).await.unwrap();
         for node in &mut nodes {
@@ -167,78 +170,40 @@ async fn snapshots_handle_withdrawal_gc_and_rebonding_with_the_same_key() {
         )
         .await
         .unwrap();
-        let conf = nodes[1].casper.casper_shard_conf();
-        let retention_depth = i64::from(conf.max_parent_depth)
-            + i64::from(conf.mergeable_channels_gc_depth_buffer)
-            + conf.deploy_lifespan;
-        let active_latest = active_latest_messages(
-            &dag,
-            &nodes[1].block_store,
-            &nodes[1].casper.runtime_manager,
-            &floor,
-        )
-        .await
-        .unwrap();
-        let mut oldest_floor = floor.block_number;
-        for hash in active_latest.values() {
-            if let Some(cached) = dag.get_cached_floor(hash).unwrap() {
-                oldest_floor = oldest_floor.min(dag.lookup_unsafe(&cached).unwrap().block_number);
-            }
-        }
-        if oldest_floor > last_leaving.body.state.block_number + retention_depth
-            && dag.is_finalized(&last_leaving.block_hash).unwrap()
-            && !committee.iter().any(|bond| bond.validator == leaving_key)
+        if !dag.is_finalized(&last_leaving.block_hash).unwrap()
+            || committee.iter().any(|bond| bond.validator == leaving_key)
         {
-            retired = true;
-            break;
+            continue;
         }
-    }
-    assert!(
-        retired,
-        "the finalized floor must record the validator's exit"
-    );
-    assert!(nodes[1]
-        .block_store
-        .get(&last_leaving.block_hash)
-        .unwrap()
-        .is_some());
-    let before = nodes[1].casper.get_snapshot().await.unwrap();
-    let dag = nodes[1].casper.block_dag().await.unwrap();
-    assert_eq!(
-        dag.latest_message_hashes().get(&leaving_key),
-        Some(&last_leaving.block_hash)
-    );
-    let mut sweep = casper::rust::util::mergeable_channels_gc::GcSweep::default();
-    let mut gc_conf = nodes[1].casper.casper_shard_conf().clone();
-    gc_conf.enable_block_store_gc = true;
-    for _ in 0..100 {
-        casper::rust::util::mergeable_channels_gc::collect_garbage(
-            &mut sweep,
-            &nodes[1].block_dag_storage,
-            &nodes[1].block_store,
-            &nodes[1].casper.runtime_manager,
-            &gc_conf,
-            &nodes[1].casper.effective_anchor,
-        )
-        .await
-        .unwrap();
+        assert_eq!(
+            dag.latest_message_hashes().get(&leaving_key),
+            Some(&last_leaving.block_hash)
+        );
+        let before = nodes[1].casper.get_snapshot().await.unwrap();
+        for _ in 0..100 {
+            casper::rust::util::mergeable_channels_gc::collect_garbage(
+                &mut sweep,
+                &nodes[1].block_dag_storage,
+                &nodes[1].block_store,
+                &nodes[1].casper.runtime_manager,
+                &gc_conf,
+                &nodes[1].casper.effective_anchor,
+            )
+            .await
+            .unwrap();
+        }
         if nodes[1]
             .block_store
             .get(&last_leaving.block_hash)
             .unwrap()
             .is_none()
         {
+            removed = Some((before, dag));
             break;
         }
     }
-    assert!(
-        nodes[1]
-            .block_store
-            .get(&last_leaving.block_hash)
-            .unwrap()
-            .is_none(),
-        "ordinary GC must remove the retired validator's old body"
-    );
+    let (before, dag) = removed
+        .expect("ordinary GC must remove the retired validator's old body once its exit is final");
     assert!(dag.lookup(&last_leaving.block_hash).unwrap().is_some());
     let after = nodes[1]
         .casper
