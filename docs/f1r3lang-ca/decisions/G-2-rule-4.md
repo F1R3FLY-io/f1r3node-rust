@@ -384,3 +384,33 @@ them. Both are open.
   `Scalar` and now compile.
 - `sort_check_spec.rs`: one test for the bare-ground refusal, 17 sorts by
   4 places.
+
+### d and TD-42: the receiving side (`bind_holes` in `sort_check.rs`)
+
+A pattern hole whose sort is **written** binds by that sort:
+
+- written at one of the 15 scalar names or `F1r3langProc`: the variable
+  is an ordinary rho value (`a + 1`, `p`, `c!(p)`);
+- written at `F1r3langTerm` (TD-42): the variable carries a mark of its
+  own. It may be used in code and may fill a hole; it is refused under
+  rule 5 anywhere inside the payload of a send on an untyped channel.
+  This is a second mark, not the one built for `match` and `let`: that
+  one must not fill a hole (a process leaf may not mention a typed
+  channel), this one may;
+- otherwise, as before, a variable bound to a term of the theory.
+
+The sort check can go by the written name because the reserved names
+mean the same in every theory. The theory check still reads the pattern
+and refuses a written sort that does not fit the position.
+
+**Limits.** The sort must be written in the pattern's hole: an unsorted
+hole at an `Int` position, or a hole at an alias sort, still binds a
+term variable, and `a + 1` is then rule 4. Lifting that needs the theory
+in the sort check, or a second note passed to the theory check; not
+built. A variable bound at `F1r3langTerm` that fills a hole reaches the
+theory check as a rho variable, where `F1r3langTerm` is "not built yet".
+A scalar-bound variable that fills a hole again is tested again when the
+term is built, which it does not need.
+
+Tests: two in `sort_check_spec.rs`; one in `f1r3lang_ground_fill.rs`
+that receives `c(${a:Int})`, sends `a + 1`, and finds 7.

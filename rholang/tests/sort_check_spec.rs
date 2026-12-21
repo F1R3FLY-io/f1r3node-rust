@@ -1044,3 +1044,29 @@ fn a_bare_ground_value_as_the_whole_term_is_refused_by_name() {
     passes("new s : T in { for(@T:X`${x}` <- s) { s!(T:X`${x}`) } }");
     passes("new s : T in { s!(T:Flag`yes`) }");
 }
+
+#[test]
+fn a_variable_bound_by_a_pattern_hole_written_at_a_ground_sort_is_a_rho_value() {
+    passes("new s : T, c in { for(@T:X`f(${a:Int})` <- s) { c!(a + 1) } }");
+    passes("new s : T, c in { for(@T:X`g(${p:F1r3langProc})` <- s) { p | c!(p) | c!(*@p) } }");
+    passes("new s : T, c in { for(@T:X`f(${a:Int})` <- s) { s!(T:X`f(${a:Int})`) } }");
+    assert_eq!(
+        rule("new s : T, c in { for(@T:X`f(${a})` <- s) { c!(a + 1) } }"),
+        4
+    );
+    assert_eq!(
+        rule("new s : T, c in { for(@T:X`f(${a:Elem})` <- s) { c!(a) } }"),
+        4
+    );
+}
+
+#[test]
+fn a_variable_bound_by_a_pattern_hole_at_the_element_sort_is_marked() {
+    let (number, channel, _) =
+        rejected("new s : T, c in { for(@T:X`h(${e:F1r3langTerm})` <- s) { c!(e) } }");
+    assert_eq!((number, channel.as_str()), (5, "c"));
+    let (number, channel, _) =
+        rejected("new s : T, c in { for(@T:X`h(${e:F1r3langTerm})` <- s) { c!([1, e]) } }");
+    assert_eq!((number, channel.as_str()), (5, "c"));
+    passes("new s : T, c in { for(@T:X`h(${e:F1r3langTerm})` <- s) { s!(T:X`h(${e:F1r3langTerm})`) } }");
+}

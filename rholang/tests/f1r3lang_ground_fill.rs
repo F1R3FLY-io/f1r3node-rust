@@ -191,3 +191,31 @@ async fn a_value_through_a_hole_is_tested_and_stored_as_the_written_value() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_variable_bound_by_a_pattern_hole_at_a_ground_sort_is_the_rho_value() {
+    with_runtime("ground-fill-", |runtime| async move {
+        let installed = run(
+            &runtime,
+            &install_deploy("GroundsInt", &grounds("Int", "i64")),
+            1,
+        )
+        .await;
+        assert!(installed.is_empty(), "{installed:?}");
+        let errors = run(
+            &runtime,
+            "new s : GroundsInt in { \
+             for (@GroundsInt:E`c(${a:Int})` <- s) { @\"sum\"!(a + 1) } | \
+             match 6 { v => s!(GroundsInt:E`c(${v})`) } }",
+            2,
+        )
+        .await;
+        assert!(errors.is_empty(), "{errors:?}");
+        let sums = sent_on(&runtime, "sum").await;
+        let written = run(&runtime, "@\"seven\"!(7)", 3).await;
+        assert!(written.is_empty(), "{written:?}");
+        assert_eq!(sums, sent_on(&runtime, "seven").await);
+        assert_eq!(sums.len(), 1);
+    })
+    .await;
+}

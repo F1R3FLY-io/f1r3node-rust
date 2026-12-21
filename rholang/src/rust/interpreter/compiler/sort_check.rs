@@ -64,6 +64,7 @@ enum Sort {
     /// declared at a theory.
     Rho,
     Reaching,
+    Element,
     /// A channel declared `new s : path`.
     Channel { path: String },
     /// A variable bound to a term of `theory`. `ty` is the term's type when
@@ -351,7 +352,7 @@ impl<'a> Checker<'a> {
                         hole.span,
                     ))
                 }
-                Sort::Rho => {}
+                Sort::Rho | Sort::Element => {}
                 Sort::Reaching => {
                     return Err(violation(
                         5,
@@ -779,6 +780,20 @@ impl<'a> Checker<'a> {
     fn rho_use(&self, id: &Id<'a>, span: SourceSpan, mode: Mode<'_>) -> Checked {
         match self.sort_of(id.name) {
             Sort::Rho => Ok(()),
+            Sort::Element => match mode {
+                Mode::Code => Ok(()),
+                Mode::Payload(channel) => Err(violation(
+                    5,
+                    channel,
+                    NO_CHANNEL,
+                    format!(
+                        "variable `{}` is bound to an element taken out of a term and is used \
+                         inside the payload of a send on the untyped channel `{channel}`",
+                        id.name
+                    ),
+                    span,
+                )),
+            },
             Sort::Reaching => match mode {
                 Mode::Code => Ok(()),
                 Mode::Payload(channel) => Err(violation(
@@ -881,7 +896,7 @@ impl<'a> Checker<'a> {
             ))
         };
         let named = |id: &Id<'a>, at: SourceSpan| match self.sort_of(id.name) {
-            Sort::Rho | Sort::Reaching => Ok(()),
+            Sort::Rho | Sort::Reaching | Sort::Element => Ok(()),
             Sort::Term { theory, .. } => refused(
                 &theory,
                 format!("`{}`, a variable bound to a term of `{theory}`,", id.name),
@@ -960,7 +975,7 @@ impl<'a> Checker<'a> {
                 name: "_".to_string(),
             }),
             Name::NameVar(Var::Id(id)) => match self.sort_of(id.name) {
-                Sort::Rho | Sort::Reaching => Ok(Subject::Untyped {
+                Sort::Rho | Sort::Reaching | Sort::Element => Ok(Subject::Untyped {
                     name: id.name.to_string(),
                 }),
                 Sort::Channel { path } => match mode {
@@ -1096,7 +1111,7 @@ impl<'a> Checker<'a> {
                     format!("typed channel `{}` is sent on `{channel}`", id.name),
                     input.span,
                 )),
-                Sort::Rho | Sort::Reaching => Err(violation(
+                Sort::Rho | Sort::Reaching | Sort::Element => Err(violation(
                     4,
                     channel,
                     path,
@@ -1751,16 +1766,20 @@ fn top_is_a_constructor(term: &ForeignTerm<'_>, rule: u8) -> Checked {
 fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) -> Checked {
     top_is_a_constructor(term, 4)?;
     for hole in &term.holes {
-        bound.push((
-            hole_variable(term, hole)?,
-            Sort::Term {
+        let sort = match hole_parts(hole.name).1 {
+            Some(ELEMENT_SORT) => Sort::Element,
+            Some(written) if GROUND_SORTS.contains(&written) => Sort::Rho,
+            _ => Sort::Term {
                 theory: term.selector.name.to_string(),
                 ty: None,
             },
-        ));
+        };
+        bound.push((hole_variable(term, hole)?, sort));
     }
     Ok(())
 }
+
+const ELEMENT_SORT: &str = "F1r3langTerm";
 
 /// The variable a hole names. A hole holds one Rholang identifier and
 /// nothing else; spaces around it are allowed.
