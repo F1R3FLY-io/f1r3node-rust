@@ -120,7 +120,7 @@ impl Compiler {
                     let proc = procs.into_iter().next().unwrap();
                     // Before elaboration and normalization, so that it runs
                     // ahead of the two "not yet checked" refusals.
-                    super::sort_check::check(&proc)?;
+                    let notes = super::sort_check::check_noting(&proc)?;
                     let proc = if super::normalizer::cost_accounting::elaborate::current()
                         .is_some_and(|e| e.pass)
                     {
@@ -128,13 +128,16 @@ impl Compiler {
                     } else {
                         proc
                     };
-                    #[cfg(feature = "f1r3lang-ddl")]
-                    let normalized = super::theory_check::with_source(&preprocessed_source, || {
-                        Self::normalize_term(proc, normalizer_env, &parser)
-                    });
-                    #[cfg(not(feature = "f1r3lang-ddl"))]
-                    let normalized = Self::normalize_term(proc, normalizer_env, &parser);
-                    normalized
+                    super::sort_check::with_notes(notes, || {
+                        #[cfg(feature = "f1r3lang-ddl")]
+                        let normalized =
+                            super::theory_check::with_source(&preprocessed_source, || {
+                                Self::normalize_term(proc, normalizer_env, &parser)
+                            });
+                        #[cfg(not(feature = "f1r3lang-ddl"))]
+                        let normalized = Self::normalize_term(proc, normalizer_env, &parser);
+                        normalized
+                    })
                 } else {
                     Err(InterpreterError::ParserError(format!(
                         "Expected single process, got {}",

@@ -7,6 +7,50 @@ does not edit the reducer.
 This file cites no Glossary anchors. The STE Check and the reference
 checker were not run.
 
+## Built, and a correction (21 December, later)
+
+**Built by Session Q** on `f1r3lang-ca/G-4-element-check` at `83c9ca78`
+as the method `^elementGround`. I read its walk and its decision record
+against this file and it is what this file asks for. Three points:
+
+- **A path map.** This file says "each path and then its value". That was
+  wrong about the stored form: `EPathMap` is one list of values. Q walks
+  that list in stored order. That is the right reading.
+- **A list whose head is a term's tag with a reserved label** (a binder
+  leaf, a bound-variable leaf) is neither case 1 nor clearly case 3 in the
+  text below. Q walks it as a collection, so it passes and its tag costs
+  one visit. Better: the head being any term tag makes it the term's own
+  structure, passed whole and not walked. It changes a count of 1 and
+  nothing else.
+- **A zipper holds a path map** (`EZipper.pathmap`). It is passed whole,
+  as specified.
+
+**The template** is `element_checked` in `f1r3lang_ground.rs`: the call
+around the hole's variable, 50 bytes. Run against Q's method with Q's
+files borrowed for one uncommitted run: the stored term is byte for byte
+the term without the call; a list of three elements, one of them a list of
+one, costs 14 phlo more than without the call (10 for the method call, 4
+visits); a `^nog` element fails with the text. It is not wired into the
+theory check yet. Ruled (TD-46): it is wired at every position of sort
+`F1r3langTerm`, with the fill, when the pin moves.
+
+**Correction: the case this check is for cannot happen today, and the
+marker would not show it if it could.** Run on this branch:
+
+- A hole under a binder is refused, in a pattern and in a term in use
+  ("hole 0 is under a binder"). So no term can be taken from under a
+  binder, and none can be put under one.
+- The marker does not record an escaping bound variable. In
+  `lam x . lam y . mark(x)` the inner `lam y . mark(x)` and `mark(x)` are
+  stored with `^gnd`.
+
+So every stored term is closed, every constructor node carries `^gnd`,
+and the check cannot fail on a value a deploy can make from source. It is
+a guard for the day a hole may stand under a binder; on that day the
+marker must first be made to say what the check reads. What I wrote here
+and in the G-1 record ("a pattern that looks under a binder binds such a
+term") was read, not run, and was wrong.
+
 ## The rulings it serves
 
 - A collection in a term is opaque and is ground by its sort.
@@ -81,11 +125,9 @@ visited; its elements are counted as they are visited.
   out the walk stops there, as any other reduction does.
 - When an element fails, the elements before it and the failing one have
   been charged, and no more.
-- The top value V is not counted by this reading. **This is my reading of
-  TD-43** ("each element and each nested collection visited"); if a
-  nested collection is to be counted twice, once as an element and once
-  as a collection, or V itself is to be counted, the count changes and
-  nothing else.
+- The top value V is not counted. The manager confirmed this reading of
+  TD-43 on 2026-12-21: each value below the top once; a nested collection
+  once, as an element; the top value not at all.
 
 ## Bounds
 

@@ -24,8 +24,8 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 };
 use rholang::rust::interpreter::f1r3lang_ddl::reflect_receive_pattern_with;
 use rholang::rust::interpreter::f1r3lang_ground::{
-    is_ground_child, is_scalar, node, scalar_par, scalar_term, term_scalar, written,
-    written_value, WrittenScalar,
+    element_checked, is_ground_child, is_scalar, node, scalar_par, scalar_term, term_scalar,
+    written, written_value, WrittenScalar, ELEMENT_GROUND_METHOD,
 };
 use rholang::rust::interpreter::f1r3lang_oslf::stored_term;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -220,6 +220,29 @@ fn true_and_false_are_different_stored_terms() {
     let stored = |value: bool| node(LABEL, "Flag", vec![scalar_par(ExprInstance::GBool(value))]);
     assert_ne!(stored(true).encode_to_vec(), stored(false).encode_to_vec());
     assert_ne!(stored_term(LABEL, &stored(true)), stored_term(LABEL, &stored(false)));
+}
+
+#[test]
+fn the_element_check_is_a_call_around_the_holes_variable_with_its_free_variables() {
+    let variable = models::rust::utils::new_boundvar_par(3, models::create_bit_vector(&[3]), false);
+    let checked = element_checked(variable.clone());
+    let [expr] = checked.exprs.as_slice() else {
+        panic!("one expression");
+    };
+    let Some(ExprInstance::EMethodBody(call)) = expr.expr_instance.as_ref() else {
+        panic!("a method call");
+    };
+    assert_eq!(call.method_name, ELEMENT_GROUND_METHOD);
+    assert_eq!(call.method_name, "^elementGround");
+    assert_eq!(call.target.as_ref(), Some(&variable));
+    assert!(call.arguments.is_empty());
+    assert_eq!(call.locally_free, variable.locally_free);
+    assert_eq!(checked.locally_free, variable.locally_free);
+    assert!(!is_scalar(&checked) && !is_ground_child(LABEL, &checked));
+
+    let above = node(LABEL, "Box", vec![checked.clone()]);
+    assert_eq!(above.locally_free, variable.locally_free);
+    assert_eq!(checked.encoded_len(), 50);
 }
 
 fn theory(source: &str) -> InstalledTheory {
@@ -652,6 +675,37 @@ fn a_written_scalar_is_the_value_rholang_makes_of_its_text() {
 }
 
 #[test]
+fn a_text_that_makes_rholangs_compiler_panic_is_refused_by_its_text_and_kind() {
+    for written in ["1p65536", "1p4000000000"] {
+        let result = written_value("FixedPoint", written);
+        assert!(
+            matches!(&result, Err(why)
+                if why.contains(&format!("`{written}`")) && why.contains("FixedPoint")),
+            "{result:?}"
+        );
+    }
+    assert_eq!(
+        written_value("FixedPoint", "1p2"),
+        Ok(scalar_par(ExprInstance::GFixedPoint(GFixedPoint {
+            unscaled: vec![100],
+            scale: 2,
+        }))),
+        "the next value on the thread is read as before"
+    );
+    let lits = theory(LITS);
+    let filled = reflect_receive_pattern_with(
+        &lits,
+        &GroundTerm::new("Flag", vec![hole("#1")]),
+        &[],
+        &[slot("#1", "FixedPoint", "1p65536")],
+    );
+    assert!(
+        matches!(&filled, Err(why) if why.contains("`1p65536`") && why.contains("FixedPoint")),
+        "{filled:?}"
+    );
+}
+
+#[test]
 fn a_slot_is_filled_with_the_written_value_and_the_term_is_what_a_hole_would_store() {
     let lits = theory(LITS);
     let label = lits.label();
@@ -722,6 +776,96 @@ fn a_slot_is_filled_with_the_written_value_and_the_term_is_what_a_hole_would_sto
         &[slot("#1", "Bool", "true")],
     );
     assert!(matches!(&twice, Err(why) if why.contains("two places")), "{twice:?}");
+}
+
+fn elements_of(par: &Par) -> Vec<Par> {
+    match par.exprs.first().and_then(|expr| expr.expr_instance.as_ref()) {
+        Some(ExprInstance::EListBody(list)) => list.ps.clone(),
+        _ => panic!("not a list: {par:?}"),
+    }
+}
+
+fn label_of_tag(par: &Par) -> String {
+    let [unforgeable] = par.unforgeables.as_slice() else {
+        panic!("not a tag: {par:?}");
+    };
+    let Some(UnfInstance::GPrivateBody(private)) = unforgeable.unf_instance.as_ref() else {
+        panic!("not a tag: {par:?}");
+    };
+    let text = String::decode(private.id.as_slice()).expect("a tag's text");
+    parse_reflected_tag(&text).expect("a tag").1.to_string()
+}
+
+#[tokio::test]
+async fn a_hole_under_a_binder_is_refused_in_a_pattern_and_in_a_term_in_use() {
+    with_runtime("ground-leaves-", |runtime| async move {
+        assert!(run(&runtime, &install_deploy("Binders", BINDERS), 1).await.is_empty());
+        for (index, program) in [
+            "new s : Binders in { for (@Binders:Proc`lam x . ${b}` <- s) { Nil } }",
+            "new s : Binders in { for (@Binders:Proc`lam x . mark(${b})` <- s) { Nil } }",
+            "new s : Binders, o : Binders in { \
+             for (@Binders:Proc`mark(${b})` <- s) { o!(Binders:Proc`lam x . ${b}`) } }",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let errors = run(&runtime, program, 2 + index as u8).await;
+            assert!(
+                matches!(errors.as_slice(), [error] if error.contains("is under a binder")),
+                "{program}: {errors:?}"
+            );
+        }
+        let errors = run(
+            &runtime,
+            "new s : Binders, o : Binders in { \
+             for (@Binders:Proc`mark(${b})` <- s) { o!(Binders:Proc`mark(${b})`) } }",
+            9,
+        )
+        .await;
+        assert!(errors.is_empty(), "a hole under no binder is taken: {errors:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_term_with_a_bound_variable_that_escapes_it_is_stored_marked_ground() {
+    with_runtime("ground-leaves-", |runtime| async move {
+        assert!(run(&runtime, &install_deploy("Binders", BINDERS), 1).await.is_empty());
+        let errors = run(
+            &runtime,
+            "new s : Binders in { s!(Binders:Proc`lam x . lam y . mark(x)`) }",
+            2,
+        )
+        .await;
+        assert!(errors.is_empty(), "{errors:?}");
+        let stored: Vec<Par> = runtime
+            .get_hot_changes()
+            .await
+            .into_values()
+            .flat_map(|row| row.data)
+            .flat_map(|datum| datum.a.pars)
+            .filter(|par| theory_label_in(par).is_some())
+            .collect();
+        let [outer] = stored.as_slice() else {
+            panic!("one stored term, found {}", stored.len());
+        };
+        let label = theory_label_in(outer).expect("the theory of the term");
+        let ground = ground_marker_tag_par(&label, true);
+
+        let outer = elements_of(outer);
+        assert_eq!(label_of_tag(&outer[0]), "Lam");
+        assert_eq!(outer[1], ground);
+        let inner = elements_of(&outer[3]);
+        assert_eq!(label_of_tag(&inner[0]), "Lam");
+        assert_eq!(inner[1], ground, "lam y . mark(x), with x bound outside it");
+        let mark = elements_of(&inner[3]);
+        assert_eq!(label_of_tag(&mark[0]), "Mark");
+        assert_eq!(mark[1], ground, "mark(x), with x bound outside it");
+        let variable = elements_of(&mark[2]);
+        assert_eq!(variable.len(), 1);
+        assert_eq!(label_of_tag(&variable[0]), "^dynamic-bound:1");
+    })
+    .await;
 }
 
 async fn stored_under(runtime: &RhoRuntimeImpl, label: &str) -> Vec<Par> {
