@@ -224,6 +224,7 @@ thread_local! {
 
 pub fn with_notes<R>(
     notes: Notes,
+    unsettled_refuse: bool,
     f: impl FnOnce() -> Result<R, InterpreterError>,
 ) -> Result<R, InterpreterError> {
     struct Restore(Option<Notes>);
@@ -237,8 +238,8 @@ pub fn with_notes<R>(
     let _restore = Restore(Some(NOTES.with(|cell| cell.replace(notes))));
     let done = f()?;
     match NOTES.with(|cell| cell.borrow().rho_uses.first().cloned()) {
-        Some(used) => Err(used.refused_under_rule_4()),
-        None => Ok(done),
+        Some(used) if unsettled_refuse => Err(used.refused_under_rule_4()),
+        _ => Ok(done),
     }
 }
 
