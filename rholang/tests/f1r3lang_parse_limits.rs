@@ -6,9 +6,12 @@ use std::time::Instant;
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, parse_for_limit_tests, parse_term_template_readings_of, theory_install_outcome,
+    category, parse_for_limit_tests, parse_term_template_readings_of, unadmitted_theory_for_tests,
     InstalledTheory, ParserImageCache, RuntimeTemplateHole, RuntimeTemplatePiece, DISTINCT_PARSES,
     PARSE_LIMIT, PARSE_UNITS_PER_BYTE, TERM_BODY_BYTES,
+};
+use rholang::rust::interpreter::f1r3lang_theory_store::{
+    theory_name_channel, theory_name_datum, theory_value_channel, theory_value_datum,
 };
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -22,7 +25,8 @@ const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
 const UNLIMITED: u32 = 10_000_000;
 
 fn image(name: &str, source: &str) -> Arc<InstalledTheory> {
-    let stored = theory_install_outcome(name, source.as_bytes()).expect("the theory elaborates");
+    let stored =
+        unadmitted_theory_for_tests(name, source.as_bytes()).expect("the theory elaborates");
     ParserImageCache::new().image(&stored).expect("an image")
 }
 
@@ -260,13 +264,26 @@ async fn evaluate(runtime: &RhoRuntimeImpl, source: &str) -> EvaluateResult {
         .expect("evaluation runs")
 }
 
-fn install_deploy(name: &str, source: &str) -> String {
-    let hex: String = source.bytes().map(|byte| format!("{byte:02x}")).collect();
-    format!(
-        r#"new install(`rho:f1r3lang:theory:install`), ack in {{
-             install!("{name}", "{hex}".hexToBytes(), *ack) | for (@r <- ack) {{ @"installed"!(r) }}
-           }}"#
-    )
+async fn plant(runtime: &RhoRuntimeImpl, name: &str, source: &str) {
+    let theory = unadmitted_theory_for_tests(name, source.as_bytes()).expect("it elaborates");
+    runtime.cost.set(Cost::unsafe_max());
+    let space = &runtime.reducer.space;
+    space
+        .produce(
+            theory_value_channel(&theory.hash),
+            theory_value_datum(&theory),
+            false,
+        )
+        .await
+        .expect("the value is stored");
+    space
+        .produce(
+            theory_name_channel(name),
+            theory_name_datum(name, &theory.hash),
+            false,
+        )
+        .await
+        .expect("the name is bound");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -274,8 +291,7 @@ async fn through_a_deploy_both_terms_are_deploy_errors_naming_the_term_and_the_l
     let mut shown = Vec::new();
     let slot = &mut shown;
     with_runtime("parse-limits-", |runtime| async move {
-        let installed = evaluate(&runtime, &install_deploy("SystemF", SYSTEM_F)).await;
-        assert!(installed.errors.is_empty(), "{:?}", installed.errors);
+        plant(&runtime, "SystemF", SYSTEM_F).await;
         for term in [K_Y30, K_Y200] {
             let source = format!(
                 "let t = SystemF:Term`{}` in {{ Nil }}",

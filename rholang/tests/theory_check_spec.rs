@@ -43,7 +43,7 @@ Theory SystemF() {
     K    . |- "k" : Term;
     Y    . |- "y" : Term;
     Lam  . ^x.body:[Term -> Term] |- "(" "lam" x "." body ")" : Term;
-    App  . fun:Term, arg:Term |- fun arg : Term;
+    App  . fun:Term, arg:Term |- fun arg : Term left prefix(20);
     Unit . |- "unit" : Type;
   }
 }
