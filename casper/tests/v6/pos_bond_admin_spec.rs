@@ -1070,3 +1070,97 @@ async fn the_active_set_expression_picks_what_the_old_loop_picked() {
         assert_eq!(old, new, "{size} bonds, {active} active");
     }
 }
+
+struct GatesEverySeal;
+
+impl rholang::rust::interpreter::accounting::membrane::Funding for GatesEverySeal {
+    fn gates(
+        &self,
+        _record: &rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord,
+    ) -> bool {
+        true
+    }
+
+    fn limit(&self, _wallet: &WalletOwner) -> u64 { 1_000_000_000 }
+}
+
+#[tokio::test]
+async fn a_slash_under_a_gate_that_gates_every_seal_replays_to_the_root_it_played() {
+    use casper::rust::util::rholang::runtime_manager::SystemGate;
+    use rholang::rust::interpreter::accounting::membrane::MembraneMeter;
+
+    let proposer = party();
+    let (rm, genesis, validators) = shard(&[], 1000, 50_000).await;
+    let offender = validators[0].clone();
+    let mut first = block(0, vec![], &proposer);
+    first.sender = offender.bytes.clone();
+    let mut second = first.clone();
+    second.header.timestamp += 1;
+    let mut evidence = models::rust::casper::protocol::casper_message::EquivocationEvidence {
+        first: casper::rust::util::proto_util::block_commitment(&first),
+        second: casper::rust::util::proto_util::block_commitment(&second),
+    };
+    if casper::rust::util::proto_util::commitment_hash(&evidence.first)
+        > casper::rust::util::proto_util::commitment_hash(&evidence.second)
+    {
+        std::mem::swap(&mut evidence.first, &mut evidence.second);
+    }
+    let slash = SlashDeploy::new(evidence, proposer.pk.clone(), 1);
+    let invalid_blocks = HashMap::from([(slash.cited_block_hash(), offender.bytes.clone())]);
+    let data = BlockData {
+        time_stamp: 1,
+        block_number: 1,
+        sender: proposer.pk.clone(),
+        seq_num: 1,
+    };
+    let gate = |replay: bool| SystemGate {
+        funding: Some(match replay {
+            true => MembraneMeter::replay(Arc::new(GatesEverySeal)),
+            false => MembraneMeter::play(Arc::new(GatesEverySeal)),
+        }),
+        close_phlo: Arc::default(),
+    };
+
+    let (plain, _, _) = rm
+        .compute_state(
+            &genesis,
+            vec![],
+            vec![SystemDeployEnum::Slash(slash.clone())],
+            data.clone(),
+            Some(invalid_blocks.clone()),
+        )
+        .await
+        .expect("the slash runs with no gate");
+    let (gated, _, system) = rm
+        .compute_state_gated(
+            &genesis,
+            vec![],
+            vec![SystemDeployEnum::Slash(slash)],
+            data.clone(),
+            Some(invalid_blocks.clone()),
+            Some(gate(false)),
+        )
+        .await
+        .expect("the slash runs under the gate");
+    assert!(!system[0].clone().failed(), "{:?}", system[0]);
+    assert_eq!(gated, plain, "the gate changes nothing the root holds");
+
+    let replayed = rm
+        .replay_compute_state_gated(
+            &genesis,
+            vec![],
+            system.clone(),
+            &data,
+            Some(invalid_blocks.clone()),
+            false,
+            Some(gate(true)),
+        )
+        .await
+        .expect("the slash replays under the gate");
+    assert_eq!(replayed, gated);
+    let replayed = rm
+        .replay_compute_state(&genesis, vec![], system, &data, Some(invalid_blocks), false)
+        .await
+        .expect("the slash replays with no gate");
+    assert_eq!(replayed, gated);
+}
