@@ -585,6 +585,7 @@ pub fn stored_value(
     if parsed.holes.is_empty() {
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
     }
+    holes_name_what_their_sorts_allow(term, &parsed)?;
     let reflected = reflected_pattern(term, span, &parsed)?;
     let mut indices = Vec::new();
     for (name, _) in &reflected.hole_bindings {
@@ -606,6 +607,63 @@ pub fn stored_value(
         not_ground: ground_marker(&parsed.theory, false),
     };
     Ok(rewrite.node(&reflected.pattern).0)
+}
+
+fn stands_at_a_ground_sort(theory: &InstalledTheory, sort: &str) -> bool {
+    use mettail_grammar_core::Carrier;
+    theory
+        .grammar()
+        .categories
+        .iter()
+        .find(|category| category.name == sort)
+        .is_some_and(|category| {
+            matches!(
+                category.carrier,
+                Carrier::Builtin(_) | Carrier::Collection(_)
+            )
+        })
+}
+
+pub const RHO_VALUE_IN_A_HOLE_NOT_BUILT: &str =
+    "filling a hole at a ground sort from a rho value is not built yet";
+
+fn holes_name_what_their_sorts_allow(
+    term: &ForeignTerm<'_>,
+    parsed: &Parsed,
+) -> Result<(), InterpreterError> {
+    let theory = term.selector.name;
+    for hole in &term.holes {
+        let (name, _) = hole_parts(hole.name);
+        if super::sort_check::names_a_term_variable(hole.span, name) {
+            continue;
+        }
+        let sort = parsed.sorts.get(name).map(String::as_str);
+        return Err(match sort {
+            Some(sort) if stands_at_a_ground_sort(&parsed.theory, sort) => error(
+                theory,
+                term.ty.path,
+                format!(
+                    "hole `{name}` names a rho variable at the ground sort {sort}; \
+                     {RHO_VALUE_IN_A_HOLE_NOT_BUILT}"
+                ),
+                hole.span,
+            ),
+            sort => super::sort_check::violation(
+                4,
+                super::sort_check::NO_CHANNEL,
+                theory,
+                format!(
+                    "hole `{name}` of a {theory}:{} term stands at the sort {}, which is not a \
+                     ground sort, and names a variable that is not bound to a term of theory \
+                     {theory}",
+                    term.ty.path,
+                    sort.unwrap_or("it was read at")
+                ),
+                hole.span,
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// One variable a term pattern binds, in the order of the pattern's

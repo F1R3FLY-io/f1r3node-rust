@@ -356,12 +356,11 @@ fn rule_4_rejects_a_rho_variable_where_a_term_is_required() {
     let (number, channel, theory) = rejected("new s : T, c in { for(@x <- c) { s!(x) } }");
     assert_eq!((number, channel.as_str(), theory.as_str()), (4, "s", "T"));
     assert_eq!(rule("new s : T, c in { for(x <- c) { s!(*x) } }"), 2);
-    // reading 7: a rho variable in a hole of a term in process position
-    assert_eq!(
-        rule("new s : T, c in { for(@x <- c) { s!(T:X`f ${x}`) } }"),
-        4
-    );
-    assert_eq!(rule("new s : T in { s!(T:X`f ${nobody}`) }"), 4);
+    // A rho variable in a hole is no longer refused here (G-2-rule-4): the
+    // sort check does not know the hole's sort. The theory check refuses it
+    // unless the hole stands at a ground sort; see f1r3lang_rule_4_ground.
+    passes("new s : T, c in { for(@x <- c) { s!(T:X`f ${x}`) } }");
+    passes("new s : T in { s!(T:X`f ${nobody}`) }");
     // a variable of another theory in a hole
     assert_eq!(
         rule("new s : T, q : U in { for(@U:X`${h}` <- q) { s!(T:X`f ${h}`) } }"),
@@ -951,4 +950,60 @@ fn a_free_variable_of_a_pattern_still_hides_an_outer_name() {
         2
     );
     passes("new s : T, c in { for(@{for(x <- @Nil) { x!(1) } | s} <- c) { s!(42) } }");
+}
+
+#[test]
+fn a_variable_bound_to_a_process_that_mentions_a_typed_channel_does_not_leave() {
+    for (binding, name) in [
+        ("match {s!(T:X`a`)} { p => BODY }", "match"),
+        (
+            "match [1, {for(@T:X`${h}` <- s) { Nil }}] { [_, p] => BODY }",
+            "match, part of a list",
+        ),
+        ("let p = { s!(T:X`a`) } in { BODY }", "let"),
+        (
+            "let x = 1; p = { s!(T:X`a`) } in { BODY }",
+            "sequential let",
+        ),
+        (
+            "match {s!(T:X`a`)} { q => match q { p => BODY } }",
+            "bound again from a variable",
+        ),
+        (
+            "match T:X`a` { T:X`${t}` => match [1] { [_] => match {s!(t)} { p => BODY } } }",
+            "a term variable",
+        ),
+    ] {
+        for (body, what) in [
+            ("c!(p)", "sent"),
+            ("c!(*p)", "sent as a name's process"),
+            ("c!([1, p])", "sent inside a list"),
+            ("c!(for(x <- c) { p })", "sent inside a process"),
+            ("@p!(1)", "nothing: a send on it"),
+        ] {
+            let source = format!("new s : T, c in {{ {} }}", binding.replace("BODY", body));
+            if what.starts_with("nothing") {
+                passes(&source);
+                continue;
+            }
+            let (number, channel, _) = rejected(&source);
+            assert_eq!(
+                (number, channel.as_str()),
+                (5, "c"),
+                "{name}, {what}: {source}"
+            );
+        }
+        let in_a_hole = format!(
+            "new s : T, c in {{ {} }}",
+            binding.replace("BODY", "s!(T:X`f ${p}`)")
+        );
+        assert_eq!(rule(&in_a_hole), 5, "{name}, in a hole");
+        passes(&format!(
+            "new s : T, c in {{ {} }}",
+            binding.replace("BODY", "p | *p")
+        ));
+    }
+    passes("new s : T, c in { match {c!(1)} { p => c!(p) } }");
+    passes("new s : T, c in { let p = { c!(1) } in { c!(p) | s!(T:X`a`) } }");
+    passes("new s : T, c in { for(p <- c) { c!(*p) | s!(T:X`f ${p}`) } }");
 }
