@@ -416,18 +416,25 @@ Rholang's tokens carry the sign: `-?\d+` and the like. Tree-sitter offers
 a token only where the parser can take it, so `x - 1` and `x -1` are both
 a subtraction in rholang.
 
-A theory with an infix `-` meets the same question. With a lexer that
-takes the longest match everywhere, `x-1` lexes as `x` and `-1` and the
-subtraction is lost.
+**Ruled, and accepted as technical debt TD-41, marked for review.** The
+sign stays in the token, the written form stays rholang's, and no
+production is added. The driver offers a signed literal only in a state
+whose table row takes a literal. **A theory's own minus wins over a
+signed literal, whether the theory's minus is infix or prefix.**
 
-**Accepted as technical debt TD-41, marked for review.** The driver
-offers a signed literal only in a state
-whose table row takes a literal, as tree-sitter does. The sign stays in
-the token, the written form stays rholang's, and no production is added.
-This is Session B's driver; whether its lexer can ask the table is for B
-to say. The alternative, a separate sign in the grammar, adds a
-production to every numeric ground sort and a conflict to every theory
-with an infix `-` over that sort.
+What that gives, from Session B's test at mettail `L-driver` `a9f0e5b3`
+(run by B, not by Session D):
+
+- **With a prefix minus of the theory's own**, `-7` and `(-7)` are both
+  the operator applied to 7. A negative literal is written only where the
+  table takes the ground sort and no operator, as in `int(-7)`, or it
+  comes through a hole.
+- **With an infix minus**, `7 (-1)` gives the literal -1, and `7 - 1` and
+  `7 -1` are the subtraction.
+
+The alternative that was not taken, a separate sign in the grammar, adds
+a production to every numeric ground sort and a conflict to every theory
+with a minus over that sort.
 
 ## 11. Floats under a where-condition
 
