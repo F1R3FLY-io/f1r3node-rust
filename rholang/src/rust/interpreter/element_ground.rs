@@ -88,20 +88,28 @@ enum Class<'a> {
     Other,
 }
 
-fn term_is_ground(elements: &[Par]) -> Option<bool> {
+enum Head {
+    Marked(bool),
+    Reserved,
+}
+
+fn term_head(elements: &[Par]) -> Option<Head> {
     let tag = bare_name(elements.first()?)?;
     let (theory, label) = parse_reflected_tag(&tag)?;
     if !is_marked_object_label(label) {
-        return None;
+        return Some(Head::Reserved);
     }
-    Some(elements.get(1) == Some(&ground_marker_tag_par(theory, true)))
+    Some(Head::Marked(
+        elements.get(1) == Some(&ground_marker_tag_par(theory, true)),
+    ))
 }
 
 fn classify(value: &Par) -> Class<'_> {
     match only_expr(value) {
-        Some(ExprInstance::EListBody(list)) => match term_is_ground(&list.ps) {
-            Some(true) => Class::Ground,
-            Some(false) => Class::NotGround,
+        Some(ExprInstance::EListBody(list)) => match term_head(&list.ps) {
+            Some(Head::Marked(true)) => Class::Ground,
+            Some(Head::Marked(false)) => Class::NotGround,
+            Some(Head::Reserved) => Class::Other,
             None => Class::Collection(Children::Pars(list.ps.iter())),
         },
         Some(ExprInstance::ETupleBody(tuple)) => Class::Collection(Children::Pars(tuple.ps.iter())),
@@ -339,10 +347,23 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(count, 3);
         assert!(fails(&list(vec![plain, nog()])));
-        let marker_first = list(vec![ground_marker_tag_par("thA", false), int(1)]);
-        let (result, count) = visits(&marker_first);
+    }
+
+    #[test]
+    fn a_list_headed_by_a_term_tag_with_a_reserved_label_is_passed_whole() {
+        let marker_first = list(vec![ground_marker_tag_par("thA", false), int(1), nog()]);
+        assert!(matches!(visits(&marker_first), (Ok(()), 0)));
+        let leaf = list(vec![tag("thA", "^dynamic-leaf"), nog()]);
+        assert!(matches!(visits(&leaf), (Ok(()), 0)));
+        let (result, count) = visits(&list(vec![int(0), leaf, marker_first, int(1)]));
         assert!(result.is_ok());
-        assert_eq!(count, 2);
+        assert_eq!(count, 4);
+        let bound = list(vec![
+            tag("thA", mettail_rholang_codegen::BOUND_VAR_REFLECT_LABEL),
+            ground_marker_tag_par("thA", false),
+            int(0),
+        ]);
+        assert!(fails(&list(vec![bound])));
     }
 
     #[test]

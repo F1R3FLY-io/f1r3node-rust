@@ -324,6 +324,17 @@ async fn a_list_that_starts_with_a_name_that_is_not_a_tag_is_walked() {
 }
 
 #[tokio::test]
+async fn a_list_headed_by_a_term_tag_with_a_reserved_label_is_passed_whole() {
+    let leaf = list(vec![
+        GPrivateBuilder::new_par_from_string(reflected_tag_string("thA", "^dynamic-leaf")),
+        nog(),
+    ]);
+    let marker_first = list(vec![ground_marker_tag_par("thA", false), int(1), nog()]);
+    passes(leaf.clone(), 0).await;
+    passes(list(vec![int(0), leaf, marker_first, int(1)]), 4).await;
+}
+
+#[tokio::test]
 async fn the_method_takes_no_argument() {
     let call = expr(ExprInstance::EMethodBody(EMethod {
         method_name: METHOD.to_string(),
