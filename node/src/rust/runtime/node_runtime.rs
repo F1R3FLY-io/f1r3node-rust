@@ -183,6 +183,11 @@ impl NodeRuntime {
             self.node_conf.protocol_client.network_timeout,
             self.node_conf.protocol_client.batch_max_connections as usize,
             self.node_conf.peers_discovery.heartbeat_batch_size as usize,
+        )
+        .with_max_stream_message_size(
+            self.node_conf
+                .protocol_server
+                .grpc_max_recv_stream_message_size as u64,
         );
 
         // Wrap RPConf in RPConfCell for shared mutable access (allows dynamic IP updates)

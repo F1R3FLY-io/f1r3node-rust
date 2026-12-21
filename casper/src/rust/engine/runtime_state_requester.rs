@@ -35,7 +35,7 @@ use tokio::sync::mpsc;
 use crate::rust::blocks::ingest::ingest_state::{StateFetchDrop, StateFetchResult};
 use crate::rust::engine::lfs_horizon_requester::{HasRootFn, HorizonRequesterOps};
 use crate::rust::engine::lfs_tuple_space_requester::{
-    validate_store_items, StatePartPath, StoreItems, ValidChunk, PAGE_SIZE,
+    state_page_byte_budget, validate_store_items, StatePartPath, StoreItems, ValidChunk, PAGE_SIZE,
 };
 use crate::rust::errors::CasperError;
 
@@ -56,6 +56,7 @@ struct Chunk {
     root: Blake2b256Hash,
     start_path: StatePartPath,
     last_path: StatePartPath,
+    page_take: i32,
 }
 
 struct PendingRoot {
@@ -187,6 +188,7 @@ impl Core {
             last_path,
             history_items,
             data_items,
+            page_take,
         } = message;
 
         let Some(root) = self.path_to_root.remove(&start_path) else {
@@ -226,6 +228,7 @@ impl Core {
             root,
             start_path,
             last_path,
+            page_take,
         };
         Some((chunk, history_items, data_items))
     }
@@ -239,6 +242,7 @@ impl Core {
             root,
             start_path,
             last_path,
+            page_take: _,
         } = chunk;
         let pending = self.pending.get_mut(&root)?;
         let valid = match validated {
@@ -347,6 +351,7 @@ impl<T: TransportLayer + Send + Sync> HorizonRequesterOps for BootstrapChunkSend
             start_path: path.clone(),
             skip: 0,
             take: page_size,
+            max_bytes: state_page_byte_budget(self.rp_conf.max_stream_message_size),
         };
         self.transport
             .send_to_bootstrap(&self.rp_conf, Arc::new(message.to_proto()))
@@ -391,6 +396,7 @@ pub fn spawn<T: TransportLayer + Send + Sync + 'static>(
                             chunk.start_path.clone(),
                             chunk.last_path.clone(),
                             PAGE_SIZE,
+                            chunk.page_take,
                             importer.clone(),
                         )
                         .await;
@@ -490,6 +496,7 @@ mod tests {
                 .map(|i| (root(0xE0 + i as u8), prost::bytes::Bytes::from_static(b"x")))
                 .collect(),
             data_items: vec![],
+            page_take: 0,
         }
     }
 

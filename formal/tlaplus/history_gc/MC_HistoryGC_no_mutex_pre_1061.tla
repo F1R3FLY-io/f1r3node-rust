@@ -13,4 +13,9 @@ MCChildrenRel == [ h \in {"h1","h2","h3","h4"} |->
                      ELSE {} ]
 
 MCWriterPlans == { [root |-> "h3", subtree |-> {"h3","h4","h2"}] }
+
+MCLeafOf == [ h \in {"h1","h2","h3","h4"} |->
+                IF h = "h2" THEN {"l2"}
+                ELSE IF h = "h4" THEN {"l4"}
+                ELSE {} ]
 ==========================================================
