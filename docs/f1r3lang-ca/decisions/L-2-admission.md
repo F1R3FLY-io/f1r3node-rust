@@ -88,12 +88,15 @@ node-local cache.
     The exact pin waits for the parser switch-over after December 23.
     The tables of 0.8.11 and 0.8.12 were compared by running and do not
     differ (mettail's `L-1.md`, items 26 to 29).
-17. **Meredith accepts the cap of 1,048,576 set unions for this phase**
-    (December 21). The family of binary operators of one sort, each at a
-    distinct binding power, is refused at install from 31 operators and
-    installs at 30. The planned relief is a propagation that unions only
-    what changed; it changes what the cap refuses, so it is a consensus
-    change (mettail's `L-1.md`, item 30).
+17. **Meredith keeps the cap of 1,048,576 set unions for this phase**
+    (ruled 21 December 2026); a cost-accounting design for admission
+    replaces it in a later phase. At install the limit is 30 binary
+    operators in one sort, whatever the number of binding powers (the
+    unions are n^4 + 6n^3 + 16n^2 + 20n + 10); a theory that gives each
+    level its own sort installs with 65 operators over 5 levels and 80
+    over 10 (Session S's counts, S-13). The propagation that unions only
+    what changed is not for this phase (mettail's `L-1.md`, items 30 to
+    36).
 18. **`regex-automata`** 0.4.16 (the node's lock file) and 0.4.19 build
     the same automata for the identifier pattern and every token of the
     six admitted theories, compared by running (`L-1.md`, item 29).
