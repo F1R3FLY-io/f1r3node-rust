@@ -23,10 +23,18 @@ fn address(proc: &AnnProc<'_>) -> usize {
 }
 
 pub fn with_lowered<R>(condition: &AnnProc<'_>, lowered: Par, f: impl FnOnce() -> R) -> R {
-    let previous = LOWERED.with(|cell| cell.replace(Some((address(condition), lowered))));
-    let result = f();
-    LOWERED.with(|cell| cell.replace(previous));
-    result
+    struct Restore(Option<Option<(usize, Par)>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                LOWERED.with(|cell| cell.replace(previous));
+            }
+        }
+    }
+    let _restore = Restore(Some(
+        LOWERED.with(|cell| cell.replace(Some((address(condition), lowered)))),
+    ));
+    f()
 }
 
 pub fn lowered_for(proc: &AnnProc<'_>) -> Option<Par> {
@@ -381,5 +389,39 @@ mod tests {
         assert_eq!(position(source, 3), SourcePos { line: 2, col: 1 });
         assert_eq!(position(source, 5), SourcePos { line: 2, col: 3 });
         assert_eq!(position(source, 8), SourcePos { line: 4, col: 1 });
+    }
+
+    #[test]
+    fn a_caught_panic_inside_with_lowered_puts_the_previous_substitution_back() {
+        let span = SourcePos { line: 1, col: 1 }.span_of(1);
+        let (outer_proc, inner_proc) = (Proc::Nil, Proc::Unit);
+        let outer = AnnProc {
+            proc: &outer_proc,
+            span,
+        };
+        let inner = AnnProc {
+            proc: &inner_proc,
+            span,
+        };
+        let marked = Par {
+            locally_free: vec![7],
+            ..Par::default()
+        };
+
+        let caught = std::panic::catch_unwind(|| {
+            with_lowered(&inner, Par::default(), || panic!("inside with_lowered"))
+        });
+        assert!(caught.is_err());
+        assert_eq!(lowered_for(&inner), None);
+
+        with_lowered(&outer, marked.clone(), || {
+            let caught = std::panic::catch_unwind(|| {
+                with_lowered(&inner, Par::default(), || panic!("inside with_lowered"))
+            });
+            assert!(caught.is_err());
+            assert_eq!(lowered_for(&inner), None);
+            assert_eq!(lowered_for(&outer), Some(marked.clone()));
+        });
+        assert_eq!(lowered_for(&outer), None);
     }
 }

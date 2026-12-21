@@ -187,10 +187,18 @@ pub struct TermVariable {
 }
 
 pub fn with_source<R>(source: &str, f: impl FnOnce() -> R) -> R {
-    let previous = SOURCE.with(|cell| cell.replace(Some(Arc::from(source))));
-    let result = f();
-    SOURCE.with(|cell| cell.replace(previous));
-    result
+    struct Restore(Option<Option<Arc<str>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                SOURCE.with(|cell| cell.replace(previous));
+            }
+        }
+    }
+    let _restore = Restore(Some(
+        SOURCE.with(|cell| cell.replace(Some(Arc::from(source)))),
+    ));
+    f()
 }
 
 pub(super) fn source() -> Option<Arc<str>> {
@@ -198,11 +206,22 @@ pub(super) fn source() -> Option<Arc<str>> {
 }
 
 pub fn collecting_term_variables<R>(f: impl FnOnce() -> R) -> (R, Vec<TermVariable>) {
-    let outer = TERM_VARIABLES.with(|cell| cell.replace(Some(Vec::new())));
+    struct Restore(Option<Option<Vec<TermVariable>>>);
+    impl Restore {
+        fn back(&mut self) -> Option<Vec<TermVariable>> {
+            self.0
+                .take()
+                .and_then(|outer| TERM_VARIABLES.with(|cell| cell.replace(outer)))
+        }
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) { self.back(); }
+    }
+    let mut restore = Restore(Some(
+        TERM_VARIABLES.with(|cell| cell.replace(Some(Vec::new()))),
+    ));
     let result = f();
-    let variables = TERM_VARIABLES
-        .with(|cell| cell.replace(outer))
-        .unwrap_or_default();
+    let variables = restore.back().unwrap_or_default();
     (result, variables)
 }
 
@@ -955,11 +974,22 @@ thread_local! {
 /// Normalize the patterns of one receive with `f`, and return with its
 /// result the pairs of variables that must be equal for the receive to fire.
 pub fn collecting_equalities<R>(f: impl FnOnce() -> R) -> (R, Vec<(String, String)>) {
-    let outer = MUST_BE_EQUAL.with(|cell| cell.replace(Some(Vec::new())));
+    struct Restore(Option<Option<Vec<(String, String)>>>);
+    impl Restore {
+        fn back(&mut self) -> Option<Vec<(String, String)>> {
+            self.0
+                .take()
+                .and_then(|outer| MUST_BE_EQUAL.with(|cell| cell.replace(outer)))
+        }
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) { self.back(); }
+    }
+    let mut restore = Restore(Some(
+        MUST_BE_EQUAL.with(|cell| cell.replace(Some(Vec::new()))),
+    ));
     let result = f();
-    let pairs = MUST_BE_EQUAL
-        .with(|cell| cell.replace(outer))
-        .unwrap_or_default();
+    let pairs = restore.back().unwrap_or_default();
     (result, pairs)
 }
 
@@ -973,4 +1003,91 @@ pub fn must_be_equal(first: &str, later: &str) -> bool {
         }
         None => false,
     })
+}
+
+#[cfg(test)]
+mod unwind_tests {
+    use super::*;
+
+    fn variable(name: &str) -> TermVariable {
+        TermVariable {
+            name: name.to_string(),
+            theory: "T".to_string(),
+            sort: None,
+        }
+    }
+
+    #[test]
+    fn a_caught_panic_inside_with_source_puts_the_previous_source_back() {
+        let caught = std::panic::catch_unwind(|| with_source("inner", || panic!("inside")));
+        assert!(caught.is_err());
+        assert_eq!(source(), None);
+
+        with_source("outer", || {
+            let caught = std::panic::catch_unwind(|| with_source("inner", || panic!("inside")));
+            assert!(caught.is_err());
+            assert_eq!(source().as_deref(), Some("outer"));
+        });
+        assert_eq!(source(), None);
+    }
+
+    #[test]
+    fn a_caught_panic_inside_collecting_term_variables_puts_the_outer_collection_back() {
+        let caught = std::panic::catch_unwind(|| {
+            collecting_term_variables(|| {
+                term_variable(variable("lost"));
+                panic!("inside")
+            })
+        });
+        assert!(caught.is_err());
+        term_variable(variable("nowhere"));
+
+        let ((), collected) = collecting_term_variables(|| {
+            term_variable(variable("before"));
+            let caught = std::panic::catch_unwind(|| {
+                collecting_term_variables(|| {
+                    term_variable(variable("lost"));
+                    panic!("inside")
+                })
+            });
+            assert!(caught.is_err());
+            term_variable(variable("after"));
+        });
+        assert_eq!(collected, vec![variable("before"), variable("after")]);
+
+        let ((), none) = collecting_term_variables(|| ());
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn a_caught_panic_inside_collecting_equalities_puts_the_outer_collection_back() {
+        let caught = std::panic::catch_unwind(|| {
+            collecting_equalities(|| {
+                must_be_equal("lost", "lost");
+                panic!("inside")
+            })
+        });
+        assert!(caught.is_err());
+        assert!(!must_be_equal("no", "receive"));
+
+        let ((), pairs) = collecting_equalities(|| {
+            assert!(must_be_equal("a", "b"));
+            let caught = std::panic::catch_unwind(|| {
+                collecting_equalities(|| {
+                    must_be_equal("lost", "lost");
+                    panic!("inside")
+                })
+            });
+            assert!(caught.is_err());
+            assert!(must_be_equal("c", "d"));
+        });
+        assert_eq!(
+            pairs,
+            vec![
+                ("a".to_string(), "b".to_string()),
+                ("c".to_string(), "d".to_string())
+            ]
+        );
+        assert!(!must_be_equal("no", "receive"));
+    }
 }
