@@ -8,7 +8,7 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
     RuntimeTemplateHole, RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT,
 };
 use rholang::rust::interpreter::f1r3lang_forks::{
-    read_template_forked, too_many_branches, ForkCounts,
+    fork_template, read_template_forked, too_many_branches, ForkCounts,
 };
 use rholang::rust::interpreter::f1r3lang_holes::{
     read_template, HoleChoice, HoleChoice::MostGeneral, HoleChoice::MostSpecific, SortOrder,
@@ -454,25 +454,19 @@ enum Driver {
 
 impl Theory {
     fn driver(&self, root: &str, text: &str) -> Driver {
-        use mettail_lalr_driver::{end_of, lex, Parse, Stopped};
+        use mettail_lalr_driver::{Lexer, Parse, Stopped};
         let pieces = [RuntimeTemplatePiece::Text(text.to_string())];
         let root = category(&self.parser, root).expect("a sort");
-        let Ok(lexemes) = lex(&self.table, self.parser.grammar(), &pieces, &[]) else {
+        let Ok(lexer) = Lexer::new(&self.table, self.parser.grammar(), &pieces, &[]) else {
             return Driver::Refused;
         };
-        let mut parse = Parse::new(
-            &self.table,
-            self.parser.grammar(),
-            root,
-            &lexemes,
-            end_of(&pieces),
-        )
-        .expect("a start state");
+        let mut parse =
+            Parse::new(&self.table, self.parser.grammar(), &lexer, root).expect("a start state");
         match parse.step_to_choice() {
             Stopped::Done(value) => Driver::One(show(
                 &rholang::rust::interpreter::f1r3lang_ddl::value_ground_term(
                     &self.parser,
-                    &value,
+                    &value.term,
                     &BTreeMap::new(),
                     ALLOWANCE,
                 )
@@ -658,5 +652,54 @@ fn every_theory_gives_one_parse_for_each_closed_term_and_differs_from_today_in_t
             "RegexNullable:Pattern `.*?` reads (POptional (PStar (PAny))); today reads []",
             "RegexNullable:Pattern `.**` reads (PStar (PStar (PAny))); today reads []",
         ]
+    );
+}
+
+const MINUS: &str = r#"Theory Minus() { Types { noadmit Int = i64; A; T; E; S; } Exports { S; } Terms {
+  AOne . |- "a" : A;
+  Num . n:Int |- n : T;
+  Var . |- "e" : T;
+  Lift . t:T |- t : E;
+  Sub . l:E, r:T |- l "-" r : E;
+  Tag . x:A, n:Int |- "tag" x n : S;
+  Wrap . y:E |- "tag" y : S;
+} }"#;
+
+#[test]
+fn two_branches_read_a_later_minus_differently_and_both_are_counted() {
+    let minus = theory("Minus", MINUS);
+    let parts = [Text("tag "), Hole("h", None), Text(" -1")];
+    let template = minus.template(&parts);
+    let root = category(&minus.parser, "S").expect("a sort");
+    let (terms, counts) = fork_template(
+        &minus.parser,
+        &minus.table,
+        root,
+        &template.pieces,
+        &template.holes,
+        &template.names,
+        template_bytes(&template.pieces),
+        ALLOWANCE,
+    )
+    .expect("the template forks");
+    let mut shown: Vec<String> = terms.iter().map(show).collect();
+    shown.sort();
+    assert_eq!(
+        shown,
+        vec![
+            "(Tag h -1)",
+            "(Wrap (Sub (Lift (Num h)) (Num 1)))",
+            "(Wrap (Sub (Lift h) (Num 1)))",
+            "(Wrap (Sub h (Num 1)))",
+        ]
+    );
+    assert_eq!(
+        (
+            counts.branches,
+            counts.finished,
+            counts.refused,
+            counts.clones
+        ),
+        (4, 4, 0, 4)
     );
 }

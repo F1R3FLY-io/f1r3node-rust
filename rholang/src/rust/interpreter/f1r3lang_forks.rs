@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use mettail_grammar_core::CategoryId;
 use mettail_lalr::Table;
-use mettail_lalr_driver::{end_of, lex, Parse, Stopped};
+use mettail_lalr_driver::{Lexer, Parse, Stopped};
 use mettail_rholang_codegen::GroundTerm;
 
 use super::f1r3lang_ddl::{
@@ -37,18 +37,16 @@ pub fn too_many_branches() -> String {
     )
 }
 
-pub fn read_template_forked(
+pub fn fork_template(
     theory: &InstalledTheory,
     table: &Table,
-    order: &SortOrder,
-    choice: HoleChoice,
-    root: (CategoryId, &str),
+    root: CategoryId,
     pieces: &[RuntimeTemplatePiece],
     holes: &[RuntimeTemplateHole],
     names: &BTreeMap<u32, String>,
     body: usize,
     allowance: ReflectionAllowance,
-) -> Result<ForkedReading, String> {
+) -> Result<(Vec<GroundTerm>, ForkCounts), String> {
     if body > TERM_BODY_BYTES {
         return Err(format!(
             "{PARSE_LIMIT}the term's body is {body} bytes and a body may be at most \
@@ -56,9 +54,8 @@ pub fn read_template_forked(
         ));
     }
     let grammar = theory.grammar();
-    let lexemes = lex(table, grammar, pieces, holes).map_err(|error| format!("{error:?}"))?;
-    let first = Parse::new(table, grammar, root.0, &lexemes, end_of(pieces))
-        .map_err(|error| format!("{error:?}"))?;
+    let lexer = Lexer::new(table, grammar, pieces, holes).map_err(|error| format!("{error:?}"))?;
+    let first = Parse::new(table, grammar, &lexer, root).map_err(|error| format!("{error:?}"))?;
     let mut counts = ForkCounts {
         branches: 1,
         ..ForkCounts::default()
@@ -83,11 +80,15 @@ pub fn read_template_forked(
                     open.push(branch);
                 }
             }
-            Stopped::Done(value) => {
+            Stopped::Done(parsed) => {
                 counts.finished += 1;
                 counts.shifts += parse.shifts();
                 counts.reductions += parse.reductions();
-                terms.push(value_ground_term(theory, &value, names, allowance)?);
+                let mut named = names.clone();
+                for literal in &parsed.literals {
+                    named.insert(literal.slot, literal.written.clone());
+                }
+                terms.push(value_ground_term(theory, &parsed.term, &named, allowance)?);
             }
             Stopped::Refused(error) => {
                 counts.refused += 1;
@@ -103,6 +104,23 @@ pub fn read_template_forked(
             None => "the template has no reading".to_string(),
         });
     }
+    Ok((terms, counts))
+}
+
+pub fn read_template_forked(
+    theory: &InstalledTheory,
+    table: &Table,
+    order: &SortOrder,
+    choice: HoleChoice,
+    root: (CategoryId, &str),
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+    names: &BTreeMap<u32, String>,
+    body: usize,
+    allowance: ReflectionAllowance,
+) -> Result<ForkedReading, String> {
+    let (mut terms, counts) =
+        fork_template(theory, table, root.0, pieces, holes, names, body, allowance)?;
     let unsorted: Vec<String> = holes
         .iter()
         .filter(|hole| hole.category.is_none())

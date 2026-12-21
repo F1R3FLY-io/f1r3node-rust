@@ -176,3 +176,36 @@ it has no table. 60 closed terms, some of them not terms:
   the declaration is never consulted and the chain is read. The test pins
   these two; it will fail when either parser changes. Which reading is the
   language's is not mine to decide.
+
+## Moved to Session B's final interface (2026-12-21)
+
+On the manager's word. On this branch only the mettail pin is moved from
+`1f3b91b0` to `8bfcfeb6`, where B's note says the interface is final.
+
+- `Lexer::new(table, grammar, pieces, holes)` and
+  `Parse::new(table, grammar, &lexer, sort)`. Nothing here calls
+  `Lexer::next` or `lex`.
+- `Stopped::Done` carries the term and the scalars written in it. A
+  written scalar stands in the term as a slot. Here the slot is given
+  the scalar's text as its name, so that a reading can be shown and
+  compared; the value is not made here. That is the hand-over to Session
+  R's leaves and belongs to the switch-over.
+- `Stopped::Choice` is forked the same whether it is for a hole or for a
+  written scalar; each counts toward the cap of 64.
+- `fork_template` is the fork without the choice of a reading: every
+  finished reading and the counts. `read_template_forked` calls it and
+  then chooses. It exists so that a test can see readings the hole rule
+  would not choose between.
+
+**A later `-` read two ways.** Test
+`two_branches_read_a_later_minus_differently_and_both_are_counted`, with
+a theory that has an infix `-` and an `Int` position after a sort `A`.
+The body is `tag ${h} -1`. The fork has four branches and all four
+finish: with `h` at `A` the `-1` is one signed literal (`Tag h -1`);
+with `h` at `Int`, `T` or `E` the `-` is the operator and `1` the
+literal. Counts: 4 branches, 4 finished, 0 refused, 4 clones. So the
+sign rule of TD-41 is decided in each branch by that branch's own
+state, after the fork.
+
+Run: `f1r3lang_hole_forks` 8 pass (the 7 from before the move, and this
+one) and `f1r3lang_holes` 10 pass. Nothing else was run at the new pin.
