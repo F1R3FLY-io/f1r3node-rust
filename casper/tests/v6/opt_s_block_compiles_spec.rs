@@ -144,7 +144,7 @@ async fn s_block_plain_deploys_compiles_per_side() {
         let screen = GateScreen::new(runtime_manager);
         let sender = context.validator_key_pairs[0].1.bytes.clone();
         let mut root = genesis.body.state.post_state_hash.clone();
-        for (number, deploys) in [(1i64, 1usize), (2, 4), (3, 16)] {
+        for (number, deploys) in [(1i64, 0usize), (2, 1), (3, 4), (4, 16)] {
             let envelopes = (0..deploys)
                 .map(|i| {
                     envelope(
