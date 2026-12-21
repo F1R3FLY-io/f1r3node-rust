@@ -94,35 +94,6 @@ L-SIZE theory=RegexNullable body_bytes=17 present=1359 present_model=1335 tag_on
 L-SIZE theory=RegexNullable body_bytes=65 present=2516 present_model=2472 tag_only=991 marker_only=1354 leaves_only=2472 tag_and_marker=606 rung_a=606 rung_b=379 rung_c=265
 L-SIZE theory=RegexNullable body_bytes=221 present=8036 present_model=7896 tag_only=3163 marker_only=4342 leaves_only=7896 tag_and_marker=1938 rung_a=1938 rung_b=1135 rung_c=757
 L-EXPR present_model=427 hashed_tag_marker=226 boolean_marker=66
-W1 size=1: produces=1 consumes=1 guard_charges=0 seal_phlo=0 cost=67 alloc_count=4909 alloc_bytes=1337653
-W2 size=1: produces=1 consumes=1 guard_charges=1 seal_phlo=0 cost=98 alloc_count=2417 alloc_bytes=599698
-W5 size=1: produces=1 consumes=1 guard_charges=1 seal_phlo=23 cost=85 alloc_count=2360 alloc_bytes=561576
-W7 size=1: produces=3 consumes=3 guard_charges=2 seal_phlo=23 cost=214 alloc_count=4649 alloc_bytes=1221909
-W8 size=1: produces=1 consumes=1 guard_charges=0 seal_phlo=0 cost=72 alloc_count=1843 alloc_bytes=427426
-W1 size=8: produces=8 consumes=8 guard_charges=0 seal_phlo=0 cost=424 alloc_count=8966 alloc_bytes=2424988
-W2 size=8: produces=8 consumes=8 guard_charges=8 seal_phlo=0 cost=707 alloc_count=12890 alloc_bytes=3776683
-W5 size=8: produces=8 consumes=8 guard_charges=8 seal_phlo=184 cost=603 alloc_count=12434 alloc_bytes=3515926
-W7 size=8: produces=24 consumes=24 guard_charges=16 seal_phlo=184 cost=1635 alloc_count=30686 alloc_bytes=8881570
-W8 size=8: produces=8 consumes=1 guard_charges=0 seal_phlo=0 cost=163 alloc_count=3148 alloc_bytes=936893
-W1 size=32: produces=32 consumes=32 guard_charges=0 seal_phlo=0 cost=1714 alloc_count=33071 alloc_bytes=9460686
-W2 size=32: produces=32 consumes=32 guard_charges=32 seal_phlo=0 cost=2861 alloc_count=48731 alloc_bytes=14762673
-W5 size=32: produces=32 consumes=32 guard_charges=32 seal_phlo=736 cost=2467 alloc_count=46899 alloc_bytes=13802244
-W7 size=32: produces=96 consumes=96 guard_charges=64 seal_phlo=736 cost=6727 alloc_count=119818 alloc_bytes=34858232
-W8 size=32: produces=32 consumes=1 guard_charges=0 seal_phlo=0 cost=498 alloc_count=7627 alloc_bytes=2786771
-W1 size=64: produces=64 consumes=64 guard_charges=0 seal_phlo=0 cost=3442 alloc_count=65173 alloc_bytes=18712402
-W2 size=64: produces=64 consumes=64 guard_charges=64 seal_phlo=0 cost=5741 alloc_count=96484 alloc_bytes=29279197
-W5 size=64: produces=64 consumes=64 guard_charges=64 seal_phlo=1472 cost=4963 alloc_count=92822 alloc_bytes=27348584
-W7 size=64: produces=192 consumes=192 guard_charges=128 seal_phlo=1472 cost=13543 alloc_count=238550 alloc_bytes=68982572
-W8 size=64: produces=64 consumes=1 guard_charges=0 seal_phlo=0 cost=946 alloc_count=13592 alloc_bytes=5241875
-W3 size=1: produces=2 consumes=1 guard_charges=0 seal_phlo=0 cost=7447 alloc_count=2623 alloc_bytes=850695 store_read=2
-W4 size=1: produces=1 consumes=1 guard_charges=0 seal_phlo=0 cost=213 alloc_count=80901 alloc_bytes=19621940 bytes_hashed=11686 store_read=10 lock_acquire=3 parse_item=10 term_reflect=2
-W6 size=1: produces=1 consumes=1 guard_charges=1 seal_phlo=687 cost=669 alloc_count=21522 alloc_bytes=3974865 store_read=14 lock_acquire=4 parse_item=24 term_reflect=2
-W3 size=4: produces=2 consumes=1 guard_charges=0 seal_phlo=0 cost=7447 alloc_count=2637 alloc_bytes=852149 store_read=2
-W4 size=4: produces=4 consumes=4 guard_charges=0 seal_phlo=0 cost=762 alloc_count=10982 alloc_bytes=2823682 store_read=34 lock_acquire=9 parse_item=40 term_reflect=8
-W6 size=4: produces=4 consumes=4 guard_charges=4 seal_phlo=10992 cost=2586 alloc_count=60825 alloc_bytes=21561114 store_read=74 lock_acquire=13 parse_item=96 term_reflect=8
-W3 size=16: produces=2 consumes=1 guard_charges=0 seal_phlo=0 cost=7447 alloc_count=2680 alloc_bytes=851195 store_read=2
-W4 size=16: produces=16 consumes=16 guard_charges=0 seal_phlo=0 cost=2964 alloc_count=91271 alloc_bytes=15541160 store_read=130 lock_acquire=33 parse_item=160 term_reflect=32
-W6 size=16: produces=16 consumes=16 guard_charges=16 seal_phlo=175872 cost=10260 alloc_count=839407 alloc_bytes=303457816 store_read=674 lock_acquire=49 parse_item=384 term_reflect=32
 R-PROBE what=receive errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:92 - 1:94)."] marks=0
 R-PROBE what=match_case errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:88 - 1:90)."] marks=0
 R-PROBE what=contract_formal errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:68 - 1:70)."] marks=0
@@ -142,3 +113,36 @@ R-PROBE what=sequential_receipt_rebinds_a_hole errors=[] marks=1
 R-PROBE what=condition_beside_a_rho_test errors=["Theory error: mixed guard: a guard is either one where-condition, `x matches (cond)`, or an expression; a where-condition with connectives is written with paren"] marks=0
 R-PROBE what=var_ref_to_an_inner_binder errors=["Parser error: Sort error (rule 5): typed channel `s` is used as a value; it may only be sent on and received from (channel s, theory Monoid, at 1:47 - 1:49)."] marks=0
 R-PROBE-NOTE var_ref_to_an_inner_binder errors=1
+R-LEAK active_after_the_panic=true typed_compiles=true unknown_theory=Some("Theory error: no theory named NotInstalled is installed (theory NotInstalled, at 1:9 - 1:21).")
+W1 size=1: produces=2 consumes=1 comms=1 guard_charges=0 seal_phlo=0 cost=67 alloc_count=5261 alloc_bytes=1476975
+W2 size=1: produces=3 consumes=1 comms=1 guard_charges=1 seal_phlo=0 cost=98 alloc_count=3000 alloc_bytes=845748 guard_arrival=1
+W5 size=1: produces=2 consumes=1 comms=1 guard_charges=1 seal_phlo=23 cost=85 alloc_count=2722 alloc_bytes=707137 guard_arrival=1
+W7 size=1: produces=6 consumes=3 comms=3 guard_charges=2 seal_phlo=23 cost=214 alloc_count=5687 alloc_bytes=1659993 guard_arrival=2
+W8 size=1: produces=2 consumes=1 comms=1 guard_charges=0 seal_phlo=0 cost=72 alloc_count=2169 alloc_bytes=547396
+W1 size=8: produces=16 consumes=8 comms=8 guard_charges=0 seal_phlo=0 cost=424 alloc_count=11469 alloc_bytes=3448208
+W2 size=8: produces=24 consumes=8 comms=8 guard_charges=8 seal_phlo=0 cost=707 alloc_count=17023 alloc_bytes=5462567 guard_arrival=8
+W5 size=8: produces=16 consumes=8 comms=8 guard_charges=8 seal_phlo=184 cost=603 alloc_count=15006 alloc_bytes=4541914 guard_arrival=8
+W7 size=8: produces=48 consumes=24 comms=24 guard_charges=16 seal_phlo=184 cost=1635 alloc_count=38278 alloc_bytes=11968642 guard_arrival=16
+W8 size=8: produces=9 consumes=1 comms=1 guard_charges=0 seal_phlo=0 cost=163 alloc_count=3481 alloc_bytes=1057299
+W1 size=32: produces=64 consumes=32 comms=32 guard_charges=0 seal_phlo=0 cost=1714 alloc_count=42934 alloc_bytes=13450840
+W2 size=32: produces=96 consumes=32 comms=32 guard_charges=32 seal_phlo=0 cost=2861 alloc_count=65059 alloc_bytes=21430531 guard_arrival=32
+W5 size=32: produces=64 consumes=32 comms=32 guard_charges=32 seal_phlo=736 cost=2467 alloc_count=57077 alloc_bytes=17847686 guard_arrival=32
+W7 size=32: produces=192 consumes=96 comms=96 guard_charges=64 seal_phlo=736 cost=6727 alloc_count=149908 alloc_bytes=47060518 guard_arrival=64
+W8 size=32: produces=33 consumes=1 comms=1 guard_charges=0 seal_phlo=0 cost=498 alloc_count=7958 alloc_bytes=2896873
+W1 size=64: produces=128 consumes=64 comms=64 guard_charges=0 seal_phlo=0 cost=3442 alloc_count=84867 alloc_bytes=26727808
+W2 size=64: produces=192 consumes=64 comms=64 guard_charges=64 seal_phlo=0 cost=5741 alloc_count=129071 alloc_bytes=42589451 guard_arrival=64
+W5 size=64: produces=128 consumes=64 comms=64 guard_charges=64 seal_phlo=1472 cost=4963 alloc_count=113149 alloc_bytes=35507274 guard_arrival=64
+W7 size=64: produces=384 consumes=192 comms=192 guard_charges=128 seal_phlo=1472 cost=13543 alloc_count=298651 alloc_bytes=93388174 guard_arrival=128
+W8 size=64: produces=65 consumes=1 comms=1 guard_charges=0 seal_phlo=0 cost=946 alloc_count=13924 alloc_bytes=5357129
+W3 size=1: produces=2 consumes=1 comms=2 guard_charges=0 seal_phlo=0 cost=7382 alloc_count=2800 alloc_bytes=897594 store_read=2
+W4 size=1: produces=2 consumes=1 comms=1 guard_charges=0 seal_phlo=0 cost=213 alloc_count=81281 alloc_bytes=19775947 bytes_hashed=11686 store_read=10 lock_acquire=3 parse_item=10 term_reflect=2
+W6 size=1: produces=2 consumes=1 comms=1 guard_charges=1 seal_phlo=687 cost=669 alloc_count=21923 alloc_bytes=4130273 store_read=14 lock_acquire=4 parse_item=24 guard_arrival=1 term_reflect=2
+W3 size=4: produces=2 consumes=1 comms=2 guard_charges=0 seal_phlo=0 cost=7382 alloc_count=2802 alloc_bytes=900326 store_read=2
+W4 size=4: produces=8 consumes=4 comms=4 guard_charges=0 seal_phlo=0 cost=762 alloc_count=9714 alloc_bytes=3254631 store_read=34 lock_acquire=9 parse_item=40 term_reflect=8
+W6 size=4: produces=8 consumes=4 comms=4 guard_charges=4 seal_phlo=6870 cost=2586 alloc_count=34071 alloc_bytes=12092339 store_read=56 lock_acquire=13 parse_item=96 guard_arrival=10 term_reflect=8
+W3 size=16: produces=2 consumes=1 comms=2 guard_charges=0 seal_phlo=0 cost=7382 alloc_count=2801 alloc_bytes=902746 store_read=2
+W4 size=16: produces=32 consumes=16 comms=16 guard_charges=0 seal_phlo=0 cost=2964 alloc_count=40910 alloc_bytes=13808595 store_read=130 lock_acquire=33 parse_item=160 term_reflect=32
+W6 size=16: produces=32 consumes=16 comms=16 guard_charges=16 seal_phlo=93432 cost=10260 alloc_count=278238 alloc_bytes=103141579 store_read=314 lock_acquire=49 parse_item=384 guard_arrival=136 term_reflect=32
+W9 k=3: produces=8 consumes=4 comms=4 guard_charges=0 seal_phlo=0 cost=461 alloc_count=40332 alloc_bytes=15269329 bytes_hashed=1210 store_read=40 lock_acquire=12 parse_item=56 term_reflect=8
+W9 k=31: produces=8 consumes=4 comms=4 guard_charges=0 seal_phlo=0 cost=1357 alloc_count=74350 alloc_bytes=17414274 store_read=40 lock_acquire=12 parse_item=504 term_reflect=8
+W9 k=127: produces=8 consumes=4 comms=4 guard_charges=0 seal_phlo=0 cost=4429 alloc_count=425814 alloc_bytes=107469714 store_read=40 lock_acquire=12 parse_item=2040 term_reflect=8
