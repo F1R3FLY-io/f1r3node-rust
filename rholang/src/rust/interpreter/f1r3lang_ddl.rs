@@ -198,6 +198,8 @@ pub const REFUSED_SOURCE_NOT_UTF8: &str = "source-not-utf8";
 pub const REFUSED_NAME_BOUND: &str = "name-bound";
 pub const REFUSED_NAME_MISMATCH: &str = "name-mismatch";
 pub const REFUSED_ELABORATION: &str = "elaboration-failed";
+pub const REFUSED_GRAMMAR: &str = "grammar-not-admitted";
+pub const CONFLICTS_SHOWN: usize = 4;
 
 
 pub fn theory_tag_label(hash: &[u8; 32]) -> String {
@@ -267,7 +269,30 @@ fn unsupported_construct(source: &str, diagnostic: &str) -> Option<(&'static str
     Some((construct, line, column))
 }
 
-fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
+pub fn grammar_admission(grammar: &GrammarCoreV1) -> Result<(), String> {
+    match mettail_lalr::build(grammar) {
+        Ok(_) => Ok(()),
+        Err(mettail_lalr::Refusal::Conflicts(conflicts)) => {
+            let shown: Vec<String> = conflicts
+                .iter()
+                .take(CONFLICTS_SHOWN)
+                .map(ToString::to_string)
+                .collect();
+            let more = match conflicts.len().saturating_sub(CONFLICTS_SHOWN) {
+                0 => String::new(),
+                more => format!("; and {more} more"),
+            };
+            Err(format!(
+                "{REFUSED_GRAMMAR}: the grammar is not LALR(1), with {} conflicts: {}{more}",
+                conflicts.len(),
+                shown.join("; ")
+            ))
+        }
+        Err(refusal) => Err(format!("{REFUSED_GRAMMAR}: {refusal}")),
+    }
+}
+
+fn elaborated(name: &str, source: &str) -> Result<ElaboratedLanguage, String> {
     let language = elaborate_theory(source).map_err(|diagnostic| {
         match unsupported_construct(source, &diagnostic) {
             Some((construct, line, column)) => {
@@ -279,10 +304,26 @@ fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, Strin
     if language.grammar_core.name != name {
         return Err(REFUSED_NAME_MISMATCH.to_string());
     }
-    Ok(StoredTheory {
-        hash: language_content_commitment(&language),
+    Ok(language)
+}
+
+fn stored(language: &ElaboratedLanguage) -> StoredTheory {
+    StoredTheory {
+        hash: language_content_commitment(language),
         canonical_value: language.canonical_value.canonical_bytes(),
-    })
+    }
+}
+
+fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
+    let language = elaborated(name, source)?;
+    grammar_admission(&language.grammar_core)?;
+    Ok(stored(&language))
+}
+
+/// For tests only. It elaborates a theory without the LALR(1) admission check,
+/// so it must never be called from a deploy path.
+pub fn unadmitted_theory_for_tests(name: &str, source: &[u8]) -> Result<StoredTheory, String> {
+    elaborated(name, admit_source(name, source)?).map(|language| stored(&language))
 }
 
 pub fn theory_install_outcome(name: &str, source: &[u8]) -> Result<StoredTheory, String> {

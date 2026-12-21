@@ -2219,7 +2219,7 @@ Theory SystemF() {
   Terms {
     K    . |- "k" : Term;
     Y    . |- "y" : Term;
-    App  . fun:Term, arg:Term |- fun arg : Term;
+    App  . fun:Term, arg:Term |- fun arg : Term left prefix(20);
     Unit . |- "unit" : Type;
   }
 }

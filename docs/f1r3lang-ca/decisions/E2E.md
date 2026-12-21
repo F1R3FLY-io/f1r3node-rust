@@ -104,9 +104,9 @@ sent `.` does not; there are two guard-charge records, none starved; the
 cosigner's wallet is debited exactly the sum of their phlo, at price 1, and
 its balance falls by that; replay gives the same root and settlement.
 
-In that run the gate does not commit the cosigner's wallet, though the wallet
-pays. The test does not assert this either way: the gate does not read a
-guard's seal (`G-1.md`, rule 4).
+The test also requires that the gate commits the deployer's wallet and does
+not commit the cosigner's: the gate does not read a guard's seal (`G-1.md`,
+rule 4), though that wallet pays for the checks.
 
 ## 5. The casper tests, run by hand
 
@@ -219,6 +219,48 @@ deploy/admission set, which was not run again at this head. The ignored tests
 are measurements and perf runs, ignored in the source. No test with a where
 guard failed replay: Session C's replay walk is in this head.
 
+### 5.3c The candidate, integration `6b5996f4`
+
+The canary is merged into this head. Its binary has 1,532 casper integration
+tests: 247 in the deploy/admission set and 1,285 in the ten batches. Each
+background run is kept under two hours, so B3 is run as its first 70 names
+and its other 67.
+
+| Batch | Commit | Passed | Failed | Ignored | Time |
+| --- | --- | --- | --- | --- | --- |
+| B2 | `6b5996f4` | 100 | 1 | 3 | 28 min |
+| Deploy/admission set | `6b5996f4` | 244 | 0 | 3 | 45 min |
+| B1 | `6b5996f4` | 152 | 0 | 0 | 69 min |
+| B3 | `6b5996f4` | 132 | 0 | 5 | 77 min, in two runs |
+
+The one failure in B2 is the `protocol_7` timeout of 5.4, at the same line.
+Not yet run at this head: the node crate, and B4 to B10.
+
+### 5.3d The candidate, integration `1042c560`
+
+Run 2026-12-20. The binary has 1,532 casper integration tests. B1 to B3 and
+the deploy/admission set were not repeated at this head, by the manager's
+order. `f00523f55`, the later head, adds one document to `1042c560` and no
+code (`git diff --stat`: one file under `docs/`); nothing was run again there.
+
+| Suite | Commit | Passed | Failed | Ignored |
+| --- | --- | --- | --- | --- |
+| Node crate, feature on (13 test binaries) | `1042c560` | 590 | 0 | 1 |
+| B4 engine | `1042c560` | 161 | 0 | 0 |
+| B5 v6 | `1042c560` | 140 | 0 | 9 |
+| B6 util | `1042c560` | 130 | 0 | 3 |
+| B7 genesis | `1042c560` | 120 | 1 | 0 |
+| B8 slashing a to h | `1042c560` | 126 | 0 | 0 |
+| B9 slashing i to p | `1042c560` | 104 | 0 | 0 |
+| B10 slashing q to z | `1042c560` | 98 | 0 | 0 |
+
+The one failure in B7 is the `tree_hash_map_spec` timeout of 5.4, at the
+same line with the same message. Run alone at this head it passes.
+
+For about 15 seconds the end of B4 and the start of B7 ran together, by my
+mistake in starting them. B7 was stopped and started again after B4 ended;
+the B7 row is that second, whole run. B4 passed.
+
 ### 5.4 Failures that are timeouts: to confirm on a faster machine
 
 A test that fails by passing its own time limit in this workspace (two cores,
@@ -229,7 +271,7 @@ checked once on base `8c96f71`.
 | --- | --- | --- | --- |
 | B2 | `multi_node::v6_order_then_execute::protocol_7_exposes_attested_data_continuations_and_a_completed_verdict` | `casper/tests/multi_node/v6_order_then_execute.rs:389`: a round's propose and broadcast passes the test's 10-second limit | Fails here 5 of 5, feature on and off. Meredith ran it on base `8c96f71` on her machine: it passes, in 23.6 seconds. Not yet run on her machine at the integration head. |
 
-| B7 at `0fe7a26` | `genesis::contracts::tree_hash_map_spec::tree_hash_map_spec` | `casper/tests/genesis/contracts/tree_hash_map_spec.rs:32`: "Timeout of 60s expired in phase 'eval-test-source'" | Failed once in the batch, beside another test. Passes alone here, in 45 seconds. |
+| B7 at `0fe7a26` | `genesis::contracts::tree_hash_map_spec::tree_hash_map_spec` | `casper/tests/genesis/contracts/tree_hash_map_spec.rs:32`: "Timeout of 60s expired in phase 'eval-test-source'" | Failed once in the batch, beside another test. Passes alone here, in 45 seconds. Failed again in B7 at `1042c560`, and passes alone there. |
 
 ```bash
 cargo test --locked -p casper --features f1r3lang-ddl --test mod -- --exact \

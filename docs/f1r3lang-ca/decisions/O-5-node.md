@@ -193,3 +193,18 @@ the receive at the cost the checker reports, and the receive fires when
     step looks through a membrane only when it is the whole guard. The
     guard is checked as an expression and the sort check refuses the subject
     under rule 4.
+26. **R-11: a where-condition on a sort that may hold a binder is refused
+    at compile time** (Session D, ruled 2026-12-20). `lower_where` refuses
+    when a binder production is reachable in the theory's grammar from the
+    sort of the subject, or from the sort of a bound variable the condition
+    mentions: "terms of Term may hold a binder (Lam); a where-condition on
+    them cannot be decided yet". The production named is the first, in the
+    grammar's order, that binds among those reachable. The refusal comes
+    before the condition is lowered, so it also comes before a sort error
+    in the same condition. It is a deploy error, charged as any failed
+    compile. Why: a stored term that holds a binder leaf cannot be read
+    back into the checker's `Term`, and the commit site then answered "does
+    not hold" at no cost and in silence. The rule is conservative: it also
+    refuses conditions on terms of such a sort that hold no binder.
+    **It retires when the checker's `Term` gains binder and bound-variable
+    forms.** `binder_within` is the one function to remove then.
