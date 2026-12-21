@@ -10,12 +10,19 @@ use rholang::rust::interpreter::f1r3lang_oslf::{
 use rholang::rust::interpreter::f1r3lang_theory_store::StoredTheory;
 use std::sync::Arc;
 
-const SYSTEM_F: &str = include_str!("f1r3lang_parse_bound/juxtaposition_system_f.theory");
+const UNDECLARED_SYSTEM_F: &str =
+    include_str!("f1r3lang_parse_bound/juxtaposition_system_f.theory");
+const UNDECLARED: &str = "fun arg : Term;";
 const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
 const MONOID: &str = r#"Theory Monoid() { Types { Elem; } Exports { Elem; } Terms {
     One  . |- "1" : Elem;
     Mult . x:Elem, y:Elem |- "(" x "*" y ")" : Elem; } }"#;
 const AT: Span = Span { start: 3, end: 9 };
+
+fn system_f() -> String {
+    assert!(UNDECLARED_SYSTEM_F.contains(UNDECLARED));
+    UNDECLARED_SYSTEM_F.replace(UNDECLARED, "fun arg : Term left prefix(20);")
+}
 
 struct Theory {
     name: &'static str,
@@ -87,7 +94,7 @@ const REFUSAL: &str =
 
 #[test]
 fn a_condition_whose_subject_may_hold_a_binder_is_refused_naming_the_sort_and_the_production() {
-    let system_f = theory("SystemF", SYSTEM_F);
+    let system_f = theory("SystemF", &system_f());
     assert_eq!(
         system_f.lower(
             &[("t", "Term")],
@@ -105,7 +112,7 @@ fn a_condition_whose_subject_may_hold_a_binder_is_refused_naming_the_sort_and_th
 
 #[test]
 fn a_condition_that_captures_a_variable_of_such_a_sort_is_refused_the_same_way() {
-    let system_f = theory("SystemF", SYSTEM_F);
+    let system_f = theory("SystemF", &system_f());
     let on_a_type = |pieces| system_f.lower(&[("u", "Type"), ("t", "Term")], "u", pieces);
     assert_eq!(
         on_a_type(template(
@@ -126,7 +133,7 @@ fn a_condition_that_captures_a_variable_of_such_a_sort_is_refused_the_same_way()
 
 #[test]
 fn the_rule_reads_reachability_from_the_grammar() {
-    let system_f = theory("SystemF", SYSTEM_F);
+    let system_f = theory("SystemF", &system_f());
     assert_eq!(
         binder_within(system_f.parser.grammar(), "Term"),
         Some("Lam".to_string())
@@ -199,7 +206,10 @@ async fn through_a_deploy_it_is_a_compile_error_and_is_charged() {
     use rholang::rust::interpreter::test_utils::resources::with_runtime;
     use std::collections::HashMap;
 
-    let hex: String = SYSTEM_F.bytes().map(|byte| format!("{byte:02x}")).collect();
+    let hex: String = system_f()
+        .bytes()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     let install = format!(
         r#"new install(`rho:f1r3lang:theory:install`), ack in {{
              install!("SystemF", "{hex}".hexToBytes(), *ack) | for (@r <- ack) {{ @"installed"!(r) }}
