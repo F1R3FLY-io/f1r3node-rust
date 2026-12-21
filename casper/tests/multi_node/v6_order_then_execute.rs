@@ -516,3 +516,95 @@ async fn history_gc_keeps_the_state_the_protocol_7_executor_runs_on() {
     }
     assert_roots_agree(&nodes, &blocks);
 }
+
+#[tokio::test]
+async fn a_protocol_7_node_restarts_after_history_gc_swept_its_stored_approved_state() {
+    use casper::rust::casper::hash_set_casper;
+    use casper::rust::estimator::Estimator;
+    use casper::rust::heartbeat_signal::new_heartbeat_signal_ref;
+    use casper::rust::v6::genesis_policy::read_genesis_policy;
+    use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
+
+    let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;
+    let approved = genesis.genesis_block.clone();
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        v6: Some(V6TestConfig {
+            start_engine: false,
+            ..V6TestConfig::default()
+        }),
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let mut round = 0;
+    while engine(&nodes[0]).canonical_len() < 4
+        || nodes[0]
+            .block_store
+            .get(&nodes[0].block_dag_storage.last_finalized_block().unwrap())
+            .unwrap()
+            .unwrap()
+            .body
+            .state
+            .post_state_hash
+            == approved.body.state.post_state_hash
+    {
+        assert!(round < 60, "the finalized state never left genesis");
+        let extra = vec![deploys.deploy(&format!(r#"@"restart"!({})"#, round), round % 2)];
+        propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        for node in &nodes {
+            tick_until_idle(node, 1_000).await;
+        }
+        round += 1;
+    }
+
+    let node = &nodes[0];
+    let approved_state = &approved.body.state.post_state_hash;
+    let runtime_manager = Arc::new(node.runtime_manager.clone());
+    let shard_conf = node.casper.casper_shard_conf().clone();
+    let policy = read_genesis_policy(&runtime_manager, approved_state)
+        .await
+        .expect("the approved state answers before the GC runs");
+    let dag = node.block_dag_storage.get_representation().unwrap();
+    let mut gc_conf = shard_conf.clone();
+    gc_conf.enable_history_pruning = true;
+    gc_conf.max_parent_depth = 0;
+    gc_conf.mergeable_channels_gc_depth_buffer = 0;
+    for _ in 0..3 {
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &gc_conf)
+            .expect("a history GC pass");
+    }
+    assert!(
+        read_genesis_policy(&runtime_manager, approved_state)
+            .await
+            .is_err(),
+        "the GC swept the approved state"
+    );
+
+    let ingest = node.ingest.lock().await.handle();
+    let restarted = hash_set_casper(
+        ingest,
+        F1r3flyEvents::new(),
+        runtime_manager,
+        Estimator::apply(),
+        node.block_store.clone(),
+        node.block_dag_storage.clone(),
+        (*node.deploy_storage).clone(),
+        node.rejected_deploy_buffer.clone(),
+        None,
+        shard_conf.clone(),
+        approved,
+        new_heartbeat_signal_ref(),
+    )
+    .await
+    .expect("the node restarts from its stored approved block");
+    assert!(policy.is_some(), "the genesis holds a resource policy");
+    assert_eq!(
+        restarted.casper_shard_conf().max_phlo_limit,
+        shard_conf.max_phlo_limit
+    );
+    let resumed = restarted.v6.expect("the protocol 7 executor runs");
+    assert_eq!(resumed.canonical_len(), engine(node).canonical_len());
+}

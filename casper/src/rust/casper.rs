@@ -566,7 +566,7 @@ pub async fn hash_set_casper(
     let v6 = if casper_shard_conf.v6_order_then_execute {
         let policy = match crate::rust::v6::genesis_policy::read_genesis_policy(
             &runtime_manager,
-            &approved_block.body.state.post_state_hash,
+            &consensus_state,
         )
         .await?
         {
@@ -574,7 +574,7 @@ pub async fn hash_set_casper(
             None => {
                 tracing::warn!(
                     target: "f1r3fly.v6",
-                    "the approved block's state holds no shard resource policy; using the defaults"
+                    "the last finalized state holds no shard resource policy; using the defaults"
                 );
                 crate::rust::v6::resource_policy::ShardResourcePolicy::default()
             }

@@ -44,36 +44,33 @@
 {
   "artifact": {
     "path": "casper/src/rust/casper.rs",
-    "commit": "827c848418824b6e28b94d83befb299a48eb7e7b",
-    "commit_is_base": true,
-    "working_tree": true
+    "commit": "17e05477b",
+    "id": "casper-src-rust-casper-rs"
   },
-  "claim": "Normal startup adopts the approved version and sets the Protocol 7 policy limits.",
-  "adapter": "tlc-rocq-rust-binding",
-  "status": "discharged",
+  "claim": "CLAIM-PROTOCOL-7-ADOPTION-001 (docs/claims/protocol-7-adoption.md): normal startup adopts the approved version and sets the protocol 7 policy limits. It reads the resource policy at the post-state of the last finalized block, which the history GC retains.",
+  "adapter": "embedded",
+  "status": "pending",
   "evidence": {
-    "kind": "verification-report",
-    "ref": "docs/cbc-evidence/protocol-7-pr-1118.md"
+    "kind": "regression-tests",
+    "ref": "docs/work-logs/task-1406-restart-after-history-gc-2026-12-21.md",
+    "counterexample": null,
+    "detail": "Binding tier only for the new source of the policy. One protocol 7 regression test in v6_order_then_execute.rs starts a node from its stored approved block after the history GC swept that state. The mutant that reads the policy at the approved state fails it with MissingNode. The formal models do not include the state that supplies the policy. The earlier evidence in docs/cbc-evidence/protocol-7-pr-1118.md binds the earlier source and claim text."
   },
-  "tiers": {
-    "refutation": "recorded",
-    "construction": "recorded",
-    "binding": "recorded"
-  },
-  "verified_at": "2026-12-03T15:55:59Z",
+  "waiver": null,
+  "verified_at": null,
   "claim_id": "CLAIM-PROTOCOL-7-ADOPTION-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "634c8f50-c743-4a5b-8432-00803c27805c",
+  "verification_id": "e55a2ee1-54cc-48be-9ce6-3d7145a4eb63",
   "inputs": {
     "artifact": "casper/src/rust/casper.rs",
-    "source_sha256": "383519451db749a64c30ccfdc2d6e8a0ffea1565b6105ce34d4c7f2d73fc19ae",
+    "source_sha256": "ee894b9030ea755e0dfd33688a347fabdc3bca65e9efa1483a40590df8903757",
     "claim": {
       "path": "docs/claims/protocol-7-adoption.md",
-      "sha256": "b041519602548ee976dd61c6bf27a59445a61aff685f95471da44de13d70a2e3"
+      "sha256": "3dda6b47f5868fb4d79c040c9ef834b29767825bd476ab672d57cdb342e78b32"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/protocol-7-pr-1118.md": "7ebddb6e79af66bd6e0ddcbc680d32fa43f5cf5ba241f5c6bc8ecc5bec709788"
+    "docs/work-logs/task-1406-restart-after-history-gc-2026-12-21.md": "9ec622816eb97e4448c17ec2fb15f48bbd162fe19f441805ce5f90acf9fa59ee"
   }
 }
 ```
