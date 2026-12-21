@@ -31,6 +31,17 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
   parenthesised element, a block and the unit value are refused; a
   collection may end with its separator, as rholang's may.
 
+- **TD-47, a comparison has one kind on both sides.** No casting in this
+  phase; the obvious castings come in the next. For a formula a
+  FixedPoint's scale is part of its kind (section 11a).
+- **TD-48, a comparison's operands.** A literal or a variable bound to a
+  scalar, and the variable is a capture of the receive only. No
+  arithmetic.
+- **TD-49, ordering.** An ordering comparator on a kind rholang does not
+  order is refused by name.
+- **TD-51, a comparison that errors at run time.** The guard does not
+  hold (section 11a).
+
 ## 1. The rulings this note is written to
 
 All of 21 December 2026.
@@ -466,6 +477,33 @@ with a minus over that sort.
   open point 5); it has to be run before this is relied on.
 - **No float is written as NaN or infinity** except through `Float64`'s
   missing range check (section 4).
+
+## 11a. A scalar comparison in a where-condition
+
+Ruled by Meredith on 21 December (14:39 and 14:48), as relayed by the
+manager. I have not seen the manager's text of the ScalarFormula reading;
+this is the relayed summary, and it is no longer provisional.
+
+- **Operands.** Each side is a literal or a variable bound to a scalar.
+  The variable is a capture of the receive, nothing else. There is no
+  arithmetic (TD-48).
+- **Kinds.** Both sides have the same kind. Nothing is cast (TD-47).
+  A FixedPoint's scale is part of its kind here: two literals of
+  different scales are refused at compile by name, as mixed kinds are.
+  Session S owns that refusal and its text.
+- **Meaning.** Rholang's meaning for the kind, evaluated by the node.
+- **Ordering.** An ordering comparator on a kind rholang does not order
+  is refused by name (TD-49).
+- **Charge.** By rholang's schedule, by the seal, by arrival.
+- **An error at run time** (TD-51). A guard whose comparison errors does
+  not hold: the COMM does not fire, the datum stays, the deploy does not
+  fail. Play and replay must agree, as for an undecided guard. The case
+  that reaches this today is a bound FixedPoint of another scale
+  arriving. The checker keeps a distinct cause for it, so a trace can
+  tell it from false; Session B proposes that text.
+
+This does not change section 11: a structural test still compares two
+float leaves by their stored bits.
 
 ## 12. What was run and what was read
 
