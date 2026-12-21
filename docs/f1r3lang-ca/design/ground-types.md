@@ -24,6 +24,8 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
 - **TD-44, both run-time checks are reducer primitives** (section 8 for
   the scalar type test; part 3, section 7 for the element check). Each
   is charged as a call, 10 phlo, plus the ruled amount for the check.
+- **TD-46, the element check is wired as a guard that cannot fail
+  today** (part 3, section 7).
 - **TD-45, what an element may not be, and the separator at the end**
   (part 3, section 4): an element has no grouping of its own, so a
   parenthesised element, a block and the unit value are refused; a

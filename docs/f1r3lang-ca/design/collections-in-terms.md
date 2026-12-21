@@ -275,6 +275,22 @@ elements that are this theory's terms, and by the paragraph above an
 element cannot always be told to be one. **What the element check is
 charged is accepted as technical debt TD-43, marked for review.**
 
+**The element check is wired, as a guard that cannot fail today**
+(ruled; accepted as technical debt TD-46, marked for review). Why it
+cannot fail:
+
+- every stored term is closed, and is marked ground, because a hole
+  under a binder is refused;
+- so no element that is a theory term can be other than ground, and the
+  check always passes.
+
+What the mark does not do: **the marker does not record a bound variable
+that escapes its binder.** A term taken from under a binder and stored
+would be marked ground like any other. That is sound only while holes
+under binders are refused, and **it must change before holes under
+binders are allowed**: the marker, or the check, then has to know that a
+term has a variable bound outside it.
+
 **The element check is a reducer primitive** (ruled; accepted as
 technical debt TD-44, marked for review; built by Session Q on
 `f1r3lang-ca/G-4-element-check` as `^elementGround`). Like the scalar
