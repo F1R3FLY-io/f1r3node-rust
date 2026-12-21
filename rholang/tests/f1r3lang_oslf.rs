@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use mettail_oslf_image::{
-    classify, Checker, Condition, Sort, SyntacticEngine, Term, Tier, TypedVariable,
-    Verdict as Checked, Written,
+    classify, Checker, Condition, CostSchedule, Engine, Sort, SyntacticEngine, Term, Tier,
+    TypedVariable, Verdict as Checked, Written,
 };
 use models::rhoapi::expr::ExprInstance::ETupleBody;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
@@ -25,7 +25,7 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 };
 use rholang::rust::interpreter::f1r3lang_oslf::{
     is_where_guard, lower_where, recognise, reflect_term, stored_term, where_guard_tag,
-    BoundVariable, Formulae, Guards, LogicImages, NodeSchedule, Span, SurfaceCondition,
+    BoundVariable, Formulae, Guards, LogicImages, NodeEngine, NodeSchedule, Span, SurfaceCondition,
     SurfaceMatches, SurfacePiece, SurfaceTemplate, TheoryLogic, Unresolved, WhereCause, WhereGuard,
     WhereTheory, WhereVerdict,
 };
@@ -1236,4 +1236,45 @@ async fn one_procedure_sends_each_guard_to_its_own() {
         as_expression
     );
     assert_eq!(as_expression.verdict, Verdict::DoesNotHold);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_reduct_the_node_engine_returns_has_a_price_below_the_maximum() {
+    let i = installed().await;
+    let engine = NodeEngine { label: i.label() };
+    let schedule = NodeSchedule { label: i.label() };
+    let filler = t("(PAny)");
+    let mut priced = 0;
+    for rule in &i.logic.image.rules {
+        let mut names = Vec::new();
+        variables(&rule.right, &mut names);
+        let bindings: Vec<(String, Term)> = names
+            .iter()
+            .map(|name| (name.clone(), filler.clone()))
+            .collect();
+        let reduct = engine
+            .substitute(&rule.right, &bindings)
+            .unwrap_or_else(|| panic!("the right side of {} is substituted", rule.name));
+        let price = schedule.substitution(&reduct);
+        let stored = reflect_term(i.label(), &reduct)
+            .unwrap_or_else(|| panic!("the reduct of {} reflects", rule.name));
+        assert_eq!(price, len(&stored) as u64, "{}", rule.name);
+        assert!(price < u64::MAX);
+        priced += 1;
+    }
+    assert_eq!(priced, RULES.len());
+
+    let hole = Term::Apply("PStar".to_string(), vec![Term::Hole]);
+    assert_eq!(
+        engine.substitute(&hole, &[]),
+        None,
+        "a term the node cannot reflect is not returned by its engine"
+    );
+    let unbound = t("(PStar p)");
+    assert_eq!(engine.substitute(&unbound, &[]), None);
+    assert_eq!(
+        schedule.substitution(&hole),
+        u64::MAX,
+        "the branch exists, for a reduct that came from somewhere else"
+    );
 }
