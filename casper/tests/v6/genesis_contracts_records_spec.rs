@@ -20,6 +20,7 @@ use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_runtime_manager;
+use crate::util::small;
 
 struct Party {
     sk: PrivateKey,
@@ -328,7 +329,7 @@ async fn the_v6_vault_facade_finds_and_reads_under_seal_records_and_has_no_trans
             .unwrap()
             .to_u64()
             .unwrap(),
-        10_000_000 - executed.settlement.debited()
+        10_000_000 - small(executed.settlement.debited())
     );
 }
 

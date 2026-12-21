@@ -353,7 +353,12 @@ fn only_pos_v6_binds_the_bond_admin_name_and_only_the_rev_genesis_deploys_bind_t
     assert_eq!(binding("rho:rev:bondAdmin"), vec![&pos]);
 
     let mints = binding("rho:rev:genesis");
-    assert_eq!(mints.len(), 3, "one wallet batch, the hooks and the bonds");
+    assert_eq!(
+        mints.len(),
+        4,
+        "the amount rules, one wallet batch, the hooks and the bonds"
+    );
+    assert!(mints[0].contains(r#""amounts", 256"#));
     assert!(!mints.contains(&&pos));
     assert!(mints.iter().all(|t| !t.contains("rho:rev:bondAdmin")));
 

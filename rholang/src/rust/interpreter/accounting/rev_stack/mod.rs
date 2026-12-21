@@ -15,6 +15,7 @@ pub mod owner;
 pub mod process;
 pub mod region;
 pub mod reserve;
+pub mod rules;
 pub mod seal;
 
 #[cfg(test)]
@@ -25,6 +26,7 @@ pub use channel::{wallet_channel, wallet_channel_id, wallet_channel_id_of, walle
 pub use kind::TokenKind;
 pub use ops::{CellStore, HotStoreCells, RevStacks};
 pub use owner::WalletOwner;
+pub use rules::AmountRules;
 
 pub const MAX_AMOUNT: RevAmount = RevAmount::MAX;
 

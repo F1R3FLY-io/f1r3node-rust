@@ -33,6 +33,7 @@ use shared::rust::token_amount::TokenAmount;
 
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_runtime_manager;
+use crate::util::small;
 
 struct Party {
     sk: PrivateKey,
@@ -256,7 +257,7 @@ async fn close_work_charge(rm: &RuntimeManager, pre: &StateHash, record: &BlockR
         .unwrap()
         .to_u64()
         .unwrap();
-    after - before - record.settlement().unwrap().compute_credit
+    after - before - small(record.settlement().unwrap().compute_credit)
 }
 
 fn bond_term<N: std::fmt::Display, A: std::fmt::Display>(bonds: &[(N, A, &str)]) -> String {
@@ -414,7 +415,7 @@ async fn two_pos_bonds_on_one_native_bond_admit_the_first_and_release_the_rest()
     )
     .await;
     let post = record.post_root().clone();
-    let charge = record.settlement().unwrap().debited();
+    let charge = small(record.settlement().unwrap().debited());
 
     let first = admitted(&rm, &post, "first").await;
     let second = admitted(&rm, &post, "second").await;
@@ -501,7 +502,7 @@ async fn a_pending_bond_backed_only_by_a_withdrawn_bond_is_dropped() {
             .to_u64()
             .unwrap(),
         before
-            - record.settlement().unwrap().debited()
+            - small(record.settlement().unwrap().debited())
             - close_work_charge(&rm, &withdrawn, &record).await
     );
 }
@@ -693,7 +694,7 @@ async fn a_continuation_fired_inside_the_close_is_paid_by_its_installer() {
     let post = record.post_root().clone();
     assert!(admitted(&rm, &post, "light").await);
     let settlement = record.settlement().unwrap().clone();
-    let charged_in_run = settlement.debited();
+    let charged_in_run = small(settlement.debited());
     let expected_without_close = 1_000_000 - 1_000 - charged_in_run;
     let left = read_wallet_balance(&rm, &post, &alice.owner)
         .await
@@ -715,7 +716,7 @@ async fn a_continuation_fired_inside_the_close_is_paid_by_its_installer() {
         .unwrap()
         .to_u64()
         .unwrap();
-    assert_eq!(after - before, settlement.compute_credit + in_close);
+    assert_eq!(after - before, small(settlement.compute_credit) + in_close);
 }
 
 #[tokio::test]

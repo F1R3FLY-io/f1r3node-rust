@@ -26,6 +26,7 @@ use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_runtime_manager;
+use crate::util::small;
 
 struct Party {
     sk: PrivateKey,
@@ -138,7 +139,7 @@ async fn charges_under_the_deployers_signed_term_land_on_the_deployers_wallet() 
     let debits = &played.settlement.debits;
     assert_eq!(
         balance(&rm, settled, &bob).await,
-        100_000 - debits[&wallet(&bob)]
+        100_000 - small(debits[&wallet(&bob)])
     );
     assert_eq!(
         debits[&wallet(&bob)],
@@ -211,7 +212,7 @@ async fn a_stack_literal_moves_one_unit_per_cell_and_replays() {
     assert_eq!(moved, 2);
     assert_eq!(
         balance(&rm, &played.settled_root, &alice).await,
-        100_000 - 2 - played.settlement.debited()
+        100_000 - 2 - small(played.settlement.debited())
     );
 
     let again = executor
@@ -346,7 +347,7 @@ async fn each_component_of_a_compound_pays_the_full_charge() {
     assert_eq!(balance(&rm, settled, &carol).await, 100_000 - each);
     assert_eq!(
         balance(&rm, settled, &proposer).await,
-        played.settlement.proposer_credit
+        small(played.settlement.proposer_credit)
     );
 
     let again = executor
@@ -501,7 +502,7 @@ async fn a_joint_wallet_is_spent_only_by_all_its_signers() {
         .debits
         .get(&wallet_channel_id(&pair))
         .copied()
-        .unwrap_or(0);
+        .map_or(0, small);
     assert_eq!(
         read_wallet_balance(&rm, settled, &pair)
             .await
@@ -541,7 +542,7 @@ async fn a_joint_wallet_is_spent_only_by_all_its_signers() {
         .debits
         .get(&wallet_channel_id(&pair))
         .copied()
-        .unwrap_or(0);
+        .map_or(0, small);
     assert_eq!(
         read_wallet_balance(&rm, settled, &pair)
             .await
@@ -671,7 +672,7 @@ async fn a_kind_mint_and_a_kind_transfer_reach_the_settled_root() {
     assert_eq!(kind_balance(&rm, settled, &kind, &alice.owner).await, 1);
     assert_eq!(kind_balance(&rm, settled, &kind, &slot).await, 2);
     assert_eq!(
-        balance(&rm, settled, &alice).await + given.settlement.debited(),
+        balance(&rm, settled, &alice).await + small(given.settlement.debited()),
         balance(&rm, &minted.settled_root, &alice).await
     );
     let again = executor
@@ -991,7 +992,7 @@ fn paid(played: &casper::rust::v6::executor::ExecutedBlock, who: &Party) -> u64 
         .debits
         .get(&wallet(who))
         .copied()
-        .unwrap_or(0)
+        .map_or(0, small)
 }
 
 async fn rev_at(rm: &RuntimeManager, root: &StateHash, channel: &str) -> u64 {
@@ -1137,7 +1138,11 @@ async fn each_surface_of_a_comm_pays_one_cell_at_its_origin_price() {
     assert_eq!(alice_cell.len(), 1);
     assert_eq!(alice_cell[0].purse, alice.owner);
     assert_eq!(
-        (alice_cell[0].cells, alice_cell[0].owed, alice_cell[0].drawn),
+        (
+            alice_cell[0].cells,
+            small(alice_cell[0].owed),
+            small(alice_cell[0].drawn)
+        ),
         (1, 1, 1)
     );
     assert!(second.settlement.is_balanced());
@@ -1228,7 +1233,11 @@ async fn a_datum_stored_in_an_earlier_block_is_charged_to_its_sender() {
     assert_eq!(charges.len(), 1);
     assert_eq!(charges[0].purse, alice.owner);
     assert_eq!(
-        (charges[0].phlo_price, charges[0].cells, charges[0].drawn),
+        (
+            charges[0].phlo_price,
+            charges[0].cells,
+            small(charges[0].drawn)
+        ),
         (2, 1, 2)
     );
     let root = &second.settled_root;
@@ -2064,7 +2073,7 @@ async fn two_runs_that_each_fit_a_gated_wallet_but_not_together_pay_in_full() {
         .iter()
         .filter(|sc| sc.purse == process)
         .collect();
-    let drawn: u64 = charges.iter().map(|sc| sc.drawn).sum();
+    let drawn: u64 = charges.iter().map(|sc| small(sc.drawn)).sum();
     assert!(drawn <= room, "{drawn} > {room}");
     assert!(
         charges.iter().all(|sc| sc.drawn == sc.owed),

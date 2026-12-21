@@ -331,6 +331,62 @@ async fn answer(runtime: &RhoRuntimeImpl, out: &str) -> (bool, Par) {
     (RhoBoolean::unapply(&ok).unwrap(), value)
 }
 
+async fn amounts(runtime: &RhoRuntimeImpl, signer: &Key, bits: i64, out: &str) -> bool {
+    let term = format!(r#"new g(`rho:rev:genesis`) in {{ g!("amounts", {bits}, "{out}") }}"#);
+    assert!(eval_as(runtime, signer, &term).await.is_empty());
+    answer(runtime, out).await.0
+}
+
+async fn install_wide_amounts(runtime: &RhoRuntimeImpl, signer: &Key) {
+    assert!(amounts(runtime, signer, 256, "amounts").await);
+}
+
+#[tokio::test]
+async fn a_genesis_without_the_amount_rules_keeps_the_signed_64_bit_rules() {
+    let runtime = runtime().await;
+    let _genesis = runtime.enter_genesis_phase();
+    let (genesis, alice, v1) = (key(), key(), key());
+    let largest = i64::MAX.to_string();
+    for (out, term) in [
+        (
+            "w-big",
+            genesis_call("mint", &[wallet_line(&alice, "1n")], "w-big"),
+        ),
+        (
+            "b-big",
+            genesis_call("bonds", &[bond_line(&v1, "1n")], "b-big"),
+        ),
+    ] {
+        assert!(eval_as(&runtime, &genesis, &term).await.is_empty());
+        assert!(!answer(&runtime, out).await.0, "{out}");
+    }
+    let term = genesis_call("mint", &[wallet_line(&alice, &largest)], "largest");
+    assert!(eval_as(&runtime, &genesis, &term).await.is_empty());
+    assert!(answer(&runtime, "largest").await.0);
+    let term = genesis_call("bonds", &[bond_line(&v1, "1")], "over");
+    assert!(eval_as(&runtime, &genesis, &term).await.is_empty());
+    assert!(!answer(&runtime, "over").await.0);
+    assert_eq!(supply(&runtime), i64::MAX as u64);
+    assert_eq!(bond_of(&runtime, &v1), 0);
+}
+
+#[tokio::test]
+async fn the_amount_rules_install_once_and_only_before_the_first_mint() {
+    let late = runtime().await;
+    let _genesis = late.enter_genesis_phase();
+    let (genesis, alice) = (key(), key());
+    let mint = genesis_call("mint", &[wallet_line(&alice, "1")], "first");
+    assert!(eval_as(&late, &genesis, &mint).await.is_empty());
+    assert!(answer(&late, "first").await.0);
+    assert!(!amounts(&late, &genesis, 256, "late").await);
+
+    let runtime = runtime().await;
+    let _genesis = runtime.enter_genesis_phase();
+    assert!(!amounts(&runtime, &genesis, 128, "other").await);
+    assert!(amounts(&runtime, &genesis, 256, "once").await);
+    assert!(!amounts(&runtime, &genesis, 256, "twice").await);
+}
+
 fn bond_of(runtime: &RhoRuntimeImpl, key: &Key) -> RevAmount {
     rholang::rust::interpreter::accounting::rev_stack::bond::bond_balance(
         std::sync::Arc::new(HotStoreCells(runtime.reducer.space.hot_store().unwrap())),
@@ -344,6 +400,7 @@ async fn genesis_carries_wallets_and_bonds_above_the_signed_64_bit_bound_exactly
     let runtime = runtime().await;
     let _genesis = runtime.enter_genesis_phase();
     let (genesis, alice, bob, v1, v2) = (key(), key(), key(), key(), key());
+    install_wide_amounts(&runtime, &genesis).await;
     let five_tokens = RevAmount::from(5_000_000_000_000_000_000u64);
     let above_i64 = RevAmount::from(i64::MAX as u64 + 1);
     let above_u64 = RevAmount::from(u64::MAX as u128 + 1);
@@ -390,6 +447,7 @@ async fn genesis_reaches_a_supply_of_exactly_two_to_the_256_minus_one() {
     let runtime = runtime().await;
     let _genesis = runtime.enter_genesis_phase();
     let (genesis, alice, bob, v1) = (key(), key(), key(), key());
+    install_wide_amounts(&runtime, &genesis).await;
     let half = pow2(255);
     let rest = RevAmount::MAX.checked_sub(half).unwrap();
     let wallets = genesis_call("mint", &[wallet_line(&alice, &literal(half))], "w");
@@ -419,6 +477,7 @@ async fn genesis_refuses_an_overflowing_supply_before_it_writes_anything() {
         let runtime = runtime().await;
         let _genesis = runtime.enter_genesis_phase();
         let (genesis, alice, bob, v1, v2) = (key(), key(), key(), key(), key());
+        install_wide_amounts(&runtime, &genesis).await;
         let refused = match case {
             "wallets" => genesis_call(
                 "mint",
@@ -474,6 +533,7 @@ async fn genesis_refuses_negative_and_too_wide_amounts() {
     let runtime = runtime().await;
     let _genesis = runtime.enter_genesis_phase();
     let (genesis, alice, v1) = (key(), key(), key());
+    install_wide_amounts(&runtime, &genesis).await;
     let too_wide = format!("{}n", RevAmount::MAX.to_biguint() + 1u8);
     for (i, amount) in ["-1", "-1n", "0", "0n", too_wide.as_str()]
         .iter()

@@ -201,7 +201,7 @@ pub fn replace_rev_hook(
     write_single(store, &channel, REV_HOOK_TAG, hook.to_par())
 }
 
-fn domain_channel(domain: &[u8]) -> Par {
+pub(super) fn domain_channel(domain: &[u8]) -> Par {
     Par::default().with_unforgeables(vec![GUnforgeable {
         unf_instance: Some(UnfInstance::GPrivateBody(GPrivate {
             id: Blake2b256::hash(domain.to_vec()),
@@ -209,7 +209,7 @@ fn domain_channel(domain: &[u8]) -> Par {
     }])
 }
 
-fn write_single(
+pub(super) fn write_single(
     store: &dyn CellStore,
     channel: &Par,
     tag: &str,
@@ -234,7 +234,7 @@ fn write_single(
     Ok(())
 }
 
-fn read_single(
+pub(super) fn read_single(
     store: &dyn CellStore,
     channel: &Par,
     tag: &str,

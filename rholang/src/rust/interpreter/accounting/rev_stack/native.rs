@@ -14,12 +14,12 @@ use super::grant::Grant;
 use super::hooks::{hook_authority, replace_rev_hook, seal_authorizes, RevHook};
 use super::journal::{journal_open, journaled_transfer, visible_balance, JournalEntry};
 use super::kind::{stack_kind, TokenKind};
-use super::ops::RevStacks;
+use super::ops::{CellStore, RevStacks};
 use super::owner::WalletOwner;
 use super::process::process_owner;
 use super::region::admissible;
 use super::reserve::reservation;
-use super::{funders, seal, RevAmount, RevStackError};
+use super::{funders, seal, AmountRules, RevAmount, RevStackError};
 use crate::rust::interpreter::rho_type::{
     RhoBoolean, RhoDeployerId, RhoName, RhoNumber, RhoString, RhoTuple2,
 };
@@ -53,7 +53,7 @@ pub fn handle(
             Ok(amount_par(balance))
         }),
         "transfer" => with_stacks(store, |stacks| {
-            let (from, presented, to, amount) = transfer_args(arg)?;
+            let (from, presented, to, amount) = transfer_args(stacks.cells(), arg)?;
             if !presented && !admissible(&from, signers) {
                 return Err("the payer must be a signer of this deployment".to_string());
             }
@@ -66,7 +66,12 @@ pub fn handle(
             if !admissible(&from, signers) {
                 return Err("the payer must be a signer of this deployment".to_string());
             }
-            move_rev(stacks, from, grant_of(&grant)?.owner(), amount_of(&amount)?)
+            move_rev(
+                stacks,
+                from,
+                grant_of(&grant)?.owner(),
+                amount_of(stacks.cells(), &amount)?,
+            )
         }),
         "drawGrant" => with_stacks(store, |stacks| {
             let usage = "drawGrant expects ((slot, opens, closes), payee, amount)";
@@ -82,7 +87,7 @@ pub fn handle(
                 stacks,
                 grant.owner(),
                 owner_of(&payee)?,
-                amount_of(&amount)?,
+                amount_of(stacks.cells(), &amount)?,
             )
         }),
         "returnGrant" => with_stacks(store, |stacks| {
@@ -133,7 +138,7 @@ pub fn handle(
             if to == from {
                 return Err("the compute wallet cannot pay itself".to_string());
             }
-            move_rev(stacks, from, to, amount_of(&amount)?)
+            move_rev(stacks, from, to, amount_of(stacks.cells(), &amount)?)
         }),
         "replaceHook" => with_stacks(store, |stacks| {
             let seal = seal::current_owner().ok_or("replacing a hook needs a seal")?;
@@ -156,7 +161,7 @@ pub fn handle(
             Ok(amount_par(balance))
         }),
         "fund" => with_stacks(store, |stacks| {
-            let (from, process, amount) = fund_args(arg)?;
+            let (from, process, amount) = fund_args(stacks.cells(), arg)?;
             if !admissible(&from, signers) {
                 return Err("the payer must be a signer of this deployment".to_string());
             }
@@ -267,7 +272,10 @@ fn owner_of(par: &Par) -> Result<WalletOwner, String> {
     Err("expected a REV address, a deployer id, an unforgeable name or a tuple of them".to_string())
 }
 
-fn transfer_args(arg: &Par) -> Result<(WalletOwner, bool, WalletOwner, RevAmount), String> {
+fn transfer_args(
+    store: &dyn CellStore,
+    arg: &Par,
+) -> Result<(WalletOwner, bool, WalletOwner, RevAmount), String> {
     let usage = "transfer expects (deployerId or slot, toAddress, amount)";
     let Some(ExprInstance::ETupleBody(tuple)) = single_expr(arg).and_then(|e| e.expr_instance)
     else {
@@ -280,7 +288,7 @@ fn transfer_args(arg: &Par) -> Result<(WalletOwner, bool, WalletOwner, RevAmount
         Some(slot) => (WalletOwner::from_unforgeable(&slot), true),
         None => (payer_of(deployer_id)?, false),
     };
-    Ok((from, presented, owner_of(to)?, amount_of(amount)?))
+    Ok((from, presented, owner_of(to)?, amount_of(store, amount)?))
 }
 
 fn kind_args(arg: &Par) -> Result<(TokenKind, WalletOwner), String> {
@@ -397,11 +405,13 @@ fn tuple_of(arg: &Par, usage: &str) -> Result<Vec<Par>, String> {
     }
 }
 
-fn fund_args(arg: &Par) -> Result<(WalletOwner, WalletOwner, RevAmount), String> {
+fn fund_args(
+    store: &dyn CellStore,
+    arg: &Par,
+) -> Result<(WalletOwner, WalletOwner, RevAmount), String> {
     let usage = "fund expects (deployerId, process, amount)";
     let [deployer_id, process, amount] = tuple_of(arg, usage)?.try_into().map_err(|_| usage)?;
-    let amount =
-        positive_amount_arg(&amount).ok_or_else(|| "Amount must be positive value".to_string())?;
+    let amount = amount_of(store, &amount)?;
     Ok((payer_of(&deployer_id)?, process_owner(&process), amount))
 }
 
@@ -411,8 +421,9 @@ fn share_args(arg: &Par) -> Result<(WalletOwner, WalletOwner), String> {
     Ok((process_owner(&process), owner_of(&funder)?))
 }
 
-fn amount_of(par: &Par) -> Result<RevAmount, String> {
-    positive_amount_arg(par).ok_or_else(|| "Amount must be positive value".to_string())
+pub(super) fn amount_of(store: &dyn CellStore, par: &Par) -> Result<RevAmount, String> {
+    let rules = AmountRules::at(store).map_err(|e| e.to_string())?;
+    positive_amount_arg(par, rules).ok_or_else(|| "Amount must be positive value".to_string())
 }
 
 fn grant_of(par: &Par) -> Result<Grant, String> {

@@ -76,31 +76,48 @@ pub struct SurfaceCharge {
     pub phlo_price: u64,
     pub cells: u64,
     pub compute: u64,
-    pub owed: u64,
-    pub drawn: u64,
+    pub owed: RevAmount,
+    pub drawn: RevAmount,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settlement {
     pub charges: Vec<EnvelopeCharge>,
-    pub debits: BTreeMap<WalletId, u64>,
+    pub debits: BTreeMap<WalletId, RevAmount>,
     pub proposer: WalletId,
-    pub proposer_credit: u64,
-    pub compute_credit: u64,
-    pub released: BTreeMap<WalletId, u64>,
+    pub proposer_credit: RevAmount,
+    pub compute_credit: RevAmount,
+    pub released: BTreeMap<WalletId, RevAmount>,
     pub transfers: Vec<NativeTransfer>,
     pub surface_charges: Vec<SurfaceCharge>,
 }
 
 impl Settlement {
-    pub fn debited(&self) -> u64 { self.debits.values().sum() }
+    pub fn debited(&self) -> RevAmount {
+        self.debits
+            .values()
+            .fold(RevAmount::ZERO, |total, debit| total.saturating_add(*debit))
+    }
 
-    pub fn credited(&self) -> u64 { self.proposer_credit.saturating_add(self.compute_credit) }
+    pub fn credited(&self) -> RevAmount { self.proposer_credit.saturating_add(self.compute_credit) }
 
-    pub fn is_balanced(&self) -> bool { self.debited() == self.credited() }
+    pub fn is_balanced(&self) -> bool {
+        let debited = RevAmount::checked_sum(self.debits.values().copied());
+        debited.is_some() && debited == self.proposer_credit.checked_add(self.compute_credit)
+    }
 }
 
 fn overflow() -> CasperError { CasperError::RuntimeError("a settlement amount overflows".into()) }
+
+fn accrue(total: &mut RevAmount, amount: RevAmount) -> Result<(), CasperError> {
+    *total = total.checked_add(amount).ok_or_else(overflow)?;
+    Ok(())
+}
+
+fn surface_owed(cells: u64, compute: u64, phlo_price: u64) -> Option<RevAmount> {
+    let phlo = cells.checked_add(compute)?;
+    Some(RevAmount::from(phlo as u128 * phlo_price as u128))
+}
 
 pub fn charges(
     inputs: &[GateInput],
@@ -120,9 +137,9 @@ pub fn charges(
         ));
     }
     let mut charges = Vec::new();
-    let mut debits: BTreeMap<WalletId, u64> = BTreeMap::new();
-    let mut credit: u64 = 0;
-    let mut compute_credit: u64 = 0;
+    let mut debits: BTreeMap<WalletId, RevAmount> = BTreeMap::new();
+    let mut credit = RevAmount::ZERO;
+    let mut compute_credit = RevAmount::ZERO;
     for ((((input, entry), run), surfaces), work) in
         inputs.iter().zip(entries).zip(runs).zip(surfaces).zip(work)
     {
@@ -157,23 +174,23 @@ pub fn charges(
             let comm_rev = comm_phlo.checked_mul(price).ok_or_else(overflow)?;
             let compute_rev = compute_phlo.checked_mul(price).ok_or_else(overflow)?;
             let total_rev = comm_rev.checked_add(compute_rev).ok_or_else(overflow)?;
-            let committed: u64 = entry
-                .commitments
-                .iter()
-                .filter(|c| c.wallet == wallet)
-                .map(|c| c.amount)
-                .sum();
+            let committed = RevAmount::checked_sum(
+                entry
+                    .commitments
+                    .iter()
+                    .filter(|c| c.wallet == wallet)
+                    .map(|c| RevAmount::from(c.amount)),
+            )
+            .ok_or_else(overflow)?;
+            let total_rev = RevAmount::from(total_rev);
             if total_rev > committed {
                 return Err(CasperError::RuntimeError(
                     "a charge exceeds the envelope's commitment".into(),
                 ));
             }
-            let debit = debits.entry(wallet.clone()).or_insert(0);
-            *debit = debit.checked_add(total_rev).ok_or_else(overflow)?;
-            credit = credit.checked_add(comm_rev).ok_or_else(overflow)?;
-            compute_credit = compute_credit
-                .checked_add(compute_rev)
-                .ok_or_else(overflow)?;
+            accrue(debits.entry(wallet.clone()).or_default(), total_rev)?;
+            accrue(&mut credit, RevAmount::from(comm_rev))?;
+            accrue(&mut compute_credit, RevAmount::from(compute_rev))?;
             charges.push(EnvelopeCharge {
                 envelope_sig: entry.envelope_sig.clone(),
                 wallet,
@@ -294,12 +311,14 @@ pub fn apply(
         }
     }
     for sc in settlement.surface_charges.iter().filter(|sc| sc.drawn > 0) {
-        stacks
-            .spend(&sc.purse, RevAmount::from(sc.drawn))
-            .map_err(native)?;
+        stacks.spend(&sc.purse, sc.drawn).map_err(native)?;
     }
     for (wallet, owner) in owners {
-        if settlement.debits.get(wallet).copied().unwrap_or(0) > 0 {
+        if settlement
+            .debits
+            .get(wallet)
+            .is_some_and(|debit| *debit > 0)
+        {
             stacks.combine(owner).map_err(native)?;
         }
     }
@@ -324,13 +343,10 @@ pub fn apply(
     }
     settle_funders(store.as_ref(), settlement, owners).map_err(native)?;
     stacks
-        .deposit(proposer, RevAmount::from(settlement.proposer_credit))
+        .deposit(proposer, settlement.proposer_credit)
         .map_err(native)?;
     stacks
-        .deposit(
-            &compute_wallet_owner(),
-            RevAmount::from(settlement.compute_credit),
-        )
+        .deposit(&compute_wallet_owner(), settlement.compute_credit)
         .map_err(native)
 }
 
@@ -375,12 +391,11 @@ pub async fn settle_block(
     for sc in &settlement.surface_charges {
         let wallet = wallet_channel_id(&sc.purse);
         if sc.drawn > 0 {
-            let d = settlement.debits.entry(wallet.clone()).or_insert(0);
-            *d = d.checked_add(sc.drawn).ok_or_else(overflow)?;
-            settlement.proposer_credit = settlement
-                .proposer_credit
-                .checked_add(sc.drawn)
-                .ok_or_else(overflow)?;
+            accrue(
+                settlement.debits.entry(wallet.clone()).or_default(),
+                sc.drawn,
+            )?;
+            accrue(&mut settlement.proposer_credit, sc.drawn)?;
         }
         owners.insert(wallet, sc.purse.clone());
     }
@@ -443,17 +458,13 @@ fn surface_charges(
     work: &[Surfaces],
     settlement: &Settlement,
 ) -> Result<Vec<SurfaceCharge>, CasperError> {
-    let mut planned: BTreeMap<WalletId, RevAmount> = settlement
-        .debits
-        .iter()
-        .map(|(wallet, debit)| (wallet.clone(), RevAmount::from(*debit)))
-        .collect();
+    let mut planned = settlement.debits.clone();
     for t in settlement.transfers.iter().filter(|t| t.kind.is_rev()) {
         if let Some(from) = t.from.payer() {
-            let p = planned
-                .entry(wallet_channel_id(from))
-                .or_insert(RevAmount::ZERO);
-            *p = p.checked_add(t.amount).ok_or_else(overflow)?;
+            accrue(
+                planned.entry(wallet_channel_id(from)).or_default(),
+                t.amount,
+            )?;
         }
     }
     let mut out = Vec::new();
@@ -467,8 +478,7 @@ fn surface_charges(
         {
             let Some(surface) = key else { continue };
             let surface = &surface;
-            let phlo = cells.checked_add(compute).ok_or_else(overflow)?;
-            let owed = phlo.checked_mul(surface.phlo_price).ok_or_else(overflow)?;
+            let owed = surface_owed(cells, compute, surface.phlo_price).ok_or_else(overflow)?;
             let purses = surface_purse(surface).map_err(CasperError::RuntimeError)?;
             for purse in purses {
                 let wallet = wallet_channel_id(&purse);
@@ -476,15 +486,13 @@ fn surface_charges(
                     .balance(&purse)
                     .map_err(|e| CasperError::RuntimeError(format!("settlement: {e}")))?;
                 let used = planned.entry(wallet).or_insert(RevAmount::ZERO);
-                if RevAmount::from(owed) > held.saturating_sub(*used) {
+                if owed > held.saturating_sub(*used) {
                     return Err(CasperError::RuntimeError(
                         "settlement: a surface draw exceeds what the block ledger admitted".into(),
                     ));
                 }
                 let drawn = owed;
-                *used = used
-                    .checked_add(RevAmount::from(drawn))
-                    .ok_or_else(overflow)?;
+                accrue(used, drawn)?;
                 out.push(SurfaceCharge {
                     envelope_sig: entry.envelope_sig.clone(),
                     purse,
@@ -530,18 +538,20 @@ fn kept_transfers(
 fn released(
     entries: &[GateEntry],
     settlement: &Settlement,
-) -> Result<BTreeMap<WalletId, u64>, CasperError> {
-    let mut committed: BTreeMap<WalletId, u64> = BTreeMap::new();
+) -> Result<BTreeMap<WalletId, RevAmount>, CasperError> {
+    let mut committed: BTreeMap<WalletId, RevAmount> = BTreeMap::new();
     for entry in entries.iter().filter(|e| e.admitted()) {
         for c in &entry.commitments {
-            let total = committed.entry(c.wallet.clone()).or_insert(0);
-            *total = total.checked_add(c.amount).ok_or_else(overflow)?;
+            accrue(
+                committed.entry(c.wallet.clone()).or_default(),
+                RevAmount::from(c.amount),
+            )?;
         }
     }
     committed
         .into_iter()
         .map(|(wallet, amount)| {
-            let spent = settlement.debits.get(&wallet).copied().unwrap_or(0);
+            let spent = settlement.debits.get(&wallet).copied().unwrap_or_default();
             amount
                 .checked_sub(spent)
                 .map(|left| (wallet, left))
@@ -650,6 +660,8 @@ pub struct WalletAmountProto {
     pub wallet: Bytes,
     #[prost(uint64, tag = "2")]
     pub amount: u64,
+    #[prost(bytes = "bytes", tag = "3")]
+    pub wide_amount: Bytes,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -668,6 +680,10 @@ pub struct SettlementProto {
     pub transfers: Vec<TransferProto>,
     #[prost(message, repeated, tag = "7")]
     pub surface_charges: Vec<SurfaceChargeProto>,
+    #[prost(bytes = "bytes", tag = "8")]
+    pub wide_proposer_credit: Bytes,
+    #[prost(bytes = "bytes", tag = "9")]
+    pub wide_compute_credit: Bytes,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -686,6 +702,10 @@ pub struct SurfaceChargeProto {
     pub drawn: u64,
     #[prost(uint64, tag = "7")]
     pub compute: u64,
+    #[prost(bytes = "bytes", tag = "8")]
+    pub wide_owed: Bytes,
+    #[prost(bytes = "bytes", tag = "9")]
+    pub wide_drawn: Bytes,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -725,14 +745,17 @@ impl Settlement {
                 })
                 .collect(),
             proposer: Bytes::copy_from_slice(&self.proposer),
-            proposer_credit: self.proposer_credit,
-            compute_credit: self.compute_credit,
+            proposer_credit: narrow_part(self.proposer_credit),
+            wide_proposer_credit: wide_part(self.proposer_credit),
+            compute_credit: narrow_part(self.compute_credit),
+            wide_compute_credit: wide_part(self.compute_credit),
             released: self
                 .released
                 .iter()
                 .map(|(w, a)| WalletAmountProto {
                     wallet: Bytes::copy_from_slice(w),
-                    amount: *a,
+                    amount: narrow_part(*a),
+                    wide_amount: wide_part(*a),
                 })
                 .collect(),
             transfers: self
@@ -745,11 +768,8 @@ impl Settlement {
                         .payer()
                         .map_or_else(Bytes::new, |p| Bytes::from(p.canonical_bytes())),
                     to: Bytes::from(t.to.canonical_bytes()),
-                    amount: t.amount.to_u64().unwrap_or(0),
-                    wide_amount: match t.amount.to_u64() {
-                        Some(_) => Bytes::new(),
-                        None => Bytes::copy_from_slice(&t.amount.to_be_bytes()),
-                    },
+                    amount: narrow_part(t.amount),
+                    wide_amount: wide_part(t.amount),
                     kind: if t.kind.is_rev() {
                         Bytes::new()
                     } else {
@@ -770,8 +790,10 @@ impl Settlement {
                     purse: Bytes::from(sc.purse.canonical_bytes()),
                     phlo_price: sc.phlo_price,
                     cells: sc.cells,
-                    owed: sc.owed,
-                    drawn: sc.drawn,
+                    owed: narrow_part(sc.owed),
+                    wide_owed: wide_part(sc.owed),
+                    drawn: narrow_part(sc.drawn),
+                    wide_drawn: wide_part(sc.drawn),
                     compute: sc.compute,
                 })
                 .collect(),
@@ -799,14 +821,20 @@ impl Settlement {
                 })
             })
             .collect::<Result<_, _>>()?;
-        let mut debits: BTreeMap<WalletId, u64> = BTreeMap::new();
-        let (mut comm, mut compute) = (0u64, 0u64);
-        let sum = |a: u64, b: u64| a.checked_add(b).ok_or("a recorded amount overflows");
+        let mut debits: BTreeMap<WalletId, RevAmount> = BTreeMap::new();
+        let (mut comm, mut compute) = (RevAmount::ZERO, RevAmount::ZERO);
+        let accrue = |total: &mut RevAmount, amount: RevAmount| {
+            *total = total
+                .checked_add(amount)
+                .ok_or("a recorded amount overflows")?;
+            Ok::<(), String>(())
+        };
         for c in &charges {
-            let d = debits.entry(c.wallet.clone()).or_insert(0);
-            *d = sum(*d, sum(c.comm_rev, c.compute_rev)?)?;
-            comm = sum(comm, c.comm_rev)?;
-            compute = sum(compute, c.compute_rev)?;
+            let debit = debits.entry(c.wallet.clone()).or_default();
+            accrue(debit, RevAmount::from(c.comm_rev))?;
+            accrue(debit, RevAmount::from(c.compute_rev))?;
+            accrue(&mut comm, RevAmount::from(c.comm_rev))?;
+            accrue(&mut compute, RevAmount::from(c.compute_rev))?;
         }
         let surface_charges = proto
             .surface_charges
@@ -815,13 +843,12 @@ impl Settlement {
                 let purse = WalletOwner::from_canonical_bytes(&sc.purse)
                     .ok_or("a recorded surface charge names no purse")?;
                 if sc.envelope_id.is_empty() || (sc.cells == 0 && sc.compute == 0) {
-                    return Err("a recorded surface charge names no envelope and no phlo");
+                    return Err("a recorded surface charge names no envelope and no phlo".into());
                 }
-                let phlo = sc.cells.checked_add(sc.compute);
-                if phlo.and_then(|p| p.checked_mul(sc.phlo_price)) != Some(sc.owed)
-                    || sc.drawn > sc.owed
-                {
-                    return Err("a recorded surface charge does not add up");
+                let owed = recorded_amount(sc.owed, &sc.wide_owed)?;
+                let drawn = recorded_amount(sc.drawn, &sc.wide_drawn)?;
+                if surface_owed(sc.cells, sc.compute, sc.phlo_price) != Some(owed) || drawn > owed {
+                    return Err("a recorded surface charge does not add up".into());
                 }
                 Ok(SurfaceCharge {
                     envelope_sig: sc.envelope_id.clone(),
@@ -829,24 +856,33 @@ impl Settlement {
                     phlo_price: sc.phlo_price,
                     cells: sc.cells,
                     compute: sc.compute,
-                    owed: sc.owed,
-                    drawn: sc.drawn,
+                    owed,
+                    drawn,
                 })
             })
-            .collect::<Result<Vec<_>, &str>>()?;
+            .collect::<Result<Vec<_>, String>>()?;
         for sc in surface_charges.iter().filter(|sc| sc.drawn > 0) {
-            let d = debits.entry(wallet_channel_id(&sc.purse)).or_insert(0);
-            *d = sum(*d, sc.drawn)?;
-            comm = sum(comm, sc.drawn)?;
+            accrue(
+                debits.entry(wallet_channel_id(&sc.purse)).or_default(),
+                sc.drawn,
+            )?;
+            accrue(&mut comm, sc.drawn)?;
         }
-        if comm != proto.proposer_credit || compute != proto.compute_credit {
+        let proposer_credit = recorded_amount(proto.proposer_credit, &proto.wide_proposer_credit)?;
+        let compute_credit = recorded_amount(proto.compute_credit, &proto.wide_compute_credit)?;
+        if comm != proposer_credit || compute != compute_credit {
             return Err("the recorded credits do not add up to the recorded charges".to_string());
         }
         let released = proto
             .released
             .into_iter()
-            .map(|r| (r.wallet.to_vec(), r.amount))
-            .collect();
+            .map(|r| {
+                Ok((
+                    r.wallet.to_vec(),
+                    recorded_amount(r.amount, &r.wide_amount)?,
+                ))
+            })
+            .collect::<Result<_, String>>()?;
         let transfers = proto
             .transfers
             .into_iter()
@@ -855,7 +891,10 @@ impl Settlement {
                     WalletOwner::from_canonical_bytes(b)
                         .ok_or_else(|| "a recorded transfer names no wallet".to_string())
                 };
-                let amount = transfer_amount(t.amount, &t.wide_amount)?;
+                let amount = recorded_amount(t.amount, &t.wide_amount)?;
+                if amount.is_zero() {
+                    return Err("a recorded transfer moves nothing".to_string());
+                }
                 let kind = if t.kind.is_empty() {
                     TokenKind::rev()
                 } else {
@@ -889,8 +928,8 @@ impl Settlement {
             charges,
             debits,
             proposer: proto.proposer.to_vec(),
-            proposer_credit: proto.proposer_credit,
-            compute_credit: proto.compute_credit,
+            proposer_credit,
+            compute_credit,
             released,
             transfers,
             surface_charges,
@@ -905,21 +944,25 @@ impl Settlement {
     }
 }
 
-fn transfer_amount(narrow: u64, wide: &[u8]) -> Result<RevAmount, String> {
-    let amount = if wide.is_empty() {
-        RevAmount::from(narrow)
-    } else {
-        let bytes: [u8; 32] = wide
-            .try_into()
-            .map_err(|_| "a recorded wide transfer amount is not 32 bytes".to_string())?;
-        let wide = RevAmount::from_be_bytes(bytes);
-        if narrow != 0 || wide.to_u64().is_some() {
-            return Err("a recorded transfer amount is not canonical".to_string());
-        }
-        wide
-    };
-    if amount.is_zero() {
-        return Err("a recorded transfer moves nothing".to_string());
+fn narrow_part(amount: RevAmount) -> u64 { amount.to_u64().unwrap_or(0) }
+
+fn wide_part(amount: RevAmount) -> Bytes {
+    match amount.to_u64() {
+        Some(_) => Bytes::new(),
+        None => Bytes::copy_from_slice(&amount.to_be_bytes()),
+    }
+}
+
+fn recorded_amount(narrow: u64, wide: &[u8]) -> Result<RevAmount, String> {
+    if wide.is_empty() {
+        return Ok(RevAmount::from(narrow));
+    }
+    let bytes: [u8; 32] = wide
+        .try_into()
+        .map_err(|_| "a recorded wide amount is not 32 bytes".to_string())?;
+    let amount = RevAmount::from_be_bytes(bytes);
+    if narrow != 0 || amount.to_u64().is_some() {
+        return Err("a recorded amount is not canonical".to_string());
     }
     Ok(amount)
 }
@@ -944,12 +987,12 @@ mod proto_tests {
             charge(b"c", 2, 0, 4),
         ];
         Settlement {
-            debits: BTreeMap::from([(vec![1; 32], 39), (vec![2; 32], 12)]),
+            debits: BTreeMap::from([(vec![1; 32], 39u64.into()), (vec![2; 32], 12u64.into())]),
             charges,
             proposer: vec![9; 32],
-            proposer_credit: 9,
-            compute_credit: 42,
-            released: BTreeMap::from([(vec![1; 32], 61)]),
+            proposer_credit: 9u64.into(),
+            compute_credit: 42u64.into(),
+            released: BTreeMap::from([(vec![1; 32], 61u64.into())]),
             surface_charges: Vec::new(),
             transfers: vec![
                 NativeTransfer {
@@ -998,6 +1041,82 @@ mod proto_tests {
         bad.transfers[1].from =
             Bytes::from(WalletOwner::Unforgeable(vec![5; 32]).canonical_bytes());
         assert!(Settlement::from_proto(bad).is_err());
+    }
+
+    fn wide_settlement() -> Settlement {
+        let mut s = settlement();
+        let purse = WalletOwner::Unforgeable(vec![7; 32]);
+        let drawn = RevAmount::from(5u128 << 62);
+        let compute = 1u64 << 63;
+        for charge in &mut s.charges {
+            (charge.phlo_price, charge.comm_phlo, charge.comm_rev) = (1, 0, 0);
+            (charge.compute_phlo, charge.compute_rev) = (compute, compute);
+        }
+        s.debits = BTreeMap::from([
+            (vec![1; 32], RevAmount::from(2 * compute as u128)),
+            (vec![2; 32], RevAmount::from(compute)),
+            (wallet_channel_id(&purse), drawn),
+        ]);
+        s.surface_charges = vec![SurfaceCharge {
+            envelope_sig: Bytes::from_static(b"a"),
+            purse,
+            phlo_price: 1 << 62,
+            cells: 2,
+            compute: 3,
+            owed: drawn,
+            drawn,
+        }];
+        s.proposer_credit = drawn;
+        s.compute_credit = RevAmount::from(3 * compute as u128);
+        s.released = BTreeMap::from([(vec![1; 32], RevAmount::from(1u128 << 64))]);
+        s
+    }
+
+    #[test]
+    fn aggregates_above_u64_round_trip_through_one_canonical_wide_amount() {
+        let s = wide_settlement();
+        assert!(s.is_balanced());
+        let proto = s.to_proto();
+        assert_eq!(Settlement::from_proto(proto.clone()), Ok(s));
+        let fields: [fn(&mut SettlementProto) -> (&mut u64, &mut Bytes); 5] = [
+            |p| (&mut p.proposer_credit, &mut p.wide_proposer_credit),
+            |p| (&mut p.compute_credit, &mut p.wide_compute_credit),
+            |p| {
+                let r = &mut p.released[0];
+                (&mut r.amount, &mut r.wide_amount)
+            },
+            |p| {
+                let sc = &mut p.surface_charges[0];
+                (&mut sc.owed, &mut sc.wide_owed)
+            },
+            |p| {
+                let sc = &mut p.surface_charges[0];
+                (&mut sc.drawn, &mut sc.wide_drawn)
+            },
+        ];
+        for field in fields {
+            let mut recorded = proto.clone();
+            let (narrow, wide) = field(&mut recorded);
+            assert_eq!((*narrow, wide.len()), (0, 32));
+            *narrow = 1;
+            assert!(Settlement::from_proto(recorded).is_err());
+            let mut truncated = proto.clone();
+            let (_, wide) = field(&mut truncated);
+            *wide = wide.slice(1..);
+            assert!(Settlement::from_proto(truncated).is_err());
+            let mut small = proto.clone();
+            let (_, wide) = field(&mut small);
+            *wide = Bytes::copy_from_slice(&RevAmount::from(7u64).to_be_bytes());
+            assert!(Settlement::from_proto(small).is_err());
+        }
+    }
+
+    #[test]
+    fn aggregates_up_to_u64_leave_the_wide_fields_empty() {
+        let proto = settlement().to_proto();
+        assert!(proto.wide_proposer_credit.is_empty());
+        assert!(proto.wide_compute_credit.is_empty());
+        assert!(proto.released.iter().all(|r| r.wide_amount.is_empty()));
     }
 
     #[test]
@@ -1053,7 +1172,7 @@ fn settle_funders(
     }
     for sc in settlement.surface_charges.iter().filter(|sc| sc.drawn > 0) {
         if sc.purse.has_funders() {
-            funders::draw(store, &sc.purse, RevAmount::from(sc.drawn))?;
+            funders::draw(store, &sc.purse, sc.drawn)?;
         }
     }
     for charge in &settlement.charges {

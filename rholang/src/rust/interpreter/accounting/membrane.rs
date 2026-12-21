@@ -54,7 +54,7 @@ fn add(map: &mut BTreeMap<Vec<u8>, RevAmount>, key: &[u8], amount: RevAmount) {
 }
 
 fn priced(phlo: i64, price: u64) -> RevAmount {
-    RevAmount::from((phlo.max(0) as u64).saturating_mul(price))
+    RevAmount::from(phlo.max(0) as u128 * price as u128)
 }
 
 fn limit_of(record: &SealRecord) -> i64 { record.origin.phlo_limit.min(i64::MAX as u64) as i64 }
@@ -327,6 +327,15 @@ mod tests {
     }
 
     fn owner(n: u8) -> WalletOwner { WalletOwner::Unforgeable(vec![n; 32]) }
+
+    #[test]
+    fn a_priced_bound_above_u64_is_exact() {
+        assert_eq!(
+            priced(i64::MAX, u64::MAX),
+            RevAmount::from(i64::MAX as u128 * u64::MAX as u128)
+        );
+        assert_eq!(priced(-1, u64::MAX), RevAmount::ZERO);
+    }
 
     fn record(n: u8, price: u64, limit: u64) -> SealRecord {
         SealRecord::new(owner(n), SealKind::Process, Origin {

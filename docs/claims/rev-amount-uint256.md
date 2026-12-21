@@ -23,6 +23,8 @@ Pull request #1379 (issue #1355) changes the Rev amount type from `u64` to `RevA
 
 ### Genesis literals (`standard_deploys.rs`)
 
+`rev_amounts_generator` writes the first native genesis deploy. It installs the amount rules of the shard. Without these rules, the native processes refuse a `BigInt` argument and a supply above `i64::MAX`, as before the change.
+
 `rev_stacks_generator` and `rev_bonds_generator` write each amount with `amount_literal`. For each amount from 0 to 2^256 - 1, the literal compiles to the canonical amount `Par`: an `Int` up to `i64::MAX`, and a `BigInt` above it. The genesis contract reads the same amount back.
 
 A bond stake that `RevAmount` cannot hold is written as a `BigInt` literal of the stake. The genesis contract refuses it.
@@ -42,7 +44,8 @@ A stack payment counts one unit for each cost signature of a payee and adds the 
 ```text
 for each a in [0, 2^256 - 1]:
   compile(amount_literal(a)) = amount_par(a)
-  amount_arg(amount_par(a)) = a
+  amount_arg(amount_par(a), Unsigned256) = a
+  amount_arg(amount_par(a), Signed64) = a     if a <= i64::MAX, else refused
   stored_amount(amount_par(a)) = a
 
 for each list xs of amounts:
@@ -63,7 +66,10 @@ for each a, b:
 - `rholang/tests/rev_genesis_spec.rs`: genesis reaches a supply of exactly 2^256 - 1 and refuses an overflowing supply before it writes.
 - `rholang/tests/signed_region_spec.rs`: `each_stack_cell_moves_one_unit_from_the_writer_to_the_wallet_at_its_signature` and `a_stack_the_writer_cannot_pay_moves_nothing` pay token stacks through `reduce.rs`.
 
-The work log [task-rev-amount-cbc-evidence-2026-12-15.md](../work-logs/task-rev-amount-cbc-evidence-2026-12-15.md) records the commands, the results, and the mutation checks. The work log [task-rev-amount-pos-bigint-2026-12-17.md](../work-logs/task-rev-amount-pos-bigint-2026-12-17.md) records the evidence for the PoS bonds.
+- `casper/tests/v6/exit_spec.rs`: `a_block_recorded_before_the_wide_amounts_keeps_its_results_and_its_root` replays a genesis and a block that the code before the change recorded.
+- `casper/tests/v6/gated_executor_spec.rs`: `amounts_above_u64_survive_a_process_restart_and_replay_to_the_same_root` reads the exact amounts and replays the block in a second process.
+
+The work log [task-rev-amount-cbc-evidence-2026-12-15.md](../work-logs/task-rev-amount-cbc-evidence-2026-12-15.md) records the commands, the results, and the mutation checks. The work log [task-rev-amount-pos-bigint-2026-12-17.md](../work-logs/task-rev-amount-pos-bigint-2026-12-17.md) records the evidence for the PoS bonds. The work log [task-rev-amount-review-2026-12-21.md](../work-logs/task-rev-amount-review-2026-12-21.md) records the evidence for the amount rules.
 
 ## Tier applicability
 
@@ -71,4 +77,4 @@ The domain of each property is finite (amounts below 2^256), but the property te
 
 ## Gate rule
 
-A literal that compiles to another amount, a PoS bond that differs from its genesis stake, a total that differs from the exact sum, or a payment that writes a cell after an overflow refutes this claim and blocks completion.
+A literal that compiles to another amount, a genesis that mints before it installs the amount rules, a PoS bond that differs from its genesis stake, a total that differs from the exact sum, or a payment that writes a cell after an overflow refutes this claim and blocks completion.

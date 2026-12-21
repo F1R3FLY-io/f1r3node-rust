@@ -5,6 +5,7 @@ use models::rhoapi::{Expr, Par};
 use models::rust::rholang::implicits::single_expr;
 use num_bigint::{BigInt, BigUint, Sign};
 
+use super::rules::AmountRules;
 use crate::rust::interpreter::rho_type::{bigint_to_bytes, RhoBigInt, RhoNumber};
 
 pub const AMOUNT_BYTES: usize = 32;
@@ -218,15 +219,18 @@ pub fn stored_amount(par: &Par) -> Option<RevAmount> {
     }
 }
 
-pub fn amount_arg(par: &Par) -> Option<RevAmount> {
+pub fn amount_arg(par: &Par, rules: AmountRules) -> Option<RevAmount> {
     if let Some(value) = RhoNumber::unapply(par) {
         return RevAmount::try_from(value).ok();
     }
-    RevAmount::from_bigint(&RhoBigInt::unapply(par)?)
+    match rules {
+        AmountRules::Signed64 => None,
+        AmountRules::Unsigned256 => RevAmount::from_bigint(&RhoBigInt::unapply(par)?),
+    }
 }
 
-pub fn positive_amount_arg(par: &Par) -> Option<RevAmount> {
-    amount_arg(par).filter(|amount| !amount.is_zero())
+pub fn positive_amount_arg(par: &Par, rules: AmountRules) -> Option<RevAmount> {
+    amount_arg(par, rules).filter(|amount| !amount.is_zero())
 }
 
 pub fn amount_literal(amount: RevAmount) -> String {

@@ -541,7 +541,11 @@ fn literal_round_trip(amount: RevAmount) {
         &amount_literal(amount),
     )
     .unwrap();
-    assert_eq!(amount_arg(&par), Some(amount), "{amount}");
+    assert_eq!(
+        amount_arg(&par, AmountRules::Unsigned256),
+        Some(amount),
+        "{amount}"
+    );
     assert_eq!(stored_amount(&par), Some(amount), "{amount}");
     assert_eq!(par, amount_par(amount), "{amount}");
 }

@@ -25,6 +25,7 @@ use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_runtime_manager;
+use crate::util::small;
 
 const FUNDS: u64 = 20_000_000;
 
@@ -170,9 +171,9 @@ async fn close(
     let settlement = record.settlement().unwrap();
     let post = record.post_root();
     let proposer_after_settlement =
-        balance(rm, pre, &proposer.owner).await + settlement.proposer_credit;
+        balance(rm, pre, &proposer.owner).await + small(settlement.proposer_credit);
     let compute_after_settlement =
-        balance(rm, pre, &compute_wallet_owner()).await + settlement.compute_credit;
+        balance(rm, pre, &compute_wallet_owner()).await + small(settlement.compute_credit);
     Close {
         proposer: proposer_after_settlement - balance(rm, post, &proposer.owner).await,
         compute: balance(rm, post, &compute_wallet_owner()).await - compute_after_settlement,
@@ -423,7 +424,7 @@ async fn a_proposer_with_no_funds_closes_its_block_and_reason_a_stays_reserved()
     assert!(record.close_phlo() > 0);
     assert_eq!(
         balance(&rm, record.post_root(), &proposer.owner).await,
-        record.settlement().unwrap().proposer_credit
+        small(record.settlement().unwrap().proposer_credit)
     );
     assert!(VoidReason::from_tag(casper::rust::v6::record::RESERVED_CLOSE_UNCOVERED).is_err());
 }
@@ -712,14 +713,13 @@ async fn replay_recomputes_the_cost_of_each_firing_and_rejects_a_changed_one() {
             let mut changed = settlement.clone();
             let sc = &mut changed.surface_charges[firing];
             sc.compute = sc.compute.checked_add_signed(delta).unwrap();
-            sc.owed = sc
-                .owed
-                .checked_add_signed(delta * sc.phlo_price as i64)
-                .unwrap();
-            sc.drawn = sc
-                .drawn
-                .checked_add_signed(delta * sc.phlo_price as i64)
-                .unwrap();
+            let moved = |amount| {
+                small(amount)
+                    .checked_add_signed(delta * sc.phlo_price as i64)
+                    .unwrap()
+                    .into()
+            };
+            (sc.owed, sc.drawn) = (moved(sc.owed), moved(sc.drawn));
             let forged = record.clone().with_settlement(changed);
             assert!(
                 executor.replay(&forged, &b).await.is_err(),

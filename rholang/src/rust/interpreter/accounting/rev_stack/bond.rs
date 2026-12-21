@@ -5,10 +5,10 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{GPrivate, Par};
 use models::rust::rholang::implicits::single_expr;
 
-use super::amount::{amount_par, positive_amount_arg};
+use super::amount::amount_par;
 use super::compute::compute_wallet_owner;
 use super::journal::{journal_open, journaled_transfer, JournalEntry};
-use super::native::RhoHotStore;
+use super::native::{amount_of, RhoHotStore};
 use super::ops::{CellStore, HotStoreCells, RevStacks};
 use super::owner::WalletOwner;
 use super::region::admissible;
@@ -122,8 +122,8 @@ pub fn handle(
             if !admissible(&bonder, authority) {
                 return Err("the bonder must hold the enclosing seal".to_string());
             }
-            let amount = positive(&t[1])?;
             let cells = cells()?;
+            let amount = amount_of(cells.as_ref(), &t[1])?;
             if journal_open(cells.as_ref()) {
                 let from = WalletOwner::from_deployer_id(&pk).map_err(|e| e.to_string())?;
                 let stacks = RevStacks::new(cells.clone());
@@ -182,10 +182,6 @@ fn bytes(par: &Par) -> Result<Vec<u8>, String> {
     RhoByteArray::unapply(par).ok_or_else(|| "expected a public key as bytes".to_string())
 }
 
-fn positive(par: &Par) -> Result<RevAmount, String> {
-    positive_amount_arg(par).ok_or_else(|| "Amount must be positive value".to_string())
-}
-
 fn funds_error(e: RevStackError) -> String {
     match e {
         RevStackError::InsufficientFunds { .. } => "Insufficient funds".to_string(),
@@ -203,8 +199,9 @@ pub fn admin_handle(store: Option<RhoHotStore>, command: &str, arg: &Par) -> Opt
     let result = match command {
         "release" => tuple(arg, 2).and_then(|t| {
             let pk = bytes(&t[0])?;
-            let amount = positive(&t[1])?;
-            release(cells()?, &pk, amount)
+            let cells = cells()?;
+            let amount = amount_of(cells.as_ref(), &t[1])?;
+            release(cells, &pk, amount)
                 .map(|_| Par::default())
                 .map_err(funds_error)
         }),
