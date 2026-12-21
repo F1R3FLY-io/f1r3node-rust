@@ -7,29 +7,35 @@ rholang-rs at `360a286` (the revision the node pins), Session R's
 `f1r3lang-ca/G-1-ground-leaves` at `6817cfe0f` and Session S's
 `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was run.
 
-## Awaiting Meredith's word
+## Open for Meredith
 
-The note is written to the manager's recommendation on each; none is
-ruled.
+Nothing awaits a ruling. One consequence of ruling 2 below is for the
+manager to act on, and is stated here so that it is not missed:
 
-1. **The reserved name of the process sort**: `F1r3langProc`, because
-   `Proc` collides with any theory of a process calculus. Of the six
-   admitted theories, Withheld declares a sort `Proc` of its own.
-2. **A theory that declares a ground type's name**: a declaration with a
-   ground type's name and the same meaning is accepted and refers to the
-   ground sort; one with a different meaning is refused by name; there is
-   no shadowing. Section 7 lists what the six theories declare today.
-3. **Raised by this note, inside 2**: may a theory give a ground sort
-   productions of its own? RegexNullable does (`BTrue . |- "yes" : Bool`).
-   Section 7 recommends no.
-4. In part 3: whether behavioral tests on a sort that holds a collection
-   may be refused by name in this tranche.
+- **RegexNullable does not install under the collision ruling.** It
+  declares `Bool = bool` and gives `Bool` two constructors of its own
+  (`BFalse`, `BTrue`). That is a ground type's name with a different
+  meaning, so it is refused at install by name. The other five theories
+  declare no ground name and install as before. Section 7 has the table
+  and what RegexNullable must change.
 
 ## 1. The rulings this note is written to
 
 All of 21 December 2026.
 
 - There are 22 ground types: 15 scalars, 6 collections and the process.
+- The process sort's reserved name is `F1r3langProc`.
+- **Name collisions.** A theory that declares a sort with a ground type's
+  name and the same meaning is accepted and refers to the ground sort.
+  With a different meaning, its own constructors or another carrier, it
+  is refused at install by name. There is no shadowing.
+- A term of any theory, the enclosing one included, is a collection
+  element only through a hole.
+- Behavioral tests on a sort that holds a collection are refused by name
+  in this tranche; structural tests are allowed.
+- A bare ground value as the whole term on a typed channel is refused by
+  name. The top of a term on a typed channel is a constructor of the
+  theory.
 - Ground types are available to every theory without declaration.
 - A ground value is stored in a term as the rho value itself.
 - A value of the wrong type in a ground-sorted hole fails the deploy
@@ -123,10 +129,28 @@ at lowering, after the theory's canonical value is read. So a stored
 theory's bytes and hash do not change. (By reading; the node stores the
 canonical value and its hash, and builds the core from it.)
 
-**A term whose whole body is a ground value** (`T:Int`7``) needs a start
-state for the ground sort. Session R leaves that open (G-1, open point
-1): a bare scalar that is the whole value is not read as a term today.
-This note takes no position; it needs a ruling.
+**A term whose whole body is a ground value is refused** (ruled). So no
+ground sort needs a start state in the table, and a theory's table grows
+only by the ground sorts its productions use.
+
+- **Where.** In the theory check (`theory_check.rs`), where a term's
+  selector `Theory:Sort` is resolved against the installed theory. That
+  is the first place that knows the sort is a ground sort; the sort check
+  runs before any theory is loaded and cannot know. It is a compile-time
+  refusal, before the term's body is parsed, so it costs no parse.
+- **What is refused.** A term whose selector names any of the 22 ground
+  sorts or the reserved element sort: a scalar, a collection sort,
+  `F1r3langProc`, `F1r3langTerm`. It does not matter what the body is; a
+  body that is one hole is refused the same.
+- **What is not.** A term of one of the theory's own sorts whose body is
+  one hole, `T:E`${x}``: its variable is bound to a term of `T`, whose
+  top is a constructor.
+- **Text**, in the fixed form of the other refusals, T the theory and S
+  the sort: "T:S names the ground sort S; the top of a term on a typed
+  channel must be a constructor of T". It is compared on replay like the
+  other compile-time refusals. Under which sort-rule number it is
+  reported is Session S's to say.
+- This settles G-1's open point 1 (a scalar that is the whole value).
 
 ## 6. The map from ground sorts to mettail's carriers
 
@@ -182,35 +206,43 @@ mettail's carrier names are those of `decode_carrier` in
 
 ## 7. Names a theory declares
 
-Written to recommendation 2 at the top, awaiting Meredith's word.
+**Ruled** (section 1). "The same meaning" is: the declared carrier is the
+ground sort's carrier in the table of section 6, and the theory gives the
+sort no constructor of its own.
 
-**"The same meaning"** is read as: the declared carrier is the ground
-sort's carrier in the table of section 6.
+**Where the refusal is made.** At install, in the elaborator's lowering,
+with the other refusals by name. Proposed text, S the sort: "sort S has
+the name of a ground type and another meaning (CAUSE); a theory may not
+redeclare a ground type", CAUSE being "carrier C" or "constructor P".
+Like the admission refusals, the text is compared on replay.
 
-| theory | declares | a ground name | meaning |
+| theory | declares | a ground name | under the ruling |
 | --- | --- | --- | --- |
-| Monoid | `Elem` | no | |
-| Lambda | `Term` | no | |
-| System F | `Term`, `Type` | no | `Type` is a rholang type word, not a ground sort |
-| Overloaded | `Box`, `Left`, `Right` | no | |
-| Withheld | `Proc` | no, with `F1r3langProc` | a sort of its own, no carrier |
-| RegexNullable | `Pattern`, `Computation`, `NFrames`, `Scalar = String`, `Bool = bool` | `Bool` | the same carrier |
+| Monoid | `Elem` | no | installs, unchanged |
+| Lambda | `Term` | no | installs, unchanged |
+| System F | `Term`, `Type` | no; `Type` is a rholang type word and not a ground sort | installs, unchanged |
+| Overloaded | `Box`, `Left`, `Right` | no | installs, unchanged |
+| Withheld | `Proc` | no; the reserved name is `F1r3langProc` | installs, unchanged |
+| RegexNullable | `Pattern`, `Computation`, `NFrames`, `Scalar = String`, `Bool = bool` | `Bool` | **refused** |
 
-**RegexNullable's `Bool` is the one case, and it is not clean.** The
-carrier is the same, so the rule accepts it as the ground sort. But the
-theory also gives `Bool` two productions of its own,
-`BFalse . |- "no" : Bool` and `BTrue . |- "yes" : Bool`, and its rules
-build `(BTrue)`. If its `Bool` is the ground sort, a `Bool` position can
-hold the rho value `true` or the term `BTrue`, which are stored
-differently and are not equal.
+This is by reading the six theory texts. Nothing is built, so no install
+was run under the ruling.
 
-**Recommendation.** A production whose result is a ground sort is refused
-by name. Then RegexNullable as written does not install, and it either
-renames its sort or drops `yes` and `no` for `true` and `false`. It is
-the test theory of several sessions, so the change is theirs to make once
-this is ruled. The alternative is to let a ground sort have productions,
-and then the typed-channel guarantee of part 3 ("leaves are ground
-values") has to say "or a term of a ground sort".
+**RegexNullable.** Its `Bool` has the ground carrier and two constructors
+of its own, `BFalse . |- "no" : Bool` and `BTrue . |- "yes" : Bool`, and
+its rules build `(BTrue)`. Constructors of its own are a different
+meaning, so it is refused. To install it must do one of:
+
+1. rename the sort, for example `noadmit Flag;` with `BFalse` and `BTrue`
+   as its constructors. Nothing else in the theory changes, and its
+   stored terms keep their present form apart from the sort's name;
+2. keep `Bool` as the ground sort, drop `BFalse` and `BTrue`, and write
+   `true` and `false` in its rules. Its terms then hold rho Booleans.
+
+It is the test theory of several sessions and one of the six whose table
+counts are recorded, so the change and the recounting are for the
+manager to assign. `Scalar = String` is not a ground name and is
+unaffected.
 
 ## 8. The rho value that matches each ground sort
 
@@ -281,6 +313,9 @@ six theories as it is, and with 15 scalar sorts declared and unused
   three caps either way.
 - With the recommendation of section 5 a theory that mentions no ground
   sort keeps the left-hand counts.
+- With a bare ground value refused as a whole term (section 5), a ground
+  sort needs no start state, so the cost of one that is used will be
+  below the 4, 4 and 10 measured here, which include a start state.
 - Not measured: a ground sort that a production uses; the element sort
   and the collections of part 3, which add productions; `Uri`, for which
   a string carrier stood in.

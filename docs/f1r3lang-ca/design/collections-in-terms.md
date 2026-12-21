@@ -8,9 +8,7 @@ written from reading mettail-rust at `caba9e1`, the node at integration
 
 ## Open for Meredith
 
-1. **May a behavioral test on a sort that holds a collection be refused by
-   name in this tranche?** The manager's default is yes, with structural
-   tests allowed. Section 6 says what the refusal would look like.
+Nothing in this part.
 
 ## 1. The rulings this note is written to
 
@@ -22,8 +20,7 @@ All of 21 December 2026.
 - A f1r3lang term is any term of the language. `F1r3langTerm` is the
   union of theory terms, ground values and processes.
 - **A process is a ground type**, opaque; accepted as technical debt.
-  Its working name in this note is `F1r3langProc`, awaiting Meredith's
-  word (`ground-types.md`, top). With it there are 22 ground types: the
+  Its reserved name is `F1r3langProc`. With it there are 22 ground types: the
   15 scalars, the 6 collections below and the process.
 - Ground types are available to every theory without declaration, and a
   ground value is stored in a term as the rho value itself.
@@ -37,6 +34,13 @@ All of 21 December 2026.
 - ByteArray and Zipper have no term-level syntax. That is accepted
   technical debt. Leaving Bag out is accepted too, provisionally.
 - Zipper is a sort and a hole with no literal.
+- A term of any theory, the enclosing one included, is a collection
+  element only through a hole.
+- Behavioral tests on a sort that holds a collection are refused by name
+  in this tranche; structural tests are allowed.
+- A bare ground value as the whole term on a typed channel is refused by
+  name (`ground-types.md`, section 5). That covers a term whose selector
+  names a collection sort, `F1r3langProc` or `F1r3langTerm`.
 
 **The six constructors**, as this note reads the ruling: List, Tuple, Set,
 Map, PathMap and Zipper, which are rholang's (`docs/rholang/03-data-types.md`
@@ -148,8 +152,8 @@ set of productions:
 
 Each `a`, `b`, `k`, `v` is again an element, so collections nest.
 
-**By a hole**, and only by a hole: a process (sort `F1r3langProc`), a term of
-another theory, a ByteArray, a Zipper. The `Theory:Sort` form with backquotes is
+**By a hole**, and only by a hole: a process (sort `F1r3langProc`), a
+term of any theory, the enclosing one included, a ByteArray, a Zipper. The `Theory:Sort` form with backquotes is
 not read inside a collection. A theory's parser is built from that
 theory's grammar alone, and reading another grammar inline would need a
 nested region with its own end, its own parse limits and extra tokens in
@@ -187,21 +191,15 @@ every admitted grammar.
 
 For the manager; none is put to Meredith.
 
-1. **A term of the same theory as an element** is written through a hole.
-   It is not something rholang can write, and it is not one of the four
-   hole cases, so the ruling names it in neither list. Inline, it would
-   need a production from the element sort to every sort of the theory,
-   and two sorts that begin with the same token would then give a
-   reduce-reduce conflict at admission. A hole naming a variable bound to
-   a term of the same theory is already allowed by rule 11.
-2. **A whole collection as one hole** is allowed, at the element sort.
+1. **A whole collection as one hole** is allowed, at the element sort.
    The ruling's four hole cases do not name it; the note reads a rho
    variable bound to a collection as a ground value entering by a hole.
-3. **An empty `{}`** at an element is the empty map.
+2. **An empty `{}`** at an element is the empty map.
 
 ## 6. Tests on a sort that holds a collection
 
-The manager's default, pending the question at the top.
+Ruled: behavioral tests are refused by name in this tranche, structural
+tests allowed.
 
 - **Behavioral tests are refused by name.** The mechanism is the one
   R-11 uses for binders: `lower_where` refuses a where-condition whose
