@@ -137,7 +137,7 @@ fn table_construction_towards_the_caps() {
             &long_constants(productions),
         );
     }
-    for count in [10usize, 50, 100, 200, 400, 800] {
+    for count in [10usize, 30, 31, 50, 100, 200, 400, 800] {
         report(&format!("operators x{count}"), &operators(count));
     }
     for count in [5usize, 10, 20, 40, 80] {
@@ -150,5 +150,48 @@ fn table_construction_towards_the_caps() {
 fn table_construction_at_the_kernel_item_cap() {
     for count in [150usize, 178, 179] {
         report(&format!("operators x{count}"), &operators(count));
+    }
+}
+
+fn operators_on_levels(count: usize, levels: usize) -> String {
+    let lines: String = (0..count)
+        .map(|index| {
+            format!(
+                "    Op{index} . x:E, y:E |- x \"o{index}\" y : E left prefix({});\n",
+                10 + index % levels
+            )
+        })
+        .collect();
+    format!(
+        "Theory Ops() {{ Types {{ E; }} Exports {{ E; }} Terms {{\n    V . |- \"v\" : E;\n{lines} }} }}"
+    )
+}
+
+fn builds(source: &str) -> bool {
+    let language = elaborate_theory(source).expect("the theory elaborates");
+    build(&language.grammar_core).is_ok()
+}
+
+#[test]
+fn the_most_binary_operators_that_build_on_a_fixed_number_of_levels() {
+    for levels in [1usize, 5, 10] {
+        let (mut builds_at, mut refused_at) = (levels, 256usize);
+        assert!(builds(&operators_on_levels(builds_at, levels)));
+        assert!(!builds(&operators_on_levels(refused_at, levels)));
+        while refused_at - builds_at > 1 {
+            let middle = (builds_at + refused_at) / 2;
+            match builds(&operators_on_levels(middle, levels)) {
+                true => builds_at = middle,
+                false => refused_at = middle,
+            }
+        }
+        report(
+            &format!("operators x{builds_at} on {levels} levels (the most that build)"),
+            &operators_on_levels(builds_at, levels),
+        );
+        report(
+            &format!("operators x{refused_at} on {levels} levels (the fewest refused)"),
+            &operators_on_levels(refused_at, levels),
+        );
     }
 }
