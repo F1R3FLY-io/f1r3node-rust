@@ -33,6 +33,7 @@ Trusted execution keeps separate revision rules:
 | Fork integration validation | Trusted workflow, approved fork source, and candidate harness pin | Existing launch approval and credential isolation remain required. |
 | Commit Policy Team | `master` under `workflow_run` | Reads organization membership without exposing its App credential to PR CI. |
 | Promote and Back-merge and Release Train Daily Back-merge | `master` only | The protected `release-credentials` environment holds the promotion app credentials. |
+| Merge Recovery Soak | `master`, except for [manual workflow tests on `dev`](soak-benchmarks.md#test-a-soak-workflow-change-on-dev) | `target_ref` selects the code to test, not the workflow branch. |
 | Deployment Train exact-merge CI | Trusted default-branch workflow, separate candidate `target_sha` | Release evidence binds the control revision separately from the candidate revision. |
 
 The deployment train dispatch intentionally retains the trusted default branch, currently `master`.
@@ -772,7 +773,27 @@ The [soak harness](Glossary.md#soak-harness) uploads each checkpoint before it r
 The soak runner uses its OCI instance identity to invoke the [checkpoint dispatcher](../oci/soak-checkpoint-dispatch/README.md).
 The dispatcher obtains a new GitHub App token for each request.
 The separate preflight status dispatch still uses the job token and needs `actions: write`.
-If checkpoint dispatch fails, the workflow logs a warning and continues the soak.
+
+Set the repository variable `SOAK_CHECKPOINT_FUNCTION_ID` to the OCID of the deployed dispatcher before the soak starts.
+If the variable is missing or dispatch fails, the workflow logs a warning and continues the soak.
+An uploaded artifact alone does not update the dashboard.
+
+### Recover a missing dashboard report
+
+Use [Soak Dashboard Pages](../.github/workflows/soak-dashboard-pages.yml) on `master` before the results artifact expires.
+Select a scheduled run, a verified automatic retry, or a `ca-release` gate run from `master`.
+In the same attempt, `Merge Recovery Soak` must have succeeded and `Publish Soak Dashboard` must have failed.
+For a scheduled retry, use the retry run ID and artifact duration.
+The schedule gate sets `run.trigger_source` to `scheduled-retry` after it verifies the parent run and window.
+Recovery rejects retries without this marker.
+
+1. Set `restore_run_id`, `restore_run_attempt`, and `restore_series` to the values for that run.
+2. Set `restore_duration_seconds` to the duration in the artifact name, for example `216000` for a [60h stability soak](Glossary.md#60h-stability-soak).
+3. Leave `remove_run_id` empty. A removal replaces the latest report with the specified predecessor instead.
+4. Run the workflow. Verify that the history contains the run ID once and that any newer checkpoint is still visible.
+
+Recovery compares run IDs first and attempts second to preserve a newer checkpoint, even when an older run finishes later.
+Recovery does not restart the soak or change the gate status.
 
 ### Soak gates
 
@@ -789,7 +810,7 @@ The dispatcher runs `merge-recovery-soak.yml` from `master` with the inputs `gat
 
 - It has its own concurrency group: one for each `ca/*` pull request, and one for `ca-release`. Item soaks run in parallel, and a gate run never cancels a `daily` or `weekend` run.
 - Its soak runner registers under a label of its own run, `f1r3fly-rust-soak-run-<run ID>`, so a parallel soak cannot take its VM.
-- It publishes no dashboard series. Its segments end on the same 07:30 and 13:00 Pacific checkpoints as a `daily` or `weekend` run. At each checkpoint, `soak-checkpoint-publish.yml` updates the pending `Soak Gate` status. The description gives the hours soaked, the iterations, and the failures.
+- A `ca-item` run publishes no dashboard series. A `ca-release` run publishes checkpoints and completed reports to its own series. At 07:30 and 13:00 Pacific, `soak-checkpoint-publish.yml` updates the pending `Soak Gate` status with the hours soaked, iterations, and failures.
 - Its one restart after an infrastructure failure soaks a full new window, not the rest of the old one.
 
 At the start, the run posts `Soak Gate (22h)` or `Soak Gate (60h)` as pending on the soaked commit. At the end, `.github/scripts/report-soak-gate.sh` posts the result:
