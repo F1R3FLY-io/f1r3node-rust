@@ -148,9 +148,10 @@ node does not call, marks a collection with a reserved node,
 marker and counts them as not ground. The note should choose between the
 bare rho collection and the marked one knowing both exist.
 
-## For ground-types.md: Proc
+## For ground-types.md: the process sort, F1r3langProc
 
-A process as an opaque ground value is any `Par`. Bare in the child
+Meredith named the sort `F1r3langProc` on 2026-12-21; "Proc" below is
+that sort. A process as an opaque ground value is any `Par`. Bare in the child
 position it is ambiguous with every other kind: the process `7` is the
 scalar 7; the process `[a, b]` is a collection; a process that holds a
 stored term is a node; `Nil` is the empty `Par`; and a process that is one
@@ -203,10 +204,22 @@ Not built.
 
 ## Open points
 
-1. **A scalar that is the whole value.** Not a term today, by the reading
-   of "child position" and to keep the checker's two tests. A hole of a
-   builtin sort used alone, `out!(Lits:Bool`${b}`)`, would put a bare
-   scalar on a typed channel. Needs a ruling.
+1. **A scalar that is the whole value. Ruled by Meredith, 2026-12-21:** a
+   bare ground value as the whole term on a typed channel is refused by
+   name; the top of a term on a typed channel is a constructor of the
+   theory. "Child position" stays strict, as built. **The refusal is not
+   built.** Run on this branch with an uncommitted probe, each of these
+   compiles with no error today:
+
+   | source | today |
+   |---|---|
+   | `out!(Lits:Bool`${b}`)`, `b` bound by `flag(${b})` | compiles; would send the bare value |
+   | `s!(Lits:Bool`true`)` | compiles; stores `[^dynamic-unit]`, 122 bytes, which does not read back |
+   | `for (@Lits:Bool`${b}` <- s) { Nil }` | compiles |
+   | `s!(Lits:Bool`no`)`, a constructor of the sort | compiles; stores `[BNo, ^gnd]`; allowed by the ruling |
+
+   The first three are what the ruling refuses. The place is the sort
+   check, which is Session S's file.
 2. **The parser still gives a unit for `true` and `false`.** Through
    source, `flag(true)` and `flag(false)` are still the same 347 bytes.
    G-1 makes the store able to hold the difference; it does not make the
