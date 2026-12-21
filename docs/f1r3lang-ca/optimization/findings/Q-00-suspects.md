@@ -387,7 +387,7 @@ For each plain COMM, from W1 at size 64: 2 matcher calls, 6 datum clones,
 writes, 84 locks, 19 charges, 3,620 bytes hashed. The datum of W1 is an
 integer, 4 bytes, so the clones are cheap here; the count is what matters
 for larger data. For each datum that waits in W8: 2 store reads, 1 store
-write, 20 locks, about 4 charges and 490 bytes hashed.
+write, 20 locks, 4 charges and 980 bytes hashed.
 
 The first baseline, at `7e9cd2b6`, had no COMM in any workload, because the
 harness's wallet could not cover the hold. Its counts were of sends and
