@@ -585,6 +585,7 @@ pub fn stored_value(
     if parsed.holes.is_empty() {
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
     }
+    top_is_a_constructor(term, &parsed, 2, span)?;
     let term_bound = holes_name_what_their_sorts_allow(term, &parsed)?;
     let reflected = reflected_pattern(term, span, &parsed)?;
     let mut indices = Vec::new();
@@ -624,8 +625,32 @@ pub fn stored_value(
 
 enum Standing {
     Scalar(&'static str),
+    Process,
     OtherGround,
     OfTheTheory,
+}
+
+fn top_is_a_constructor(
+    term: &ForeignTerm<'_>,
+    parsed: &Parsed,
+    rule: u8,
+    span: SourceSpan,
+) -> Result<(), InterpreterError> {
+    let theory = term.selector.name;
+    let sort = term.ty.path;
+    match standing(&parsed.theory, sort) {
+        Standing::OfTheTheory => Ok(()),
+        _ => Err(super::sort_check::violation(
+            rule,
+            super::sort_check::NO_CHANNEL,
+            theory,
+            format!(
+                "{theory}:{sort} names the ground sort {sort}; the top of a term on a typed \
+                 channel must be a constructor of {theory}"
+            ),
+            span,
+        )),
+    }
 }
 
 fn scalar_sort(theory: &InstalledTheory, sort: &str) -> Option<&'static str> {
@@ -642,7 +667,10 @@ fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
     if let Some(name) = SCALAR_SORTS.iter().find(|name| **name == sort) {
         return Standing::Scalar(name);
     }
-    if sort == PROCESS_SORT || sort == ELEMENT_SORT {
+    if sort == PROCESS_SORT {
+        return Standing::Process;
+    }
+    if sort == ELEMENT_SORT {
         return Standing::OtherGround;
     }
     let carrier = theory
@@ -704,7 +732,7 @@ fn holes_name_what_their_sorts_allow(
         let standing = sort.map(|sort| standing(&parsed.theory, sort));
         match (sort, standing) {
             (Some(_), Some(Standing::Scalar(_))) => {}
-            (Some(sort), Some(Standing::OtherGround)) => {
+            (Some(sort), Some(Standing::OtherGround | Standing::Process)) => {
                 return Err(error(
                     theory,
                     term.ty.path,
@@ -766,6 +794,20 @@ pub fn receive_pattern(
         return Ok((pattern, variables));
     }
     let parsed = parsed(term, span)?;
+    top_is_a_constructor(term, &parsed, 4, span)?;
+    for hole in &term.holes {
+        let (name, _) = hole_parts(hole.name);
+        let standing = parsed
+            .sorts
+            .get(name)
+            .map(|sort| standing(&parsed.theory, sort));
+        super::sort_check::settle_rho_uses(hole.span, |used| match (&standing, &used.channel) {
+            (Some(Standing::Scalar(_) | Standing::Process), _) => Ok(()),
+            (Some(Standing::OtherGround), None) => Ok(()),
+            (Some(Standing::OtherGround), Some(channel)) => Err(used.refused_under_rule_5(channel)),
+            _ => Err(used.refused_under_rule_4()),
+        })?;
+    }
     let reflected = reflected_pattern(term, span, &parsed)?;
     for name in &parsed.holes {
         term_variable(TermVariable {

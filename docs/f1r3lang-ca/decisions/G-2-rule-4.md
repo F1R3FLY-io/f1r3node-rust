@@ -485,3 +485,52 @@ reach. It pinned no charge before and pins none now: through source
 there is no second program that builds the same term without the test.
 The 11 phlo are pinned at the primitive, with and without the call, in
 Q's `scalar_kind_spec.rs`.
+
+## The second note: a pattern hole with no written sort (approved 10:19)
+
+The limit on d is lifted the cheaper way. The sort check is as it was
+for every program checked without a theory.
+
+- **Sort check.** A variable bound by a pattern hole whose sort is not
+  written at a reserved name remembers its hole. Where such a variable
+  is used as a rho value, the use is noted (the hole, the name, the
+  place, and the untyped channel if it is inside a payload) and allowed.
+  It does this only when the theory check will run (a theory context is
+  present, with the build feature). Otherwise it refuses under rule 4 on
+  the spot, exactly as before; `sort_check::check` never defers. That is
+  why none of the 43 sort-check tests changed.
+- **Theory check.** When it reads the pattern (`receive_pattern`) it
+  settles the notes of each hole by the sort the hole was read at: a
+  scalar, an alias of one, or `F1r3langProc`: allowed. `F1r3langTerm`, a
+  collection, a numeric alias: allowed in code, rule 5 inside a payload
+  on an untyped channel. A sort of the theory: rule 4, with the text the
+  sort check uses, at the place of use.
+- **Nothing is left open.** After normalization any note that no pattern
+  settled is refused under rule 4 (`with_notes`). A pattern that is only
+  ever normalized as a skeleton therefore refuses.
+- A use other than as a rho value (the variable as the subject of a
+  send, say) is not noted and is refused as before.
+
+**The alias case of the bare-ground refusal** is in the theory check,
+where the selector's sort is resolved (`top_is_a_constructor`): a term
+whose top sort is ground by its carrier, `RegexNullable:Scalar`, is
+refused with the same text, rule 2 in use and rule 4 as a pattern. It is
+reported after the term is charged and parsed.
+
+Tests: `f1r3lang_rule_4_ground.rs`, two (the note with `Scalar` and with
+sorts of the theory; the alias refusal in use and as a pattern).
+`f1r3lang_ground_fill.rs`, two: an unsorted pattern hole at `Int` and at
+the alias `Word` gives `a + 1` and `b ++ "c"` at run time, and an
+unsorted hole at a sort of the theory fails the deploy under rule 4; and
+a scalar beside an unforgeable name (`"ab" | *u`) in a `String` hole is
+refused by the primitive with "a hole of the scalar kind String was
+given a process", and nothing is stored.
+
+## A tuple as the whole term (ruled 12:22)
+
+A tuple falls on the ground-value side. `Tuple` was already one of the 23
+names in `GROUND_SORTS`, so the sort check refused it by sort name before
+the ruling; nothing in the check changed. One test added,
+`a_tuple_as_the_whole_term_is_refused_by_its_sort_name`: a written tuple,
+one with a hole, a receive pattern and a match pattern, with the text
+asserted whole; a tuple under a constructor of the theory passes.
