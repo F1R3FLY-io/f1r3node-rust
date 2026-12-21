@@ -1069,4 +1069,10 @@ fn a_variable_bound_by_a_pattern_hole_at_the_element_sort_is_marked() {
         rejected("new s : T, c in { for(@T:X`h(${e:F1r3langTerm})` <- s) { c!([1, e]) } }");
     assert_eq!((number, channel.as_str()), (5, "c"));
     passes("new s : T, c in { for(@T:X`h(${e:F1r3langTerm})` <- s) { s!(T:X`h(${e:F1r3langTerm})`) } }");
+    for sort in ["List", "Tuple", "Set", "Map", "PathMap", "Zipper"] {
+        let (number, channel, _) = rejected(&format!(
+            "new s : T, c in {{ for(@T:X`h(${{e:{sort}}})` <- s) {{ c!(e) }} }}"
+        ));
+        assert_eq!((number, channel.as_str()), (5, "c"), "{sort}");
+    }
 }

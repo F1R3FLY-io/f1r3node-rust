@@ -414,3 +414,74 @@ term is built, which it does not need.
 
 Tests: two in `sort_check_spec.rs`; one in `f1r3lang_ground_fill.rs`
 that receives `c(${a:Int})`, sends `a + 1`, and finds 7.
+
+## After the manager's orders of 07:42
+
+- `G-1-ground-leaves` merged again at `cb40df26`. One conflict, in
+  `stored_value`: the ground marker now uses R's
+  `f1r3lang_ddl::is_ground_sort`; the test of a rho value keeps `standing`.
+- The six collection sort names (`List`, `Tuple`, `Set`, `Map`,
+  `PathMap`, `Zipper`) are in the bare-ground refusal. A pattern hole
+  written at one of them binds a marked variable, as at `F1r3langTerm`: a
+  collection may hold a term of a theory, so it must not travel on an
+  untyped channel. That is my reading of TD-42 for a whole collection; it
+  was ruled for an element.
+- **C is to be replaced** (TD-44): the ground-hole test becomes a reducer
+  primitive built by Session Q, charged 10 phlo plus one match. The
+  `nth`/`get` expression stays only until Q reports the name; nothing
+  more is built on it.
+
+### What the theory in the sort check would cost
+
+Two things wait for it: a pattern hole with no written sort (or at an
+alias sort) binding a rho value, and the bare-ground refusal catching an
+alias sort (`T:Scalar`).
+
+- The sort check runs on the parsed program before anything is loaded
+  and without the build feature; `sort_check_spec` has 43 tests that
+  name theories which do not exist. With the theory in it, the pass
+  would need the lookup, and every one of those tests an installed
+  theory or a second mode.
+- To know an unsorted hole's sort the term must be parsed against the
+  theory's table. That is the parse the theory check already does and
+  charges for; done in the sort check too, each term is parsed twice, or
+  the parse has to be kept and handed on.
+- The order of refusals changes: a theory that is not installed, or a
+  body that does not parse, would be reported by the sort check, ahead
+  of sort violations later in the source.
+
+The cheaper way to the same result keeps the sort check as it is and
+passes a second note to the theory check, as A and B do for holes in
+use: the sort check lets a hole-bound variable be used as a rho value
+and notes the pattern hole and the place of use; the theory check, when
+it reads that pattern, refuses under rule 4 at the noted place unless
+the hole stands at a ground sort. The alias case of the bare-ground
+refusal goes the same way: one test in the theory check where the
+selector is resolved. Cost: one more list of notes, one check per
+pattern read, and the same late-reporting of rule 4 that B already has.
+No second parse and no change to the sort check's tests. I recommend
+this and wait for the word.
+
+## C replaced by the reducer primitive (TD-44)
+
+`G-1-ground-leaves` (`f348e434`) and `G-4-element-check` (`20606d01`)
+are merged. The fill of a hole at a scalar sort that names a rho variable
+`x` is now the call
+
+```text
+x.^scalarOfKind("<kind>")
+```
+
+an `EMethod` with Session Q's method name and the kind as a string, the
+kind being the sort's name or, for an alias, the scalar it is an alias
+of. The `nth`/`get` expression and the type patterns are gone from
+`theory_check.rs`. The call returns the same value or fails the deploy
+with Q's text, "a hole of the scalar kind K was given a value of the
+kind F".
+
+`f1r3lang_ground_fill.rs` keeps its byte tests and now asserts that text
+with the expected and the found kind for each of the 14 sorts it can
+reach. It pinned no charge before and pins none now: through source
+there is no second program that builds the same term without the test.
+The 11 phlo are pinned at the primitive, with and without the call, in
+Q's `scalar_kind_spec.rs`.

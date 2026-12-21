@@ -591,15 +591,14 @@ pub fn stored_value(
     let mut scalars = Vec::new();
     let mut tests = Vec::new();
     for (name, _) in &reflected.hole_bindings {
-        let scalar = parsed
-            .sorts
-            .get(name)
-            .and_then(|sort| scalar_sort(&parsed.theory, sort));
-        scalars.push(scalar.is_some());
+        let sort = parsed.sorts.get(name);
+        scalars.push(sort.is_some_and(|sort| {
+            crate::rust::interpreter::f1r3lang_ddl::is_ground_sort(&parsed.theory, sort)
+        }));
         tests.push(
-            scalar
+            sort.and_then(|sort| scalar_sort(&parsed.theory, sort))
                 .filter(|_| !term_bound.contains(name))
-                .and_then(type_pattern),
+                ,
         );
         indices.push(variable(name).ok_or_else(|| {
             error(
@@ -666,101 +665,27 @@ pub const ELEMENT_SORT: &str = "F1r3langTerm";
 pub const RHO_VALUE_IN_A_HOLE_NOT_BUILT: &str =
     "filling a hole at this ground sort from a rho value is not built yet";
 
-fn type_pattern(scalar: &'static str) -> Option<Par> {
-    use models::rhoapi::connective::ConnectiveInstance;
-    use models::rhoapi::{ConnFixedPointBody, Connective};
-    use models::rust::utils::new_wildcard_par;
-
-    let instance = match scalar {
-        "Bool" => ConnectiveInstance::ConnBool(true),
-        "Int" => ConnectiveInstance::ConnInt(true),
-        "String" => ConnectiveInstance::ConnString(true),
-        "Uri" => ConnectiveInstance::ConnUri(true),
-        "ByteArray" => ConnectiveInstance::ConnByteArray(true),
-        "Int32" => ConnectiveInstance::ConnInt32(true),
-        "UInt8" => ConnectiveInstance::ConnUint8(true),
-        "UInt16" => ConnectiveInstance::ConnUint16(true),
-        "UInt32" => ConnectiveInstance::ConnUint32(true),
-        "UInt64" => ConnectiveInstance::ConnUint64(true),
-        "BigInt" => ConnectiveInstance::ConnBigInt(true),
-        "BigRat" => ConnectiveInstance::ConnBigRat(true),
-        "Float64" => ConnectiveInstance::ConnFloat64(true),
-        "Float32" => ConnectiveInstance::ConnFloat32(true),
-        "FixedPoint" => ConnectiveInstance::ConnFixedPointBody(ConnFixedPointBody {
-            scale: Some(new_wildcard_par(Vec::new(), true)),
-        }),
-        _ => return None,
-    };
-    let mut pattern = Par::default();
-    pattern.connectives.push(Connective {
-        connective_instance: Some(instance),
-    });
-    pattern.connective_used = true;
-    Some(pattern)
-}
-
-pub fn tested_fill(variable: Par, pattern: Par, depth: i32) -> Par {
+pub fn tested_fill(variable: Par, kind: &str, depth: i32) -> Par {
     use models::rhoapi::expr::ExprInstance;
-    use models::rhoapi::{EMatches, EMethod, Expr};
-    use models::rust::utils::{
-        new_elist_par, new_emap_par, new_gbool_par, new_gint_par, new_key_value_pair,
-    };
+    use models::rhoapi::{EMethod, Expr};
+    use models::rust::utils::new_gstring_par;
 
     use crate::rust::interpreter::util::prepend_expr;
 
-    let expression = |instance: ExprInstance| {
-        prepend_expr(
-            Par::default(),
-            Expr {
-                expr_instance: Some(instance),
-            },
-            depth,
-        )
-    };
-    let free = variable.locally_free.clone();
-    let matches = expression(ExprInstance::EMatchesBody(EMatches {
-        target: Some(variable.clone()),
-        pattern: Some(pattern),
-    }));
-    let places = new_emap_par(
-        vec![
-            new_key_value_pair(
-                new_gbool_par(true, Vec::new(), false),
-                new_gint_par(0, Vec::new(), false),
-            ),
-            new_key_value_pair(
-                new_gbool_par(false, Vec::new(), false),
-                new_gint_par(1, Vec::new(), false),
-            ),
-        ],
-        Vec::new(),
-        false,
-        None,
-        Vec::new(),
-        false,
-    );
-    let place = expression(ExprInstance::EMethodBody(EMethod {
-        method_name: "get".to_string(),
-        target: Some(places),
-        arguments: vec![matches],
-        locally_free: free.clone(),
-        connective_used: false,
-    }));
-    let only = new_elist_par(
-        vec![variable],
-        free.clone(),
-        false,
-        None,
-        free.clone(),
-        false,
-    );
-    expression(ExprInstance::EMethodBody(EMethod {
-        method_name: "nth".to_string(),
-        target: Some(only),
-        arguments: vec![place],
-        locally_free: free,
-        connective_used: false,
-    }))
+    let locally_free = variable.locally_free.clone();
+    prepend_expr(
+        Par::default(),
+        Expr {
+            expr_instance: Some(ExprInstance::EMethodBody(EMethod {
+                method_name: crate::rust::interpreter::scalar_kind::METHOD.to_string(),
+                target: Some(variable),
+                arguments: vec![new_gstring_par(kind.to_string(), Vec::new(), false)],
+                locally_free,
+                connective_used: false,
+            })),
+        },
+        depth,
+    )
 }
 
 fn holes_name_what_their_sorts_allow(
@@ -927,7 +852,7 @@ enum Fill<'f> {
     Variables {
         indices: &'f [i32],
         scalars: &'f [bool],
-        tests: &'f [Option<Par>],
+        tests: &'f [Option<&'static str>],
         depth: i32,
     },
 }
@@ -988,7 +913,7 @@ impl Rewrite<'_> {
                         );
                         (
                             match &tests[level as usize] {
-                                Some(pattern) => tested_fill(variable, pattern.clone(), *depth),
+                                Some(kind) => tested_fill(variable, kind, *depth),
                                 None => variable,
                             },
                             if scalars[level as usize] {
