@@ -71,3 +71,20 @@ node-local cache.
     the theory into the store directly. They retire with the old parser.
 13. **The install harness's play and replay costs** differ for every
     install and are left alone: Session P, finding P-002.
+
+## The cap on work (2026-12-20)
+
+14. **A third consensus cap: 1,048,576 set unions** (`MAX_SET_UNIONS` in
+    `mettail-lalr`), beside the 4,096 states and the 32,768 kernel
+    items, ruled by Meredith on finding S-13. The construction stops at
+    the cap and install answers `grammar-not-admitted: the grammar's
+    automaton has more than 1048576 set unions`. The text is consensus
+    like the other two. What is counted, and that the count depends on
+    the construction's algorithm, is in mettail's `L-1.md`, items 21 to
+    25.
+15. **The mettail pin moves to `caba9e1`** on all six crates.
+16. **`regex-syntax` stays at 0.8.11 by the node's lock file.** The
+    identifier classes of the lexer come from that library's tables.
+    The exact pin waits for the parser switch-over after December 23.
+    The tables of 0.8.11 and 0.8.12 were compared by running and do not
+    differ (mettail's `L-1.md`, items 26 to 29).
