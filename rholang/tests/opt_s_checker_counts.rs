@@ -376,6 +376,10 @@ async fn counts_of_the_checker_on_the_node_engine() {
         image.reactive.iter().map(|(_, e)| e.len()).sum::<usize>(),
         image.canonical_bytes().len()
     );
+    println!(
+        "stored theory value: {} canonical bytes",
+        i.theory.canonical_value.len()
+    );
     let mut heads: Vec<&str> = image.rules.iter().filter_map(|r| head(&r.left)).collect();
     heads.sort();
     heads.dedup();

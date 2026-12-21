@@ -222,3 +222,12 @@ Not studied, as instructed: the old term parser.
   closed: Meredith ruled on 2026-12-14 that replay re-elaborates and
   compares. It is not proposed.
 - Suspects 8 and 9 have their classes: [S-08](S-08.md), [S-09](S-09.md).
+
+## Status after the sixth report (2026-12-20)
+
+- Suspects 4 to 7 have finding files: [S-04](S-04.md), [S-05](S-05.md),
+  [S-06](S-06.md), [S-07](S-07.md). Suspect 4 is confirmed but is work done
+  once per theory per process; it ranks last of the ten.
+- Suspect 3 is counted at the casper level (workload S-BLOCK).
+- A new finding outside the ten: [S-11](S-11.md).
+- Suspect 10 has no file yet.

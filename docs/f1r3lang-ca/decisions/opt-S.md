@@ -44,3 +44,15 @@
    and `price_call` equal twice the wrapper's totals (each case runs once
    through the wrapper and once through `Formulae::check`). The two tests
    of the file take one lock, so the counts are not mixed.
+10. Workload S-BLOCK: `casper/tests/v6/opt_s_block_compiles_spec.rs`, tests
+    `s_block_plain_deploys_compiles_per_side` and
+    `s_block_deploys_with_terms_compiles_per_side`. One block of n deploys
+    through `GateScreen::refused`, `BlockExecutor::execute` and
+    `BlockExecutor::replay`, with `source_compile` read around each. With
+    counters on it asserts the counts (n, 3n + 1, 3n + 1 plain; 2n, 5n + 1,
+    5n + 1 with terms); with counters off it only checks that the blocks
+    execute and replay to the same root. The two tests take one lock. The
+    asserted numbers are the present behaviour, not a requirement: a change
+    that removes compiles must change them.
+11. The term deploy of S-BLOCK needs its theory installed in an earlier
+    block; the install block is printed too.

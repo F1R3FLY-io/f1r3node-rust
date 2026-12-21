@@ -49,10 +49,19 @@ and `Undecided(Budget)` under a budget below C, though `b` alone is cheap.
 - Unlimited on the node is `i64::MAX` (`guard::unlimited`). A cost that
   overflows it would stop the run; not reachable in practice.
 
-One mislabel: `NodeSchedule::substitution` prices a reduct it cannot reflect
-at `u64::MAX`. The charge then fails and the verdict is `Undecided(Budget)`
-though no budget would decide it. The statements above still hold, with C
-infinite for that condition.
+Corrected 2026-12-20, from Session D. An earlier form of this note said
+that a reduct the node cannot reflect is priced at `u64::MAX` and reported
+as `Undecided(Budget)`. That branch of `NodeSchedule::substitution` is not
+reached with the node's engine: a reduct comes from `NodeEngine::substitute`,
+which returns a term read back from a stored `Par`, and such a term always
+reflects. What does happen: a rule whose right side holds a collection
+literal, an abstraction or a substitution fails in `NodeEngine::substitute`
+(it returns `None`). `tau` then records cause `Unserved` for that
+derivation and goes on. The match steps of that attempt are charged. If
+nothing else decides the condition, the verdict is `Undecided(Unserved)`,
+which the commit site reads as "does not hold"; the receive is not marked
+starved. This is no exception to the statements above: the cause is not
+`Budget`, and the run is the same under any budget of C or more.
 
 ## At the commit site
 
