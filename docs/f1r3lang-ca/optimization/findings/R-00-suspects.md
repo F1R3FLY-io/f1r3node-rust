@@ -95,6 +95,8 @@ channel). Run-time measurements were added to R-03 and R-05, and the study
 of variants B and C to R-01.
 R-13 (run-time allocations quadratic in a term's depth, for Session Q) and
 R-14 (the where-guard's encoding) followed.
+R-15 (two sources that make the parser panic, and what the node does with
+them) is a functional gap found by Session S.
 
 ## The brief's suspects, one by one
 

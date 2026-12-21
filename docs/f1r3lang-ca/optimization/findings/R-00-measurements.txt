@@ -45,8 +45,6 @@ R-RUN-INUSE depth=8 phlo_closed=13232 phlo_with_hole=19881 allocs_closed=10568 a
 R-RUN-INUSE depth=16 phlo_closed=24713 phlo_with_hole=38205 allocs_closed=20065 allocs_with_hole=39344 alloc_bytes_closed=4749313 alloc_bytes_with_hole=11122589 theory_store_reads_closed=16 theory_store_reads_with_hole=16
 R-RUN-INUSE depth=32 phlo_closed=47674 phlo_with_hole=74892 allocs_closed=43619 allocs_with_hole=92419 alloc_bytes_closed=10604873 alloc_bytes_with_hole=26658701 theory_store_reads_closed=16 theory_store_reads_with_hole=16
 R-RUN-INUSE depth=48 phlo_closed=70753 phlo_with_hole=111666 allocs_closed=73293 allocs_with_hole=161585 alloc_bytes_closed=18440881 alloc_bytes_with_hole=47381429 theory_store_reads_closed=16 theory_store_reads_with_hole=16
-R-PROBE direct_rho_send_on_typed_channel errors=[ParserError("Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:24 - 1:26).")]
-R-PROBE hidden errors=[] hole_alone_bound_rho_data=1 closed_pattern_matched_rho_data=0
 R-RUN-GUARD constructors_per_datum=5 candidates=1 phlo_repeated_hole=4823 phlo_no_guard=4150 allocs_repeated_hole=3581 allocs_no_guard=3268 alloc_bytes_repeated_hole=990638 alloc_bytes_no_guard=837777
 R-RUN-GUARD constructors_per_datum=5 candidates=2 phlo_repeated_hole=11228 phlo_no_guard=7242 allocs_repeated_hole=4419 allocs_no_guard=3681 alloc_bytes_repeated_hole=1281120 alloc_bytes_no_guard=1005806
 R-RUN-GUARD constructors_per_datum=5 candidates=4 phlo_repeated_hole=30781 phlo_no_guard=13425 allocs_repeated_hole=7573 allocs_no_guard=6090 alloc_bytes_repeated_hole=2141174 alloc_bytes_no_guard=1611422
@@ -81,14 +79,6 @@ R-WAIT theory=Monoid what=hole_alone source_bytes=58 receive_bytes=38 pattern_by
 R-WAIT theory=Monoid what=two_holes source_bytes=65 receive_bytes=187 pattern_bytes=158 condition_bytes=0 is_where_guard=false written_condition_bytes=0 captures=0
 R-WAIT theory=Monoid what=repeated_hole_2 source_bytes=65 receive_bytes=226 pattern_bytes=158 condition_bytes=37 is_where_guard=false written_condition_bytes=0 captures=0
 R-WAIT theory=Monoid what=repeated_hole_3 source_bytes=72 receive_bytes=430 pattern_bytes=306 condition_bytes=93 is_where_guard=false written_condition_bytes=0 captures=0
-R-PROBE2 what=match_case errors=[] marks=1
-R-PROBE2 what=let_pattern errors=["Parser error: Parser error: Parse failed: UnexpectedQuote at SourceSpan { start: SourcePos { line: 1, col: 24 }, end: SourcePos { line: 1, col: 161 } "] marks=0
-R-PROBE2 what=contract_formal errors=[] marks=1
-R-PROBE2 what=new_in_pattern errors=[] marks=1
-R-PROBE2 what=match_in_pattern errors=[] marks=1
-R-PROBE2 what=join_rebinds_a_hole errors=["Parser error: Free variable a is used twice as a binder (at 1:83 - 1:83 and 1:58 - 1:75) in name context."] marks=0
-R-PROBE2 what=sequential_receipt_rebinds_a_hole errors=[] marks=1
-R-PROBE2 what=condition_beside_a_rho_test errors=["Theory error: mixed guard: a guard is either one where-condition, `x matches (cond)`, or an expression; a where-condition with connectives is written "] marks=0
 L-SIZE theory=Monoid body_bytes=1 present=222 present_model=218 tag_only=87 marker_only=116 leaves_only=218 tag_and_marker=52 rung_a=52 rung_b=71 rung_c=65
 L-SIZE theory=Monoid body_bytes=5 present=673 present_model=661 tag_only=267 marker_only=355 leaves_only=661 tag_and_marker=162 rung_a=162 rung_b=122 rung_c=103
 L-SIZE theory=Monoid body_bytes=13 present=1575 present_model=1547 tag_only=629 marker_only=835 leaves_only=1547 tag_and_marker=384 rung_a=384 rung_b=229 rung_c=183
@@ -133,3 +123,22 @@ W6 size=4: produces=4 consumes=4 guard_charges=4 seal_phlo=10992 cost=2586 alloc
 W3 size=16: produces=2 consumes=1 guard_charges=0 seal_phlo=0 cost=7447 alloc_count=2680 alloc_bytes=851195 store_read=2
 W4 size=16: produces=16 consumes=16 guard_charges=0 seal_phlo=0 cost=2964 alloc_count=91271 alloc_bytes=15541160 store_read=130 lock_acquire=33 parse_item=160 term_reflect=32
 W6 size=16: produces=16 consumes=16 guard_charges=16 seal_phlo=175872 cost=10260 alloc_count=839407 alloc_bytes=303457816 store_read=674 lock_acquire=49 parse_item=384 term_reflect=32
+R-PROBE what=receive errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:92 - 1:94)."] marks=0
+R-PROBE what=match_case errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:88 - 1:90)."] marks=0
+R-PROBE what=contract_formal errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:68 - 1:70)."] marks=0
+R-PROBE what=new_in_pattern errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:86 - 1:88)."] marks=0
+R-PROBE what=match_in_pattern errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:90 - 1:92)."] marks=0
+R-PROBE what=let_in_pattern errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:94 - 1:96)."] marks=0
+R-PROBE what=contract_in_pattern errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:96 - 1:98)."] marks=0
+R-PROBE what=bare_modality_on_a_typed_receive errors=["Theory error: where-condition: a condition has the form `x matches cond` (theory RegexNullable, at 1:75 - 1:88)."] marks=0
+R-PROBE what=modality_under_matches_on_a_typed_receive errors=["Theory error: where-condition: not a condition: a condition is `true`, a template, a modality, or these joined by `not`, `and`, `or` and `implies` (theory Regex"] marks=0
+R-PROBE what=bare_modality_on_a_rho_receive errors=["Theory error: where-condition: a condition has the form `x matches cond` (at 1:57 - 1:70)."] marks=0
+R-PROBE what=modality_with_a_context_on_a_rho_receive errors=["Theory error: where-condition: a condition has the form `x matches cond` (at 1:57 - 1:114)."] marks=0
+R-PROBE what=modality_naming_the_channel_on_a_rho_receive errors=["Theory error: where-condition: a condition has the form `x matches cond` (at 1:57 - 1:64)."] marks=0
+R-PROBE what=direct errors=["Parser error: Sort error (rule 2): a rho term is sent on `s`, which carries terms of theory Monoid (channel s, theory Monoid, at 1:27 - 1:29)."] marks=0
+R-PROBE what=let_pattern errors=["Parser error: Parser error: Parse failed: UnexpectedQuote at SourceSpan { start: SourcePos { line: 1, col: 24 }, end: SourcePos { line: 1, col: 161 } }, SyntaxE"] marks=0
+R-PROBE what=join_rebinds_a_hole errors=["Parser error: Free variable a is used twice as a binder (at 1:83 - 1:83 and 1:58 - 1:75) in name context."] marks=0
+R-PROBE what=sequential_receipt_rebinds_a_hole errors=[] marks=1
+R-PROBE what=condition_beside_a_rho_test errors=["Theory error: mixed guard: a guard is either one where-condition, `x matches (cond)`, or an expression; a where-condition with connectives is written with paren"] marks=0
+R-PROBE what=var_ref_to_an_inner_binder errors=["Parser error: Sort error (rule 5): typed channel `s` is used as a value; it may only be sent on and received from (channel s, theory Monoid, at 1:47 - 1:49)."] marks=0
+R-PROBE-NOTE var_ref_to_an_inner_binder errors=1
