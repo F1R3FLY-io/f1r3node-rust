@@ -95,13 +95,6 @@ impl InstalledTheory {
         &self.label
     }
 
-    pub fn is_scalar_sort(&self, sort: &str) -> bool {
-        self.grammar.categories.iter().any(|category| {
-            category.name == sort
-                && matches!(category.carrier, mettail_grammar_core::Carrier::Builtin(_))
-        })
-    }
-
     pub fn rule_table(&self) -> RuleTable {
         RuleTable {
             rules: self.grammar.productions.len(),

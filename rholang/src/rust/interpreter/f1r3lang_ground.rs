@@ -61,6 +61,30 @@ pub fn scalar(par: &Par) -> Option<&ExprInstance> {
     .then_some(instance)
 }
 
+pub const SCALAR_SORTS: [&str; 15] = [
+    "Bool",
+    "Int",
+    "String",
+    "Uri",
+    "ByteArray",
+    "Int32",
+    "UInt8",
+    "UInt16",
+    "UInt32",
+    "UInt64",
+    "BigInt",
+    "BigRat",
+    "FixedPoint",
+    "Float64",
+    "Float32",
+];
+
+pub const PROCESS_SORT: &str = "F1r3langProc";
+
+pub fn is_ground_sort(sort: &str) -> bool {
+    sort == PROCESS_SORT || SCALAR_SORTS.contains(&sort)
+}
+
 pub fn is_scalar(par: &Par) -> bool {
     scalar(par).is_some()
 }

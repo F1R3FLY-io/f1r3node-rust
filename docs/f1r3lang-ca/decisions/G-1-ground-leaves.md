@@ -37,10 +37,14 @@ literals. The other ten read as `Term::Other` with a kind word (`uri`,
 labelled leaf.
 
 **The ground marker.** No change to the expression a node above a hole
-carries. A hole whose sort has a builtin carrier is known to be ground
-when the term is compiled, so it adds nothing to that expression, and a
-term whose only holes are of builtin sorts carries the plain `^gnd`
-marker. This is why the expression is not touched: it takes
+carries. A hole whose sort is a ground sort **by name** (the 15 scalar
+sorts of `ground-types.md` and `F1r3langProc`; `is_ground_sort`) is known
+to be ground when the term is compiled, so it adds nothing to that
+expression, and a term whose only holes are of ground sorts carries the
+plain `^gnd` marker. The first version of G-1 asked for a builtin
+carrier; the manager changed it to the name on 2026-12-21, so that `Uri`
+under `Carrier::Extern` and the process sort are covered. The six
+collection sorts are not in the list; that waits on a ruling. This is why the expression is not touched: it takes
 `slice(1, 2)` of the value, which is not defined for a Boolean.
 
 **In the child position only.** A bare scalar that is the whole value is
@@ -50,7 +54,7 @@ a term"; they pass unchanged. See open point 1.
 
 ## Tests
 
-`rholang/tests/f1r3lang_ground_leaves.rs`, 7 tests:
+`rholang/tests/f1r3lang_ground_leaves.rs`, 8 tests:
 
 - `golden_stored_bytes_for_each_scalar`: the bytes of `[Lit, ^gnd, v]` for
   16 values of the 13 kinds, under a fixed theory label, built with
@@ -70,26 +74,103 @@ a term"; they pass unchanged. See open point 1.
   a runtime, four pairs of stored value and pattern.
 - `a_term_rebuilt_from_a_hole_of_a_builtin_sort_is_stored_ground`: on a
   runtime, from source, `for (@Lits:E`flag(${b})` <- s)
-  { out!(Lits:E`(flag(${b}),flag(no))`) }`; the stored result is
-  `[Both, ^gnd, [Flag, ^gnd, true], [Flag, ^gnd, [BNo, ^gnd]]]` and reads
-  back.
+  { out!(Lits:E`(flag(${b}),off)`) }`; the stored result is
+  `[Both, ^gnd, [Flag, ^gnd, true], [Off, ^gnd]]` and reads back.
+
+- `a_hole_of_a_sort_that_is_not_ground_by_name_keeps_the_marker_expression`:
+  see "A rholang carrier under another sort name" below.
 
 No parser delivers a scalar yet, so the term values are built directly.
 
-Run on the branch, feature `f1r3lang-ddl`, all passing:
-`f1r3lang_ground_leaves` 7, `f1r3lang_ddl_stored_value` 14,
-`f1r3lang_holes` 10, `f1r3lang_oslf` 9, `f1r3lang_ddl` 5,
-`f1r3lang_where_e2e` 18, `f1r3lang_where_binders` 5,
+`rholang/tests/ground_value_encoding_spec.rs`, 4 tests, no feature
+needed: 55 pairs of a value made at run time and the same value written,
+equal stored bytes (the arithmetic operators on all the numeric kinds,
+fixed-point division and remainder, `toBigInt`, the byte and text
+conversions); the exact bytes of six big integers and four rationals;
+negative zero is not zero; operands of two scales or two kinds, a zero
+divisor and `toBigInt` of a string give no value.
+
+**Test theories.** The ruling refuses a theory that gives `Bool` a
+constructor. Frames, here and in `f1r3lang_ddl_stored_value.rs`, now
+calls that sort `Flag` with no carrier. The small theory `Lits` keeps
+`Bool = bool` with no constructor of its own, which is the ground sort.
+
+Run on the branch at its present head, feature `f1r3lang-ddl`, all
+passing: `f1r3lang_ground_leaves` 8, `ground_value_encoding_spec` 4,
+`f1r3lang_ddl_stored_value` 14, `f1r3lang_holes` 10, `f1r3lang_oslf` 9,
+`f1r3lang_ddl` 5, `f1r3lang_where_e2e` 18, `f1r3lang_where_binders` 5,
 `f1r3lang_theory_install` 21, `f1r3lang_admission` 7,
 `f1r3lang_unwind_spec` 2, `f1r3lang_parse_limits` 7, `sort_check_spec` 39,
-`theory_check_spec` 33, `where_condition_spec` 8; 7 library tests matching
-`f1r3lang`, `theory_check`, `where_check` or `sort_check`; in the casper
-crate, `--test mod` filtered by `f1r3lang`, 10. `cargo check -p rholang`
-with the feature off is clean. `f1r3lang_admission`,
-`f1r3lang_ddl_stored_value`, `f1r3lang_holes` and `f1r3lang_ddl` ran
-before the reader was narrowed to the child position and were not run
-again after it; that change is in `stored_term` and in the root case of
-the rewrite.
+`theory_check_spec` 33, `where_condition_spec` 8. `cargo check -p rholang`
+with the feature off is clean, and `ground_value_encoding_spec` passes
+with it off. The casper tests filtered by `f1r3lang` (10) and the 7
+library tests ran on the first version of the branch and not since; the
+changes since are the ground test by name and tests.
+
+## A rholang carrier under another sort name: today's behaviour
+
+With the ground test by name, a sort such as `Level = bool` is not a
+ground sort. A hole of that sort keeps the marker expression, which takes
+`slice(1, 2)` of the value. Bound to a rho Boolean the run fails:
+`MethodNotDefined { method: "slice", other_type: "bool" }`, and nothing
+is stored. The test pins this. It cannot be reached from source today,
+because no parser delivers a Boolean; it is reached once one does. The
+ruling the manager has put to Meredith (such a sort is an alias of the
+ground sort) removes it; until then the writer is as built.
+
+## The ground check on a collection's elements: cost and place
+
+Asked by the manager, for the ruling under consideration: a collection is
+opaque and ground by its sort, and an element that is a theory term must
+itself be ground, or the deploy fails there. Not built; read, not run.
+
+**Where it sits.** At run time, at the place a term with holes is built:
+step C of Session S's G-2-rule-4, the test of a hole's value. A collection
+enters a term only there. It cannot be at compile time, because the
+elements are not known then, and it is not needed on the receiving side,
+because a stored term passed it when it was built.
+
+**It is not a rho expression.** The marker test G-1 keeps for a term hole
+is one expression. A test of every element of a list of unknown length is
+a fold, and rholang has none to write in a template. It is a primitive of
+the reducer, called from the template. That is Session Q's file.
+
+**What it does.** It walks the collection: every element of a list, a
+tuple and a set, every key and value of a map, every entry of a path map,
+and the same inside a collection that is an element. For each element:
+
+- one `EList` whose first element is a bare unforgeable name that decodes
+  as a term tag of any theory, with a constructor's label: the second
+  element must be that theory's `^gnd` marker. If not, the deploy fails;
+- anything else passes: a scalar, a process, a reserved leaf.
+
+It does not go into a term, because the marker already speaks for the
+whole term, and it does not go into a process.
+
+**What it costs.**
+
+- One visit for each element and each nested collection. Nothing is
+  hashed, sorted or read from the store.
+- For an element that is a term: one decode of the tag's identifier, about
+  100 bytes today and 33 under rung A, and one comparison of the marker,
+  the same length. The marker's identifier is the tag's up to its last
+  dot, then `^gnd`, so the two can be compared without building either.
+- For any other element: a test of its kind.
+- So the work is linear in the number of elements, whatever their size.
+  A zipper was not looked at.
+
+**What is charged** is Session C's. The ruling charges the scalar test as
+one match against a simple type pattern; the like for a collection is one
+such match for each element visited, paid by whoever builds the term. The
+charge is then the bound on the walk.
+
+**It refuses more than it must, on the safe side.** A process that is a
+list starting with a tag and not marked ground is refused, though it is a
+process. A term that is not ground deeper inside a process is not seen.
+
+**Why the case is real.** A term is not ground when it has a bound
+variable outside its binder. A pattern that looks under a binder,
+`lam x . ${body}`, binds such a term.
 
 ## Sizes
 

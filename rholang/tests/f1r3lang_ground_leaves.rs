@@ -57,15 +57,15 @@ Theory Frames() {
   Types {
     noadmit Pattern;
     noadmit NFrames;
-    noadmit Bool = bool;
+    noadmit Flag;
   }
   Terms {
     PEpsilon . |- "()" : Pattern;
     PAny . |- "." : Pattern;
-    BFalse . |- "no" : Bool;
+    BFalse . |- "no" : Flag;
     NNil . |- "nNil" : NFrames;
     NAltLeft . p:Pattern, k:NFrames |- "nAltLeft(" p "," k ")" : NFrames;
-    NAltRight . b:Bool, k:NFrames |- "nAltRight(" b "," k ")" : NFrames;
+    NAltRight . b:Flag, k:NFrames |- "nAltRight(" b "," k ")" : NFrames;
     PAlt . p:Pattern, q:Pattern |- p "|" q : Pattern left prefix(10);
     PConcat . p:Pattern, q:Pattern |- p q : Pattern left prefix(20);
     PStar . p:Pattern |- p "*" : Pattern nonassoc prefix(30);
@@ -87,12 +87,13 @@ Theory Binders() {
 
 const LITS: &str = r#"
 Theory Lits() {
-  Types { noadmit Bool = bool; E; }
+  Types { noadmit Bool = bool; noadmit Level = bool; E; }
   Exports { E; }
   Terms {
     Flag . b:Bool |- "flag(" b ")" : E;
+    Mark . l:Level |- "mark(" l ")" : E;
     Both . x:E, y:E |- "(" x "," y ")" : E;
-    BNo . |- "no" : Bool;
+    Off . |- "off" : E;
   }
 }
 "#;
@@ -301,7 +302,7 @@ fn a_literal_leaf_from_a_parse_is_written_as_the_rho_value() {
             "Both",
             vec![
                 GroundTerm::new("Flag", vec![GroundTerm::nullary(leaf.clone())]),
-                GroundTerm::new("Flag", vec![GroundTerm::nullary("BNo")]),
+                GroundTerm::nullary("Off"),
             ],
         );
         let expected = node(
@@ -309,7 +310,7 @@ fn a_literal_leaf_from_a_parse_is_written_as_the_rho_value() {
             "Both",
             vec![
                 node(label, "Flag", vec![value.clone()]),
-                node(label, "Flag", vec![node(label, "BNo", Vec::new())]),
+                node(label, "Off", Vec::new()),
             ],
         );
         assert_eq!(reflect_stored_value(&lits, &term), expected, "{leaf}");
@@ -477,7 +478,7 @@ async fn a_term_rebuilt_from_a_hole_of_a_builtin_sort_is_stored_ground() {
         let errors = run(
             &runtime,
             "new s : Lits, out : Lits in { \
-             for (@Lits:E`flag(${b})` <- s) { out!(Lits:E`(flag(${b}),flag(no))`) } }",
+             for (@Lits:E`flag(${b})` <- s) { out!(Lits:E`(flag(${b}),off)`) } }",
             2,
         )
         .await;
@@ -511,7 +512,7 @@ async fn a_term_rebuilt_from_a_hole_of_a_builtin_sort_is_stored_ground() {
                 let expected = node(
                     &label,
                     "Both",
-                    vec![sent, node(&label, "Flag", vec![node(&label, "BNo", Vec::new())])],
+                    vec![sent, node(&label, "Off", Vec::new())],
                 );
                 assert_eq!(built, vec![&expected]);
                 assert!(is_ground_child(&label, &expected));
@@ -520,6 +521,46 @@ async fn a_term_rebuilt_from_a_hole_of_a_builtin_sort_is_stored_ground() {
                 assert_eq!(built, vec![&sent], "the one receive is spent; the term stays");
             }
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_hole_of_a_sort_that_is_not_ground_by_name_keeps_the_marker_expression() {
+    with_runtime("ground-leaves-", |runtime| async move {
+        assert!(run(&runtime, &install_deploy("Lits", LITS), 1).await.is_empty());
+        let errors = run(
+            &runtime,
+            "new s : Lits, out : Lits in { \
+             for (@Lits:E`mark(${l})` <- s) { out!(Lits:E`(mark(${l}),off)`) } }",
+            2,
+        )
+        .await;
+        assert!(errors.is_empty(), "{errors:?}");
+        let waiting = runtime.get_hot_changes().await;
+        let (channel, label) = waiting
+            .iter()
+            .find_map(|(channels, row)| {
+                let pattern = row.wks.first()?.patterns.first()?.patterns.first()?;
+                theory_label_in(pattern).map(|label| (channels[0].clone(), label))
+            })
+            .expect("the receive waits on the typed channel");
+        let before = stored_under(&runtime, &label).await;
+        let sent = node(&label, "Mark", vec![scalar_par(ExprInstance::GBool(true))]);
+        let outcome = runtime
+            .inj(
+                send(channel, sent),
+                Env::new(),
+                Blake2b512Random::create_from_bytes(&[30; 32]),
+            )
+            .await;
+        let after = stored_under(&runtime, &label).await;
+        let built: Vec<&Par> = after.iter().filter(|par| !before.contains(par)).collect();
+        assert!(
+            matches!(&outcome, Err(error) if format!("{error:?}").contains("slice")),
+            "{outcome:?}"
+        );
+        assert!(built.is_empty());
     })
     .await;
 }

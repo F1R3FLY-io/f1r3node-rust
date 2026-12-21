@@ -530,15 +530,15 @@ Theory Frames() {
   Types {
     noadmit Pattern;
     noadmit NFrames;
-    noadmit Bool = bool;
+    noadmit Flag;
   }
   Terms {
     PEpsilon . |- "()" : Pattern;
     PAny . |- "." : Pattern;
-    BFalse . |- "no" : Bool;
+    BFalse . |- "no" : Flag;
     NNil . |- "nNil" : NFrames;
     NAltLeft . p:Pattern, k:NFrames |- "nAltLeft(" p "," k ")" : NFrames;
-    NAltRight . b:Bool, k:NFrames |- "nAltRight(" b "," k ")" : NFrames;
+    NAltRight . b:Flag, k:NFrames |- "nAltRight(" b "," k ")" : NFrames;
     PAlt . p:Pattern, q:Pattern |- p "|" q : Pattern left prefix(10);
     PConcat . p:Pattern, q:Pattern |- p q : Pattern left prefix(20);
     PStar . p:Pattern |- p "*" : Pattern nonassoc prefix(30);
