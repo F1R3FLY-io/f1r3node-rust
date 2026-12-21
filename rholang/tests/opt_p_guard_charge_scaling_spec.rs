@@ -209,15 +209,74 @@ async fn measure_sealed(source: &str) -> (i64, usize, u64) {
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
     let log = play.take_event_log().await;
     let comms = log.iter().filter(|e| matches!(e, Event::Comm(_))).count();
-    let seal_phlo: u64 = play
-        .cost
-        .comm_ledger()
-        .take_work()
-        .iter()
-        .filter(|(s, _)| s.as_ref().is_some_and(|s| matches!(WalletOwner::from_canonical_bytes(&s.owner), Some(WalletOwner::Unforgeable(_)))))
-        .map(|(_, p)| p)
-        .sum();
+    // All seal payers, not only unforgeable ones: the deployer's wallet is a
+    // public-key owner, so an unforgeable-only filter hid the real charge.
+    let seal_phlo: u64 = play.cost.comm_ledger().take_work().iter().map(|(_, p)| p).sum();
     (out.cost.value, comms, seal_phlo)
+}
+
+// Node's path (seal records, funded wallet), keeping the meter handle so the
+// wallet hold can be read. Returns every ledger a deploy touches here:
+// (deploy cost, seal work, wallet hold). Settlement is a casper-crate concern
+// and not part of this interpreter deploy (addressed by reading in P-006).
+async fn ledgers_sealed(source: &str) -> (i64, u64, u64) {
+    const ALICE: [u8; 65] = [4; 65];
+    let mut kvm = InMemoryStoreManager::new();
+    let stores = kvm.r_space_stores().await.unwrap();
+    let (space, _) = Space::create_with_replay(stores, Arc::new(Box::new(Matcher))).unwrap();
+    let mut play = create_rho_runtime(space, Arc::new(HashMap::new()), true, &mut Vec::new(), ExternalServices::noop())
+        .await
+        .expect("play");
+    play.set_seal_records(true);
+    play.set_deploy_data(DeployData {
+        timestamp: 1,
+        deployer_id: PublicKey::from_bytes(&ALICE),
+        deploy_id: vec![7],
+        cosigners: vec![],
+        phlo_price: 1,
+        phlo_limit: 1_000_000_000,
+    })
+    .await;
+    let meter = MembraneMeter::play(Arc::new(Wallet(1_000_000_000_000_000)));
+    play.set_funding(Some(meter.clone()));
+    let id = Par {
+        unforgeables: vec![GUnforgeable {
+            unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId { public_key: ALICE.to_vec() })),
+        }],
+        ..Par::default()
+    };
+    let env = HashMap::from([("rho:system:deployerId".to_string(), id)]);
+    let s0 = SEED.fetch_add(1, Ordering::Relaxed);
+    play.evaluate(&install_deploy(), phlo(), env.clone(), Blake2b512Random::create_from_bytes(&s0.to_be_bytes()))
+        .await
+        .expect("install");
+    play.take_event_log().await;
+    play.cost.comm_ledger().take_work();
+    meter.take();
+    let s1 = SEED.fetch_add(1, Ordering::Relaxed);
+    let out = play
+        .evaluate(source, Cost::create(1_000_000_000, "storage".to_string()), env, Blake2b512Random::create_from_bytes(&s1.to_be_bytes()))
+        .await
+        .expect("runs");
+    assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
+    let seal: u64 = play.cost.comm_ledger().take_work().iter().map(|(_, p)| p).sum();
+    let hold: u64 = meter.take().held.values().sum();
+    (out.cost.value, seal, hold)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn storage_ledgers_for_a_staying_datum_sealed() {
+    // The node's path: seal records on, funded wallet, a 127-constructor datum
+    // (28,718 stored bytes) left waiting. Report every ledger that moves,
+    // against an empty deploy as the baseline.
+    let t = term_k(127);
+    let (bc, bs, bh) = ledgers_sealed("Nil").await;
+    let (sc, ss, sh) = ledgers_sealed(&format!("new s : Monoid in {{ s!(Monoid:Elem`{t}`) }}")).await;
+    let (pc, ps, ph) = ledgers_sealed(&format!("new s : Monoid in {{ s!!(Monoid:Elem`{t}`) }}")).await;
+    println!("LEDGERS baseline(Nil):      cost={bc} seal={bs} hold={bh}");
+    println!("LEDGERS stay(s!(T)):        cost={sc} seal={ss} hold={sh}");
+    println!("LEDGERS persist(s!!(T)):    cost={pc} seal={ps} hold={ph}");
+    println!("LEDGERS staying datum is 28,718 stored bytes; deltas vs baseline: stay cost={} seal={} hold={}", sc - bc, ss as i64 - bs as i64, sh as i64 - bh as i64);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
