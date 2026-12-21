@@ -12,7 +12,7 @@ only read. The ranking is by the work per COMM that the code path shows, and
 it can change as counts arrive. Each suspect becomes its own file `Q-nn.md`
 when it has a count. [Q-01](Q-01.md) is a finding about what is charged, not
 a suspect. [Q-02](Q-02.md) is the measured cause of Session R's growth with
-term depth.
+term depth. [Q-03](Q-03.md) is the cost of a hold.
 
 This log cites no Glossary anchors. The STE Check and the reference checker
 were not run.
@@ -28,25 +28,33 @@ Suspect 9's part (c) is class 2 by ruling. Suspect 3 is Session S's.
 - **Where.** `rspace++/src/rspace/space_matcher.rs`,
   `extract_data_candidates_using` and `dfs_over_matches`; called for each
   waiting receive from `extract_first_match`.
-- **Counted, and it shows nothing for this suspect yet.** In Session P's
-  workloads at `7e9cd2b6` no receive of the deploy fires (see "Counts"), so
-  nothing is ever taken off a channel. W1 and W5 have one datum for each
-  receive. W4 and W6 put n sends and n receives on one channel, and their
-  matcher calls are 2n² and 3n². Traced with temporary prints at size 4:
-  the n sends arrive first and wait; each receive then probes all n data and
-  calls `check_commit` on all n, and each call is refused. That is the
-  product of the candidates under a refusal. It is not evidence of waste,
-  and the earlier sentence that called it the shape this suspect predicts is
-  withdrawn. Datum clones have no counter until Session P's lands.
+- **Counted, for a receive.** With the workloads firing (opt-P at
+  `e7048cf7`): W8 puts n data on one channel and one receive that matches
+  only one of them. The n sends arrive first. The receive makes n probes
+  and one `check_commit` (9, 33 and 65 matcher calls at sizes 8, 32 and
+  64) and 6 datum clones at every size. W8 cannot tell a search that must
+  look at every datum from one that looks on after it has a match, because
+  only one datum matches. A temporary variant whose receive matches every
+  datum (`for (@x <- @"w8c")`, not on the branch) can: it still makes n
+  probes, and it makes n + 5 datum clones (13, 37 and 69) for the one datum
+  that the COMM takes. So a receive probes and clones every waiting datum
+  that matches, where one is enough.
+- **Counted, for every COMM.** The one datum of a plain COMM is cloned 6
+  times (W1: 6, 48, 192 and 384 clones for 1, 8, 32 and 64 COMMs): once at
+  the probe, once at the leaf, twice in the candidate and twice in the
+  result. The continuation is cloned twice.
+- **Not counted.** The case this suspect was first read from, a send that
+  arrives at a waiting receive whose channel holds a backlog. It needs a
+  join or a receive that stays while data wait; no workload has one.
 - **Still read, not counted.** In play a send must be used by the COMM it
   starts (`send_must_be_used`, ruling R-1). The search still matches each
   bind's pattern against every datum on the bind's channel, and for each
   datum that matches it clones the whole datum (`removed_datum:
   datum.a.clone()`) and its event. The depth-first search then walks every
   combination and asks at the leaf whether the arriving datum is in it.
-- **Workload asked for.** One channel with n stored data and one waiting
-  receive that takes one of them, at n of 1, 8 and 64, so that the probes
-  and clones for one send can be read against n.
+- **Workload asked for.** W8 with a receive that matches every datum, and
+  a join of two channels where one channel holds n data and a send arrives
+  on the other.
 - **Proposed.** Fix the arriving datum in each bind on its channel in turn,
   and match stored data only for the other binds. Clone a datum only for the
   chosen candidate.
@@ -59,20 +67,12 @@ Suspect 9's part (c) is class 2 by ruling. Suspect 3 is Session S's.
 - **Where.** `rspace++/src/rspace/guard_pass.rs`, `pass`; then
   `Matcher::check_commit` in `rholang/src/rust/interpreter/matcher/match.rs`,
   called from the search.
-- **Counted.** On W5 and W2 every guarded receive that arrives at one
-  candidate has 2 guard decisions and 1 guard charge: `guard_eval` is 2 at
-  size 1, 16 at 8, 64 at 32 and 128 at 64. It also has 3 matcher calls where
-  a receive of W1 has 2. Traced with temporary prints on W2 at size 1, in
-  order: the pass probes the pattern once and decides the guard once
-  (`Holds`); the search probes the pattern once and calls `check_commit`
-  once, which decides the guard again. So the split is one decision by the
-  pass and one by the search for each candidate. Session P's two counters
-  will give the same split without prints.
-- **Correction.** An earlier version of this entry said "guarded COMM". No
-  COMM happens in these workloads (see "Counts"). The count is for each
-  guarded arrival with one candidate. On W6 the decisions are 2n² (2, 32,
-  512) because each of n receives has n candidates, each decided by the
-  pass and by the search, and none is taken.
+- **Counted.** With the workloads firing, every guarded COMM of W5 has one
+  guard decision in the arrival pass and one in the search, for one guard
+  charge: `guard_arrival` and `guard_search` are each 1, 8, 32 and 64 at
+  sizes 1, 8, 32 and 64, with 1, 8, 32 and 64 COMMs. W2 and W7 are the same
+  for each guarded COMM. A guarded COMM has 3 matcher calls where a plain
+  COMM has 2.
 - **Proposed.** Keep the pass's verdicts for the search of the same arrival,
   where the pass decided the candidate. The search decides for itself any
   candidate the pass did not decide.
@@ -121,8 +121,12 @@ Suspect 9's part (c) is class 2 by ruling. Suspect 3 is Session S's.
   where-condition the verdict comes from the generated logic's checker
   (`Checker::check` in the mettail crates), which this session did not read.
   Session S must confirm that a verdict the checker reaches inside a budget
-  is the verdict it reaches with `i64::MAX`. Until then the proposal is
-  class 1 for expression guards only.
+  is the verdict it reaches with `i64::MAX`.
+- **Answered.** Session S: a budgeted verdict of the checker other than
+  `Undecided` with cause `Budget` always equals the unlimited verdict
+  (`findings/S-note-budget.md` on `f1r3lang-ca/opt-S`; not on this branch,
+  and not read by this session). By the manager's ruling the kept verdict
+  is class 1 for where-conditions as well, apart from the starved case.
 - **Gains.** Every guarded receive; largest for where-conditions, whose check
   runs the generated logic's checker.
 - **Counter.** `GuardEval` counts the decisions of the pass and of the search
@@ -142,14 +146,13 @@ file is not on this branch. The numbers of the suspects below are kept.
   (`storage_cost_consume`, `storage_cost_produce`, `comm_body_copy_bytes`,
   `comm_data_copy_bytes`); `nesting.rs`; `rspace++` `trace/event.rs`
   (`Consume::create`, `Produce::create`); `matcher/match.rs` (`get`).
-- **Counted.** Only the bytes given to Blake2b have a counter. One send
-  and one receive of W1 that do not fire hash 2,758 bytes in play at size 1,
-  and 2,762 for each pair at size 64 (176,782 in all). One pair of W5 hashes
-  3,319 bytes. No COMM happens, so the walks at a COMM (the refund, the copy
-  cost, the seal facts, the clones) are not run at all in these workloads.
-  The counter does not say which hashes these are. Walks by `encoded_len`,
-  the nesting probe and the serialiser, and clones of a continuation, have
-  no counter.
+- **Counted.** With the workloads firing, one plain COMM of W1 hashes about
+  3,620 bytes in play (231,714 for 64), clones its datum 6 times and its
+  continuation twice, makes 19 charges and takes about 84 locks. Play and
+  replay of it make about 3,018 allocations. Of those, the nesting check is
+  at least 110 (78 on the continuation, 32 on the data; see
+  [Q-02](Q-02.md)) and the holds are 290 (see [Q-03](Q-03.md)). Walks by
+  `encoded_len` and by the serialiser have no counter.
 - **Still read, not counted.** A receive's continuation body is walked whole by: the
   nesting check, the storage cost, the event hash (which also serialises it),
   and then at its COMM by the storage refund, the copy cost, the body's seal
@@ -353,8 +356,8 @@ file is not on this branch. The numbers of the suspects below are kept.
 
 ## Counts
 
-Session P's workloads at `7e9cd2b6`, run in the session workspace on this
-branch, debug build:
+Session P's workloads with the funding fixed (opt-P at `e7048cf7`), run in
+the session workspace on this branch, debug build:
 
 ```
 cargo test -p rholang --features "f1r3lang-ddl shared/perf-counters" \
@@ -362,43 +365,35 @@ cargo test -p rholang --features "f1r3lang-ddl shared/perf-counters" \
 ```
 
 The harness reads the counters around play's evaluation only. Replay and
-the checkpoint are not in these counts, so suspect 5 has none. The lock
-count includes the charge path's locks.
+the checkpoint are not in these counts, so suspect 5 has none.
 
-**No receive of a workload deploy fires in play.** The play log of W1, W2,
-W4, W5, W6 and W7 has no COMM event at any size; only the install deploys of
-W3, W4 and W6 have COMMs. Found with a temporary print of the log's COMM
-events, and of `seal::holds_comm`: every COMM of a workload deploy is
-refused at the hold. The hold needs 1,000,000,129 or 1,000,000,130 from the
-deployer's wallet, which is the firing bound (the deploy's phlo limit of
-1,000,000,000) and the follow-on charge. The harness's `Limit` gives that
-wallet exactly 1,000,000,000. Replay admits every COMM but follows the
-log, so the roots agree and the harness's assertions pass. The harness is
-Session P's; this session did not change it. A wallet limit above the
-deploy's phlo limit, or a smaller phlo limit, should let the COMMs fire.
+| W | size | COMMs | matcher_call | guard_arrival | guard_search | datum_clone | cont_clone | store_read | history_read | store_write | lock_acquire | charge_made | bytes_hashed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| W1 | 1 | 1 | 2 | 0 | 0 | 6 | 2 | 5 | 4 | 3 | 99 | 21 | 3,816 |
+| W1 | 8 | 8 | 16 | 0 | 0 | 48 | 16 | 40 | 18 | 24 | 687 | 154 | 29,114 |
+| W1 | 32 | 32 | 64 | 0 | 0 | 192 | 64 | 160 | 66 | 96 | 2,703 | 610 | 115,938 |
+| W1 | 64 | 64 | 128 | 0 | 0 | 384 | 128 | 320 | 130 | 192 | 5,391 | 1,218 | 231,714 |
+| W5 | 1 | 1 | 3 | 1 | 1 | 6 | 2 | 5 | 4 | 3 | 104 | 23 | 4,377 |
+| W5 | 8 | 8 | 24 | 8 | 8 | 48 | 16 | 40 | 18 | 24 | 727 | 170 | 33,602 |
+| W5 | 32 | 32 | 96 | 32 | 32 | 192 | 64 | 160 | 66 | 96 | 2,863 | 674 | 133,890 |
+| W5 | 64 | 64 | 192 | 64 | 64 | 384 | 128 | 320 | 130 | 192 | 5,711 | 1,346 | 267,618 |
+| W8 | 1 | 1 | 2 | 0 | 0 | 6 | 2 | 5 | 4 | 3 | 96 | 20 | 3,802 |
+| W8 | 8 | 1 | 9 | 0 | 0 | 6 | 2 | 19 | 4 | 10 | 236 | 48 | 10,662 |
+| W8 | 32 | 1 | 33 | 0 | 0 | 6 | 2 | 67 | 4 | 34 | 716 | 144 | 34,182 |
+| W8 | 64 | 1 | 65 | 0 | 0 | 6 | 2 | 131 | 4 | 66 | 1,356 | 272 | 65,542 |
 
-So the "pairs" column below is sends and receives that arrive and wait. It
-is not COMMs, as an earlier version of this table said.
+For each plain COMM, from W1 at size 64: 2 matcher calls, 6 datum clones,
+2 continuation clones, 5 store reads of which 2 go to history, 3 store
+writes, 84 locks, 19 charges, 3,620 bytes hashed. The datum of W1 is an
+integer, 4 bytes, so the clones are cheap here; the count is what matters
+for larger data. For each datum that waits in W8: 2 store reads, 1 store
+write, 20 locks, about 4 charges and 490 bytes hashed.
 
-| W | size | pairs | COMMs | guard charges | matcher_call | guard_eval | store_read | store_write | lock_acquire | bytes_hashed |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| W1 | 1 | 1 | 0 | 0 | 2 | 0 | 3 | 3 | 60 | 2,758 |
-| W1 | 8 | 8 | 0 | 0 | 16 | 0 | 24 | 24 | 382 | 22,064 |
-| W1 | 64 | 64 | not read | 0 | 128 | 0 | 192 | 192 | 2,958 | 176,782 |
-| W5 | 1 | 1 | 0 | 1 | 3 | 2 | 3 | 3 | 65 | 3,319 |
-| W5 | 8 | 8 | 0 | 8 | 24 | 16 | 24 | 24 | 422 | 26,552 |
-| W5 | 64 | 64 | not read | 64 | 192 | 128 | 192 | 192 | 3,278 | 212,686 |
-| W4 | 1 | 1 | 0 | 0 | 2 | 0 | 13 | 3 | 92 | 4,043 |
-| W4 | 4 | 4 | 0 | 0 | 32 | 0 | 46 | 12 | 305 | 14,186 |
-| W4 | 16 | 16 | 0 | 0 | 512 | 0 | 178 | 48 | 1,157 | 54,764 |
-| W6 | 1 | 1 | 0 | 1 | 3 | 2 | 17 | 3 | 103 | 5,423 |
-| W6 | 4 | 4 | 0 | 4 | 48 | 32 | 86 | 12 | 376 | 19,706 |
-| W6 | 16 | 16 | not read | 16 | 768 | 512 | 722 | 48 | 1,828 | 76,844 |
-
-The COMM column was read at sizes 1 and 8 for W1 and W5, and at the sizes
-shown for W4 and W6. Every count in this table is of work that ends in a
-refusal, so none of it is the cost of a COMM. The counts must be taken
-again when the workloads fire.
+The first baseline, at `7e9cd2b6`, had no COMM in any workload, because the
+harness's wallet could not cover the hold. Its counts were of sends and
+receives that arrive and wait. They are replaced by the table above. The
+next section is from that baseline and is kept because it explains
+Session R's question about it.
 
 ### W4's allocations are not linear: the refused hold, once for each pair
 
@@ -427,8 +422,7 @@ are about a fifth of it. Two things remain when the workloads fire. A
 receive still probes and clones every waiting datum before it takes one
 (suspect 1; W8 measures it). And one call of `holds_comm` makes about 183
 allocations, which is then paid once for each COMM and once more for each
-candidate that is refused; the accounting code is Session S's, so this is
-given to the manager and not chased here.
+candidate that is refused. That is written up in [Q-03](Q-03.md).
 
 ## Found while reading
 
