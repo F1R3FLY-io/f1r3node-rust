@@ -321,7 +321,7 @@ pub trait MultiParentCasper: Casper + Send + Sync {
 /// The post-state a starting node reads its on-chain configuration from: its
 /// last finalized block's. History pruning always retains that state, while
 /// the stored approved block's state may already be swept.
-fn consensus_state_hash(
+pub(crate) fn consensus_state_hash(
     block_dag_storage: &BlockDagKeyValueStorage,
     block_store: &KeyValueBlockStore,
 ) -> Result<models::rust::block::state_hash::StateHash, CasperError> {
@@ -341,6 +341,42 @@ fn consensus_state_hash(
         ))
     })?;
     Ok(lfb.body.state.post_state_hash)
+}
+
+/// Replace the consensus parameters in `casper_shard_conf` with the ones the
+/// PoS contract holds in `consensus_state`.
+pub(crate) async fn adopt_on_chain_consensus_parameters(
+    runtime_manager: &RuntimeManager,
+    consensus_state: &models::rust::block::state_hash::StateHash,
+    casper_shard_conf: &mut CasperShardConf,
+) -> Result<(), CasperError> {
+    let onchain = crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
+        runtime_manager,
+        consensus_state,
+    )
+    .await?;
+    let local = crate::rust::rholang::runtime::ConsensusParameters {
+        max_parent_depth: casper_shard_conf.max_parent_depth,
+        deploy_lifespan: casper_shard_conf.deploy_lifespan,
+        min_phlo_price: casper_shard_conf.min_phlo_price.clone(),
+        epoch_length: casper_shard_conf.epoch_length,
+        quarantine_length: casper_shard_conf.quarantine_length,
+        max_phlo_limit: casper_shard_conf.max_phlo_limit,
+    };
+    if onchain != local {
+        tracing::info!(
+            ?onchain,
+            ?local,
+            "Adopting on-chain consensus parameters over local configuration"
+        );
+    }
+    casper_shard_conf.max_parent_depth = onchain.max_parent_depth;
+    casper_shard_conf.deploy_lifespan = onchain.deploy_lifespan;
+    casper_shard_conf.min_phlo_price = onchain.min_phlo_price;
+    casper_shard_conf.epoch_length = onchain.epoch_length;
+    casper_shard_conf.quarantine_length = onchain.quarantine_length;
+    casper_shard_conf.max_phlo_limit = onchain.max_phlo_limit;
+    Ok(())
 }
 
 pub async fn hash_set_casper(
@@ -402,32 +438,8 @@ pub async fn hash_set_casper(
     // assignment is unconditional — `reconcile(local, onchain) = onchain` —
     // and absent/out-of-range fails the node (see
     // `read_on_chain_consensus_parameters`).
-    let onchain = crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
-        &runtime_manager,
-        &consensus_state,
-    )
-    .await?;
-    let local = crate::rust::rholang::runtime::ConsensusParameters {
-        max_parent_depth: casper_shard_conf.max_parent_depth,
-        deploy_lifespan: casper_shard_conf.deploy_lifespan,
-        min_phlo_price: casper_shard_conf.min_phlo_price.clone(),
-        epoch_length: casper_shard_conf.epoch_length,
-        quarantine_length: casper_shard_conf.quarantine_length,
-        max_phlo_limit: casper_shard_conf.max_phlo_limit,
-    };
-    if onchain != local {
-        tracing::info!(
-            ?onchain,
-            ?local,
-            "Adopting on-chain consensus parameters over local configuration"
-        );
-    }
-    casper_shard_conf.max_parent_depth = onchain.max_parent_depth;
-    casper_shard_conf.deploy_lifespan = onchain.deploy_lifespan;
-    casper_shard_conf.min_phlo_price = onchain.min_phlo_price;
-    casper_shard_conf.epoch_length = onchain.epoch_length;
-    casper_shard_conf.quarantine_length = onchain.quarantine_length;
-    casper_shard_conf.max_phlo_limit = onchain.max_phlo_limit;
+    adopt_on_chain_consensus_parameters(&runtime_manager, &consensus_state, &mut casper_shard_conf)
+        .await?;
 
     crate::rust::util::token_metadata_check::verify_token_metadata_matches_config(
         &runtime_manager,
@@ -727,16 +739,9 @@ pub struct CasperShardConf {
     /// by default. File does not shrink after sweeping (LMDB holds freed
     /// pages for reuse).
     pub enable_history_pruning: bool,
-    /// Issue #1181. Maintain per-leaf refcounts on the cold-store leaf
-    /// store at every checkpoint commit and retention-window slide.
-    /// Default off; see `CasperConf::enable_cold_gc_bookkeeping` for
-    /// the full rationale and `rspace/history/cold_gc_lmdb.rs` for
-    /// the implementation.
-    pub enable_cold_gc_bookkeeping: bool,
-    /// Issue #1181, Phase 4. Run the cold-store GC worker on every
-    /// history-pruning pass. Requires `enable_cold_gc_bookkeeping`.
-    /// Default off; see `CasperConf::enable_cold_gc_sweep` for the
-    /// rollout rationale.
+    /// Delete the cold-store entries each history-pruning pass finds
+    /// unreferenced; when off the pass only counts them. Default off;
+    /// see `CasperConf::enable_cold_gc_sweep`.
     pub enable_cold_gc_sweep: bool,
     pub synchrony_recovery_stall_window: Duration,
     pub synchrony_recovery_cooldown: Duration,
@@ -787,7 +792,6 @@ impl CasperShardConf {
             mergeable_channels_gc_depth_buffer: 10,
             enable_block_store_gc: false,
             enable_history_pruning: false,
-            enable_cold_gc_bookkeeping: false,
             enable_cold_gc_sweep: false,
             synchrony_recovery_stall_window: Duration::from_secs(60),
             synchrony_recovery_cooldown: Duration::from_secs(20),

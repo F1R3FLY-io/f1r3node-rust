@@ -20,7 +20,9 @@ use models::rust::casper::protocol::casper_message::{
 use models::rust::casper::protocol::packet_type_tag::encoded_block_message_packet;
 use rspace_plus_plus::rspace::errors::RadixTreeError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
+use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::{
+    BoundedPage, RSpaceExporterItems,
+};
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
 use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::mpsc;
@@ -30,14 +32,17 @@ use crate::rust::blocks::ingest::checked_block::IntegrityFailure;
 use crate::rust::blocks::ingest::peer_reputation::Strike;
 use crate::rust::blocks::ingest::receipt_verifier::{ReceiptRefusal, ReceiptVerifier};
 use crate::rust::casper::MultiParentCasper;
+use crate::rust::engine::casper_launch::CasperLaunch;
 use crate::rust::engine::engine::{self, Engine};
 use crate::rust::engine::engine_cell::EngineCell;
+use crate::rust::engine::initializing::{horizon_verdict, latest_message_height};
 use crate::rust::engine::snapshot_chunk_sync::SnapshotChunkSyncDriver;
 use crate::rust::engine::snapshot_chunk_wire::{
     handle_get_snapshot_chunk_request, handle_has_snapshot_request,
 };
 use crate::rust::engine::state_export_limiter::{
     StateExportLimiter, MAX_PENDING_REQUESTS_PER_PEER, QUEUED_STREAM_BYTES_BUDGET,
+    QUEUED_STREAM_BYTES_PER_PEER,
 };
 use crate::rust::engine::wal_payload_wire::{
     handle_get_wal_payload_request, handle_has_wal_payload_request,
@@ -222,6 +227,69 @@ pub async fn update_fork_choice_tips_if_stuck<T: TransportLayer + Send + Sync>(
 
     Ok(())
 }
+
+/// Judge a prune floor block ingest has recorded. A floor is a claim, from any
+/// peer or from this node's own missing body: one at or below this node's
+/// latest block is refuted at once; otherwise the bootstrap is asked, and only
+/// its confirmation syncs the finalized state again. `launch` enters
+/// Initializing from the stored approved block, the path a restart takes.
+/// Returns whether it relaunched.
+pub async fn sync_state_if_below_horizon<T: TransportLayer + Send + Sync>(
+    engine_cell: &EngineCell,
+    ingest: &IngestHandle,
+    launch: &dyn CasperLaunch,
+    transport: &Arc<T>,
+    conf: &RPConf,
+) -> Result<bool, CasperError> {
+    let Some(casper) = engine_cell.get().await.with_casper() else {
+        return Ok(false);
+    };
+    let view = ingest.view();
+    if view.below_horizon_confirmed() {
+        tracing::warn!(
+            "The bootstrap confirms this node has fallen past the block-store GC horizon; \
+             syncing the finalized state again"
+        );
+        launch.launch().await?;
+        return Ok(true);
+    }
+    let Some(prune_floor) = view.below_horizon_floor() else {
+        return Ok(false);
+    };
+    let our_latest = latest_message_height(&casper.block_dag().await?)?;
+    if our_latest >= prune_floor {
+        tracing::info!(
+            prune_floor,
+            our_latest_height = our_latest,
+            "A reported prune floor does not put this node past the horizon; fetching the \
+             blocks it held back again"
+        );
+        ingest.horizon_refuted().await?;
+        return Ok(false);
+    }
+    if conf.bootstrap.is_none() {
+        tracing::info!(
+            prune_floor,
+            "No bootstrap can confirm a reported prune floor; fetching the blocks it held \
+             back again"
+        );
+        ingest.horizon_refuted().await?;
+        return Ok(false);
+    }
+    let now_ms = view.now_ms();
+    if view.horizon_probe_due(now_ms, HORIZON_PROBE_RESEND.as_millis() as u64) {
+        tracing::info!(
+            prune_floor,
+            our_latest_height = our_latest,
+            "A reported prune floor is above this node's latest block; asking the bootstrap"
+        );
+        view.horizon_probe_sent(now_ms);
+        transport.request_approved_block(conf, Some(true)).await?;
+    }
+    Ok(false)
+}
+
+const HORIZON_PROBE_RESEND: Duration = Duration::from_secs(10);
 
 #[async_trait]
 impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
@@ -464,6 +532,9 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 self.handle_approved_block_request(peer, approved_block)
                     .await
             }
+            CasperMessage::ApprovedBlock(approved_block) => {
+                self.judge_horizon(peer, approved_block).await
+            }
             CasperMessage::NoApprovedBlockAvailable(na) => {
                 engine::log_no_approved_block_available(&na.node_identifier);
                 Ok(())
@@ -490,6 +561,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                         req.start_path,
                         req.skip,
                         req.take,
+                        req.max_bytes,
                     )
                     .await
                 } else {
@@ -518,6 +590,23 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                         );
                     }
                 }
+                Ok(())
+            }
+            CasperMessage::StoreItemsPrunedResponse(pruned) => {
+                if self.conf.bootstrap.as_ref() != Some(&peer) {
+                    tracing::warn!(
+                        "Dropping StoreItemsPrunedResponse from {}: state is requested only from the bootstrap.",
+                        peer
+                    );
+                    return Ok(());
+                }
+                tracing::warn!(
+                    retention_floor = pruned.retention_floor,
+                    "The bootstrap has pruned state this node requested."
+                );
+                self.ingest
+                    .view()
+                    .record_below_horizon(pruned.retention_floor);
                 Ok(())
             }
             CasperMessage::FloorCacheRequest(req) => {
@@ -672,6 +761,53 @@ pub struct Running<T: TransportLayer + Send + Sync> {
 }
 
 impl<T: TransportLayer + Send + Sync> Running<T> {
+    /// The bootstrap's answer to the question `sync_state_if_below_horizon`
+    /// asked: its floor confirms or refutes the recorded one.
+    async fn judge_horizon(
+        &self,
+        peer: PeerNode,
+        approved_block: ApprovedBlock,
+    ) -> Result<(), CasperError> {
+        let view = self.ingest.view();
+        if self.conf.bootstrap.as_ref() != Some(&peer) || !view.horizon_probe_outstanding() {
+            tracing::debug!(
+                "Ignoring an approved block from {} this node did not ask for",
+                peer
+            );
+            return Ok(());
+        }
+        let Some(seed) = approved_block.floor_seed else {
+            tracing::info!(
+                "The bootstrap reports no floor; fetching the blocks a reported prune floor held \
+                 back again"
+            );
+            return self.ingest.horizon_refuted().await;
+        };
+        let verdict = horizon_verdict(
+            &self.casper.block_dag().await?,
+            self.casper.casper_shard_conf(),
+            seed.floor_number,
+        )?;
+        if verdict.is_within() {
+            tracing::info!(
+                bootstrap_floor = verdict.peer_floor,
+                our_latest_height = verdict.our_latest,
+                required_height = verdict.required,
+                "The bootstrap's floor leaves this node within the horizon; fetching the blocks a \
+                 reported prune floor held back again"
+            );
+            return self.ingest.horizon_refuted().await;
+        }
+        tracing::warn!(
+            bootstrap_floor = verdict.peer_floor,
+            our_latest_height = verdict.our_latest,
+            required_height = verdict.required,
+            "The bootstrap's floor puts this node past the horizon"
+        );
+        view.confirm_below_horizon();
+        Ok(())
+    }
+
     /// The floor and frontier of the block we are about to hand over as a sync
     /// anchor.
     ///
@@ -1063,6 +1199,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         start_path: Vec<(Blake2b256Hash, Option<u8>)>,
         skip: i32,
         take: i32,
+        max_bytes: u64,
     ) -> Result<(), CasperError> {
         if !(0..=STORE_ITEMS_REQUEST_MAX_PAGE).contains(&skip)
             || !(1..=STORE_ITEMS_REQUEST_MAX_PAGE).contains(&take)
@@ -1077,7 +1214,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             return Ok(());
         }
 
-        let Some(_slot) = self.state_export_limiter.reserve(&peer) else {
+        let Some(slot) = self.state_export_limiter.reserve(&peer) else {
             tracing::warn!(
                 %peer,
                 max = MAX_PENDING_REQUESTS_PER_PEER,
@@ -1085,15 +1222,22 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             );
             return Ok(());
         };
-        let Some(permit) = self
+        let admitted = self
             .state_export_limiter
-            .acquire(|| self.transport.queued_stream_bytes())
-            .await
-        else {
+            .acquire(
+                &slot,
+                || self.transport.queued_stream_bytes(),
+                || self.transport.peer_stream_queue(&peer).bytes,
+                || self.transport.reserve_stream_slot(&peer),
+                |queue_slot| self.transport.stream_slot_is_active(&peer, queue_slot),
+            )
+            .await?;
+        let Some((permit, queue_slot)) = admitted else {
             tracing::warn!(
                 %peer,
                 budget = QUEUED_STREAM_BYTES_BUDGET,
-                "Outgoing stream queue stayed over its byte budget; ignoring StoreItemsMessageRequest"
+                peer_budget = QUEUED_STREAM_BYTES_PER_PEER,
+                "Outgoing stream queue stayed full; ignoring StoreItemsMessageRequest"
             );
             return Ok(());
         };
@@ -1103,7 +1247,13 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         let (_permit, export) = match tokio::task::spawn_blocking(move || {
             (
                 permit,
-                RSpaceExporterItems::get_history_and_data(exporter, export_path, skip, take),
+                RSpaceExporterItems::get_history_and_data_within(
+                    exporter,
+                    export_path,
+                    skip,
+                    take,
+                    max_bytes,
+                ),
             )
         })
         .await
@@ -1119,8 +1269,12 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             }
         };
 
-        let (history, data) = match export {
-            Ok(items) => items,
+        let BoundedPage {
+            history,
+            data,
+            page_take,
+        } = match export {
+            Ok(page) => page,
             // Issue #1157: a `MissingNode` on an export walk means the
             // responder's retention sweep has deleted the trie subtree the
             // joiner's start_path descends into. Reply with an explicit
@@ -1153,7 +1307,12 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                     retention_floor,
                 };
                 self.transport
-                    .stream_message_to_peer(&self.conf, &peer, Arc::new(resp.to_proto()))
+                    .stream_message_in_slot(
+                        &self.conf,
+                        &peer,
+                        Arc::new(resp.to_proto()),
+                        queue_slot,
+                    )
                     .await?;
                 return Ok(());
             }
@@ -1179,11 +1338,12 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                 .into_iter()
                 .map(|(k, v)| (k, prost::bytes::Bytes::from(v)))
                 .collect(),
+            page_take: page_take.unwrap_or(0),
         };
         let resp_proto = resp.to_proto();
 
         self.transport
-            .stream_message_to_peer(&self.conf, &peer, Arc::new(resp_proto))
+            .stream_message_in_slot(&self.conf, &peer, Arc::new(resp_proto), queue_slot)
             .await?;
 
         if self.casper.casper_shard_conf().enable_history_pruning {
