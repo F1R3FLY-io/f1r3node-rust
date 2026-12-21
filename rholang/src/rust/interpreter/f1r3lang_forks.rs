@@ -1,0 +1,106 @@
+use std::collections::BTreeMap;
+
+use mettail_grammar_core::CategoryId;
+use mettail_lalr::Table;
+use mettail_lalr_driver::{end_of, lex, Parse, Stopped};
+use mettail_rholang_codegen::GroundTerm;
+
+use super::f1r3lang_ddl::{
+    value_ground_term, InstalledTheory, ReflectionAllowance, RuntimeTemplateHole,
+    RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT,
+};
+use super::f1r3lang_holes::{choose_reading, HoleChoice, SortOrder};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ForkCounts {
+    pub branches: usize,
+    pub finished: usize,
+    pub refused: usize,
+    pub clones: usize,
+    pub shifts: u64,
+    pub reductions: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkedReading {
+    pub term: GroundTerm,
+    pub sorts: BTreeMap<String, String>,
+    pub counts: ForkCounts,
+}
+
+pub fn too_many_branches() -> String {
+    format!(
+        "{PARSE_LIMIT}the term has more than {DISTINCT_PARSES} readings of its holes; write the \
+         sorts of its holes"
+    )
+}
+
+pub fn read_template_forked(
+    theory: &InstalledTheory,
+    table: &Table,
+    order: &SortOrder,
+    choice: HoleChoice,
+    root: (CategoryId, &str),
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+    names: &BTreeMap<u32, String>,
+    allowance: ReflectionAllowance,
+) -> Result<ForkedReading, String> {
+    let grammar = theory.grammar();
+    let lexemes = lex(table, grammar, pieces, holes).map_err(|error| format!("{error:?}"))?;
+    let first = Parse::new(table, grammar, root.0, &lexemes, end_of(pieces))
+        .map_err(|error| format!("{error:?}"))?;
+    let mut counts = ForkCounts {
+        branches: 1,
+        ..ForkCounts::default()
+    };
+    let mut open = vec![first];
+    let mut terms = Vec::new();
+    let mut first_refusal = None;
+    while let Some(mut parse) = open.pop() {
+        match parse.step_to_choice() {
+            Stopped::Choice { sorts, .. } => {
+                counts.branches += sorts.len().saturating_sub(1);
+                if counts.branches > DISTINCT_PARSES {
+                    return Err(too_many_branches());
+                }
+                for sort in sorts.iter().rev() {
+                    let mut branch = parse.clone();
+                    counts.clones += 1;
+                    branch.choose(*sort).map_err(|error| format!("{error:?}"))?;
+                    open.push(branch);
+                }
+            }
+            Stopped::Done(value) => {
+                counts.finished += 1;
+                counts.shifts += parse.shifts();
+                counts.reductions += parse.reductions();
+                terms.push(value_ground_term(theory, &value, names, allowance)?);
+            }
+            Stopped::Refused(error) => {
+                counts.refused += 1;
+                counts.shifts += parse.shifts();
+                counts.reductions += parse.reductions();
+                first_refusal.get_or_insert(error);
+            }
+        }
+    }
+    if terms.is_empty() {
+        return Err(match first_refusal {
+            Some(error) => format!("{error:?}"),
+            None => "the template has no reading".to_string(),
+        });
+    }
+    let unsorted: Vec<String> = holes
+        .iter()
+        .filter(|hole| hole.category.is_none())
+        .filter_map(|hole| names.get(&hole.id).cloned())
+        .collect();
+    let reading = choose_reading(order, choice, root.1, &terms, &unsorted)
+        .map_err(|error| error.to_string())?;
+    Ok(ForkedReading {
+        term: terms.swap_remove(reading.index),
+        sorts: reading.sorts,
+        counts,
+    })
+}
