@@ -63,6 +63,8 @@ enum Sort {
     /// Anything that carries or is a rho term, including every channel not
     /// declared at a theory.
     Rho,
+    Reaching,
+    Element,
     /// A channel declared `new s : path`.
     Channel { path: String },
     /// A variable bound to a term of `theory`. `ty` is the term's type when
@@ -86,7 +88,7 @@ enum Subject {
 
 type Checked = Result<(), InterpreterError>;
 
-fn violation(
+pub(super) fn violation(
     rule: u8,
     channel: &str,
     theory: &str,
@@ -127,16 +129,50 @@ fn written(term: &ForeignTerm<'_>) -> String {
 /// violate any rule, and is accepted after one flat scan without being
 /// walked: the check cannot change what happens to such a program.
 pub fn check<'a>(proc: &AnnProc<'a>) -> Checked {
+    check_noting_term_holes(proc).map(|_| ())
+}
+
+pub type TermHole = (SourceSpan, String);
+
+pub fn check_noting_term_holes<'a>(proc: &AnnProc<'a>) -> Result<Vec<TermHole>, InterpreterError> {
     if !mentions_a_theory(proc) {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    Checker {
+    let mut checker = Checker {
         scope: Vec::new(),
         here: proc.span,
         depth: 0,
         inner: Vec::new(),
+        term_holes: std::cell::RefCell::new(Vec::new()),
+    };
+    checker.proc(proc, Mode::Code)?;
+    Ok(checker.term_holes.into_inner())
+}
+
+thread_local! {
+    static TERM_HOLES: std::cell::RefCell<Vec<TermHole>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn with_term_holes<R>(holes: Vec<TermHole>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Vec<TermHole>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                TERM_HOLES.with(|cell| cell.replace(previous));
+            }
+        }
     }
-    .proc(proc, Mode::Code)
+    let _restore = Restore(Some(TERM_HOLES.with(|cell| cell.replace(holes))));
+    f()
+}
+
+pub fn names_a_term_variable(span: SourceSpan, name: &str) -> bool {
+    TERM_HOLES.with(|cell| {
+        cell.borrow()
+            .iter()
+            .any(|(at, hole)| *at == span && hole == name)
+    })
 }
 
 /// Whether the program declares a typed channel or contains a term anywhere.
@@ -182,6 +218,7 @@ struct Checker<'a> {
     /// Open calls of `proc` and `pattern`.
     depth: usize,
     inner: Vec<&'a str>,
+    term_holes: std::cell::RefCell<Vec<TermHole>>,
 }
 
 impl<'a> Checker<'a> {
@@ -206,6 +243,53 @@ impl<'a> Checker<'a> {
                 arg,
             } => self.holds_a_condition(arg),
             _ => false,
+        }
+    }
+
+    fn reaches_a_theory(&self, proc: &AnnProc<'a>) -> bool {
+        let named = |var: &Var<'a>| match var {
+            Var::Id(id) => !matches!(self.sort_of(id.name), Sort::Rho),
+            Var::Wildcard => false,
+        };
+        let mut pending = vec![*proc];
+        while let Some(next) = pending.pop() {
+            match next.proc {
+                Proc::ForeignTerm(_) => return true,
+                Proc::New { decls, .. } if decls.iter().any(|decl| decl.theory.is_some()) => {
+                    return true
+                }
+                other => {
+                    let mut parts = Parts::default();
+                    parts_of(other, &mut parts);
+                    for part in parts.in_order {
+                        match part {
+                            Part::Proc(proc) => pending.push(proc),
+                            Part::Name(Name::Quote(quoted)) => pending.push(*quoted),
+                            Part::Name(Name::NameVar(var)) => {
+                                if named(var) {
+                                    return true;
+                                }
+                            }
+                            Part::Var(var) => {
+                                if named(&var) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn bound_from(&self, source: &AnnProc<'a>, bound: &mut [(&'a str, Sort)]) {
+        if self.reaches_a_theory(source) {
+            for (_, sort) in bound.iter_mut() {
+                if matches!(sort, Sort::Rho) {
+                    *sort = Sort::Reaching;
+                }
+            }
         }
     }
 
@@ -239,10 +323,14 @@ impl<'a> Checker<'a> {
     /// variable bound to a term of the same theory.
     fn holes_of_a_term_in_use(&self, term: &ForeignTerm<'a>) -> Checked {
         let theory = term.selector.name;
+        top_is_a_constructor(term, 2)?;
         for hole in &term.holes {
             let name = hole_variable(term, hole)?;
             match self.sort_of(name) {
-                Sort::Term { theory: bound, .. } if bound == theory => {}
+                Sort::Term { theory: bound, .. } if bound == theory => self
+                    .term_holes
+                    .borrow_mut()
+                    .push((hole.span, name.to_string())),
                 Sort::Term { theory: bound, .. } => {
                     return Err(violation(
                         4,
@@ -264,13 +352,14 @@ impl<'a> Checker<'a> {
                         hole.span,
                     ))
                 }
-                Sort::Rho => {
+                Sort::Rho | Sort::Element => {}
+                Sort::Reaching => {
                     return Err(violation(
-                        4,
+                        5,
                         NO_CHANNEL,
                         theory,
                         format!(
-                            "hole `{name}` of a {} term names a variable that is not bound to a term of theory {theory}",
+                            "hole `{name}` of a {} term names a variable bound to a process that mentions a typed channel or a term",
                             written(term)
                         ),
                         hole.span,
@@ -474,7 +563,10 @@ impl<'a> Checker<'a> {
                                     ))
                                 }
                             },
-                            None => self.pattern(&case.pattern, NO_CHANNEL, mode, &mut bound)?,
+                            None => {
+                                self.pattern(&case.pattern, NO_CHANNEL, mode, &mut bound)?;
+                                self.bound_from(expression, &mut bound);
+                            }
                         }
                         self.scope.extend(bound);
                         if let Some(guard) = &case.guard {
@@ -688,6 +780,33 @@ impl<'a> Checker<'a> {
     fn rho_use(&self, id: &Id<'a>, span: SourceSpan, mode: Mode<'_>) -> Checked {
         match self.sort_of(id.name) {
             Sort::Rho => Ok(()),
+            Sort::Element => match mode {
+                Mode::Code => Ok(()),
+                Mode::Payload(channel) => Err(violation(
+                    5,
+                    channel,
+                    NO_CHANNEL,
+                    format!(
+                        "variable `{}` is bound to an element taken out of a term and is used \
+                         inside the payload of a send on the untyped channel `{channel}`",
+                        id.name
+                    ),
+                    span,
+                )),
+            },
+            Sort::Reaching => match mode {
+                Mode::Code => Ok(()),
+                Mode::Payload(channel) => Err(violation(
+                    5,
+                    channel,
+                    NO_CHANNEL,
+                    format!(
+                        "variable `{}` is bound to a process that mentions a typed channel or a term and is used inside the payload of a send on the untyped channel `{channel}`",
+                        id.name
+                    ),
+                    span,
+                )),
+            },
             Sort::Term { theory, .. } => Err(violation(
                 4,
                 match mode {
@@ -777,7 +896,7 @@ impl<'a> Checker<'a> {
             ))
         };
         let named = |id: &Id<'a>, at: SourceSpan| match self.sort_of(id.name) {
-            Sort::Rho => Ok(()),
+            Sort::Rho | Sort::Reaching | Sort::Element => Ok(()),
             Sort::Term { theory, .. } => refused(
                 &theory,
                 format!("`{}`, a variable bound to a term of `{theory}`,", id.name),
@@ -856,7 +975,7 @@ impl<'a> Checker<'a> {
                 name: "_".to_string(),
             }),
             Name::NameVar(Var::Id(id)) => match self.sort_of(id.name) {
-                Sort::Rho => Ok(Subject::Untyped {
+                Sort::Rho | Sort::Reaching | Sort::Element => Ok(Subject::Untyped {
                     name: id.name.to_string(),
                 }),
                 Sort::Channel { path } => match mode {
@@ -992,7 +1111,7 @@ impl<'a> Checker<'a> {
                     format!("typed channel `{}` is sent on `{channel}`", id.name),
                     input.span,
                 )),
-                Sort::Rho => Err(violation(
+                Sort::Rho | Sort::Reaching | Sort::Element => Err(violation(
                     4,
                     channel,
                     path,
@@ -1531,7 +1650,12 @@ impl<'a> Checker<'a> {
             for value in &binding.rhs {
                 self.proc(value, mode)?;
             }
-            return self.rho_names(&binding.lhs, NO_CHANNEL, mode, bound);
+            let first = bound.len();
+            self.rho_names(&binding.lhs, NO_CHANNEL, mode, bound)?;
+            for value in &binding.rhs {
+                self.bound_from(value, &mut bound[first..]);
+            }
+            return Ok(());
         }
         for (name, value) in binding.lhs.names.iter().zip(&binding.rhs) {
             let term = match mode {
@@ -1540,11 +1664,13 @@ impl<'a> Checker<'a> {
             };
             let Some((theory, ty)) = term else {
                 self.proc(value, mode)?;
+                let first = bound.len();
                 match name {
                     Name::NameVar(Var::Wildcard) => {}
                     Name::NameVar(Var::Id(id)) => bound.push((id.name, Sort::Rho)),
                     Name::Quote(quoted) => self.pattern(quoted, NO_CHANNEL, mode, bound)?,
                 }
+                self.bound_from(value, &mut bound[first..]);
                 continue;
             };
             if let Proc::ForeignTerm(term) = value.proc {
@@ -1599,18 +1725,61 @@ pub fn hole_parts(written: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) -> Checked {
-    for hole in &term.holes {
-        bound.push((
-            hole_variable(term, hole)?,
-            Sort::Term {
-                theory: term.selector.name.to_string(),
-                ty: None,
-            },
+pub const GROUND_SORTS: [&str; 17] = [
+    "Bool",
+    "Int",
+    "String",
+    "Uri",
+    "ByteArray",
+    "Int32",
+    "UInt8",
+    "UInt16",
+    "UInt32",
+    "UInt64",
+    "BigInt",
+    "BigRat",
+    "FixedPoint",
+    "Float64",
+    "Float32",
+    "F1r3langProc",
+    "F1r3langTerm",
+];
+
+fn top_is_a_constructor(term: &ForeignTerm<'_>, rule: u8) -> Checked {
+    let theory = term.selector.name;
+    let sort = term.ty.path;
+    if GROUND_SORTS.contains(&sort) {
+        return Err(violation(
+            rule,
+            NO_CHANNEL,
+            theory,
+            format!(
+                "{theory}:{sort} names the ground sort {sort}; the top of a term on a typed \
+                 channel must be a constructor of {theory}"
+            ),
+            term.body_span,
         ));
     }
     Ok(())
 }
+
+fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) -> Checked {
+    top_is_a_constructor(term, 4)?;
+    for hole in &term.holes {
+        let sort = match hole_parts(hole.name).1 {
+            Some(ELEMENT_SORT) => Sort::Element,
+            Some(written) if GROUND_SORTS.contains(&written) => Sort::Rho,
+            _ => Sort::Term {
+                theory: term.selector.name.to_string(),
+                ty: None,
+            },
+        };
+        bound.push((hole_variable(term, hole)?, sort));
+    }
+    Ok(())
+}
+
+const ELEMENT_SORT: &str = "F1r3langTerm";
 
 /// The variable a hole names. A hole holds one Rholang identifier and
 /// nothing else; spaces around it are allowed.

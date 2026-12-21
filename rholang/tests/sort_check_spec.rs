@@ -356,12 +356,11 @@ fn rule_4_rejects_a_rho_variable_where_a_term_is_required() {
     let (number, channel, theory) = rejected("new s : T, c in { for(@x <- c) { s!(x) } }");
     assert_eq!((number, channel.as_str(), theory.as_str()), (4, "s", "T"));
     assert_eq!(rule("new s : T, c in { for(x <- c) { s!(*x) } }"), 2);
-    // reading 7: a rho variable in a hole of a term in process position
-    assert_eq!(
-        rule("new s : T, c in { for(@x <- c) { s!(T:X`f ${x}`) } }"),
-        4
-    );
-    assert_eq!(rule("new s : T in { s!(T:X`f ${nobody}`) }"), 4);
+    // A rho variable in a hole is no longer refused here (G-2-rule-4): the
+    // sort check does not know the hole's sort. The theory check refuses it
+    // unless the hole stands at a ground sort; see f1r3lang_rule_4_ground.
+    passes("new s : T, c in { for(@x <- c) { s!(T:X`f ${x}`) } }");
+    passes("new s : T in { s!(T:X`f ${nobody}`) }");
     // a variable of another theory in a hole
     assert_eq!(
         rule("new s : T, q : U in { for(@U:X`${h}` <- q) { s!(T:X`f ${h}`) } }"),
@@ -951,4 +950,123 @@ fn a_free_variable_of_a_pattern_still_hides_an_outer_name() {
         2
     );
     passes("new s : T, c in { for(@{for(x <- @Nil) { x!(1) } | s} <- c) { s!(42) } }");
+}
+
+#[test]
+fn a_variable_bound_to_a_process_that_mentions_a_typed_channel_does_not_leave() {
+    for (binding, name) in [
+        ("match {s!(T:X`a`)} { p => BODY }", "match"),
+        (
+            "match [1, {for(@T:X`${h}` <- s) { Nil }}] { [_, p] => BODY }",
+            "match, part of a list",
+        ),
+        ("let p = { s!(T:X`a`) } in { BODY }", "let"),
+        (
+            "let x = 1; p = { s!(T:X`a`) } in { BODY }",
+            "sequential let",
+        ),
+        (
+            "match {s!(T:X`a`)} { q => match q { p => BODY } }",
+            "bound again from a variable",
+        ),
+        (
+            "match T:X`a` { T:X`${t}` => match [1] { [_] => match {s!(t)} { p => BODY } } }",
+            "a term variable",
+        ),
+    ] {
+        for (body, what) in [
+            ("c!(p)", "sent"),
+            ("c!(*p)", "sent as a name's process"),
+            ("c!([1, p])", "sent inside a list"),
+            ("c!(for(x <- c) { p })", "sent inside a process"),
+            ("@p!(1)", "nothing: a send on it"),
+        ] {
+            let source = format!("new s : T, c in {{ {} }}", binding.replace("BODY", body));
+            if what.starts_with("nothing") {
+                passes(&source);
+                continue;
+            }
+            let (number, channel, _) = rejected(&source);
+            assert_eq!(
+                (number, channel.as_str()),
+                (5, "c"),
+                "{name}, {what}: {source}"
+            );
+        }
+        let in_a_hole = format!(
+            "new s : T, c in {{ {} }}",
+            binding.replace("BODY", "s!(T:X`f ${p}`)")
+        );
+        assert_eq!(rule(&in_a_hole), 5, "{name}, in a hole");
+        passes(&format!(
+            "new s : T, c in {{ {} }}",
+            binding.replace("BODY", "p | *p")
+        ));
+    }
+    passes("new s : T, c in { match {c!(1)} { p => c!(p) } }");
+    passes("new s : T, c in { let p = { c!(1) } in { c!(p) | s!(T:X`a`) } }");
+    passes("new s : T, c in { for(p <- c) { c!(*p) | s!(T:X`f ${p}`) } }");
+}
+
+#[test]
+fn a_bare_ground_value_as_the_whole_term_is_refused_by_name() {
+    for sort in rholang::rust::interpreter::compiler::sort_check::GROUND_SORTS {
+        for (source, number) in [
+            (format!("new s : T in {{ s!(T:{sort}`true`) }}"), 2),
+            (
+                format!("new s : T in {{ for(@T:X`f(${{b}})` <- s) {{ s!(T:{sort}`${{b}}`) }} }}"),
+                2,
+            ),
+            (
+                format!("new s : T in {{ for(@T:{sort}`${{b}}` <- s) {{ Nil }} }}"),
+                4,
+            ),
+            (
+                format!("new s : T in {{ match T:X`a` {{ T:{sort}`${{b}}` => Nil }} }}"),
+                4,
+            ),
+        ] {
+            let (rule, problem) = match compiled(&source) {
+                Err(InterpreterError::SortError { rule, problem, .. }) => (rule, problem),
+                other => panic!("`{source}` should be rejected by the sort check, got {other:?}"),
+            };
+            assert_eq!(rule, number, "{source}: {problem}");
+            assert_eq!(
+                problem,
+                format!(
+                    "T:{sort} names the ground sort {sort}; the top of a term on a typed \
+                     channel must be a constructor of T"
+                ),
+                "{source}"
+            );
+        }
+    }
+    passes("new s : T in { for(@T:X`${x}` <- s) { s!(T:X`${x}`) } }");
+    passes("new s : T in { s!(T:Flag`yes`) }");
+}
+
+#[test]
+fn a_variable_bound_by_a_pattern_hole_written_at_a_ground_sort_is_a_rho_value() {
+    passes("new s : T, c in { for(@T:X`f(${a:Int})` <- s) { c!(a + 1) } }");
+    passes("new s : T, c in { for(@T:X`g(${p:F1r3langProc})` <- s) { p | c!(p) | c!(*@p) } }");
+    passes("new s : T, c in { for(@T:X`f(${a:Int})` <- s) { s!(T:X`f(${a:Int})`) } }");
+    assert_eq!(
+        rule("new s : T, c in { for(@T:X`f(${a})` <- s) { c!(a + 1) } }"),
+        4
+    );
+    assert_eq!(
+        rule("new s : T, c in { for(@T:X`f(${a:Elem})` <- s) { c!(a) } }"),
+        4
+    );
+}
+
+#[test]
+fn a_variable_bound_by_a_pattern_hole_at_the_element_sort_is_marked() {
+    let (number, channel, _) =
+        rejected("new s : T, c in { for(@T:X`h(${e:F1r3langTerm})` <- s) { c!(e) } }");
+    assert_eq!((number, channel.as_str()), (5, "c"));
+    let (number, channel, _) =
+        rejected("new s : T, c in { for(@T:X`h(${e:F1r3langTerm})` <- s) { c!([1, e]) } }");
+    assert_eq!((number, channel.as_str()), (5, "c"));
+    passes("new s : T, c in { for(@T:X`h(${e:F1r3langTerm})` <- s) { s!(T:X`h(${e:F1r3langTerm})`) } }");
 }
