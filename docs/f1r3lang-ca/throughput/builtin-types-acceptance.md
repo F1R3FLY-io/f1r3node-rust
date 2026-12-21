@@ -147,9 +147,9 @@ Intended behaviours; where the candidate already produces them they are PASS.
 - **A literal's kind comes from the literal as rholang reads it**: a bare `7`
   at an `Int32` position is a type error — one writes `7i32`. The suffix, not
   the position, decides the kind.
-- **A non-ground theory term in a collection → deploy error**: a theory term
-  that is not ground (e.g. taken from under a binder) placed in a collection
-  fails the deploy with an error.
+- **A non-ground theory term in a collection → deploy error** (the element
+  check refuses it) — but **not reachable** from source today; see the run-time
+  checks note below for why.
 
 ## Rulings since d8a3b15e2 (executable in f1r3lang_ground_acceptance.rs)
 
@@ -169,8 +169,12 @@ with a space after the sign is not a literal. In a ground `Int` position `-7` is
 the literal `-7`. In a theory with its **own** minus: with an infix minus `7-1`,
 `7 -1` and `7 - 1` all subtract while `7 (-1)` gives the literal; with a prefix
 minus `-7` and `(-7)` are the operator applied to `7` while `int(-7)` gives the
-literal. (The plain-position cases are tested; the own-operator cases are
-documented pending B's operator grammar.)
+literal. The own-operator cases are now **tested** against B's driver theories
+(copied from mettail f1r3lang-ca/L-driver `a9f0e5b3`, `lalr_driver_ground`): the
+infix `Lits` theory (`Sub`, `App`, `Paren`, `KInt`, `Num`) and a prefix-minus
+theory (`Neg . x:E |- "-" x : E`). Asserted by the sign of the stored operand —
+a subtract/operator keeps the operand positive (`7 - 1` → operands 7 and 1,
+`-7` → `Neg(7)`), a literal carries the sign (`7 (-1)` → -1, `int(-7)` → -7).
 
 **Collections as written** (TD-45, gate B): `[1,]` is read; `(1)`, `{1}` and `()`
 as an element are refused; `[a ...rest]` is not read.
@@ -187,17 +191,26 @@ failing cases on F-typed-channel-leaves `c3276875`).
 (`lam x . 7` in a small lambda theory with an `Int` position) is accepted and
 stores the same bytes as the value through a hole.
 
-**Run-time checks** (TD-43/TD-44, gate Q):
-- a wrong-typed value in a ground-sorted hole fails the deploy with an error
-  that names the expected and found kinds; charge is 10 phlo plus one match
-  (tested for the error text; the phlo is documented, not asserted);
-- a collection with a non-ground theory term as an element fails the deploy;
-  charge is 10 phlo plus one match per value visited below the top. By that
-  formula a flat list of 3 scalars `[1,2,3]` is 10 + 3 = **13**, and a list
-  holding one nested list of 2 `[[1,2]]` is 10 + (1 nested list + 2 scalars) =
-  **13**. (D flags in element-ground-check.md that the exact count is TD-44's to
-  settle — whether the top or a nested collection is counted twice — so the phlo
-  is documented here, not pinned as a test, until Q's cost readout lands.)
+**Run-time checks** (TD-43/TD-44, now wired — TD-46; Q, G-4-element-check
+`20606d01`). The check is the `^elementGround` method (10 phlo) plus one
+`match steps` (1 phlo) per value visited below the top; the top value is not
+counted. Charges are **pinned** via the cost log, keyed on those two operation
+labels (no dependence on Q's `element_ground` module, so the pins compile on
+opt-T and are red until B+D+Q land):
+- a ground scalar in a ground-sorted hole: **11** phlo (10 + 1 kind match) —
+  `charge_scalar_hole_is_11`; the wrong-typed variant additionally names the
+  expected and found kinds (`e_wrong_type_in_int_hole_names_kinds`);
+- a flat list of 3 scalars `[1,2,3]`: **13** phlo (10 + 3 visits) —
+  `charge_flat_list_of_three_is_13`;
+- a list holding one nested list of 2 `[[1,2]]`: **13** phlo (10 + (nested list
+  + its 2 scalars = 3) visits) — `charge_nested_list_is_13`.
+
+**A non-ground theory term as a collection element → deploy error: NOT
+REACHABLE today.** The element check refuses it (TD-44), but R showed no source
+can produce a non-ground element on the candidate (a term under a binder is the
+only non-ground term, and it cannot be placed in a collection). Recorded here,
+not as a source-level test, for that reason; it is covered by Q's unit test on
+`element_ground.rs` (`a_term_that_is_not_ground_is_refused_with_the_text`).
 
 ## Count
 

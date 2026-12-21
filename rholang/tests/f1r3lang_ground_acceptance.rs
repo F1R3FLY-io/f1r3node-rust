@@ -51,6 +51,18 @@ fn reflect_at(types: &str, sort: &str, elem: &str) -> Result<Par, String> {
     Ok(reflect_stored_value(&theory, &term))
 }
 
+fn gints(par: &Par) -> Vec<i64> {
+    let mut out = Vec::new();
+    for e in &par.exprs {
+        match &e.expr_instance {
+            Some(ExprInstance::GInt(n)) => out.push(*n),
+            Some(ExprInstance::EListBody(l)) => l.ps.iter().for_each(|p| out.extend(gints(p))),
+            _ => {}
+        }
+    }
+    out
+}
+
 fn has(par: &Par, f: &dyn Fn(&ExprInstance) -> bool) -> bool {
     par.exprs.iter().any(|e| {
         let here = e.expr_instance.as_ref().map(|i| f(i)).unwrap_or(false);
@@ -373,3 +385,137 @@ async fn e_bare_ground_value_whole_term_refused() {
     );
 }
 
+
+// ======================================================================
+// Own-operator sign cases (TD-41, gate B). B's driver theories, copied from
+// mettail f1r3lang-ca/L-driver a9f0e5b3 (lalr_driver_ground): an infix-minus
+// theory `Lits` and a prefix-minus theory. Asserted through the reflect path
+// by the SIGN of the stored operands: a subtract/operator keeps the operand
+// positive (the `-` is the theory's), a literal carries the sign.
+// ======================================================================
+
+const LITS: &str = r#"Theory Lits() {
+    Types {
+        E;
+        noadmit Bool = bool; noadmit Int = i64; noadmit String = String;
+        noadmit ByteArray = Bytes; noadmit Int32 = i32; noadmit UInt8 = u8;
+        noadmit UInt16 = u16; noadmit UInt32 = u32; noadmit UInt64 = u64;
+        noadmit BigInt = BigInt; noadmit BigRat = BigRat; noadmit FixedPoint = Fixed;
+        noadmit Float64 = f64; noadmit Float32 = f32;
+    }
+    Exports { E; }
+    Terms {
+        KInt . v:Int |- "int(" v ")" : E;
+        Num . v:Int |- v : E;
+        Sub . x:E, y:E |- x "-" y : E left prefix(10);
+        App . x:E, y:E |- x y : E left prefix(20);
+        Paren . x:E |- "(" x ")" : E;
+    }
+}"#;
+
+const NEG: &str = r#"Theory Neg() {
+    Types { E; noadmit Int = i64; }
+    Exports { E; }
+    Terms {
+        Num . v:Int |- v : E;
+        KInt . v:Int |- "int(" v ")" : E;
+        Neg . x:E |- "-" x : E left prefix(10);
+        Paren . x:E |- "(" x ")" : E;
+    }
+}"#;
+
+fn reflect_in(theory_src: &str, text: &str) -> Result<Par, String> {
+    let theory = install_theory(&elaborate_theory(theory_src).map_err(|e| format!("elaborate: {e:?}"))?)
+        .map_err(|e| format!("install: {e:?}"))?;
+    let cat = category(&theory, "E").ok_or("no E category")?;
+    let pieces = [RuntimeTemplatePiece::Text(text.to_string())];
+    let parse = parse_term_template(&theory, cat, &pieces, &[]).map_err(|e| format!("parse: {e:?}"))?;
+    let (term, _) = template_ground_term(&theory, &parse, &BTreeMap::new(), GENEROUS)
+        .map_err(|e| format!("ground: {e:?}"))?;
+    Ok(reflect_stored_value(&theory, &term))
+}
+
+fn ints_in(theory_src: &str, text: &str) -> Vec<i64> {
+    gints(&reflect_in(theory_src, text).unwrap_or_else(|e| panic!("`{text}`: {e}")))
+}
+
+// Infix minus: `7-1`, `7 -1`, `7 - 1` all subtract — the operand `1` is a
+// positive literal, the `-` is Sub.
+#[test]
+#[ignore = "B: the sign rule (TD-41), infix subtract"]
+fn td41_infix_subtracts() {
+    for text in ["7-1", "7 -1", "7 - 1"] {
+        let ints = ints_in(LITS, text);
+        assert!(ints.contains(&7) && ints.contains(&1) && !ints.contains(&-1), "`{text}` -> {ints:?}");
+    }
+}
+
+// Infix minus with grouping: `7 (-1)` gives the literal -1.
+#[test]
+#[ignore = "B: the sign rule (TD-41), grouped negative literal"]
+fn td41_infix_grouped_negative_literal() {
+    assert!(ints_in(LITS, "7 (-1)").contains(&-1));
+}
+
+// `int(-7)` is the literal -7 (the token carries the sign).
+#[test]
+#[ignore = "B: the sign rule (TD-41), int(-7) is the literal"]
+fn td41_int_literal_negative() {
+    assert!(ints_in(LITS, "int(-7)").contains(&-7));
+}
+
+// Prefix minus: `-7` and `(-7)` are the operator applied to 7 (operand
+// positive); `int(-7)` is the literal.
+#[test]
+#[ignore = "B: the sign rule (TD-41), prefix operator vs literal"]
+fn td41_prefix_operator_vs_literal() {
+    assert!(ints_in(NEG, "-7").contains(&7) && !ints_in(NEG, "-7").contains(&-7), "-7");
+    assert!(ints_in(NEG, "(-7)").contains(&7) && !ints_in(NEG, "(-7)").contains(&-7), "(-7)");
+    assert!(ints_in(NEG, "int(-7)").contains(&-7), "int(-7)");
+}
+
+// ======================================================================
+// Element-ground-check charges (TD-43/44, gate B,D,Q). The check is the
+// `^elementGround` method (10) plus one `match steps` (1) per value visited
+// below the top (Q, G-4-element-check 20606d01). Pinned via the cost log,
+// keyed on those two operation labels — no dependence on Q's element_ground
+// module, so this compiles on opt-T and is red until B+D+Q land. A send-only
+// program (no COMM) so `match steps` counts only the check's visits.
+// ======================================================================
+
+async fn check_charge(src: &str) -> Result<i64, String> {
+    let rt = runtime().await;
+    rt.clear_cost_log();
+    eval(&rt, src, 7).await?;
+    let total: i64 = rt
+        .get_cost_log()
+        .iter()
+        .filter(|c| c.operation == "match steps" || c.operation.contains("elementGround"))
+        .map(|c| c.value)
+        .sum();
+    Ok(total)
+}
+
+// A ground scalar in a ground-sorted hole: 10 (method) + 1 (one kind match) = 11.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "B,D,Q: ground-hole check costs 11 phlo (10 method + 1 match)"]
+async fn charge_scalar_hole_is_11() {
+    let c = check_charge("new s : T in { s!(T:Val`lit(42)`) }").await.expect("evaluates");
+    assert_eq!(c, 11, "a ground-sorted hole check is 11 phlo");
+}
+
+// A flat list of 3 scalars `[1,2,3]`: 10 + 3 visits = 13.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "B,D,Q: element check on [1,2,3] costs 13 phlo (10 + 3 visits)"]
+async fn charge_flat_list_of_three_is_13() {
+    let c = check_charge("new s : L in { s!(L:List`[1, 2, 3]`) }").await.expect("evaluates");
+    assert_eq!(c, 13, "[1,2,3] element check is 13 phlo");
+}
+
+// A list holding one nested list of 2 `[[1,2]]`: 10 + (nested list + 2 scalars = 3) = 13.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "B,D,Q: element check on [[1,2]] costs 13 phlo (10 + 3 visits)"]
+async fn charge_nested_list_is_13() {
+    let c = check_charge("new s : L in { s!(L:List`[[1, 2]]`) }").await.expect("evaluates");
+    assert_eq!(c, 13, "[[1,2]] element check is 13 phlo");
+}
