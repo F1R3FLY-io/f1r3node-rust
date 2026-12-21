@@ -29,7 +29,12 @@
 (*      batch N+1 pinned its new root, but batch N+1 never walks from    *)
 (*      it, so the batch's delete list includes writer-committed nodes.  *)
 (*                                                                         *)
-(* The post-fix config — all three TRUE — must find no violation. Each    *)
+(*   4. IncludeColdRemark = FALSE — the cold sweep, which deletes cold    *)
+(*      entries no marked node references, does NOT re-mark pins        *)
+(*      between its pages. A writer that pins after the trie-node pages  *)
+(*      loses the cold leaf it wrote to a later cold page.               *)
+(*                                                                         *)
+(* The post-fix config — all four TRUE — must find no violation. Each     *)
 (* pre-fix config must violate `Inv_Safety`.                              *)
 (*                                                                         *)
 (* Code the model abstracts:                                               *)
@@ -42,13 +47,17 @@
 (*   `WriterCommit`              `batched_put` inside `checkpoint_writer`  *)
 (*   `SweepBeginPass`            `PruneGuard::begin_pass`                  *)
 (*   `SweepQuiesceAndSnapshot`   Initial exclusive-held pin snapshot in    *)
-(*                                 `prune_history_atomic`                  *)
+(*                                 `begin_prune_pass`                      *)
 (*   `SweepMarkFromSeed`         Lock-free initial DFS in                  *)
 (*                                 `atomic_prune_via_store_batched`        *)
 (*   `SweepBatch`                One iteration of the per-page loop:       *)
 (*                                 scan page, acquire exclusive,          *)
 (*                                 re-snapshot pins, walk new pins,       *)
 (*                                 delete                                   *)
+(*   `SweepColdBatch`            One page of the cold sweep in            *)
+(*                                 `sweep_unmarked` over the leaf store   *)
+(*   `WriterStage` cold write    `leaf_store.put_if_absent` in            *)
+(*                                 `do_checkpoint`, under the shared side *)
 (*                                                                         *)
 (* The model is a deliberate skeleton: it carries only the hashes and     *)
 (* their edges, not the trie structure or block semantics. That is        *)
@@ -81,13 +90,25 @@ CONSTANTS
                           \*   type-1 (content-addressed race).
     IncludePin,           \* TRUE in post-fix; FALSE reproduces #1061
                           \*   type-2 (not-yet-in-DAG roots).
-    IncludeBatchRemark    \* TRUE in post-fix; FALSE reproduces #1098
+    IncludeBatchRemark,   \* TRUE in post-fix; FALSE reproduces #1098
                           \*   (mid-pass pin not picked up).
+    Leaves,               \* finite universe of cold-store keys
+    LeafOf,               \* [Hashes -> SUBSET Leaves] - the cold keys a
+                          \*   node's `Item::Leaf` values name.
+    InitialCold,          \* SUBSET Leaves — the cold store before any
+                          \*   action. Must hold every leaf of every node
+                          \*   reachable from a DagRetainedRoot.
+    MaxColdBatches,       \* bound on cold-sweep pages per pass.
+    IncludeColdRemark     \* TRUE in post-fix; FALSE drops the cold sweep's
+                          \*   per-page pin re-mark.
 
 ASSUME DagRetainedRoots \subseteq Hashes
 ASSUME InitialStore \subseteq Hashes
 ASSUME \A h \in Hashes : ChildrenRel[h] \subseteq Hashes
 ASSUME MaxBatches >= 1
+ASSUME \A h \in Hashes : LeafOf[h] \subseteq Leaves
+ASSUME InitialCold \subseteq Leaves
+ASSUME MaxColdBatches >= 1
 
 ----------------------------------------------------------------------------
 (***************************************************************************)
@@ -108,6 +129,8 @@ Reachable(root, s) == ReachInStore(root, {}, s)
 
 ReachableFromSet(roots, s) ==
     UNION { Reachable(r, s) : r \in roots }
+
+LeavesOf(nodes) == UNION { LeafOf[h] : h \in nodes }
 
 ----------------------------------------------------------------------------
 (***************************************************************************)
@@ -145,14 +168,20 @@ VARIABLES
                       \*   the cursor and appear in a later batch's scan —
                       \*   TLC explores both the "seen by later batch" and
                       \*   "not seen" cases via the SUBSET quantifier below.
-    stableLiveRoots   \* SUBSET Hashes — roots whose writers have returned;
+    stableLiveRoots,  \* SUBSET Hashes — roots whose writers have returned;
                       \*   the model's witness for "committed states that
                       \*   must stay reachable until retentionRoots catches
                       \*   up to them."
+    cold,             \* SUBSET Leaves — current cold-store contents
+    coldScanned,      \* SUBSET Leaves — cold keys a cold page has covered
+                      \*   in THIS pass (the leaf-store scan cursor)
+    coldBatchCount    \* Nat — cold pages processed so far
 
 vars == <<store, pinned, gen, lock, sharedHolders, writerPhase, writerSnapshot,
           sweepPhase, sweepSeed, sweepMark, sweepPinsSeen, sweepBatchCount,
-          sweepScanned, stableLiveRoots>>
+          sweepScanned, stableLiveRoots, cold, coldScanned, coldBatchCount>>
+
+coldVars == <<cold, coldScanned, coldBatchCount>>
 
 ----------------------------------------------------------------------------
 (***************************************************************************)
@@ -174,6 +203,9 @@ Init ==
     /\ sweepBatchCount = 0
     /\ sweepScanned = {}
     /\ stableLiveRoots = DagRetainedRoots
+    /\ cold = InitialCold
+    /\ coldScanned = {}
+    /\ coldBatchCount = 0
 
 ----------------------------------------------------------------------------
 (***************************************************************************)
@@ -223,9 +255,10 @@ WriterStage(p) ==
          ELSE UNCHANGED <<lock, sharedHolders>>
     /\ writerPhase' = [writerPhase EXCEPT ![p] = "staged"]
     /\ writerSnapshot' = [writerSnapshot EXCEPT ![p] = store]
+    /\ cold' = cold \cup LeavesOf(p.subtree)
     /\ UNCHANGED <<store, pinned, gen, sweepPhase, sweepSeed, sweepMark,
                    sweepPinsSeen, sweepBatchCount, sweepScanned,
-                   stableLiveRoots>>
+                   stableLiveRoots, coldScanned, coldBatchCount>>
 
 \* Phase-2: pin. Post-stage, pre-commit (matches `do_checkpoint`'s order).
 \* Skipped when IncludePin = FALSE — the pre-#1061 code did not pin.
@@ -238,6 +271,7 @@ WriterPin(p) ==
     /\ UNCHANGED <<store, gen, lock, sharedHolders, writerSnapshot,
                    sweepPhase, sweepSeed, sweepMark, sweepPinsSeen,
                    sweepBatchCount, sweepScanned, stableLiveRoots>>
+    /\ UNCHANGED coldVars
 
 \* Phase-3: commit. Writer writes only the NEW nodes (subtree \ snapshot) —
 \* content-addressed `pending_writes` skipped the rest. If a hash in
@@ -257,6 +291,7 @@ WriterCommit(p) ==
     /\ stableLiveRoots' = stableLiveRoots \cup {p.root}
     /\ UNCHANGED <<pinned, gen, writerSnapshot, sweepPhase, sweepSeed,
                    sweepMark, sweepPinsSeen, sweepBatchCount, sweepScanned>>
+    /\ UNCHANGED coldVars
 
 ----------------------------------------------------------------------------
 (***************************************************************************)
@@ -276,6 +311,7 @@ SweepBeginPass ==
     /\ UNCHANGED <<store, pinned, lock, sharedHolders, writerPhase,
                    writerSnapshot, sweepSeed, sweepMark, sweepPinsSeen,
                    sweepBatchCount, sweepScanned, stableLiveRoots>>
+    /\ UNCHANGED coldVars
 
 \* Phase: quiesce. Take the exclusive side briefly so every in-flight
 \* writer completes its stage+pin+write before we snapshot pins. Under
@@ -292,6 +328,7 @@ SweepQuiesceAndSnapshot ==
     /\ UNCHANGED <<store, pinned, gen, lock, sharedHolders, writerPhase,
                    writerSnapshot, sweepMark, sweepBatchCount, sweepScanned,
                    stableLiveRoots>>
+    /\ UNCHANGED coldVars
 
 \* Phase: lock-free mark walk from the seed.
 SweepMarkFromSeed ==
@@ -301,6 +338,7 @@ SweepMarkFromSeed ==
     /\ UNCHANGED <<store, pinned, gen, lock, sharedHolders, writerPhase,
                    writerSnapshot, sweepSeed, sweepPinsSeen, sweepBatchCount,
                    sweepScanned, stableLiveRoots>>
+    /\ UNCHANGED coldVars
 
 \* Phase: one delete batch.
 \*   1. Non-deterministically pick a non-empty subset of
@@ -339,17 +377,57 @@ SweepBatch ==
     /\ sweepBatchCount' = sweepBatchCount + 1
     /\ UNCHANGED <<pinned, gen, lock, sharedHolders, writerPhase,
                    writerSnapshot, sweepSeed, sweepPhase, stableLiveRoots>>
+    /\ UNCHANGED coldVars
 
-\* Phase: pass complete. Fires when we have exhausted the store or hit
-\* the batch cap. The spec makes this the only way out of "batching";
-\* once we are in "done" no further sweep action fires.
+\* Phase: trie-node pages complete. Fires when we have exhausted the store
+\* or hit the batch cap; the pass moves on to the cold sweep.
 SweepFinish ==
     /\ sweepPhase = "batching"
     /\ (sweepBatchCount = MaxBatches \/ (store \ sweepScanned) = {})
+    /\ sweepPhase' = "cold"
+    /\ UNCHANGED <<store, pinned, gen, lock, sharedHolders, writerPhase,
+                   writerSnapshot, sweepSeed, sweepMark, sweepPinsSeen,
+                   sweepBatchCount, sweepScanned, stableLiveRoots>>
+    /\ UNCHANGED coldVars
+
+\* Phase: one cold page. Same contract as SweepBatch over the cold store:
+\* pick a non-empty unscanned page, take exclusive, re-mark new pins (gated
+\* by IncludeColdRemark), and delete the page's keys no marked node names.
+SweepColdBatch ==
+    /\ sweepPhase = "cold"
+    /\ coldBatchCount < MaxColdBatches
+    /\ (cold \ coldScanned) /= {}
+    /\ CanAcquireExclusive
+    /\ \E batch \in SUBSET (cold \ coldScanned) :
+            /\ batch /= {}
+            /\ LET freshPins == { h \in Hashes : pinned[h] /= NOT_PINNED }
+                   newPins == freshPins \ sweepPinsSeen
+                   extraMark == IF IncludeColdRemark
+                                  THEN ReachableFromSet(newPins, store)
+                                  ELSE {}
+                   newMark == sweepMark \cup extraMark
+                   toDelete == batch \ LeavesOf(newMark)
+               IN
+               /\ sweepMark' = newMark
+               /\ sweepPinsSeen' = IF IncludeColdRemark
+                                     THEN sweepPinsSeen \cup newPins
+                                     ELSE sweepPinsSeen
+               /\ cold' = cold \ toDelete
+               /\ coldScanned' = coldScanned \cup batch
+    /\ coldBatchCount' = coldBatchCount + 1
+    /\ UNCHANGED <<store, pinned, gen, lock, sharedHolders, writerPhase,
+                   writerSnapshot, sweepSeed, sweepPhase, sweepBatchCount,
+                   sweepScanned, stableLiveRoots>>
+
+\* Phase: pass complete. Once we are in "done" no further sweep action fires.
+SweepColdFinish ==
+    /\ sweepPhase = "cold"
+    /\ (coldBatchCount = MaxColdBatches \/ (cold \ coldScanned) = {})
     /\ sweepPhase' = "done"
     /\ UNCHANGED <<store, pinned, gen, lock, sharedHolders, writerPhase,
                    writerSnapshot, sweepSeed, sweepMark, sweepPinsSeen,
                    sweepBatchCount, sweepScanned, stableLiveRoots>>
+    /\ UNCHANGED coldVars
 
 ----------------------------------------------------------------------------
 (***************************************************************************)
@@ -366,6 +444,8 @@ Next ==
     \/ SweepMarkFromSeed
     \/ SweepBatch
     \/ SweepFinish
+    \/ SweepColdBatch
+    \/ SweepColdFinish
 
 Spec == Init /\ [][Next]_vars
 
@@ -394,8 +474,20 @@ Inv_CommittedWritersPreserved ==
     \A p \in WriterPlans :
         writerPhase[p] = "committed" => p.subtree \subseteq store
 
+\* Cold safety: every leaf a live root's subtree names is in the cold store,
+\* and every leaf a committed writer wrote or reused is still there.
+Inv_NoMissingLiveLeaf ==
+    \A r \in LiveRoots :
+        r \in store => LeavesOf(Reachable(r, Hashes)) \subseteq cold
+
+Inv_CommittedWriterLeavesPreserved ==
+    \A p \in WriterPlans :
+        writerPhase[p] = "committed" => LeavesOf(p.subtree) \subseteq cold
+
 Inv_Safety ==
     /\ Inv_NoDanglingLiveReference
     /\ Inv_CommittedWritersPreserved
+    /\ Inv_NoMissingLiveLeaf
+    /\ Inv_CommittedWriterLeavesPreserved
 
 ============================================================================
