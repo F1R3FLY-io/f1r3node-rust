@@ -1,6 +1,6 @@
 # OPT-P baseline: per-workload counts (from the workspace)
 
-The W1–W7 definitions are in [workloads.md](../../docs/f1r3lang-ca/optimization/workloads.md).
+The W1–W9 definitions are in [workloads.md](../../docs/f1r3lang-ca/optimization/workloads.md).
 
 Read in process on the opt-P branch with the counter feature on:
 
@@ -57,6 +57,9 @@ committed).
 | W8 | 8 | 9 | 1 | 1 | 0 | 0 | 163 |
 | W8 | 32 | 33 | 1 | 1 | 0 | 0 | 498 |
 | W8 | 64 | 65 | 1 | 1 | 0 | 0 | 946 |
+| W9 term size (k, n=4) | 3 | 8 | 4 | 4 | 0 | 0 | 461 |
+| W9 | 31 | 8 | 4 | 4 | 0 | 0 | 1357 |
+| W9 | 127 | 8 | 4 | 4 | 0 | 0 | 4429 |
 
 Notes:
 - W1/W2/W4/W5/W7 scale linearly in size; W8 and W6 are the exceptions below.
@@ -64,6 +67,9 @@ Notes:
   no user COMM), asserted in `report`.
 - W8 fires one COMM (its receive matches the highest value); `produces` is
   the `n` stored data plus the one continuation send, `consumes` is 1.
+- W9's "size" column is `k`, the term's constructor count (not a pair count:
+  `n` is held at 4, so `comms` is 4 throughout). It is the only workload that
+  varies term size; `cost` rises with `k` while the event counts stay fixed.
 - W6's `seal_phlo` grows super-linearly (687 → 6,870 → 93,432 at 1/4/16): the
   generated-logic guard is the heaviest per-arrival path and the first target
   for allocation and hashing counters once Q/R/S land them.

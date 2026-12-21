@@ -48,6 +48,25 @@ const ALICE: [u8; 65] = [4; 65];
 static DEPLOY_SEED: AtomicU64 = AtomicU64::new(1);
 const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
 const THEORY: &str = "RegexNullable";
+
+// For W9 (term size). A Monoid Elem term is built from `One` ("1", one
+// constructor) and `Mult` ("(x*y)"); a right-nested chain of m Mults has
+// 2m+1 constructors, so k in {3,31,127} is m in {1,15,63}.
+const MONOID: &str = r#"
+Theory Monoid() {
+  Types { Elem; }
+  Exports { Elem; }
+  Terms {
+    One  . |- "1" : Elem;
+    Mult . x:Elem, y:Elem |- "(" x "*" y ")" : Elem;
+  }
+  Equations {
+    (Mult (Mult x y) z) == (Mult x (Mult y z));
+    (Mult x (One)) == x;
+    (Mult (One) x) == x;
+  }
+}
+"#;
 const PAD: &str = "                    ";
 const RETURNS_YES: &str = "c matches (<|RegexNullable:Computation`nEval(${[]},nNil)`|> \
                            RegexNullable:Computation`nReturn(yes,nNil)`)";
@@ -317,6 +336,32 @@ fn w7(n: usize) -> String {
     )
 }
 
+// A Monoid Elem term with `k` constructors (k odd: k = 2m+1 Mults around
+// One), e.g. k=3 -> "(1*1)", k=5 -> "(1*(1*1))".
+fn monoid_term(k: usize) -> String {
+    let m = k.saturating_sub(1) / 2;
+    let mut t = "1".to_string();
+    for _ in 0..m {
+        t = format!("(1*{t})");
+    }
+    t
+}
+
+// W9: n sends and receives of a Monoid term of k constructors, each pair on
+// its own typed channel. Exercises term size, which W1-W8 do not. The
+// receive pattern is the same ground term, so each pair fires one COMM.
+fn w9(n: usize, k: usize) -> String {
+    let term = monoid_term(k);
+    let parts: Vec<String> = (0..n)
+        .map(|i| {
+            format!(
+                "new s{i} : Monoid in {{ s{i}!(Monoid:Elem`{term}`) | for (@Monoid:Elem`{term}` <- s{i}) {{ @\"w9-done{i}\"!(true) }} }}"
+            )
+        })
+        .collect();
+    parts.join(" | ")
+}
+
 // W8: n data on one channel with a single waiting receive, for Q's suspect 1
 // (a receive's search matches every stored datum on its channel). The one
 // receive matches only the highest value, so its search scans all n data.
@@ -381,6 +426,14 @@ async fn w8_data_on_one_channel_with_one_receive() {
     let _ = pair.run(&w8(8), 1).await;
 }
 
+#[tokio::test]
+async fn w9_term_size_pairs() {
+    let mut pair = Pair::new().await;
+    let _ = pair.run(&install_source("Monoid", MONOID), 1).await;
+    let counts = pair.run(&w9(2, 31), 2).await;
+    assert!(counts.comms > 0, "W9 fires a COMM per pair");
+}
+
 // ---- baseline: per-workload counts, printed ------------------------------
 
 #[tokio::test]
@@ -399,6 +452,24 @@ async fn baseline() {
         report("W3", "", size, true).await;
         report("W4", &w4(size), size, true).await;
         report("W6", &w6(size), size, true).await;
+    }
+    // W9 varies term size k (constructors), not the pair count; its own loop
+    // installs Monoid. Four pairs each, so comms is 4 at every k.
+    for k in [3usize, 31, 127] {
+        let mut pair = Pair::new().await;
+        pair.run(&install_source("Monoid", MONOID), 1).await;
+        let counts = pair.run(&w9(4, k), 2).await;
+        assert!(counts.comms > 0, "W9 k={k} fired no COMM in play");
+        print!(
+            "W9 k={k}: produces={} consumes={} comms={} guard_charges={} seal_phlo={} cost={}",
+            counts.produces, counts.consumes, counts.comms, counts.guard_charges, counts.seal_phlo, counts.cost
+        );
+        for (cname, value) in counts.counters.rows() {
+            if value != 0 {
+                print!(" {cname}={value}");
+            }
+        }
+        println!();
     }
 }
 

@@ -150,6 +150,22 @@ value, so the receive's search scans all `n` stored data.
 For Session Q's suspect 1 (a receive's search matches every stored datum on
 its channel and clones it). `produces` is `n`, `consumes` is `1`.
 
+### W9 — term size
+
+`n` send/receive pairs, each on its own typed channel, of a Monoid `Elem`
+term of `k` constructors. The receive pattern is the same ground term, so
+each pair fires one COMM. `k` varies over 3, 31, 127; `n` is held at 4.
+
+```
+new s{i} : Monoid in { s{i}!(Monoid:Elem`<k-term>`) | for (@Monoid:Elem`<k-term>` <- s{i}) { @"w9-done{i}"!(true) } }
+```
+
+A Monoid term is `One` (`1`) and `Mult` (`(x*y)`); a right-nested chain of
+`m` Mults has `2m+1` constructors, so k=3/31/127 is m=1/15/63. W9 is the only
+workload that varies term size; its `cost` rises with `k` (461 / 1,357 /
+4,429 at k=3/31/127) while `comms` stays 4. It installs the Monoid theory
+(the others use RegexNullable).
+
 ## Seeding
 
 Each deploy in the harness draws a fresh seed, so `new` names never repeat
