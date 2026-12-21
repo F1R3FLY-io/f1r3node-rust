@@ -438,31 +438,34 @@ async fn validate_contents(
         return Ok(Either::Left(block_error));
     }
 
-    let (t2_opt, t3_opt) = if !skip_checkpoint_and_bonds {
-        // Reuse the floor derived by block_summary's fill; a deploy-less
-        // block never filled it, so derive here — same frozen inputs, same
-        // result, same BlockException class on failure.
-        if floor_ctx.is_none() && !block.header.parents_hash_list.is_empty() {
-            match derive_floor_context(this, block, snapshot).await {
-                Ok(ctx) => floor_ctx = Some(ctx),
-                Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
-            }
-        }
-        // Judged from the floor alone, so before the replay: a forged handoff
-        // record would otherwise surface as a post-state mismatch.
-        match statement_fault(this, block, &*snapshot, floor_ctx.as_ref()).await {
-            Ok(None) => {}
-            Ok(Some(fault)) => {
-                tracing::warn!(
-                    "Block {} is invalid: {fault}.",
-                    PrettyPrinter::build_string_bytes(&block.block_hash)
-                );
-                return Ok(Either::Left(BlockError::Invalid(
-                    InvalidBlock::InvalidStatement,
-                )));
-            }
+    // Reuse the floor derived by block_summary's fill; a deploy-less block
+    // never filled it, so derive here — same frozen inputs, same result, same
+    // BlockException class on failure.
+    if floor_ctx.is_none() && !block.header.parents_hash_list.is_empty() {
+        match derive_floor_context(this, block, snapshot).await {
+            Ok(ctx) => floor_ctx = Some(ctx),
             Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
         }
+    }
+    // Judged from the floor alone, so before the replay: a forged handoff
+    // record would otherwise surface as a post-state mismatch. A self-created
+    // block is judged too: its creator decides its statements apart from
+    // these rules, and its peers apply them.
+    match statement_fault(this, block, &*snapshot, floor_ctx.as_ref()).await {
+        Ok(None) => {}
+        Ok(Some(fault)) => {
+            tracing::warn!(
+                "Block {} is invalid: {fault}.",
+                PrettyPrinter::build_string_bytes(&block.block_hash)
+            );
+            return Ok(Either::Left(BlockError::Invalid(
+                InvalidBlock::InvalidStatement,
+            )));
+        }
+        Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
+    }
+
+    let (t2_opt, t3_opt) = if !skip_checkpoint_and_bonds {
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",
             BLOCK_VALIDATION_STEP_CHECKPOINT_TIME_METRIC,

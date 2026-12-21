@@ -3750,16 +3750,13 @@ pub async fn create_with_progress(
         committee
     };
 
-    let own_latest = cited
-        .iter()
-        .find(|justification| justification.validator == own)
-        .map(|justification| justification.latest_block_hash.clone());
     let intents = block_store.recovery_intents()?;
+    let parent_hashes: Vec<BlockHash> = parents.iter().map(|p| p.block_hash.clone()).collect();
     let owed = crate::rust::recovery::owed_commitments(
         &own,
-        own_latest.as_ref(),
         &intents,
         &cited,
+        &parent_hashes,
         &block_bonds,
         Some(&ctx.floor.hash),
         &casper_snapshot.dag,
@@ -3799,7 +3796,7 @@ pub async fn create_with_progress(
     let post_state_hash_for_result = post_state_hash.clone();
     let unsigned_block = package_block(
         &block_data,
-        parents.iter().map(|p| p.block_hash.clone()).collect(),
+        parent_hashes,
         justifications.iter().cloned().collect(),
         pre_state_hash,
         post_state_hash,

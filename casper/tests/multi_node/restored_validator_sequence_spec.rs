@@ -1057,6 +1057,7 @@ fn judge_recovery_against(
     let justifications = committed_justifications(nodes, held, own_previous, committed);
     let mut recovery = models::rust::block_implicits::get_random_block_default();
     recovery.header.chain_id = held.genesis.block_hash.clone();
+    recovery.header.parents_hash_list = vec![parent.block_hash.clone()];
     recovery.body.state.block_number = parent.body.state.block_number + 2;
     recovery.body.state.bonds = bonds;
     recovery.justifications = justifications;
@@ -2983,5 +2984,151 @@ async fn a_recovery_on_another_line_keeps_a_commitment_to_a_pre_crash_twin() {
     assert!(
         matches!(y_verdict, Either::Right(ValidBlock::Valid)),
         "{y_verdict:?}"
+    );
+}
+
+/// A node judges the statements of a block it made as its peers will: one
+/// that commits for a validator not bonded in it is refused before it is
+/// sent.
+#[tokio::test]
+async fn a_node_refuses_its_own_block_whose_recovery_commitment_its_peers_would_refuse() {
+    use casper::rust::block_status::{BlockError, InvalidBlock};
+    use casper::rust::casper::Casper;
+    use casper::rust::committee_handoff::FloorCommittees;
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    let mut shard = recovered_while_one_peer_waits(false).await;
+    let node = &mut shard.nodes[1];
+    let block = node.create_block_unsafe(&[]).await.expect("block");
+    let mut snapshot = node.casper.get_snapshot().await.expect("snapshot");
+    let epoch = FloorCommittees::epoch_of(
+        block.body.state.block_number,
+        snapshot.on_chain_state.shard_conf.epoch_length,
+    )
+    .expect("epoch");
+    let mut unbonded = block.clone();
+    unbonded
+        .body
+        .statements
+        .push(Statement::RecoveryCommitment {
+            target: Bytes::from(vec![7; 65]),
+            recovery_id: Bytes::from(vec![1; 32]),
+            latest_hash: Bytes::new(),
+            latest_seq: 0,
+            since_epoch: epoch,
+        });
+    let unbonded = identity(node).sign_block(&unbonded);
+    let verdict = node
+        .casper
+        .validate_self_created(
+            &unbonded,
+            &mut snapshot,
+            unbonded.body.state.pre_state_hash.clone(),
+            unbonded.body.state.post_state_hash.clone(),
+        )
+        .await
+        .expect("judged");
+    assert!(
+        matches!(
+            verdict,
+            Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement))
+        ),
+        "{verdict:?}"
+    );
+}
+
+/// A recovered target outside the committee its latest block records is not
+/// cited, but its block is still a parent. The committer judges its promise
+/// by the block it builds on, as validators do: kept by the recovery, so it
+/// is not restated, and the block is valid.
+#[tokio::test]
+async fn a_promise_to_a_target_its_block_builds_on_uncited_is_kept_by_that_block() {
+    use casper::rust::casper::Casper;
+    use casper::rust::recovery::{cite_committed, commitments_fault, owed_commitments};
+    use models::rust::casper::protocol::casper_message::{Bond, Justification};
+
+    let shard = recovered_while_one_peer_waits(false).await;
+    let RecoveredWhileOnePeerWaits {
+        _directory,
+        mut nodes,
+        restored,
+        record,
+        recovery,
+        ..
+    } = shard;
+    let above = propose(&restored, &record)
+        .await
+        .block_message_opt
+        .expect("a block above the recovery");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &above).await;
+    }
+    let target = recovery.sender.clone();
+    let own = identity(&nodes[1]).public_key.bytes.clone();
+    let genesis = nodes[VALIDATOR].genesis.block_hash.clone();
+    let epoch_length = nodes[1]
+        .casper
+        .get_snapshot()
+        .await
+        .expect("snapshot")
+        .on_chain_state
+        .shard_conf
+        .epoch_length;
+    let dag = nodes[1]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag");
+
+    let mut latest: HashMap<Bytes, Bytes> = dag.latest_message_hashes().into_iter().collect();
+    cite_committed(&mut latest, &own, &dag, &genesis).expect("cite");
+    assert_eq!(
+        latest.get(&target),
+        Some(&above.block_hash),
+        "the promise is kept by the block above the recovery: no pin"
+    );
+
+    let justifications: Vec<Justification> = latest
+        .iter()
+        .filter(|(validator, _)| **validator != target)
+        .map(|(validator, hash)| Justification {
+            validator: validator.clone(),
+            latest_block_hash: hash.clone(),
+        })
+        .collect();
+    let bonds: Vec<Bond> = above
+        .body
+        .state
+        .bonds
+        .iter()
+        .filter(|bond| bond.validator != target)
+        .cloned()
+        .collect();
+    let parents = vec![above.block_hash.clone()];
+    let owed = owed_commitments(
+        &own,
+        &[],
+        &justifications,
+        &parents,
+        &bonds,
+        None,
+        &dag,
+        &genesis,
+        above.body.state.block_number + 1,
+        epoch_length,
+    )
+    .expect("owed");
+    assert_eq!(owed, Default::default(), "the kept promise is not restated");
+
+    let mut block = above.clone();
+    block.sender = own.clone();
+    block.header.parents_hash_list = parents;
+    block.justifications = justifications;
+    block.body.state.bonds = bonds;
+    block.body.state.block_number += 1;
+    block.body.statements = Vec::new();
+    assert_eq!(
+        commitments_fault(&block, &dag, epoch_length).expect("judged"),
+        None,
+        "the block that no longer restates it is valid"
     );
 }

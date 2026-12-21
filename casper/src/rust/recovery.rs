@@ -244,7 +244,7 @@ pub fn recovery_fault(
             "it does not continue above the highest committed block",
         ));
     }
-    let own_latest = cited_latest(block, &block.sender, dag)?;
+    let own_latest = block_depends_on(block, &block.sender, dag)?;
     if own_latest.as_ref().map(|(hash, _)| hash)
         != (!recovered_to.is_empty()).then_some(recovered_to)
     {
@@ -866,35 +866,60 @@ pub fn lie_evidence(
 /// A commitment made in `since_epoch` binds until the end of the epoch after.
 fn live_in(since_epoch: i64, epoch: i64) -> bool { epoch <= since_epoch + 1 }
 
-/// The block of `validator` that `justifications` cite as its latest; `None`
-/// when they cite none, or only the genesis placeholder of a validator not
-/// yet heard from.
-fn cited_in<'a>(
-    justifications: &'a [models::rust::casper::protocol::casper_message::Justification],
+/// The block of `validator` that a block with `justifications` and `parents`
+/// depends on, and its sequence number: the one it cites as latest or, when
+/// it cites none, its highest parent of `validator`. A validator outside the
+/// committee of the block's main parent is not cited, yet its block may be a
+/// parent. `None` when the block depends on no block of `validator`, or cites
+/// only the genesis placeholder of a validator not yet heard from.
+fn depended_on(
+    justifications: &[models::rust::casper::protocol::casper_message::Justification],
+    parents: &[BlockHash],
     validator: &[u8],
     genesis: &BlockHash,
-) -> Option<&'a BlockHash> {
-    justifications
+    dag: &KeyValueDagRepresentation,
+) -> Result<Option<(BlockHash, i32)>, CasperError> {
+    if let Some(justification) = justifications
         .iter()
         .find(|justification| justification.validator.as_ref() == validator)
-        .map(|justification| &justification.latest_block_hash)
-        .filter(|hash| *hash != genesis)
+    {
+        let hash = &justification.latest_block_hash;
+        if hash == genesis {
+            return Ok(None);
+        }
+        return Ok(Some((
+            hash.clone(),
+            dag.lookup_unsafe(hash)?.sequence_number,
+        )));
+    }
+    let mut highest: Option<(BlockHash, i32)> = None;
+    for parent in parents {
+        let meta = dag.lookup_unsafe(parent)?;
+        if meta.sender.as_ref() == validator
+            && highest
+                .as_ref()
+                .is_none_or(|(_, seq)| meta.sequence_number > *seq)
+        {
+            highest = Some((parent.clone(), meta.sequence_number));
+        }
+    }
+    Ok(highest)
 }
 
-/// The block of `validator` that `block` cites as its latest, and its
-/// sequence number, as [`cited_in`] finds it.
-fn cited_latest(
+/// The block of `validator` that `block` depends on, as [`depended_on`]
+/// finds it.
+fn block_depends_on(
     block: &BlockMessage,
     validator: &[u8],
     dag: &KeyValueDagRepresentation,
 ) -> Result<Option<(BlockHash, i32)>, CasperError> {
-    let Some(hash) = cited_in(&block.justifications, validator, &block.header.chain_id) else {
-        return Ok(None);
-    };
-    Ok(Some((
-        hash.clone(),
-        dag.lookup_unsafe(hash)?.sequence_number,
-    )))
+    depended_on(
+        &block.justifications,
+        &block.header.parents_hash_list,
+        validator,
+        &block.header.chain_id,
+        dag,
+    )
 }
 
 /// Why `block`'s recovery commitments are invalid, if they are. A block
@@ -914,7 +939,7 @@ pub fn commitments_fault(
         .iter()
         .filter(|statement| matches!(statement, Statement::RecoveryCommitment { .. }))
         .collect();
-    let previous = match cited_latest(block, &block.sender, dag)? {
+    let previous = match block_depends_on(block, &block.sender, dag)? {
         Some((previous, _)) => {
             let number = dag.lookup_unsafe(&previous)?.block_number;
             dag.recovery_commitments.commitments_of(number, &previous)?
@@ -938,7 +963,7 @@ pub fn commitments_fault(
         else {
             continue;
         };
-        let cited = cited_latest(block, target, dag)?.map(|(hash, _)| hash);
+        let cited = block_depends_on(block, target, dag)?.map(|(hash, _)| hash);
         if live_in(*since_epoch, epoch) && !kept_by(&statement, cited.as_ref(), dag)? {
             inherited.push(statement);
         }
@@ -947,7 +972,7 @@ pub fn commitments_fault(
         let Statement::RecoveryCommitment { target, .. } = statement else {
             unreachable!("only commitments are carried")
         };
-        let cited = cited_latest(block, target, dag)?.map(|(hash, _)| hash);
+        let cited = block_depends_on(block, target, dag)?.map(|(hash, _)| hash);
         if kept_by(statement, cited.as_ref(), dag)? {
             return Ok(Some(
                 "it restates a recovery commitment its target's recovery kept",
@@ -991,7 +1016,7 @@ pub fn commitments_fault(
             {
                 return Ok(Some("it commits for a validator not bonded in it"));
             }
-            let cited = cited_latest(block, target, dag)?;
+            let cited = block_depends_on(block, target, dag)?;
             let names_cited = match &cited {
                 Some((hash, seq)) => latest_hash == hash && latest_seq == seq,
                 None => latest_hash.is_empty() && *latest_seq == 0,
@@ -1009,7 +1034,7 @@ pub fn commitments_fault(
                 ));
             }
         }
-        if cited_latest(block, target, dag)?.is_some_and(|(_, seq)| seq > *latest_seq) {
+        if block_depends_on(block, target, dag)?.is_some_and(|(_, seq)| seq > *latest_seq) {
             return Ok(Some(
                 "it cites a block of a target above the sequence it committed to",
             ));
@@ -1082,19 +1107,22 @@ pub struct Owed {
     pub made: Vec<Statement>,
 }
 
-/// The commitments this validator, `own`, carries in its next block over
-/// `floor`: every live one its latest block carries, then one for each kept
-/// intent of another validator whose target it holds no live commitment for,
-/// naming the target's block `justifications` cite, unless a later block of
-/// the target is finalized at `floor`. A commitment for itself would hold its
+/// The commitments this validator, `own`, carries in its next block, which
+/// cites `justifications` and builds on `parents` over `floor`: every live one
+/// its previous block carries that the target's block it depends on does not
+/// keep, then one for each kept intent of another validator whose target it
+/// holds no live commitment for, naming the target's block it depends on,
+/// unless a later block of the target is finalized at `floor`. It judges them
+/// as validation judges the block, by [`depended_on`]. A commitment for itself would hold its
 /// own next block to an older one of its blocks, which it would sign again.
 /// A recovery this node already holds needs no commitment: none made now
 /// can count toward it, and no later block would keep it.
+#[allow(clippy::too_many_arguments)]
 pub fn owed_commitments(
     own: &[u8],
-    own_latest: Option<&BlockHash>,
     intents: &[RecoveryIntent],
     justifications: &[models::rust::casper::protocol::casper_message::Justification],
+    parents: &[BlockHash],
     bonds: &[models::rust::casper::protocol::casper_message::Bond],
     floor: Option<&BlockHash>,
     dag: &KeyValueDagRepresentation,
@@ -1102,10 +1130,11 @@ pub fn owed_commitments(
     block_number: i64,
     epoch_length: i32,
 ) -> Result<Owed, CasperError> {
-    let previous = match own_latest.filter(|hash| *hash != genesis) {
-        Some(hash) => {
-            let number = dag.lookup_unsafe(hash)?.block_number;
-            dag.recovery_commitments.commitments_of(number, hash)?
+    let depended = |validator: &[u8]| depended_on(justifications, parents, validator, genesis, dag);
+    let previous = match depended(own)? {
+        Some((hash, _)) => {
+            let number = dag.lookup_unsafe(&hash)?.block_number;
+            dag.recovery_commitments.commitments_of(number, &hash)?
         }
         None => Vec::new(),
     };
@@ -1124,9 +1153,8 @@ pub fn owed_commitments(
         else {
             continue;
         };
-        if live_in(*since_epoch, epoch)
-            && !kept_by(&statement, cited_in(justifications, target, genesis), dag)?
-        {
+        let depended_on_target = depended(target)?.map(|(hash, _)| hash);
+        if live_in(*since_epoch, epoch) && !kept_by(&statement, depended_on_target.as_ref(), dag)? {
             owed.restated.push(statement);
         }
     }
@@ -1144,8 +1172,8 @@ pub fn owed_commitments(
         {
             continue;
         }
-        let (latest_hash, latest_seq) = match cited_in(justifications, &intent.validator, genesis) {
-            Some(hash) => (hash.clone(), dag.lookup_unsafe(hash)?.sequence_number),
+        let (latest_hash, latest_seq) = match depended(&intent.validator)? {
+            Some(depended) => depended,
             None => (ByteString::new(), 0),
         };
         let named = (!latest_hash.is_empty()).then_some(&latest_hash);
