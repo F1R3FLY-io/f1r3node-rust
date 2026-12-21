@@ -591,13 +591,12 @@ pub fn stored_value(
     let mut scalars = Vec::new();
     let mut tests = Vec::new();
     for (name, _) in &reflected.hole_bindings {
-        let scalar = parsed
-            .sorts
-            .get(name)
-            .and_then(|sort| scalar_sort(&parsed.theory, sort));
-        scalars.push(scalar.is_some());
+        let sort = parsed.sorts.get(name);
+        scalars.push(sort.is_some_and(|sort| {
+            crate::rust::interpreter::f1r3lang_ddl::is_ground_sort(&parsed.theory, sort)
+        }));
         tests.push(
-            scalar
+            sort.and_then(|sort| scalar_sort(&parsed.theory, sort))
                 .filter(|_| !term_bound.contains(name))
                 .and_then(type_pattern),
         );

@@ -1,8 +1,16 @@
 # What the driver hands over for a literal
 
-Session R, 21 December 2026, on `f1r3lang-ca/G-1-ground-leaves`. A
-proposal for Session B to agree or correct; nothing here is built. I
-cannot reach Session B; this goes through the manager.
+Session R, 21 December 2026, on `f1r3lang-ca/G-1-ground-leaves`.
+
+**Agreed on 21 December: Session B's slot form** (mettail-rust
+`f1r3lang-ca/L-driver` at `2ed08210`, `decisions/L-driver.md`, "What the
+driver hands over for a written ground scalar"). The kind and the text
+are as below. How they travel is not the label this note first proposed:
+the literal stands in the term as a hole with a slot number no declared
+hole has, and the driver gives a table of `{slot, sort, kind, written}`
+beside the term. **The node's fill of a slot is built**; see "The fill"
+at the end. The section "How it travels to the node" is kept as the
+proposal that was not taken.
 
 This file cites no Glossary anchors. The STE Check and the reference
 checker were not run.
@@ -102,15 +110,54 @@ This is the part Session B and Session D must fix: the label's exact
 form, and that the driver's value for a ground-sort token is this and not
 a decoded integer or a unit.
 
+## The fill (built)
+
+`f1r3lang_ground.rs`:
+
+- `written_value(kind, written)`: the text through rholang's float
+  preprocessing, rholang's parser and `normalize_ground`. It must be one
+  process, that process a ground literal, and its kind the driver's. Any
+  other outcome is a refusal that names the text and the kind.
+- `fill_written(label, reflected, written)`: in a reflected term each
+  slot's variable is replaced by its value; the other holes are numbered
+  again from zero; and each node that has no hole left is rebuilt as a
+  stored node with its marker. A term whose only holes were slots comes
+  out as the stored value, the same bytes as the node writer gives for
+  the same term with the values as children.
+- `reflect_receive_pattern_with(theory, term, holes, written)` in
+  `f1r3lang_ddl.rs` is the entry. `reflect_receive_pattern` is the same
+  with no slots, and is what the node calls today.
+
+It does not call the compiler, because a compile inside a compile would
+pick up the thread's elaboration and seal the literal.
+
+**A text that makes rholang's parser or normalizer panic is a refusal.**
+`written_value` catches the panic and refuses with the text and the
+kind: "`1p65536` is not a FixedPoint: rholang's compiler stopped on it".
+Tested, and that the next value on the thread is read as before.
+
+**When it is wired** (rulings of 2026-12-21): the term comes from
+`dynamic_syntax_to_ground_term_with_slots` (mettail `L-driver` at
+`8bfcfeb6`), which takes the slot set and so admits a scalar written
+under a binder; and the five label rules that remain in the leaf rewrite
+are removed in the same commit, not before.
+
+**Not wired.** The node links mettail at `caba9e1`, whose parser has no
+slots. The fill is reached only by tests until the pin moves to the
+driver: then the theory check passes the driver's table to the entry.
+
+**Under a binder.** B's conversion refuses a hole under a binder, so a
+scalar written under a binder is refused there until the conversion
+knows a slot from a hole. The fill has no such limit.
+
 ## What changes in G-1 when this lands
 
-- The leaf rewrite gains one case: this label becomes the rho value by
-  the steps above.
-- **The rule "an integer label becomes `g_int` when it fits" is
-  removed**, with the Boolean and text cases, for the ground sorts. They
-  stay for a sort that is not a ground sort, if any keeps a decoded
-  value; that waits on the ruling about a rholang carrier under another
-  sort name.
+- **Done: the rule "an integer label becomes `g_int` when it fits" is
+  removed.** An integer label carries no width and keeps its labelled
+  form.
+- The Boolean, text, big-integer, big-rational and fixed-point labels are
+  still rewritten to rho values. With slots no parse delivers them for a
+  ground sort; whether they go too is for the manager.
 - Nothing changes in the reader, in the node writer or in the stored
   bytes of a term with no literal.
 
@@ -121,3 +168,35 @@ is compiled. Not measured. If it shows in counts, the alternative is a
 text entry to the functions under `normalize_ground` and to the parser's
 literal rules, which is a change in two places that must then be kept the
 same as rholang's.
+
+## A literal that makes the compile panic: run
+
+On the sheet as CA-28. Pinned in `rholang/tests/fixed_point_scale_spec.rs`:
+the panic at 65,536 and at four thousand million as `should_panic`, the
+stored bytes at three small scales, and the largest scale that compiles
+as an ignored test that prints its time. Rholang's normalizer pads a fixed-point
+fraction to the scale with a format width
+(`ground_normalize_matcher.rs`, line 202). `Compiler::source_to_adt` on
+the text alone, stable Rust 1.97.0, this two-core workspace:
+
+| text | compile | stored bytes |
+|---|---|---|
+| `1p100` | 3 ms | 51 |
+| `1p1000` | 5 ms | 429 |
+| `1p10000` | 104 ms | 4,166 |
+| `1p30000` | 970 ms | 12,472 |
+| `1p60000` | 4,148 ms | 24,932 |
+| `1p65535` | 4,565 ms | 27,230 |
+| `1p65536` | **panic**: "Formatting argument out of range" | |
+| `1p100000`, `1p4000000000` | the same panic | |
+
+- **A scale of 65,536 or more panics the compile**, in rholang itself,
+  with or without theories. The four-gigabyte string of Session B's
+  objection 11 is not reached on this toolchain: the format width is
+  refused first. It is one more input for the admission catch.
+- **Below that the time grows as the square of the scale**: a 7-byte
+  literal takes 4.6 seconds and stores 27 kilobytes. About 3,000
+  allocations and 1.2 megabytes allocated at every scale; the peak above
+  the start was the same 408 kilobytes.
+- Not run: a long fraction with a large scale, which takes the other
+  branch of that function.

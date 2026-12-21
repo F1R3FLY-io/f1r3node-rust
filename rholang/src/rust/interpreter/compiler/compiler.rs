@@ -31,7 +31,7 @@ lazy_static! {
     .unwrap();
 }
 
-fn preprocess_floats(source: &str) -> String {
+pub(crate) fn preprocess_floats(source: &str) -> String {
     FLOAT_RE
         .replace_all(source, |caps: &regex::Captures| {
             if let Some(float) = caps.name("float") {

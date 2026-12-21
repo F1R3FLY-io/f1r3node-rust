@@ -777,8 +777,27 @@ pub fn reflect_receive_pattern(
     term: &GroundTerm,
     holes: &[FltHole],
 ) -> Result<FltPatternReflection, String> {
+    reflect_receive_pattern_with(theory, term, holes, &[])
+}
+
+pub fn reflect_receive_pattern_with(
+    theory: &InstalledTheory,
+    term: &GroundTerm,
+    holes: &[FltHole],
+    written: &[super::f1r3lang_ground::WrittenScalar],
+) -> Result<FltPatternReflection, String> {
+    let mut all: Vec<FltHole> = holes.to_vec();
+    all.extend(written.iter().map(|scalar| FltHole::new(scalar.slot.clone())));
     let mut reflected =
-        reflect_flt_pattern(term, holes, &theory.label).map_err(|error| format!("{error:?}"))?;
+        reflect_flt_pattern(term, &all, &theory.label).map_err(|error| format!("{error:?}"))?;
     reflected.pattern = super::f1r3lang_ground::scalar_leaves(&theory.label, reflected.pattern);
-    Ok(reflected)
+    super::f1r3lang_ground::fill_written(&theory.label, reflected, written)
+}
+
+pub fn is_ground_sort(theory: &InstalledTheory, sort: &str) -> bool {
+    super::f1r3lang_ground::is_ground_sort(sort)
+        || theory.grammar.categories.iter().any(|category| {
+            category.name == sort
+                && matches!(category.carrier, mettail_grammar_core::Carrier::Builtin(_))
+        })
 }

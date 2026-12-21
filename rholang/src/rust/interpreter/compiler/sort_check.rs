@@ -1725,7 +1725,7 @@ pub fn hole_parts(written: &str) -> (&str, Option<&str>) {
     }
 }
 
-pub const GROUND_SORTS: [&str; 17] = [
+pub const GROUND_SORTS: [&str; 23] = [
     "Bool",
     "Int",
     "String",
@@ -1741,6 +1741,12 @@ pub const GROUND_SORTS: [&str; 17] = [
     "FixedPoint",
     "Float64",
     "Float32",
+    "List",
+    "Tuple",
+    "Set",
+    "Map",
+    "PathMap",
+    "Zipper",
     "F1r3langProc",
     "F1r3langTerm",
 ];
@@ -1767,7 +1773,9 @@ fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) -> C
     top_is_a_constructor(term, 4)?;
     for hole in &term.holes {
         let sort = match hole_parts(hole.name).1 {
-            Some(ELEMENT_SORT) => Sort::Element,
+            Some(ELEMENT_SORT | "List" | "Tuple" | "Set" | "Map" | "PathMap" | "Zipper") => {
+                Sort::Element
+            }
             Some(written) if GROUND_SORTS.contains(&written) => Sort::Rho,
             _ => Sort::Term {
                 theory: term.selector.name.to_string(),
