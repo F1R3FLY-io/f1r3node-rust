@@ -483,6 +483,13 @@ fn td41_prefix_operator_vs_literal() {
 // program (no COMM) so `match steps` counts only the check's visits.
 // ======================================================================
 
+// The cost-log labels, taken from Q's branch (G-4-element-check 43dba20e):
+// a method dispatch charges `method_call_cost() = Cost::create(10, "method
+// call")` and the ground walk charges `match_steps_cost = "match steps"` (1
+// per value visited below the top). The method NAME (^scalarOfKind for the
+// scalar kind check, scalar_kind.rs; ^elementGround for the collection walk,
+// element_ground.rs) is in the program's EMethod, not the cost operation, so
+// the cost is keyed generically and the method is asserted separately.
 async fn check_charge(src: &str) -> Result<i64, String> {
     let rt = runtime().await;
     rt.clear_cost_log();
@@ -490,32 +497,47 @@ async fn check_charge(src: &str) -> Result<i64, String> {
     let total: i64 = rt
         .get_cost_log()
         .iter()
-        .filter(|c| c.operation == "match steps" || c.operation.contains("elementGround"))
+        .filter(|c| c.operation == "method call" || c.operation == "match steps")
         .map(|c| c.value)
         .sum();
     Ok(total)
 }
 
-// A ground scalar in a ground-sorted hole: 10 (method) + 1 (one kind match) = 11.
+// The method a normalized source invokes (by name, from its EMethod).
+fn invokes_method(src: &str, method: &str) -> bool {
+    match Compiler::source_to_adt(src) {
+        Ok(par) => format!("{par:?}").contains(method),
+        Err(_) => false,
+    }
+}
+
+// A ground scalar in a ground-sorted hole: the `^scalarOfKind` method (10) +
+// one kind match (1) = 11.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B,D,Q: ground-hole check costs 11 phlo (10 method + 1 match)"]
+#[ignore = "B,D,Q: ^scalarOfKind ground-hole check costs 11 phlo (10 method + 1 match)"]
 async fn charge_scalar_hole_is_11() {
-    let c = check_charge("new s : T in { s!(T:Val`lit(42)`) }").await.expect("evaluates");
-    assert_eq!(c, 11, "a ground-sorted hole check is 11 phlo");
+    let src = "new s : T in { s!(T:Val`lit(42)`) }";
+    assert!(invokes_method(src, "^scalarOfKind"), "the scalar hole check is ^scalarOfKind");
+    let c = check_charge(src).await.expect("evaluates");
+    assert_eq!(c, 11, "a ^scalarOfKind ground-hole check is 11 phlo");
 }
 
 // A flat list of 3 scalars `[1,2,3]`: 10 + 3 visits = 13.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B,D,Q: element check on [1,2,3] costs 13 phlo (10 + 3 visits)"]
+#[ignore = "B,D,Q: ^elementGround check on [1,2,3] costs 13 phlo (10 + 3 visits)"]
 async fn charge_flat_list_of_three_is_13() {
-    let c = check_charge("new s : L in { s!(L:List`[1, 2, 3]`) }").await.expect("evaluates");
+    let src = "new s : L in { s!(L:List`[1, 2, 3]`) }";
+    assert!(invokes_method(src, "^elementGround"), "the collection check is ^elementGround");
+    let c = check_charge(src).await.expect("evaluates");
     assert_eq!(c, 13, "[1,2,3] element check is 13 phlo");
 }
 
 // A list holding one nested list of 2 `[[1,2]]`: 10 + (nested list + 2 scalars = 3) = 13.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B,D,Q: element check on [[1,2]] costs 13 phlo (10 + 3 visits)"]
+#[ignore = "B,D,Q: ^elementGround check on [[1,2]] costs 13 phlo (10 + 3 visits)"]
 async fn charge_nested_list_is_13() {
-    let c = check_charge("new s : L in { s!(L:List`[[1, 2]]`) }").await.expect("evaluates");
+    let src = "new s : L in { s!(L:List`[[1, 2]]`) }";
+    assert!(invokes_method(src, "^elementGround"), "the collection check is ^elementGround");
+    let c = check_charge(src).await.expect("evaluates");
     assert_eq!(c, 13, "[[1,2]] element check is 13 phlo");
 }

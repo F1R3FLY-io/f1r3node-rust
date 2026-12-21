@@ -192,14 +192,20 @@ failing cases on F-typed-channel-leaves `c3276875`).
 stores the same bytes as the value through a hole.
 
 **Run-time checks** (TD-43/TD-44, now wired — TD-46; Q, G-4-element-check
-`20606d01`). The check is the `^elementGround` method (10 phlo) plus one
-`match steps` (1 phlo) per value visited below the top; the top value is not
-counted. Charges are **pinned** via the cost log, keyed on those two operation
-labels (no dependence on Q's `element_ground` module, so the pins compile on
-opt-T and are red until B+D+Q land):
-- a ground scalar in a ground-sorted hole: **11** phlo (10 + 1 kind match) —
-  `charge_scalar_hole_is_11`; the wrong-typed variant additionally names the
-  expected and found kinds (`e_wrong_type_in_int_hole_names_kinds`);
+`43dba20e`). There are two checks, by two methods: the **scalar kind** check
+`^scalarOfKind` (scalar_kind.rs) at a ground-sorted hole, and the **collection
+ground** walk `^elementGround` (element_ground.rs). Each costs a method dispatch
+(`method_call_cost = Cost::create(10, "method call")`) plus one `match steps`
+(1 phlo) per value visited below the top; the top value is not counted. The
+cost-log operation labels are the generic `"method call"` and `"match steps"`
+(the method NAME is in the program's `EMethod`, not the cost operation), so the
+pins key the cost on those two labels and assert the method name separately — no
+dependence on Q's modules, so they compile on opt-T and are red until B+D+Q
+land:
+- a ground scalar in a ground-sorted hole: the `^scalarOfKind` method +
+  1 kind match = **11** phlo — `charge_scalar_hole_is_11`; the wrong-typed
+  variant additionally names the expected and found kinds
+  (`e_wrong_type_in_int_hole_names_kinds`);
 - a flat list of 3 scalars `[1,2,3]`: **13** phlo (10 + 3 visits) —
   `charge_flat_list_of_three_is_13`;
 - a list holding one nested list of 2 `[[1,2]]`: **13** phlo (10 + (nested list
