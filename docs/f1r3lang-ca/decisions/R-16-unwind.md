@@ -100,6 +100,10 @@ Read, not run: in the exploratory path of my test it is not left set
 compiles without elaboration. The path that compiles with it is the
 execution of a block's deploy. I did not raise a panic on that path.
 
+Later: this was run and fixed in [R-17-elaborate](R-17-elaborate.md). The
+reading above is corrected there: block execution does not strand it, and
+the consequence is refusal, not a wrong deployer.
+
 Already guarded by a `Drop`: `NESTING` in `compiler/normalize.rs` and
 `EVALUATION_DEPTH` in `reduce.rs`.
 
