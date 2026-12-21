@@ -1,11 +1,16 @@
 use std::collections::HashMap;
 
+use casper::rust::errors::CasperError;
 use casper::rust::merging::block_index;
 use casper::rust::util::construct_deploy;
+use casper::rust::util::rholang::replay_failure::ReplayFailure;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
+use crypto::rust::private_key::PrivateKey;
+use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::rust::block_hash::BlockHash;
+use models::rust::casper::protocol::casper_message::{ProcessedDeploy, ProcessedSystemDeploy};
 use num_bigint::BigInt;
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::rho_type::RhoBigInt;
@@ -13,8 +18,99 @@ use rholang::rust::interpreter::system_processes::BlockData;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 
-use super::support::{block_hash, dag_with_children, index_block, merge_blocks, IndexedBlock};
+use super::support::{block_hash, dag_with_children, merge_blocks, IndexedBlock};
 use crate::util::rholang::resources::with_runtime_manager;
+
+async fn index_and_replay(
+    manager: &RuntimeManager,
+    base: &Bytes,
+    hash: BlockHash,
+    data: BlockData,
+    post: Bytes,
+    processed: Vec<ProcessedDeploy>,
+    system: Vec<ProcessedSystemDeploy>,
+) -> (IndexedBlock, IndexedBlock) {
+    assert!(manager.replay_cache.is_none());
+    let index = |state: &Bytes| {
+        let metadata = manager
+            .load_mergeable_channels(state, data.sender.bytes.clone(), data.seq_num)
+            .unwrap();
+        let chains = block_index::new(
+            &hash,
+            data.block_number,
+            &processed,
+            &system,
+            &Blake2b256Hash::from_bytes_prost(base),
+            &Blake2b256Hash::from_bytes_prost(state),
+            &manager.get_history_repo(),
+            &metadata,
+        )
+        .unwrap()
+        .deploy_chains;
+        let seeds = processed
+            .iter()
+            .map(|pd| {
+                (
+                    pd.deploy.sig.clone(),
+                    models::rust::deploy_seed::deploy_name_seed(&pd.deploy),
+                )
+            })
+            .collect();
+        IndexedBlock {
+            hash: hash.clone(),
+            number: data.block_number,
+            post_state: state.clone(),
+            chains,
+            seeds,
+        }
+    };
+    let played = index(&post);
+    let replayed = manager
+        .replay_compute_state(base, processed.clone(), system.clone(), &data, None, false)
+        .await
+        .unwrap();
+    assert_eq!(replayed, post);
+    (played, index(&replayed))
+}
+
+async fn sibling_indices(
+    manager: &RuntimeManager,
+    base: &Bytes,
+    key: PrivateKey,
+    sender: PublicKey,
+    shard_id: String,
+    hash: BlockHash,
+) -> (IndexedBlock, IndexedBlock) {
+    let sibling_deploy = construct_deploy::source_deploy(
+        "Nil".to_string(),
+        3,
+        Some(1_000),
+        Some(1.into()),
+        Some(key),
+        None,
+        Some(shard_id),
+    )
+    .unwrap();
+    let sibling_data = BlockData {
+        time_stamp: 3,
+        block_number: 1,
+        sender,
+        seq_num: 1,
+    };
+    let (post, deploys, system) = manager
+        .compute_state(
+            base,
+            vec![sibling_deploy],
+            vec![],
+            sibling_data.clone(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(deploys.len(), 1);
+    assert!(!deploys[0].is_failed);
+    index_and_replay(manager, base, hash, sibling_data, post, deploys, system).await
+}
 
 async fn balance(manager: &RuntimeManager, state: &Bytes, address: &str) -> Option<BigInt> {
     let term = format!(
@@ -49,18 +145,18 @@ async fn failed_precharge_effects_are_available_to_the_merge_index() {
         )
         .unwrap();
         let signature = deploy.sig.clone();
-        let sender = genesis.validator_pks()[0].clone();
+        let data = BlockData {
+            time_stamp: 1,
+            block_number: 1,
+            sender: genesis.validator_pks()[0].clone(),
+            seq_num: 1,
+        };
         let (post, processed, system) = manager
             .compute_state(
                 start,
                 vec![deploy],
                 vec![],
-                BlockData {
-                    time_stamp: 1,
-                    block_number: 1,
-                    sender: sender.clone(),
-                    seq_num: 1,
-                },
+                data.clone(),
                 Some(HashMap::new()),
             )
             .await
@@ -76,10 +172,59 @@ async fn failed_precharge_effects_are_available_to_the_merge_index() {
             "the failed precharge must leave effects for this fixture"
         );
         assert!(!processed[0].deploy_log.is_empty());
+        assert_eq!(processed[0].user_log, 0..0);
+        assert_eq!(processed[0].cost.cost, 0);
 
         let mergeable = manager
-            .load_mergeable_channels(&post, sender.bytes, 1)
+            .load_mergeable_channels(&post, data.sender.bytes.clone(), 1)
             .unwrap();
+        for invalid in [0..1, 1..1, 0..processed[0].deploy_log.len()] {
+            let mut changed = processed.clone();
+            changed[0].user_log = invalid;
+            assert!(matches!(
+                block_index::new(
+                    &block_hash(159),
+                    1,
+                    &changed,
+                    &system,
+                    &Blake2b256Hash::from_bytes_prost(start),
+                    &Blake2b256Hash::from_bytes_prost(&post),
+                    &manager.get_history_repo(),
+                    &mergeable,
+                ),
+                Err(CasperError::ReplayFailure(
+                    ReplayFailure::SearchMismatch { .. }
+                ))
+            ));
+            assert!(matches!(
+                manager
+                    .replay_compute_state(start, changed, system.clone(), &data, None, false)
+                    .await,
+                Err(CasperError::ReplayFailure(
+                    ReplayFailure::SearchMismatch { .. }
+                ))
+            ));
+        }
+        let mut wrong_cost = processed.clone();
+        wrong_cost[0].cost.cost = 1;
+        assert!(matches!(
+            manager
+                .replay_compute_state(start, wrong_cost, system.clone(), &data, None, false)
+                .await,
+            Err(CasperError::ReplayFailure(
+                ReplayFailure::ReplayCostMismatch { .. }
+            ))
+        ));
+        let mut wrong_status = processed.clone();
+        wrong_status[0].is_failed = false;
+        assert!(matches!(
+            manager
+                .replay_compute_state(start, wrong_status, system.clone(), &data, None, false)
+                .await,
+            Err(CasperError::ReplayFailure(
+                ReplayFailure::ReplayStatusMismatch { .. }
+            ))
+        ));
         let index = block_index::new(
             &block_hash(159),
             1,
@@ -106,7 +251,8 @@ async fn failed_precharge_effects_are_available_to_the_merge_index() {
 
 #[tokio::test]
 async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed() {
-    with_runtime_manager(|manager, genesis, genesis_block| async move {
+    with_runtime_manager(|mut manager, genesis, genesis_block| async move {
+        manager.replay_cache = None;
         let base = &genesis_block.body.state.post_state_hash;
         let genesis_hash = BlockHash::from(genesis_block.block_hash.to_vec());
         let validators = genesis.validator_pks();
@@ -152,16 +298,7 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
         let funding_sig = funding.sig.clone();
         let failed_sig = failed_charge.sig.clone();
         let deploys = vec![failed_charge, funding];
-        let seeds = deploys
-            .iter()
-            .map(|deploy| {
-                (
-                    deploy.sig.clone(),
-                    models::rust::deploy_seed::deploy_name_seed(deploy),
-                )
-            })
-            .collect();
-        let hash = block_hash(160);
+
         let block_data = BlockData {
             time_stamp: 2,
             block_number: 1,
@@ -172,18 +309,6 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
             .compute_state(base, deploys, vec![], block_data.clone(), None)
             .await
             .unwrap();
-        let replayed_parent = manager
-            .replay_compute_state(
-                base,
-                processed.clone(),
-                system.clone(),
-                &block_data,
-                None,
-                false,
-            )
-            .await
-            .unwrap();
-        assert_eq!(replayed_parent, post_state);
         assert_eq!(processed.len(), 2);
         let failed = processed
             .iter()
@@ -203,45 +328,23 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
             expected
         );
 
-        let metadata = manager
-            .load_mergeable_channels(&post_state, validators[0].bytes.clone(), 1)
-            .unwrap();
-        let index = block_index::new(
-            &hash,
-            1,
-            &processed,
-            &system,
-            &Blake2b256Hash::from_bytes_prost(base),
-            &Blake2b256Hash::from_bytes_prost(&post_state),
-            &manager.get_history_repo(),
-            &metadata,
-        )
-        .unwrap();
-        let funded = IndexedBlock {
-            hash,
-            number: 1,
-            post_state,
-            chains: index.deploy_chains,
-            seeds,
-        };
-
-        let sibling_deploy = construct_deploy::source_deploy(
-            "Nil".to_string(),
-            3,
-            Some(1_000),
-            Some(1.into()),
-            Some(genesis.genesis_vaults[1].0.clone()),
-            None,
-            Some(genesis_block.shard_id.clone()),
-        )
-        .unwrap();
-        let sibling = index_block(
+        let (funded, replayed_funded) = index_and_replay(
             &manager,
             base,
-            vec![sibling_deploy],
-            &validators[1],
+            block_hash(160),
+            block_data,
+            post_state,
+            processed,
+            system,
+        )
+        .await;
+        let (sibling, replayed_sibling) = sibling_indices(
+            &manager,
+            base,
+            genesis.genesis_vaults[1].0.clone(),
+            validators[1].clone(),
+            genesis_block.shard_id.clone(),
             block_hash(161),
-            1,
         )
         .await;
         assert_eq!(
@@ -254,7 +357,7 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
         let merged = merge_blocks(&manager, &dag, &genesis_hash, base, &branches, None);
         assert!(merged.rejected.is_empty());
         assert!(merged.applied.contains(&funding_sig));
-        assert!(merged.applied.contains(&failed_sig));
+        assert!(!merged.applied.contains(&failed_sig));
 
         let held = HashMap::from([(
             funded.seeds[&failed_sig].clone(),
@@ -282,7 +385,7 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
             expected
         );
 
-        let replay_branches = [&sibling, &funded];
+        let replay_branches = [&replayed_sibling, &replayed_funded];
         let replay_dag = dag_with_children(&genesis_hash, &replay_branches);
         let replay_merge = merge_blocks(
             &manager,
@@ -339,7 +442,8 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
 async fn user_execution_failure_fee_survives_merge() {
     const USER_CHANNEL: &str = "failed-user-deploy-rollback";
 
-    with_runtime_manager(|manager, genesis, genesis_block| async move {
+    with_runtime_manager(|mut manager, genesis, genesis_block| async move {
+        manager.replay_cache = None;
         let base = &genesis_block.body.state.post_state_hash;
         let genesis_hash = BlockHash::from(genesis_block.block_hash.to_vec());
         let validators = genesis.validator_pks();
@@ -360,10 +464,7 @@ async fn user_execution_failure_fee_survives_merge() {
         )
         .unwrap();
         let sig = failing.sig.clone();
-        let seeds = HashMap::from([(
-            failing.sig.clone(),
-            models::rust::deploy_seed::deploy_name_seed(&failing),
-        )]);
+
         let block_data = BlockData {
             time_stamp: 2,
             block_number: 1,
@@ -375,7 +476,7 @@ async fn user_execution_failure_fee_survives_merge() {
                 base,
                 vec![failing],
                 vec![],
-                block_data,
+                block_data.clone(),
                 Some(HashMap::new()),
             )
             .await
@@ -402,52 +503,56 @@ async fn user_execution_failure_fee_survives_merge() {
             "fixture: the failed deploy must be charged"
         );
 
-        let metadata = manager
-            .load_mergeable_channels(&post_state, validators[0].bytes.clone(), 1)
-            .unwrap();
-        let index = block_index::new(
-            &block_hash(170),
-            1,
-            &processed,
-            &system,
-            &Blake2b256Hash::from_bytes_prost(base),
-            &Blake2b256Hash::from_bytes_prost(&post_state),
-            &manager.get_history_repo(),
-            &metadata,
-        )
-        .unwrap();
-        let failed_block = IndexedBlock {
-            hash: block_hash(170),
-            number: 1,
-            post_state,
-            chains: index.deploy_chains,
-            seeds,
-        };
-        let sibling_deploy = construct_deploy::source_deploy(
-            "Nil".to_string(),
-            3,
-            Some(1_000),
-            Some(1.into()),
-            Some(genesis.genesis_vaults[1].0.clone()),
-            None,
-            Some(genesis_block.shard_id.clone()),
-        )
-        .unwrap();
-        let sibling = index_block(
+        let user = &processed[0].user_log;
+        let len = processed[0].deploy_log.len();
+        for invalid_range in [
+            0..0,
+            user.start - 1..user.end,
+            user.start..len,
+            user.start..len + 1,
+        ] {
+            let mut invalid = processed.clone();
+            invalid[0].user_log = invalid_range;
+            assert!(matches!(
+                manager
+                    .replay_compute_state(base, invalid, system.clone(), &block_data, None, false)
+                    .await,
+                Err(CasperError::ReplayFailure(
+                    ReplayFailure::SearchMismatch { .. }
+                ))
+            ));
+        }
+        let (failed_block, replayed_failed) = index_and_replay(
             &manager,
             base,
-            vec![sibling_deploy],
-            &validators[1],
+            block_hash(170),
+            block_data,
+            post_state,
+            processed,
+            system,
+        )
+        .await;
+        let (sibling, replayed_sibling) = sibling_indices(
+            &manager,
+            base,
+            genesis.genesis_vaults[1].0.clone(),
+            validators[1].clone(),
+            genesis_block.shard_id.clone(),
             block_hash(171),
-            1,
         )
         .await;
         let branches = [&failed_block, &sibling];
         let dag = dag_with_children(&genesis_hash, &branches);
         let merged = merge_blocks(&manager, &dag, &genesis_hash, base, &branches, None);
+        let reversed = [&replayed_sibling, &replayed_failed];
+        let replayed = merge_blocks(&manager, &dag, &genesis_hash, base, &reversed, None);
+        assert_eq!(replayed.state, merged.state);
+        assert_eq!(replayed.applied, merged.applied);
+        assert_eq!(replayed.rejected, merged.rejected);
         let merged_balance = balance(&manager, &merged.state, &deployer).await;
         assert_eq!(merged_balance, post_balance);
-        assert!(merged.applied.contains(&sig));
+        assert!(!merged.applied.contains(&sig));
+        assert!(!merged.rejected.contains(&sig));
         assert!(
             super::support::channel_values(&manager, &merged.state, USER_CHANNEL)
                 .await

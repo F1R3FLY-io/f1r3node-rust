@@ -247,6 +247,9 @@ impl ReplayRuntimeOps {
         with_cost_accounting: bool,
         processed_deploy: &ProcessedDeploy,
     ) -> Result<NumberChannelsEndVal, CasperError> {
+        if with_cost_accounting {
+            system_deploy_util::validate_failed_deploy_log(processed_deploy)?;
+        }
         // Per-deploy filesystem RAII guard mirrors the play-side
         // `process_deploy` bracket.  Replay must sweep the same per-
         // deploy state so a mid-replay failure doesn't leak locks,

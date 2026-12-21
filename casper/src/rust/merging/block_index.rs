@@ -20,6 +20,7 @@ use crate::rust::metrics_constants::{
     BLOCK_INDEX_CREATED_CELL_LINK_METRIC, MERGING_METRICS_SOURCE,
 };
 use crate::rust::util::event_converter;
+use crate::rust::util::rholang::system_deploy_util::validate_failed_deploy_log;
 
 #[derive(Clone)]
 pub struct BlockIndex {
@@ -137,7 +138,12 @@ pub fn new(
         .collect();
 
     let mut usr_deploy_indices = Vec::new();
+    let mut failed_deploys = HashSet::new();
     for (deploy, merge_chs) in usr_deploys_with_mergeable {
+        validate_failed_deploy_log(deploy)?;
+        if deploy.is_failed {
+            failed_deploys.insert(&deploy.deploy.sig);
+        }
         // A failed deploy rolls back its user events but keeps cost accounting effects.
         let persisted;
         let events = if deploy.is_failed && !deploy.user_log.is_empty() {
@@ -260,7 +266,7 @@ pub fn new(
     // Convert deploy chains to DeployChainIndex
     let mut deploy_chain_indices = Vec::new();
     for deploy_chain in deploy_chains.0.iter() {
-        let chain_index = DeployChainIndex::new(
+        let mut chain_index = DeployChainIndex::new(
             deploy_chain,
             pre_state_hash,
             post_state_hash,
@@ -270,6 +276,12 @@ pub fn new(
             deploy_windows.clone(),
         )
         .map_err(|e| CasperError::HistoryError(e))?;
+        chain_index.failed_deploys = deploy_chain
+            .0
+            .iter()
+            .filter(|deploy| failed_deploys.contains(&deploy.deploy_id))
+            .map(|deploy| deploy.deploy_id.clone())
+            .collect();
         deploy_chain_indices.push(chain_index);
     }
 

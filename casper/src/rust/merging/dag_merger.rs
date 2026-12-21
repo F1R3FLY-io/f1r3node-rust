@@ -2071,17 +2071,12 @@ pub fn merge(
         }
     }
 
-    // The user sigs whose chains survived every rejection pass and are
-    // about to be APPLIED into the merged state. Returned to the caller:
-    // these effects are in the merged pre-state, so a deploy among them
-    // must not ALSO be executed fresh on top of it.
     let applied_user_sigs: HashSet<Bytes> = resolved
         .to_merge
         .iter()
         .flat_map(|branch| branch.0.iter())
-        .flat_map(|chain| chain.deploys_with_cost.0.iter())
-        .filter(|deploy| !is_system_deploy_id(&deploy.deploy_id))
-        .map(|deploy| deploy.deploy_id.clone())
+        .flat_map(DeployChainIndex::successful_user_sigs)
+        .cloned()
         .collect();
 
     // Combine surviving diffs and apply to the LFB post-state.
