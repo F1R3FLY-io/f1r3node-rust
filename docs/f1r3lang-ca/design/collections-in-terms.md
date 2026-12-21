@@ -8,7 +8,10 @@ written from reading mettail-rust at `caba9e1`, the node at integration
 
 ## Open for Meredith
 
-Nothing in this part.
+The note is written to this; it is not ruled.
+
+1. **A collection is ground by its sort, and an element that is a theory
+   term must itself be ground or the deploy fails.** Section 7.
 
 ## 1. The rulings this note is written to
 
@@ -224,41 +227,55 @@ tests allowed.
 a collection in a term is the rho collection, and a set or a map is in
 rholang's own order.
 
-**From Session R** (G-1-ground-leaves, "telling the kinds of child
-apart"), read and not run by Session D:
+**Telling the kinds of child apart** (Session R, G-1-ground-leaves; read
+and not run by Session D). A child of a node is told by its `Par` alone:
+a scalar is one ground expression; a term's own node is an `EList` whose
+head is a tag of this theory; a collection is any other `EList`, or an
+`ETuple`, `ESet`, `EMap`, path map or zipper.
 
-- A child is told by its `Par` alone: a scalar is one ground expression;
-  a term's own node is an `EList` whose head is a tag of this theory; a
-  collection is any other `EList`, or an `ETuple`, `ESet`, `EMap`, path
-  map or zipper.
-- That rule holds only while a bare unforgeable name is never a child.
-  A process leaf would break it, since a process can be anything,
-  including a scalar, a list or a bare name.
-- **R recommends wrapping a process leaf** in a node with a reserved
-  label, `EList[tag(^proc/1), P]`. A reader stops at the label and never
-  looks inside `P`. The cost is one tag for each process leaf.
+**A process at a position of sort `F1r3langProc` is wrapped** in a node
+with a reserved label, `EList[tag(^proc/1), P]` (R's proposal, accepted
+by the manager). A reader stops at the label and never looks inside `P`.
+The wrapper is in the template, around the hole's variable, so it can be
+applied only where the position's sort is `F1r3langProc`.
 
-This note adopts R's wrapper as the proposal. It bends "the rho value
-itself" for the process alone, and it is why: without it a process leaf
-cannot be told from the other 21 kinds.
+**A process that is an element of a collection is stored bare** (R's
+objection 7.1). At an element position the sort is `F1r3langTerm`; a
+hole there may name a variable of unknown kind, so the template cannot
+know to wrap, and a whole collection through one hole is a rho collection
+that nobody walks.
 
-**Three points R asks this note to rule; they are put to the manager:**
+**So a collection is not looked into below its top by the term's
+readers** (objection 7.2). Inside a collection the element `7` may be the
+scalar or the process `7`, and a list that starts with this theory's tag
+may be a term or a process that holds one. The rule for telling kinds
+apart holds for a node's children and not for a collection's elements.
+The checker already treats a collection so (`Term::Other`).
 
-1. A send evaluates the expressions of its data. The process `1 + 2` in a
-   term is stored as `3`. So "opaque" means the term's readers do not
-   look inside, and does not mean kept as written.
-2. Two process leaves are the same when the two `Par`s are the same after
-   sorting. That is identity of syntax, not an equivalence of processes.
-3. In a term pattern a process leaf is only ever a hole or a closed
-   process. Session D recommends this; R leaves it open.
+**The ground bit of a collection** (awaiting Meredith's word, top;
+objection 7.3). A collection is ground by its sort, known when the term
+is compiled, as a scalar hole is in G-1. Walking the collection to find
+out cannot be done soundly, by the paragraph above. The cost of "ground
+by sort" alone is that a term taken from under a binder and put in a
+collection would sit under a parent marked ground; so an element that is
+a theory term must itself be ground, or the deploy fails. Where that
+test is made and what it is charged are not designed here: it is a
+run-time test over the elements that are this theory's terms, and by the
+paragraph above an element cannot always be told to be one.
 
-**Where a collection's ground bit is kept** is open in G-1: a rho list
-has no marker slot, and a collection is ground only when every element
-is. mettail also has a marked form for a collection
-(`^collection/1/<kind>`) that the node does not call. With the ruling
-above the bare rho collection is the stored form; the ground bit then has
-to be worked out by walking the collection, or a hole bound to a
-collection reads as not ground. Sessions R and C.
+**What "opaque" means for a process.** An earlier draft asked whether a
+process in a term is kept as written. R ran it (objection 7.4): a process
+enters only through a hole, so it is a value a variable already holds,
+and storing the term changes nothing in it. `["y"!(1 + 2)]` built from a
+received process keeps the expression; what was evaluated was evaluated
+when the value was first sent.
+
+- **Two process leaves are the same** when the two `Par`s are the same
+  after sorting. That is identity of syntax, not an equivalence of
+  processes. R has no objection.
+- **In a term pattern a process is only ever a hole**, and the hole
+  binds. A process has no written form in a term, so a closed process
+  cannot be written in a pattern (objection 7.6).
 
 **Not designed here:** charging for parsing, storing and matching a
 collection (Session C); the driver's lexer for the new tokens

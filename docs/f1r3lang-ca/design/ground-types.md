@@ -4,20 +4,19 @@ Session D, 21 December 2026. A design note; nothing here is built by
 Session D. Part 3 is `collections-in-terms.md` beside this file. Written
 from mettail-rust at `caba9e1`, the node at integration `1bd3114c9`,
 rholang-rs at `360a286` (the revision the node pins), Session R's
-`f1r3lang-ca/G-1-ground-leaves` at `6817cfe0f` and Session S's
-`f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was run.
+`f1r3lang-ca/G-1-ground-leaves` (its objections at `161a731e7`) and
+Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was run.
 
 ## Open for Meredith
 
-Nothing awaits a ruling. One consequence of ruling 2 below is for the
-manager to act on, and is stated here so that it is not missed:
+The note is written to each of these; neither is ruled.
 
-- **RegexNullable does not install under the collision ruling.** It
-  declares `Bool = bool` and gives `Bool` two constructors of its own
-  (`BFalse`, `BTrue`). That is a ground type's name with a different
-  meaning, so it is refused at install by name. The other five theories
-  declare no ground name and install as before. Section 7 has the table
-  and what RegexNullable must change.
+1. **Any sort with a rholang carrier is stored as the rho value and is an
+   alias of the ground sort.** From Session R's objection 6.3. Section 6
+   is written to it. It has a consequence for the sort RegexNullable was
+   just renamed to; see section 7.
+2. In part 3: **a collection is ground by its sort, and an element that
+   is a theory term must itself be ground or the deploy fails.**
 
 ## 1. The rulings this note is written to
 
@@ -36,6 +35,15 @@ All of 21 December 2026.
 - A bare ground value as the whole term on a typed channel is refused by
   name. The top of a term on a typed channel is a constructor of the
   theory.
+- **The kind of a scalar comes from the literal as rholang reads it; the
+  position only checks it.** A bare `7` at an `Int32` position is a type
+  error; one writes `7i32`.
+
+Accepted by the manager from earlier drafts of this note: rholang's type
+names as sort names; a ground sort enters a theory's core only when the
+theory mentions it; no widening; floats compared by stored bits; Session
+R's wrapper for a process; `Carrier::Extern` with one fixed name for
+`Uri`, which R accepts.
 - Ground types are available to every theory without declaration.
 - A ground value is stored in a term as the rho value itself.
 - A value of the wrong type in a ground-sorted hole fails the deploy
@@ -159,50 +167,67 @@ mettail's carrier names are those of `decode_carrier` in
 (`Integer` for every width); the width is kept beside it as a
 `NativeType`.
 
-| ground sort | mettail carrier | native type | decoded value |
-| --- | --- | --- | --- |
-| `Bool` | `bool` | `Bool` | `Boolean` |
-| `Int` | `i64` | `Int64` | `Integer` |
-| `String` | `String` | `Str` | `Text`, unquoted |
-| `Uri` | none today; see below | | `Text` |
-| `ByteArray` | `Bytes` | | `Bytes` |
-| `Int32` | `i32` | `Int32` | `Integer` |
-| `UInt8` | `u8` | `UInt8` | `Integer` |
-| `UInt16` | `u16` | `UInt16` | `Integer` |
-| `UInt32` | `u32` | `UInt32` | `Integer` |
-| `UInt64` | `u64` | `UInt64` | `Integer` |
-| `BigInt` | `BigInt` | `CanonicalBigInt` | `BigInt` |
-| `BigRat` | `BigRat` | `CanonicalBigRat` | `BigRat` |
-| `FixedPoint` | `Fixed` | `CanonicalFixedPoint` | `FixedPoint` |
-| `Float64` | `f64` | `Float64` | none today; see below |
-| `Float32` | `f32` | `Float32` | none today |
+| ground sort | mettail carrier | native type |
+| --- | --- | --- |
+| `Bool` | `bool` | `Bool` |
+| `Int` | `i64` | `Int64` |
+| `String` | `String` | `Str` |
+| `Uri` | `Carrier::Extern`, one fixed name | |
+| `ByteArray` | `Bytes` | |
+| `Int32` | `i32` | `Int32` |
+| `UInt8` | `u8` | `UInt8` |
+| `UInt16` | `u16` | `UInt16` |
+| `UInt32` | `u32` | `UInt32` |
+| `UInt64` | `u64` | `UInt64` |
+| `BigInt` | `BigInt` | `CanonicalBigInt` |
+| `BigRat` | `BigRat` | `CanonicalBigRat` |
+| `FixedPoint` | `Fixed` | `CanonicalFixedPoint` |
+| `Float64` | `f64` | `Float64` |
+| `Float32` | `f32` | `Float32` |
 
-- **The kind of a leaf comes from the sort of its position.** A decoded
-  integer carries no width (G-1, open point 3). The node writes the rho
-  value of the position's ground sort: a decoded 7 at an `Int32` position
-  is `g_int32`, at a `UInt8` position `g_uint8`. The range check is made
-  against the sort's native type at parse time.
-- **The written form must agree with the sort.** `7` at an `Int32`
-  position is refused when the term is compiled; it is written `7i32`.
-  This is "as rholang writes it" and it is what makes a written value and
-  a value through a hole the same bytes.
-- **The Uri carrier.** mettail has none. Recommendation:
-  `Carrier::Extern` with one fixed name for it, a literal token with the
-  backquote pattern and the text decoder. It needs no new variant in the
-  core's carrier type, and it is the mechanism the process sort uses. The
-  other choice is a new builtin carrier, which is cleaner to read and
-  changes the core's type.
-- **Floats have no decoded value in mettail.** `DynamicValue` has no
-  float. Either one is added, or the float token is decoded as text and
-  the node parses it with rholang's own rule. Recommendation: the second,
-  so that one function decides the bits.
+**One mechanism for the value** (ruled; Session R's objection 6.2).
+
+1. The parse delivers the literal's text. Every scalar token is decoded
+   as text; mettail's integer and Boolean decoders are not used for a
+   ground sort, and no float value is needed in mettail.
+2. The node makes the rho value from that text with rholang's own rules:
+   the range checks, the refused widths, the fixed-point cut and the
+   float rule of sections 3 and 4 are rholang's code and are not written
+   a second time.
+3. The node refuses by name when the value's kind is not the position's
+   sort, by the table of section 8. `7` at an `Int32` position is that
+   refusal, when the term is compiled.
+
+So a written value and a value through a hole are the same bytes by
+construction: one function makes both.
+
+- **A cost.** `normalize_ground` takes a parsed rholang node and not text
+  (`ground_normalize_matcher.rs`, line 11). Either the literal's text
+  goes through the rholang parser first, or the functions under it
+  (`parse_int_literal` and the others) are given an entry that takes
+  text. Recommendation: the second; it is small and adds no parse.
+- **The writer becomes directed by the theory.** G-1's writer works from
+  a leaf's label alone and makes any integer that fits a `g_int`
+  (objection 6.1). With the rule above the leaf already is the rho value
+  when the writer sees it, so the writer no longer chooses a kind. The
+  checker's own writer (`reflect_term`, Session S) has to write the same
+  form.
+- **The ground test goes by the sort's name** (objection 6.4). G-1 knows
+  a hole is ground when its sort's carrier is a builtin one. `Uri` and
+  `F1r3langProc` are under `Carrier::Extern`, so the test becomes "the
+  sort is a ground sort".
 - **Carriers that are not rholang's** (`i8`, `i16`, `i128`, `isize`,
   `u128`, `usize`) stay available only by explicit declaration
   (`noadmit Small = i8;`). They are not ground sorts, have no rho value
-  to be stored as, and keep today's stored form.
-- **A rholang carrier under another name** (RegexNullable's
-  `noadmit Scalar = String;`) is read as a sort of the theory with that
-  carrier, as today. It is not the ground sort `String`.
+  to be stored as, and keep today's labelled leaf.
+- **A rholang carrier under another name** (awaiting Meredith's word,
+  top). A sort declared with one of rholang's carriers, such as
+  RegexNullable's `noadmit Scalar = String;`, is stored as the rho value
+  of that carrier and is an alias of the ground sort: `"ab"` at a
+  `Scalar` position and at a `String` position are the same bytes. An
+  earlier draft kept such a sort's present labelled leaf; R's objection
+  6.3 is right that this gives one value two stored forms and makes
+  every reader keep both.
 
 ## 7. Names a theory declares
 
@@ -227,6 +252,21 @@ Like the admission refusals, the text is compared on replay.
 
 This is by reading the six theory texts. Nothing is built, so no install
 was run under the ruling.
+
+**Done for RegexNullable** on `f1r3lang-ca/G-3-regex-sort` (node
+`ef81e4db3`, mettail `6cc8ebd`): the sort is renamed `Flag`, with `yes`
+and `no` as its constructors, and the carrier kept (`noadmit Flag =
+bool;`). The same in the `Frames` theory of `f1r3lang_ddl_stored_value`.
+
+**The alias reading at the top would refuse that rename as it stands.**
+If a sort with a rholang carrier is an alias of the ground sort, then
+`Flag = bool` is `Bool` under another name, and `BFalse` and `BTrue` are
+again constructors of a ground sort. `Flag` then has to lose its carrier
+(`noadmit Flag;`). Measured for RegexNullable: 72 states, 100 kernel
+items, 4,673 set unions and a table of 5,222 bytes, against 73, 101,
+4,688 and 5,338 today; two fewer tokens (`true` and `false`). The
+recorded counts of the admitted theories would move with it. G-3 is not
+changed for this until the alias reading is ruled.
 
 **RegexNullable.** Its `Bool` has the ground carrier and two constructors
 of its own, `BFalse . |- "no" : Bool` and `BTrue . |- "yes" : Bool`, and
@@ -277,20 +317,37 @@ does not widen between these either.
 
 **A value through a hole and the same value written give identical
 stored bytes.** For a hole it is the bare rho value, unchanged. For a
-written literal it is what rholang's normalizer makes of the same text.
-That holds only if:
+written literal it is what rholang's rules make of the same text
+(section 6). That leaves one condition: a value made at run time must
+have the encoding the normalizer gives the same number.
 
-1. the term's literal is normalized by the same rules as rholang's
-   (recommendation: the same function, `normalize_ground`);
-2. a value made at run time has one encoding. `g_big_int` is "big-endian
-   two's complement": a value from arithmetic must be as short as the
-   normalizer's. `g_big_rat` must be in lowest terms with a positive
-   denominator. Session D did not check what the reducer produces.
+**That condition was run, twice.**
+
+- **Session R** (objection 8.1; an uncommitted probe on a runtime): 39
+  pairs, each side sent on a channel and the stored bytes compared.
+  `BigInt` under `+ - * / %` and negation, 14 pairs; `BigRat` under
+  `+ - * /`, 11; `FixedPoint` under `+ - *` and negation, 7; `Int`,
+  `Int32` and `UInt8`, 3; `Float64`, 4. All the same bytes, except that
+  `-0.0f64` and `0.0f64` differ, written or made, as section 11 intends.
+- **Session D** (`rholang/tests/numeric_one_encoding.rs` on this branch):
+  for 24 numbers across byte boundaries and both signs, to 2^128, the
+  normalizer's bytes for the big-integer literal and for the rational
+  literal equal the bytes of the function with which the reducer writes
+  every big integer (`bigint_to_bytes`). 48 comparisons, all equal. That
+  the reducer's arithmetic goes through that function is by reading.
+
+**Not run by either:** `FixedPoint` division and operands of two scales;
+the conversion methods; a value from a system process. Nothing checks
+that a `g_big_int` is in its shortest form when two are matched; the
+matcher compares bytes. So the claim rests on every producer being
+canonical, and the two runs cover literals and the arithmetic operators.
 
 **Tests this needs**, one for each of the 15: the stored bytes of a term
 with the literal written equal those of the same term with a hole bound
 to the value; and for `BigInt`, `BigRat` and `FixedPoint`, the same with
-the value made by arithmetic.
+the value made by arithmetic. They cannot be written until a parser
+delivers a literal and rule 4 admits a rho value in a hole (objection
+8.4); G-1's golden bytes are the hole side of each.
 
 ## 9. The three caps
 
@@ -316,7 +373,14 @@ six theories as it is, and with 15 scalar sorts declared and unused
 - With a bare ground value refused as a whole term (section 5), a ground
   sort needs no start state, so the cost of one that is used will be
   below the 4, 4 and 10 measured here, which include a start state.
-- Not measured: a ground sort that a production uses; the element sort
+- **A ground sort that a production uses**, run on Monoid with the sorts
+  declared: one production `"l(" n ")"` with one argument of the sort
+  adds 3 states, 3 kernel items and 16 set unions to the 4, 4 and 10 of
+  the sort itself; a second argument of the same sort in that production
+  adds 2, 2 and 8 more. With all 15 sorts each used by one such
+  production, Monoid has 114 states, 114 kernel items and 424 set
+  unions; with each used twice in its production, 144, 144 and 544.
+- Not measured: the element sort
   and the collections of part 3, which add productions; `Uri`, for which
   a string carrier stood in.
 
@@ -357,15 +421,18 @@ with an infix `-` over that sort.
 
 ## 12. What was run and what was read
 
-- **Run by Session D, 21 December**: the counts of section 9 (a scratch
-  test in `mettail-lalr`, not kept); earlier the same day, that `true`
+- **Run by Session D, 21 December**: the counts of section 9 and the
+  counts for `Flag` without a carrier in section 7 (scratch tests in
+  `mettail-lalr`, not kept); `numeric_one_encoding`, 2 tests, kept on
+  this branch; earlier the same day, that `true`
   and `false` parse to one unit leaf and that integer and string literals
   are refused at the lexer.
 - **Read**: `grammar.js`, `RhoTypes.proto`, `ground_normalize_matcher.rs`,
   mettail's `schema.rs`, `core.rs` and `native_type.rs`, G-1-ground-leaves
   and G-2-rule-4. Nothing of G-1 was run by Session D.
-- **Not checked**: what the reducer produces for a big integer or a
-  rational made by arithmetic; any float under a where-condition.
+- **Run by Session R, not by Session D**: the 39 pairs of section 8.
+- **Not checked**: any float under a where-condition; the producers
+  listed as not run in section 8.
 
 ## 13. Part 3
 
