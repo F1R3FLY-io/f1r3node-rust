@@ -17,10 +17,10 @@ Issue #1393: on protocol 7, admission accepted a deploy whose term costs more ph
 
 ## Change
 
-- `admit_deploy` in `casper/src/rust/engine/multi_parent_casper/block_admission.rs` calls `parsing_cost_refusal` after the shard phlo cap check.
+- `admit_deploy` in `casper/src/rust/engine/multi_parent_casper/block_admission.rs` calls `parsing_cost_refusal` after the shard phlo cap check, the duplicate checks, and the eviction check. The call is before the pool capacity check, the parser, and the pool write.
 - `parsing_cost_refusal` compares `parsing_cost(term)` with the phlo limit of the deploy:
   - If the cost is more than the limit, admission refuses the deploy with a `ParsingError` whose text starts with `phlo_limit_below_parsing_cost:`. The text gives the cost and the limit.
-  - If the cost is also more than the shard maximum phlo limit, the text tells the sender to split the term. Otherwise, it tells the sender which phlo limit to set.
+  - If the cost is also more than the shard maximum phlo limit, the text tells the sender to split the term. If the cost equals the maximum, the text says that the maximum covers parsing and leaves no phlo for execution. Otherwise, it tells the sender which phlo limit to set.
 - The check uses the same function that the interpreter charges, so admission and execution use the same cost.
 - The change reuses `DeployError::ParsingError`, so the HTTP API returns 400 `rholang_bad_term`. `casper/src/rust/casper.rs` does not change.
 - `multi_parent_casper_should_fail_when_deploying_with_insufficient_phlos` in `casper/tests/batch1/multi_parent_casper_deploy_spec.rs` used the term `Nil` with phlo limit 1. Admission now refuses that deploy before it reaches a block. The test now uses a term that the phlo limit can parse and that runs out of phlo during execution.
@@ -29,8 +29,9 @@ Issue #1393: on protocol 7, admission accepted a deploy whose term costs more ph
 
 - Unit tests in `block_admission.rs`:
   - `admission_refuses_a_term_that_its_phlo_limit_cannot_parse`
+  - `a_parsing_cost_equal_to_the_cap_gets_advice_that_the_cap_allows`
   - `parsing_cost_refusal_counts_bytes_not_characters`
-- Regression test in `casper/tests/multi_node/v6_order_then_execute.rs`: `a_deploy_that_cannot_pay_for_parsing_its_term_is_refused_at_admission`.
+- Regression tests in `casper/tests/multi_node/v6_order_then_execute.rs`: `a_deploy_that_cannot_pay_for_parsing_its_term_is_refused_at_admission` and `a_known_deploy_that_cannot_pay_for_parsing_keeps_its_duplicate_and_eviction_answers`.
 
 Mutation checks. Each mutant was applied to the source, the tests were run, and the source was restored and compared with `cmp`:
 
@@ -51,6 +52,26 @@ Mutation checks. Each mutant was applied to the source, the tests were run, and 
 | `cargo test -p casper --test mod` with 48 threads | 1485 passed, 23 ignored, 2 failed |
 
 The 2 failures of the full run are `api::state_query_reads_spec::state_query_reads_the_verified_body_once` and `api::state_query_reads_spec::state_query_preserves_target_errors_and_busy_precedence`. All 4 tests of `api::state_query_reads_spec` pass when they run alone with 2 threads. The change does not touch the state query path.
+
+## Review changes, 2026-12-21
+
+The review of the pull request found 3 problems. This section records the changes and the checks that ran after them.
+
+- The check ran before the duplicate checks and the eviction check. A deploy that the node already knew got HTTP 400 `rholang_bad_term` in place of HTTP 409 `duplicate_deploy`. The check now runs after them.
+- When the parsing cost equals the shard maximum phlo limit, the advice asked for a limit above the maximum. The text for this case is now separate.
+- The gate rule of the claim counted each refusal of an affordable term. It now counts only a refusal for the parsing cost. The formal statement now separates the deploys that the node already knows.
+
+One mutant restored both earlier behaviors: the check before the duplicate checks, and no separate text for equality. The 2 new tests and `a_deploy_that_cannot_pay_for_parsing_its_term_is_refused_at_admission` fail on it.
+
+| Command | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy -p casper --all-targets -- -D warnings` | Clean |
+| `cargo test -p casper --lib` | 1058 passed, 1 ignored |
+| `cargo test -p node --lib` | 518 passed |
+| `cargo test -p casper --test mod` filtered to `batch1::multi_parent_casper_deploy_spec`, `multi_node::mempool_eviction`, and the tests of `multi_node::v6_order_then_execute` whose names start with `a_` | 33 passed |
+
+The full `cargo test -p casper --test mod` run was not repeated after these changes.
 
 ## Evidence tier
 

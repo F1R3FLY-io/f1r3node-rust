@@ -392,11 +392,69 @@ async fn a_deploy_that_cannot_pay_for_parsing_its_term_is_refused_at_admission()
     );
     assert!(reason.contains("split it"), "{reason}");
 
+    let at_cap = padded(DEFAULT_DEMAND_CAP as usize);
+    let reason = refusal(
+        node.casper
+            .deploy(offer(4, at_cap.clone(), DEFAULT_DEMAND_CAP - 1), None)
+            .unwrap(),
+    );
+    assert!(reason.contains("leaves no phlo for execution"), "{reason}");
+    assert!(matches!(
+        node.casper
+            .deploy(offer(5, at_cap, DEFAULT_DEMAND_CAP), None)
+            .unwrap(),
+        Either::Right(_)
+    ));
+
     assert!(matches!(
         node.casper
             .deploy(offer(3, padded(2_000), 100_000), None)
             .unwrap(),
         Either::Right(_)
+    ));
+}
+
+#[tokio::test]
+async fn a_known_deploy_that_cannot_pay_for_parsing_keeps_its_duplicate_and_eviction_answers() {
+    use block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction;
+    use casper::rust::casper::{Casper, DeployError, MultiParentCasper};
+    use rspace_plus_plus::rspace::history::Either;
+
+    let genesis = genesis().await;
+    let deploys = Deploys::new(&genesis);
+    let node = TestNode::create_v6_network_with_block_deploys(genesis, 1, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    let term = "Nil // accepted before the parsing-cost check".to_string();
+    let phlo_limit = term.len() as i64 - 1;
+    let known = construct_deploy::source_deploy(
+        term,
+        deploys.now + 1,
+        Some(phlo_limit),
+        None,
+        None,
+        None,
+        Some(deploys.shard_id.clone()),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        node.casper.deploy(known.clone(), None).unwrap(),
+        Either::Left(DeployError::ParsingError(_))
+    ));
+    node.deploy_storage.add(vec![known.clone()]).unwrap();
+    assert!(matches!(
+        node.casper.deploy(known.clone(), None).unwrap(),
+        Either::Left(DeployError::DuplicateDeploy(id)) if id == known.sig.to_vec()
+    ));
+    assert_eq!(
+        node.casper.evict_pending_deploy(&known.sig, None).unwrap(),
+        MempoolEviction::Removed
+    );
+    assert!(matches!(
+        node.casper.deploy(known, None).unwrap(),
+        Either::Left(DeployError::Evicted)
     ));
 }
 
