@@ -1,0 +1,239 @@
+# G-1-ground-leaves decisions
+
+Base: `f1r3lang-ca/integration` at `1bd3114c`, mettail at `caba9e1`.
+Session R. For review; Session D merges and owns `ground-types.md`.
+
+This file cites no Glossary anchors. The STE Check and the reference
+checker were not run.
+
+## What was built
+
+A ground scalar leaf of a stored term is the bare rho value in the child
+position. Thirteen kinds: `GBool`, `GInt`, `GString`, `GUri`, `GByteArray`,
+`g_int32`, `g_uint8`, `g_uint16`, `g_uint32`, `g_uint64`, `g_big_int`,
+`g_big_rat`, `g_fixed_point`, `g_double`, `g_float32`.
+
+| part | where | change |
+|---|---|---|
+| the scalar kinds, the node writer, the leaf rewrite | `f1r3lang_ground.rs` (new) | `is_scalar`, `node`, `written`, `scalar_term`, `term_scalar`, `scalar_leaves` |
+| writer, stored values | `f1r3lang_ddl.rs`, `reflect_stored_value` | the leaf rewrite runs on what mettail's writer returns |
+| writer, receive patterns | `f1r3lang_ddl.rs`, `reflect_receive_pattern` | the same, on the pattern |
+| reader | `f1r3lang_oslf.rs`, `stored_term` | a bare scalar child reads as a literal |
+| ground marker, compile time | `theory_check.rs`, `Rewrite` | a bare scalar child is ground; a hole whose sort has a builtin carrier is ground |
+
+**The leaf rewrite.** mettail's writer still makes the list. Where a child
+is the one-element list `[tag(^dynamic-..)]` of this theory and the label
+decodes as a Boolean, an integer that fits `GInt`, a text, a big integer,
+a big rational or a fixed-point number, the rewrite puts the rho value in
+its place. A term with no such leaf is returned untouched, the same `Par`.
+The unit label, the binder labels and an integer wider than `GInt` are
+left as they are.
+
+**The reader.** `Bool`, `Int` and `String` read as the checker's three
+literals. The other ten read as `Term::Other` with a kind word (`uri`,
+`bytes`, `int32`, `uint8`, `uint16`, `uint32`, `uint64`, `bigint`,
+`bigrat`, `fixedpoint`, `double`, `float32`) and the value, so that
+`written` gives back the same bytes. `stored_term` still reads the old
+labelled leaf.
+
+**The ground marker.** No change to the expression a node above a hole
+carries. A hole whose sort has a builtin carrier is known to be ground
+when the term is compiled, so it adds nothing to that expression, and a
+term whose only holes are of builtin sorts carries the plain `^gnd`
+marker. This is why the expression is not touched: it takes
+`slice(1, 2)` of the value, which is not defined for a Boolean.
+
+**In the child position only.** A bare scalar that is the whole value is
+not read as a term, and a literal leaf that is the whole term keeps its
+present form. Two tests of the checker hold a bare rho string to be "not
+a term"; they pass unchanged. See open point 1.
+
+## Tests
+
+`rholang/tests/f1r3lang_ground_leaves.rs`, 7 tests:
+
+- `golden_stored_bytes_for_each_scalar`: the bytes of `[Lit, ^gnd, v]` for
+  16 values of the 13 kinds, under a fixed theory label, built with
+  `node`.
+- `every_scalar_is_a_ground_child_and_reads_back_to_the_same_bytes`:
+  through `stored_term` and back through `written`, one at a time and all
+  under one node; a variable child makes the node and the node above it
+  not ground.
+- `true_and_false_are_different_stored_terms`.
+- `terms_with_no_builtin_are_unchanged_byte_for_byte`: Monoid, Frames
+  (the regex frames) and Binders terms; stored value and receive pattern
+  against mettail's writer called directly; `written` after `stored_term`
+  gives mettail's bytes.
+- `a_literal_leaf_from_a_parse_is_written_as_the_rho_value`: ground terms
+  built with the labels a parse would deliver.
+- `a_receive_on_true_does_not_consume_false_and_the_other_way_round`: on
+  a runtime, four pairs of stored value and pattern.
+- `a_term_rebuilt_from_a_hole_of_a_builtin_sort_is_stored_ground`: on a
+  runtime, from source, `for (@Lits:E`flag(${b})` <- s)
+  { out!(Lits:E`(flag(${b}),flag(no))`) }`; the stored result is
+  `[Both, ^gnd, [Flag, ^gnd, true], [Flag, ^gnd, [BNo, ^gnd]]]` and reads
+  back.
+
+No parser delivers a scalar yet, so the term values are built directly.
+
+Run on the branch, feature `f1r3lang-ddl`, all passing:
+`f1r3lang_ground_leaves` 7, `f1r3lang_ddl_stored_value` 14,
+`f1r3lang_holes` 10, `f1r3lang_oslf` 9, `f1r3lang_ddl` 5,
+`f1r3lang_where_e2e` 18, `f1r3lang_where_binders` 5,
+`f1r3lang_theory_install` 21, `f1r3lang_admission` 7,
+`f1r3lang_unwind_spec` 2, `f1r3lang_parse_limits` 7, `sort_check_spec` 39,
+`theory_check_spec` 33, `where_condition_spec` 8; 7 library tests matching
+`f1r3lang`, `theory_check`, `where_check` or `sort_check`; in the casper
+crate, `--test mod` filtered by `f1r3lang`, 10. `cargo check -p rholang`
+with the feature off is clean. `f1r3lang_admission`,
+`f1r3lang_ddl_stored_value`, `f1r3lang_holes` and `f1r3lang_ddl` ran
+before the reader was narrowed to the child position and were not run
+again after it; that change is in `stored_term` and in the root case of
+the rewrite.
+
+## Sizes
+
+`[Flag, ^gnd, leaf]` under an installed theory: 347 bytes with the present
+leaf, 229 with a rho Boolean or a small integer, 238 with the largest
+`GInt`, 231 with the string `"ab"`.
+
+## For ground-types.md: telling the kinds of child apart
+
+A child of a node is a `Par`. The rule below reads the kind from the
+`Par` alone, in this order.
+
+1. **Scalar.** One expression of one of the thirteen kinds and nothing
+   else in the `Par`.
+2. **The term's own structure.** One `EList` whose first element is a
+   bare unforgeable name whose identifier decodes as
+   `mettail.term.<this theory's label>.<label>`. The label then says what
+   it is: a constructor (`[tag, marker, children..]`), or a reserved
+   label that starts with `^` (a binder leaf, a bound variable, the
+   present literal leaves).
+3. **Collection.** One `EList` that is not case 2, or one `ETuple`,
+   `ESet`, `EMap`, path map or zipper.
+4. **Anything else** is not a stored term.
+
+**Why a rho list cannot be taken for a node.** A node's list always starts
+with a tag, and a tag is a bare unforgeable name. No element of a
+`CT[f1r3lang-term]` collection is a bare unforgeable name: its elements
+are nodes, scalars and collections. So a rho list of terms never starts
+with a tag, and the empty list is a collection because a node has at
+least its tag. A deploy cannot write that name: its identifier is the
+tag text, and a `new` name is random. Only `EList` needs the rule; the
+other five kinds are different expressions.
+
+**This holds only while a bare unforgeable name is not itself a ground
+value.** See Proc below.
+
+**What the present code does with a rho list child** (read, not run):
+
+- `stored_term` returns `None` when the head is not a tag. The collection
+  case goes there.
+- `Rewrite::node_at` in `theory_check.rs` takes every `EList` for a node
+  and skips element 0 as the tag. For a rho list it would not look for
+  holes in the first element. It must test the head first.
+- The marker expression above a hole reads `v.slice(1, 2) == [^gnd]`. A
+  rho list has no marker slot, so a hole bound to a collection reads as
+  not ground whatever it holds. A collection is ground when every element
+  is, and no one expression says that for a list of unknown length. The
+  note must say where a collection's ground bit is kept. G-1's answer for
+  scalars (ground by sort, at compile time) is right for a collection
+  only if a collection of terms is always ground, and a term taken from
+  under a binder is not.
+
+**mettail already has a second answer.** Its positional codec, which the
+node does not call, marks a collection with a reserved node,
+`^collection/1/<kind>`, and its present writer gives AC collections no
+marker and counts them as not ground. The note should choose between the
+bare rho collection and the marked one knowing both exist.
+
+## For ground-types.md: Proc
+
+A process as an opaque ground value is any `Par`. Bare in the child
+position it is ambiguous with every other kind: the process `7` is the
+scalar 7; the process `[a, b]` is a collection; a process that holds a
+stored term is a node; `Nil` is the empty `Par`; and a process that is one
+unforgeable name is the one thing rule 2 relies on never being a child.
+
+**Recommendation: wrap it in a node with a reserved label.**
+
+```text
+EList[ tag(^proc/1), P ]
+```
+
+- It is case 2 of the rule above, told from a constructor by its label.
+  No reader needs the grammar. It is told from a scalar (not a list),
+  from a collection (the head is a tag) and from a constructor node (the
+  label is reserved).
+- A reader stops at the label and never looks inside `P`. That is what
+  keeps the rule sound: whatever `P` holds, a tag or a marker or a bare
+  name, it is not in a child position.
+- The label has no marker slot, as the other reserved labels have none.
+  It counts as ground. A hole of sort Proc is ground by its sort at
+  compile time, as a scalar hole is in G-1.
+- In a term with a hole of sort Proc the wrapper is in the template,
+  around the variable. Nothing is added at run time. A pattern
+  `[tag(^proc/1), x]` binds the bare process.
+- A collection of processes wraps each element.
+- Cost: one tag for each Proc leaf, 106 bytes today plus about 5 of list;
+  33 under rung A of the ladder.
+
+**Rejected.**
+
+- *By the constructor's declared field sorts, with no mark.* No bytes, but
+  every reader needs the grammar, `stored_term` has only the label, and
+  the marker expression at run time has neither.
+- *A rho bundle around `P`.* A few bytes and opaque to matching, but I did
+  not run what the normalizer and the reducer do to a bundle inside a
+  bundle, and a one-element tuple is a collection.
+
+**Three things the note must rule, none run here.**
+
+1. A send evaluates the expressions of its data, also inside a list. The
+   process `1 + 2` in a term would be stored as `3`. Opaque then means
+   "not looked into by the term's readers", not "kept as written".
+2. Two Proc leaves are the same when the two `Par`s are the same after
+   sorting. That is syntactic identity, not an equivalence of processes.
+3. A process inside a term pattern: is a free variable in it a variable of
+   the receive, or is a Proc in a pattern only ever a hole or a closed
+   process?
+
+Not built.
+
+## Open points
+
+1. **A scalar that is the whole value.** Not a term today, by the reading
+   of "child position" and to keep the checker's two tests. A hole of a
+   builtin sort used alone, `out!(Lits:Bool`${b}`)`, would put a bare
+   scalar on a typed channel. Needs a ruling.
+2. **The parser still gives a unit for `true` and `false`.** Through
+   source, `flag(true)` and `flag(false)` are still the same 347 bytes.
+   G-1 makes the store able to hold the difference; it does not make the
+   parse deliver it.
+3. **An integer label carries no width.** It becomes `GInt` when it fits.
+   Which rho kind a sort's carrier maps to belongs in the note.
+4. **The checker's own writer** (`reflect_term`, Session S) still writes
+   the labelled leaf. It agrees with itself because `stored_term` reads
+   both forms. Its substitution charge counts the labelled leaf, 122
+   bytes, where the store now holds 4.
+5. **The ten kinds beyond Boolean, integer and string** read as
+   `Term::Other`, which the checker does not look inside and its writer
+   does not write. A `where` guard over such a term was not run.
+6. **A hole with no recorded sort** falls back to the marker expression.
+   I found no way to bind a scalar to one, and did not prove there is
+   none.
+7. **Sort rule 4** still refuses a rho value in a hole.
+
+## The Boolean confusion, for the inherited-bugs sheet
+
+At integration `1bd3114c`, mettail `caba9e1`: install a theory with
+`noadmit Bool = bool;` and `Flag . b:Bool |- "flag(" b ")" : E;`, then
+deploy `new s : T in { s!(T:E`flag(true)`) | for (@T:E`flag(false)` <- s)
+{ @"matched"!(1) } }`. The receive fires. `flag(true)` and `flag(false)`
+are stored as the same 347 bytes, `[Flag, ^gnd, [^dynamic-unit]]`: the
+parse gives a unit where the Boolean stood, before the node's writer runs.
+`stored_term` returns `None` for either, so a `where` guard on such a term
+never fires. Integer, big-integer and string literals do not parse at all
+(a lexer error at the literal). Found by Session R on 2026-12-21 with an
+uncommitted probe; G-1-ground-leaves does not fix it.
