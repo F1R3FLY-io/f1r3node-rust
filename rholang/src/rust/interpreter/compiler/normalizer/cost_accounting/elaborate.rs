@@ -24,10 +24,16 @@ thread_local! {
 }
 
 pub fn within<R>(elaboration: Option<Elaboration>, f: impl FnOnce() -> R) -> R {
-    let previous = ELABORATION.with(|cell| cell.replace(elaboration));
-    let result = f();
-    ELABORATION.with(|cell| cell.replace(previous));
-    result
+    struct Restore(Option<Option<Elaboration>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                ELABORATION.with(|cell| cell.replace(previous));
+            }
+        }
+    }
+    let _restore = Restore(Some(ELABORATION.with(|cell| cell.replace(elaboration))));
+    f()
 }
 
 pub fn current() -> Option<Elaboration> { ELABORATION.with(|cell| cell.borrow().clone()) }
