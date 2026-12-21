@@ -146,18 +146,36 @@ CODEOWNERS="$ROOT/.github/CODEOWNERS" DEV_REQUIRED="$DEV_REQUIRED" MASTER_REQUIR
       end
       errors << "the dev code-owner condition has #{owners["or"].size} alternatives, not 3" unless owners["or"].size == 3
       re = Regexp.new(owners["or"].find { |y| y.to_s.start_with?("-files~=") }.delete_prefix("-files~="))
-      File.readlines(ENV.fetch("CODEOWNERS")).each do |line|
-        pattern = line.strip.split(/\s+/).first
-        next if pattern.nil? || pattern.start_with?("#")
+      ci_team = "@F1R3FLY-io/ci-maintainers"
+      ci_patterns = []
+      File.foreach(ENV.fetch("CODEOWNERS")) do |line|
+        pattern, *teams = line.partition("#").first.split
+        next unless pattern
+        ci_owned = teams.include?(ci_team)
+        ci_patterns << pattern if ci_owned
         samples = if pattern.start_with?("/")
           pattern.end_with?("/") ? [pattern[1..] + "x"] : [pattern[1..]]
         else
           [pattern, "casper/#{pattern}"]
         end
-        samples.each { |p| errors << "the dev code-owner pattern misses #{p} (CODEOWNERS #{pattern})" unless re.match?(p) }
+        samples.each do |p|
+          if ci_owned && !re.match?(p)
+            errors << "the dev code-owner pattern misses #{p} (CODEOWNERS #{pattern})"
+          elsif !ci_owned && re.match?(p)
+            errors << "the dev CI review condition includes #{p} without #{ci_team} in CODEOWNERS"
+          end
+        end
+      end
+      %w[
+        /.github/CODEOWNERS /.github/workflows/ /.github/scripts/ /.github/cbc-allowed-signers
+        /.mergify.yml /deny.toml /supply-chain/ /.cargo/ Cargo.toml Cargo.lock build.rs Dockerfile
+        /Cross.toml /rust-toolchain.toml /scripts/ci/ /scripts/supply-chain/
+        /SECURITY.md /docs/security-advisory-process.md
+      ].each do |path|
+        errors << "CODEOWNERS must retain #{ci_team} for #{path}" unless ci_patterns.include?(path)
       end
       %w[casper/src/lib.rs docs/ci.md scripts/bench/run.sh .github/dependabot.yml README.md].each do |p|
-        errors << "the dev code-owner pattern matches #{p}, which CODEOWNERS does not own" if re.match?(p)
+        errors << "the dev CI review condition unexpectedly matches #{p}" if re.match?(p)
       end
     end
   end
