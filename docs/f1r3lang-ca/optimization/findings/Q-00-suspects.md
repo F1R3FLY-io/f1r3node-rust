@@ -12,7 +12,9 @@ only read. The ranking is by the work per COMM that the code path shows, and
 it can change as counts arrive. Each suspect becomes its own file `Q-nn.md`
 when it has a count. [Q-01](Q-01.md) is a finding about what is charged, not
 a suspect. [Q-02](Q-02.md) is the measured cause of Session R's growth with
-term depth. [Q-03](Q-03.md) is the cost of a hold.
+term depth. [Q-03](Q-03.md) is the cost of a hold. [Q-04](Q-04.md),
+[Q-05](Q-05.md) and [Q-06](Q-06.md) are suspects 9, 6 and 7 as counted.
+[Q-closing](Q-closing.md) is the table for the triage sheet.
 
 This log cites no Glossary anchors. The STE Check and the reference checker
 were not run.
@@ -230,6 +232,7 @@ file is not on this branch. The numbers of the suspects below are kept.
   fetches the continuations of a group twice and the data of a channel twice
   (the guard pass, then the search, or the charge of a group after a match). The search keys a `HashMap` and a `HashSet` by channel, and the set
   clones the channel at each step.
+- **Finding file.** [Q-05](Q-05.md).
 - **Counted.** A plain COMM of W1 is three operations (the send, the
   receive, and the send in the body) and makes 5 store reads. A send that
   only waits makes 2 (W8: 2 more reads for each further datum). The code
@@ -253,6 +256,7 @@ file is not on this branch. The numbers of the suspects below are kept.
 - **Path read.** Data, continuations and joins are separate reads. Each
   serialises and hashes the channel again and reads the trie. For a name made
   in the running deploy all three must miss.
+- **Finding file.** [Q-06](Q-06.md).
 - **Counted.** Two history reads for each new channel, not three, on these
   workloads: W1 has 130 history reads for 64 COMMs on 64 new channels, and
   W8 has 4 at every size, for its two channels. By reading, the two are the
@@ -278,7 +282,7 @@ file is not on this branch. The numbers of the suspects below are kept.
   removal takes from the middle, so both move the rest. The map is shared
   with each soft checkpoint, so the first change after a checkpoint copies the
   whole list. A channel that gathers n data pays in the order of n squared.
-- **Counted: no sign of it up to 64 data.** Elements moved have no
+- **Uncounted, and lowest of the ten.** Elements moved have no
   counter. Session R's allocation figures for W8 are linear in the number
   of waiting data, in count and in bytes (about 186 allocations and 75 KB
   for each datum at sizes 8, 32 and 64). A move inside a `Vec` does not
@@ -303,6 +307,7 @@ file is not on this branch. The numbers of the suspects below are kept.
   charge reads two task-locals and takes three locks (the cost state, the
   COMM ledger, the cost log), four for a refund. `handle_result` makes five or
   more charges for one COMM, some of amount zero.
+- **Finding file.** [Q-04](Q-04.md).
 - **Counted.** A plain COMM of W1 makes 19 charges (1,218 for 64) and a
   guarded COMM of W5 makes 21. A send that only waits makes 4 (W8). A plain
   COMM takes 84 locks, and 65 of them are in the charge path: with the
@@ -363,9 +368,30 @@ file is not on this branch. The numbers of the suspects below are kept.
 - **Path read.** These are counts of calls in the source, not of calls
   executed. With the Prometheus recorder that the node installs, each call
   looks its key up.
-- **Not counted.** No counter exists for a metrics call or a clock read,
-  and none was asked of Session P in the second batch. This suspect stays
-  as read.
+- **Not counted, by ruling.** No counter. It stays as read; the flame
+  graph from Meredith's hosts will show its share of time.
+- **What to look for in the flame graph.** The names are from the crates'
+  public API and from this repository; check the spelling against the
+  graph.
+  - The metrics macros: frames under `metrics::recorder::with_recorder`,
+    `metrics::key::Key` (building and hashing a key), and the recorder's
+    `register_counter`, `register_histogram` and `register_gauge`
+    (`metrics_exporter_prometheus::recorder::PrometheusRecorder`), with
+    `metrics_util::registry::Registry::get_or_create_counter` and its
+    histogram and gauge forms below them.
+  - Clock reads: `std::time::Instant::now` and `Instant::elapsed`, and
+    `clock_gettime` below them, under `locked_produce`, `locked_consume`,
+    `produce_lock` and `consume_lock`.
+  - The hot store's own bookkeeping: `InMemHotStore::update_history_cache_metrics`
+    and `InMemHotStore::enforce_history_cache_bounds`, which run on every
+    read that the hot store does not answer.
+  - Spans: `tracing::span::Span::new` and `tracing_core::dispatcher`
+    frames under the same four functions and under
+    `DebruijnInterpreter::eval_inner`.
+  - In the reducer: `DebruijnInterpreter::is_mergeable_channel`.
+
+  The share to read is the sum of these under `ChargingRSpace` produce and
+  consume, against the whole of those two.
 - **Proposed.** Hold the handles, or put the per-step timings behind the
   feature that Session P is adding.
 - **Gains.** Every operation, by a fixed amount. Whether it matters needs a
