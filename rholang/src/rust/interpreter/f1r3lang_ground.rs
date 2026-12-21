@@ -333,6 +333,30 @@ pub fn sort_of(instance: &ExprInstance) -> Option<&'static str> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormulaKind {
+    pub sort: &'static str,
+    pub scale: Option<u32>,
+}
+
+impl std::fmt::Display for FormulaKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.scale {
+            Some(scale) => write!(formatter, "{} of scale {scale}", self.sort),
+            None => formatter.write_str(self.sort),
+        }
+    }
+}
+
+pub fn formula_kind(par: &Par) -> Option<FormulaKind> {
+    let instance = scalar(par)?;
+    let scale = match instance {
+        ExprInstance::GFixedPoint(value) => Some(value.scale),
+        _ => None,
+    };
+    Some(FormulaKind { sort: sort_of(instance)?, scale })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WrittenScalar {
     pub slot: String,

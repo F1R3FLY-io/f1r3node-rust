@@ -25,7 +25,7 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 use rholang::rust::interpreter::f1r3lang_ddl::reflect_receive_pattern_with;
 use rholang::rust::interpreter::f1r3lang_ground::{
     element_checked, is_ground_child, is_scalar, node, scalar_par, scalar_term, term_scalar,
-    written, written_value, WrittenScalar, ELEMENT_GROUND_METHOD,
+    formula_kind, written, written_value, FormulaKind, WrittenScalar, ELEMENT_GROUND_METHOD,
 };
 use rholang::rust::interpreter::f1r3lang_oslf::stored_term;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -877,4 +877,22 @@ async fn stored_under(runtime: &RhoRuntimeImpl, label: &str) -> Vec<Par> {
         .flat_map(|datum| datum.a.pars)
         .filter(|par| theory_label_in(par).as_deref() == Some(label))
         .collect()
+}
+
+#[test]
+fn the_kind_of_a_value_in_a_formula_is_its_sort_and_for_a_fixed_point_its_scale() {
+    let kind = |text: &str, sort: &str| formula_kind(&written_value(sort, text).unwrap());
+    let plain = |sort| Some(FormulaKind { sort, scale: None });
+    let scaled = |scale| Some(FormulaKind { sort: "FixedPoint", scale: Some(scale) });
+    assert_eq!(kind("42", "Int"), plain("Int"));
+    assert_eq!(kind("42i32", "Int32"), plain("Int32"));
+    assert_eq!(kind("1.5f64", "Float64"), plain("Float64"));
+    assert_eq!(kind("1.5p1", "FixedPoint"), scaled(1));
+    assert_eq!(kind("1.50p2", "FixedPoint"), scaled(2));
+    assert_eq!(kind("-7.5p1", "FixedPoint"), scaled(1));
+    assert_ne!(kind("1.5p1", "FixedPoint"), kind("1.50p2", "FixedPoint"));
+    assert_ne!(kind("42", "Int"), kind("42i32", "Int32"));
+    assert_eq!(scaled(2).unwrap().to_string(), "FixedPoint of scale 2");
+    assert_eq!(plain("Int").unwrap().to_string(), "Int");
+    assert_eq!(formula_kind(&Par::default()), None);
 }

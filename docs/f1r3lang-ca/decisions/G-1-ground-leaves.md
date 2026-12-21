@@ -367,3 +367,19 @@ parse gives a unit where the Boolean stood, before the node's writer runs.
 never fires. Integer, big-integer and string literals do not parse at all
 (a lexer error at the literal). Found by Session R on 2026-12-21 with an
 uncommitted probe; G-1-ground-leaves does not fix it.
+
+## The kind of a value in a formula
+
+Ruled on 2026-12-21 (TD-47, TD-51). `formula_kind` in `f1r3lang_ground.rs`
+gives the kind of a ground value for a scalar formula: the sort name, and
+for a `FixedPoint` also its scale. `1.5p1` and `1.50p2` are two kinds, as
+`42` and `42i32` are. rholang errors on an ordering comparison of two
+scales and answers false to `==`; `ground_ordering_spec` pins both.
+
+It is not called yet. Session S refuses two literals of different kinds at
+compile. A bound variable of another scale arrives at run time: the guard
+does not hold, the COMM does not fire, the datum stays and the deploy does
+not fail. That guard test is owed and is not written: it needs the formula
+syntax and lowering, which are Session S's, and the scalar wiring.
+
+The STE Check and the reference checker were not run on this section.
