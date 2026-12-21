@@ -54,7 +54,7 @@ a term"; they pass unchanged. See open point 1.
 
 ## Tests
 
-`rholang/tests/f1r3lang_ground_leaves.rs`, 11 tests:
+`rholang/tests/f1r3lang_ground_leaves.rs`, 12 tests:
 
 - `golden_stored_bytes_for_each_scalar`: the bytes of `[Lit, ^gnd, v]` for
   16 values of the 13 kinds, under a fixed theory label, built with
@@ -134,7 +134,11 @@ The confirmed reading of TD-43 is the one in
 ## The ground check on a collection's elements
 
 Design accepted and the charge ruled (TD-43). The specification for
-Session Q is `design/element-ground-check.md`.
+Session Q is `design/element-ground-check.md`; Session Q built it on
+`f1r3lang-ca/G-4-element-check`. The template piece that emits the call,
+`element_checked`, is in `f1r3lang_ground.rs` with one test of its shape;
+it is not wired into the theory check. That file also holds a correction:
+the case the check is for cannot be made from source today.
 
 ## Sizes
 

@@ -24,8 +24,8 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 };
 use rholang::rust::interpreter::f1r3lang_ddl::reflect_receive_pattern_with;
 use rholang::rust::interpreter::f1r3lang_ground::{
-    is_ground_child, is_scalar, node, scalar_par, scalar_term, term_scalar, written,
-    written_value, WrittenScalar,
+    element_checked, is_ground_child, is_scalar, node, scalar_par, scalar_term, term_scalar,
+    written, written_value, WrittenScalar, ELEMENT_GROUND_METHOD,
 };
 use rholang::rust::interpreter::f1r3lang_oslf::stored_term;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -220,6 +220,29 @@ fn true_and_false_are_different_stored_terms() {
     let stored = |value: bool| node(LABEL, "Flag", vec![scalar_par(ExprInstance::GBool(value))]);
     assert_ne!(stored(true).encode_to_vec(), stored(false).encode_to_vec());
     assert_ne!(stored_term(LABEL, &stored(true)), stored_term(LABEL, &stored(false)));
+}
+
+#[test]
+fn the_element_check_is_a_call_around_the_holes_variable_with_its_free_variables() {
+    let variable = models::rust::utils::new_boundvar_par(3, models::create_bit_vector(&[3]), false);
+    let checked = element_checked(variable.clone());
+    let [expr] = checked.exprs.as_slice() else {
+        panic!("one expression");
+    };
+    let Some(ExprInstance::EMethodBody(call)) = expr.expr_instance.as_ref() else {
+        panic!("a method call");
+    };
+    assert_eq!(call.method_name, ELEMENT_GROUND_METHOD);
+    assert_eq!(call.method_name, "^elementGround");
+    assert_eq!(call.target.as_ref(), Some(&variable));
+    assert!(call.arguments.is_empty());
+    assert_eq!(call.locally_free, variable.locally_free);
+    assert_eq!(checked.locally_free, variable.locally_free);
+    assert!(!is_scalar(&checked) && !is_ground_child(LABEL, &checked));
+
+    let above = node(LABEL, "Box", vec![checked.clone()]);
+    assert_eq!(above.locally_free, variable.locally_free);
+    assert_eq!(checked.encoded_len(), 50);
 }
 
 fn theory(source: &str) -> InstalledTheory {
