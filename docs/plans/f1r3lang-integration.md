@@ -48,11 +48,27 @@ reference:
 ## Consumer acceptance
 
 1. Compare both communication arrival orders for successful and failed execution. Check the event contract, cost and root separately.
-2. Verify a valid request after a refusal on the same worker. Compare diagnostics with the upstream parser contract.
+2. Check [compiler recovery](#compiler-recovery) at each applicable entry point. Compare diagnostics with the upstream parser contract.
 3. Compare installation, reload and replay for each supported theory. Document each unsupported form and its diagnostic.
 4. Verify one winning claim for concurrent same-name installations. Verify both installations for different names.
 5. Compare value readback, matching and guard decisions for supported carriers. Record compatibility with existing stored values before changing representation.
-6. Preserve test stack sizes and input depths. Compare isolated and concurrent timings on equivalent hosts.
+6. Check [typed channels](#typed-channels) independently of carrier readback.
+7. Preserve test stack sizes and input depths. Compare isolated and concurrent timings on equivalent hosts.
+
+### Compiler recovery
+
+For TASK-036-3, cover compilation, deploy admission, block validation, execution and replay wherever they invoke the compiler.
+Include the executor and funded admission checks where applicable. Record missing coverage separately.
+Run each check with the relevant feature enabled and disabled where supported.
+Record the initial [cost accounting](../Glossary.md#cost-accounting) context and theory context on the worker.
+Verify that both contexts match their initial values after normal return, refusal and unwinding.
+After each case, verify that the same worker handles a valid request successfully.
+
+### Typed channels
+
+For TASK-036-4, apply the same typed-channel rule to equivalent direct, match-bound and let-bound values.
+Require the same sort decision for all three forms. Check both allowed and refused cases against the expected decision.
+Record the tested node revision and the applicable rule. Keep restricted fixtures and results in the [private review](../../SECURITY.md).
 
 ## Promotion and publication
 

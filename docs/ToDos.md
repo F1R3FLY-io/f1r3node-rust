@@ -337,11 +337,13 @@ tasks:
       - "The result table lists deploy cost, payer entries, settlement balances and the root for each fixture."
       - "Each system operation has an independent result or a tested exemption."
   - id: TASK-036-3
-    title: "Verify parser adoption and numeric conformance"
+    title: "Verify parser adoption, compiler recovery and numeric conformance"
     status: pending
     notes: "F1R3FLY-io/rholang-rs#105 and F1R3FLY-io/rholang-rs#106"
     acceptance:
       - "The lockfile identifies the qualified parser. A valid request succeeds after each refusal."
+      - "Each applicable entry point restores the previous accounting and theory contexts after normal return and unwinding."
+      - "Recovery checks cover each supported feature setting. A valid request then succeeds on the same worker."
       - "Direct and theory fixtures agree on supported numeric values and diagnostics with the applicable feature settings."
   - id: TASK-036-4
     title: "Qualify the MeTTaIL dependency set"
@@ -351,6 +353,7 @@ tasks:
       - "All eleven checklist rows have results at a single pinned revision or a documented restriction."
       - "Install, reload, merge and replay agree on supported theories, name claims and diagnostics."
       - "Carrier fixtures check readback, matching and sort decisions for the selected frontend and backend."
+      - "Equivalent direct, match-bound and let-bound values have the same typed-channel sort decision for both allowed and refused cases."
   - id: TASK-036-5
     title: "Separate build, fixture, resource and timing results"
     status: pending
