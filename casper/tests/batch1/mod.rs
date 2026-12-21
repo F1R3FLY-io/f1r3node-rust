@@ -3,6 +3,7 @@ mod f1r3lang_end_to_end_spec;
 mod multi_parent_casper_bonding_spec;
 mod multi_parent_casper_communication_spec;
 mod multi_parent_casper_deploy_spec;
+mod opt_r_admission_parser_panic_spec;
 mod multi_parent_casper_finalization_spec;
 mod silent_bonded_validator_spec;
 mod multi_parent_casper_merge_spec;

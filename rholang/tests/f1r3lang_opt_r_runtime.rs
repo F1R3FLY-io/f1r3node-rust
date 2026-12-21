@@ -364,3 +364,58 @@ async fn a_modality_in_a_guard_whose_body_mentions_a_typed_channel() {
         assert_eq!(found.marks, 0, "{what}");
     }
 }
+
+#[test]
+fn a_parser_panic_during_evaluation_leaves_the_theory_check_active_on_its_thread() {
+    use futures::FutureExt;
+    use rholang::rust::interpreter::compiler::compiler::Compiler;
+    use rholang::rust::interpreter::compiler::theory_check;
+    use rholang::rust::interpreter::errors::InterpreterError;
+
+    const TYPED: &str = "new s : Monoid in { s!(Monoid:Elem`1`) }";
+    const UNKNOWN: &str = "new s : NotInstalled in { Nil }";
+
+    let on_its_own_thread = std::thread::spawn(|| {
+        let reactor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        reactor.block_on(with_runtime("opt-r-leak-", |runtime| async move {
+            let installed = evaluate(&runtime, &install_deploy("Monoid", MONOID)).await;
+            assert!(installed.result.errors.is_empty(), "{:?}", installed.result.errors);
+
+            assert!(!theory_check::is_active());
+            assert!(matches!(
+                Compiler::source_to_adt(TYPED),
+                Err(InterpreterError::TypedChannelNotYetChecked { .. })
+            ));
+
+            let attempt = runtime.evaluate(
+                "select { s <- @Nil => { Nil } }",
+                Cost::create(1_000_000, "opt-R leak".to_string()),
+                HashMap::new(),
+                Blake2b512Random::create_from_bytes(&[1]),
+            );
+            assert!(std::panic::AssertUnwindSafe(attempt)
+                .catch_unwind()
+                .await
+                .is_err());
+
+            let active = theory_check::is_active();
+            let typed = Compiler::source_to_adt(TYPED);
+            let unknown = Compiler::source_to_adt(UNKNOWN);
+            println!(
+                "\nR-LEAK active_after_the_panic={active} typed_compiles={} unknown_theory={:?}",
+                typed.is_ok(),
+                unknown.as_ref().err().map(|error| error.to_string())
+            );
+            assert!(active);
+            assert!(typed.is_ok());
+            assert!(!matches!(
+                unknown,
+                Err(InterpreterError::TypedChannelNotYetChecked { .. })
+            ));
+        }));
+    });
+    on_its_own_thread.join().expect("the thread ends");
+}
