@@ -156,6 +156,13 @@ set of productions:
 
 Each `a`, `b`, `k`, `v` is again an element, so collections nest.
 
+**The tuple's production has one reserved constructor name** (from
+Session R; to be fixed when the tuple is predeclared). Session B's tests
+call it `ETuple`; the name is fixed then, as one reserved name. No
+theory may declare a tuple production of its own, because the writer of
+stored terms recognises a tuple by the label of its tag alone. Like the
+other reserved names it is refused at install by name.
+
 **What an element may not be, and the separator at the end** (ruled;
 accepted as technical debt TD-45, marked for review). Rholang reads
 `(1)` and `((1))` as the process `1` in parentheses, `{1}` as a block
@@ -237,6 +244,17 @@ tests allowed.
 **Ruled:** a ground value is stored in a term as the rho value itself. So
 a collection in a term is the rho collection, and a set or a map is in
 rholang's own order.
+
+**The conversion to rho collections is the writer's last pass** (from
+Session R). A collection is read from a term as the constructors the
+table gives it, and the writer turns those into the rho list, tuple,
+set, map or path map as its last step, after everything else about the
+term is written.
+
+**A tuple as the whole term on a typed channel is refused as a bare
+ground value**, like any other collection (`ground-types.md`,
+section 5): the top of a term on a typed channel is a constructor of
+the theory, and the tuple's reserved constructor is not one.
 
 **Telling the kinds of child apart** (Session R, G-1-ground-leaves; read
 and not run by Session D). A child of a node is told by its `Par` alone:
