@@ -195,3 +195,58 @@ fn the_most_binary_operators_that_build_on_a_fixed_number_of_levels() {
         );
     }
 }
+
+fn levels_as_sorts(levels: usize, per_level: usize) -> String {
+    let types: String = (0..levels).map(|level| format!("S{level}; ")).collect();
+    let lines: String = (0..levels)
+        .map(|level| match level + 1 < levels {
+            true => {
+                let operators: String = (0..per_level)
+                    .map(|index| {
+                        format!(
+                            "    Op{level}x{index} . x:S{level}, y:S{level} |- x \
+                             \"o{level}x{index}\" y : S{level} left prefix({});\n",
+                            10 + level
+                        )
+                    })
+                    .collect();
+                format!(
+                    "    Up{level} . x:S{} |- x : S{level} left prefix({});\n{operators}",
+                    level + 1,
+                    500 + level
+                )
+            }
+            false => format!("    Leaf . |- \"v\" : S{level};\n"),
+        })
+        .collect();
+    format!("Theory Levels() {{ Types {{ {types}}} Exports {{ S0; }} Terms {{\n{lines} }} }}")
+}
+
+#[test]
+fn the_most_binary_operators_that_build_with_a_sort_for_each_level() {
+    for levels in [5usize, 10] {
+        let sorts = levels + 1;
+        let (mut builds_at, mut refused_at) = (1usize, 64usize);
+        assert!(builds(&levels_as_sorts(sorts, builds_at)));
+        assert!(!builds(&levels_as_sorts(sorts, refused_at)));
+        while refused_at - builds_at > 1 {
+            let middle = (builds_at + refused_at) / 2;
+            match builds(&levels_as_sorts(sorts, middle)) {
+                true => builds_at = middle,
+                false => refused_at = middle,
+            }
+        }
+        report(
+            &format!(
+                "{levels} levels as sorts, {builds_at} operators each, {} in all (the most that \
+                 build)",
+                levels * builds_at
+            ),
+            &levels_as_sorts(sorts, builds_at),
+        );
+        report(
+            &format!("{levels} levels as sorts, {refused_at} operators each (the fewest refused)"),
+            &levels_as_sorts(sorts, refused_at),
+        );
+    }
+}
