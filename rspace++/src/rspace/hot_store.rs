@@ -1115,6 +1115,7 @@ where
         let result = match self.history_cache_continuations.entry(channels_vec.clone()) {
             dashmap::Entry::Occupied(o) => o.get().clone(),
             dashmap::Entry::Vacant(v) => {
+                perf::count(perf::Counter::HistoryRead);
                 let ks = shared(self.history_reader_base.get_continuations(&channels_vec));
                 self.history_cache_cont_items
                     .fetch_add(ks.len(), Ordering::Relaxed);
@@ -1131,6 +1132,7 @@ where
         let result = match self.history_cache_datums.entry(channel.clone()) {
             dashmap::Entry::Occupied(o) => o.get().clone(),
             dashmap::Entry::Vacant(v) => {
+                perf::count(perf::Counter::HistoryRead);
                 let datums = shared(self.history_reader_base.get_data(channel));
                 self.history_cache_data_items
                     .fetch_add(datums.len(), Ordering::Relaxed);
@@ -1147,6 +1149,7 @@ where
         let result = match self.history_cache_joins.entry(channel.clone()) {
             dashmap::Entry::Occupied(o) => o.get().clone(),
             dashmap::Entry::Vacant(v) => {
+                perf::count(perf::Counter::HistoryRead);
                 let joins = self.history_reader_base.get_joins(channel);
                 self.history_cache_joins_items
                     .fetch_add(joins.len(), Ordering::Relaxed);

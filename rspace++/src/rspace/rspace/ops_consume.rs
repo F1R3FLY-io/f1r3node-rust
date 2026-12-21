@@ -97,7 +97,10 @@ where
             let marked = self
                 .matcher
                 .marked_starved(continuation, true)
-                .unwrap_or_else(|| continuation.clone());
+                .unwrap_or_else(|| {
+                    perf::count(perf::Counter::ContClone);
+                    continuation.clone()
+                });
             self.store_waiting_continuation(channels.to_vec(), WaitingContinuation {
                 patterns: patterns.to_vec(),
                 continuation: marked,
@@ -129,6 +132,7 @@ where
             |matched| {
                 if guard_size.is_some() {
                     perf::count(perf::Counter::GuardEval);
+                    perf::count(perf::Counter::GuardSearch);
                 }
                 self.matcher.check_commit(continuation, matched)
             },
@@ -136,6 +140,7 @@ where
         metrics::counter!("rspace.consume.match_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t2.elapsed().as_nanos() as u64);
 
+        perf::count(perf::Counter::ContClone);
         let wk = WaitingContinuation {
             patterns: patterns.to_vec(),
             continuation: continuation.clone(),
@@ -229,6 +234,7 @@ where
         wk: &WaitingContinuation<P, K>,
         data_candidates: &[ConsumeCandidate<C, A>],
     ) -> MaybeConsumeResult<C, P, A, K> {
+        perf::count(perf::Counter::ContClone);
         let cont_result = ContResult {
             continuation: wk.continuation.clone(),
             persistent: wk.persist,
@@ -239,11 +245,18 @@ where
 
         let rspace_results = data_candidates
             .iter()
-            .map(|data_candidate| RSpaceResult {
-                channel: data_candidate.channel.clone(),
-                matched_datum: data_candidate.datum.a.clone(),
-                removed_datum: data_candidate.removed_datum.clone(),
-                persistent: data_candidate.datum.persist,
+            .map(|data_candidate| {
+                perf::add(perf::Counter::DatumClone, 2);
+                perf::add(
+                    perf::Counter::DatumCloneBytes,
+                    2 * data_candidate.datum.size as u64,
+                );
+                RSpaceResult {
+                    channel: data_candidate.channel.clone(),
+                    matched_datum: data_candidate.datum.a.clone(),
+                    removed_datum: data_candidate.removed_datum.clone(),
+                    persistent: data_candidate.datum.persist,
+                }
             })
             .collect();
 

@@ -95,6 +95,7 @@ pub fn pass<P, A: Clone, K, C: PartialEq>(
                 return Some(outcome);
             };
             perf::count(perf::Counter::GuardEval);
+            perf::count(perf::Counter::GuardArrival);
             outcome.candidates += 1;
             outcome.phlo = outcome.phlo.saturating_add(work.phlo.clamp(0, left));
             if work.verdict == GuardVerdict::Undecided {

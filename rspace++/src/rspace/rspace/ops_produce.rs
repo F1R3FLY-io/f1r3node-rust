@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use rand::seq::SliceRandom;
 use serde::Serialize;
+use shared::rust::perf_counters as perf;
 
 use super::RSpace;
 use crate::rspace::space_matcher::ARRIVING_DATUM_INDEX;
@@ -86,7 +87,11 @@ where
             }
             None => {
                 let t2 = Instant::now();
-                let datum = Arc::try_unwrap(datum).unwrap_or_else(|shared| (*shared).clone());
+                let datum = Arc::try_unwrap(datum).unwrap_or_else(|shared| {
+                    perf::count(perf::Counter::DatumClone);
+                    perf::add(perf::Counter::DatumCloneBytes, shared.size as u64);
+                    (*shared).clone()
+                });
                 let result = Ok(self.store_data(&channel, datum));
                 metrics::counter!("rspace.produce.store_data_ns", "source" => RSPACE_METRICS_SOURCE)
                     .increment(t2.elapsed().as_nanos() as u64);

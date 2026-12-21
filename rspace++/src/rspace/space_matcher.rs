@@ -95,6 +95,8 @@ where
                 probes += 1;
                 // Probe by reference — no whole-pattern/whole-datum clone per attempt.
                 if let Some(mat) = matcher.get(pattern, &datum.a) {
+                    perf::count(perf::Counter::DatumClone);
+                    perf::add(perf::Counter::DatumCloneBytes, datum.size as u64);
                     matches.push(MatchEntry {
                         data_idx,
                         datum: Datum {
@@ -147,6 +149,8 @@ where
                 .map(|(idx, &match_idx)| {
                     let entry = &per_channel[idx][match_idx];
                     let (channel, _) = &channel_pattern_pairs[idx];
+                    perf::add(perf::Counter::DatumClone, 2);
+                    perf::add(perf::Counter::DatumCloneBytes, 2 * entry.datum.size as u64);
                     ConsumeCandidate {
                         channel: channel.clone(),
                         datum: entry.datum.clone(),
@@ -201,6 +205,7 @@ fn heeds_starved_mark(&self) -> bool { true }
                 |matched| {
                     if cont.guard_size.is_some() {
                         perf::count(perf::Counter::GuardEval);
+                        perf::count(perf::Counter::GuardSearch);
                     }
                     matcher.check_commit(&cont.continuation, matched)
                 },
@@ -213,7 +218,10 @@ fn heeds_starved_mark(&self) -> bool { true }
                     channels,
                     // Deref-clone the inner continuation only on a successful
                     // match — failed probes never deep-clone.
-                    continuation: (**cont).clone(),
+                    continuation: {
+                        perf::count(perf::Counter::ContClone);
+                        (**cont).clone()
+                    },
                     continuation_index: *index,
                     data_candidates,
                 });
@@ -257,7 +265,14 @@ where
         let matched: Vec<A> = acc
             .iter()
             .enumerate()
-            .map(|(i, &match_idx)| per_channel[i][match_idx].datum.a.clone())
+            .map(|(i, &match_idx)| {
+                perf::count(perf::Counter::DatumClone);
+                perf::add(
+                    perf::Counter::DatumCloneBytes,
+                    per_channel[i][match_idx].datum.size as u64,
+                );
+                per_channel[i][match_idx].datum.a.clone()
+            })
             .collect();
         perf::count(perf::Counter::MatcherCall);
         return check_commit(&matched);

@@ -336,6 +336,7 @@ pub fn arrival_budget(continuation: &TaggedContinuation) -> GuardBudget {
 }
 
 pub fn charge(continuation: &TaggedContinuation, phlo: i64) -> bool {
+    shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::ChargeMade);
     let charged = charge_on(seal::meter().as_deref(), continuation, phlo);
     if let Some(record) = &charged {
         let _ = LEDGER.try_with(|cost| cost.comm_ledger().on_work_of(Some(record), phlo));

@@ -87,6 +87,7 @@ impl CostManager {
     }
 
     pub fn charge(&self, amount: Cost) -> Result<(), InterpreterError> {
+        perf::count(perf::Counter::ChargeMade);
         let record = rev_stack::seal::current();
         let gated = match &record {
             Some(record) => rev_stack::seal::meter().is_some_and(|meter| meter.gates(record)),
