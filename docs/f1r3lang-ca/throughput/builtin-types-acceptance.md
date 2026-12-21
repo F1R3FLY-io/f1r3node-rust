@@ -63,6 +63,29 @@ literal.
 are **separate** ground types with separate stored values; a value of one is
 refused in a hole of the other — no widening (see refusals below).
 
+### Named aliases over a builtin carrier
+
+A theory's own sort declared over a rholang builtin carrier
+(`noadmit N = BigInt`, `Scalar = String`) is a **named alias** of that ground
+type — the same model under another name, not a different one. It is stored as
+the rho value; a rho value of the underlying type fills its hole; a value taken
+out is an ordinary rho value. So, for each scalar, the alias form gives the
+**same stored bytes** as the ground sort, and a value at the alias position
+matches the same value at the ground position — e.g. `"ab"` at a `Scalar`
+(= `String`) position matches `"ab"` at a `String` position.
+
+| alias declaration | ground sort | carrier |
+| --- | --- | --- |
+| `noadmit N = bool` | Bool | `bool` |
+| `noadmit N = BigInt` | BigInt | `BigInt` |
+| `Scalar = String` | String | `String`/`str` |
+| `noadmit N = Bytes` | ByteArray | `Bytes` |
+| `noadmit N = i32` / `u8` / `u16` / `u32` / `u64` | Int32 / UInt8 / UInt16 / UInt32 / UInt64 | the same |
+| `noadmit N = BigRat` / `Fixed` / `f64` / `f32` | BigRat / FixedPoint / Float64 / Float32 | the same |
+
+(`Int` has no distinct carrier spelling — its carrier is a 64-bit integer; the
+alias `noadmit N = i64` names it. `Uri` has no carrier, so no alias form.)
+
 ## Step 3 — the six collections
 
 A collection in a term is typed `CT[f1r3lang-term]`; the six constructors are
@@ -112,6 +135,12 @@ Intended behaviours; where the candidate already produces them they are PASS.
   RegexNullable's `BTrue . |- "yes" : Bool`) is refused by name; a declaration
   with the *same* meaning refers to the ground sort and is accepted (no
   shadowing).
+- **A literal's kind comes from the literal as rholang reads it**: a bare `7`
+  at an `Int32` position is a type error — one writes `7i32`. The suffix, not
+  the position, decides the kind.
+- **A non-ground theory term in a collection → deploy error**: a theory term
+  that is not ground (e.g. taken from under a binder) placed in a collection
+  fails the deploy with an error.
 
 ## Count
 
