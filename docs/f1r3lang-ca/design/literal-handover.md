@@ -200,3 +200,77 @@ the text alone, stable Rust 1.97.0, this two-core workspace:
   the start was the same 408 kilobytes.
 - Not run: a long fraction with a large scale, which takes the other
   branch of that function.
+
+## What the reader hands the checker for a ground value
+
+Ruled on 2026-12-21. A proposal for Session B on the spelling; the rest is
+fixed. Not built: it goes in with the scalar wiring.
+
+**Why.** The first G-1 reader gave the checker's own literal for `Bool`,
+`Int` and `String`, and `Term::Other` for the rest. Session B ran the
+checker: `Term::Other` makes every check undecided, so a `where` guard
+over a term holding an `Int32` never fires.
+
+**The three literals stay**: `Bool`, `Int`, `String`.
+
+**Each of the other twelve kinds is an application of a reserved label
+over one string literal.**
+
+- The label is `^scalar/<Kind>`, with `<Kind>` one of the names in
+  `SCALAR_SORTS`: `Uri`, `ByteArray`, `Int32`, `UInt8`, `UInt16`,
+  `UInt32`, `UInt64`, `BigInt`, `BigRat`, `FixedPoint`, `Float64`,
+  `Float32`.
+- The argument is the lowercase hex of the value's encoded bytes as the
+  store holds it in the child position: the encoding of the `Par` that is
+  the one ground expression.
+- No widening: `42` is the literal 42; `42i32` is `^scalar/Int32` over
+  `2a03c0022a`. They differ by shape, by label and by bytes.
+
+Computed on this branch:
+
+| value | term |
+|---|---|
+| `42i32` | `^scalar/Int32("2a03c0022a")` |
+| `42u8` | `^scalar/UInt8("2a03d8022a")` |
+| `` `rho:id:ab` `` | `^scalar/Uri("2a0b220972686f3a69643a6162")` |
+| the bytes `00ff` | `^scalar/ByteArray("2a05ca010200ff")` |
+| `42n` | `^scalar/BigInt("2a049a02012a")` |
+| `0.0f64` | `^scalar/Float64("2a0a91020000000000000000")` |
+| `-0.0f64` | `^scalar/Float64("2a0a91020000000000000080")` |
+
+**For Session B to confirm or change:**
+
+1. The spelling `^scalar/<Kind>`, with a slash, as mettail's own reserved
+   labels have (`^collection/1/..`). No version number in it.
+2. The pattern side must give the same term. When a `where` condition
+   spells `42i32`, the term the checker gets for it must be
+   `^scalar/Int32("2a03c0022a")`. Only the node can make the hex, because
+   only rholang's normalizer decides the bytes. So the node fills the
+   slots of a condition's pattern as it fills a term's, and then reads the
+   value back as above. mettail has nothing to compute.
+3. The kind in the label is redundant with the bytes, which already hold
+   the kind's field number. It is there so that the checker's sort of the
+   leaf can be read from the label without decoding. If mettail sorts the
+   leaf from the label, say which sort names it expects.
+
+**The process leaf** (ruled, the same day): `^process` over one string
+literal, the lowercase hex of the BLAKE3 hash of the stored process's
+encoded bytes, the `Par` as the store holds it. The reader keeps a table
+from hash to process for the length of one check, so that a term the
+checker hands back can be written to the same bytes.
+
+**What writes a checked term back today** (read, `f1r3lang_oslf.rs` at
+`1e1c64bb`): three places, all inside one check, none of which stores or
+sends what it writes.
+
+- `match_` writes the subject to match it with the reducer's matcher, and
+  reads the captured values back.
+- `substitute` writes each bound value into an environment, substitutes
+  into the template, and reads the result back.
+- `NodeSchedule::substitution` writes the reduct only to take its encoded
+  length as a charge.
+
+So nothing a check writes outlives the check. The table is kept anyway,
+as ruled. It matters for the third: without it the charge would count the
+65 bytes of a hash where the store holds the process. These three call
+sites are in Session S's half of the file; the table has to reach them.
