@@ -262,14 +262,17 @@ fn price(cost: Cost) -> u64 {
 
 impl CostSchedule for NodeSchedule<'_> {
     fn boolean_and(&self) -> u64 {
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::PriceCall);
         price(boolean_and_cost())
     }
 
     fn boolean_or(&self) -> u64 {
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::PriceCall);
         price(boolean_or_cost())
     }
 
     fn match_steps(&self, steps: u64) -> u64 {
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::PriceCall);
         match usize::try_from(steps) {
             Ok(steps) => price(match_steps_cost(steps)),
             Err(_) => u64::MAX,
@@ -277,6 +280,8 @@ impl CostSchedule for NodeSchedule<'_> {
     }
 
     fn substitution(&self, reduct: &Term) -> u64 {
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::PriceCall);
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::TermReflect);
         match reflect_term(self.label, reduct) {
             Some(stored) => stored.encoded_len() as u64,
             None => u64::MAX,
@@ -333,6 +338,7 @@ impl Engine for NodeEngine<'_> {
         bindings: &mut Vec<(String, Term)>,
         step_limit: u64,
     ) -> (Matching, u64) {
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::RuleAttempt);
         let known = |name: &str| {
             bindings
                 .iter()
@@ -346,11 +352,13 @@ impl Engine for NodeEngine<'_> {
         let mut names = Vec::new();
         variables_of(&pattern, &mut names);
         let holes: Vec<FltHole> = names.iter().map(|name| FltHole::new(*name)).collect();
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::TermReflect);
         let (Some(pattern), Some(subject)) =
             (ground_term(&pattern), reflect_term(self.label, subject))
         else {
             return (Matching::Unserved, 0);
         };
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::TermReflect);
         let Ok(reflected) = reflect_flt_pattern(&pattern, &holes, self.label) else {
             return (Matching::Unserved, 0);
         };
@@ -374,6 +382,7 @@ impl Engine for NodeEngine<'_> {
             if is_wildcard_hole(name) {
                 continue;
             }
+            shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::TermReflect);
             let term = captured
                 .get(level)
                 .and_then(|par| stored_term(self.label, par));
@@ -399,14 +408,17 @@ impl Engine for NodeEngine<'_> {
                 (*name).to_string(),
                 new_boundvar_par(bound, Vec::new(), false),
             );
+            shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::TermReflect);
             env = env.put(reflect_term(self.label, value)?);
         }
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::TermReflect);
         let template =
             reflect_flt_construction(&ground_term(template)?, &fills, self.label).ok()?;
         let substitute = Substitute {
             cost: CostAccounting::empty_cost(),
         };
         let reduct = substitute.substitute(template, 0, &env).ok()?;
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::TermReflect);
         stored_term(self.label, &reduct)
     }
 }
@@ -602,6 +614,7 @@ impl Formulae<'_> {
         }
         let label = theory_tag_label(&guard.theory);
         let term = |index: usize| {
+            shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::TermReflect);
             candidate
                 .get(index)
                 .and_then(|par| stored_term(&label, par))
@@ -623,6 +636,7 @@ impl Formulae<'_> {
     }
 
     pub fn check(&self, guard: &Par, candidate: &[Par], budget: &Cost) -> (WhereVerdict, i64) {
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::WhereCheck);
         let resolved = match self.resolve(guard, candidate) {
             Ok(resolved) => resolved,
             Err(unresolved) => {

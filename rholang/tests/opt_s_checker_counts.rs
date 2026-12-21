@@ -27,6 +27,14 @@ use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreMana
 const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
 const NAME: &str = "RegexNullable";
 
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -349,7 +357,16 @@ fn report(name: &str, verdict: Checked, cost: u64, c: &Counts) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn counts_of_the_checker_on_the_node_engine() {
+    let _alone = alone();
+    let start = shared::rust::perf_counters::snapshot();
     let i = installed().await;
+    let before = shared::rust::perf_counters::snapshot();
+    let compiles = before
+        .since(&start)
+        .get(shared::rust::perf_counters::Counter::SourceCompile);
+    println!("source_compile over one runtime start and one install deploy: {compiles}");
+    assert_eq!(compiles > 0, shared::rust::perf_counters::enabled());
+    let (mut cases, mut attempts, mut prices) = (0u64, 0u64, 0u64);
     let image = &i.logic.image;
     println!(
         "image: {} rules ({} withheld), {} schemata, {} reactive entries, {} canonical bytes",
@@ -381,6 +398,7 @@ async fn counts_of_the_checker_on_the_node_engine() {
                     .encoded_len()
             );
             for depth in [1usize, 4, 16] {
+                cases += 2;
                 let (verdict, cost, counts) =
                     i.run(&term, steps_deep(depth, Condition::True), budget);
                 report(
@@ -389,6 +407,10 @@ async fn counts_of_the_checker_on_the_node_engine() {
                     cost,
                     &counts,
                 );
+                attempts += counts.match_calls.get();
+                prices += counts.price_match_calls.get()
+                    + counts.price_substitution_calls.get()
+                    + counts.price_boolean_calls.get();
                 let (verdict, cost, counts) =
                     i.run(&term, steps_deep(depth, fails.clone()), budget);
                 report(
@@ -397,6 +419,10 @@ async fn counts_of_the_checker_on_the_node_engine() {
                     cost,
                     &counts,
                 );
+                attempts += counts.match_calls.get();
+                prices += counts.price_match_calls.get()
+                    + counts.price_substitution_calls.get()
+                    + counts.price_boolean_calls.get();
                 for (pair, steps) in counts.head_mismatch_steps.borrow().iter() {
                     mismatches.entry(pair.clone()).or_default().extend(steps);
                 }
@@ -419,10 +445,28 @@ async fn counts_of_the_checker_on_the_node_engine() {
     for ((left, subject_head), steps) in &mismatches {
         println!("    {left} against {subject_head}: {steps:?}");
     }
+    use shared::rust::perf_counters::Counter;
+    let counted = shared::rust::perf_counters::snapshot().since(&before);
+    println!(
+        "counters over {cases} cases, each run twice (wrapper and Formulae::check): \
+         where_check {}, rule_attempt {}, price_call {}, term_reflect {}, source_compile {}",
+        counted.get(Counter::WhereCheck),
+        counted.get(Counter::RuleAttempt),
+        counted.get(Counter::PriceCall),
+        counted.get(Counter::TermReflect),
+        counted.get(Counter::SourceCompile)
+    );
+    println!("wrapper totals: rule attempts {attempts}, price calls {prices}");
+    if shared::rust::perf_counters::enabled() {
+        assert_eq!(counted.get(Counter::WhereCheck), cases);
+        assert_eq!(counted.get(Counter::RuleAttempt), 2 * attempts);
+        assert_eq!(counted.get(Counter::PriceCall), 2 * prices);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_budget_below_the_cost_is_undecided_and_at_the_cost_decides_alike() {
+    let _alone = alone();
     let i = installed().await;
     let fails = Condition::pattern("(TwinYes)").expect("a pattern");
     let mut cases = 0u64;

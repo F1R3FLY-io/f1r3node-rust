@@ -24,3 +24,23 @@
 7. `source_compile` will be placed in
    `Compiler::source_to_adt_with_normalizer_env`, the one function every
    compile passes through, when the counter exists.
+8. Counters placed after opt-P `d7e6b6c4`, one count per call:
+   - `where_check`: `Formulae::check`, once per where-condition decided.
+   - `source_compile`: `Compiler::source_to_adt_with_normalizer_env`, once
+     per source compiled, before the parse.
+   - `rule_attempt`: `NodeEngine::match_term`, once per call.
+   - `price_call`: each of the four methods of `NodeSchedule`.
+   - `term_reflect`, in `f1r3lang_oslf.rs` only, at the checker's
+     conversions: the candidate's subject and captures read into terms
+     (`Formulae::resolve`); in `match_term` the subject turned into a
+     `Par`, the pattern turned into a `Par` pattern, and each binding read
+     back; in `substitute` each binding value, the template and the reduct
+     read back; in `NodeSchedule::substitution` the reduct turned into a
+     `Par` for its price. It counts calls, not nodes or bytes. `reflect_term`
+     and `stored_term` themselves are not counted, so other callers do not
+     add to it.
+9. `opt_s_checker_counts.rs` checks the counters against its own wrapper
+   when the feature is on: `where_check` equals the cases, `rule_attempt`
+   and `price_call` equal twice the wrapper's totals (each case runs once
+   through the wrapper and once through `Formulae::check`). The two tests
+   of the file take one lock, so the counts are not mixed.

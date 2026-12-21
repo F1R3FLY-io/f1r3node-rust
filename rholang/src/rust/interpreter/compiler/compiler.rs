@@ -110,6 +110,7 @@ impl Compiler {
         source: &str,
         normalizer_env: HashMap<String, Par>,
     ) -> Result<Par, InterpreterError> {
+        shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::SourceCompile);
         let preprocessed_source = preprocess_floats(source);
         let parser = rholang_parser::RholangParser::new();
         let result = parser.parse(&preprocessed_source);
