@@ -212,15 +212,14 @@ tests fail. It was reverted.
 - Decision 7's question for Session R.
 - **Wiring.** Ruled (TD-46): Session R wires `^elementGround`. Nothing in
   the primitive changes for that.
-- **The kind of an alias, when the mettail pin moves.** mettail's
-  `G-5-scalar-kind` at `64079dfd` gives a category its scalar kind
-  (`Category::scalar: Option<ScalarKind>`). The pin on this branch is
-  still `caba9e1`, so that field is not here. When the pin moves,
-  `scalar_kind::kind_of_sort` must take the kind from that field for every
-  alias, the numeric carriers included, and its own reading of the carrier
-  goes. Until then it gives nothing for the integer, rational, fixed-point
-  and float carriers. This session did not move the pin and did not read
-  the mettail branch.
+- **The kind of an alias: done on the trunk pin.** The branch holds
+  `ground-integration-2` at `d7dcabe1b`, with mettail at `8b49f09`.
+  `scalar_kind::kind_of_sort(sort, scalar)` now takes the category's
+  `scalar` field (`Category::scalar: Option<ScalarKind>`) and gives
+  `ScalarKind::sort_name`. The reading of the carrier is gone. A sort with
+  the name of one of the fifteen kinds gives that name with no field, for a
+  ground sort a theory does not declare. All fifteen kinds are tested as an
+  alias, through the reducer, the numeric ones included.
 
 ## The second parser
 
