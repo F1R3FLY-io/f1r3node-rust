@@ -17,12 +17,15 @@ All of 21 December 2026.
 - A collection inside a term is typed `CT[f1r3lang-term]`, `CT` being the
   collection type constructor. There is one element type for all six
   constructors; for a map, keys and values alike.
-- A f1r3lang term is any term of the language: a term of any installed
-  theory, a ground scalar, another collection, or a rho process.
+- A f1r3lang term is any term of the language. `F1r3langTerm` is the
+  union of theory terms, ground values and processes.
+- **A process is a ground type**, opaque, working name `Proc`; accepted as
+  technical debt. With it there are 22 ground types. This note does not
+  list the 22; it names only the ones it needs.
 - Element sorts are not checked. `List[Int]` cannot be written. Refinement
   is a later phase.
 - Everything rholang can write is written inline in a theory's term as
-  rholang writes it. A hole is needed only for a rho process, a term of
+  rholang writes it. A hole is needed only for a process, a term of
   another theory, a ByteArray or a Zipper.
 - ByteArray and Zipper have no term-level syntax. That is accepted
   technical debt. Leaving Bag out is accepted too, provisionally.
@@ -45,7 +48,8 @@ category of every theory that uses a collection.
 accepts only ASCII identifiers as sort names. It cannot be `Term`: Lambda
 and System F use that for their own sort.
 
-**Proposal.** One reserved sort name, `F1r3langTerm`.
+**Proposal.** One reserved sort name, `F1r3langTerm`, for the union of
+theory terms, ground values and processes.
 
 - No theory may declare it; the elaborator refuses a theory that does, by
   name.
@@ -53,6 +57,20 @@ and System F use that for their own sort.
   productions are the fixed ones of section 4, the same in every theory.
 - Its carrier is opaque. The core already has `Carrier::Extern` for a
   value the grammar does not look inside.
+
+**`Proc`.** A second reserved sort name, by the ruling's working name.
+
+- Its carrier is opaque: `Carrier::Extern`.
+- It has no written form inside a term. A process enters through a hole
+  and in no other way.
+- A theory may use it as the sort of a constructor argument
+  (`Spawn . p:Proc |- "spawn(" p ")" : Task;`) as well as it being one
+  kind of collection element.
+- No rule rewrites it, and the generated logic does not look inside it.
+- It is reserved: no theory may declare a sort of that name. A theory
+  that models a process calculus and calls its own sort `Proc` would be
+  refused, so the working name matters; this is for the manager when the
+  name is fixed.
 
 **In the DDL.** The theory text already writes collection sorts as
 `List(A)`, `Set(A)`, `HashBag(A)`, `Map(K, V)` and `PathMap(K, V)`. For
@@ -73,32 +91,39 @@ this tranche:
 Rule 2 today (`decisions/T-3a.md`, item 12): on a typed channel, an
 argument that is not a term of the channel's theory is refused.
 
-**What changes.** A term of the channel's theory can now carry, inside a
-collection, a rho process or a term of another theory. Rule 2 still passes
-at the top, because the argument is a term of the right theory. A typed
-channel therefore no longer guarantees that only terms of its theory
-travel on it.
+**The guarantee of a typed channel, as ruled:** what travels on it is a
+term of the channel's theory whose leaves are ground values, one kind of
+which is a process.
 
-**How the foreign element gets in.** Only through a hole (section 4). So
-the question lands on rule 11, which today requires every hole to name a
-variable bound to a term of the same theory, and reports rule 4 otherwise.
+**What changes.** Rule 2 itself does not: the argument is still a term of
+the channel's theory. A process inside it is not something tolerated in
+an element; it is typed, a leaf of sort `Proc`, at a constructor argument
+of that sort or as a collection element. What is still only admitted by
+the element sort, and not typed more closely, is a term of another theory
+inside a collection.
+
+**How a process or a foreign term gets in.** Only through a hole
+(section 4). So the change lands on rule 11, which today requires every
+hole to name a variable bound to a term of the same theory, and reports
+rule 4 otherwise.
 
 **What Session S must say:**
 
-1. That a hole at the element sort may name a rho-bound variable or a
-   variable bound to a term of another theory, and a hole anywhere else
-   may not. Rule 11 is otherwise unchanged.
-2. Whether the process a rho-bound variable stands for is walked as an
-   untyped payload, strict all the way down (rule 9). This note recommends
-   yes where the process is visible to the check.
-3. Whether a typed channel may be reached through such an element. Today a
+1. That a hole at a position of sort `Proc` names a rho-bound variable,
+   and that a hole at the element sort may name a rho-bound variable or a
+   variable bound to a term of any theory. A hole at any other sort is
+   unchanged.
+2. Whether a typed channel may be reached through a process leaf. Today a
    typed channel cannot leave the deploy that declares it (rules 1, 3, 5
    and 9). A hole whose variable is bound to a process that mentions a
-   typed channel would carry it out inside a collection. This note
-   recommends that it stays rule 5.
-4. What the receiving side may do with an element it takes out of a
-   collection: it is a f1r3lang term of unknown kind, so it can be bound
-   only to an untyped variable.
+   typed channel would carry it out inside a term. The generated logic
+   does not look inside a process; whether the sort check does, where the
+   process is visible to it, is the question. This note recommends that
+   it stays rule 5.
+3. What the receiving side may do with a leaf it takes out of a term: a
+   `Proc` leaf can be bound to a rho variable; an element of a collection
+   is a f1r3lang term of unknown kind and can be bound only to an untyped
+   variable.
 
 ## 4. How the parser reads an element
 
@@ -120,8 +145,8 @@ set of productions:
 
 Each `a`, `b`, `k`, `v` is again an element, so collections nest.
 
-**By a hole**, and only by a hole: a rho process, a term of another
-theory, a ByteArray, a Zipper. The `Theory:Sort` form with backquotes is
+**By a hole**, and only by a hole: a process (sort `Proc`), a term of
+another theory, a ByteArray, a Zipper. The `Theory:Sort` form with backquotes is
 not read inside a collection. A theory's parser is built from that
 theory's grammar alone, and reading another grammar inline would need a
 nested region with its own end, its own parse limits and extra tokens in
@@ -154,8 +179,8 @@ every admitted grammar.
    meet, and `{` of a map against `{|` of a path map (longest match
    settles the second in the lexer).
 6. **The 256-byte cap on a term body bounds an inline collection.** A
-   larger collection arrives as one hole whose variable is bound to a rho
-   collection; that is the rho-process case.
+   larger collection arrives as one hole at the element sort whose
+   variable is bound to a rho collection.
 
 ## 5. Readings this note took that the rulings do not state
 
@@ -168,7 +193,9 @@ For the manager; none is put to Meredith.
    and two sorts that begin with the same token would then give a
    reduce-reduce conflict at admission. A hole naming a variable bound to
    a term of the same theory is already allowed by rule 11.
-2. **A whole collection as one hole** is allowed, as the rho-process case.
+2. **A whole collection as one hole** is allowed, at the element sort.
+   The ruling's four hole cases do not name it; the note reads a rho
+   variable bound to a collection as a ground value entering by a hole.
 3. **An empty `{}`** at an element is the empty map.
 
 ## 6. Tests on a sort that holds a collection
@@ -182,6 +209,10 @@ The manager's default, pending the question at the top.
   collection (P); a where-condition on them cannot be decided yet", S the
   sort and P the production. It is compile-time text, compared on replay
   like the other refusals.
+- **A `Proc` leaf is opaque to both kinds of test.** The generated logic
+  does not look inside it and no rule rewrites it, so a test can only
+  match around it. Whether two `Proc` leaves can be compared for equality
+  goes with the stored form.
 - **Structural tests are allowed.** The checker carries a collection as a
   form it does not look inside (`Term::Other` in `oslf-image`), so a
   structural test can match around a collection and compare two for
@@ -199,8 +230,9 @@ The manager's default, pending the question at the top.
 ## 8. Work this implies, in order
 
 1. The scalar repair in today's parser: Bool, Int and String, then Uri.
-2. `Tuple` and `Zipper` in the core and the DDL; the reserved sort; the
-   refusals by name for any other element sort and for `HashBag`.
+2. `Tuple` and `Zipper` in the core and the DDL; the two reserved sorts,
+   `F1r3langTerm` and `Proc`; the refusals by name for any other element
+   sort and for `HashBag`.
 3. A table form for collections in `mettail-lalr` (helper rules), so that
    admission can pass them.
 4. Rule 11 and rules 2, 5 and 9 as Session S states them.
