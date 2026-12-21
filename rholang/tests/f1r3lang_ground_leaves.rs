@@ -778,6 +778,96 @@ fn a_slot_is_filled_with_the_written_value_and_the_term_is_what_a_hole_would_sto
     assert!(matches!(&twice, Err(why) if why.contains("two places")), "{twice:?}");
 }
 
+fn elements_of(par: &Par) -> Vec<Par> {
+    match par.exprs.first().and_then(|expr| expr.expr_instance.as_ref()) {
+        Some(ExprInstance::EListBody(list)) => list.ps.clone(),
+        _ => panic!("not a list: {par:?}"),
+    }
+}
+
+fn label_of_tag(par: &Par) -> String {
+    let [unforgeable] = par.unforgeables.as_slice() else {
+        panic!("not a tag: {par:?}");
+    };
+    let Some(UnfInstance::GPrivateBody(private)) = unforgeable.unf_instance.as_ref() else {
+        panic!("not a tag: {par:?}");
+    };
+    let text = String::decode(private.id.as_slice()).expect("a tag's text");
+    parse_reflected_tag(&text).expect("a tag").1.to_string()
+}
+
+#[tokio::test]
+async fn a_hole_under_a_binder_is_refused_in_a_pattern_and_in_a_term_in_use() {
+    with_runtime("ground-leaves-", |runtime| async move {
+        assert!(run(&runtime, &install_deploy("Binders", BINDERS), 1).await.is_empty());
+        for (index, program) in [
+            "new s : Binders in { for (@Binders:Proc`lam x . ${b}` <- s) { Nil } }",
+            "new s : Binders in { for (@Binders:Proc`lam x . mark(${b})` <- s) { Nil } }",
+            "new s : Binders, o : Binders in { \
+             for (@Binders:Proc`mark(${b})` <- s) { o!(Binders:Proc`lam x . ${b}`) } }",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let errors = run(&runtime, program, 2 + index as u8).await;
+            assert!(
+                matches!(errors.as_slice(), [error] if error.contains("is under a binder")),
+                "{program}: {errors:?}"
+            );
+        }
+        let errors = run(
+            &runtime,
+            "new s : Binders, o : Binders in { \
+             for (@Binders:Proc`mark(${b})` <- s) { o!(Binders:Proc`mark(${b})`) } }",
+            9,
+        )
+        .await;
+        assert!(errors.is_empty(), "a hole under no binder is taken: {errors:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_term_with_a_bound_variable_that_escapes_it_is_stored_marked_ground() {
+    with_runtime("ground-leaves-", |runtime| async move {
+        assert!(run(&runtime, &install_deploy("Binders", BINDERS), 1).await.is_empty());
+        let errors = run(
+            &runtime,
+            "new s : Binders in { s!(Binders:Proc`lam x . lam y . mark(x)`) }",
+            2,
+        )
+        .await;
+        assert!(errors.is_empty(), "{errors:?}");
+        let stored: Vec<Par> = runtime
+            .get_hot_changes()
+            .await
+            .into_values()
+            .flat_map(|row| row.data)
+            .flat_map(|datum| datum.a.pars)
+            .filter(|par| theory_label_in(par).is_some())
+            .collect();
+        let [outer] = stored.as_slice() else {
+            panic!("one stored term, found {}", stored.len());
+        };
+        let label = theory_label_in(outer).expect("the theory of the term");
+        let ground = ground_marker_tag_par(&label, true);
+
+        let outer = elements_of(outer);
+        assert_eq!(label_of_tag(&outer[0]), "Lam");
+        assert_eq!(outer[1], ground);
+        let inner = elements_of(&outer[3]);
+        assert_eq!(label_of_tag(&inner[0]), "Lam");
+        assert_eq!(inner[1], ground, "lam y . mark(x), with x bound outside it");
+        let mark = elements_of(&inner[3]);
+        assert_eq!(label_of_tag(&mark[0]), "Mark");
+        assert_eq!(mark[1], ground, "mark(x), with x bound outside it");
+        let variable = elements_of(&mark[2]);
+        assert_eq!(variable.len(), 1);
+        assert_eq!(label_of_tag(&variable[0]), "^dynamic-bound:1");
+    })
+    .await;
+}
+
 async fn stored_under(runtime: &RhoRuntimeImpl, label: &str) -> Vec<Par> {
     runtime
         .get_hot_changes()
