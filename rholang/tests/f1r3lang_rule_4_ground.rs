@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::compiler::theory_check::{
-    self, TheoryContext, TheoryLookup, CONVERSION_ALLOWANCE_PER_BYTE, RHO_VALUE_IN_A_HOLE_NOT_BUILT,
+    self, TheoryContext, TheoryLookup, CONVERSION_ALLOWANCE_PER_BYTE,
 };
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::f1r3lang_ddl::{
@@ -46,20 +46,8 @@ fn compile(body: &str) -> Result<(), InterpreterError> {
 }
 
 #[track_caller]
-fn not_built(body: &str, sort: &str) {
-    match compile(body) {
-        Err(InterpreterError::TheoryError { problem, .. }) => {
-            assert!(
-                problem.contains(RHO_VALUE_IN_A_HOLE_NOT_BUILT),
-                "{body}: {problem}"
-            );
-            assert!(
-                problem.contains(&format!("at the ground sort {sort}")),
-                "{body}: {problem}"
-            );
-        }
-        other => panic!("`{body}` should stop at the step that is not built, got {other:?}"),
-    }
+fn compiles(body: &str) {
+    compile(body).unwrap_or_else(|error| panic!("`{body}` should compile: {error}"));
 }
 
 #[track_caller]
@@ -80,23 +68,13 @@ fn rule_4(body: &str, sort: &str) {
 
 #[test]
 fn a_rho_variable_in_a_hole_at_a_ground_sort_passes_both_checks() {
-    not_built(
-        "for(@x <- c) { s!(RegexNullable:Pattern`${x:Scalar}`) }",
-        "Scalar",
-    );
-    not_built(
-        "for(@b <- c) { s!(RegexNullable:Computation`doneBool(${b})`) }",
-        "Bool",
-    );
-    not_built(
-        "for(@b <- c) { s!(RegexNullable:Computation`nReturn(${b:Bool},nNil)`) }",
-        "Bool",
-    );
-    not_built(
-        "match 7 { a => s!(RegexNullable:Computation`doneBool(${a})`) }",
-        "Bool",
-    );
-    not_built("s!(RegexNullable:Computation`doneBool(${free})`)", "Bool");
+    compiles("for(@x <- c) { s!(RegexNullable:Pattern`${x:Scalar}`) }");
+    compiles("for(@x <- c) { s!(RegexNullable:Computation`nEval(${x:Scalar},nNil)`) }");
+    compiles("match 7 { a => s!(RegexNullable:Pattern`${a:Scalar}`) }");
+    assert!(matches!(
+        compile("s!(RegexNullable:Pattern`${free:Scalar}`)"),
+        Err(InterpreterError::TheoryError { problem, .. }) if problem.contains("hole `free` names no variable")
+    ));
 }
 
 #[test]
@@ -125,10 +103,7 @@ fn an_unsorted_hole_that_names_a_rho_variable_is_read_by_the_hole_rule_first() {
         "for(@x <- c) { s!(RegexNullable:Computation`nEval(${x},nNil)`) }",
         "Pattern",
     );
-    not_built(
-        "for(@x <- c) { s!(RegexNullable:Computation`nEval(${x:Scalar},nNil)`) }",
-        "Scalar",
-    );
+    compiles("for(@x <- c) { s!(RegexNullable:Computation`nEval(${x:Scalar},nNil)`) }");
 }
 
 #[test]
@@ -146,14 +121,13 @@ fn a_variable_bound_to_a_term_fills_a_hole_as_before() {
 
 #[test]
 fn one_hole_of_each_kind_in_one_term() {
-    not_built(
-        "for(@RegexNullable:NFrames`${k}` <- s) { for(@b <- c) { \
-         s!(RegexNullable:Computation`nReturn(${b},${k})`) } }",
-        "Bool",
+    compiles(
+        "for(@RegexNullable:NFrames`${k}` <- s) { for(@x <- c) { \
+         s!(RegexNullable:Computation`nEval(${x:Scalar},${k})`) } }",
     );
     rule_4(
-        "for(@RegexNullable:Bool`${b}` <- s) { for(@k <- c) { \
-         s!(RegexNullable:Computation`nReturn(${b},${k})`) } }",
+        "for(@RegexNullable:Pattern`${p}` <- s) { for(@k <- c) { \
+         s!(RegexNullable:Computation`nEval(${p},${k})`) } }",
         "NFrames",
     );
 }

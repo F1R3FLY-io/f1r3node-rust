@@ -585,14 +585,22 @@ pub fn stored_value(
     if parsed.holes.is_empty() {
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
     }
-    holes_name_what_their_sorts_allow(term, &parsed)?;
+    let term_bound = holes_name_what_their_sorts_allow(term, &parsed)?;
     let reflected = reflected_pattern(term, span, &parsed)?;
     let mut indices = Vec::new();
     let mut scalars = Vec::new();
+    let mut tests = Vec::new();
     for (name, _) in &reflected.hole_bindings {
-        scalars.push(parsed.sorts.get(name).is_some_and(|sort| {
-            crate::rust::interpreter::f1r3lang_ground::is_ground_sort(sort)
-        }));
+        let scalar = parsed
+            .sorts
+            .get(name)
+            .and_then(|sort| scalar_sort(&parsed.theory, sort));
+        scalars.push(scalar.is_some());
+        tests.push(
+            scalar
+                .filter(|_| !term_bound.contains(name))
+                .and_then(type_pattern),
+        );
         indices.push(variable(name).ok_or_else(|| {
             error(
                 term.selector.name,
@@ -606,6 +614,7 @@ pub fn stored_value(
         fill: Fill::Variables {
             indices: &indices,
             scalars: &scalars,
+            tests: &tests,
             depth,
         },
         ground: ground_marker(&parsed.theory, true),
@@ -614,61 +623,191 @@ pub fn stored_value(
     Ok(rewrite.node(&reflected.pattern).0)
 }
 
-fn stands_at_a_ground_sort(theory: &InstalledTheory, sort: &str) -> bool {
-    use mettail_grammar_core::Carrier;
-    theory
+enum Standing {
+    Scalar(&'static str),
+    OtherGround,
+    OfTheTheory,
+}
+
+fn scalar_sort(theory: &InstalledTheory, sort: &str) -> Option<&'static str> {
+    match standing(theory, sort) {
+        Standing::Scalar(name) => Some(name),
+        _ => None,
+    }
+}
+
+fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
+    use mettail_grammar_core::{BuiltinCarrier, Carrier};
+
+    use crate::rust::interpreter::f1r3lang_ground::{PROCESS_SORT, SCALAR_SORTS};
+    if let Some(name) = SCALAR_SORTS.iter().find(|name| **name == sort) {
+        return Standing::Scalar(name);
+    }
+    if sort == PROCESS_SORT || sort == ELEMENT_SORT {
+        return Standing::OtherGround;
+    }
+    let carrier = theory
         .grammar()
         .categories
         .iter()
         .find(|category| category.name == sort)
-        .is_some_and(|category| {
-            matches!(
-                category.carrier,
-                Carrier::Builtin(_) | Carrier::Collection(_)
-            )
-        })
+        .map(|category| &category.carrier);
+    match carrier {
+        Some(Carrier::Builtin(BuiltinCarrier::Boolean)) => Standing::Scalar("Bool"),
+        Some(Carrier::Builtin(BuiltinCarrier::String)) => Standing::Scalar("String"),
+        Some(Carrier::Builtin(BuiltinCarrier::Bytes)) => Standing::Scalar("ByteArray"),
+        Some(Carrier::Builtin(_) | Carrier::Collection(_)) => Standing::OtherGround,
+        _ => Standing::OfTheTheory,
+    }
 }
 
+pub const ELEMENT_SORT: &str = "F1r3langTerm";
+
 pub const RHO_VALUE_IN_A_HOLE_NOT_BUILT: &str =
-    "filling a hole at a ground sort from a rho value is not built yet";
+    "filling a hole at this ground sort from a rho value is not built yet";
+
+fn type_pattern(scalar: &'static str) -> Option<Par> {
+    use models::rhoapi::connective::ConnectiveInstance;
+    use models::rhoapi::{ConnFixedPointBody, Connective};
+    use models::rust::utils::new_wildcard_par;
+
+    let instance = match scalar {
+        "Bool" => ConnectiveInstance::ConnBool(true),
+        "Int" => ConnectiveInstance::ConnInt(true),
+        "String" => ConnectiveInstance::ConnString(true),
+        "Uri" => ConnectiveInstance::ConnUri(true),
+        "ByteArray" => ConnectiveInstance::ConnByteArray(true),
+        "Int32" => ConnectiveInstance::ConnInt32(true),
+        "UInt8" => ConnectiveInstance::ConnUint8(true),
+        "UInt16" => ConnectiveInstance::ConnUint16(true),
+        "UInt32" => ConnectiveInstance::ConnUint32(true),
+        "UInt64" => ConnectiveInstance::ConnUint64(true),
+        "BigInt" => ConnectiveInstance::ConnBigInt(true),
+        "BigRat" => ConnectiveInstance::ConnBigRat(true),
+        "Float64" => ConnectiveInstance::ConnFloat64(true),
+        "Float32" => ConnectiveInstance::ConnFloat32(true),
+        "FixedPoint" => ConnectiveInstance::ConnFixedPointBody(ConnFixedPointBody {
+            scale: Some(new_wildcard_par(Vec::new(), true)),
+        }),
+        _ => return None,
+    };
+    let mut pattern = Par::default();
+    pattern.connectives.push(Connective {
+        connective_instance: Some(instance),
+    });
+    pattern.connective_used = true;
+    Some(pattern)
+}
+
+pub fn tested_fill(variable: Par, pattern: Par, depth: i32) -> Par {
+    use models::rhoapi::expr::ExprInstance;
+    use models::rhoapi::{EMatches, EMethod, Expr};
+    use models::rust::utils::{
+        new_elist_par, new_emap_par, new_gbool_par, new_gint_par, new_key_value_pair,
+    };
+
+    use crate::rust::interpreter::util::prepend_expr;
+
+    let expression = |instance: ExprInstance| {
+        prepend_expr(
+            Par::default(),
+            Expr {
+                expr_instance: Some(instance),
+            },
+            depth,
+        )
+    };
+    let free = variable.locally_free.clone();
+    let matches = expression(ExprInstance::EMatchesBody(EMatches {
+        target: Some(variable.clone()),
+        pattern: Some(pattern),
+    }));
+    let places = new_emap_par(
+        vec![
+            new_key_value_pair(
+                new_gbool_par(true, Vec::new(), false),
+                new_gint_par(0, Vec::new(), false),
+            ),
+            new_key_value_pair(
+                new_gbool_par(false, Vec::new(), false),
+                new_gint_par(1, Vec::new(), false),
+            ),
+        ],
+        Vec::new(),
+        false,
+        None,
+        Vec::new(),
+        false,
+    );
+    let place = expression(ExprInstance::EMethodBody(EMethod {
+        method_name: "get".to_string(),
+        target: Some(places),
+        arguments: vec![matches],
+        locally_free: free.clone(),
+        connective_used: false,
+    }));
+    let only = new_elist_par(
+        vec![variable],
+        free.clone(),
+        false,
+        None,
+        free.clone(),
+        false,
+    );
+    expression(ExprInstance::EMethodBody(EMethod {
+        method_name: "nth".to_string(),
+        target: Some(only),
+        arguments: vec![place],
+        locally_free: free,
+        connective_used: false,
+    }))
+}
 
 fn holes_name_what_their_sorts_allow(
     term: &ForeignTerm<'_>,
     parsed: &Parsed,
-) -> Result<(), InterpreterError> {
+) -> Result<std::collections::BTreeSet<String>, InterpreterError> {
     let theory = term.selector.name;
+    let mut term_bound = std::collections::BTreeSet::new();
     for hole in &term.holes {
         let (name, _) = hole_parts(hole.name);
         if super::sort_check::names_a_term_variable(hole.span, name) {
+            term_bound.insert(name.to_string());
             continue;
         }
         let sort = parsed.sorts.get(name).map(String::as_str);
-        return Err(match sort {
-            Some(sort) if stands_at_a_ground_sort(&parsed.theory, sort) => error(
-                theory,
-                term.ty.path,
-                format!(
-                    "hole `{name}` names a rho variable at the ground sort {sort}; \
-                     {RHO_VALUE_IN_A_HOLE_NOT_BUILT}"
-                ),
-                hole.span,
-            ),
-            sort => super::sort_check::violation(
-                4,
-                super::sort_check::NO_CHANNEL,
-                theory,
-                format!(
-                    "hole `{name}` of a {theory}:{} term stands at the sort {}, which is not a \
-                     ground sort, and names a variable that is not bound to a term of theory \
-                     {theory}",
+        let standing = sort.map(|sort| standing(&parsed.theory, sort));
+        match (sort, standing) {
+            (Some(_), Some(Standing::Scalar(_))) => {}
+            (Some(sort), Some(Standing::OtherGround)) => {
+                return Err(error(
+                    theory,
                     term.ty.path,
-                    sort.unwrap_or("it was read at")
-                ),
-                hole.span,
-            ),
-        });
+                    format!(
+                        "hole `{name}` names a rho variable at the ground sort {sort}; \
+                         {RHO_VALUE_IN_A_HOLE_NOT_BUILT}"
+                    ),
+                    hole.span,
+                ))
+            }
+            (sort, _) => {
+                return Err(super::sort_check::violation(
+                    4,
+                    super::sort_check::NO_CHANNEL,
+                    theory,
+                    format!(
+                        "hole `{name}` of a {theory}:{} term stands at the sort {}, which is \
+                         not a ground sort, and names a variable that is not bound to a term \
+                         of theory {theory}",
+                        term.ty.path,
+                        sort.unwrap_or("it was read at")
+                    ),
+                    hole.span,
+                ))
+            }
+        }
     }
-    Ok(())
+    Ok(term_bound)
 }
 
 /// One variable a term pattern binds, in the order of the pattern's
@@ -788,6 +927,7 @@ enum Fill<'f> {
     Variables {
         indices: &'f [i32],
         scalars: &'f [bool],
+        tests: &'f [Option<Par>],
         depth: i32,
     },
 }
@@ -835,15 +975,22 @@ impl Rewrite<'_> {
                         Ground::Known(false),
                     ),
                     Fill::Variables {
-                        indices, scalars, ..
+                        indices,
+                        scalars,
+                        tests,
+                        depth,
                     } => {
                         let index = indices[level as usize];
+                        let variable = new_boundvar_par(
+                            index,
+                            models::create_bit_vector(&[index as usize]),
+                            false,
+                        );
                         (
-                            new_boundvar_par(
-                                index,
-                                models::create_bit_vector(&[index as usize]),
-                                false,
-                            ),
+                            match &tests[level as usize] {
+                                Some(pattern) => tested_fill(variable, pattern.clone(), *depth),
+                                None => variable,
+                            },
                             if scalars[level as usize] {
                                 Ground::Known(true)
                             } else {

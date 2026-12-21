@@ -1007,3 +1007,40 @@ fn a_variable_bound_to_a_process_that_mentions_a_typed_channel_does_not_leave() 
     passes("new s : T, c in { let p = { c!(1) } in { c!(p) | s!(T:X`a`) } }");
     passes("new s : T, c in { for(p <- c) { c!(*p) | s!(T:X`f ${p}`) } }");
 }
+
+#[test]
+fn a_bare_ground_value_as_the_whole_term_is_refused_by_name() {
+    for sort in rholang::rust::interpreter::compiler::sort_check::GROUND_SORTS {
+        for (source, number) in [
+            (format!("new s : T in {{ s!(T:{sort}`true`) }}"), 2),
+            (
+                format!("new s : T in {{ for(@T:X`f(${{b}})` <- s) {{ s!(T:{sort}`${{b}}`) }} }}"),
+                2,
+            ),
+            (
+                format!("new s : T in {{ for(@T:{sort}`${{b}}` <- s) {{ Nil }} }}"),
+                4,
+            ),
+            (
+                format!("new s : T in {{ match T:X`a` {{ T:{sort}`${{b}}` => Nil }} }}"),
+                4,
+            ),
+        ] {
+            let (rule, problem) = match compiled(&source) {
+                Err(InterpreterError::SortError { rule, problem, .. }) => (rule, problem),
+                other => panic!("`{source}` should be rejected by the sort check, got {other:?}"),
+            };
+            assert_eq!(rule, number, "{source}: {problem}");
+            assert_eq!(
+                problem,
+                format!(
+                    "T:{sort} names the ground sort {sort}; the top of a term on a typed \
+                     channel must be a constructor of T"
+                ),
+                "{source}"
+            );
+        }
+    }
+    passes("new s : T in { for(@T:X`${x}` <- s) { s!(T:X`${x}`) } }");
+    passes("new s : T in { s!(T:Flag`yes`) }");
+}

@@ -294,3 +294,93 @@ Stable rustfmt with the repository's configuration reports one difference
 in `sort_check.rs` that was not there before: it wants the variants
 `Channel` and `Term` of `enum Sort` on several lines once the enum has the
 new variant. I did not apply it; it would reformat lines I did not change.
+
+## Built after the manager's orders of 06:32 (C, ground by name and alias, the bare-ground refusal)
+
+`G-3-regex-sort` (`ef81e4db`) and `G-1-ground-leaves` (`a41a1629`) are
+merged into this branch. One conflict, the `Frames` theory in
+`f1r3lang_ddl_stored_value.rs`; Session R's side (`noadmit Flag;`) is
+taken, being the later of the two.
+
+### What "ground" is (`standing` in `theory_check.rs`)
+
+- one of the 15 scalar sort names: the scalar of that name;
+- a sort under another name whose carrier is `bool`, `String` or `Bytes`:
+  an alias of `Bool`, `String` or `ByteArray`;
+- `F1r3langProc`, `F1r3langTerm`, a collection carrier, and a numeric
+  carrier under another name: ground, and a rho variable there stops with
+  "filling a hole at this ground sort from a rho value is not built yet".
+  A numeric alias needs the carrier's width, which the grammar core's
+  `Carrier` does not keep; the other three wait for their sorts;
+- anything else is a sort of the theory, and a rho variable there is
+  rule 4.
+
+The ground marker Session R built went by name only
+(`is_ground_sort`); it now uses the same test, so that an alias is
+ground in both places. **This makes one of R's tests fail**, and I have
+not touched it: `a_hole_of_a_sort_that_is_not_ground_by_name_keeps_the_marker_expression`
+in `f1r3lang_ground_leaves.rs` pins that `Level = bool` is not ground.
+Under the alias ruling it is. The test is R's to change.
+
+### C: the run-time test
+
+Where a term with holes is built, a hole at a scalar sort that names a
+rho variable `x` is filled by this expression and not by `x`
+(`tested_fill`):
+
+```text
+[x].nth({true: 0, false: 1}.get(x matches G))
+```
+
+`G` is the simple type pattern of the sort, the connective rholang's own
+`Bool`, `Int`, `Int32` and so on normalize to; for `FixedPoint` it is the
+fixed-point pattern with a wildcard scale.
+
+- **A match:** the expression is `x`, unchanged, so the stored leaf is
+  the bare rho value, which is G-1's stored form.
+- **A mismatch: the deploy fails.** `nth(1)` on a list of one element is
+  the reducer's error "Error: index out of bound: 1". Nothing falls
+  through: there is no value for the term, so the send that would carry
+  it does not happen. This is how the default branch errors. The text
+  does not name the hole or the type; a readable text needs a way to
+  raise an error from an expression, which rholang does not have.
+- **Why an expression and not a `match` process around the send.** The
+  term is normalized where it stands, as an expression in a send's
+  arguments, an operand of `==`, a `let`. Wrapping "the use" would need
+  every such place to hoist a process. The expression does the same
+  thing at the hole. It is the form the ground marker already uses.
+- **The charge, which is for Meredith to accept:** the type test is
+  rholang's `matches`, charged as the schedule charges it (the
+  substitution of target and pattern and the match). On top of it come
+  the schedule's charges for one `get` on a two-entry map and one `nth`
+  on a one-element list. So it is the ruled charge plus two fixed method
+  calls, paid by the process that builds the term. No new schedule entry.
+- A hole that names a variable bound by a term pattern is not tested: its
+  value came out of a term at that sort.
+
+### The bare-ground refusal (`top_is_a_constructor` in `sort_check.rs`)
+
+A term or term pattern whose selector's sort is one of the 15 scalars,
+`F1r3langProc` or `F1r3langTerm` is refused: rule 2 in use, rule 4 as a
+pattern, text "T:S names the ground sort S; the top of a term on a typed
+channel must be a constructor of T". By name only: an alias sort
+(`T:Scalar`) is not caught here, because the sort check has no theory;
+the six collection sort names are not in the list, because I do not have
+them. Both are open.
+
+### Tests
+
+- `f1r3lang_ground_fill.rs` (new, 1 test over 15 cases): for each sort a
+  theory `noadmit S = carrier;` with one constructor at S. The right
+  value through a hole stores exactly the bytes of the node holding the
+  value as rholang normalizes the same literal, and the node is ground.
+  A value of a neighbouring type fails the deploy with one error and
+  stores nothing. 13 scalar names and one alias (`Word = String`) pass.
+  `ByteArray` is pinned as not read: today's term parser refuses a theory
+  with a `Bytes` position. `Uri` has no carrier. "Written" here is the
+  value written in rholang, not in the term: today's term parser reads no
+  scalar literal, so e in the full sense waits for the parser switch.
+- `f1r3lang_rule_4_ground.rs`: adjusted for `Flag`; the ground cases use
+  `Scalar` and now compile.
+- `sort_check_spec.rs`: one test for the bare-ground refusal, 17 sorts by
+  4 places.

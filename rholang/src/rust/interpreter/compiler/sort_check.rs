@@ -322,6 +322,7 @@ impl<'a> Checker<'a> {
     /// variable bound to a term of the same theory.
     fn holes_of_a_term_in_use(&self, term: &ForeignTerm<'a>) -> Checked {
         let theory = term.selector.name;
+        top_is_a_constructor(term, 2)?;
         for hole in &term.holes {
             let name = hole_variable(term, hole)?;
             match self.sort_of(name) {
@@ -1709,7 +1710,46 @@ pub fn hole_parts(written: &str) -> (&str, Option<&str>) {
     }
 }
 
+pub const GROUND_SORTS: [&str; 17] = [
+    "Bool",
+    "Int",
+    "String",
+    "Uri",
+    "ByteArray",
+    "Int32",
+    "UInt8",
+    "UInt16",
+    "UInt32",
+    "UInt64",
+    "BigInt",
+    "BigRat",
+    "FixedPoint",
+    "Float64",
+    "Float32",
+    "F1r3langProc",
+    "F1r3langTerm",
+];
+
+fn top_is_a_constructor(term: &ForeignTerm<'_>, rule: u8) -> Checked {
+    let theory = term.selector.name;
+    let sort = term.ty.path;
+    if GROUND_SORTS.contains(&sort) {
+        return Err(violation(
+            rule,
+            NO_CHANNEL,
+            theory,
+            format!(
+                "{theory}:{sort} names the ground sort {sort}; the top of a term on a typed \
+                 channel must be a constructor of {theory}"
+            ),
+            term.body_span,
+        ));
+    }
+    Ok(())
+}
+
 fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) -> Checked {
+    top_is_a_constructor(term, 4)?;
     for hole in &term.holes {
         bound.push((
             hole_variable(term, hole)?,
