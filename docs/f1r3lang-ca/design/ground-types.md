@@ -21,6 +21,13 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
 - **TD-42, the marked variable for an element taken out** (part 3,
   section 3).
 - **TD-43, the charge for the element check** (part 3, section 7).
+- **TD-44, both run-time checks are reducer primitives** (section 8 for
+  the scalar type test; part 3, section 7 for the element check). Each
+  is charged as a call, 10 phlo, plus the ruled amount for the check.
+- **TD-45, what an element may not be, and the separator at the end**
+  (part 3, section 4): an element has no grouping of its own, so a
+  parenthesised element, a block and the unit value are refused; a
+  collection may end with its separator, as rholang's may.
 
 ## 1. The rulings this note is written to
 
@@ -333,6 +340,11 @@ For Session S (G-2-rule-4, question 4). No widening.
 
 This is the match rholang's own simple type pattern makes, which is what
 the test is charged as.
+
+**The test is a reducer primitive** (ruled; accepted as technical debt
+TD-44, marked for review). It is charged as a call, 10 phlo, plus the
+ruled amount for matching a value against a simple type pattern, and is
+paid by whoever builds the term.
 
 **Why no widening.** A rho 7 accepted at an `Int32` position would have
 to be stored either as `g_int`, and then it is not the bytes of the

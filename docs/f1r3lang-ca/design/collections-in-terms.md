@@ -156,6 +156,16 @@ set of productions:
 
 Each `a`, `b`, `k`, `v` is again an element, so collections nest.
 
+**What an element may not be, and the separator at the end** (ruled;
+accepted as technical debt TD-45, marked for review). Rholang reads
+`(1)` and `((1))` as the process `1` in parentheses, `{1}` as a block
+holding it, and `()` as the unit value. A term refuses all four: an
+element is a ground value or a hole and has no grouping of its own, and
+unit is not a ground type. A collection may end with its separator, as
+rholang's may: `[1, 2,]` is read as `[1, 2]`. `[,]` and `[1,,]` are
+refused, as in rholang. Session B's table form on
+`f1r3lang-ca/L-4-collections` reads it this way.
+
 **By a hole**, and only by a hole: a process (sort `F1r3langProc`), a
 term of any theory, the enclosing one included, a ByteArray, a Zipper. The `Theory:Sort` form with backquotes is
 not read inside a collection. A theory's parser is built from that
@@ -264,6 +274,11 @@ test is made is not designed here: it is a run-time test over the
 elements that are this theory's terms, and by the paragraph above an
 element cannot always be told to be one. **What the element check is
 charged is accepted as technical debt TD-43, marked for review.**
+
+**The element check is a reducer primitive** (ruled; accepted as
+technical debt TD-44, marked for review; built by Session Q on
+`f1r3lang-ca/G-4-element-check` as `^elementGround`). Like the scalar
+type test it is charged as a call, 10 phlo, plus the ruled amount.
 
 **What "opaque" means for a process.** An earlier draft asked whether a
 process in a term is kept as written. R ran it (objection 7.4): a process
