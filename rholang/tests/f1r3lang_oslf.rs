@@ -852,7 +852,7 @@ fn bound() -> Vec<BoundVariable> {
         ("p", "Pattern"),
         ("k", "NFrames"),
         ("c", "Computation"),
-        ("flag", "Bool"),
+        ("flag", "Flag"),
     ]
     .iter()
     .enumerate()
@@ -967,7 +967,7 @@ async fn a_parsed_condition_lowers_to_the_guard_written_by_hand() {
         "Computation",
         vec![
             text("nullableCore(nReturn("),
-            local("b", "Bool"),
+            local("b", "Flag"),
             text(",nNil))"),
         ],
     );
