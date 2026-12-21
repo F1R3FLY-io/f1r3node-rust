@@ -121,6 +121,16 @@ if grep -q 'Stranger' "$TMP/err"; then
 	printf 'the exempt author was reported\n' >&2
 	exit 1
 fi
+app_email='123+f1r3node-promotion[bot]@users.noreply.github.com'
+GIT_AUTHOR_EMAIL="$app_email" commit "$TMP/clean.txt"
+SYNC_BASE="$(git -C "$REPO" rev-parse HEAD)"
+"$TOOL" range "HEAD~1..HEAD" --repo "$REPO" --ratified-from "$SYNC_BASE"
+GIT_AUTHOR_EMAIL="$app_email" commit "$TMP/clean.txt"
+expect_failure 'one accepted sync must not ratify the app for later commits' \
+	"$TOOL" range "$SYNC_BASE..HEAD" --repo "$REPO" --ratified-from "$SYNC_BASE"
+message "Co-authored-by: Promotion <$app_email>" >"$TMP/app-trailer.txt"
+expect_failure 'a sync must not ratify the app for coauthor trailers' in_repo "$TOOL" message "$TMP/app-trailer.txt"
+
 GIT_AUTHOR_NAME='Claude' GIT_AUTHOR_EMAIL='noreply@anthropic.com' commit "$TMP/clean.txt"
 : >"$TMP/exempt-none.txt"
 expect_failure 'AI-authored commit that is not the pull request author' \

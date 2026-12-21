@@ -44,10 +44,10 @@ async fn incoming_validation_context_preserves_verdicts() {
     let mut orphan = block;
     let missing = Bytes::from(vec![7; 32]);
     orphan.header.parents_hash_list = vec![missing.clone()];
-    assert_eq!(
+    assert!(matches!(
         receiver.validate(&orphan).await.unwrap().verdict.unwrap(),
-        Either::Left(BlockError::Undecidable(missing))
-    );
+        Either::Left(BlockError::Undecidable(hash, _)) if hash == missing
+    ));
 }
 
 #[tokio::test]

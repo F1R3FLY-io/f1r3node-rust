@@ -1,7 +1,7 @@
 // See casper/src/main/scala/coop/rchain/casper/BlockStatus.scala
 
 use models::rust::block_hash::BlockHash;
-use shared::rust::store::key_value_store::KvStoreError;
+use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 
 use super::errors::CasperError;
 
@@ -30,7 +30,7 @@ pub enum BlockError {
     /// node does not hold it. NOT a judgement of the block — a node restored
     /// from a sync anchor legitimately lacks history its peers have, and the
     /// only correct response is to fetch the named block and try again.
-    Undecidable(BlockHash),
+    Undecidable(BlockHash, MissingBlockContext),
     /// Flow signal, not a verdict: the block is settled history below this
     /// node's sync anchor and was admitted hash-checked and unjudged — the
     /// same door LFS restore used. See block ingest's `Validation::admit_settled`.
@@ -59,7 +59,7 @@ impl BlockError {
         };
 
         match error {
-            CasperError::BlockNotHeld(hash, _) => BlockError::Undecidable(hash),
+            CasperError::BlockNotHeld(hash, context) => BlockError::Undecidable(hash, context),
             // The state twin: a replay that needed a root this node never
             // fetched. The chain is fully typed from rspace up, so absence
             // keeps its name without a string search.
@@ -385,11 +385,14 @@ mod tests {
 
         let undecidable = BlockError::from_validation_error(CasperError::BlockNotHeld(
             missing.clone(),
-            shared::rust::store::key_value_store::MissingBlockContext::new(""),
+            MissingBlockContext::new("settled-lineage body read"),
         ));
         assert_eq!(
             undecidable,
-            BlockError::Undecidable(missing),
+            BlockError::Undecidable(
+                missing,
+                MissingBlockContext::new("settled-lineage body read"),
+            ),
             "a block this node does not hold must carry through as Undecidable, naming \
              the block so the caller can fetch it"
         );
@@ -538,7 +541,10 @@ mod floor_data_tests {
             ),
         });
 
-        assert_eq!(status, BlockError::Undecidable(missing));
+        assert_eq!(
+            status,
+            BlockError::Undecidable(missing, MissingBlockContext::new("floor derivation"))
+        );
         assert!(!matches!(status, BlockError::Invalid(_)));
     }
 }

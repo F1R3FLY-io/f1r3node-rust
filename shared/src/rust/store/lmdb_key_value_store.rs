@@ -6,7 +6,7 @@ use heed::types::SerdeBincode;
 use heed::{Database, Env, Error as HeedError, MdbError, PutFlags};
 
 use super::key_value_store::{
-    check_scan_limit, encode_bincode_key, KeyValueStore, KvStoreError, StorePage,
+    check_scan_limit, encode_bincode_key, KeyPage, KeyValueStore, KvStoreError, StorePage,
 };
 use crate::rust::blocking::in_blocking;
 use crate::rust::ByteBuffer;
@@ -174,6 +174,31 @@ impl KeyValueStore for LmdbKeyValueStore {
             let next =
                 (rows.len() == limit).then(|| rows.last().expect("positive page limit").0.clone());
             Ok(StorePage { rows, next })
+        })
+    }
+
+    fn scan_key_page(&self, after: Option<&[u8]>, limit: usize) -> Result<KeyPage, KvStoreError> {
+        check_scan_limit(limit)?;
+        in_blocking(|| {
+            let reader = self.env.read_txn()?;
+            let raw = self
+                .db
+                .remap_types::<heed::types::Bytes, heed::types::DecodeIgnore>();
+            let encoded_after = after.map(encode_bincode_key);
+            let start: Bound<&[u8]> = match encoded_after.as_ref() {
+                Some(bytes) => Bound::Excluded(bytes.as_slice()),
+                None => Bound::Unbounded,
+            };
+            let range = (start, Bound::<&[u8]>::Unbounded);
+            let mut keys = Vec::with_capacity(limit);
+            for row in raw.range(&reader, &range)?.take(limit) {
+                let (key_bytes, ()) = row?;
+                keys.push(bincode::deserialize::<ByteBuffer>(key_bytes)?);
+            }
+            drop(reader);
+            let next =
+                (keys.len() == limit).then(|| keys.last().expect("positive page limit").clone());
+            Ok(KeyPage { keys, next })
         })
     }
 
@@ -770,6 +795,27 @@ mod store_tests {
             }
         }
         assert_eq!(seen, keys, "every key visited exactly once in byte order");
+    }
+
+    #[test]
+    fn scan_key_page_returns_the_keys_and_cursor_of_scan_page() {
+        let keys: Vec<Vec<u8>> = (0u8..10).map(|n| vec![n; 32]).collect();
+        let refs: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
+        let store = seeded_store_at(&refs);
+
+        let mut cursor: Option<ByteBuffer> = None;
+        loop {
+            let page = store.scan_page(cursor.as_deref(), 3).unwrap();
+            let key_page = store.scan_key_page(cursor.as_deref(), 3).unwrap();
+            assert_eq!(key_page, KeyPage {
+                keys: page.rows.into_iter().map(|(k, _)| k).collect(),
+                next: page.next.clone(),
+            });
+            match page.next {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
     }
 
     #[test]

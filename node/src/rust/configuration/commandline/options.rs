@@ -212,7 +212,7 @@ pub struct RunOptions {
     pub network_timeout: Option<Duration>,
 
     /// Port used for node discovery based on Kademlia algorithm
-    #[arg(long = "discovery-port", default_value = "40404")]
+    #[arg(long = "discovery-port")]
     pub discovery_port: Option<u16>,
 
     /// Peer discovery interval
@@ -236,7 +236,7 @@ pub struct RunOptions {
     pub discovery_heartbeat_failure_threshold: Option<u32>,
 
     /// gRPC port serving F1r3fly Protocol messages
-    #[arg(short = 'p', long = "protocol-port", default_value = "40400")]
+    #[arg(short = 'p', long = "protocol-port")]
     pub protocol_port: Option<u16>,
 
     /// Maximum message size for gRPC transport server
@@ -272,11 +272,11 @@ pub struct RunOptions {
     pub api_host: Option<String>,
 
     /// Port for external gRPC API
-    #[arg(short = 'e', long = "api-port-grpc-external", default_value = "40401")]
+    #[arg(short = 'e', long = "api-port-grpc-external")]
     pub api_port_grpc_external: Option<u16>,
 
     /// Port for internal gRPC API
-    #[arg(short = 'i', long = "api-port-grpc-internal", default_value = "40402")]
+    #[arg(short = 'i', long = "api-port-grpc-internal")]
     pub api_port_grpc_internal: Option<u16>,
 
     /// Maximum message size for gRPC API server
@@ -284,11 +284,11 @@ pub struct RunOptions {
     pub api_grpc_max_recv_message_size: Option<u32>,
 
     /// Port for HTTP services
-    #[arg(long = "api-port-http", default_value = "40403")]
+    #[arg(long = "api-port-http")]
     pub api_port_http: Option<u16>,
 
     /// Port for admin HTTP services
-    #[arg(short = 'a', long = "api-port-admin-http", default_value = "40405")]
+    #[arg(short = 'a', long = "api-port-admin-http")]
     pub api_port_admin_http: Option<u16>,
 
     #[arg(
@@ -383,6 +383,10 @@ pub struct RunOptions {
     /// Maximum depth of block parents
     #[arg(long = "max-parent-depth")]
     pub max_parent_depth: Option<i32>,
+
+    /// Blocks a deploy stays valid after its valid-after block
+    #[arg(long = "deploy-lifespan")]
+    pub deploy_lifespan: Option<i64>,
 
     /// Node will request for fork choice tips if the latest FCT is more then forkChoiceStaleThreshold old
     #[arg(long = "fork-choice-stale-threshold", value_parser = ValueParser::new(parse_duration))]
@@ -563,6 +567,10 @@ pub struct RunOptions {
     /// Takes precedence over --enable-block-store-gc if both are provided.
     #[arg(long = "disable-block-store-gc", action = ArgAction::SetTrue)]
     pub disable_block_store_gc: bool,
+
+    /// Interval between mergeable-channel GC passes, which also run block-store GC.
+    #[arg(long = "mergeable-channels-gc-interval", value_parser = ValueParser::new(parse_duration))]
+    pub mergeable_channels_gc_interval: Option<Duration>,
 
     /// Enable heartbeat block proposing for liveness
     #[arg(long = "heartbeat-enabled", action = ArgAction::SetTrue)]

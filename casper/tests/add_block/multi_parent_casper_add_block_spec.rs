@@ -456,7 +456,10 @@ async fn multi_parent_casper_validate_should_defer_a_block_whose_main_parent_is_
         .verdict
         .unwrap();
 
-    assert_eq!(status, Either::Left(BlockError::Undecidable(missing)));
+    assert!(matches!(
+        status,
+        Either::Left(BlockError::Undecidable(hash, _)) if hash == missing
+    ));
 }
 
 /// Full validation must reach the same verdict on its own, before the

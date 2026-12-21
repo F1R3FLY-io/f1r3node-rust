@@ -201,6 +201,7 @@ impl ConfigMapper<Options> for NodeConf {
                 run.max_number_of_parents,
             );
             Self::try_override_value(&mut self.casper.max_parent_depth, run.max_parent_depth);
+            Self::try_override_value(&mut self.casper.deploy_lifespan, run.deploy_lifespan);
             Self::try_override_value(
                 &mut self.casper.synchrony_constraint_threshold,
                 run.synchrony_constraint_threshold,
@@ -353,6 +354,10 @@ impl ConfigMapper<Options> for NodeConf {
             } else if run.enable_block_store_gc {
                 self.casper.enable_block_store_gc = true;
             }
+            Self::try_override_value(
+                &mut self.casper.mergeable_channels_gc_interval,
+                run.mergeable_channels_gc_interval,
+            );
 
             // Heartbeat configuration overrides
             // Keep backward compatibility with --heartbeat-disabled while preserving
@@ -510,8 +515,10 @@ mod tests {
         "--finalization-rate=111111",
         "--max-number-of-parents=111111",
         "--max-parent-depth=111111",
+        "--deploy-lifespan=111111",
         "--fork-choice-stale-threshold=111111seconds",
         "--fork-choice-check-if-stale-interval=111111seconds",
+        "--mergeable-channels-gc-interval=111111seconds",
         "--synchrony-constraint-threshold=111111",
         "--height-constraint-threshold=111111",
         "--max-user-deploys-per-block=777777",
@@ -652,6 +659,73 @@ mod tests {
     }
 
     #[test]
+    fn run_port_flags_override_config_only_when_supplied() {
+        let defaults = crate::rust::configuration::EMBEDDED_DEFAULTS;
+        let custom = r#"
+            protocol-server.port = 20400
+            peers-discovery.port = 20404
+            api-server {
+                port-grpc-external = 20401
+                port-grpc-internal = 20402
+                port-http = 20403
+                port-admin-http = 20405
+            }
+        "#;
+        let load = |custom: &str| -> NodeConf {
+            hocon::HoconLoader::new()
+                .load_str(defaults)
+                .unwrap()
+                .load_str(custom)
+                .unwrap()
+                .resolve()
+                .unwrap()
+        };
+        let ports = |config: &NodeConf| {
+            (
+                config.protocol_server.port,
+                config.peers_discovery.port,
+                config.api_server.port_grpc_external,
+                config.api_server.port_grpc_internal,
+                config.api_server.port_http,
+                config.api_server.port_admin_http,
+            )
+        };
+
+        let mut configured = load(custom);
+        configured.override_config_values(Options::try_parse_from(["rnode", "run"]).unwrap());
+        assert_eq!(
+            ports(&configured),
+            (20400, 20404, 20401, 20402, 20403, 20405)
+        );
+
+        let mut defaulted = load("");
+        defaulted.override_config_values(Options::try_parse_from(["rnode", "run"]).unwrap());
+        assert_eq!(
+            ports(&defaulted),
+            (40400, 40404, 40401, 40402, 40403, 40405)
+        );
+
+        let mut overridden = load(custom);
+        overridden.override_config_values(
+            Options::try_parse_from([
+                "rnode",
+                "run",
+                "--protocol-port=30400",
+                "--discovery-port=30404",
+                "--api-port-grpc-external=30401",
+                "--api-port-grpc-internal=30402",
+                "--api-port-http=30403",
+                "--api-port-admin-http=30405",
+            ])
+            .unwrap(),
+        );
+        assert_eq!(
+            ports(&overridden),
+            (30400, 30404, 30401, 30402, 30403, 30405)
+        );
+    }
+
+    #[test]
     fn test_cli_options_override_defaults() {
         // Create CLI options that mirror the Scala test
         let options = Options {
@@ -721,6 +795,7 @@ mod tests {
                 finalization_rate: Some(111111),
                 max_number_of_parents: Some(111111),
                 max_parent_depth: Some(111111),
+                deploy_lifespan: Some(111111),
                 fork_choice_stale_threshold: Some(Duration::from_secs(111111)),
                 fork_choice_check_if_stale_interval: Some(Duration::from_secs(111111)),
                 synchrony_constraint_threshold: Some(111111.0),
@@ -759,6 +834,7 @@ mod tests {
                 disable_mergeable_channel_gc: false,
                 enable_block_store_gc: false,
                 disable_block_store_gc: false,
+                mergeable_channels_gc_interval: Some(Duration::from_secs(111111)),
                 heartbeat_enabled: true,
                 heartbeat_disabled: true,
                 heartbeat_check_interval: Some(Duration::from_secs(111111)),
@@ -841,6 +917,7 @@ mod tests {
             },
             storage: crate::rust::configuration::model::Storage {
                 data_dir: PathBuf::from("/var/lib/rnode"),
+                cold_store_compression: false,
                 file_io_provisioning: Default::default(),
                 cli_oracle_static_files: Vec::new(),
                 cli_oracle_static_dirs: Vec::new(),
@@ -916,7 +993,6 @@ mod tests {
                 mergeable_channels_gc_depth_buffer: 10,
                 enable_block_store_gc: false,
                 enable_history_pruning: false,
-                enable_cold_gc_bookkeeping: false,
                 enable_cold_gc_sweep: false,
                 enable_strict_missing_leaf: false,
                 synchrony_recovery_stall_window: Duration::from_secs(60),
@@ -1114,12 +1190,17 @@ mod tests {
         assert_eq!(default_config.casper.finalization_rate, 111111);
         assert_eq!(default_config.casper.max_number_of_parents, 111111);
         assert_eq!(default_config.casper.max_parent_depth, 111111);
+        assert_eq!(default_config.casper.deploy_lifespan, 111111);
         assert_eq!(
             default_config.casper.fork_choice_stale_threshold,
             Duration::from_secs(111111)
         );
         assert_eq!(
             default_config.casper.fork_choice_check_if_stale_interval,
+            Duration::from_secs(111111)
+        );
+        assert_eq!(
+            default_config.casper.mergeable_channels_gc_interval,
             Duration::from_secs(111111)
         );
         assert_eq!(
