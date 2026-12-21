@@ -88,3 +88,12 @@ node-local cache.
     The exact pin waits for the parser switch-over after December 23.
     The tables of 0.8.11 and 0.8.12 were compared by running and do not
     differ (mettail's `L-1.md`, items 26 to 29).
+17. **Meredith accepts the cap of 1,048,576 set unions for this phase**
+    (December 21). The family of binary operators of one sort, each at a
+    distinct binding power, is refused at install from 31 operators and
+    installs at 30. The planned relief is a propagation that unions only
+    what changed; it changes what the cap refuses, so it is a consensus
+    change (mettail's `L-1.md`, item 30).
+18. **`regex-automata`** 0.4.16 (the node's lock file) and 0.4.19 build
+    the same automata for the identifier pattern and every token of the
+    six admitted theories, compared by running (`L-1.md`, item 29).
