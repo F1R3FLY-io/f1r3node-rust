@@ -30,27 +30,28 @@ Theory Grounds{sort}() {{
     )
 }
 
-const CASES: [(&str, &str, &str, &str); 15] = [
-    ("Bool", "bool", "true", "1"),
-    ("Int", "i64", "-7", "7i32"),
-    ("String", "String", "\"ab\"", "7"),
+const CASES: [(&str, &str, &str, &str, &str); 15] = [
+    ("Bool", "bool", "true", "1", "Int"),
+    ("Int", "i64", "-7", "7i32", "Int32"),
+    ("String", "String", "\"ab\"", "7", "Int"),
     (
         "ByteArray",
         "Bytes",
         "\"00ff10\".hexToBytes()",
         "\"00ff10\"",
+        "String",
     ),
-    ("Int32", "i32", "-7i32", "-7"),
-    ("UInt8", "u8", "255u8", "255u16"),
-    ("UInt16", "u16", "65535u16", "65535u32"),
-    ("UInt32", "u32", "7u32", "7u64"),
-    ("UInt64", "u64", "7u64", "7"),
-    ("BigInt", "BigInt", "7n", "7"),
-    ("BigRat", "BigRat", "3r", "3n"),
-    ("FixedPoint", "Fixed", "1.50p2", "3r"),
-    ("Float64", "f64", "1.5f64", "1.5f32"),
-    ("Float32", "f32", "1.5f32", "1.5f64"),
-    ("Word", "String", "\"ab\"", "true"),
+    ("Int32", "i32", "-7i32", "-7", "Int"),
+    ("UInt8", "u8", "255u8", "255u16", "UInt16"),
+    ("UInt16", "u16", "65535u16", "65535u32", "UInt32"),
+    ("UInt32", "u32", "7u32", "7u64", "UInt64"),
+    ("UInt64", "u64", "7u64", "7", "Int"),
+    ("BigInt", "BigInt", "7n", "7", "Int"),
+    ("BigRat", "BigRat", "3r", "3n", "BigInt"),
+    ("FixedPoint", "Fixed", "1.50p2", "3r", "BigRat"),
+    ("Float64", "f64", "1.5f64", "1.5f32", "Float32"),
+    ("Float32", "f32", "1.5f32", "1.5f64", "Float64"),
+    ("Word", "String", "\"ab\"", "true", "Bool"),
 ];
 
 async fn run(runtime: &RhoRuntimeImpl, source: &str, seed: u8) -> Vec<String> {
@@ -123,7 +124,7 @@ async fn a_value_through_a_hole_is_tested_and_stored_as_the_written_value() {
     with_runtime("ground-fill-", |runtime| async move {
         let mut seed = 1u8;
         let mut not_read = Vec::new();
-        for (sort, carrier, right, wrong) in CASES {
+        for (sort, carrier, right, wrong, found) in CASES {
             let theory = format!("Grounds{sort}");
             let installed = run(&runtime, &install_deploy(&theory, &grounds(sort, carrier)), seed).await;
             seed += 1;
@@ -181,8 +182,11 @@ async fn a_value_through_a_hole_is_tested_and_stored_as_the_written_value() {
             .await;
             seed += 1;
             assert_eq!(errors.len(), 1, "{sort} given {wrong}: {errors:?}");
+            let kind = if sort == "Word" { "String" } else { sort };
             assert!(
-                errors[0].contains("index out of bound"),
+                errors[0].contains(&format!(
+                    "a hole of the scalar kind {kind} was given a value of the kind {found}"
+                )),
                 "{sort} given {wrong}: {errors:?}"
             );
             assert_eq!(terms(&runtime).await, before, "{sort} given {wrong}: nothing is stored");

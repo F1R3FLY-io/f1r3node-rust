@@ -461,3 +461,27 @@ selector is resolved. Cost: one more list of notes, one check per
 pattern read, and the same late-reporting of rule 4 that B already has.
 No second parse and no change to the sort check's tests. I recommend
 this and wait for the word.
+
+## C replaced by the reducer primitive (TD-44)
+
+`G-1-ground-leaves` (`f348e434`) and `G-4-element-check` (`20606d01`)
+are merged. The fill of a hole at a scalar sort that names a rho variable
+`x` is now the call
+
+```text
+x.^scalarOfKind("<kind>")
+```
+
+an `EMethod` with Session Q's method name and the kind as a string, the
+kind being the sort's name or, for an alias, the scalar it is an alias
+of. The `nth`/`get` expression and the type patterns are gone from
+`theory_check.rs`. The call returns the same value or fails the deploy
+with Q's text, "a hole of the scalar kind K was given a value of the
+kind F".
+
+`f1r3lang_ground_fill.rs` keeps its byte tests and now asserts that text
+with the expected and the found kind for each of the 14 sorts it can
+reach. It pinned no charge before and pins none now: through source
+there is no second program that builds the same term without the test.
+The 11 phlo are pinned at the primitive, with and without the call, in
+Q's `scalar_kind_spec.rs`.
