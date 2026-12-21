@@ -1,8 +1,10 @@
-# Collections inside a theory's term
+# Ground types, part 3: collections and the process
 
-Session D, 21 December 2026. A design note; nothing here is built. It was
-written from reading mettail-rust at `caba9e1` and the node at integration
-`1bd3114c9`. Section 9 says what was run.
+Session D, 21 December 2026. Part 3 of `ground-types.md`, which has the
+15 scalars. A design note; nothing here is built by Session D. It was
+written from reading mettail-rust at `caba9e1`, the node at integration
+`1bd3114c9` and Session R's `f1r3lang-ca/G-1-ground-leaves` at
+`6817cfe0f`. Section 9 says what was run.
 
 ## Open for Meredith
 
@@ -19,9 +21,14 @@ All of 21 December 2026.
   constructors; for a map, keys and values alike.
 - A f1r3lang term is any term of the language. `F1r3langTerm` is the
   union of theory terms, ground values and processes.
-- **A process is a ground type**, opaque, working name `Proc`; accepted as
-  technical debt. With it there are 22 ground types. This note does not
-  list the 22; it names only the ones it needs.
+- **A process is a ground type**, opaque; accepted as technical debt.
+  Its working name in this note is `F1r3langProc`, awaiting Meredith's
+  word (`ground-types.md`, top). With it there are 22 ground types: the
+  15 scalars, the 6 collections below and the process.
+- Ground types are available to every theory without declaration, and a
+  ground value is stored in a term as the rho value itself.
+- The 23 December deadline is released; the new parser comes forward into
+  this tranche.
 - Element sorts are not checked. `List[Int]` cannot be written. Refinement
   is a later phase.
 - Everything rholang can write is written inline in a theory's term as
@@ -58,19 +65,18 @@ theory terms, ground values and processes.
 - Its carrier is opaque. The core already has `Carrier::Extern` for a
   value the grammar does not look inside.
 
-**`Proc`.** A second reserved sort name, by the ruling's working name.
+**`F1r3langProc`.** A second reserved sort name.
 
 - Its carrier is opaque: `Carrier::Extern`.
 - It has no written form inside a term. A process enters through a hole
   and in no other way.
 - A theory may use it as the sort of a constructor argument
-  (`Spawn . p:Proc |- "spawn(" p ")" : Task;`) as well as it being one
+  (`Spawn . p:F1r3langProc |- "spawn(" p ")" : Task;`) as well as it being one
   kind of collection element.
 - No rule rewrites it, and the generated logic does not look inside it.
-- It is reserved: no theory may declare a sort of that name. A theory
-  that models a process calculus and calls its own sort `Proc` would be
-  refused, so the working name matters; this is for the manager when the
-  name is fixed.
+- It is reserved: no theory may declare a sort of that name. The ruling's
+  first working name, `Proc`, would have refused any theory of a process
+  calculus that calls its own sort that; Withheld does.
 
 **In the DDL.** The theory text already writes collection sorts as
 `List(A)`, `Set(A)`, `HashBag(A)`, `Map(K, V)` and `PathMap(K, V)`. For
@@ -97,7 +103,7 @@ which is a process.
 
 **What changes.** Rule 2 itself does not: the argument is still a term of
 the channel's theory. A process inside it is not something tolerated in
-an element; it is typed, a leaf of sort `Proc`, at a constructor argument
+an element; it is typed, a leaf of sort `F1r3langProc`, at a constructor argument
 of that sort or as a collection element. What is still only admitted by
 the element sort, and not typed more closely, is a term of another theory
 inside a collection.
@@ -109,7 +115,7 @@ rule 4 otherwise.
 
 **What Session S must say:**
 
-1. That a hole at a position of sort `Proc` names a rho-bound variable,
+1. That a hole at a position of sort `F1r3langProc` names a rho-bound variable,
    and that a hole at the element sort may name a rho-bound variable or a
    variable bound to a term of any theory. A hole at any other sort is
    unchanged.
@@ -121,7 +127,7 @@ rule 4 otherwise.
    process is visible to it, is the question. This note recommends that
    it stays rule 5.
 3. What the receiving side may do with a leaf it takes out of a term: a
-   `Proc` leaf can be bound to a rho variable; an element of a collection
+   `F1r3langProc` leaf can be bound to a rho variable; an element of a collection
    is a f1r3lang term of unknown kind and can be bound only to an untyped
    variable.
 
@@ -132,12 +138,9 @@ set of productions:
 
 | element | written |
 | --- | --- |
-| Bool | `true`, `false` |
-| Int | `42` |
-| String | `"text"` |
-| Uri | `` `rho:io:stdout` `` |
+| a scalar with a written form | as in `ground-types.md`, sections 3 and 4 |
 | List | `[a, b]` |
-| Tuple | `(a, b)` |
+| Tuple | `(a, b)`, and `(a,)` for one element |
 | Set | `Set(a, b)` |
 | Map | `{k: v}` |
 | PathMap | `{| [a, b], [c] |}` |
@@ -145,7 +148,7 @@ set of productions:
 
 Each `a`, `b`, `k`, `v` is again an element, so collections nest.
 
-**By a hole**, and only by a hole: a process (sort `Proc`), a term of
+**By a hole**, and only by a hole: a process (sort `F1r3langProc`), a term of
 another theory, a ByteArray, a Zipper. The `Theory:Sort` form with backquotes is
 not read inside a collection. A theory's parser is built from that
 theory's grammar alone, and reading another grammar inline would need a
@@ -154,14 +157,11 @@ every admitted grammar.
 
 **What follows from this:**
 
-1. **It depends on the scalar repair.** Today's term parser loses the
-   value of `true` and `false` and refuses integer and string literals at
-   the lexer (Session D's estimate of 21 December). The scalar elements
-   need that repair, and a Uri needs a carrier that does not exist yet.
-2. **A Uri collides with the backquote opener.** A term opened with a
-   backquote ends at the next backquote, so a Uri cannot be written inside
-   it. Either such a term must use the fence or brace opener, or the
-   refusal must name the cause.
+1. **It depends on the scalars.** Today's term parser loses the value of
+   `true` and `false` and refuses integer and string literals at the
+   lexer. The scalar elements need parts 1 and 2 of `ground-types.md`.
+2. **A Uri collides with the backquote opener**; see `ground-types.md`,
+   section 3.
 3. **Every theory that uses a collection gains the same tokens**: `[`,
    `]`, `(`, `)`, `{`, `}`, `,`, `:`, `Set`, `{|`, `|}`, and the scalar
    literal tokens. The first six and the comma are already implicit
@@ -170,9 +170,10 @@ every admitted grammar.
 4. **Admission refuses collections today.** The LALR(1) admission on the
    candidate refuses a production with a collection syntax item by name
    ("has a collection, which has no table form yet"). A comma-separated
-   sequence needs helper rules in the table, and those were put off until
-   after 23 December. Until then no theory that writes a collection in a
-   term installs.
+   sequence needs helper rules in the table. They were put off until
+   after 23 December; with the deadline released they belong to this
+   tranche. Until they exist no theory that writes a collection in a term
+   installs.
 5. **The fixed productions must themselves be conflict-free** beside each
    theory's own. Two places to check when the table form exists: a tuple
    against a theory's own parenthesised production where the two sorts
@@ -209,9 +210,9 @@ The manager's default, pending the question at the top.
   collection (P); a where-condition on them cannot be decided yet", S the
   sort and P the production. It is compile-time text, compared on replay
   like the other refusals.
-- **A `Proc` leaf is opaque to both kinds of test.** The generated logic
+- **A `F1r3langProc` leaf is opaque to both kinds of test.** The generated logic
   does not look inside it and no rule rewrites it, so a test can only
-  match around it. Whether two `Proc` leaves can be compared for equality
+  match around it. Whether two `F1r3langProc` leaves can be compared for equality
   goes with the stored form.
 - **Structural tests are allowed.** The checker carries a collection as a
   form it does not look inside (`Term::Other` in `oslf-image`), so a
@@ -219,23 +220,63 @@ The manager's default, pending the question at the top.
   equality. Whether equality of two sets or two maps is up to order has to
   be fixed with the stored form (section 7).
 
-## 7. Not designed here
+## 7. The stored form
 
-- **The stored form** of a collection inside a term, and whether a set or
-  a map is stored in rholang's sorted order. Stored bytes and replay
-  depend on it. Sessions B and C.
-- **Charging** for parsing, storing and matching a collection. Session C.
-- **The driver's lexer** for the new tokens. Session B.
+**Ruled:** a ground value is stored in a term as the rho value itself. So
+a collection in a term is the rho collection, and a set or a map is in
+rholang's own order.
+
+**From Session R** (G-1-ground-leaves, "telling the kinds of child
+apart"), read and not run by Session D:
+
+- A child is told by its `Par` alone: a scalar is one ground expression;
+  a term's own node is an `EList` whose head is a tag of this theory; a
+  collection is any other `EList`, or an `ETuple`, `ESet`, `EMap`, path
+  map or zipper.
+- That rule holds only while a bare unforgeable name is never a child.
+  A process leaf would break it, since a process can be anything,
+  including a scalar, a list or a bare name.
+- **R recommends wrapping a process leaf** in a node with a reserved
+  label, `EList[tag(^proc/1), P]`. A reader stops at the label and never
+  looks inside `P`. The cost is one tag for each process leaf.
+
+This note adopts R's wrapper as the proposal. It bends "the rho value
+itself" for the process alone, and it is why: without it a process leaf
+cannot be told from the other 21 kinds.
+
+**Three points R asks this note to rule; they are put to the manager:**
+
+1. A send evaluates the expressions of its data. The process `1 + 2` in a
+   term is stored as `3`. So "opaque" means the term's readers do not
+   look inside, and does not mean kept as written.
+2. Two process leaves are the same when the two `Par`s are the same after
+   sorting. That is identity of syntax, not an equivalence of processes.
+3. In a term pattern a process leaf is only ever a hole or a closed
+   process. Session D recommends this; R leaves it open.
+
+**Where a collection's ground bit is kept** is open in G-1: a rho list
+has no marker slot, and a collection is ground only when every element
+is. mettail also has a marked form for a collection
+(`^collection/1/<kind>`) that the node does not call. With the ruling
+above the bare rho collection is the stored form; the ground bit then has
+to be worked out by walking the collection, or a hole bound to a
+collection reads as not ground. Sessions R and C.
+
+**Not designed here:** charging for parsing, storing and matching a
+collection (Session C); the driver's lexer for the new tokens
+(Session B).
 
 ## 8. Work this implies, in order
 
-1. The scalar repair in today's parser: Bool, Int and String, then Uri.
+1. The scalars, `ground-types.md` parts 1 and 2.
 2. `Tuple` and `Zipper` in the core and the DDL; the two reserved sorts,
-   `F1r3langTerm` and `Proc`; the refusals by name for any other element
+   `F1r3langTerm` and `F1r3langProc`; the refusals by name for any other element
    sort and for `HashBag`.
 3. A table form for collections in `mettail-lalr` (helper rules), so that
    admission can pass them.
-4. Rule 11 and rules 2, 5 and 9 as Session S states them.
+4. Rule 11 and rules 2, 5 and 9 as Session S states them. S's
+   G-2-rule-4 already moves the hole check from the sort check to the
+   theory check and adds a run-time test of the value.
 5. The refusal of behavioral tests in `lower_where`.
 6. The stored form and its charges.
 
@@ -249,7 +290,7 @@ a shard's genesis or under a version.
   literal are refused at the lexer.
 - **Run earlier**: the admission test that a production with a collection
   is refused by name (`lalr/tests/theories.rs`).
-- **Read only**: the core's collection carrier and syntax item, the DDL's
+- **Read only**: G-1-ground-leaves and G-2-rule-4; the core's collection carrier and syntax item, the DDL's
   collection sorts, the sort rules in `T-3a.md`, rholang's surface syntax
   in `docs/rholang`. A hole or an inline element inside collection
   brackets was not run through today's parser.
