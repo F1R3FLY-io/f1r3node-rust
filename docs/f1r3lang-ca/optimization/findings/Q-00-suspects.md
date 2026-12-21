@@ -34,11 +34,14 @@ Suspect 9's part (c) is class 2 by ruling. Suspect 3 is Session S's.
   and one `check_commit` (9, 33 and 65 matcher calls at sizes 8, 32 and
   64) and 6 datum clones at every size. W8 cannot tell a search that must
   look at every datum from one that looks on after it has a match, because
-  only one datum matches. A temporary variant whose receive matches every
-  datum (`for (@x <- @"w8c")`, not on the branch) can: it still makes n
-  probes, and it makes n + 5 datum clones (13, 37 and 69) for the one datum
-  that the COMM takes. So a receive probes and clones every waiting datum
-  that matches, where one is enough.
+  only one datum matches.
+- **Off-branch, until Session P's workload lands.** A temporary variant
+  whose receive matches every datum (`for (@x <- @"w8c")`) can tell them
+  apart. It is not on any branch, and these numbers are from one run in the
+  session workspace: at sizes 8, 32 and 64 it makes 9, 33 and 65 matcher
+  calls and 13, 37 and 69 datum clones, for one COMM that takes one datum.
+  That is n probes and n + 5 clones. By these numbers a receive probes and
+  clones every waiting datum that matches, where one is enough.
 - **Counted, for every COMM.** The one datum of a plain COMM is cloned 6
   times (W1: 6, 48, 192 and 384 clones for 1, 8, 32 and 64 COMMs): once at
   the probe, once at the leaf, twice in the candidate and twice in the
@@ -227,6 +230,14 @@ file is not on this branch. The numbers of the suspects below are kept.
   fetches the continuations of a group twice and the data of a channel twice
   (the guard pass, then the search, or the charge of a group after a match). The search keys a `HashMap` and a `HashSet` by channel, and the set
   clones the channel at each step.
+- **Counted.** A plain COMM of W1 is three operations (the send, the
+  receive, and the send in the body) and makes 5 store reads. A send that
+  only waits makes 2 (W8: 2 more reads for each further datum). The code
+  has two reads of the joins in a send, one in `produce_lock` and one in
+  `locked_produce`, and those account for the 2, and for 4 of the 5. The
+  counter does not name the kind of read, so that the two are the joins is
+  from reading. Structural hash passes have no counter. A send of an
+  integer that only waits gives 980 bytes to Blake2b.
 - **Proposed.** Hash a channel once per operation (the event already holds
   its hash) and fetch each group once.
 - **Gains.** Every send and receive; more with long channel names and joins.
@@ -242,6 +253,15 @@ file is not on this branch. The numbers of the suspects below are kept.
 - **Path read.** Data, continuations and joins are separate reads. Each
   serialises and hashes the channel again and reads the trie. For a name made
   in the running deploy all three must miss.
+- **Counted.** Two history reads for each new channel, not three, on these
+  workloads: W1 has 130 history reads for 64 COMMs on 64 new channels, and
+  W8 has 4 at every size, for its two channels. By reading, the two are the
+  joins and the data; continuations are read from history only when a
+  receive is stored or a join group is found, which W1 and W8 do not do
+  on a new channel. Every one of these reads is for a name with nothing
+  in history. That is the case of part (b), which is ruled out, so on
+  these workloads the proposal left for this suspect saves the hashing of
+  one read in two and no read.
 - **Proposed.** Share the channel's hash between the three reads. Class 1.
 - **Ruled out.** The former part (b), no history read for a name the running
   deploy made, is not class 1 by ruling. It is not proposed, not relied on
@@ -258,6 +278,14 @@ file is not on this branch. The numbers of the suspects below are kept.
   removal takes from the middle, so both move the rest. The map is shared
   with each soft checkpoint, so the first change after a checkpoint copies the
   whole list. A channel that gathers n data pays in the order of n squared.
+- **Counted: no sign of it up to 64 data.** Elements moved have no
+  counter. Session R's allocation figures for W8 are linear in the number
+  of waiting data, in count and in bytes (about 186 allocations and 75 KB
+  for each datum at sizes 8, 32 and 64). A move inside a `Vec` does not
+  allocate, and a copy of a list of n pointers is small next to 75 KB, so
+  those figures would not show it. It can matter only for channels with far
+  more data than the workloads have. Lowest of the ten until a workload
+  with thousands of data on one channel says otherwise.
 - **Proposed.** A list with cheap front insertion, keeping the order that
   indices mean today.
 - **Risk.** Class 1 if the order and the indices are kept. If either changes,
@@ -275,6 +303,14 @@ file is not on this branch. The numbers of the suspects below are kept.
   charge reads two task-locals and takes three locks (the cost state, the
   COMM ledger, the cost log), four for a refund. `handle_result` makes five or
   more charges for one COMM, some of amount zero.
+- **Counted.** A plain COMM of W1 makes 19 charges (1,218 for 64) and a
+  guarded COMM of W5 makes 21. A send that only waits makes 4 (W8). A plain
+  COMM takes 84 locks, and 65 of them are in the charge path: with the
+  charge path's lock sites counted apart in a temporary run, W1 at size 64
+  has 1,222 locks outside it and 4,169 inside it, which is 3.4 locks for
+  each charge. W5 and W8 give 3.3 and 3.5. So about three quarters of the
+  locks of a COMM are taken to charge, and the store and the reducer take
+  19.
 - **Proposed.** (a) Enter the scopes once per evaluation where that is
   equivalent. (b) Batch a COMM's charges under one lock. (c) Do not make a
   charge of amount zero.
@@ -313,9 +349,9 @@ file is not on this branch. The numbers of the suspects below are kept.
   it is proposed. (c) is class 2 and is not proposed in this survey.
 - **Gains.** Every operation, by a fixed amount. Small next to 1 to 6 unless
   the term is tiny.
-- **Counter.** `LockAcquire` covers the reducer's and the store's locks. The
-  three locks of one charge are in `accounting/mod.rs` and
-  `accounting/comm_ledger.rs`, which have no call site yet (see "Counters").
+- **Counter.** `LockAcquire` and `ChargeMade`. The split of the locks
+  between the charge path and the rest was read with a temporary change,
+  because both use `LockAcquire`.
 
 ### 10. Metrics, clocks and spans on the path of every operation
 
@@ -327,6 +363,9 @@ file is not on this branch. The numbers of the suspects below are kept.
 - **Path read.** These are counts of calls in the source, not of calls
   executed. With the Prometheus recorder that the node installs, each call
   looks its key up.
+- **Not counted.** No counter exists for a metrics call or a clock read,
+  and none was asked of Session P in the second batch. This suspect stays
+  as read.
 - **Proposed.** Hold the handles, or put the per-step timings behind the
   feature that Session P is adding.
 - **Gains.** Every operation, by a fixed amount. Whether it matters needs a
@@ -423,6 +462,17 @@ receive still probes and clones every waiting datum before it takes one
 (suspect 1; W8 measures it). And one call of `holds_comm` makes about 183
 allocations, which is then paid once for each COMM and once more for each
 candidate that is refused. That is written up in [Q-03](Q-03.md).
+
+### W6 at size 16: Session S's 152 where-checks
+
+With the workloads firing, W6 at size 16 has 136 guard decisions in the
+arrival pass and 16 in the search on this branch, and `guard_eval` is 152,
+their sum. 136 is 1 + 2 + ... + 16, which fits a pass that decides every
+waiting candidate while each COMM takes one away; which arrival decides how
+many was not traced. Session S
+ties the 136 and the 16 to 152 where-checks. That agrees with these counts:
+one where-check for each guard decision, in play. `WhereCheck` has no call
+site on this branch, so Session S's 152 was not seen here.
 
 ## Found while reading
 
