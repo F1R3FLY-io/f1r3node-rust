@@ -1,5 +1,7 @@
 # OPT-P baseline: per-workload counts (from the workspace)
 
+The W1–W7 definitions are in [workloads.md](../../docs/f1r3lang-ca/optimization/workloads.md).
+
 Read in process on the opt-P branch with the counter feature on:
 
 ```
@@ -41,9 +43,19 @@ fill them.
 | W7 | 8 | 24 | 24 | 16 | 184 | 1635 |
 | W7 | 32 | 96 | 96 | 64 | 736 | 6727 |
 | W7 | 64 | 192 | 192 | 128 | 1472 | 13543 |
+| W8 n data, one receive | 1 | 1 | 1 | 0 | 0 | 72 |
+| W8 | 8 | 8 | 1 | 0 | 0 | 163 |
+| W8 | 32 | 32 | 1 | 0 | 0 | 498 |
+| W8 | 64 | 64 | 1 | 0 | 0 | 946 |
 
 Notes:
-- W1/W2/W4/W5/W7 scale linearly in size, as expected.
+- W1/W2/W4/W5/W7/W8 scale linearly in size, as expected.
+- W8 has `n` produces (the stored data) and one consume (the single receive).
+- Each deploy draws a fresh seed, so `new` names do not repeat across deploys
+  in one runtime. The W1–W7 figures above are byte-for-byte the same under
+  per-deploy seeding as before it, so the published baseline is unaffected;
+  W3 is now clean at every size (its multi-install loop previously reused one
+  seed, but only W3 size 1 — a single install — was ever published).
 - W6's `seal_phlo` grows super-linearly (687 → 10,992 → 175,872 across
   1/4/16): the generated-logic guard is by far the heaviest per-arrival
   cost in the set — the first place to point allocation and hashing

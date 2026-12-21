@@ -43,6 +43,9 @@ use rholang::rust::interpreter::matcher::r#match::Matcher;
 use shared::rust::perf_counters::{self, Snapshot};
 
 const ALICE: [u8; 65] = [4; 65];
+
+// A fresh seed per deploy; see `run`.
+static DEPLOY_SEED: AtomicU64 = AtomicU64::new(1);
 const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
 const THEORY: &str = "RegexNullable";
 const PAD: &str = "                    ";
@@ -154,18 +157,23 @@ impl Pair {
     }
 
     // Play then replay one deploy; assert equal post-state; return its counts.
-    async fn run(&mut self, source: &str, seed: u8) -> Counts {
-        self.play.prepare(seed, MembraneMeter::play(limit(1_000_000_000))).await;
+    // Each deploy draws a fresh seed, so `new` names never collide across
+    // deploys in one runtime (a fixed seed makes them repeat and piles data
+    // up on shared channels). Play and replay share the one seed.
+    async fn run(&mut self, source: &str, _seed: u8) -> Counts {
+        let d = DEPLOY_SEED.fetch_add(1, Ordering::Relaxed);
+        let bytes = d.to_be_bytes();
+        self.play.prepare(d as u8, MembraneMeter::play(limit(1_000_000_000))).await;
         perf_counters::reset();
         let before = perf_counters::snapshot();
         let result = self
             .play
             .runtime
-            .evaluate(source, phlo(), env(), Blake2b512Random::create_from_bytes(&[seed]))
+            .evaluate(source, phlo(), env(), Blake2b512Random::create_from_bytes(&bytes))
             .await
             .expect("play runs");
         let counters = perf_counters::snapshot().since(&before);
-        assert!(result.errors.is_empty(), "deploy {seed} play errors: {:?}", result.errors);
+        assert!(result.errors.is_empty(), "deploy {d} play errors: {:?}", result.errors);
         let log = self.play.runtime.take_event_log().await;
         let counts = Counts {
             produces: log.iter().filter(|e| matches!(e, Event::IoEvent(IOEvent::Produce(_)))).count(),
@@ -176,21 +184,21 @@ impl Pair {
             counters,
         };
 
-        self.replay.prepare(seed, MembraneMeter::replay(limit(1_000_000_000))).await;
+        self.replay.prepare(d as u8, MembraneMeter::replay(limit(1_000_000_000))).await;
         let replayed = replay_charged(
             &mut self.replay.runtime,
             log,
             source,
             phlo(),
             env(),
-            Blake2b512Random::create_from_bytes(&[seed]),
+            Blake2b512Random::create_from_bytes(&bytes),
         )
         .await
         .expect("replay runs");
-        assert!(replayed.errors.is_empty(), "deploy {seed} replay errors: {:?}", replayed.errors);
+        assert!(replayed.errors.is_empty(), "deploy {d} replay errors: {:?}", replayed.errors);
         self.replay.runtime.check_replay_data().await.expect("replay uses every event");
         let (play, replay) = self.roots().await;
-        assert_eq!(play, replay, "post-state root after deploy {seed}");
+        assert_eq!(play, replay, "post-state root after deploy {d}");
         counts
     }
 
@@ -303,6 +311,18 @@ fn w7(n: usize) -> String {
     )
 }
 
+// W8: n data on one channel with a single waiting receive, for Q's suspect 1
+// (a receive's search matches every stored datum on its channel). The one
+// receive matches only the highest value, so its search scans all n data.
+fn w8(n: usize) -> String {
+    let sends: Vec<String> = (0..n).map(|i| format!(r#"@"w8c"!({i})"#)).collect();
+    format!(
+        r#"new _unused in {{ {} | for (@{} <- @"w8c") {{ @"w8-done"!(true) }} }}"#,
+        sends.join(" | "),
+        n.saturating_sub(1)
+    )
+}
+
 // ---- correctness: each workload plays and replays to the same root --------
 
 #[tokio::test]
@@ -349,6 +369,12 @@ async fn w7_mixed_block() {
     let _ = pair.run(&w7(4), 1).await;
 }
 
+#[tokio::test]
+async fn w8_data_on_one_channel_with_one_receive() {
+    let mut pair = Pair::new().await;
+    let _ = pair.run(&w8(8), 1).await;
+}
+
 // ---- baseline: per-workload counts, printed ------------------------------
 
 #[tokio::test]
@@ -361,6 +387,7 @@ async fn baseline() {
         report("W2", &w2(size), size, false).await;
         report("W5", &w5(size), size, false).await;
         report("W7", &w7(size), size, false).await;
+        report("W8", &w8(size), size, false).await;
     }
     for size in [1usize, 4, 16] {
         report("W3", "", size, true).await;

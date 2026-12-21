@@ -414,6 +414,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dfs_admits_one_persistent_datum_for_two_binds_on_one_channel() {
+        // Session Q finding (OPT-P item 4): the search does not track a
+        // persistent datum in its `used` set, so two binds on one channel
+        // can both take the single persistent datum. The guard pass refuses
+        // this candidate (see guard_pass::is_candidate), so it is never
+        // priced — yet the search commits it.
+        let mut kvm = InMemoryStoreManager::new();
+        let space: RSpace<String, Pattern, String, String> =
+            RSpace::create(kvm.r_space_stores().await.unwrap(), Arc::new(Box::new(PatternMatch)))
+                .unwrap();
+        let matcher: Box<dyn Match<Pattern, String, String>> = Box::new(PatternMatch);
+
+        // Two binds on the one channel `c`.
+        let pairs = vec![("c".to_string(), Pattern::Any), ("c".to_string(), Pattern::Any)];
+        let takes_both = |m: &[String]| m.len() == 2 && m.iter().all(|v| v == "p");
+
+        // A single PERSISTENT datum: the search takes it for both binds.
+        let persistent = Arc::new(Datum::create(&"c".to_string(), "p".to_string(), true, 1));
+        let data = HashMap::from([("c".to_string(), vec![(persistent, 0)])]);
+        let got = space.extract_data_candidates(&matcher, &pairs, &data, takes_both);
+        assert!(got.is_some(), "the search commits two binds on the one persistent datum");
+
+        // A single NON-persistent datum: the `used` set blocks the second bind.
+        let ephemeral = Arc::new(Datum::create(&"c".to_string(), "p".to_string(), false, 1));
+        let data = HashMap::from([("c".to_string(), vec![(ephemeral, 0)])]);
+        let none = space.extract_data_candidates(&matcher, &pairs, &data, takes_both);
+        assert!(none.is_none(), "a non-persistent datum cannot fill both binds");
+    }
+
+    #[tokio::test]
     async fn dfs_returns_none_when_no_datum_on_a_channel_matches() {
         // Any channel with no matching datum short-circuits the search —
         // this is the fast path that keeps unguarded joins with a dead
