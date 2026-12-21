@@ -43,7 +43,7 @@ use mettail_elab::canonical::{value_to_core, value_to_presentation, RhoValue};
 use mettail_grammar_core::{
     CategoryId, DefaultRuntimeHost, GrammarCoreV1, InstalledLanguageGrant,
     DynamicValue, InstalledLanguageTable, InstalledParseError, LanguageRight, LanguageRights,
-    RuntimeError,
+    RuntimeError, ScalarKind,
     RuntimePolicy,
     RuntimeSourceViewEvent, RuntimeSourceViewValue, WeightedParse,
 };
@@ -269,6 +269,72 @@ fn unsupported_construct(source: &str, diagnostic: &str) -> Option<(&'static str
     Some((construct, line, column))
 }
 
+pub const REFUSED_GROUND_SORT: &str = "ground-sort-redeclared";
+
+const RESERVED_SORTS: [&str; 9] = [
+    "Int64",
+    "List",
+    "Tuple",
+    "Set",
+    "Map",
+    "PathMap",
+    "Zipper",
+    "F1r3langProc",
+    "F1r3langTerm",
+];
+
+const GROUND_SCALARS: [ScalarKind; 15] = [
+    ScalarKind::Bool,
+    ScalarKind::Int,
+    ScalarKind::String,
+    ScalarKind::Uri,
+    ScalarKind::ByteArray,
+    ScalarKind::Int32,
+    ScalarKind::UInt8,
+    ScalarKind::UInt16,
+    ScalarKind::UInt32,
+    ScalarKind::UInt64,
+    ScalarKind::BigInt,
+    ScalarKind::BigRat,
+    ScalarKind::FixedPoint,
+    ScalarKind::Float64,
+    ScalarKind::Float32,
+];
+
+pub fn ground_sorts_respected(grammar: &GrammarCoreV1) -> Result<(), String> {
+    for category in &grammar.categories {
+        let name = category.name.as_str();
+        if RESERVED_SORTS.contains(&name) {
+            return Err(format!(
+                "{REFUSED_GROUND_SORT}: sort {name} is reserved for a ground type"
+            ));
+        }
+        let named = GROUND_SCALARS
+            .iter()
+            .find(|kind| kind.sort_name() == name);
+        if named.is_some_and(|kind| category.scalar != Some(*kind)) {
+            return Err(format!(
+                "{REFUSED_GROUND_SORT}: sort {name} has the name of a ground type and another carrier"
+            ));
+        }
+        let Some(kind) = category.scalar else {
+            continue;
+        };
+        let constructor = grammar
+            .productions
+            .iter()
+            .find(|production| production.result == category.id);
+        if let Some(production) = constructor {
+            return Err(format!(
+                "{REFUSED_GROUND_SORT}: sort {name} is the ground type {}; production {} constructs it",
+                kind.sort_name(),
+                production.label
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn grammar_admission(grammar: &GrammarCoreV1) -> Result<(), String> {
     match mettail_lalr::build(grammar) {
         Ok(_) => Ok(()),
@@ -316,6 +382,7 @@ fn stored(language: &ElaboratedLanguage) -> StoredTheory {
 
 fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
     let language = elaborated(name, source)?;
+    ground_sorts_respected(&language.grammar_core)?;
     grammar_admission(&language.grammar_core)?;
     Ok(stored(&language))
 }
