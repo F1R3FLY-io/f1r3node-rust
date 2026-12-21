@@ -1648,12 +1648,18 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // Record a fresh recovery before the restored chain is visible, so a
         // restart keeps it and no proposal goes out without it.
         if restore_needs_recovery(block, self.signing_record.as_deref()) {
-            self.block_store.put_recovery_state(
-                &models::rust::casper::protocol::casper_message::RecoveryState {
-                    recovery_id: rand::random::<[u8; 32]>().to_vec().into(),
-                    anchor_hash: block.block_hash.clone(),
-                },
-            )?;
+            let state = models::rust::casper::protocol::casper_message::RecoveryState {
+                recovery_id: rand::random::<[u8; 32]>().to_vec().into(),
+                anchor_hash: block.block_hash.clone(),
+            };
+            self.block_store.put_recovery_state(&state)?;
+            tracing::info!(
+                target: crate::rust::recovery::LOG_TARGET,
+                recovery_id = %PrettyPrinter::build_string_bytes(&state.recovery_id),
+                anchor = %PrettyPrinter::build_string_bytes(&state.anchor_hash),
+                "The restore left this validator's signing record without a block on the chain; \
+                 it recovers before it proposes"
+            );
         }
         let genesis = self.expected_genesis()?.ok_or_else(|| {
             CasperError::RuntimeError(

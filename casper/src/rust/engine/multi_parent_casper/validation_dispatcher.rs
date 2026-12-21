@@ -320,7 +320,7 @@ async fn statement_fault(
     block: &BlockMessage,
     snapshot: &dyn BlockValidationContext,
     floor: Option<&crate::rust::finality::floor_context::FloorContext>,
-) -> Result<Option<&'static str>, CasperError> {
+) -> Result<Option<String>, CasperError> {
     use models::rust::casper::protocol::casper_message::Statement;
 
     use crate::rust::{committee_handoff, recovery};
@@ -329,7 +329,9 @@ async fn statement_fault(
     let record = proto_util::handoff_record(block);
     if !block.body.statements.is_empty() || record.is_some() {
         let Some(floor) = floor else {
-            return Ok(Some("it carries statements without a finalized floor"));
+            return Ok(Some(
+                "it carries statements without a finalized floor".to_string(),
+            ));
         };
         let hands_off = record.is_some()
             || block
@@ -349,14 +351,14 @@ async fn statement_fault(
             )
             .await?
             {
-                return Ok(Some(fault));
+                return Ok(Some(fault.to_string()));
             }
         }
     }
     if let Some(fault) =
         recovery::commitments_fault(block, snapshot.dag(), shard_conf.epoch_length)?
     {
-        return Ok(Some(fault));
+        return Ok(Some(fault.to_string()));
     }
     if !block
         .body
@@ -370,7 +372,7 @@ async fn statement_fault(
         &this.block_store,
         snapshot.chain_id(),
     )?);
-    recovery::recovery_fault(
+    Ok(recovery::recovery_fault(
         block,
         snapshot.dag(),
         &this.block_store,
@@ -379,7 +381,8 @@ async fn statement_fault(
             shard_conf.fault_tolerance_threshold_ppm,
         ),
         shard_conf.epoch_length,
-    )
+    )?
+    .map(|fault| fault.to_string()))
 }
 
 async fn validate_contents(

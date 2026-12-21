@@ -16,6 +16,229 @@ use prost::bytes::Bytes as ByteString;
 use crate::rust::errors::CasperError;
 use crate::rust::validator_identity::ValidatorIdentity;
 
+/// The target of validator recovery's logs: intents, commitments, citations
+/// they pin, and recoveries.
+pub const LOG_TARGET: &str = "f1r3fly.casper.validator_recovery";
+
+fn short(hash: &[u8]) -> String {
+    models::rust::casper::pretty_printer::PrettyPrinter::build_string_bytes(hash)
+}
+
+fn short_or_none(hash: Option<&[u8]>) -> String { hash.map_or_else(|| "none".to_string(), short) }
+
+/// Why a block's recovery or recovery commitments are invalid, with the
+/// blocks and sequence numbers that decided it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryFault {
+    TwoRecoveries,
+    NoQuorum {
+        members_committed: usize,
+    },
+    TwoBlocksAtOneSequence {
+        seq: i32,
+        first: BlockHash,
+        second: BlockHash,
+    },
+    NotAboveHighestCommitted {
+        recovered_to: ByteString,
+        highest: ByteString,
+    },
+    PreviousNotRecoveredTo {
+        previous: Option<BlockHash>,
+        recovered_to: ByteString,
+    },
+    CommittedNotInChain {
+        committed: BlockHash,
+        seq: i32,
+    },
+    AlreadyRecoveredInEpoch {
+        earlier: BlockHash,
+        epoch: i64,
+    },
+    RestatesKept {
+        target: ByteString,
+        depended_on: BlockHash,
+    },
+    DropsLive {
+        target: ByteString,
+    },
+    TwoForOneTarget {
+        target: ByteString,
+    },
+    RestatesLapsed {
+        target: ByteString,
+        since_epoch: i64,
+        epoch: i64,
+    },
+    TargetNotBonded {
+        target: ByteString,
+    },
+    NewDoesNotNameDependedOn {
+        target: ByteString,
+        named: ByteString,
+        named_seq: i32,
+        depended_on: Option<(BlockHash, i32)>,
+        since_epoch: i64,
+        epoch: i64,
+    },
+    NamesBelowFinalized {
+        target: ByteString,
+        named_seq: i32,
+        finalized: BlockHash,
+    },
+    CitesAbove {
+        target: ByteString,
+        committed_seq: i32,
+        cited: BlockHash,
+        cited_seq: i32,
+    },
+    BuildsOnAbove {
+        target: ByteString,
+        committed_seq: i32,
+        parent: BlockHash,
+        parent_seq: i32,
+    },
+}
+
+impl std::fmt::Display for RecoveryFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TwoRecoveries => write!(f, "it carries two recoveries"),
+            Self::NoQuorum { members_committed } => write!(
+                f,
+                "its committers do not hold a quorum ({members_committed} committee members \
+                 committed)"
+            ),
+            Self::TwoBlocksAtOneSequence { seq, first, second } => write!(
+                f,
+                "its committers name two blocks of the validator at one sequence number \
+                 ({} and {} at {seq})",
+                short(first),
+                short(second)
+            ),
+            Self::NotAboveHighestCommitted {
+                recovered_to,
+                highest,
+            } => write!(
+                f,
+                "it does not continue above the highest committed block (recovered to {}, \
+                 highest committed {})",
+                short_or_none((!recovered_to.is_empty()).then_some(recovered_to.as_ref())),
+                short_or_none((!highest.is_empty()).then_some(highest.as_ref()))
+            ),
+            Self::PreviousNotRecoveredTo {
+                previous,
+                recovered_to,
+            } => write!(
+                f,
+                "its own previous block is not the one it recovers to (previous {}, recovered \
+                 to {})",
+                short_or_none(previous.as_deref()),
+                short_or_none((!recovered_to.is_empty()).then_some(recovered_to.as_ref()))
+            ),
+            Self::CommittedNotInChain { committed, seq } => write!(
+                f,
+                "a committed block is not in the chain it recovers ({} at {seq})",
+                short(committed)
+            ),
+            Self::AlreadyRecoveredInEpoch { earlier, epoch } => write!(
+                f,
+                "its validator already recovered in this epoch ({} in epoch {epoch})",
+                short(earlier)
+            ),
+            Self::RestatesKept {
+                target,
+                depended_on,
+            } => write!(
+                f,
+                "it restates a recovery commitment its target's recovery kept (target {}, kept \
+                 by {})",
+                short(target),
+                short(depended_on)
+            ),
+            Self::DropsLive { target } => write!(
+                f,
+                "it drops a live recovery commitment of its sender's previous block (target {})",
+                short(target)
+            ),
+            Self::TwoForOneTarget { target } => write!(
+                f,
+                "it carries two recovery commitments for one target (target {})",
+                short(target)
+            ),
+            Self::RestatesLapsed {
+                target,
+                since_epoch,
+                epoch,
+            } => write!(
+                f,
+                "it restates a recovery commitment that has lapsed (target {}, made in epoch \
+                 {since_epoch}, block in epoch {epoch})",
+                short(target)
+            ),
+            Self::TargetNotBonded { target } => write!(
+                f,
+                "it commits for a validator not bonded in it (target {})",
+                short(target)
+            ),
+            Self::NewDoesNotNameDependedOn {
+                target,
+                named,
+                named_seq,
+                depended_on,
+                since_epoch,
+                epoch,
+            } => write!(
+                f,
+                "its new recovery commitment does not name the target's block it depends on, in \
+                 its epoch (target {}, names {} at {named_seq} in epoch {since_epoch}, depends \
+                 on {} in epoch {epoch})",
+                short(target),
+                short_or_none((!named.is_empty()).then_some(named.as_ref())),
+                depended_on.as_ref().map_or_else(
+                    || "none".to_string(),
+                    |(hash, seq)| format!("{} at {seq}", short(hash))
+                )
+            ),
+            Self::NamesBelowFinalized {
+                target,
+                named_seq,
+                finalized,
+            } => write!(
+                f,
+                "its new recovery commitment names a block below one its floor finalizes \
+                 (target {}, names sequence {named_seq}, floor finalizes {})",
+                short(target),
+                short(finalized)
+            ),
+            Self::CitesAbove {
+                target,
+                committed_seq,
+                cited,
+                cited_seq,
+            } => write!(
+                f,
+                "it cites a block of a target above the sequence it committed to (target {}, \
+                 committed to {committed_seq}, cites {} at {cited_seq})",
+                short(target),
+                short(cited)
+            ),
+            Self::BuildsOnAbove {
+                target,
+                committed_seq,
+                parent,
+                parent_seq,
+            } => write!(
+                f,
+                "it builds on a block of a target above the sequence it committed to (target \
+                 {}, committed to {committed_seq}, parent {} at {parent_seq})",
+                short(target),
+                short(parent)
+            ),
+        }
+    }
+}
+
 /// What the validator signs: every field of the intent and the chain it is
 /// for, each length-prefixed, so no intent is valid on another chain.
 fn digest(validator: &[u8], recovery_id: &[u8], anchor_hash: &[u8], chain_id: &[u8]) -> Vec<u8> {
@@ -180,7 +403,7 @@ pub fn recovery_fault(
     genesis: &crate::rust::committee_handoff::Genesis,
     threshold: crate::rust::safety::clique_oracle::FtThreshold,
     epoch_length: i32,
-) -> Result<Option<&'static str>, CasperError> {
+) -> Result<Option<RecoveryFault>, CasperError> {
     let recoveries: Vec<&Statement> = block
         .body
         .statements
@@ -196,7 +419,7 @@ pub fn recovery_fault(
         return Ok(None);
     };
     if recoveries.len() > 1 {
-        return Ok(Some("it carries two recoveries"));
+        return Ok(Some(RecoveryFault::TwoRecoveries));
     }
 
     let found = committers(
@@ -222,33 +445,40 @@ pub fn recovery_fault(
     )
     .is_err()
     {
-        return Ok(Some("its committers do not hold a quorum"));
+        return Ok(Some(RecoveryFault::NoQuorum {
+            members_committed: signed.len(),
+        }));
     }
 
     let named: Vec<&(ByteString, i32)> = committed
         .iter()
         .filter(|(hash, _)| !hash.is_empty())
         .collect();
-    if named
-        .iter()
-        .any(|(hash, seq)| named.iter().any(|(other, at)| at == seq && other != hash))
-    {
-        return Ok(Some(
-            "its committers name two blocks of the validator at one sequence number",
-        ));
+    for (hash, seq) in &named {
+        if let Some((other, _)) = named.iter().find(|(other, at)| at == seq && other != hash) {
+            return Ok(Some(RecoveryFault::TwoBlocksAtOneSequence {
+                seq: *seq,
+                first: hash.clone(),
+                second: other.clone(),
+            }));
+        }
     }
     let highest = named.into_iter().max_by_key(|(_, seq)| *seq);
     let expected: ByteString = highest.map_or_else(ByteString::new, |(hash, _)| hash.clone());
     if *recovered_to != expected {
-        return Ok(Some(
-            "it does not continue above the highest committed block",
-        ));
+        return Ok(Some(RecoveryFault::NotAboveHighestCommitted {
+            recovered_to: recovered_to.clone(),
+            highest: expected,
+        }));
     }
     let own_latest = block_depends_on(block, &block.sender, dag)?;
     if own_latest.as_ref().map(|(hash, _)| hash)
         != (!recovered_to.is_empty()).then_some(recovered_to)
     {
-        return Ok(Some("its own previous block is not the one it recovers to"));
+        return Ok(Some(RecoveryFault::PreviousNotRecoveredTo {
+            previous: own_latest.map(|(hash, _)| hash),
+            recovered_to: recovered_to.clone(),
+        }));
     }
     for (hash, seq) in committed.iter().filter(|(hash, _)| !hash.is_empty()) {
         let mut at_seq = None;
@@ -261,12 +491,19 @@ pub fn recovery_fault(
         }
         match at_seq {
             Some(held) if held != *hash => {
-                return Ok(Some(
-                    "its committers name two blocks of the validator at one sequence number",
-                ))
+                return Ok(Some(RecoveryFault::TwoBlocksAtOneSequence {
+                    seq: *seq,
+                    first: hash.clone(),
+                    second: held,
+                }))
             }
             Some(_) => {}
-            None => return Ok(Some("a committed block is not in the chain it recovers")),
+            None => {
+                return Ok(Some(RecoveryFault::CommittedNotInChain {
+                    committed: hash.clone(),
+                    seq: *seq,
+                }))
+            }
         }
     }
 
@@ -292,7 +529,10 @@ pub fn recovery_fault(
             .iter()
             .any(|statement| matches!(statement, Statement::Recovery { .. }));
         if recovered_here {
-            return Ok(Some("its validator already recovered in this epoch"));
+            return Ok(Some(RecoveryFault::AlreadyRecoveredInEpoch {
+                earlier: meta.block_hash,
+                epoch,
+            }));
         }
     }
     Ok(None)
@@ -924,15 +1164,15 @@ fn block_depends_on(
 
 /// Why `block`'s recovery commitments are invalid, if they are. A block
 /// restates every commitment its sender's previous block carries that is
-/// still live, makes a new one only for a bonded target it holds no live one
-/// for, naming the target's block it cites as latest and no lower than any
-/// block on the target's chain its floor finalizes, and cites no block of a target
-/// above the sequence number it committed to.
+/// still live and not kept, makes a new one only for a bonded target it holds
+/// no live one for, naming the target's block it depends on and no lower than
+/// any block on the target's chain its floor finalizes, and depends on no
+/// block of a target above the sequence number it committed to.
 pub fn commitments_fault(
     block: &BlockMessage,
     dag: &KeyValueDagRepresentation,
     epoch_length: i32,
-) -> Result<Option<&'static str>, CasperError> {
+) -> Result<Option<RecoveryFault>, CasperError> {
     let carried: Vec<&Statement> = block
         .body
         .statements
@@ -972,20 +1212,22 @@ pub fn commitments_fault(
         let Statement::RecoveryCommitment { target, .. } = statement else {
             unreachable!("only commitments are carried")
         };
-        let cited = block_depends_on(block, target, dag)?.map(|(hash, _)| hash);
-        if kept_by(statement, cited.as_ref(), dag)? {
-            return Ok(Some(
-                "it restates a recovery commitment its target's recovery kept",
-            ));
+        if let Some((depended_on, _)) = block_depends_on(block, target, dag)? {
+            if kept_by(statement, Some(&depended_on), dag)? {
+                return Ok(Some(RecoveryFault::RestatesKept {
+                    target: target.clone(),
+                    depended_on,
+                }));
+            }
         }
     }
-    if inherited
+    if let Some(Statement::RecoveryCommitment { target, .. }) = inherited
         .iter()
-        .any(|statement| !carried.contains(&statement))
+        .find(|statement| !carried.contains(statement))
     {
-        return Ok(Some(
-            "it drops a live recovery commitment of its sender's previous block",
-        ));
+        return Ok(Some(RecoveryFault::DropsLive {
+            target: target.clone(),
+        }));
     }
 
     let mut targets = std::collections::HashSet::new();
@@ -1001,11 +1243,18 @@ pub fn commitments_fault(
             unreachable!("only commitments are carried")
         };
         if !targets.insert(target.clone()) {
-            return Ok(Some("it carries two recovery commitments for one target"));
+            return Ok(Some(RecoveryFault::TwoForOneTarget {
+                target: target.clone(),
+            }));
         }
         if !live_in(*since_epoch, epoch) {
-            return Ok(Some("it restates a recovery commitment that has lapsed"));
+            return Ok(Some(RecoveryFault::RestatesLapsed {
+                target: target.clone(),
+                since_epoch: *since_epoch,
+                epoch,
+            }));
         }
+        let depended_on = block_depends_on(block, target, dag)?;
         if !inherited.contains(statement) {
             if !block
                 .body
@@ -1014,37 +1263,54 @@ pub fn commitments_fault(
                 .iter()
                 .any(|bond| bond.validator == *target)
             {
-                return Ok(Some("it commits for a validator not bonded in it"));
+                return Ok(Some(RecoveryFault::TargetNotBonded {
+                    target: target.clone(),
+                }));
             }
-            let cited = block_depends_on(block, target, dag)?;
-            let names_cited = match &cited {
+            let names_depended_on = match &depended_on {
                 Some((hash, seq)) => latest_hash == hash && latest_seq == seq,
                 None => latest_hash.is_empty() && *latest_seq == 0,
             };
-            if *since_epoch != epoch || !names_cited {
-                return Ok(Some(
-                    "its new recovery commitment does not name the target's block it cites, in \
-                     its epoch",
-                ));
+            if *since_epoch != epoch || !names_depended_on {
+                return Ok(Some(RecoveryFault::NewDoesNotNameDependedOn {
+                    target: target.clone(),
+                    named: latest_hash.clone(),
+                    named_seq: *latest_seq,
+                    depended_on,
+                    since_epoch: *since_epoch,
+                    epoch,
+                }));
             }
             let named = (!latest_hash.is_empty()).then_some(latest_hash);
-            if finalized_block_above(floor_of(block), target, named, *latest_seq, dag)?.is_some() {
-                return Ok(Some(
-                    "its new recovery commitment names a block below one its floor finalizes",
-                ));
+            if let Some(finalized) =
+                finalized_block_above(floor_of(block), target, named, *latest_seq, dag)?
+            {
+                return Ok(Some(RecoveryFault::NamesBelowFinalized {
+                    target: target.clone(),
+                    named_seq: *latest_seq,
+                    finalized,
+                }));
             }
         }
-        if block_depends_on(block, target, dag)?.is_some_and(|(_, seq)| seq > *latest_seq) {
-            return Ok(Some(
-                "it cites a block of a target above the sequence it committed to",
-            ));
+        if let Some((cited, cited_seq)) = depended_on {
+            if cited_seq > *latest_seq {
+                return Ok(Some(RecoveryFault::CitesAbove {
+                    target: target.clone(),
+                    committed_seq: *latest_seq,
+                    cited,
+                    cited_seq,
+                }));
+            }
         }
         for parent in &block.header.parents_hash_list {
             let parent = dag.lookup_unsafe(parent)?;
             if parent.sender == *target && parent.sequence_number > *latest_seq {
-                return Ok(Some(
-                    "it builds on a block of a target above the sequence it committed to",
-                ));
+                return Ok(Some(RecoveryFault::BuildsOnAbove {
+                    target: target.clone(),
+                    committed_seq: *latest_seq,
+                    parent: parent.block_hash,
+                    parent_seq: parent.sequence_number,
+                }));
             }
         }
     }
@@ -1093,6 +1359,14 @@ pub fn cite_committed(
             } else {
                 latest_hash.clone()
             };
+            tracing::debug!(
+                target: LOG_TARGET,
+                target_validator = %short(target),
+                latest = %short(&current),
+                cited = %short(&committed),
+                committed_seq = latest_seq,
+                "Citing a target at the block committed to, not its latest"
+            );
             latest.insert(target.clone(), committed);
         }
     }
@@ -1147,29 +1421,77 @@ pub fn owed_commitments(
     for statement in previous {
         let Statement::RecoveryCommitment {
             target,
+            recovery_id,
+            latest_seq,
             since_epoch,
             ..
         } = &statement
         else {
             continue;
         };
+        let (target_v, id) = (short(target), short(recovery_id));
         let depended_on_target = depended(target)?.map(|(hash, _)| hash);
-        if live_in(*since_epoch, epoch) && !kept_by(&statement, depended_on_target.as_ref(), dag)? {
+        let depended_on_shown = short_or_none(depended_on_target.as_deref());
+        if !live_in(*since_epoch, epoch) {
+            tracing::info!(
+                target: LOG_TARGET,
+                target_validator = %target_v,
+                recovery_id = %id,
+                since_epoch,
+                epoch,
+                "A recovery commitment lapsed; this validator no longer carries it"
+            );
+        } else if kept_by(&statement, depended_on_target.as_ref(), dag)? {
+            tracing::info!(
+                target: LOG_TARGET,
+                target_validator = %target_v,
+                recovery_id = %id,
+                kept_by = %depended_on_shown,
+                "A recovery commitment was kept by its target's recovery; this validator no \
+                 longer carries it"
+            );
+        } else {
+            tracing::debug!(
+                target: LOG_TARGET,
+                target_validator = %target_v,
+                recovery_id = %id,
+                committed_seq = latest_seq,
+                depended_on = %depended_on_shown,
+                "Restating a live recovery commitment"
+            );
             owed.restated.push(statement);
         }
     }
     for intent in intents {
-        let committed = owed.restated.iter().any(|statement| {
+        let (target_v, id) = (short(&intent.validator), short(&intent.recovery_id));
+        let skip = |reason: &str| {
+            tracing::debug!(
+                target: LOG_TARGET,
+                target_validator = %target_v,
+                recovery_id = %id,
+                reason,
+                "Making no recovery commitment for a kept intent"
+            );
+        };
+        if owed.restated.iter().any(|statement| {
             matches!(statement, Statement::RecoveryCommitment { target, .. } if *target == intent.validator)
-        });
-        let bonded = bonds.iter().any(|bond| bond.validator == intent.validator);
-        if committed
-            || !bonded
-            || intent.validator.as_ref() == own
-            || dag
-                .recovery_commitments
-                .holds_recovery(&intent.validator, &intent.recovery_id)?
+        }) {
+            skip("a live commitment to its validator is restated");
+            continue;
+        }
+        if !bonds.iter().any(|bond| bond.validator == intent.validator) {
+            skip("its validator is not bonded in this block");
+            continue;
+        }
+        if intent.validator.as_ref() == own {
+            skip("it is this validator's own intent");
+            continue;
+        }
+        if dag
+            .recovery_commitments
+            .holds_recovery(&intent.validator, &intent.recovery_id)?
         {
+            skip("this node holds its recovery");
             continue;
         }
         let (latest_hash, latest_seq) = match depended(&intent.validator)? {
@@ -1178,8 +1500,18 @@ pub fn owed_commitments(
         };
         let named = (!latest_hash.is_empty()).then_some(&latest_hash);
         if finalized_block_above(floor, &intent.validator, named, latest_seq, dag)?.is_some() {
+            skip("this block's floor finalizes a later block of its validator");
             continue;
         }
+        tracing::info!(
+            target: LOG_TARGET,
+            target_validator = %target_v,
+            recovery_id = %id,
+            names = %short_or_none(named.map(|hash| hash.as_ref())),
+            named_seq = latest_seq,
+            since_epoch = epoch,
+            "Making a recovery commitment"
+        );
         owed.made.push(Statement::RecoveryCommitment {
             target: intent.validator.clone(),
             recovery_id: intent.recovery_id.clone(),

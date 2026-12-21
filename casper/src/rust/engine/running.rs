@@ -453,21 +453,14 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
             CasperMessage::ForkChoiceTipRequest(request) => {
                 if let Some(intent) = request.recovery_intent {
                     let validator = PrettyPrinter::build_string_bytes(&intent.validator);
-                    match self.casper.note_recovery_intent(intent) {
-                        Ok(true) => {
-                            tracing::info!("Keeping the recovery intent of validator {validator}.")
-                        }
-                        Ok(false) => tracing::info!(
-                            "Ignoring a recovery intent from {}: it is not signed for this chain \
-                             by validator {validator}, that validator is not bonded in this \
-                             node's view, or this node holds its recovery.",
-                            peer
-                        ),
-                        Err(error) => tracing::warn!(
-                            "Could not judge the recovery intent of validator {validator} from \
-                             {}: {error}",
-                            peer
-                        ),
+                    if let Err(error) = self.casper.note_recovery_intent(intent) {
+                        tracing::warn!(
+                            target: crate::rust::recovery::LOG_TARGET,
+                            %validator,
+                            %peer,
+                            %error,
+                            "Could not judge a recovery intent"
+                        );
                     }
                 }
                 self.handle_fork_choice_tip_request(peer).await

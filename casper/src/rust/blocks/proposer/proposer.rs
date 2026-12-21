@@ -1055,6 +1055,28 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
                 models::rust::casper::protocol::casper_message::Statement::Recovery { .. }
             )
         });
+        for statement in &block.body.statements {
+            if let models::rust::casper::protocol::casper_message::Statement::Recovery {
+                recovery_id,
+                recovered_to,
+                unheard,
+            } = statement
+            {
+                tracing::info!(
+                    target: crate::rust::recovery::LOG_TARGET,
+                    block = %PrettyPrinter::build_string_bytes(&block.block_hash),
+                    seq = block.seq_num,
+                    recovery_id = %PrettyPrinter::build_string_bytes(recovery_id),
+                    recovered_to = %if recovered_to.is_empty() {
+                        "none".to_string()
+                    } else {
+                        PrettyPrinter::build_string_bytes(recovered_to)
+                    },
+                    unheard = unheard.len(),
+                    "Signed this validator's recovery; it proposes on its recovered line from here"
+                );
+            }
+        }
         if recovers {
             self.block_store.clear_recovery_state()?;
             metrics::counter!(

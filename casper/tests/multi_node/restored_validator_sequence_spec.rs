@@ -895,10 +895,13 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
         commitments_fault(&block, &dag, epoch_length).expect("judged"),
         None
     );
-    let refused = Some("its new recovery commitment names a block below one its floor finalizes");
-    assert_eq!(
-        commitments_fault(&lie, &dag, epoch_length).expect("judged"),
-        refused
+    let refused = commitments_fault(&lie, &dag, epoch_length).expect("judged");
+    assert!(
+        matches!(
+            refused,
+            Some(casper::rust::recovery::RecoveryFault::NamesBelowFinalized { .. })
+        ),
+        "{refused:?}"
     );
 
     let mut window = extra.pop().expect("restored node");
@@ -1027,7 +1030,7 @@ async fn judge_recovery(
     own_previous: Option<&BlockMessage>,
     committed: [Option<&BlockMessage>; 3],
     recovered_to: Bytes,
-) -> Option<&'static str> {
+) -> Option<casper::rust::recovery::RecoveryFault> {
     judge_recovery_against(
         nodes,
         held,
@@ -1046,7 +1049,7 @@ fn judge_recovery_against(
     committed: [Option<&BlockMessage>; 3],
     recovered_to: Bytes,
     bonds: Vec<models::rust::casper::protocol::casper_message::Bond>,
-) -> Option<&'static str> {
+) -> Option<casper::rust::recovery::RecoveryFault> {
     use casper::rust::committee_handoff::Genesis;
     use casper::rust::recovery::recovery_fault;
     use casper::rust::safety::clique_oracle::FtThreshold;
@@ -1210,7 +1213,12 @@ async fn a_committer_outside_the_committee_adds_no_stake_but_bounds_the_recovery
             earlier.block_hash.clone(),
             committee.clone()
         ),
-        Some("it does not continue above the highest committed block"),
+        Some(
+            casper::rust::recovery::RecoveryFault::NotAboveHighestCommitted {
+                recovered_to: earlier.block_hash.clone(),
+                highest: lost.block_hash.clone(),
+            }
+        ),
         "the departed committer's block bounds the recovery"
     );
     assert_eq!(
@@ -1262,16 +1270,21 @@ async fn committers_naming_two_blocks_at_one_sequence_number_admit_no_recovery()
         None,
         "committers naming one block admit a recovery above it"
     );
-    assert_eq!(
-        judge_recovery(
-            &nodes,
-            &held,
-            Some(&lost),
-            [Some(&lost), Some(&lost), Some(&twin)],
-            lost.block_hash.clone()
-        )
-        .await,
-        Some("its committers name two blocks of the validator at one sequence number")
+    let refused = judge_recovery(
+        &nodes,
+        &held,
+        Some(&lost),
+        [Some(&lost), Some(&lost), Some(&twin)],
+        lost.block_hash.clone(),
+    )
+    .await;
+    assert!(
+        matches!(
+            &refused,
+            Some(casper::rust::recovery::RecoveryFault::TwoBlocksAtOneSequence { seq, .. })
+                if *seq == lost.seq_num
+        ),
+        "{refused:?}"
     );
 }
 
@@ -1298,7 +1311,12 @@ async fn a_never_used_key_recovers_at_its_first_sequence_number() {
             lost.block_hash.clone()
         )
         .await,
-        Some("it does not continue above the highest committed block")
+        Some(
+            casper::rust::recovery::RecoveryFault::NotAboveHighestCommitted {
+                recovered_to: lost.block_hash.clone(),
+                highest: Bytes::new(),
+            }
+        )
     );
 }
 
