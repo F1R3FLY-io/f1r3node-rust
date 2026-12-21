@@ -833,3 +833,122 @@ fn a_membrane_that_is_one_operand_of_a_connective_is_not_looked_through() {
         4
     );
 }
+
+#[test]
+fn a_binder_inside_a_pattern_does_not_hide_a_typed_channel_in_the_continuation() {
+    let probe = "new s : Monoid, c in {\n  c!(for(x <- @Nil){ Nil }) |\n  for(@{for(s <- @Nil){ Nil }} <- c) { s!(42) } |\n  for(@Monoid:Elem`${a}` <- s) { @\"bound\"!(true) } }";
+    let (number, channel, theory) = rejected(probe);
+    assert_eq!(
+        (number, channel.as_str(), theory.as_str()),
+        (2, "s", "Monoid")
+    );
+    assert!(compiled(probe).unwrap_err().to_string().contains("3:"));
+    assert_eq!(rule(&probe.replace("for(s <- @Nil)", "for(z <- @Nil)")), 2);
+    passes("new u, c in { for(@{for(u <- @Nil){ Nil }} <- c) { u!(42) } }");
+    passes("new s : T, c in { for(@{for(u <- @Nil){ u!(1) }} <- c) { s!(T:X`a`) } }");
+}
+
+#[test]
+fn every_binder_inside_a_pattern_is_local_to_the_pattern() {
+    for (pattern, name) in [
+        ("new s in { s!(1) }", "new"),
+        (
+            "new s, t in { for(x <- s) { t!(*x) } }",
+            "new with two names",
+        ),
+        ("for(s <- @Nil) { Nil }", "for"),
+        ("for(@s <- @Nil) { Nil }", "for with a quoted pattern"),
+        ("for(@[s, ...r] <- @Nil) { Nil }", "for with a list pattern"),
+        (
+            "for(x <- @Nil; s <- x) { Nil }",
+            "for with a second receipt",
+        ),
+        ("for(x <- @Nil & s <- @1) { Nil }", "for with a join"),
+        ("for(s <= @Nil) { Nil }", "repeated for"),
+        ("for(s <<- @Nil) { Nil }", "peek"),
+        ("contract q(s) = { Nil }", "contract"),
+        ("match Nil { s => Nil }", "match"),
+        ("match Nil { [s] => Nil  _ => Nil }", "match with two cases"),
+        ("let s = Nil in { Nil }", "let"),
+        ("let x = Nil; s = x in { Nil }", "sequential let"),
+        ("let x = Nil & s = Nil in { Nil }", "concurrent let"),
+    ] {
+        let source = format!("new s : T, c in {{ for(@{{{pattern}}} <- c) {{ s!(42) }} }}");
+        let (number, channel, theory) = rejected(&source);
+        assert_eq!(
+            (number, channel.as_str(), theory.as_str()),
+            (2, "s", "T"),
+            "{name}"
+        );
+        passes(&format!(
+            "new s : T, c in {{ for(@{{{pattern}}} <- c) {{ s!(T:X`a`) }} }}"
+        ));
+        passes(&format!(
+            "new s, c in {{ for(@{{{pattern}}} <- c) {{ s!(42) }} }}"
+        ));
+    }
+}
+
+#[test]
+fn a_pattern_in_every_binding_form_keeps_its_inner_binders_to_itself() {
+    let inner = "for(s <- @Nil) { Nil }";
+    for (form, name) in [
+        (format!("for(@{{{inner}}} <- c) {{ s!(42) }}"), "for"),
+        (
+            format!("for(@{{{inner}}} <= c) {{ s!(42) }}"),
+            "repeated for",
+        ),
+        (format!("for(@{{{inner}}} <<- c) {{ s!(42) }}"), "peek"),
+        (
+            format!("for(x <- c; @{{{inner}}} <- c) {{ s!(42) }}"),
+            "second receipt",
+        ),
+        (
+            format!("contract c(@{{{inner}}}) = {{ s!(42) }}"),
+            "contract",
+        ),
+        (format!("match Nil {{ {{{inner}}} => s!(42) }}"), "match"),
+        (
+            format!("for(@{{for(@{{{inner}}} <- @Nil) {{ Nil }}}} <- c) {{ s!(42) }}"),
+            "a pattern inside a pattern",
+        ),
+    ] {
+        let (number, channel, theory) = rejected(&format!("new s : T, c in {{ {form} }}"));
+        assert_eq!(
+            (number, channel.as_str(), theory.as_str()),
+            (2, "s", "T"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_binder_inside_a_pattern_does_not_hide_a_theory_typed_variable() {
+    assert_eq!(
+        rule("new s : T, c in { for(@T:X`${h}` <- s) { for(@{for(h <- @Nil){ Nil }} <- c) { c!(h) } } }"),
+        4
+    );
+    assert_eq!(
+        rule("new s : T, c in { let t = T:X`a` in { for(@{new t in { Nil }} <- c) { c!(t) } } }"),
+        4
+    );
+    passes(
+        "new s : T, c in { for(@T:X`${h}` <- s) { for(@{for(h <- @Nil){ Nil }} <- c) { s!(h) } } }",
+    );
+}
+
+#[test]
+fn a_free_variable_of_a_pattern_still_hides_an_outer_name() {
+    passes("new s : T, c in { for(@{s!(1)} <- c) { s!(42) } }");
+    passes("new s : T, c in { for(@{new q in { q!(1) | s!(2) }} <- c) { s!(42) } }");
+    assert_eq!(
+        rule("new s : T, c in { for(@{new q in { q!(*s) }} <- c) { s!(42) } }"),
+        5
+    );
+    passes("new s : T, c in { for(@{for(x <- s) { Nil }} <- c) { s!(42) } }");
+    assert_eq!(
+        rule("new s : T, c in { for(@{for(@{s!(1)} <- @Nil) { Nil }} <- c) { s!(42) } }"),
+        2
+    );
+    passes("new s : T, c in { for(@{for(x <- @Nil) { x!(1) } | s} <- c) { s!(42) } }");
+}
