@@ -23,6 +23,7 @@ measurement of a built change.
 | [S-09](S-09.md) one spend per charge record | not counted | n reads, rewrites and locks per wallet paying n envelopes become 1 | 1 | argued |
 | [S-10](S-10.md) the theory read again for every term | 4 store reads and 2 copies of the value per term | 2 reads and no copy per theory per compile | 1 | argued |
 | [S-11](S-11.md) an equal condition on an equal subject decided n(n+3)/2 times | W6 at 16: 152 decisions, 912 rule attempts, 4,256 conversions, 89,528 price calls | 6 rule attempts, 28 conversions, about 590 price calls, every charge still made | 1 | count shown; saving and class argued |
+| [S-13](S-13.md) table construction at install | theories of the tree: 34 to 4,688 set unions, at most 73 states and 101 kernel items. Inside the caps: 1,038,224,882 set unions for a 9,911-byte source | a cap on the work, or a propagation that unions only what changed | a ruling for the cap; 1 for the propagation if the table's bytes are unchanged | count shown |
 
 ## What the counts say about order
 
@@ -36,7 +37,6 @@ process and come last.
 
 - No count for S-08, S-09 or S-10: the store counters are placed on Session
   Q's branch, not on this one.
-- Table construction at install, for the LALR(1) parser: waiting for the
-  manager's word that L-2-admission's counts are final.
+- Parse cost per byte under the LALR(1) parser: the driver has not landed.
 - Two notes written for Session Q: [the budget](S-note-budget.md) and
   [the committed amount](S-note-committed.md).

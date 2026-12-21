@@ -56,3 +56,11 @@
     that removes compiles must change them.
 11. The term deploy of S-BLOCK needs its theory installed in an earlier
     block; the install block is printed too.
+12. Integration `37fc4f0a` is merged into opt-S, for LALR(1) admission
+    (mettail-rust pinned at trunk `2dff4d0`). Counts taken before this
+    merge were at integration `6b5996f4`.
+13. `rholang/tests/opt_s_table_counts.rs` counts table construction. It
+    calls `elaborate_theory` and `mettail_lalr::build` directly, not the
+    install process, so that a refused grammar still prints. The three
+    made-up families are mine. The run at the kernel-item cap is an ignored
+    test, because it does about a thousand million set unions.
