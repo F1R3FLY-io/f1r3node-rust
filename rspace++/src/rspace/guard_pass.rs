@@ -93,6 +93,7 @@ pub fn pass<P, A: Clone, K, C: PartialEq>(
                 return Some(outcome);
             };
             outcome.candidates += 1;
+            shared::rust::perf_counters::count(shared::rust::perf_counters::Counter::GuardArrival);
             outcome.phlo = outcome.phlo.saturating_add(work.phlo.clamp(0, left));
             if work.verdict == GuardVerdict::Undecided {
                 outcome.starved = true;

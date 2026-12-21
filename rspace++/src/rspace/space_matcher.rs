@@ -195,7 +195,14 @@ fn heeds_starved_mark(&self) -> bool { true }
                 &channel_pattern_pairs,
                 &channel_to_index_data,
                 self.send_must_be_used().then_some(ARRIVING_DATUM_INDEX),
-                |matched| matcher.check_commit(&cont.continuation, matched),
+                |matched| {
+                    if matcher.charges_guard(&cont.continuation) {
+                        shared::rust::perf_counters::count(
+                            shared::rust::perf_counters::Counter::GuardSearch,
+                        );
+                    }
+                    matcher.check_commit(&cont.continuation, matched)
+                },
             );
 
             if let Some(data_candidates) = data_candidates {
