@@ -374,6 +374,29 @@ fn w8(n: usize) -> String {
     )
 }
 
+// W10: n data on one channel with a receive that matches EVERY datum (a bare
+// variable pattern), for Q. Where W8's pattern matches only one datum, here
+// all n are matches, so the pass sees n candidates and the search matches
+// every stored datum.
+fn w10(n: usize) -> String {
+    let sends: Vec<String> = (0..n).map(|i| format!(r#"@"w10c"!({i})"#)).collect();
+    format!(
+        r#"new _unused in {{ {} | for (@x <- @"w10c") {{ @"w10-done"!(x) }} }}"#,
+        sends.join(" | ")
+    )
+}
+
+// W11: a two-channel join with n data on one channel and a single send
+// arriving on the other, for Q. When the c2 send arrives, the join searches
+// the product of c1's n data with c2's one datum (n combinations).
+fn w11(n: usize) -> String {
+    let sends: Vec<String> = (0..n).map(|i| format!("c1!({i})")).collect();
+    format!(
+        r#"new c1, c2 in {{ {} | for (@x <- c1 & @y <- c2) {{ @"w11-done"!(x) }} | c2!(0) }}"#,
+        sends.join(" | ")
+    )
+}
+
 // ---- correctness: each workload plays and replays to the same root --------
 
 #[tokio::test]
@@ -434,6 +457,20 @@ async fn w9_term_size_pairs() {
     assert!(counts.comms > 0, "W9 fires a COMM per pair");
 }
 
+#[tokio::test]
+async fn w10_receive_matches_every_datum() {
+    let mut pair = Pair::new().await;
+    let counts = pair.run(&w10(8), 1).await;
+    assert!(counts.comms > 0, "W10 fires a COMM");
+}
+
+#[tokio::test]
+async fn w11_join_with_arriving_send() {
+    let mut pair = Pair::new().await;
+    let counts = pair.run(&w11(8), 1).await;
+    assert!(counts.comms > 0, "W11's join fires on the arriving send");
+}
+
 // ---- baseline: per-workload counts, printed ------------------------------
 
 #[tokio::test]
@@ -447,6 +484,8 @@ async fn baseline() {
         report("W5", &w5(size), size, false).await;
         report("W7", &w7(size), size, false).await;
         report("W8", &w8(size), size, false).await;
+        report("W10", &w10(size), size, false).await;
+        report("W11", &w11(size), size, false).await;
     }
     for size in [1usize, 4, 16] {
         report("W3", "", size, true).await;
