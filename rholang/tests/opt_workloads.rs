@@ -62,10 +62,14 @@ impl Funding for Limit {
     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
         match wallet {
             WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
-            _ => 1_000_000_000,
+            _ => 1_000_000_000_000_000,
         }
     }
 }
+// The deployer/seal wallet must cover each COMM's hold (phlo_limit*price plus
+// overhead, ~1e9+130 per COMM). Fund it well above any workload's total so
+// `seal::holds_comm` admits the COMM in play; at 1e9 the holds were refused
+// and COMMs silently never fired.
 fn limit(phlo: u64) -> Arc<Limit> { Arc::new(Limit(AtomicU64::new(phlo))) }
 fn phlo() -> Cost { Cost::create(1_000_000_000, "opt workloads".to_string()) }
 
@@ -123,6 +127,7 @@ struct Pair {
 struct Counts {
     produces: usize,
     consumes: usize,
+    comms: usize,
     guard_charges: usize,
     seal_phlo: u64,
     cost: u64,
@@ -163,7 +168,7 @@ impl Pair {
     async fn run(&mut self, source: &str, _seed: u8) -> Counts {
         let d = DEPLOY_SEED.fetch_add(1, Ordering::Relaxed);
         let bytes = d.to_be_bytes();
-        self.play.prepare(d as u8, MembraneMeter::play(limit(1_000_000_000))).await;
+        self.play.prepare(d as u8, MembraneMeter::play(limit(1_000_000_000_000_000))).await;
         perf_counters::reset();
         let before = perf_counters::snapshot();
         let result = self
@@ -178,13 +183,14 @@ impl Pair {
         let counts = Counts {
             produces: log.iter().filter(|e| matches!(e, Event::IoEvent(IOEvent::Produce(_)))).count(),
             consumes: log.iter().filter(|e| matches!(e, Event::IoEvent(IOEvent::Consume(_)))).count(),
+            comms: log.iter().filter(|e| matches!(e, Event::Comm(_))).count(),
             guard_charges: guard_charges(&log),
             seal_phlo: self.play.seal_phlo(),
             cost: result.cost.value as u64,
             counters,
         };
 
-        self.replay.prepare(d as u8, MembraneMeter::replay(limit(1_000_000_000))).await;
+        self.replay.prepare(d as u8, MembraneMeter::replay(limit(1_000_000_000_000_000))).await;
         let replayed = replay_charged(
             &mut self.replay.runtime,
             log,
@@ -410,9 +416,15 @@ async fn report(name: &str, source: &str, size: usize, needs_theory: bool) {
     } else {
         pair.run(source, 2).await
     };
+    // W3 is a theory install (no user COMM); every other workload is meant
+    // to fire at least one COMM in play. A zero here is the holds_comm
+    // starvation Session Q found, not a real measurement.
+    if name != "W3" {
+        assert!(counts.comms > 0, "{name} size={size} fired no COMM in play (holds_comm starvation?)");
+    }
     print!(
-        "{name} size={size}: produces={} consumes={} guard_charges={} seal_phlo={} cost={}",
-        counts.produces, counts.consumes, counts.guard_charges, counts.seal_phlo, counts.cost
+        "{name} size={size}: produces={} consumes={} comms={} guard_charges={} seal_phlo={} cost={}",
+        counts.produces, counts.consumes, counts.comms, counts.guard_charges, counts.seal_phlo, counts.cost
     );
     for (cname, value) in counts.counters.rows() {
         if value != 0 {

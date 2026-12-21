@@ -11,51 +11,64 @@ cargo test -p rholang --features "f1r3lang-ddl shared/perf-counters" \
 
 Each workload plays and replays to the same post-state root (asserted in
 `Pair::run`). `produces`/`consumes` are the tuple-space I/O events in the
-deploy's log; `guard_charges` the where-guard charge records; `seal_phlo`
-the phlo booked to seal payers on the ledger; `cost` the deploy's phlo
-counter. The `perf_counters` columns (allocations, bytes hashed, store
-reads/writes, locks, matcher calls, guard evaluations, parse items) are
-zero here until Sessions Q/R/S add call sites on top of 5f5a4804; rerun to
-fill them.
+deploy's log; `comms` the COMMs fired in play; `guard_charges` the
+where-guard charge records; `seal_phlo` the phlo booked to seal payers on
+the ledger; `cost` the deploy's phlo counter. The `perf_counters` columns
+(allocations, bytes hashed, store reads/writes, locks, matcher calls, guard
+evaluations, parse items) are zero here until Sessions Q/R/S add call sites
+on top of 5f5a4804; rerun to fill them.
 
-| W | size | produces | consumes | guard_charges | seal_phlo | cost |
-| --- | --- | --- | --- | --- | --- | --- |
-| W1 plain COMMs | 1 | 1 | 1 | 0 | 0 | 67 |
-| W1 | 8 | 8 | 8 | 0 | 0 | 424 |
-| W1 | 32 | 32 | 32 | 0 | 0 | 1714 |
-| W1 | 64 | 64 | 64 | 0 | 0 | 3442 |
-| W2 sealed COMMs | 1 | 1 | 1 | 1 | 0 | 98 |
-| W2 | 8 | 8 | 8 | 8 | 0 | 707 |
-| W2 | 32 | 32 | 32 | 32 | 0 | 2861 |
-| W2 | 64 | 64 | 64 | 64 | 0 | 5741 |
-| W3 theory install | 1 | 2 | 1 | 0 | 0 | 7447 |
-| W4 typed-channel terms | 1 | 1 | 1 | 0 | 0 | 213 |
-| W4 | 4 | 4 | 4 | 0 | 0 | 762 |
-| W4 | 16 | 16 | 16 | 0 | 0 | 2964 |
-| W5 boolean-guard where | 1 | 1 | 1 | 1 | 23 | 85 |
-| W5 | 8 | 8 | 8 | 8 | 184 | 603 |
-| W5 | 32 | 32 | 32 | 32 | 736 | 2467 |
-| W5 | 64 | 64 | 64 | 64 | 1472 | 4963 |
-| W6 generated-logic where | 1 | 1 | 1 | 1 | 687 | 669 |
-| W6 | 4 | 4 | 4 | 4 | 10992 | 2586 |
-| W6 | 16 | 16 | 16 | 16 | 175872 | 10260 |
-| W7 mixed block | 1 | 3 | 3 | 2 | 23 | 214 |
-| W7 | 8 | 24 | 24 | 16 | 184 | 1635 |
-| W7 | 32 | 96 | 96 | 64 | 736 | 6727 |
-| W7 | 64 | 192 | 192 | 128 | 1472 | 13543 |
-| W8 n data, one receive | 1 | 1 | 1 | 0 | 0 | 72 |
-| W8 | 8 | 8 | 1 | 0 | 0 | 163 |
-| W8 | 32 | 32 | 1 | 0 | 0 | 498 |
-| W8 | 64 | 64 | 1 | 0 | 0 | 946 |
+These figures supersede the first baseline. In that one the harness funded
+the deployer/seal wallet with exactly 1,000,000,000, one short of each COMM's
+hold (~1e9+130), so `seal::holds_comm` refused every play COMM and none
+fired; replay followed the log and the harness passed silently. With the
+wallet funded above the hold the COMMs fire: `comms` is non-zero on every
+firing workload, continuation sends now run (so `produces` rises), and the
+guard-bearing figures change — W6 `seal_phlo` is now 687 / 6,870 / 93,432 at
+size 1/4/16 (was 10,992 / 175,872 at 4/16 when the guarded COMM never
+committed).
+
+| W | size | produces | consumes | comms | guard_charges | seal_phlo | cost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| W1 plain COMMs | 1 | 2 | 1 | 1 | 0 | 0 | 67 |
+| W1 | 8 | 16 | 8 | 8 | 0 | 0 | 424 |
+| W1 | 32 | 64 | 32 | 32 | 0 | 0 | 1714 |
+| W1 | 64 | 128 | 64 | 64 | 0 | 0 | 3442 |
+| W2 sealed COMMs | 1 | 3 | 1 | 1 | 1 | 0 | 98 |
+| W2 | 8 | 24 | 8 | 8 | 8 | 0 | 707 |
+| W2 | 32 | 96 | 32 | 32 | 32 | 0 | 2861 |
+| W2 | 64 | 192 | 64 | 64 | 64 | 0 | 5741 |
+| W3 theory install | 1 | 2 | 1 | 2 | 0 | 0 | 7382 |
+| W4 typed-channel terms | 1 | 2 | 1 | 1 | 0 | 0 | 213 |
+| W4 | 4 | 8 | 4 | 4 | 0 | 0 | 762 |
+| W4 | 16 | 32 | 16 | 16 | 0 | 0 | 2964 |
+| W5 boolean-guard where | 1 | 2 | 1 | 1 | 1 | 23 | 85 |
+| W5 | 8 | 16 | 8 | 8 | 8 | 184 | 603 |
+| W5 | 32 | 64 | 32 | 32 | 32 | 736 | 2467 |
+| W5 | 64 | 128 | 64 | 64 | 64 | 1472 | 4963 |
+| W6 generated-logic where | 1 | 2 | 1 | 1 | 1 | 687 | 669 |
+| W6 | 4 | 8 | 4 | 4 | 4 | 6870 | 2586 |
+| W6 | 16 | 32 | 16 | 16 | 16 | 93432 | 10260 |
+| W7 mixed block | 1 | 6 | 3 | 3 | 2 | 23 | 214 |
+| W7 | 8 | 48 | 24 | 24 | 16 | 184 | 1635 |
+| W7 | 32 | 192 | 96 | 96 | 64 | 736 | 6727 |
+| W7 | 64 | 384 | 192 | 192 | 128 | 1472 | 13543 |
+| W8 n data, one receive | 1 | 2 | 1 | 1 | 0 | 0 | 72 |
+| W8 | 8 | 9 | 1 | 1 | 0 | 0 | 163 |
+| W8 | 32 | 33 | 1 | 1 | 0 | 0 | 498 |
+| W8 | 64 | 65 | 1 | 1 | 0 | 0 | 946 |
 
 Notes:
-- W1/W2/W4/W5/W7/W8 scale linearly in size, as expected.
-- W8 has `n` produces (the stored data) and one consume (the single receive).
+- W1/W2/W4/W5/W7 scale linearly in size; W8 and W6 are the exceptions below.
+- `comms` is the firing check: non-zero on every workload but W3 (an install,
+  no user COMM), asserted in `report`.
+- W8 fires one COMM (its receive matches the highest value); `produces` is
+  the `n` stored data plus the one continuation send, `consumes` is 1.
+- W6's `seal_phlo` grows super-linearly (687 → 6,870 → 93,432 at 1/4/16): the
+  generated-logic guard is the heaviest per-arrival path and the first target
+  for allocation and hashing counters once Q/R/S land them.
 - Each deploy draws a fresh seed, so `new` names do not repeat across deploys
-  in one runtime. The W1–W7 figures above are byte-for-byte the same under
-  per-deploy seeding as before it, so the published baseline is unaffected;
-  W3 is now clean at every size (its multi-install loop previously reused one
-  seed, but only W3 size 1 — a single install — was ever published).
+  in one runtime; W3 is clean at every size.
 - W6's `seal_phlo` grows super-linearly (687 → 10,992 → 175,872 across
   1/4/16): the generated-logic guard is by far the heaviest per-arrival
   cost in the set — the first place to point allocation and hashing

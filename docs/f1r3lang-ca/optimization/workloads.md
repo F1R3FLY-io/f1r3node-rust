@@ -119,7 +119,7 @@ s!(RegexNullable:Pattern`.*<PAD>`)
 ```
 
 Probes the heaviest per-arrival cost in the set: the generated-logic guard.
-`seal_phlo` grows super-linearly in `n` (687 → 10,992 → 175,872 across
+`seal_phlo` grows super-linearly in `n` (687 → 6,870 → 93,432 across
 1/4/16), so this is the first place to point the allocation and hashing
 counters once the call sites land.
 
