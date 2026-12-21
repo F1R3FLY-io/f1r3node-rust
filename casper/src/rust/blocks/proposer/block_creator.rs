@@ -3371,7 +3371,7 @@ pub async fn create_with_progress(
         };
         (v, Some(admission))
     };
-    let dummy_deploys = {
+    let mut dummy_deploys = {
         let t = std::time::Instant::now();
         let v = prepare_dummy_deploy(next_block_num, shard_id.clone(), dummy_deploy_opt)?;
         tracing::debug!(
@@ -3657,6 +3657,13 @@ pub async fn create_with_progress(
                     removed_from_rejected_buffer,
                     msg
                 );
+                if allow_empty_blocks && attempted_total_deploys > 0 {
+                    user_deploy_limit = 0;
+                    dummy_deploys.clear();
+                    retry_count += 1;
+                    record_empty_block_build();
+                    continue;
+                }
                 return Ok(BlockCreatorResult::NoNewDeploys);
             }
             Err(err) if is_retryable_single_value_batch_error(&err) => {
