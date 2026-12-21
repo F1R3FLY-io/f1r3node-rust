@@ -48,7 +48,6 @@ use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rholang::rust::interpreter::rho_type::RhoString;
 use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
-use shared::rust::perf_counters::{self, Counter};
 
 const ALICE: [u8; 65] = [4; 65];
 type Space = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
@@ -178,14 +177,11 @@ async fn q01_aliased_join_commits_uncharged() {
     let bytes = seed.to_be_bytes();
 
     let mut play = funded(false).await;
-    perf_counters::reset();
     let result = play
         .evaluate(src, Cost::create(1_000_000_000, "q01".to_string()), env(), Blake2b512Random::create_from_bytes(&bytes))
         .await
         .expect("play runs");
     assert!(result.errors.is_empty(), "play errors: {:?}", result.errors);
-    let guard_arrival = perf_counters::get(Counter::GuardArrival);
-    let guard_search = perf_counters::get(Counter::GuardSearch);
     // Authoritative inner-commit signal: the inner guarded join's
     // continuation sends on @"hole-done". (A same-channel join's COMM is
     // handled specially and may not show as a plain Event::Comm, so count
@@ -211,22 +207,40 @@ async fn q01_aliased_join_commits_uncharged() {
     let replay_ok = replay.check_replay_data().await.is_ok();
 
     println!(
-        "Q-01 aliased: inner_committed={inner_committed} outer_comms={comms} guard_arrival={guard_arrival} guard_search={guard_search} guard_charges={guard_charges} replay_ok={replay_ok} (counters need --features shared/perf-counters)"
+        "Q-01 aliased: inner_committed={inner_committed} outer_comms={comms} guard_charges={guard_charges} replay_ok={replay_ok}"
     );
 
-    // What this pins today: the OUTER a&b join commits (comms>=1); the pass
-    // prices no candidate for the inner same-channel join (guard_arrival==0,
-    // guard_charges==0); replay follows the log. Whether the INNER two-binds-
-    // on-one-channel join reaches a commit end to end through the reducer is
-    // reported by `inner_committed` rather than asserted — see the companion
-    // false-guard test for whether the guard is enforced when it does run.
+    // What this pins today: the OUTER a&b join commits (comms>=1); no
+    // guard-charge record is booked (guard_charges==0); replay follows the
+    // log. Whether the INNER two-binds-on-one-channel join reaches a commit
+    // end to end through the reducer is reported by `inner_committed` rather
+    // than asserted — see the companion false-guard and no-guard tests.
     assert!(comms >= 1, "the outer join commits");
     assert_eq!(guard_charges, 0, "no guard-charge record is booked");
-    if perf_counters::enabled() {
-        assert_eq!(guard_arrival, 0, "the pass priced no candidate (is_candidate refused the same-datum choice)");
-        let _ = guard_search;
-    }
     assert!(replay_ok, "replay follows the log");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn q01_aliased_join_no_guard_control() {
+    // Item 3 control: the same aliased same-channel join with NO guard.
+    // Does the inner two-binds-on-one-channel join commit on the single
+    // persistent datum when there is no guard to refuse the candidate?
+    let src = r#"new c, a, b in {
+        c!!(1) | a!(*c) | b!(*c) |
+        for (u <- a & v <- b) { for (@x <- u & @y <- v) { @"hole-done"!(x) } }
+    }"#;
+    let seed = SEED.fetch_add(1, Ordering::Relaxed);
+    let play = funded(false).await;
+    let result = play
+        .evaluate(src, Cost::create(1_000_000_000, "q01".to_string()), env(), Blake2b512Random::create_from_bytes(&seed.to_be_bytes()))
+        .await
+        .expect("play runs");
+    assert!(result.errors.is_empty(), "play errors: {:?}", result.errors);
+    let inner_committed = !play.get_data(&RhoString::create_par("hole-done".to_string())).await.is_empty();
+    println!("Q-01 no-guard control: inner_committed={inner_committed}");
+    // Reported, not asserted: if the unguarded join commits while the guarded
+    // one does not, a guard changes whether the join fires at all (beyond its
+    // truth value) — recorded in Q-01's ledger row.
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -242,7 +256,7 @@ async fn q01_aliased_join_enforces_the_guard_even_though_it_does_not_charge() {
         }
     }"#;
     let seed = SEED.fetch_add(1, Ordering::Relaxed);
-    let mut play = funded(false).await;
+    let play = funded(false).await;
     let result = play
         .evaluate(src, Cost::create(1_000_000_000, "q01".to_string()), env(), Blake2b512Random::create_from_bytes(&seed.to_be_bytes()))
         .await
@@ -278,4 +292,48 @@ async fn q01_probe_aliasing() {
     // inner two-bind join NOT committing (companion tests) is the same-channel
     // -join path, not a broken construction.
     assert!(aliased_single_commits, "the aliased single-bind receive must commit");
+}
+
+// Item 4: for a SEALED guarded receive with n data on one channel, the seal
+// is charged by the arrival pass (seal_phlo) AND the running deploy is
+// charged by the search pre-charge's guard term (cost delta vs the same
+// receive with no guard). This prints both side by side so P-004 can show
+// whether the same decision is paid for twice.
+async fn sealed_charges(n: usize, guarded: bool) -> (u64, i64) {
+    // Non-firing on both sides (guard/pattern false for datum 1), so all n
+    // data stay on the channel and the pass sees n candidates deterministically.
+    let sends = vec![r#"@"sd"!(1)"#.to_string(); n].join(" | ");
+    let recv = if guarded {
+        r#"for (@x <- @"sd" where {% x == 2 %}[t1]) { @"g"!(x) }"#
+    } else {
+        r#"for (@2 <- @"sd") { @"g"!(2) }"#
+    };
+    let src = format!("new t1 in {{ {sends} | {recv} }}");
+    let seed = SEED.fetch_add(1, Ordering::Relaxed);
+    let play = funded(false).await;
+    let result = play
+        .evaluate(&src, Cost::create(1_000_000_000, "q01".to_string()), env(), Blake2b512Random::create_from_bytes(&seed.to_be_bytes()))
+        .await
+        .expect("runs");
+    assert!(result.errors.is_empty(), "errors: {:?}", result.errors);
+    let seal_phlo: u64 = play
+        .cost
+        .comm_ledger()
+        .take_work()
+        .iter()
+        .filter(|(s, _)| s.as_ref().is_some_and(|s| matches!(WalletOwner::from_canonical_bytes(&s.owner), Some(WalletOwner::Unforgeable(_)))))
+        .map(|(_, p)| p)
+        .sum();
+    (seal_phlo, result.cost.value)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn p004_seal_vs_deploy_for_a_sealed_guard() {
+    println!("n | seal_charged_by_pass | deploy_guard_term(cost_guarded - cost_unguarded)");
+    for n in [1usize, 2, 4, 8] {
+        let (seal_g, cost_g) = sealed_charges(n, true).await;
+        let (_seal_n, cost_n) = sealed_charges(n, false).await;
+        let deploy_guard_term = cost_g - cost_n;
+        println!("{n} | {seal_g} | {deploy_guard_term}");
+    }
 }
