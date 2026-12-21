@@ -9,7 +9,7 @@ use mettail_rholang_codegen::{
 use models::rhoapi::var::VarInstance;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
-use models::rhoapi::{Expr, GBigRational, GFixedPoint, Par};
+use models::rhoapi::{EMethod, Expr, GBigRational, GFixedPoint, Par};
 use models::rust::rholang::implicits::GPrivateBuilder;
 use models::rust::utils::{new_elist_par, new_freevar_par, union};
 use prost::Message;
@@ -554,4 +554,21 @@ pub fn fill_written(
         hole_bindings,
         linearity_guards,
     })
+}
+
+pub const ELEMENT_GROUND_METHOD: &str = "^elementGround";
+
+pub const ELEMENT_SORT: &str = "F1r3langTerm";
+
+pub fn element_checked(value: Par) -> Par {
+    let locally_free = value.locally_free.clone();
+    let mut checked = scalar_par(ExprInstance::EMethodBody(EMethod {
+        method_name: ELEMENT_GROUND_METHOD.to_string(),
+        target: Some(value),
+        arguments: Vec::new(),
+        locally_free: locally_free.clone(),
+        connective_used: false,
+    }));
+    checked.locally_free = locally_free;
+    checked
 }
