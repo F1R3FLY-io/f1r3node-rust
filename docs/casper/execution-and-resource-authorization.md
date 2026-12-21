@@ -194,3 +194,18 @@ reference:
   path: docs/rev-stacks/decisions/FX-20.md
   url: https://github.com/F1R3FLY-io/f1r3node-rust/blob/1b72244ea1f3fcd92b2a4e7aa23eb23c445e3cea/docs/rev-stacks/decisions/FX-20.md
 ```
+
+## Language integration evidence
+
+The [qualification plan](../plans/f1r3lang-integration.md) proposes the following comparisons for [Protocol 7](GLOSSARY.md#protocol-7).
+Record the authorizing identity, payer, charged work and any exemption for each user, close, slash, precharge and refund operation.
+Compare play and replay for each operation.
+
+| Observation | Question for the protocol review |
+| --- | --- |
+| Deploy cost and payer entries | Which components must agree independently of the sum? |
+| Matching and guard work | Which arrival performs work, who pays, and when is the charge zero? |
+| Settlement | Do starting balances, debits, refunds and final balances agree with the recorded authorization? |
+| State | Do the event decision and resulting root agree with the applicable evaluation outcome? |
+
+Document each decision in the [accounting plan](../plans/cost-accounting-direction.md#language-integration-decisions) before using it as a test expectation.
