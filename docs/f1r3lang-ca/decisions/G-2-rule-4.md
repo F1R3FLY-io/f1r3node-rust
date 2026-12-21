@@ -525,3 +525,12 @@ unsorted hole at a sort of the theory fails the deploy under rule 4; and
 a scalar beside an unforgeable name (`"ab" | *u`) in a `String` hole is
 refused by the primitive with "a hole of the scalar kind String was
 given a process", and nothing is stored.
+
+## A tuple as the whole term (ruled 12:22)
+
+A tuple falls on the ground-value side. `Tuple` was already one of the 23
+names in `GROUND_SORTS`, so the sort check refused it by sort name before
+the ruling; nothing in the check changed. One test added,
+`a_tuple_as_the_whole_term_is_refused_by_its_sort_name`: a written tuple,
+one with a hole, a receive pattern and a match pattern, with the text
+asserted whole; a tuple under a constructor of the theory passes.

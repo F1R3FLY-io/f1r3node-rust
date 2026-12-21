@@ -1076,3 +1076,33 @@ fn a_variable_bound_by_a_pattern_hole_at_the_element_sort_is_marked() {
         assert_eq!((number, channel.as_str()), (5, "c"), "{sort}");
     }
 }
+
+#[test]
+fn a_tuple_as_the_whole_term_is_refused_by_its_sort_name() {
+    let text = "T:Tuple names the ground sort Tuple; the top of a term on a typed channel must \
+                be a constructor of T";
+    for (source, number) in [
+        ("new s : T in { s!(T:Tuple`(a, b)`) }", 2),
+        (
+            "new s : T, c in { for(@x <- c) { s!(T:Tuple`(${x}, b)`) } }",
+            2,
+        ),
+        (
+            "new s : T in { for(@T:Tuple`(${x}, ${y})` <- s) { Nil } }",
+            4,
+        ),
+        (
+            "new s : T in { match T:X`a` { T:Tuple`(${x}, b)` => Nil } }",
+            4,
+        ),
+    ] {
+        match compiled(source) {
+            Err(InterpreterError::SortError { rule, problem, .. }) => {
+                assert_eq!(rule, number, "{source}: {problem}");
+                assert_eq!(problem, text, "{source}");
+            }
+            other => panic!("`{source}` should be rejected by the sort check, got {other:?}"),
+        }
+    }
+    passes("new s : T in { s!(T:X`pair((a, b))`) }");
+}
