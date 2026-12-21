@@ -44,3 +44,32 @@ continuation, and rule 2 did not see the send.
 - `let` with a quoted pattern on its left as the receiving form: the parser
   refuses the spelling I tried.
 - The lambda, pi and foreach arms.
+
+## Two parser panics found while testing (for Session R)
+
+Both inputs make the rholang parser panic. Parser: `rholang-rs` at
+`360a286`, `rholang-parser/src/parser/parsing.rs:3378`, function
+`into_name`. Panic text, the same for both:
+
+```text
+invalid proc variant for into_name
+```
+
+Input 1:
+
+```text
+contract q(@s, ...r) = { Nil }
+```
+
+Input 2:
+
+```text
+select { s <- @Nil => { Nil } }
+```
+
+Each also panics when it stands as a pattern:
+`new s, c in { for(@{<input>} <- c) { s!(42) } }`. They were given to
+`Compiler::source_to_adt` in a test, under `catch_unwind`. Both may be
+wrong syntax; the fault is that the parser panics where it must return a
+parse error. Not checked: what the node does with a deploy that carries one.
+Nothing was changed for them on this branch.
