@@ -41,7 +41,8 @@ use crate::rust::metrics_constants::{
     BLOCK_REPLAY_SYSDEPLOY_RIG_TIME_METRIC, CASPER_METRICS_SOURCE,
 };
 use crate::rust::reporting_casper::{
-    DeployReportResult, ReplayResult, RhoReportingRspace, SystemDeployReportResult,
+    CapturedReport, DeployReportResult, ReplayResult, ReportCapturePermit, RhoReportingRspace,
+    SystemDeployReportResult,
 };
 use crate::rust::util::event_converter;
 use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
@@ -61,6 +62,7 @@ struct ReportCapture {
     space: RhoReportingRspace,
     deploys: Vec<DeployReportResult>,
     system_deploys: Vec<SystemDeployReportResult>,
+    permit: ReportCapturePermit,
 }
 
 impl ReplayRuntimeOps {
@@ -78,21 +80,40 @@ impl ReplayRuntimeOps {
         }
     }
 
-    pub fn with_report_capture(mut self, space: RhoReportingRspace) -> Self {
+    pub fn with_report_capture(
+        mut self,
+        space: RhoReportingRspace,
+        permit: ReportCapturePermit,
+    ) -> Self {
         self.report_capture = Some(ReportCapture {
             space,
             deploys: Vec::new(),
             system_deploys: Vec::new(),
+            permit,
         });
         self
     }
 
-    pub fn take_captured_report(&mut self, post_state: &StateHash) -> Option<ReplayResult> {
-        self.report_capture.take().map(|capture| ReplayResult {
-            deploy_report_result: capture.deploys,
-            system_deploy_report_result: capture.system_deploys,
-            post_state_hash: post_state.to_vec(),
+    pub fn take_captured_report(&mut self, post_state: &StateHash) -> Option<CapturedReport> {
+        self.report_capture.take().map(|capture| CapturedReport {
+            report: ReplayResult {
+                deploy_report_result: capture.deploys,
+                system_deploy_report_result: capture.system_deploys,
+                post_state_hash: post_state.to_vec(),
+            },
+            permit: capture.permit,
         })
+    }
+
+    fn stop_report_capture(&mut self, error: RSpaceError) {
+        metrics::counter!("block_report.capture_skipped", "source" => "casper", "reason" => "trace_oversized")
+            .increment(1);
+        tracing::warn!(
+            target: "f1r3fly.casper.reporting",
+            error = %error,
+            "Report capture during validation stopped; the report will be replayed on demand"
+        );
+        self.report_capture = None;
     }
 
     fn capture_deploy_report(&mut self, term: &ProcessedDeploy) {
@@ -104,14 +125,7 @@ impl ReplayRuntimeOps {
                 processed_deploy: term.clone(),
                 events,
             }),
-            Err(error) => {
-                tracing::warn!(
-                    target: "f1r3fly.casper.reporting",
-                    error = %error,
-                    "Report capture during validation failed; the report will be replayed on demand"
-                );
-                self.report_capture = None;
-            }
+            Err(error) => self.stop_report_capture(error),
         }
     }
 
@@ -127,14 +141,7 @@ impl ReplayRuntimeOps {
                 },
                 events,
             }),
-            Err(error) => {
-                tracing::warn!(
-                    target: "f1r3fly.casper.reporting",
-                    error = %error,
-                    "Report capture during validation failed; the report will be replayed on demand"
-                );
-                self.report_capture = None;
-            }
+            Err(error) => self.stop_report_capture(error),
         }
     }
 

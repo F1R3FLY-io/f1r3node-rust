@@ -33,4 +33,5 @@ The [report capture evidence report](../../formal/tlaplus/report_capture/README.
 - The full Rocq gate passed with the ReportCapture project and five closed theorems.
 - A scratch `Admitted` declaration in `Capture.v` made the Rocq gate fail with a prohibited declaration error.
 - The manifest check (`shasum -a 256 --check --quiet --strict`) passed on the committed sources. One added byte in `Capture.v` made it fail. The full Rocq gate with this check was not run locally; the pull request CI runs it.
+- The input inventory of the formal gate (`scripts/ci/check-formal-gate.sh`) contains the source digest manifest. The gate test changes only the manifest and requires that the receipt is rejected. The test fails when the inventory does not contain the manifest.
 - Merging `dev` added the `finalized_floor/MC_ParentStateCache` model branch next to the report capture branch in `check-tla-invariants.sh`. Both branches remain.

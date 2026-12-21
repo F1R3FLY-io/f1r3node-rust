@@ -425,7 +425,9 @@ This record retains the Batch E acceptance on dev at `3c6a46d2`. The maintainer 
 {
   "artifact": {
     "path": "scripts/ci/check-formal-invariants.sh",
-    "commit": "5f8d8dc22",
+    "commit": "71934a68c8060d9605e9ad1c1259ace4604934d3",
+    "commit_is_base": true,
+    "working_tree": true,
     "id": "scripts-ci-check-formal-invariants-sh"
   },
   "claim": "CLAIM-REPORT-CAPTURE-REGISTRATION-001 (docs/claims/report-capture-model-registration.md): the TLA+ gate runs the report capture model and its five negative controls in both tiers, the fixture checks both tiers, and the Rocq runner checks the source digest manifest, builds ReportCapture, and counts five closed theorems.",
@@ -435,23 +437,23 @@ This record retains the Batch E acceptance on dev at `3c6a46d2`. The maintainer 
     "kind": "gate-run",
     "ref": "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256",
     "counterexample": null,
-    "detail": "check-tla-invariants.sh --soak-pr passed 21 clean configurations and 112 negative controls with the report capture entries before the dev merge; the merge added the finalized_floor/MC_ParentStateCache branch next to the report capture branch. test-check-tla-invariants.sh passed. check-formal-invariants.sh --rocq passed with five closed ReportCapture theorems, and a scratch Admitted made it fail. The manifest check passed on the committed sources and failed after one added byte in Capture.v. The full gates after the merge and the manifest check run in the pull request CI. Maintainer acceptance is pending."
+    "detail": "check-tla-invariants.sh --soak-pr passed 21 clean configurations and 112 negative controls with the report capture entries before the dev merge; the merge added the finalized_floor/MC_ParentStateCache branch next to the report capture branch. test-check-tla-invariants.sh passed. check-formal-invariants.sh --rocq passed with five closed ReportCapture theorems, and a scratch Admitted made it fail. The manifest check passed on the committed sources and failed after one added byte in Capture.v. The full gates after the merge and the manifest check run in the pull request CI. On 2026-12-21 the manifest was refreshed after a change of the area README, and its check passed. The gate scripts, the model, and the proof did not change. Maintainer acceptance is pending."
   },
   "waiver": null,
-  "verified_at": "2026-12-17T10:12:19Z",
+  "verified_at": "2026-12-21T09:06:36Z",
   "claim_id": "CLAIM-REPORT-CAPTURE-REGISTRATION-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "f2dd5300-3d46-45ba-9e92-e6ba9f9154a7",
+  "verification_id": "07e81f7a-b33e-42d3-b720-e1600ba86b98",
   "inputs": {
     "artifact": "scripts/ci/check-formal-invariants.sh",
     "source_sha256": "4c81c29d70ac8ef8942b0352e288ebbbbfd07f69b398bc50569a42ec5218dfa9",
     "claim": {
       "path": "docs/claims/report-capture-model-registration.md",
-      "sha256": "1c2b1c89563d68900dca761dd30fe58c46f5624e516401473bdb4faa257b9aa9"
+      "sha256": "eeddf73253533f3583aaa87aaebb302156e25170113a8793d2fbcbed740e56ff"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256": "e1c557b0383baf60a9fb5fd60b0d18cdd2f3ad356ab91cc55dab991ae72b4fc3"
+    "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256": "0dc0c6dd8ac837a30ce92e56768d9969182f28f5f84393f3af78736f1f1815f5"
   }
 }
 ```

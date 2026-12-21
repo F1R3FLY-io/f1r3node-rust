@@ -812,7 +812,7 @@ The node exports these metrics on `/metrics` of the HTTP API port.
 | `block_report_capture_used` | counter | Reports built from kept events |
 | `block_report_capture_rejected` | counter | Kept events that the node did not use (decode failure or different post-state); the node replayed the block |
 | `block_report_capture_evicted` | counter | Kept events removed before finalization because the buffer reached its block or byte limit |
-| `block_report_capture_skipped` | counter | Validated blocks whose events the node did not keep: label `reason` is `oversized` (larger than the byte limit) or `encode_backlog` (two encodes were in progress) |
+| `block_report_capture_skipped` | counter | Validated blocks whose events the node did not keep: label `reason` is `oversized` (the encoded report is larger than the byte limit of the buffer), `capture_backlog` (four captures were in progress), or `trace_oversized` (the collected events reached 256 MiB) |
 | `block_report_capture_buffered`, `block_report_capture_buffered_bytes` | gauge | Blocks and bytes in the buffer |
 | `block_report_capture_encode_seconds` | histogram | Time to encode the kept events of one block |
 | `block_report_capture_verify_match` | counter | Comparisons with equivalent reports (`api-server.report-capture-verify-every`) |
@@ -1180,7 +1180,7 @@ Proto definitions: `models/src/main/protobuf/DeployServiceV1.proto`, `ProposeSer
 
 `null` means transfers are unavailable: block replay requires readonly mode, and a readonly node replays a block below `api-server.report-cache-retention-blocks` (default 1000 heights) only while no other replay runs. Over gRPC, `transfers_available` is `false` in the same cases. An empty array `[]` means the deploy had no transfers. Transfer amounts are exact decimal strings, see [64-bit integers and token amounts](#64-bit-integers-and-token-amounts).
 
-A read-only node with `api-server.report-capture-in-validation = true` (the default) and `api-server.enable-reporting = true` builds the report of a finalized block from the events of its validation replay. It does not replay the block a second time, so transfers are usually available sooner after finalization. The node keeps the events of at most 512 blocks and at most 1 GiB. When the node has no kept events for a block, for example after a restart or when a limit removed them, it replays the block as before.
+A read-only node with `api-server.report-capture-in-validation = true` (the default) and `api-server.enable-reporting = true` builds the report of a finalized block from the events of its validation replay. It does not replay the block a second time, so transfers are usually available sooner after finalization. The node keeps the events of at most 512 blocks and at most 1 GiB. It collects events for at most four blocks at the same time, and at most 256 MiB of events, in serialized size, for each block. When no capture is free, or when a block has more events, the node continues the validation without the collection. When the node has no kept events for a block, for example after a restart or when a limit applied, it replays the block as before.
 
 ---
 

@@ -181,10 +181,16 @@ fn normalized<T>(result: Result<T, RSpaceError>) -> Result<T, RSpaceError> {
     })
 }
 
+const MAX_REFERENCE_REPLAYS: usize = 200;
+
 struct Outcome {
     results: Vec<String>,
     check: Result<(), RSpaceError>,
     root: Result<(Blake2b256Hash, Vec<String>), RSpaceError>,
+}
+
+fn same_end(left: &Outcome, right: &Outcome) -> bool {
+    left.check == right.check && left.root == right.root
 }
 
 fn checkpoint(
@@ -223,6 +229,7 @@ async fn run_case(
     deploys: Vec<Vec<Op>>,
     divergence: Divergence,
     unique: bool,
+    max_report_bytes: usize,
 ) -> (Outcome, Outcome) {
     let mut kvm = InMemoryStoreManager::new();
     let store = kvm.r_space_stores().await.unwrap();
@@ -278,7 +285,10 @@ async fn run_case(
         .count();
 
     let plain = node_replay_space.spawn(&pre_state).unwrap();
-    let capturing = ReportingRspace::spawn_from(&node_replay_space, &pre_state).unwrap();
+    let capturing =
+        ReportingRspace::spawn_from(&node_replay_space, &pre_state, usize::MAX).unwrap();
+    let bounded =
+        ReportingRspace::spawn_from(&node_replay_space, &pre_state, max_report_bytes).unwrap();
     let reporter = ReportingRspace::apply(
         history_repo.clone(),
         Arc::new(HotStoreInstances::create_from_hr(history_reader.base())),
@@ -286,6 +296,7 @@ async fn run_case(
     );
     plain.rig(played.log.clone()).await.unwrap();
     capturing.rig(played.log.clone()).await.unwrap();
+    bounded.rig(played.log.clone()).await.unwrap();
     reporter
         .rig_and_reset(pre_state.clone(), played.log.clone())
         .await
@@ -301,6 +312,12 @@ async fn run_case(
         check: Ok(()),
         root: Ok((pre_state.clone(), Vec::new())),
     };
+    let mut limited = Outcome {
+        results: Vec::new(),
+        check: Ok(()),
+        root: Ok((pre_state.clone(), Vec::new())),
+    };
+    let mut limit_reached = false;
     let mut reported = Vec::new();
     let mut captured: Vec<Report> = Vec::new();
     let mut replayed_reports: Vec<Report> = Vec::new();
@@ -308,21 +325,87 @@ async fn run_case(
         for (op, tag) in &ops {
             off.results.push(apply(&plain, op, *tag).await);
             on.results.push(apply(&capturing, op, *tag).await);
+            limited.results.push(apply(&bounded, op, *tag).await);
             reported.push(apply(&reporter, op, *tag).await);
         }
-        captured.push(capturing.get_report().unwrap());
+        let report = capturing.get_report().unwrap();
+        match bounded.get_report() {
+            Ok(bounded_report) => {
+                assert!(!limit_reached, "a stopped report must stay stopped");
+                if unique {
+                    assert_eq!(bounded_report, report, "report within the limit");
+                }
+            }
+            Err(error) => {
+                assert!(matches!(error, RSpaceError::ReportingError(_)), "{error:?}");
+                limit_reached = true;
+            }
+        }
+        captured.push(report);
         replayed_reports.push(reporter.get_report().unwrap());
     }
     off.check = normalized(plain.check_replay_data().await);
     on.check = normalized(capturing.check_replay_data().await);
     off.root = checkpoint(plain.create_checkpoint().await, unique);
     on.root = checkpoint(capturing.create_checkpoint().await, unique);
+    limited.check = normalized(bounded.check_replay_data().await);
+    limited.root = checkpoint(bounded.create_checkpoint().await, unique);
 
-    assert_eq!(on.check, off.check, "replay data check");
-    assert_eq!(on.root, off.root, "post-state");
-    assert_eq!(comms(&captured), comms(&replayed_reports), "captured COMM events");
+    if unique || matches!(divergence, Divergence::None) {
+        assert_eq!(on.check, off.check, "replay data check");
+        assert_eq!(on.root, off.root, "post-state");
+        assert_eq!(limited.check, off.check, "bounded replay data check");
+        assert_eq!(limited.root, off.root, "bounded post-state");
+        assert_eq!(comms(&captured), comms(&replayed_reports), "captured COMM events");
+    } else {
+        let captured_comms = comms(&captured);
+        let mut missing = vec![("capture", &on), ("bounded capture", &limited)];
+        let mut comms_seen = comms(&replayed_reports) == captured_comms;
+        missing.retain(|(_, outcome)| !same_end(outcome, &off));
+        for _ in 0..MAX_REFERENCE_REPLAYS {
+            if missing.is_empty() && comms_seen {
+                break;
+            }
+            let space = node_replay_space.spawn(&pre_state).unwrap();
+            let reference = ReportingRspace::apply(
+                history_repo.clone(),
+                Arc::new(HotStoreInstances::create_from_hr(history_reader.base())),
+                Arc::new(Box::new(StringMatch)),
+            );
+            space.rig(played.log.clone()).await.unwrap();
+            reference
+                .rig_and_reset(pre_state.clone(), played.log.clone())
+                .await
+                .unwrap();
+            let mut reports: Vec<Report> = Vec::new();
+            for ops in replayed(&played_ops, &divergence, unique) {
+                for (op, tag) in &ops {
+                    apply(&space, op, *tag).await;
+                    apply(&reference, op, *tag).await;
+                }
+                reports.push(reference.get_report().unwrap());
+            }
+            let end = Outcome {
+                results: Vec::new(),
+                check: normalized(space.check_replay_data().await),
+                root: checkpoint(space.create_checkpoint().await, unique),
+            };
+            missing.retain(|(_, outcome)| !same_end(outcome, &end));
+            comms_seen |= comms(&reports) == captured_comms;
+        }
+        assert!(
+            missing.is_empty(),
+            "no plain replay ends like the replay with {:?}",
+            missing
+                .iter()
+                .map(|(name, outcome)| (name, &outcome.check, &outcome.root))
+                .collect::<Vec<_>>()
+        );
+        assert!(comms_seen, "no on-demand report has {captured_comms} COMM events");
+    }
     if unique {
         assert_eq!(on.results, off.results, "operation results");
+        assert_eq!(limited.results, off.results, "bounded operation results");
         assert_eq!(reported, off.results, "on-demand reporter results");
         assert_eq!(captured, replayed_reports, "captured report");
     }
@@ -334,23 +417,28 @@ async fn run_case(
     (off, on)
 }
 
-fn run_blocking(deploys: Vec<Vec<Op>>, divergence: Divergence, unique: bool) {
+fn run_blocking(
+    deploys: Vec<Vec<Op>>,
+    divergence: Divergence,
+    unique: bool,
+    max_report_bytes: usize,
+) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
-        .block_on(run_case(deploys, divergence, unique));
+        .block_on(run_case(deploys, divergence, unique, max_report_bytes));
 }
 
 proptest! {
     #[test]
-    fn capture_replay_is_bisimilar_to_plain_replay(deploys in block(), divergence in divergence()) {
-        run_blocking(deploys, divergence, true);
+    fn capture_replay_is_bisimilar_to_plain_replay(deploys in block(), divergence in divergence(), max_report_bytes in 0..4096usize) {
+        run_blocking(deploys, divergence, true, max_report_bytes);
     }
 
     #[test]
-    fn capture_replay_keeps_the_post_state_of_plain_replay(deploys in block(), divergence in divergence()) {
-        run_blocking(deploys, divergence, false);
+    fn capture_replay_keeps_the_post_state_of_plain_replay(deploys in block(), divergence in divergence(), max_report_bytes in 0..4096usize) {
+        run_blocking(deploys, divergence, false, max_report_bytes);
     }
 }
 
@@ -375,6 +463,7 @@ async fn a_replay_that_skips_a_recorded_comm_fails_the_same_way_with_capture() {
             index: 0,
         },
         true,
+        0,
     )
     .await;
     for outcome in [&off, &on] {
@@ -390,4 +479,38 @@ async fn a_replay_that_skips_a_recorded_comm_fails_the_same_way_with_capture() {
             outcome.check
         );
     }
+}
+
+#[tokio::test]
+async fn a_report_beyond_its_limit_is_discarded_and_stays_stopped() {
+    let mut kvm = InMemoryStoreManager::new();
+    let store = kvm.r_space_stores().await.unwrap();
+    let history_repo = Arc::new(
+        HistoryRepositoryInstances::<String, Pattern, String, String>::lmdb_repository(
+            store.history.clone(),
+            store.roots.clone(),
+            store.cold.clone(),
+        )
+        .unwrap(),
+    );
+    let root = history_repo.root();
+    let history_reader = history_repo.get_history_reader(&root).unwrap();
+    let node_replay_space: ReplayRSpace<String, Pattern, String, String> = ReplayRSpace::apply(
+        history_repo.clone(),
+        Arc::new(HotStoreInstances::create_from_hr(history_reader.base())),
+        Arc::new(Box::new(StringMatch)),
+    );
+    let space = ReportingRspace::spawn_from(&node_replay_space, &root, 4096).unwrap();
+    let produce = |datum: String| space.produce("a".to_string(), datum, false);
+
+    produce("small".to_string()).await.unwrap();
+    let within: Report = space.get_report().unwrap();
+    assert_eq!(within.iter().map(|batch| batch.events.len()).sum::<usize>(), 1);
+
+    produce("small again".to_string()).await.unwrap();
+    produce("x".repeat(4096)).await.unwrap();
+    assert!(matches!(space.get_report(), Err(RSpaceError::ReportingError(_))));
+
+    produce("small once more".to_string()).await.unwrap();
+    assert!(matches!(space.get_report(), Err(RSpaceError::ReportingError(_))));
 }

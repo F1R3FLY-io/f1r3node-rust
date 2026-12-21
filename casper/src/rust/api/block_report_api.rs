@@ -435,11 +435,12 @@ impl BlockReportAPI {
             }
         }
         metrics::counter!("block_report.capture_used", "source" => "casper").increment(1);
+        let used = self
+            .capture_verify_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .wrapping_add(1);
         let verify = self.capture_verify_every > 0
-            && self
-                .capture_verify_seq
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                .is_multiple_of(u64::from(self.capture_verify_every));
+            && used.is_multiple_of(u64::from(self.capture_verify_every));
         if verify {
             self.verify_captured_report(block, casper, &report).await;
         }

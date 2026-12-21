@@ -41,6 +41,7 @@ async fn capture_during_validation(node: &TestNode, block: &BlockMessage) -> Rep
     let (post_state, captured) = node
         .runtime_manager
         .replay_compute_state_capturing_report(
+            &reporting_casper::ReportCaptureBuffer::new(1, 1 << 30),
             &proto_util::pre_state_hash(block),
             block.body.deploys.clone(),
             block.body.system_deploys.clone(),
@@ -51,7 +52,9 @@ async fn capture_during_validation(node: &TestNode, block: &BlockMessage) -> Rep
         .await
         .expect("validation replay with report capture failed");
     assert_eq!(post_state, proto_util::post_state_hash(block));
-    captured.expect("validation replay produced no captured report")
+    captured
+        .expect("validation replay produced no captured report")
+        .report
 }
 
 async fn replay_for_report(
@@ -69,81 +72,67 @@ async fn replay_for_report(
     reporter.trace(block, false).await.unwrap()
 }
 
-fn assert_same_encoded_report(replayed: &ReplayResult, captured: &ReplayResult) {
-    let encoded = reporting_casper::encode_captured_report(captured);
+fn assert_encoding_round_trip(report: &ReplayResult) {
+    let encoded = reporting_casper::encode_captured_report(report);
     let decoded = <models::casper::BlockEventInfo as prost::Message>::decode(encoded.as_slice())
         .expect("captured report decodes");
     assert_eq!(
         decoded.post_state_hash.as_ref(),
-        replayed.post_state_hash.as_slice()
+        report.post_state_hash.as_slice()
     );
-    let deploys = reporting_casper::deploy_reports_to_proto(&replayed.deploy_report_result);
-    assert_eq!(deploys.len(), decoded.deploys.len());
-    for (index, (left, right)) in deploys.iter().zip(decoded.deploys.iter()).enumerate() {
-        assert_eq!(
-            left.deploy_info, right.deploy_info,
-            "encoded deploy {index}"
-        );
-        assert!(
-            reporting_casper::same_single_reports(&left.report, &right.report),
-            "encoded deploy {index} events"
-        );
-    }
-    let system =
-        reporting_casper::system_deploy_reports_to_proto(&replayed.system_deploy_report_result);
-    assert_eq!(system.len(), decoded.system_deploys.len());
-    for (index, (left, right)) in system.iter().zip(decoded.system_deploys.iter()).enumerate() {
-        assert_eq!(
-            left.system_deploy, right.system_deploy,
-            "encoded system deploy {index}"
-        );
-        assert!(
-            reporting_casper::same_single_reports(&left.report, &right.report),
-            "encoded system deploy {index} events"
-        );
-    }
+    assert_eq!(
+        decoded.deploys,
+        reporting_casper::deploy_reports_to_proto(&report.deploy_report_result)
+    );
+    assert_eq!(
+        decoded.system_deploys,
+        reporting_casper::system_deploy_reports_to_proto(&report.system_deploy_report_result)
+    );
 }
 
-fn assert_same_report(replayed: &ReplayResult, captured: &ReplayResult) {
-    assert_same_encoded_report(replayed, captured);
-    assert_eq!(replayed.post_state_hash, captured.post_state_hash);
-    assert_eq!(
-        replayed.deploy_report_result.len(),
-        captured.deploy_report_result.len()
-    );
-    for (index, (left, right)) in replayed
-        .deploy_report_result
+fn comm_count(report: &[models::casper::SingleReport]) -> usize {
+    report
         .iter()
-        .zip(captured.deploy_report_result.iter())
-        .enumerate()
-    {
-        assert_eq!(
-            left.processed_deploy, right.processed_deploy,
-            "deploy {index}"
-        );
-        assert!(
-            reporting_casper::same_report_events(&left.events, &right.events),
-            "deploy {index} events"
-        );
+        .flat_map(|batch| batch.events.iter())
+        .filter(|event| {
+            matches!(
+                event.report,
+                Some(models::casper::report_proto::Report::Comm(_))
+            )
+        })
+        .count()
+}
+
+fn assert_equivalent_events(
+    left: &[models::casper::SingleReport],
+    right: &[models::casper::SingleReport],
+    context: &str,
+) {
+    assert_eq!(comm_count(left), comm_count(right), "{context} COMM events");
+    assert!(
+        reporting_casper::equivalent_single_reports(left, right),
+        "{context}: {}",
+        reporting_casper::describe_single_reports_diff(left, right)
+    );
+}
+
+fn assert_equivalent_reports(left: &ReplayResult, right: &ReplayResult) {
+    assert_eq!(left.post_state_hash, right.post_state_hash);
+    let left_deploys = reporting_casper::deploy_reports_to_proto(&left.deploy_report_result);
+    let right_deploys = reporting_casper::deploy_reports_to_proto(&right.deploy_report_result);
+    assert_eq!(left_deploys.len(), right_deploys.len());
+    for (index, (l, r)) in left_deploys.iter().zip(right_deploys.iter()).enumerate() {
+        assert_eq!(l.deploy_info, r.deploy_info, "deploy {index}");
+        assert_equivalent_events(&l.report, &r.report, &format!("deploy {index}"));
     }
-    assert_eq!(
-        replayed.system_deploy_report_result.len(),
-        captured.system_deploy_report_result.len()
-    );
-    for (index, (left, right)) in replayed
-        .system_deploy_report_result
-        .iter()
-        .zip(captured.system_deploy_report_result.iter())
-        .enumerate()
-    {
-        assert_eq!(
-            left.processed_system_deploy, right.processed_system_deploy,
-            "system deploy {index}"
-        );
-        assert!(
-            reporting_casper::same_report_events(&left.events, &right.events),
-            "system deploy {index} events"
-        );
+    let left_system =
+        reporting_casper::system_deploy_reports_to_proto(&left.system_deploy_report_result);
+    let right_system =
+        reporting_casper::system_deploy_reports_to_proto(&right.system_deploy_report_result);
+    assert_eq!(left_system.len(), right_system.len());
+    for (index, (l, r)) in left_system.iter().zip(right_system.iter()).enumerate() {
+        assert_eq!(l.system_deploy, r.system_deploy, "system deploy {index}");
+        assert_equivalent_events(&l.report, &r.report, &format!("system deploy {index}"));
     }
 }
 
@@ -279,7 +268,7 @@ async fn contract_installed_after_its_call_reports_a_repeated_consume() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn report_captured_during_validation_equals_report_replay() {
+async fn report_captured_during_validation_is_equivalent_to_report_replay() {
     let genesis = GenesisBuilder::new()
         .build_genesis_with_parameters(None)
         .await
@@ -307,9 +296,10 @@ async fn report_captured_during_validation_equals_report_replay() {
 
     let replayed = replay_for_report(&node, genesis.rspace_scope_id.clone(), &block).await;
     let replayed_again = replay_for_report(&node, genesis.rspace_scope_id.clone(), &block).await;
-    assert_same_report(&replayed, &replayed_again);
+    assert_equivalent_reports(&replayed, &replayed_again);
     let captured = capture_during_validation(&node, &block).await;
-    assert_same_report(&replayed, &captured);
+    assert_equivalent_reports(&replayed, &captured);
+    assert_encoding_round_trip(&captured);
 
     let next_deploy = construct_deploy::source_deploy(
         TRANSFER_TERM.to_string(),
@@ -324,7 +314,8 @@ async fn report_captured_during_validation_equals_report_replay() {
     let child_block = node.add_block_from_deploys(&[next_deploy]).await.unwrap();
     let replayed = replay_for_report(&node, genesis.rspace_scope_id.clone(), &child_block).await;
     let captured = capture_during_validation(&node, &child_block).await;
-    assert_same_report(&replayed, &captured);
+    assert_equivalent_reports(&replayed, &captured);
+    assert_encoding_round_trip(&captured);
 }
 
 struct ReplayOutcome {
@@ -337,7 +328,7 @@ async fn replay_outcome(
     node: &TestNode,
     block: &BlockMessage,
     deploys: Vec<ProcessedDeploy>,
-    capture: bool,
+    capture: Option<&reporting_casper::ReportCaptureBuffer>,
 ) -> ReplayOutcome {
     let pre_state = proto_util::pre_state_hash(block);
     let invalid_blocks = proto_util::slash_evidence_senders(proto_util::slash_evidence(block));
@@ -350,9 +341,10 @@ async fn replay_outcome(
             block.seq_num,
         )
         .unwrap();
-    let (post_state, captured) = if capture {
+    let (post_state, captured) = if let Some(buffer) = capture {
         match runtime_manager
             .replay_compute_state_capturing_report(
+                buffer,
                 &pre_state,
                 deploys,
                 block.body.system_deploys.clone(),
@@ -445,10 +437,11 @@ async fn validation_replay_gives_the_same_result_with_and_without_report_capture
         .unwrap();
     assert!(failing.body.deploys.iter().any(|deploy| deploy.is_failed));
 
+    let replay_buffer = reporting_casper::ReportCaptureBuffer::new(1, 1 << 30);
     for block in [&transfers, &failing] {
         let deploys = block.body.deploys.clone();
-        let off = replay_outcome(&node, block, deploys.clone(), false).await;
-        let on = replay_outcome(&node, block, deploys.clone(), true).await;
+        let off = replay_outcome(&node, block, deploys.clone(), None).await;
+        let on = replay_outcome(&node, block, deploys.clone(), Some(&replay_buffer)).await;
         assert_eq!(off.post_state, Ok(proto_util::post_state_hash(block)));
         assert_eq!(on.post_state, off.post_state);
         assert!(off.mergeable.is_some());
@@ -457,8 +450,8 @@ async fn validation_replay_gives_the_same_result_with_and_without_report_capture
 
         let mut tampered = deploys;
         tampered[0].cost.cost += 1;
-        let off = replay_outcome(&node, block, tampered.clone(), false).await;
-        let on = replay_outcome(&node, block, tampered, true).await;
+        let off = replay_outcome(&node, block, tampered.clone(), None).await;
+        let on = replay_outcome(&node, block, tampered, Some(&replay_buffer)).await;
         assert!(
             off.post_state.is_err() || off.post_state != Ok(proto_util::post_state_hash(block))
         );
@@ -487,6 +480,73 @@ async fn validation_replay_gives_the_same_result_with_and_without_report_capture
             "the valid block left no captured report"
         );
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn saturated_slots_and_an_oversized_trace_keep_the_validation_verdict() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
+    node.runtime_manager.replay_cache = None;
+    let deploys: Vec<_> = (0..2)
+        .map(|index| {
+            construct_deploy::source_deploy(
+                TRANSFER_TERM.to_string(),
+                1 + index,
+                Some(5_000_000),
+                Some(1u64.into()),
+                Some(construct_deploy::DEFAULT_SEC.clone()),
+                None,
+                Some(genesis.genesis_block.shard_id.clone()),
+            )
+            .unwrap()
+        })
+        .collect();
+    let block = node.add_block_from_deploys(&deploys).await.unwrap();
+    let mut forged = block.clone();
+    forged.body.state.post_state_hash = Bytes::from(vec![7u8; 32]);
+
+    let slots = reporting_casper::ReportCaptureBuffer::MAX_CONCURRENT_CAPTURES;
+    let off = replay_outcome(&node, &block, block.body.deploys.clone(), None).await;
+    let valid_off = validation_verdict(&node, &block).await;
+    let forged_off = validation_verdict(&node, &forged).await;
+    assert!(valid_off.starts_with("Right(Some("), "{valid_off}");
+    assert_eq!(forged_off, "Right(None)");
+
+    let saturated = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30);
+    let permits: Vec<_> = (0..slots)
+        .map(|_| saturated.try_reserve_capture().expect("free capture slot"))
+        .collect();
+    let new_buffer = || reporting_casper::ReportCaptureBuffer::new(8, 1 << 30);
+    for buffer in [
+        saturated.clone(),
+        new_buffer().with_max_trace_bytes(0),
+        new_buffer().with_max_trace_bytes(64 << 10),
+    ] {
+        let on = replay_outcome(&node, &block, block.body.deploys.clone(), Some(&buffer)).await;
+        assert!(!on.captured);
+        assert_eq!(on.post_state, off.post_state);
+        assert_eq!(on.mergeable, off.mergeable);
+        node.runtime_manager.set_report_capture(buffer.clone());
+        assert_eq!(validation_verdict(&node, &block).await, valid_off);
+        assert_eq!(validation_verdict(&node, &forged).await, forged_off);
+        assert!(buffer.is_empty());
+    }
+
+    drop(permits);
+    let oversized = new_buffer().with_max_trace_bytes(0);
+    for buffer in [saturated, oversized] {
+        for _ in 0..=slots {
+            replay_outcome(&node, &block, block.body.deploys.clone(), Some(&buffer)).await;
+        }
+        let released: Vec<_> = (0..slots)
+            .map(|_| buffer.try_reserve_capture().expect("released capture slot"))
+            .collect();
+        assert!(buffer.try_reserve_capture().is_none());
+        drop(released);
     }
 }
 
@@ -546,14 +606,14 @@ fn capture_buffer_evicts_by_the_latest_insertion_of_a_taken_block() {
 }
 
 #[test]
-fn capture_buffer_refuses_an_encode_beyond_its_pending_limit() {
+fn capture_buffer_refuses_a_capture_beyond_its_slots() {
     let buffer = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30);
-    let permits: Vec<_> = (0..reporting_casper::ReportCaptureBuffer::MAX_PENDING_ENCODES)
-        .map(|_| buffer.try_reserve_encode().expect("free encode slot"))
+    let permits: Vec<_> = (0..reporting_casper::ReportCaptureBuffer::MAX_CONCURRENT_CAPTURES)
+        .map(|_| buffer.try_reserve_capture().expect("free capture slot"))
         .collect();
-    assert!(buffer.try_reserve_encode().is_none());
+    assert!(buffer.try_reserve_capture().is_none());
     drop(permits);
-    assert!(buffer.try_reserve_encode().is_some());
+    assert!(buffer.try_reserve_capture().is_some());
 }
 
 async fn captured_post_state(

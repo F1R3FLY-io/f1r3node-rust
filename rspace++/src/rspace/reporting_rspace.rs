@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Debug;
 use std::hash::Hash;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -105,6 +106,34 @@ where
     pub events: Vec<ReportingEvent<C, P, A, K>>,
 }
 
+#[derive(Debug)]
+pub struct ReportLimit {
+    max_bytes: usize,
+    used: AtomicUsize,
+    reached: AtomicBool,
+}
+
+impl ReportLimit {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            used: AtomicUsize::new(0),
+            reached: AtomicBool::new(false),
+        }
+    }
+
+    fn is_reached(&self) -> bool { self.reached.load(Ordering::Acquire) }
+
+    fn try_reserve(&self, bytes: usize) -> bool {
+        self.used
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.checked_add(bytes)
+                    .filter(|total| *total <= self.max_bytes)
+            })
+            .is_ok()
+    }
+}
+
 #[derive(Clone)]
 pub struct ReportingRspace<C, P, A, K>
 where
@@ -134,6 +163,7 @@ where
     /// each deploy starts unmarked, and system deploys (which never set
     /// a phase) stay `Unspecified` end to end.
     current_phase: Arc<Mutex<ReportPhase>>,
+    limit: Option<Arc<ReportLimit>>,
 }
 
 impl<C, P, A, K> ReportingRspace<C, P, A, K>
@@ -166,6 +196,7 @@ where
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
+            limit: None,
         });
 
         let replay_rspace =
@@ -176,19 +207,23 @@ where
             report,
             soft_report,
             current_phase,
+            limit: None,
         }
     }
 
     pub fn spawn_from(
         source: &ReplayRSpace<C, P, A, K>,
-        root: &crate::rspace::hashing::blake2b256_hash::Blake2b256Hash,
+        root: &Blake2b256Hash,
+        max_report_bytes: usize,
     ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
         let report = Arc::new(Mutex::new(Vec::new()));
         let soft_report = Arc::new(Mutex::new(Vec::new()));
         let current_phase = Arc::new(Mutex::new(ReportPhase::Unspecified));
+        let limit = Arc::new(ReportLimit::new(max_report_bytes));
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
+            limit: Some(limit.clone()),
         });
         let replay_rspace = source.spawn_with_logger(root, logger)?;
         Ok(ReportingRspace {
@@ -196,6 +231,7 @@ where
             report,
             soft_report,
             current_phase,
+            limit: Some(limit),
         })
     }
 
@@ -242,6 +278,12 @@ where
 
     pub fn get_report(&self) -> Result<Vec<ReportBatch<C, P, A, K>>, RSpaceError> {
         let mut soft_report_guard = self.soft_report.lock().unwrap();
+        if let Some(limit) = self.limit.as_ref().filter(|limit| limit.is_reached()) {
+            return Err(RSpaceError::ReportingError(format!(
+                "the report is larger than {} bytes",
+                limit.max_bytes
+            )));
+        }
         self.collect_report_locked(&mut soft_report_guard);
 
         let drained = {
@@ -487,14 +529,55 @@ where
 {
     pub report: Arc<Mutex<Vec<ReportBatch<C, P, A, K>>>>,
     pub soft_report: Arc<Mutex<Vec<ReportingEvent<C, P, A, K>>>>,
+    pub limit: Option<Arc<ReportLimit>>,
+}
+
+impl<C, P, A, K> ReportingLogger<C, P, A, K>
+where
+    C: Clone + Debug + Send + Serialize,
+    P: Clone + Debug + Send + Serialize,
+    A: Clone + Debug + Send + Serialize,
+    K: Clone + Debug + Send + Serialize,
+{
+    fn reserve(&self, payload_bytes: impl FnOnce() -> bincode::Result<u64>) -> bool {
+        let Some(limit) = &self.limit else {
+            return true;
+        };
+        if limit.is_reached() {
+            return false;
+        }
+        let reserved = payload_bytes()
+            .ok()
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ReportingEvent<C, P, A, K>>()))
+            .is_some_and(|bytes| limit.try_reserve(bytes));
+        if !reserved {
+            limit.reached.store(true, Ordering::Release);
+            if let Ok(mut soft_report_guard) = self.soft_report.lock() {
+                *soft_report_guard = Vec::new();
+                if let Ok(mut report_guard) = self.report.lock() {
+                    *report_guard = Vec::new();
+                }
+            }
+        }
+        reserved
+    }
+
+    fn record(&self, event: ReportingEvent<C, P, A, K>) {
+        if let Ok(mut soft_report_guard) = self.soft_report.lock() {
+            if !self.limit.as_ref().is_some_and(|limit| limit.is_reached()) {
+                soft_report_guard.push(event);
+            }
+        }
+    }
 }
 
 impl<C, P, A, K> super::logging::RSpaceLogger<C, P, A, K> for ReportingLogger<C, P, A, K>
 where
-    C: Clone + Debug + Send,
-    P: Clone + Debug + Send,
-    A: Clone + Debug + Send,
-    K: Clone + Debug + Send,
+    C: Clone + Debug + Send + Serialize,
+    P: Clone + Debug + Send + Serialize,
+    A: Clone + Debug + Send + Serialize,
+    K: Clone + Debug + Send + Serialize,
 {
     fn log_comm(
         &self,
@@ -504,6 +587,17 @@ where
         _comm: &COMM,
         _label: &str,
     ) {
+        let admitted = self.reserve(|| {
+            let consume =
+                bincode::serialized_size(&(channels, &wk.patterns, &wk.continuation, &wk.peeks))?;
+            data_candidates.iter().try_fold(consume, |total, dc| {
+                Ok(total + bincode::serialized_size(&(&dc.channel, &dc.datum.a))?)
+            })
+        });
+        if !admitted {
+            return;
+        }
+
         let reporting_consume = ReportingConsume {
             channels: channels.to_vec(),
             patterns: wk.patterns.clone(),
@@ -519,14 +613,10 @@ where
             })
             .collect();
 
-        let reporting_comm = ReportingEvent::ReportingComm(ReportingComm {
+        self.record(ReportingEvent::ReportingComm(ReportingComm {
             consume: reporting_consume,
             produces: reporting_produces,
-        });
-
-        if let Ok(mut soft_report_guard) = self.soft_report.lock() {
-            soft_report_guard.push(reporting_comm);
-        }
+        }));
     }
 
     fn log_consume(
@@ -538,28 +628,24 @@ where
         _persist: bool,
         peeks: &BTreeSet<i32>,
     ) -> Consume {
-        let reporting_consume = ReportingEvent::ReportingConsume(ReportingConsume {
-            channels: channels.clone(),
-            patterns: patterns.clone(),
-            continuation: continuation.clone(),
-            peeks: peeks.iter().copied().collect(),
-        });
-
-        if let Ok(mut soft_report_guard) = self.soft_report.lock() {
-            soft_report_guard.push(reporting_consume);
+        if self.reserve(|| bincode::serialized_size(&(channels, patterns, continuation, peeks))) {
+            self.record(ReportingEvent::ReportingConsume(ReportingConsume {
+                channels: channels.clone(),
+                patterns: patterns.clone(),
+                continuation: continuation.clone(),
+                peeks: peeks.iter().copied().collect(),
+            }));
         }
 
         consume_ref
     }
 
     fn log_produce(&self, produce_ref: Produce, channel: &C, data: &A, _persist: bool) -> Produce {
-        let reporting_produce = ReportingEvent::ReportingProduce(ReportingProduce {
-            channel: channel.clone(),
-            data: data.clone(),
-        });
-
-        if let Ok(mut soft_report_guard) = self.soft_report.lock() {
-            soft_report_guard.push(reporting_produce);
+        if self.reserve(|| bincode::serialized_size(&(channel, data))) {
+            self.record(ReportingEvent::ReportingProduce(ReportingProduce {
+                channel: channel.clone(),
+                data: data.clone(),
+            }));
         }
 
         produce_ref

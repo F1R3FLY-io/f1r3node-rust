@@ -55,11 +55,17 @@ pub type RhoReportingRspace =
 pub struct ReportCaptureBuffer {
     capacity: usize,
     max_bytes: usize,
-    encode_slots: Arc<tokio::sync::Semaphore>,
+    max_trace_bytes: usize,
+    capture_slots: Arc<tokio::sync::Semaphore>,
     inner: Arc<std::sync::Mutex<ReportCaptureInner>>,
 }
 
-pub type ReportEncodePermit = tokio::sync::OwnedSemaphorePermit;
+pub type ReportCapturePermit = tokio::sync::OwnedSemaphorePermit;
+
+pub struct CapturedReport {
+    pub report: ReplayResult,
+    pub(crate) permit: ReportCapturePermit,
+}
 
 #[derive(Default)]
 struct ReportCaptureInner {
@@ -94,21 +100,30 @@ impl ReportCaptureInner {
 }
 
 impl ReportCaptureBuffer {
-    pub const MAX_PENDING_ENCODES: usize = 2;
+    pub const MAX_CONCURRENT_CAPTURES: usize = 4;
+    pub const MAX_TRACE_BYTES: usize = 256 << 20;
 
     pub fn new(capacity: usize, max_bytes: usize) -> Self {
         Self {
             capacity: capacity.max(1),
             max_bytes: max_bytes.max(1),
-            encode_slots: Arc::new(tokio::sync::Semaphore::new(Self::MAX_PENDING_ENCODES)),
+            max_trace_bytes: Self::MAX_TRACE_BYTES,
+            capture_slots: Arc::new(tokio::sync::Semaphore::new(Self::MAX_CONCURRENT_CAPTURES)),
             inner: Arc::new(std::sync::Mutex::new(ReportCaptureInner::default())),
         }
     }
 
-    pub fn try_reserve_encode(&self) -> Option<ReportEncodePermit> {
-        let permit = self.encode_slots.clone().try_acquire_owned().ok();
+    pub fn with_max_trace_bytes(mut self, max_trace_bytes: usize) -> Self {
+        self.max_trace_bytes = max_trace_bytes;
+        self
+    }
+
+    pub fn max_trace_bytes(&self) -> usize { self.max_trace_bytes }
+
+    pub fn try_reserve_capture(&self) -> Option<ReportCapturePermit> {
+        let permit = self.capture_slots.clone().try_acquire_owned().ok();
         if permit.is_none() {
-            metrics::counter!("block_report.capture_skipped", "source" => "casper", "reason" => "encode_backlog")
+            metrics::counter!("block_report.capture_skipped", "source" => "casper", "reason" => "capture_backlog")
                 .increment(1);
         }
         permit
@@ -626,28 +641,6 @@ impl RhoReporterCasper {
 
 /// Factory function to create noop reporting casper
 pub fn noop() -> Arc<dyn ReportingCasper> { Arc::new(NoopReportingCasper) }
-
-pub fn same_report_events(left: &DeployReportEvents, right: &DeployReportEvents) -> bool {
-    left.len() == right.len()
-        && left.iter().zip(right.iter()).all(|(l, r)| {
-            if l.phase != r.phase || l.events.len() != r.events.len() {
-                return false;
-            }
-            if l.events == r.events {
-                return true;
-            }
-            let sorted = |batch: &ReportBatch<_, _, _, _>| {
-                let mut keys: Vec<String> = batch
-                    .events
-                    .iter()
-                    .map(|event| format!("{:?}", event))
-                    .collect();
-                keys.sort_unstable();
-                keys
-            };
-            sorted(l) == sorted(r)
-        })
-}
 
 /// Factory function to create rho reporter with real reporting capability
 pub fn rho_reporter(

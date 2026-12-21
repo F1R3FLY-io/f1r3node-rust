@@ -165,3 +165,22 @@ The maintainer review of `6ec640b69` requested eight changes. The table gives th
 | 8. Verification interval | `report-capture-verify-every` uses the checked conversion of `report-cache-retention-blocks`. | `report_capture_verify_every_outside_its_range_is_rejected` |
 
 The tests of this round were not run locally. The pull request CI runs them. The model and the proof did not change.
+
+## Review round of 2026-12-21
+
+The second maintainer review, of `71934a68c`, requested four changes.
+
+| Finding | Change | Test |
+| --- | --- | --- |
+| 1. Memory during the collection | A capture takes one of four slots before the reporting space is spawned, and keeps the slot until the encoded report is in the buffer. The logger reserves the bytes of each event before it copies the event, with a limit of 256 MiB for each block. Without a slot or beyond the limit, the validation continues without the collection. | `saturated_slots_and_an_oversized_trace_keep_the_validation_verdict`, `a_report_beyond_its_limit_is_discarded_and_stays_stopped`, `capture_buffer_refuses_a_capture_beyond_its_slots`, and the bounded replay in both rspace properties |
+| 2. Proof manifest in the gate inventory | `check-formal-gate.sh` includes the manifest in its input inventory. | `test-check-formal-gate.sh`: a change to only the manifest invalidates the receipt. |
+| 3. Comparison of independent replays | The tests compare independent replays with `equivalent_single_reports` and exact `COMM` counts. The strict encoding round trip uses the same captured report. | `report_captured_during_validation_is_equivalent_to_report_replay` |
+| 4. Verification interval | The predicate counts the current report, so an interval of N verifies reports N, 2N, and 3N. | `every_nth_captured_report_is_verified` |
+
+The [area README](../../formal/tlaplus/report_capture/README.md#review-changes) lists the local runs and the RED controls of this round. All five new controls and the two older rspace controls make a test fail. The model and the proof did not change.
+
+### Defect in the rspace property test
+
+The local run of this round found a defect in `capture_replay_keeps_the_post_state_of_plain_replay`. For a block with repeated events and an added operation, the test required the same end from two replays. Repeated replays without capture of the failing block end in two ways: some succeed, and some fail with `UnusedCommEvent`. The replays with capture have the same two ends. The defect is older than this round. The earlier runs did not find it.
+
+The test now accepts, for this class only, each end that a replay without capture also has. All other classes keep the exact comparison. The failing case is in the regression file of the test.

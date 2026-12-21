@@ -7,7 +7,9 @@
 {
   "artifact": {
     "path": "casper/src/rust/rholang/replay_runtime.rs",
-    "commit": "5f8d8dc22",
+    "commit": "71934a68c8060d9605e9ad1c1259ace4604934d3",
+    "commit_is_base": true,
+    "working_tree": true,
     "id": "casper-src-rust-rholang-replay-runtime-rs"
   },
   "claim": "CLAIM-REPORT-CAPTURE-001 (docs/claims/report-capture-replay-equivalence.md): with report capture on, the validation replay gives the same post-state, mergeable channel data, block hash leaves, error type, and verdict as with report capture off, and a used captured report has the post-state of its block.",
@@ -17,23 +19,23 @@
     "kind": "tla+rocq+bisimilarity",
     "ref": "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256",
     "counterexample": null,
-    "detail": "Evidence is the source digest manifest of the Rocq project, the TLA+ model and configurations, and the area README; the Rocq gate checks it. Refutation: TLC 1.7.4 checks ReportCapture.cfg clean (1,032,687 distinct states) and each of five defect configurations fails on its named invariant with exit 12. Construction: Rocq 9.3.0 and coqchk; five MainTheorem theorems are closed under the global context. Binding: rspace++/tests/report_capture_bisim_spec.rs and casper/tests/batch1/report_capture_spec.rs, with three RED controls on production code. The review round of 2026-12-15 bounds the capture buffer by bytes, bounds pending encodes, requires enabled reporting, skips verification without a pre-state, and removes reports by generation; a skipped capture leaves no report, which the model contains. The new tests of that round and the changed skipped-COMM test run in the pull request CI; they were not run locally. The model and the proof did not change. Trusted assumptions A1 to A4 are in the claim. Maintainer acceptance is pending."
+    "detail": "Evidence is the source digest manifest of the Rocq project, the TLA+ model and configurations, and the area README; the Rocq gate checks it. Refutation: TLC 1.7.4 checks ReportCapture.cfg clean (1,032,687 distinct states) and each of five defect configurations fails on its named invariant with exit 12. Construction: Rocq 9.3.0 and coqchk; five MainTheorem theorems are closed under the global context. Binding: rspace++/tests/report_capture_bisim_spec.rs and casper/tests/batch1/report_capture_spec.rs, with three RED controls on production code. The review round of 2026-12-15 bounds the capture buffer by bytes, bounds pending encodes, requires enabled reporting, skips verification without a pre-state, and removes reports by generation; a skipped capture leaves no report, which the model contains. The pull request CI ran the tests of that round. The model and the proof did not change. Trusted assumptions A1 to A4 are in the claim. The review round of 2026-12-21 bounds the collection of the events: four capture slots and 256 MiB of events for each block. A replay without a slot is the replay without capture, and a trace beyond its limit is a failed report read; the model contains both. The rspace properties, the casper capture tests, and five new RED controls ran locally on 2026-12-21; the area README lists the results. The rspace property for repeated events with a diverging replay now accepts each end that a replay without capture also has. Maintainer acceptance is pending."
   },
   "waiver": null,
-  "verified_at": "2026-12-17T10:12:19Z",
+  "verified_at": "2026-12-21T09:06:36Z",
   "claim_id": "CLAIM-REPORT-CAPTURE-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "467e204c-b422-467d-82c6-4f78f41779e4",
+  "verification_id": "e66598ba-80cd-4403-91b5-55c8dcf062f0",
   "inputs": {
     "artifact": "casper/src/rust/rholang/replay_runtime.rs",
-    "source_sha256": "e617b740201b4e99ed6d8e6d2f4ea97b3957ccdec8076e6dc59f58d6f3f1071a",
+    "source_sha256": "63b2f1c392d7f2c32a2a0ac2f6b27bfa1683ba03599d5de5222dc552039fc39f",
     "claim": {
       "path": "docs/claims/report-capture-replay-equivalence.md",
-      "sha256": "6d615e7d375e26b071f9d8f4709176d5c8abdc61dffaa2b5cd5bff576af773a6"
+      "sha256": "c1e3d43d5103a6288cc1400633fc3b30aaae9b61909274844cbcb4805d9425e0"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256": "e1c557b0383baf60a9fb5fd60b0d18cdd2f3ad356ab91cc55dab991ae72b4fc3"
+    "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256": "0dc0c6dd8ac837a30ce92e56768d9969182f28f5f84393f3af78736f1f1815f5"
   }
 }
 ```
