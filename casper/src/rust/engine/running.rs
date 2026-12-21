@@ -274,6 +274,7 @@ pub async fn sync_state_if_below_horizon<T: TransportLayer + Send + Sync>(
             "The bootstrap confirms this node has fallen past the block-store GC horizon; \
              syncing the finalized state again"
         );
+        ingest.detach_casper().await?;
         launch.launch().await?;
         return Ok(true);
     }

@@ -144,6 +144,7 @@ struct AcceptingCasper {
     snapshot: CasperSnapshot,
     dag: BlockDagKeyValueStorage,
     blocks: KeyValueBlockStore,
+    judged: Arc<std::sync::Mutex<Vec<BlockHash>>>,
 }
 
 #[async_trait]
@@ -184,7 +185,8 @@ impl Casper for AcceptingCasper {
 
     fn get_version(&self) -> i64 { VERSION }
 
-    async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+    async fn validate(&self, block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
+        self.judged.lock().unwrap().push(block.block_hash.clone());
         Ok(IncomingValidation {
             dag: self.dag.get_representation()?,
             verdict: Ok(Either::Right(ValidBlock::Valid)),
@@ -344,7 +346,24 @@ async fn wait_until(timeout: Duration, mut done: impl FnMut() -> bool) -> bool {
 
 /// One node's block ingest over in-memory stores holding genesis, with one
 /// connected peer and a validator that signs the test's blocks.
+fn accepting_casper(
+    approved: &BlockMessage,
+    dag: &BlockDagKeyValueStorage,
+    blocks: &KeyValueBlockStore,
+    judged: &Arc<std::sync::Mutex<Vec<BlockHash>>>,
+) -> Arc<AcceptingCasper> {
+    Arc::new(AcceptingCasper {
+        approved: approved.clone(),
+        snapshot: TestCasperWithSnapshot::create_empty_snapshot(),
+        dag: dag.clone(),
+        blocks: blocks.clone(),
+        judged: judged.clone(),
+    })
+}
+
 struct Node<T> {
+    /// The blocks the casper attached at start judged.
+    judged: Arc<std::sync::Mutex<Vec<BlockHash>>>,
     ingest: IngestHandle,
     _tasks: JoinSet<()>,
     dag: BlockDagKeyValueStorage,
@@ -391,16 +410,13 @@ impl<T: TransportLayer + Send + Sync + 'static> Node<T> {
             state_root_results: None,
         })
         .unwrap();
+        let judged = Arc::new(std::sync::Mutex::new(Vec::new()));
         ingest
-            .attach_casper(Arc::new(AcceptingCasper {
-                approved: genesis.clone(),
-                snapshot: TestCasperWithSnapshot::create_empty_snapshot(),
-                dag: dag.clone(),
-                blocks: blocks.clone(),
-            }))
+            .attach_casper(accepting_casper(&genesis, &dag, &blocks, &judged))
             .await
             .unwrap();
         Self {
+            judged,
             ingest,
             _tasks: tasks,
             dag,
@@ -456,6 +472,72 @@ impl<T: TransportLayer + Send + Sync + 'static> Node<T> {
         );
         unheld
     }
+}
+
+/// A node syncing the finalized state again detaches its casper. A block
+/// the sync lands releases a held block, which waits unjudged: the retired
+/// casper judges nothing, and the next casper judges the released block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_block_released_while_casper_is_detached_waits_for_the_next_casper() {
+    let mut node = Node::start(StuckTransport {
+        started: AtomicUsize::new(0),
+    })
+    .await;
+    let genesis = node.genesis.clone();
+    let parent = node.sign(&[&genesis]);
+    let other = ValidatorIdentity::new(&Secp256k1.new_key_pair().0);
+    let child = other.sign_block(&block(
+        parent.body.state.block_number + 1,
+        1,
+        Some(other.public_key.bytes.clone()),
+        &[&parent],
+        &node.bonds,
+    ));
+    node.ingest.deliver(checked(&child), node.peer.clone());
+    assert!(
+        wait_until(Duration::from_secs(10), || node
+            .ingest
+            .view()
+            .is_held(&child.block_hash))
+        .await,
+        "the child waits on its parent"
+    );
+
+    node.ingest.detach_casper().await.unwrap();
+    node.blocks.put_block_message(&parent).unwrap();
+    node.dag.insert(&parent, InsertMode::Normal).unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(
+        node.judged.lock().unwrap().is_empty(),
+        "the retired casper judges nothing"
+    );
+    assert!(
+        node.ingest.view().is_held(&child.block_hash),
+        "the released child waits"
+    );
+
+    let judged_by_next = Arc::new(std::sync::Mutex::new(Vec::new()));
+    node.ingest
+        .attach_casper(accepting_casper(
+            &genesis,
+            &node.dag,
+            &node.blocks,
+            &judged_by_next,
+        ))
+        .await
+        .unwrap();
+    assert!(
+        wait_until(Duration::from_secs(10), || node
+            .dag
+            .contains(&child.block_hash)
+            .unwrap())
+        .await,
+        "the next casper judges the released child"
+    );
+    assert_eq!(*judged_by_next.lock().unwrap(), vec![child
+        .block_hash
+        .clone()]);
+    assert!(node.judged.lock().unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
