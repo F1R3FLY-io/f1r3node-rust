@@ -400,6 +400,36 @@ shown for W4 and W6. Every count in this table is of work that ends in a
 refusal, so none of it is the cost of a COMM. The counts must be taken
 again when the workloads fire.
 
+### W4's allocations are not linear: the refused hold, once for each pair
+
+Session R measured 2,745 allocations for each part of W4 at size 4 and 5,704
+at size 16, with the same term work. Profiled here with the `dhat` allocator
+around play and replay of W4 at sizes 4, 8 and 16 (a temporary test, not on
+the branch): the allocations fit a part for each send and receive and 264
+for each pair of a receive and a waiting datum. There are n² pairs, because
+no COMM fires and every receive tries every datum.
+
+Of the 264 for each pair:
+
+- 183 are in `seal::admits_comm`, in `holds_comm`: the hold that is
+  refused. 144 of them are in `MembraneMeter::hold`, under
+  `WalletOwner::from_canonical_bytes`.
+- 25 more are in the search's leaf outside the hold, where the matched data
+  are cloned for `check_commit`.
+- 56 are the probe: the match and the clone of the datum that matched.
+
+The counters agree: `datum_clone` is 32, 128 and 512 at sizes 4, 8 and 16,
+two clones for each pair, and 450 bytes for each clone.
+
+So the growth is the product of candidates under the harness's refusal, as
+for the matcher calls. It is not suspect 1 alone: the probe and its clone
+are about a fifth of it. Two things remain when the workloads fire. A
+receive still probes and clones every waiting datum before it takes one
+(suspect 1; W8 measures it). And one call of `holds_comm` makes about 183
+allocations, which is then paid once for each COMM and once more for each
+candidate that is refused; the accounting code is Session S's, so this is
+given to the manager and not chased here.
+
 ## Found while reading
 
 - **A COMM can commit on a candidate whose guard the pass never priced.**
@@ -423,6 +453,12 @@ Call sites use `shared::rust::perf_counters` and need the feature
 | `StoreWrite` | `hot_store.rs`: `put_`, `install_` and `remove_` of continuations, data and joins. |
 | `LockAcquire` | `striped_locks.rs`: each stripe. `hot_store.rs`: each shard lock of `ShardedMap` and the checkpoint lock. `reduce.rs`: the deferred-dispatch queue, `trapped_gprivates`, `funding`, `merge_chs`, `deploy_data`. `accounting/mod.rs`: the cost state, the credits and the cost log in `charge`, `push_log`, `get` and `set`. `accounting/comm_ledger.rs`: each lock of the ledger. |
 | `BytesHashed` | `hashing/blake2b256_hash.rs`, `Blake2b256Hash::new`: every Blake2b-256 hash made by `rspace++`, the history trie's included. |
+| `GuardArrival` | `guard_pass.rs`: the same place as the pass's `GuardEval`. |
+| `GuardSearch` | `space_matcher.rs` and `rspace/ops_consume.rs`: the same places as the search's `GuardEval`. |
+| `DatumClone`, `DatumCloneBytes` | `space_matcher.rs`: the clone of each datum that matches a probe, the clones of the matched data at each leaf, and the two clones for each datum of the candidate that is returned. `rspace/ops_consume.rs`: the two clones for each datum of a result. `rspace/ops_produce.rs`: the clone when a stored datum is still shared. The bytes are the datum's recorded size. |
+| `ContClone` | `space_matcher.rs`: the continuation of the candidate that a send's search returns. `rspace/ops_consume.rs`: the continuation stored with a waiting receive, the fallback when it is marked starved, and the one in a result. `ContCloneBytes` has no call site: `rspace++` has no size for a continuation. |
+| `HistoryRead` | `hot_store.rs`: each read of data, continuations or joins that goes to the history reader. |
+| `ChargeMade` | `accounting/mod.rs`, `CostManager::charge`; `guard.rs`, `charge`. |
 
 What was checked in the session workspace:
 
