@@ -444,6 +444,14 @@ mod on_the_v6_executor {
             "the condition does not hold on `.`"
         );
 
+        let committed: Vec<_> =
+            played.gate.entries[0].commitments.iter().map(|c| c.wallet.clone()).collect();
+        assert!(committed.contains(&wallet_channel_id(&alice.owner)));
+        assert!(
+            !committed.contains(&wallet_channel_id(&carol.owner)),
+            "the gate does not commit a wallet named only by a guard's seal"
+        );
+
         let charges = guard_charges(&played.processed);
         assert_eq!(charges.len(), 2, "one check for each guarded receive: {charges:?}");
         assert!(charges.iter().all(|charge| !charge.starved && charge.phlo > 0));

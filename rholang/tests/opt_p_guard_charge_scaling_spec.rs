@@ -30,9 +30,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
-use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
+use crypto::rust::public_key::PublicKey;
+use models::rhoapi::g_unforgeable::UnfInstance;
+use models::rhoapi::{BindPattern, GDeployerId, GUnforgeable, ListParWithRandom, Par, TaggedContinuation};
 use rholang::rust::interpreter::accounting::costs::Cost;
+use rholang::rust::interpreter::accounting::membrane::{Funding, MembraneMeter};
+use rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord;
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::external_services::ExternalServices;
+use rholang::rust::interpreter::system_processes::DeployData;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::rho_runtime::{
     create_replay_rho_runtime, create_rho_runtime, RhoRuntime, RhoRuntimeImpl,
@@ -41,6 +47,7 @@ use rholang::rust::interpreter::test_utils::resources::replay_charged;
 use rspace_plus_plus::rspace::rspace::RSpace;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
+use rspace_plus_plus::rspace::trace::event::Event;
 
 type Space = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 static SEED: AtomicU64 = AtomicU64::new(1);
@@ -115,6 +122,120 @@ fn install_deploy() -> String {
              install!("Monoid", "{hex}".hexToBytes(), *ack) | for (@r <- ack) {{ @"installed"!(r) }}
            }}"#
     )
+}
+
+// A Monoid Elem term of k constructors (k odd): right-nested Mults.
+fn term_k(k: usize) -> String {
+    let m = k.saturating_sub(1) / 2;
+    let mut t = "1".to_string();
+    for _ in 0..m {
+        t = format!("(1*{t})");
+    }
+    t
+}
+
+// Storage-charge trace (P-006): a large term sent and immediately consumed
+// (transient) vs sent and left on the channel (stays), vs a persistent send.
+// If a staying datum costs ~2.5 phlo/stored byte while the transient one is
+// cheap, storage is charged for what remains, not for a send that is
+// consumed in the same deploy.
+// Fresh installed runtime, one deploy, play only: returns (cost, comms) so
+// each storage case is isolated (no datum carried over from a prior case).
+async fn measure(source: &str) -> (i64, usize) {
+    let mut pair = Pair::new().await;
+    pair.run(&install_deploy()).await;
+    let seed = SEED.fetch_add(1, Ordering::Relaxed);
+    let out = pair
+        .play
+        .evaluate(source, phlo(), HashMap::new(), Blake2b512Random::create_from_bytes(&seed.to_be_bytes()))
+        .await
+        .expect("runs");
+    assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
+    let log = pair.play.take_event_log().await;
+    let comms = log.iter().filter(|e| matches!(e, Event::Comm(_))).count();
+    (out.cost.value, comms)
+}
+
+struct Wallet(u64);
+impl Funding for Wallet {
+    fn gates(&self, _r: &SealRecord) -> bool {
+        true
+    }
+    fn limit(&self, _w: &WalletOwner) -> RevAmount {
+        self.0 as RevAmount
+    }
+}
+
+// Same as `measure` but with seal records on and a funded deployer wallet —
+// the mode the node runs and that opt_workloads/W9 uses. Returns (cost,
+// comms, seal_phlo).
+async fn measure_sealed(source: &str) -> (i64, usize, u64) {
+    const ALICE: [u8; 65] = [4; 65];
+    let mut kvm = InMemoryStoreManager::new();
+    let stores = kvm.r_space_stores().await.unwrap();
+    let (space, _) = Space::create_with_replay(stores, Arc::new(Box::new(Matcher))).unwrap();
+    let mut play = create_rho_runtime(space, Arc::new(HashMap::new()), true, &mut Vec::new(), ExternalServices::noop())
+        .await
+        .expect("play");
+    play.set_seal_records(true);
+    play.set_deploy_data(DeployData {
+        timestamp: 1,
+        deployer_id: PublicKey::from_bytes(&ALICE),
+        deploy_id: vec![7],
+        cosigners: vec![],
+        phlo_price: 1,
+        phlo_limit: 1_000_000_000,
+    })
+    .await;
+    play.set_funding(Some(MembraneMeter::play(Arc::new(Wallet(1_000_000_000_000_000)))));
+    let id = Par {
+        unforgeables: vec![GUnforgeable {
+            unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId { public_key: ALICE.to_vec() })),
+        }],
+        ..Par::default()
+    };
+    let env = HashMap::from([("rho:system:deployerId".to_string(), id)]);
+    // install Monoid on this runtime
+    let s0 = SEED.fetch_add(1, Ordering::Relaxed);
+    play.evaluate(&install_deploy(), phlo(), env.clone(), Blake2b512Random::create_from_bytes(&s0.to_be_bytes()))
+        .await
+        .expect("install");
+    play.take_event_log().await;
+    let s1 = SEED.fetch_add(1, Ordering::Relaxed);
+    let out = play
+        .evaluate(source, Cost::create(1_000_000_000, "storage".to_string()), env, Blake2b512Random::create_from_bytes(&s1.to_be_bytes()))
+        .await
+        .expect("runs");
+    assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
+    let log = play.take_event_log().await;
+    let comms = log.iter().filter(|e| matches!(e, Event::Comm(_))).count();
+    let seal_phlo: u64 = play
+        .cost
+        .comm_ledger()
+        .take_work()
+        .iter()
+        .filter(|(s, _)| s.as_ref().is_some_and(|s| matches!(WalletOwner::from_canonical_bytes(&s.owner), Some(WalletOwner::Unforgeable(_)))))
+        .map(|(_, p)| p)
+        .sum();
+    (out.cost.value, comms, seal_phlo)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn storage_charge_trace() {
+    for k in [3usize, 31, 127] {
+        let t = term_k(k);
+        let transient = format!("new s : Monoid in {{ s!(Monoid:Elem`{t}`) | for (@Monoid:Elem`{t}` <- s) {{ @\"d\"!(true) }} }}");
+        let stay = format!("new s : Monoid in {{ s!(Monoid:Elem`{t}`) }}");
+        let persist = format!("new s : Monoid in {{ s!!(Monoid:Elem`{t}`) }}");
+        let (tc, tcomms) = measure(&transient).await;
+        let (sc, scomms) = measure(&stay).await;
+        let (pc, pcomms) = measure(&persist).await;
+        println!("STORAGE no-seal k={k}: transient(cost={tc} comms={tcomms}) stay(cost={sc} comms={scomms}) persist(cost={pc} comms={pcomms})");
+        let (tcs, tcommss, tsp) = measure_sealed(&transient).await;
+        let (scs, scommss, ssp) = measure_sealed(&stay).await;
+        let (pcs, pcommss, psp) = measure_sealed(&persist).await;
+        println!("STORAGE seal   k={k}: transient(cost={tcs} comms={tcommss} seal={tsp}) stay(cost={scs} comms={scommss} seal={ssp}) persist(cost={pcs} comms={pcommss} seal={psp})");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

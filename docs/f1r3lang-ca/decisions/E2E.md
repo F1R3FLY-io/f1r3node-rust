@@ -104,9 +104,9 @@ sent `.` does not; there are two guard-charge records, none starved; the
 cosigner's wallet is debited exactly the sum of their phlo, at price 1, and
 its balance falls by that; replay gives the same root and settlement.
 
-In that run the gate does not commit the cosigner's wallet, though the wallet
-pays. The test does not assert this either way: the gate does not read a
-guard's seal (`G-1.md`, rule 4).
+The test also requires that the gate commits the deployer's wallet and does
+not commit the cosigner's: the gate does not read a guard's seal (`G-1.md`,
+rule 4), though that wallet pays for the checks.
 
 ## 5. The casper tests, run by hand
 
@@ -218,6 +218,23 @@ At `0fe7a26` the binary has 1,523 tests; 1,277 are outside the
 deploy/admission set, which was not run again at this head. The ignored tests
 are measurements and perf runs, ignored in the source. No test with a where
 guard failed replay: Session C's replay walk is in this head.
+
+### 5.3c The candidate, integration `6b5996f4`
+
+The canary is merged into this head. Its binary has 1,532 casper integration
+tests: 247 in the deploy/admission set and 1,285 in the ten batches. Each
+background run is kept under two hours, so B3 is run as its first 70 names
+and its other 67.
+
+| Batch | Commit | Passed | Failed | Ignored | Time |
+| --- | --- | --- | --- | --- | --- |
+| B2 | `6b5996f4` | 100 | 1 | 3 | 28 min |
+| Deploy/admission set | `6b5996f4` | 244 | 0 | 3 | 45 min |
+| B1 | `6b5996f4` | 152 | 0 | 0 | 69 min |
+| B3 | `6b5996f4` | 132 | 0 | 5 | 77 min, in two runs |
+
+The one failure in B2 is the `protocol_7` timeout of 5.4, at the same line.
+Not yet run at this head: the node crate, and B4 to B10.
 
 ### 5.4 Failures that are timeouts: to confirm on a faster machine
 

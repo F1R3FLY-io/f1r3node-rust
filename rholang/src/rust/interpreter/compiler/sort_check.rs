@@ -134,6 +134,7 @@ pub fn check<'a>(proc: &AnnProc<'a>) -> Checked {
         scope: Vec::new(),
         here: proc.span,
         depth: 0,
+        inner: Vec::new(),
     }
     .proc(proc, Mode::Code)
 }
@@ -180,6 +181,7 @@ struct Checker<'a> {
     here: SourceSpan,
     /// Open calls of `proc` and `pattern`.
     depth: usize,
+    inner: Vec<&'a str>,
 }
 
 impl<'a> Checker<'a> {
@@ -1222,11 +1224,175 @@ impl<'a> Checker<'a> {
                 ),
             }),
             Proc::ProcVar(Var::Id(id)) => {
-                bound.push((id.name, Sort::Rho));
+                self.pattern_variable(id.name, bound);
                 Ok(())
             }
             // `=x` and `=*x` refer to a variable in scope.
             Proc::VarRef { var, .. } => self.rho_use(var, pattern.span, mode),
+            Proc::Eval {
+                name: Name::NameVar(Var::Id(id)),
+            } if self.inner.contains(&id.name) => Ok(()),
+            Proc::New { decls, proc } => {
+                let mark = self.inner.len();
+                self.inner.extend(decls.iter().map(|decl| decl.id.name));
+                let outcome = self.pattern(proc, channel, mode, bound);
+                self.inner.truncate(mark);
+                outcome
+            }
+            Proc::ForComprehension { receipts, proc } => {
+                let mark = self.inner.len();
+                let outcome = (|| {
+                    for receipt in receipts {
+                        let mut locals = Vec::new();
+                        for bind in &receipt.binds {
+                            match bind {
+                                Bind::Linear { lhs, rhs } => {
+                                    self.pattern_source(rhs, channel, mode, bound)?;
+                                    self.inner_names(lhs, channel, mode, &mut locals)?;
+                                }
+                                Bind::Repeated { lhs, rhs } | Bind::Peek { lhs, rhs } => {
+                                    self.pattern_name(rhs, channel, mode, bound)?;
+                                    self.inner_names(lhs, channel, mode, &mut locals)?;
+                                }
+                                Bind::Signed { lhs, rhs, sig } => {
+                                    self.pattern_source(rhs, channel, mode, bound)?;
+                                    self.pattern_signature(sig, channel, mode, bound)?;
+                                    self.inner_names(lhs, channel, mode, &mut locals)?;
+                                }
+                            }
+                        }
+                        self.inner.extend(locals);
+                        if let Some(guard) = &receipt.guard {
+                            self.pattern(guard, channel, mode, bound)?;
+                        }
+                    }
+                    self.pattern(proc, channel, mode, bound)
+                })();
+                self.inner.truncate(mark);
+                outcome
+            }
+            Proc::Select { branches } => {
+                for branch in branches {
+                    let mark = self.inner.len();
+                    let outcome = (|| {
+                        let mut locals = Vec::new();
+                        for receive in &branch.patterns {
+                            self.pattern_source(&receive.rhs, channel, mode, bound)?;
+                            self.inner_names(&receive.lhs, channel, mode, &mut locals)?;
+                        }
+                        self.inner.extend(locals);
+                        if let Some(guard) = &branch.guard {
+                            self.pattern(guard, channel, mode, bound)?;
+                        }
+                        self.pattern(&branch.proc, channel, mode, bound)
+                    })();
+                    self.inner.truncate(mark);
+                    outcome?;
+                }
+                Ok(())
+            }
+            Proc::Contract {
+                name,
+                formals,
+                body,
+            } => {
+                self.pattern_name(name, channel, mode, bound)?;
+                let mut locals = Vec::new();
+                self.inner_names(formals, channel, mode, &mut locals)?;
+                let mark = self.inner.len();
+                self.inner.extend(locals);
+                let outcome = self.pattern(body, channel, mode, bound);
+                self.inner.truncate(mark);
+                outcome
+            }
+            Proc::Match { expression, cases } => {
+                self.pattern(expression, channel, mode, bound)?;
+                for case in cases {
+                    let locals = self.inner_pattern(&case.pattern, channel, mode)?;
+                    let mark = self.inner.len();
+                    self.inner.extend(locals);
+                    let outcome = (|| {
+                        if let Some(guard) = &case.guard {
+                            self.pattern(guard, channel, mode, bound)?;
+                        }
+                        self.pattern(&case.proc, channel, mode, bound)
+                    })();
+                    self.inner.truncate(mark);
+                    outcome?;
+                }
+                Ok(())
+            }
+            Proc::Let {
+                bindings,
+                body,
+                concurrent,
+            } => {
+                let mark = self.inner.len();
+                let outcome = (|| {
+                    let mut held = Vec::new();
+                    for binding in bindings {
+                        for value in &binding.rhs {
+                            self.pattern(value, channel, mode, bound)?;
+                        }
+                        let mut locals = Vec::new();
+                        self.inner_names(&binding.lhs, channel, mode, &mut locals)?;
+                        if *concurrent {
+                            held.extend(locals);
+                        } else {
+                            self.inner.extend(locals);
+                        }
+                    }
+                    self.inner.extend(held);
+                    self.pattern(body, channel, mode, bound)
+                })();
+                self.inner.truncate(mark);
+                outcome
+            }
+            Proc::Lambda { params, body } => {
+                for (_, ty) in params {
+                    if let Some(ty) = ty {
+                        self.pattern(ty, channel, mode, bound)?;
+                    }
+                }
+                let mark = self.inner.len();
+                self.inner.extend(params.iter().map(|(id, _)| id.name));
+                let outcome = self.pattern(body, channel, mode, bound);
+                self.inner.truncate(mark);
+                outcome
+            }
+            Proc::Pi { params, codomain } => {
+                let mark = self.inner.len();
+                let outcome = (|| {
+                    for (id, ty) in params {
+                        self.pattern(ty, channel, mode, bound)?;
+                        self.inner.push(id.name);
+                    }
+                    self.pattern(codomain, channel, mode, bound)
+                })();
+                self.inner.truncate(mark);
+                outcome
+            }
+            Proc::Foreach {
+                binds,
+                where_cond,
+                yield_name,
+                proc: body,
+            } => {
+                let mark = self.inner.len();
+                let outcome = (|| {
+                    for (id, source) in binds {
+                        self.pattern(source, channel, mode, bound)?;
+                        self.inner.push(id.name);
+                    }
+                    if let Some(cond) = where_cond {
+                        self.pattern(cond, channel, mode, bound)?;
+                    }
+                    self.pattern_variable(yield_name.name, bound);
+                    self.pattern(body, channel, mode, bound)
+                })();
+                self.inner.truncate(mark);
+                outcome
+            }
             Proc::Eval {
                 name: Name::NameVar(Var::Id(id)),
             } => match self.sort_of(id.name) {
@@ -1246,14 +1412,109 @@ impl<'a> Checker<'a> {
                         Part::Name(Name::Quote(quoted)) => {
                             self.pattern(quoted, channel, mode, bound)?
                         }
-                        Part::Name(Name::NameVar(Var::Id(id))) => bound.push((id.name, Sort::Rho)),
-                        Part::Var(Var::Id(id)) => bound.push((id.name, Sort::Rho)),
+                        Part::Name(Name::NameVar(Var::Id(id))) => {
+                            self.pattern_variable(id.name, bound)
+                        }
+                        Part::Var(Var::Id(id)) => self.pattern_variable(id.name, bound),
                         Part::Name(Name::NameVar(Var::Wildcard)) | Part::Var(Var::Wildcard) => {}
                     }
                 }
                 Ok(())
             }
         }
+    }
+
+    fn pattern_variable(&self, name: &'a str, bound: &mut Vec<(&'a str, Sort)>) {
+        if !self.inner.contains(&name) {
+            bound.push((name, Sort::Rho));
+        }
+    }
+
+    fn pattern_name(
+        &mut self,
+        name: &Name<'a>,
+        channel: &str,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        match name {
+            Name::NameVar(Var::Wildcard) => Ok(()),
+            Name::NameVar(Var::Id(id)) => {
+                self.pattern_variable(id.name, bound);
+                Ok(())
+            }
+            Name::Quote(quoted) => self.pattern(quoted, channel, mode, bound),
+        }
+    }
+
+    fn pattern_source(
+        &mut self,
+        source: &Source<'a>,
+        channel: &str,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        match source {
+            Source::Simple { name } | Source::ReceiveSend { name } => {
+                self.pattern_name(name, channel, mode, bound)
+            }
+            Source::SendReceive { name, inputs } => {
+                self.pattern_name(name, channel, mode, bound)?;
+                inputs
+                    .iter()
+                    .try_for_each(|input| self.pattern(input, channel, mode, bound))
+            }
+        }
+    }
+
+    fn pattern_signature(
+        &mut self,
+        sig: &Signature<'a>,
+        channel: &str,
+        mode: Mode<'_>,
+        bound: &mut Vec<(&'a str, Sort)>,
+    ) -> Checked {
+        match sig {
+            Signature::Ground(name) => self.pattern_name(name, channel, mode, bound),
+            Signature::Hash(proc) => self.pattern(proc, channel, mode, bound),
+            Signature::Compound(left, right) | Signature::Transfer(left, right) => {
+                self.pattern_signature(left, channel, mode, bound)?;
+                self.pattern_signature(right, channel, mode, bound)
+            }
+        }
+    }
+
+    fn inner_pattern(
+        &mut self,
+        pattern: &AnnProc<'a>,
+        channel: &str,
+        mode: Mode<'_>,
+    ) -> Result<Vec<&'a str>, InterpreterError> {
+        let outer = std::mem::take(&mut self.inner);
+        let mut bound = Vec::new();
+        let outcome = self.pattern(pattern, channel, mode, &mut bound);
+        self.inner = outer;
+        outcome.map(|()| bound.into_iter().map(|(name, _)| name).collect())
+    }
+
+    fn inner_names(
+        &mut self,
+        lhs: &Names<'a>,
+        channel: &str,
+        mode: Mode<'_>,
+        locals: &mut Vec<&'a str>,
+    ) -> Checked {
+        for name in &lhs.names {
+            match name {
+                Name::NameVar(Var::Wildcard) => {}
+                Name::NameVar(Var::Id(id)) => locals.push(id.name),
+                Name::Quote(quoted) => locals.extend(self.inner_pattern(quoted, channel, mode)?),
+            }
+        }
+        if let Some(Var::Id(id)) = lhs.remainder {
+            locals.push(id.name);
+        }
+        Ok(())
     }
 
     // ---- let ----
@@ -1781,6 +2042,10 @@ mod tests {
         );
         assert_eq!(rejected("new s : T, c in { for(@x <- c) { s!(x) } }").0, 4);
         assert_eq!(rejected("new s : T, c in { for(@x <- c) { c!(*s) } }").0, 5);
+        assert_eq!(
+            rejected("new s : T, c in { for(@{for(s <- @Nil) { Nil }} <- c) { s!(42) } }"),
+            (2, "s".to_string(), "T".to_string())
+        );
         // a binding of one branch does not reach the next
         assert_eq!(
             rejected("new s : T, c in { for(@T:X`${h}` <- s) { Nil } | for(@h <- c) { s!(h) } }").0,

@@ -166,6 +166,30 @@ workload that varies term size; its `cost` rises with `k` (461 / 1,357 /
 4,429 at k=3/31/127) while `comms` stays 4. It installs the Monoid theory
 (the others use RegexNullable).
 
+### W10 — receive matches every datum
+
+`n` data on one channel with a receive whose pattern is a bare variable, so
+every datum matches (where W8's pattern matches only one). For Q: the pass
+sees `n` candidates and the search matches every stored datum.
+
+```
+@"w10c"!(0) | … | @"w10c"!(n-1) | for (@x <- @"w10c") { @"w10-done"!(x) }
+```
+
+`produces` is `n` plus the continuation; `consumes` is 1; one COMM fires.
+
+### W11 — join fed by an arriving send
+
+A two-channel join with `n` data on one channel and a single send arriving on
+the other. For Q: when the `c2` send arrives, the join searches the product
+of `c1`'s `n` data with `c2`'s one datum (`n` combinations).
+
+```
+new c1, c2 in { c1!(0) | … | c1!(n-1) | for (@x <- c1 & @y <- c2) { @"w11-done"!(x) } | c2!(0) }
+```
+
+`produces` is `n + 1` plus the continuation; `consumes` is 1; one COMM fires.
+
 ## Seeding
 
 Each deploy in the harness draws a fresh seed, so `new` names never repeat

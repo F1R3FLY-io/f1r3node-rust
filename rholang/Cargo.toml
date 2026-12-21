@@ -27,11 +27,12 @@ path = "src/bin/scaling_report.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "48b1f0d58242ef89856b7a2308fa92baf2986ad0", optional = true }
-mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "48b1f0d58242ef89856b7a2308fa92baf2986ad0", optional = true }
-mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "48b1f0d58242ef89856b7a2308fa92baf2986ad0", optional = true }
-mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "48b1f0d58242ef89856b7a2308fa92baf2986ad0", optional = true }
-mettail-oslf-image = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "48b1f0d58242ef89856b7a2308fa92baf2986ad0", optional = true }
+mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "2dff4d0b50d231bb8484e581776b051fbca6d027", optional = true }
+mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "2dff4d0b50d231bb8484e581776b051fbca6d027", optional = true }
+mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "2dff4d0b50d231bb8484e581776b051fbca6d027", optional = true }
+mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "2dff4d0b50d231bb8484e581776b051fbca6d027", optional = true }
+mettail-oslf-image = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "2dff4d0b50d231bb8484e581776b051fbca6d027", optional = true }
+mettail-lalr = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "2dff4d0b50d231bb8484e581776b051fbca6d027", optional = true }
 crypto = { path = "../crypto" }
 models = { path = "../models" }
 rho-pure-eval = { path = "../rho-pure-eval" }
@@ -111,6 +112,7 @@ f1r3lang-ddl = [
 	"dep:mettail-prattail",
 	"dep:mettail-rholang-codegen",
 	"dep:mettail-oslf-image",
+	"dep:mettail-lalr",
 ]
 scaling-probes = ["shared/scaling-probes"]
 chromadb = [

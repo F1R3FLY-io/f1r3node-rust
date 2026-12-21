@@ -1,6 +1,6 @@
 # OPT-P baseline: per-workload counts (from the workspace)
 
-The W1–W9 definitions are in [workloads.md](../../docs/f1r3lang-ca/optimization/workloads.md).
+The W1–W11 definitions are in [workloads.md](../../docs/f1r3lang-ca/optimization/workloads.md).
 
 Read in process on the opt-P branch with the counter feature on:
 
@@ -60,9 +60,18 @@ committed).
 | W9 term size (k, n=4) | 3 | 8 | 4 | 4 | 0 | 0 | 461 |
 | W9 | 31 | 8 | 4 | 4 | 0 | 0 | 1357 |
 | W9 | 127 | 8 | 4 | 4 | 0 | 0 | 4429 |
+| W10 receive matches every datum | 1 | 2 | 1 | 1 | 0 | 0 | 72 |
+| W10 | 8 | 9 | 1 | 1 | 0 | 0 | 170 |
+| W10 | 32 | 33 | 1 | 1 | 0 | 0 | 528 |
+| W10 | 64 | 65 | 1 | 1 | 0 | 0 | 1008 |
+| W11 join fed by arriving send | 1 | 3 | 1 | 1 | 0 | 0 | 81 |
+| W11 | 8 | 10 | 1 | 1 | 0 | 0 | 144 |
+| W11 | 32 | 34 | 1 | 1 | 0 | 0 | 382 |
+| W11 | 64 | 66 | 1 | 1 | 0 | 0 | 702 |
 
 Notes:
-- W1/W2/W4/W5/W7 scale linearly in size; W8 and W6 are the exceptions below.
+- W1/W2/W4/W5/W7/W10/W11 scale linearly in size; W8, W9 and W6 are noted
+  separately below.
 - `comms` is the firing check: non-zero on every workload but W3 (an install,
   no user COMM), asserted in `report`.
 - W8 fires one COMM (its receive matches the highest value); `produces` is

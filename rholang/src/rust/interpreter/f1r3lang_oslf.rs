@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use mettail_elab::canonical::RhoValue;
-use mettail_grammar_core::DynamicValue;
+use mettail_grammar_core::{CategoryId, DynamicValue, GrammarCoreV1, SyntaxItem};
 use mettail_oslf_image::{
     generate, Cause, Checker, Condition, CostSchedule, Engine, Label, Literal, LogicDeclaration,
     LogicImage, Matching, ResolvedLabel, Sort, Sorted, SortedCondition, Term, TypedVariable,
@@ -1122,6 +1122,105 @@ fn structural(term: &Term, conditions: &[Condition]) -> Condition {
     }
 }
 
+fn syntax_reaches(item: &SyntaxItem, sorts: &mut Vec<CategoryId>, binds: &mut bool) {
+    match item {
+        SyntaxItem::Token(_)
+        | SyntaxItem::CaptureIdent { .. }
+        | SyntaxItem::CaptureToken { .. }
+        | SyntaxItem::ForeignLanguage { .. }
+        | SyntaxItem::Guard { .. } => {}
+        SyntaxItem::Category { category, .. } => sorts.push(*category),
+        SyntaxItem::Binder { category, .. } => {
+            sorts.push(*category);
+            *binds = true;
+        }
+        SyntaxItem::Collection { key, element, .. } => {
+            sorts.extend(key.iter().copied());
+            sorts.push(*element);
+        }
+        SyntaxItem::Repeat { body, .. }
+        | SyntaxItem::Sequence(body)
+        | SyntaxItem::Zip { body, .. }
+        | SyntaxItem::Optional(body) => {
+            for item in body {
+                syntax_reaches(item, sorts, binds);
+            }
+        }
+        SyntaxItem::Separated { source, .. } => syntax_reaches(source, sorts, binds),
+        SyntaxItem::Mapped { source, body, .. } => {
+            syntax_reaches(source, sorts, binds);
+            for item in body {
+                syntax_reaches(item, sorts, binds);
+            }
+        }
+    }
+}
+
+fn values_in<'a>(template: &'a SurfaceTemplate, names: &mut Vec<&'a str>) {
+    for piece in &template.pieces {
+        match piece {
+            SurfacePiece::Value { name } => names.push(name),
+            SurfacePiece::Wildcard {
+                condition: Some(condition),
+            } => values_of(condition, names),
+            _ => {}
+        }
+    }
+}
+
+fn values_of<'a>(condition: &'a SurfaceCondition, names: &mut Vec<&'a str>) {
+    match condition {
+        SurfaceCondition::True(_) => {}
+        SurfaceCondition::Not(inner, _) => values_of(inner, names),
+        SurfaceCondition::And(left, right, _)
+        | SurfaceCondition::Or(left, right, _)
+        | SurfaceCondition::Implies(left, right, _) => {
+            values_of(left, names);
+            values_of(right, names);
+        }
+        SurfaceCondition::Template(template) => values_in(template, names),
+        SurfaceCondition::Modality { context, body, .. } => {
+            if let Some(context) = context {
+                values_in(context, names);
+            }
+            values_of(body, names);
+        }
+    }
+}
+
+pub fn binder_within(grammar: &GrammarCoreV1, sort: &str) -> Option<String> {
+    let start = grammar
+        .categories
+        .iter()
+        .find(|category| category.name == sort)?
+        .id;
+    let mut reached = BTreeSet::from([start]);
+    let mut work = vec![start];
+    let mut binding: Option<&str> = None;
+    let mut first = usize::MAX;
+    while let Some(sort) = work.pop() {
+        for (index, production) in grammar.productions.iter().enumerate() {
+            if production.result != sort {
+                continue;
+            }
+            let (mut sorts, mut binds) = (Vec::new(), false);
+            for item in &production.syntax {
+                syntax_reaches(item, &mut sorts, &mut binds);
+            }
+            if binds && index < first {
+                first = index;
+                binding = Some(&production.label);
+            }
+            for sort in sorts {
+                if reached.insert(sort) {
+                    work.push(sort);
+                }
+            }
+        }
+    }
+    binding.map(str::to_string)
+}
+
 pub fn lower_where(
     theory: &WhereTheory<'_>,
     bound: &[BoundVariable],
@@ -1135,6 +1234,26 @@ pub fn lower_where(
         .iter()
         .find(|variable| variable.name == matches.subject)
         .ok_or_else(|| refuse(format!("{} is not bound by the receive", matches.subject)))?;
+    let undecidable = |sort: &str| {
+        binder_within(theory.parser.grammar(), sort).map(|production| {
+            refuse(format!(
+                "terms of {sort} may hold a binder ({production}); a where-condition on them \
+                 cannot be decided yet"
+            ))
+        })
+    };
+    if let Some(refusal) = undecidable(&subject.sort) {
+        return Err(refusal);
+    }
+    let mut mentioned = Vec::new();
+    values_of(&matches.condition, &mut mentioned);
+    if let Some(refusal) = bound
+        .iter()
+        .filter(|variable| mentioned.contains(&variable.name.as_str()))
+        .find_map(|variable| undecidable(&variable.sort))
+    {
+        return Err(refusal);
+    }
     let mut lowering = Lowering {
         theory,
         bound,
