@@ -17,7 +17,8 @@ This document describes the state of `patch/P1-02`. That branch holds P1-01, the
 - A node cites the records of its own blocks in its next block. It also cites the record of any block that stays uncited for eight emitted blocks.
 - The canonical record of a block is the first record, in canonical order of the finalized blocks that cite it, whose pre-root is the canonical root before the block and whose replay reaches its stated roots.
   - A node whose own run matches the canonical record adopts it without a replay.
-  - Otherwise the node replays the canonical record and discards its speculative runs.
+  - Otherwise the node replays the canonical record. It keeps the later speculative runs if the own run has the same post-root and the same envelope statuses. If not, it discards them.
+- A node runs at most 32 blocks ahead of the canonical frontier, or eight blocks for each proposer in its block window if that is more.
 - Each block attests the newest canonical block and its root. Evidence comes from three things: a wrong attestation, an invalid record, and a record whose envelopes do not match its block.
 - The executor keeps the records of the last `v6-retained-records` fixed blocks. `BlockAPI::offered_status` and `GET /api/deploy/offered/{deploy_id}/receipt` report a deploy's status, with a receipt from the record when it is retained (P1-13).
 

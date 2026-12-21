@@ -24,6 +24,8 @@ pub const MAX_INCLUSION_CHECK_DEFERRALS: u32 = 64;
 
 pub const DEFAULT_FALLBACK_DISTANCE: usize = 8;
 
+pub const SPECULATION_PER_VALIDATOR: usize = 8;
+
 impl Default for CoreParams {
     fn default() -> Self {
         CoreParams {
@@ -580,7 +582,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             };
         }
         let next = self.canon_pos() + self.spec.len();
-        if self.spec.len() < self.params.max_speculation {
+        if self.may_speculate() {
             if let Some(target) = self.at(next).cloned() {
                 let pre_root = self
                     .spec
@@ -591,6 +593,18 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             }
         }
         Action::Idle
+    }
+
+    fn may_speculate(&self) -> bool {
+        let ahead = self.spec.len();
+        ahead < self.params.max_speculation
+            || ahead
+                < self
+                    .senders
+                    .values()
+                    .collect::<HashSet<_>>()
+                    .len()
+                    .saturating_mul(SPECULATION_PER_VALIDATOR)
     }
 
     fn dismiss(&mut self, citer: BlockHash, target: BlockHash) {
@@ -719,7 +733,6 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
 
     fn fix(&mut self, target: BlockHash, citer: BlockHash, record: R) {
         let root = record.post_root().clone();
-        let digest = record.digest();
         let misattested = self
             .pending_attestations
             .get(&target)
@@ -731,6 +744,11 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             void: void.map(|reason| (proposer.clone(), reason)),
             statuses: self.statuses(&record),
         };
+        let speculation_holds = self.spec.front().is_some_and(|own| {
+            own.target() == &target
+                && own.post_root() == &root
+                && self.statuses(own) == marks.statuses
+        });
         let fixed = self
             .store
             .fix_marked(target.clone(), citer.clone(), record, &marks);
@@ -756,15 +774,10 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             });
             self.voided.push_back((target.clone(), reason));
         }
-        match self.spec.front() {
-            Some(own)
-                if own.target() == &target
-                    && own.post_root() == &root
-                    && own.digest() == digest =>
-            {
-                self.spec.pop_front();
-            }
-            _ => self.spec.clear(),
+        if speculation_holds {
+            self.spec.pop_front();
+        } else {
+            self.spec.clear();
         }
         self.citations.remove(&target);
         for pending in self
@@ -1112,6 +1125,100 @@ mod tests {
             target: h("b2"),
             pre_root: h("theirs")
         });
+    }
+
+    #[test]
+    fn a_record_that_differs_only_in_its_close_keeps_the_blocks_run_ahead() {
+        let mut c = core();
+        c.emit(block("b1", "v1", vec![]));
+        c.apply_execute(rec("b1", "r0", "r1").with_close_phlo(1));
+        c.emit(block("b2", "v2", vec![
+            rec("b1", "r0", "r1").with_close_phlo(2)
+        ]));
+        c.apply_execute(rec("b2", "r1", "r2"));
+        let Action::Replay {
+            target,
+            citer,
+            record,
+        } = c.next_action()
+        else {
+            panic!("a record that differs from the own run must be replayed")
+        };
+        c.apply_replay(&target, &citer, &record, Ok(h("r1")));
+        assert_eq!(c.executed(&h("b1")), Some(h("r1")));
+        assert_eq!(c.speculation_len(), 1);
+        assert_eq!(c.next_action(), Action::Idle);
+    }
+
+    fn drive(validators: usize, heights: usize) -> (Vec<usize>, usize) {
+        const ORDERING_HEIGHTS: usize = 3;
+        let mut c = ExecutorCore::with_store(
+            CoreParams::default(),
+            Box::new(MemoryRecordStore::new(
+                h("g"),
+                h("r0"),
+                Retention::default(),
+            )),
+        );
+        let mut created: Vec<Vec<EmittedBlock<BlockRecord>>> = Vec::new();
+        let (mut backlog, mut runs) = (Vec::new(), 0);
+        for height in 0..heights {
+            let row = (0..validators)
+                .map(|v| {
+                    let sender = format!("v{v:03}");
+                    let records = c.records_to_cite(&h(&sender), 64);
+                    c.mark_cited(&records);
+                    let records = records
+                        .into_iter()
+                        .map(|r: BlockRecord| r.with_close_phlo(1))
+                        .collect();
+                    block(&format!("b{height:03}-{v:03}"), &sender, records)
+                })
+                .collect();
+            created.push(row);
+            if height >= ORDERING_HEIGHTS {
+                for ordered in std::mem::take(&mut created[height - ORDERING_HEIGHTS]) {
+                    c.emit(ordered);
+                }
+            }
+            loop {
+                match c.next_action() {
+                    Action::Replay {
+                        target,
+                        citer,
+                        record,
+                    } => {
+                        let root = record.post_root().clone();
+                        c.apply_replay(&target, &citer, &record, Ok(root));
+                    }
+                    Action::Execute { target, pre_root } => {
+                        runs += 1;
+                        let post = h(&format!("p-{}", String::from_utf8_lossy(&target)));
+                        c.apply_execute(BlockRecord::empty(target, pre_root, post));
+                    }
+                    Action::Idle => break,
+                }
+            }
+            backlog.push(c.emitted_len() - c.canonical_len());
+        }
+        (backlog, runs)
+    }
+
+    #[test]
+    fn the_backlog_does_not_grow_with_the_validator_count() {
+        for validators in [3, 14, 50] {
+            let (backlog, _) = drive(validators, 40);
+            assert_eq!(
+                backlog[39], backlog[19],
+                "{validators} validators: {backlog:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_block_runs_once_when_records_differ_only_in_their_close() {
+        let (_, runs) = drive(14, 40);
+        assert_eq!(runs, 14 * 37);
     }
 
     #[test]
@@ -1507,6 +1614,28 @@ mod tests {
             Some(&PriorStatus::Included)
         );
         assert!(c.prior(&h("b1")).is_empty());
+    }
+
+    #[test]
+    fn a_record_that_changes_an_envelope_status_discards_the_blocks_run_ahead() {
+        use crate::rust::v6::block_record::EnvelopeOutcome;
+        let mut c = core();
+        c.emit(carrying("b1", 10, &["d1"], vec![]));
+        c.apply_execute(ran("b1", "r0", "r1", &["d1"]));
+        let canonical = ran_with("b1", "r0", "r1", &[("d1", EnvelopeOutcome::NotRun)]);
+        c.emit(carrying("b2", 11, &["d1"], vec![canonical.clone()]));
+        c.apply_execute(ran_with("b2", "r1", "r2", &[(
+            "d1",
+            EnvelopeOutcome::NotRun,
+        )]));
+        assert_eq!(c.speculation_len(), 2);
+        assert!(matches!(c.next_action(), Action::Replay { .. }));
+        c.apply_replay(&h("b1"), &h("b2"), &canonical, Ok(h("r1")));
+        assert_eq!(c.speculation_len(), 0);
+        assert_eq!(c.next_action(), Action::Execute {
+            target: h("b2"),
+            pre_root: h("r1")
+        });
     }
 
     #[test]
