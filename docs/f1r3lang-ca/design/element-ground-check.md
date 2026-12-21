@@ -31,7 +31,8 @@ files borrowed for one uncommitted run: the stored term is byte for byte
 the term without the call; a list of three elements, one of them a list of
 one, costs 14 phlo more than without the call (10 for the method call, 4
 visits); a `^nog` element fails with the text. It is not wired into the
-theory check.
+theory check yet. Ruled (TD-46): it is wired at every position of sort
+`F1r3langTerm`, with the fill, when the pin moves.
 
 **Correction: the case this check is for cannot happen today, and the
 marker would not show it if it could.** Run on this branch:

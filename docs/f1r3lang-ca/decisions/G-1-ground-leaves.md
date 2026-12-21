@@ -54,7 +54,7 @@ a term"; they pass unchanged. See open point 1.
 
 ## Tests
 
-`rholang/tests/f1r3lang_ground_leaves.rs`, 12 tests:
+`rholang/tests/f1r3lang_ground_leaves.rs`, 14 tests:
 
 - `golden_stored_bytes_for_each_scalar`: the bytes of `[Lit, ^gnd, v]` for
   16 values of the 13 kinds, under a fixed theory label, built with
@@ -138,7 +138,75 @@ Session Q is `design/element-ground-check.md`; Session Q built it on
 `f1r3lang-ca/G-4-element-check`. The template piece that emits the call,
 `element_checked`, is in `f1r3lang_ground.rs` with one test of its shape;
 it is not wired into the theory check. That file also holds a correction:
-the case the check is for cannot be made from source today.
+the case the check is for cannot be made from source today. Two tests pin
+the facts the correction rests on:
+`a_hole_under_a_binder_is_refused_in_a_pattern_and_in_a_term_in_use` and
+`a_term_with_a_bound_variable_that_escapes_it_is_stored_marked_ground`.
+**Ruled (TD-46): the check is wired**, at every position of sort
+`F1r3langTerm`, in the commit that wires the fill, when the pin moves.
+The cost does not matter on the TestNets.
+
+## What the marker must record for the check to mean something
+
+Not built. For the day a hole may stand under a binder.
+
+**Today.** Every constructor node is written `^gnd`. A bound-variable leaf
+(`^dynamic-bound:n`) has no marker and counts as ground for the node
+above it. mettail's writer does test for a bound leaf, but for the label
+of its other codec (`^bound`), which the node's terms do not use. So the
+marker says nothing, and that is correct only because no open term can be
+made.
+
+**Two meanings the marker could have.**
+
+1. *No bound-variable leaf anywhere inside.* This is what mettail's other
+   codec means by it. Under it `lam x . x` is not ground, and the check
+   would refuse every term with a binder as an element. Too strong.
+2. *Closed: no bound variable that reaches past the binders inside the
+   node.* This is what the ruling means by "taken from under a binder".
+   Recommended.
+
+**What the writer must compute for meaning 2.** A yes or no does not pass
+through a binder: `x` alone is open, `lam x . x` is closed. So the writer
+needs a number while it writes, though it stores only the marker:
+
+- a bound-variable leaf of index n needs n + 1 binders around it;
+- a constructor node needs the most any child needs;
+- a binder node needs that, less the variables it binds, and not less
+  than 0;
+- the marker is `^gnd` when the node needs 0, `^nog` otherwise.
+
+The number is worked out bottom-up in the one pass that writes the term
+and is not stored. In `lam x . lam y . mark(x)` the nodes `mark(x)` and
+`lam y . mark(x)` then carry `^nog` and the outer `lam` carries `^gnd`.
+
+**What changes with it.**
+
+- Stored bytes, for a term in which a variable is used under a binder
+  that is not its own: class 3. A term with no such use is unchanged.
+- The test `a_term_with_a_bound_variable_that_escapes_it_is_stored_marked_ground`
+  turns round, and so does the inner marker in
+  `bound_variables_are_stored_as_de_bruijn_indices`.
+- The check must count a bound-variable leaf that is itself an element as
+  not ground. Today such a leaf is a list headed by a reserved tag and
+  passes.
+
+**What a yes or no cannot do, and needs a ruling then.**
+
+- *Putting an open value back under a binder.* A hole under k binders
+  filled with a value that needs d of them gives a closed term when d is
+  at most k. The marker of the value says only that d is not 0. Either
+  the marker becomes the number (a change to the stored form, against the
+  ruling that it stays a yes or no), or a hole under a binder takes only
+  ground values, or the value is walked when the term is built.
+- *Moving an open value to another depth.* The indices count binders
+  outward. An open term put under a different number of binders means
+  another term. That is a question of the language, before it is one of
+  the marker.
+
+**Where it would be built.** In the pass that writes the marker, which is
+mettail's (`assemble_positional_node`), or in the node's leaf pass after
+it. The second keeps it in one repository.
 
 ## Sizes
 
