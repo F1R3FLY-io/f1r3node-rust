@@ -37,29 +37,41 @@ Suspect 9's part (c) is class 2 by ruling. Suspect 3 is Session S's.
   64) and 6 datum clones at every size. W8 cannot tell a search that must
   look at every datum from one that looks on after it has a match, because
   only one datum matches.
-- **Off-branch, until Session P's workload lands.** A temporary variant
-  whose receive matches every datum (`for (@x <- @"w8c")`) can tell them
-  apart. It is not on any branch, and these numbers are from one run in the
-  session workspace: at sizes 8, 32 and 64 it makes 9, 33 and 65 matcher
-  calls and 13, 37 and 69 datum clones, for one COMM that takes one datum.
-  That is n probes and n + 5 clones. By these numbers a receive probes and
+- **Counted, with a receive that matches every datum.** W10 (opt-P at
+  `a079e4c8c`) is W8 with `for (@x <- @"w10c")`. At sizes 8, 32 and 64 it
+  makes 9, 33 and 65 matcher calls and 13, 37 and 69 datum clones, for one
+  COMM that takes one datum: n probes and n + 5 clones. These replace the
+  off-branch figures, and they are the same numbers. A receive probes and
   clones every waiting datum that matches, where one is enough.
+- **W11 does not show the send's side.** W11 is a join of two channels
+  with n data on one and a send on the other, in one deploy. In the run
+  the receive arrived last: W11 has n + 4 store writes, which is every
+  send stored and then one COMM, and 2n + 6 store reads, which leaves no
+  read for a send that finds a join group. So W11 counts a receive that
+  arrives at a join: n + 2 matcher calls and n + 11 datum clones (10 and
+  19, 34 and 43, 66 and 75 at sizes 8, 32 and 64). To count the send, the
+  join must wait before the send is run, which one deploy does not
+  ensure.
+- **Off-branch: a send that arrives at a waiting join.** A temporary run
+  in two deploys, on no branch: the first deploy stores the join and n
+  data on its first channel; the second sends on its second channel, and
+  only the second is counted. At n of 1, 8, 32 and 64 the send's deploy
+  makes 3, 10, 34 and 66 matcher calls and 12, 19, 43 and 75 datum clones,
+  for one COMM: n + 2 and n + 11 again. So the search that a send starts
+  also probes and clones every datum on the other channel. This is the
+  case the suspect was first read from.
 - **Counted, for every COMM.** The one datum of a plain COMM is cloned 6
   times (W1: 6, 48, 192 and 384 clones for 1, 8, 32 and 64 COMMs): once at
   the probe, once at the leaf, twice in the candidate and twice in the
   result. The continuation is cloned twice.
-- **Not counted.** The case this suspect was first read from, a send that
-  arrives at a waiting receive whose channel holds a backlog. It needs a
-  join or a receive that stays while data wait; no workload has one.
 - **Still read, not counted.** In play a send must be used by the COMM it
   starts (`send_must_be_used`, ruling R-1). The search still matches each
   bind's pattern against every datum on the bind's channel, and for each
   datum that matches it clones the whole datum (`removed_datum:
   datum.a.clone()`) and its event. The depth-first search then walks every
   combination and asks at the leaf whether the arriving datum is in it.
-- **Workload asked for.** W8 with a receive that matches every datum, and
-  a join of two channels where one channel holds n data and a send arrives
-  on the other.
+- **Workload asked for.** W11 in two deploys, so that the join waits
+  before the send arrives.
 - **Proposed.** Fix the arriving datum in each bind on its channel in turn,
   and match stored data only for the other binds. Clone a datum only for the
   chosen candidate.
@@ -421,7 +433,8 @@ file is not on this branch. The numbers of the suspects below are kept.
 
 ## Counts
 
-Session P's workloads with the funding fixed (opt-P at `e7048cf7`), run in
+Session P's workloads with the funding fixed (W10 and W11 from opt-P at
+`a079e4c8c`, the others at `e7048cf7` and unchanged in the later run), run in
 the session workspace on this branch, debug build:
 
 ```
@@ -446,6 +459,14 @@ the checkpoint are not in these counts, so suspect 5 has none.
 | W8 | 8 | 1 | 9 | 0 | 0 | 6 | 2 | 19 | 4 | 10 | 236 | 48 | 10,662 |
 | W8 | 32 | 1 | 33 | 0 | 0 | 6 | 2 | 67 | 4 | 34 | 716 | 144 | 34,182 |
 | W8 | 64 | 1 | 65 | 0 | 0 | 6 | 2 | 131 | 4 | 66 | 1,356 | 272 | 65,542 |
+| W10 | 1 | 1 | 2 | 0 | 0 | 6 | 2 | 5 | 4 | 3 | 99 | 21 | 3,828 |
+| W10 | 8 | 1 | 9 | 0 | 0 | 13 | 2 | 19 | 4 | 10 | 239 | 49 | 10,695 |
+| W10 | 32 | 1 | 33 | 0 | 0 | 37 | 2 | 67 | 4 | 34 | 719 | 145 | 34,239 |
+| W10 | 64 | 1 | 65 | 0 | 0 | 69 | 2 | 131 | 4 | 66 | 1,359 | 273 | 65,631 |
+| W11 | 1 | 1 | 3 | 0 | 0 | 12 | 2 | 8 | 6 | 5 | 147 | 32 | 5,484 |
+| W11 | 8 | 1 | 10 | 0 | 0 | 19 | 2 | 22 | 6 | 12 | 308 | 67 | 12,547 |
+| W11 | 32 | 1 | 34 | 0 | 0 | 43 | 2 | 70 | 6 | 36 | 860 | 187 | 36,763 |
+| W11 | 64 | 1 | 66 | 0 | 0 | 75 | 2 | 134 | 6 | 68 | 1,596 | 347 | 69,051 |
 
 For each plain COMM, from W1 at size 64: 2 matcher calls, 6 datum clones,
 2 continuation clones, 5 store reads of which 2 go to history, 3 store
