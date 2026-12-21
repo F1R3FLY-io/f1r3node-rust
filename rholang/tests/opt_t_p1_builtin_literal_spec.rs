@@ -14,16 +14,23 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use std::sync::Arc;
+
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
+use crypto::rust::public_key::PublicKey;
 use models::rhoapi::expr::ExprInstance;
-use models::rhoapi::{Par};
+use models::rhoapi::Par;
 use rholang::rust::interpreter::accounting::costs::Cost;
+use rholang::rust::interpreter::accounting::membrane::{Funding, MembraneMeter};
+use rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord;
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, parse_term_template, reflect_stored_value,
     template_ground_term, InstalledTheory, ReflectionAllowance, RuntimeTemplatePiece,
 };
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::RhoString;
+use rholang::rust::interpreter::system_processes::DeployData;
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -44,12 +51,10 @@ const BUILTINS: [Builtin; 5] = [
     Builtin { rho_name: "Int", carrier: "BigInt", text_lit: "42", rho_lit: "42" },
     Builtin { rho_name: "String", carrier: "String", text_lit: "\"hi\"", rho_lit: "\"hi\"" },
     Builtin { rho_name: "Uri", carrier: "Uri", text_lit: "`rho:x`", rho_lit: "`rho:x`" },
-    Builtin {
-        rho_name: "ByteArray",
-        carrier: "ByteArray",
-        text_lit: "\"ab\".hexToBytes()",
-        rho_lit: "\"ab\".hexToBytes()",
-    },
+    // ByteArray's carrier is `Bytes` (schema.rs decode_carrier); `ByteArray`
+    // is not a carrier name. So the sort installs; a bytes value still cannot
+    // enter a term (no bytes literal lexes), so it stays unusable.
+    Builtin { rho_name: "ByteArray", carrier: "Bytes", text_lit: "0xab", rho_lit: "\"ab\".hexToBytes()" },
 ];
 
 fn theory_src(name: &str, carrier: &str) -> String {
@@ -99,9 +104,21 @@ async fn install_in_runtime(rt: &RhoRuntimeImpl, name: &str, carrier: &str, seed
     eval(rt, &src, seed).await
 }
 
+fn deployer_env() -> HashMap<String, Par> {
+    use models::rhoapi::g_unforgeable::UnfInstance;
+    use models::rhoapi::{GDeployerId, GUnforgeable};
+    let id = Par {
+        unforgeables: vec![GUnforgeable {
+            unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId { public_key: ALICE.to_vec() })),
+        }],
+        ..Par::default()
+    };
+    HashMap::from([("rho:system:deployerId".to_string(), id)])
+}
+
 async fn eval(rt: &RhoRuntimeImpl, source: &str, seed: u8) -> Result<(), String> {
     let result = rt
-        .evaluate(source, Cost::unsafe_max(), HashMap::new(), Blake2b512Random::create_from_bytes(&[seed]))
+        .evaluate(source, Cost::unsafe_max(), deployer_env(), Blake2b512Random::create_from_bytes(&[seed]))
         .await
         .map_err(|e| format!("evaluate failed: {e:?}"))?;
     if result.errors.is_empty() {
@@ -249,6 +266,140 @@ async fn probe_builtin_types_across_routes() {
         }
     }
     println!("\n=== end probe ===\n");
+}
+
+// ======================================================================
+// Routes B, C, D on TYPED channels (the sort check requires a theory term to
+// travel on a channel declared for its theory: `new s : Ty in { … }`). For
+// bool / BigInt / String. The receive binds the builtin inside the term and
+// re-emits it on a plain channel — a rho value, so no untyped-channel refusal.
+// ======================================================================
+
+struct TypedCase {
+    rho_name: &'static str,
+    carrier: &'static str,
+    rho_lit: &'static str,  // a rho value for the hole (route B/D)
+    text_lit: &'static str, // the literal written in term text (route C)
+}
+
+const TYPED_CASES: [TypedCase; 3] = [
+    TypedCase { rho_name: "Bool", carrier: "bool", rho_lit: "true", text_lit: "true" },
+    TypedCase { rho_name: "Int", carrier: "BigInt", rho_lit: "42", text_lit: "42" },
+    TypedCase { rho_name: "String", carrier: "String", rho_lit: "\"hi\"", text_lit: "\"hi\"" },
+];
+
+async fn fresh_with(name: &str, carrier: &str, seed: u8) -> Result<RhoRuntimeImpl, String> {
+    let rt = runtime().await;
+    install_in_runtime(&rt, name, carrier, seed).await?;
+    Ok(rt)
+}
+
+const ALICE: [u8; 65] = [4; 65];
+
+struct Limit(std::sync::atomic::AtomicU64);
+impl Funding for Limit {
+    fn gates(&self, _record: &SealRecord) -> bool { true }
+    fn limit(&self, wallet: &WalletOwner) -> RevAmount {
+        match wallet {
+            WalletOwner::Unforgeable(_) => self.0.load(std::sync::atomic::Ordering::Relaxed),
+            _ => 1_000_000_000,
+        }
+    }
+}
+
+async fn arm_seals(rt: &RhoRuntimeImpl) {
+    rt.set_seal_records(true);
+    rt.set_deploy_data(DeployData {
+        timestamp: 1,
+        deployer_id: PublicKey::from_bytes(&ALICE),
+        deploy_id: vec![9],
+        cosigners: vec![],
+        phlo_price: 1,
+        phlo_limit: 1_000_000,
+    })
+    .await;
+    let funding: Arc<dyn Funding> = Arc::new(Limit(std::sync::atomic::AtomicU64::new(1_000_000)));
+    rt.set_funding(Some(MembraneMeter::play(funding)));
+    rt.cost.charge_storage_left_in_space();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "OPT-T typed-channel probe; run with --ignored --nocapture"]
+async fn probe_typed_channels_bcd() {
+    println!("\n=== OPT-T item 6 redo: routes B/C/D on TYPED channels (candidate 2c7679ef) ===");
+    for (i, c) in TYPED_CASES.iter().enumerate() {
+        let name = format!("Ty{}", c.rho_name);
+        let seed = 100 + (i as u8) * 10;
+        println!("\n## {} (carrier `{}`), sent rho value {}", c.rho_name, c.carrier, c.rho_lit);
+
+        // Route B — the builtin enters the term through a hole as a rho
+        // literal (`lit(${42})`), bypassing the term-text lexer; then the
+        // term is sent and received on a typed channel. A plain marker proves
+        // the COMM fired (so the term was delivered intact: received == sent).
+        match fresh_with(&name, c.carrier, seed + 1).await {
+            Err(e) => println!("  B hole   install failed — {e}"),
+            Ok(rt) => {
+                let fired = format!("b-fired-{}", c.rho_name);
+                let src = format!(
+                    "new s : {name} in {{ s!({name}:Val`lit(${{{lit}}})`) | \
+                     for (@{name}:Val`lit(${{y}})` <- s) {{ @\"{fired}\"!(1) }} }}",
+                    lit = c.rho_lit
+                );
+                match eval(&rt, &src, seed + 2).await {
+                    Err(e) => println!("  B hole   compiles? NO — {e}"),
+                    Ok(()) => println!(
+                        "  B hole   compiles? yes; COMM fired (received==sent)? {}",
+                        !data(&rt, &fired).await.is_empty()
+                    ),
+                }
+            }
+        }
+
+        // Route C — a term written with a text literal, sent and received on a
+        // typed channel.
+        match fresh_with(&name, c.carrier, seed + 3).await {
+            Err(e) => println!("  C chan   install failed — {e}"),
+            Ok(rt) => {
+                let fired = format!("c-fired-{}", c.rho_name);
+                let src = format!(
+                    "new s : {name} in {{ s!({name}:Val`lit({lit})`) | \
+                     for (@{name}:Val`lit(${{y}})` <- s) {{ @\"{fired}\"!(1) }} }}",
+                    lit = c.text_lit
+                );
+                match eval(&rt, &src, seed + 4).await {
+                    Err(e) => println!("  C chan   compiles? NO — {e}"),
+                    Ok(()) => println!(
+                        "  C chan   compiles? yes; COMM fired (received==sent)? {}",
+                        !data(&rt, &fired).await.is_empty()
+                    ),
+                }
+            }
+        }
+
+        // Route D — a where-condition testing the builtin inside the term
+        // against the sent value. If it fires, the builtin value is inside the
+        // term and recoverable by the condition. Needs seals + funding.
+        match fresh_with(&name, c.carrier, seed + 5).await {
+            Err(e) => println!("  D where  install failed — {e}"),
+            Ok(rt) => {
+                arm_seals(&rt).await;
+                let fired = format!("d-fired-{}", c.rho_name);
+                let src = format!(
+                    "new s : {name}, t1 in {{ s!({name}:Val`lit(${{{lit}}})`) | \
+                     for (@{name}:Val`lit(${{y}})` <- s where {{% y == {lit} %}}[t1]) {{ @\"{fired}\"!(1) }} }}",
+                    lit = c.rho_lit
+                );
+                match eval(&rt, &src, seed + 6).await {
+                    Err(e) => println!("  D where  compiles? NO — {e}"),
+                    Ok(()) => println!(
+                        "  D where  compiles? yes; condition fired (builtin==sent inside term)? {}",
+                        !data(&rt, &fired).await.is_empty()
+                    ),
+                }
+            }
+        }
+    }
+    println!("\n=== end typed-channel probe ===\n");
 }
 
 // ---- pinned findings from the first pass (kept green) ----
