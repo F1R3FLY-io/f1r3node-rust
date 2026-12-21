@@ -14,14 +14,20 @@
 // and process expr assertions are provisional and may be tightened by the
 // owner as the part lands.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
+use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::Par;
+use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, parse_term_template, reflect_stored_value,
     template_ground_term, ReflectionAllowance, RuntimeTemplatePiece,
 };
+use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
+use rholang::rust::interpreter::test_utils::resources::create_runtimes;
+use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 
 const GENEROUS: ReflectionAllowance = ReflectionAllowance { work: 1_000_000, bytes: 1_000_000 };
 
@@ -169,3 +175,92 @@ fn e_redeclare_ground_name_refused() {
 // A wrong-typed value in a ground-sorted hole fails the deploy with an error.
 // (Probed as a reflect-time refusal: a bool literal at an Int position.)
 refused!(e_wrong_type_in_int_hole, "", "Int", "true", "B/S: wrong-typed value in a ground-sorted hole is a deploy error");
+
+// ---- runtime harness (for the typed-channel behaviours) --------------------
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+async fn runtime() -> RhoRuntimeImpl {
+    let mut kvm = InMemoryStoreManager::new();
+    let store = kvm.r_space_stores().await.expect("a store");
+    let (play, _replay, _) = create_runtimes(store, false, &mut Vec::new()).await;
+    play
+}
+
+fn deployer_env() -> HashMap<String, Par> {
+    use models::rhoapi::g_unforgeable::UnfInstance;
+    use models::rhoapi::{GDeployerId, GUnforgeable};
+    let id = Par {
+        unforgeables: vec![GUnforgeable {
+            unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId { public_key: [4u8; 65].to_vec() })),
+        }],
+        ..Par::default()
+    };
+    HashMap::from([("rho:system:deployerId".to_string(), id)])
+}
+
+async fn eval(rt: &RhoRuntimeImpl, source: &str, seed: u8) -> Result<(), String> {
+    let result = rt
+        .evaluate(source, Cost::unsafe_max(), deployer_env(), Blake2b512Random::create_from_bytes(&[seed]))
+        .await
+        .map_err(|e| format!("evaluate: {e:?}"))?;
+    if result.errors.is_empty() { Ok(()) } else { Err(format!("errors: {:?}", result.errors)) }
+}
+
+async fn install_in_runtime(rt: &RhoRuntimeImpl, name: &str, src: &str, seed: u8) -> Result<(), String> {
+    let source = format!(
+        r#"new install(`rho:f1r3lang:theory:install`), ack in {{
+             install!("{name}", "{}".hexToBytes(), *ack) | for (@_ <- ack) {{ Nil }}
+           }}"#,
+        hex(src.as_bytes())
+    );
+    eval(rt, &source, seed).await
+}
+
+// A theory whose EXPORTED sort is a ground sort itself (no constructor
+// wrapping). A bare ground value sent as the whole term on a channel typed for
+// it is refused by name — the intended behaviour (ground-types / collections
+// rulings), recorded as an expected refusal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "expected refusal: a bare ground value as the whole term on a typed channel is refused by name"]
+async fn e_bare_ground_value_whole_term_refused() {
+    let name = "BareN";
+    let theory = "Theory BareN() {\n  Types { noadmit N = BigInt; }\n  Exports { N; }\n}\n";
+    let rt = runtime().await;
+    let installed = install_in_runtime(&rt, name, theory, 1).await;
+    // If the theory that exports a bare ground sort is itself refused at
+    // install, that is already a refusal by name — the behaviour holds.
+    if installed.is_err() {
+        return;
+    }
+    // Otherwise the bare ground value as the whole term on the typed channel
+    // must be refused when the program is evaluated.
+    let program = format!("new s : {name} in {{ s!({name}:N`7n`) | for (@{name}:N`${{x}}` <- s) {{ Nil }} }}");
+    let got = eval(&rt, &program, 2).await;
+    assert!(got.is_err(), "a bare ground value as the whole term must be refused by name, got {got:?}");
+}
+
+// A carrier sort that declares its OWN constructors (not a bare `noadmit`
+// alias) reuses a builtin carrier with a different meaning, and is refused at
+// install — so an alias row's "stores the ground value" expectation holds only
+// for the constructor-free `noadmit` form.
+#[test]
+#[ignore = "D: refuse a carrier sort that declares its own constructors"]
+fn a_carrier_sort_with_constructors_refused() {
+    // `N = BigInt` given its own production `Mk`: a carrier sort with
+    // constructors. Expected: refused at install (or at elaboration).
+    let got = reflect_at("N = BigInt;", "N", "7n");
+    // The only acceptable non-refusal is the bare noadmit alias; a carrier
+    // sort with its own constructors must not install.
+    let with_ctor = "Theory T() {\n  Types { Val; N = BigInt; }\n  Exports { Val; }\n  \
+                     Terms {\n    Mk . |- \"mk\" : N;\n    Lit . n:N |- \"lit\" \"(\" n \")\" : Val;\n  }\n}\n";
+    let installed = elaborate_theory(with_ctor)
+        .map_err(|e| format!("{e:?}"))
+        .and_then(|l| install_theory(&l).map(|_| ()).map_err(|e| format!("{e:?}")));
+    assert!(
+        got.is_err() || installed.is_err(),
+        "a carrier sort with its own constructors must be refused, got {got:?} / {installed:?}"
+    );
+}

@@ -86,6 +86,15 @@ matches the same value at the ground position — e.g. `"ab"` at a `Scalar`
 (`Int` has no distinct carrier spelling — its carrier is a 64-bit integer; the
 alias `noadmit N = i64` names it. `Uri` has no carrier, so no alias form.)
 
+**Flag — the alias expectation holds only for the constructor-free form.** An
+alias stores the ground value only when the carrier sort is declared without
+its own productions (the `noadmit` form above). A carrier sort that declares
+its **own constructors** reuses a builtin carrier with a different meaning and
+is **refused at install** (same ruling as a ground-name redeclaration). So
+every alias row's "same stored bytes" expectation is conditional on the sort
+having no constructors; with constructors the expected result flips to an
+install refusal (test `a_carrier_sort_with_constructors_refused`).
+
 ## Step 3 — the six collections
 
 A collection in a term is typed `CT[f1r3lang-term]`; the six constructors are
