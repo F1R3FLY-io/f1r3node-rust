@@ -8,6 +8,7 @@ use super::cell::{cell_amount, make_cell};
 use super::channel::{wallet_channel_id_of, wallet_channel_of};
 use super::kind::TokenKind;
 use super::owner::WalletOwner;
+use super::rules::CreditRules;
 use super::{RevAmount, RevStackError};
 
 pub trait CellStore: Send + Sync {
@@ -74,9 +75,14 @@ impl RevStacks {
             return Ok(());
         }
         let (channel, id) = self.locate(owner);
-        let cell = make_cell(&channel, amount)?;
+        let rules = CreditRules::at(self.store.as_ref())?;
         let _guard = self.lock(&id);
-        self.store.put_datum(&channel, cell);
+        if rules == CreditRules::Combined {
+            let (count, total) = self.read_cells(&channel)?;
+            let total = total.checked_add(amount).ok_or(RevStackError::Overflow)?;
+            return self.rewrite(&channel, count, total);
+        }
+        self.store.put_datum(&channel, make_cell(&channel, amount)?);
         Ok(())
     }
 

@@ -2028,3 +2028,57 @@ async fn a_failed_run_pays_its_commitment_and_a_run_never_spends_more() {
         );
     }
 }
+
+#[tokio::test]
+async fn the_fee_wallets_keep_one_cell_over_many_blocks() {
+    use rholang::rust::interpreter::accounting::rev_stack::{wallet_channel, CellStore};
+
+    let (alice, bob, proposer) = (party(), party(), party());
+    let (rm, mut root) = shard(&[(&alice, 1_000_000)]).await;
+    let executor = EnvelopeExecutor::new(rm.clone(), 2);
+    let owners = [
+        alice.owner.clone(),
+        bob.owner.clone(),
+        proposer.owner.clone(),
+        compute_wallet_owner(),
+    ];
+    let mut credited = [RevAmount::ZERO; 2];
+    for n in 1..=5i64 {
+        let term = format!(
+            r#"new w(`rho:rev:wallet`), deployerId(`rho:system:deployerId`), out in {{
+                 w!("transfer", (*deployerId, "{}", 10), *out)
+               }}"#,
+            bob.address
+        );
+        let played = executor
+            .execute(
+                &root,
+                vec![envelope(&term, n, &alice, 5_000, 1)],
+                block_data(&proposer),
+            )
+            .await
+            .unwrap();
+        let again = replay(&executor, &root, &played, block_data(&proposer)).await;
+        assert_eq!(again.settled_root, played.settled_root);
+        for (total, credit) in credited.iter_mut().zip([
+            played.settlement.proposer_credit,
+            played.settlement.compute_credit,
+        ]) {
+            *total = total.checked_add(credit).unwrap();
+        }
+        root = played.settled_root.clone();
+        let cells = cells_at(&rm, &root).await.unwrap();
+        for owner in &owners {
+            assert_eq!(
+                cells.get_data(&wallet_channel(owner)).len(),
+                1,
+                "block {n}: a wallet holds more than one cell"
+            );
+        }
+    }
+    assert_eq!(balance(&rm, &root, &bob).await, 50);
+    for (owner, total) in owners[2..].iter().zip(credited) {
+        assert!(!total.is_zero());
+        assert_eq!(read_wallet_balance(&rm, &root, owner).await.unwrap(), total);
+    }
+}
