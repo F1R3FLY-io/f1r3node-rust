@@ -81,11 +81,9 @@ visited; its elements are counted as they are visited.
   out the walk stops there, as any other reduction does.
 - When an element fails, the elements before it and the failing one have
   been charged, and no more.
-- The top value V is not counted by this reading. **This is my reading of
-  TD-43** ("each element and each nested collection visited"); if a
-  nested collection is to be counted twice, once as an element and once
-  as a collection, or V itself is to be counted, the count changes and
-  nothing else.
+- The top value V is not counted. The manager confirmed this reading of
+  TD-43 on 2026-12-21: each value below the top once; a nested collection
+  once, as an element; the top value not at all.
 
 ## Bounds
 

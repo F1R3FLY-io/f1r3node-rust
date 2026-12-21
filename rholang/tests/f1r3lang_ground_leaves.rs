@@ -652,6 +652,37 @@ fn a_written_scalar_is_the_value_rholang_makes_of_its_text() {
 }
 
 #[test]
+fn a_text_that_makes_rholangs_compiler_panic_is_refused_by_its_text_and_kind() {
+    for written in ["1p65536", "1p4000000000"] {
+        let result = written_value("FixedPoint", written);
+        assert!(
+            matches!(&result, Err(why)
+                if why.contains(&format!("`{written}`")) && why.contains("FixedPoint")),
+            "{result:?}"
+        );
+    }
+    assert_eq!(
+        written_value("FixedPoint", "1p2"),
+        Ok(scalar_par(ExprInstance::GFixedPoint(GFixedPoint {
+            unscaled: vec![100],
+            scale: 2,
+        }))),
+        "the next value on the thread is read as before"
+    );
+    let lits = theory(LITS);
+    let filled = reflect_receive_pattern_with(
+        &lits,
+        &GroundTerm::new("Flag", vec![hole("#1")]),
+        &[],
+        &[slot("#1", "FixedPoint", "1p65536")],
+    );
+    assert!(
+        matches!(&filled, Err(why) if why.contains("`1p65536`") && why.contains("FixedPoint")),
+        "{filled:?}"
+    );
+}
+
+#[test]
 fn a_slot_is_filled_with_the_written_value_and_the_term_is_what_a_hole_would_store() {
     let lits = theory(LITS);
     let label = lits.label();

@@ -54,7 +54,7 @@ a term"; they pass unchanged. See open point 1.
 
 ## Tests
 
-`rholang/tests/f1r3lang_ground_leaves.rs`, 10 tests:
+`rholang/tests/f1r3lang_ground_leaves.rs`, 11 tests:
 
 - `golden_stored_bytes_for_each_scalar`: the bytes of `[Lit, ^gnd, v]` for
   16 values of the 13 kinds, under a fixed theory label, built with
@@ -122,7 +122,14 @@ interface and what is not wired. Two tests:
 `a_written_scalar_is_the_value_rholang_makes_of_its_text` (24 texts over
 the 15 kinds, 12 refusals) and
 `a_slot_is_filled_with_the_written_value_and_the_term_is_what_a_hole_would_store`.
-The rule "an integer label becomes `g_int`" is removed.
+The rule "an integer label becomes `g_int`" is removed. A third test,
+`a_text_that_makes_rholangs_compiler_panic_is_refused_by_its_text_and_kind`,
+covers CA-28 in the fill; `rholang/tests/fixed_point_scale_spec.rs` (3
+tests and 1 ignored, no feature needed) pins CA-28 in rholang's own
+compile.
+
+The confirmed reading of TD-43 is the one in
+`design/element-ground-check.md`: each value below the top once.
 
 ## The ground check on a collection's elements
 

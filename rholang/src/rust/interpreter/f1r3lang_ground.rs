@@ -341,6 +341,15 @@ pub struct WrittenScalar {
 }
 
 pub fn written_value(kind: &str, written: &str) -> Result<Par, String> {
+    match std::panic::catch_unwind(|| value_of_text(kind, written)) {
+        Ok(result) => result,
+        Err(_) => Err(format!(
+            "`{written}` is not a {kind}: rholang's compiler stopped on it"
+        )),
+    }
+}
+
+fn value_of_text(kind: &str, written: &str) -> Result<Par, String> {
     use crate::rust::interpreter::compiler::compiler::preprocess_floats;
     use crate::rust::interpreter::compiler::normalizer::ground_normalize_matcher::normalize_ground;
 

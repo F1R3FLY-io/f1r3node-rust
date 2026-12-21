@@ -131,6 +131,17 @@ a decoded integer or a unit.
 It does not call the compiler, because a compile inside a compile would
 pick up the thread's elaboration and seal the literal.
 
+**A text that makes rholang's parser or normalizer panic is a refusal.**
+`written_value` catches the panic and refuses with the text and the
+kind: "`1p65536` is not a FixedPoint: rholang's compiler stopped on it".
+Tested, and that the next value on the thread is read as before.
+
+**When it is wired** (rulings of 2026-12-21): the term comes from
+`dynamic_syntax_to_ground_term_with_slots` (mettail `L-driver` at
+`8bfcfeb6`), which takes the slot set and so admits a scalar written
+under a binder; and the five label rules that remain in the leaf rewrite
+are removed in the same commit, not before.
+
 **Not wired.** The node links mettail at `caba9e1`, whose parser has no
 slots. The fill is reached only by tests until the pin moves to the
 driver: then the theory check passes the driver's table to the entry.
@@ -160,7 +171,10 @@ same as rholang's.
 
 ## A literal that makes the compile panic: run
 
-For the found-issues sheet. Rholang's normalizer pads a fixed-point
+On the sheet as CA-28. Pinned in `rholang/tests/fixed_point_scale_spec.rs`:
+the panic at 65,536 and at four thousand million as `should_panic`, the
+stored bytes at three small scales, and the largest scale that compiles
+as an ignored test that prints its time. Rholang's normalizer pads a fixed-point
 fraction to the scale with a format width
 (`ground_normalize_matcher.rs`, line 202). `Compiler::source_to_adt` on
 the text alone, stable Rust 1.97.0, this two-core workspace:
