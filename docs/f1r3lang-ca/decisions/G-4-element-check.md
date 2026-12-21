@@ -157,14 +157,18 @@ value must fail the deploy when the value is not that kind of collection.
   six names: "`^collectionOfKind`: the argument is not the name of a
   collection kind", after the match step.
 
-### One point for a ruling
+### A stored term is not a `List`
 
-A term in its stored form is a list: its tag, its marker, its children.
-Because the test does not look at elements, **a stored term passes as a
-`List`**. To refuse it the test would have to read the head of the list.
-That is one element, at no further charge. It is not done, because the
-instruction is that the test does not look at elements. If a term must not
-fill a `List` hole, say so; it is a small change.
+Ruled 2026-12-21. A term in its stored form is a list: its tag, its marker,
+its children. The `List` test reads the head of the list. When the head is
+a bare name that reads as a term tag of a theory T, the value is refused:
+"a hole of the collection kind List was given a term of T". Any label
+counts, marked or reserved. The charge is the same 11 phlo.
+
+- A list whose first element is an ordinary unforgeable name passes.
+- A list with a term tag at a later position passes. Only the head is read.
+- A tuple that starts with a term tag is a tuple. The rule is for lists,
+  because only a list is a term's stored form.
 
 ### For Session S
 
@@ -178,8 +182,8 @@ value that `^collectionOfKind` gives back.
 
 ### Tests
 
-Unit tests in `collection_kind.rs`, 7. Reducer tests in
-`rholang/tests/collection_kind_spec.rs`, 7, each played and replayed with
+Unit tests in `collection_kind.rs`, 8. Reducer tests in
+`rholang/tests/collection_kind_spec.rs`, 9, each played and replayed with
 the error, the phlo spent and the list of charges compared:
 
 1. each of the six kinds passes unchanged for 11 phlo;
@@ -193,6 +197,10 @@ the error, the phlo spent and the list of charges compared:
 6. out of phlo at the match step, for a value that would pass and for one
    that would not;
 7. the name does not parse in source.
+8. a stored term, ground, not ground, or a reserved leaf, is refused as
+   `List` for 11 phlo and the error names its theory;
+9. a list whose first element is an ordinary name passes, and so does a
+   list with a term tag at the second place.
 
 A change that let any collection pass as any kind made 2 of the 7 reducer
 tests fail. It was reverted.

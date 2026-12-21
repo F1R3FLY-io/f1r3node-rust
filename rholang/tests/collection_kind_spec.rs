@@ -261,6 +261,49 @@ async fn the_elements_are_not_looked_at_and_cost_nothing() {
 }
 
 #[tokio::test]
+async fn a_stored_term_is_refused_as_a_list_and_its_theory_is_named() {
+    use mettail_rholang_codegen::{ground_marker_tag_par, reflected_tag_string};
+    use models::rust::rholang::implicits::GPrivateBuilder;
+
+    let tag = |label: &str| GPrivateBuilder::new_par_from_string(reflected_tag_string("thA", label));
+    let list = |ps: Vec<Par>| {
+        expr(ExprInstance::EListBody(EList {
+            ps,
+            ..Default::default()
+        }))
+    };
+    let message = not_of_kind("List", "a term of thA");
+    assert_eq!(message, "a hole of the collection kind List was given a term of thA");
+    for term in [
+        list(vec![tag("One"), ground_marker_tag_par("thA", true)]),
+        list(vec![tag("One"), ground_marker_tag_par("thA", false), int(1)]),
+        list(vec![tag("^dynamic-leaf"), int(1)]),
+    ] {
+        refuses(term, "List", message.clone()).await;
+    }
+}
+
+#[tokio::test]
+async fn a_list_whose_first_element_is_an_ordinary_name_passes() {
+    use mettail_rholang_codegen::reflected_tag_string;
+    use models::rust::rholang::implicits::GPrivateBuilder;
+
+    let name = Par::default().with_unforgeables(vec![GUnforgeable {
+        unf_instance: Some(UnfInstance::GPrivateBody(GPrivate { id: vec![1, 2, 3] })),
+    }]);
+    let list = |ps: Vec<Par>| {
+        expr(ExprInstance::EListBody(EList {
+            ps,
+            ..Default::default()
+        }))
+    };
+    passes(list(vec![name.clone(), int(1)]), "List").await;
+    passes(list(vec![name]), "List").await;
+    let tag = GPrivateBuilder::new_par_from_string(reflected_tag_string("thA", "One"));
+    passes(list(vec![int(1), tag]), "List").await;
+}
+
+#[tokio::test]
 async fn the_argument_is_one_name_of_a_kind() {
     let value = one_of_each()[0].2.clone();
     for arguments in [Vec::new(), vec![text("List"), text("List")]] {

@@ -55,6 +55,12 @@ fn bare_name(par: &Par) -> Option<String> {
     }
 }
 
+pub fn theory_of_term(elements: &[Par]) -> Option<String> {
+    let tag = bare_name(elements.first()?)?;
+    let (theory, _) = parse_reflected_tag(&tag)?;
+    Some(theory.to_string())
+}
+
 enum Children<'a> {
     Pars(std::slice::Iter<'a, Par>),
     Pairs(std::slice::Iter<'a, KeyValuePair>, Option<&'a Par>),

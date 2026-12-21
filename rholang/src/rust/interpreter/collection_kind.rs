@@ -69,12 +69,26 @@ pub fn call(value: Par, kind: &'static str) -> models::rhoapi::EMethod {
     }
 }
 
+pub fn term_of(theory: &str) -> String { format!("a term of {theory}") }
+
+fn theory_of_stored_term(value: &Par) -> Option<String> {
+    match only_expr(value)? {
+        ExprInstance::EListBody(list) => super::element_ground::theory_of_term(&list.ps),
+        _ => None,
+    }
+}
+
 pub fn check(value: &Par, kind: &Par) -> Result<(), InterpreterError> {
     let expected = kind_named(kind).ok_or_else(|| InterpreterError::ReduceError(not_a_kind()))?;
-    if kind_of(value) == Some(expected) {
-        Ok(())
-    } else {
-        Err(InterpreterError::ReduceError(not_of_kind(expected, &found(value))))
+    if kind_of(value) != Some(expected) {
+        return Err(InterpreterError::ReduceError(not_of_kind(expected, &found(value))));
+    }
+    match theory_of_stored_term(value) {
+        Some(theory) => Err(InterpreterError::ReduceError(not_of_kind(
+            expected,
+            &term_of(&theory),
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -220,6 +234,45 @@ pub(crate) mod tests {
             refusal(&list, "Set"),
             Some("a hole of the collection kind Set was given a list".to_string())
         );
+    }
+
+    #[test]
+    fn a_stored_term_is_not_a_list() {
+        use mettail_rholang_codegen::{ground_marker_tag_par, reflected_tag_string};
+        use models::rust::utils::new_gint_par;
+
+        let tag = |label: &str| {
+            models::rust::rholang::implicits::GPrivateBuilder::new_par_from_string(
+                reflected_tag_string("thA", label),
+            )
+        };
+        let list = |ps: Vec<Par>| {
+            expr(ExprInstance::EListBody(EList {
+                ps,
+                ..Default::default()
+            }))
+        };
+        let refused = Some("a hole of the collection kind List was given a term of thA".to_string());
+        let ground = list(vec![tag("One"), ground_marker_tag_par("thA", true)]);
+        let not_ground = list(vec![tag("One"), ground_marker_tag_par("thA", false)]);
+        let leaf = list(vec![tag("^dynamic-leaf"), new_gint_par(1, vec![], false)]);
+        let marker_first = list(vec![ground_marker_tag_par("thA", true), int(1)]);
+        for term in [ground, not_ground, leaf, marker_first] {
+            assert_eq!(refusal(&term, "List"), refused);
+        }
+
+        let name = Par::default().with_unforgeables(vec![GUnforgeable {
+            unf_instance: Some(UnfInstance::GPrivateBody(GPrivate { id: vec![1, 2, 3] })),
+        }]);
+        let text_name = models::rust::rholang::implicits::GPrivateBuilder::new_par_from_string("not a tag".to_string());
+        assert_eq!(refusal(&list(vec![name.clone(), int(1)]), "List"), None);
+        assert_eq!(refusal(&list(vec![text_name, int(1)]), "List"), None);
+        assert_eq!(refusal(&list(vec![int(1), tag("One")]), "List"), None);
+        let tuple = expr(ExprInstance::ETupleBody(ETuple {
+            ps: vec![tag("One"), ground_marker_tag_par("thA", true)],
+            ..Default::default()
+        }));
+        assert_eq!(refusal(&tuple, "Tuple"), None);
     }
 
     #[test]
