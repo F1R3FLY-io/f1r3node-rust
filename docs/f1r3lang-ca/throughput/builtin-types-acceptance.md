@@ -151,6 +151,54 @@ Intended behaviours; where the candidate already produces them they are PASS.
   that is not ground (e.g. taken from under a binder) placed in a collection
   fails the deploy with an error.
 
+## Rulings since d8a3b15e2 (executable in f1r3lang_ground_acceptance.rs)
+
+**Install refusals** (D, G-4-ground-refusal `c2e21248`), each a fixed text after
+`ground-sort-redeclared: `:
+- a ground name redeclared with its own constructors — `sort Bool is the ground
+  type Bool; production BFalse constructs it`;
+- a carrier alias given a constructor — `sort Nat is the ground type BigInt;
+  production Zero constructs it`;
+- a ground name with another carrier — `sort Bool has the name of a ground type
+  and another carrier`;
+- a reserved name — `sort Int64 is reserved for a ground type` (`Int64` reads as
+  `Int`). The tests assert the exact text, not `is_err()`.
+
+**The sign rule** (TD-41, gate B). The token carries the sign: a signed literal
+with a space after the sign is not a literal. In a ground `Int` position `-7` is
+the literal `-7`. In a theory with its **own** minus: with an infix minus `7-1`,
+`7 -1` and `7 - 1` all subtract while `7 (-1)` gives the literal; with a prefix
+minus `-7` and `(-7)` are the operator applied to `7` while `int(-7)` gives the
+literal. (The plain-position cases are tested; the own-operator cases are
+documented pending B's operator grammar.)
+
+**Collections as written** (TD-45, gate B): `[1,]` is read; `(1)`, `{1}` and `()`
+as an element are refused; `[a ...rest]` is not read.
+
+**An element taken out of a collection** (TD-42, gate S): bound at
+`F1r3langTerm` it may fill a hole; sent on an untyped channel it is refused under
+rule 5.
+
+**A process mentioning a typed channel** (CA-29, gate S): bound by `match` or
+`let` and sent on an untyped channel, refused under rule 5 (mirrors S's two
+failing cases on F-typed-channel-leaves `c3276875`).
+
+**A scalar under a binder** (gate B, R): a number inside a binder's body
+(`lam x . 7` in a small lambda theory with an `Int` position) is accepted and
+stores the same bytes as the value through a hole.
+
+**Run-time checks** (TD-43/TD-44, gate Q):
+- a wrong-typed value in a ground-sorted hole fails the deploy with an error
+  that names the expected and found kinds; charge is 10 phlo plus one match
+  (tested for the error text; the phlo is documented, not asserted);
+- a collection with a non-ground theory term as an element fails the deploy;
+  charge is 10 phlo plus one match per value visited below the top. By that
+  formula a flat list of 3 scalars `[1,2,3]` is 10 + 3 = **13**, and a list
+  holding one nested list of 2 `[[1,2]]` is 10 + (1 nested list + 2 scalars) =
+  **13**. (D flags in element-ground-check.md that the exact count is TD-44's to
+  settle — whether the top or a nested collection is counted twice — so the phlo
+  is documented here, not pinned as a test, until Q's cost readout lands.)
+
 ## Count
 
 **22** ground types (rows 1–22): 15 scalars (`Int` and `g_big_int`/`BigInt`

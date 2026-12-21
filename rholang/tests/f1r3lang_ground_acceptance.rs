@@ -20,9 +20,11 @@ use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::Par;
 use rholang::rust::interpreter::accounting::costs::Cost;
+use rholang::rust::interpreter::compiler::compiler::Compiler;
+use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, parse_term_template, reflect_stored_value,
-    template_ground_term, ReflectionAllowance, RuntimeTemplatePiece,
+    template_ground_term, theory_install_outcome, ReflectionAllowance, RuntimeTemplatePiece,
 };
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
@@ -171,22 +173,134 @@ refused!(e_bare_int_at_int32, "", "Int32", "7", "B: a literal's kind comes from 
 // Int and BigInt do not widen: a plain int literal at a BigInt position is refused.
 refused!(e_int_at_bigint_no_widening, "", "BigInt", "7", "B: no widening between Int and BigInt");
 
-// A theory that redeclares a ground type's name with its OWN constructors is
-// refused at install (different meaning, no shadowing).
-#[test]
-#[ignore = "D: refuse a ground-name redeclaration with its own constructors"]
-fn e_redeclare_ground_name_refused() {
-    let src = "Theory T() {\n  Types { Bool; }\n  Exports { Bool; }\n  \
-               Terms {\n    BTrue . |- \"yes\" : Bool;\n  }\n}\n";
-    let got = elaborate_theory(src)
-        .map_err(|e| format!("{e:?}"))
-        .and_then(|l| install_theory(&l).map(|_| ()).map_err(|e| format!("{e:?}")));
-    assert!(got.is_err(), "redeclaring Bool with own constructors must be refused, got {got:?}");
+// Install refusals have fixed texts, each after `ground-sort-redeclared: `
+// (D, f1r3lang-ca/G-4-ground-refusal c2e21248). A `T` theory with the extra
+// Types and Terms text, installed.
+fn ground_refusal(types: &str, terms: &str) -> String {
+    let src = format!(
+        "Theory T() {{ Types {{ E; {types} }} Exports {{ E; }} Terms {{ Z . |- \"z\" : E;\n{terms} }} }}"
+    );
+    theory_install_outcome("T", src.as_bytes()).expect_err("the install is refused")
 }
 
-// A wrong-typed value in a ground-sorted hole fails the deploy with an error.
-// (Probed as a reflect-time refusal: a bool literal at an Int position.)
-refused!(e_wrong_type_in_int_hole, "", "Int", "true", "B/S: wrong-typed value in a ground-sorted hole is a deploy error");
+// A ground type's name redeclared with its own constructors: text (c).
+#[test]
+#[ignore = "D: install refusal for a ground-name redeclaration with its own constructors"]
+fn e_redeclare_ground_name_refused() {
+    let e = ground_refusal(
+        "noadmit Bool = bool;",
+        "    BFalse . |- \"no\" : Bool;\n    BTrue . |- \"yes\" : Bool;\n",
+    );
+    assert_eq!(e, "ground-sort-redeclared: sort Bool is the ground type Bool; production BFalse constructs it");
+}
+
+// A carrier alias given its own constructor: text (c), naming the ground type.
+#[test]
+#[ignore = "D: install refusal for constructors on a carrier sort"]
+fn a_carrier_sort_with_constructors_refused() {
+    let e = ground_refusal("noadmit Nat = BigInt;", "    Zero . |- \"zero\" : Nat;\n");
+    assert_eq!(e, "ground-sort-redeclared: sort Nat is the ground type BigInt; production Zero constructs it");
+}
+
+// A ground type's name given another carrier: text (b).
+#[test]
+#[ignore = "D: install refusal for a ground name with another carrier"]
+fn e_ground_name_another_carrier_refused() {
+    let e = ground_refusal("noadmit Bool = String;", "");
+    assert_eq!(e, "ground-sort-redeclared: sort Bool has the name of a ground type and another carrier");
+}
+
+// A reserved ground-type name: text (a). `Int64` reads as `Int`.
+#[test]
+#[ignore = "D: install refusal for a reserved ground-type name (Int64 reads as Int)"]
+fn e_reserved_name_int64_refused() {
+    let e = ground_refusal("noadmit Int64;", "");
+    assert_eq!(e, "ground-sort-redeclared: sort Int64 is reserved for a ground type");
+}
+
+// A wrong-typed value in a ground-sorted hole fails the deploy with an error
+// that NAMES the expected and found kinds (TD-43/44, gate Q). A bool literal
+// at an Int position: the refusal must name both Int and Bool, and must not be
+// the sort-unavailable or lexer error.
+#[test]
+#[ignore = "Q: wrong-typed value in a ground-sorted hole names expected and found kinds"]
+fn e_wrong_type_in_int_hole_names_kinds() {
+    let e = reflect_at("", "Int", "true").expect_err("a wrong-typed value must be refused");
+    assert!(!e.contains("undeclared-category") && !e.contains("Parse(Lex"), "wrong reason: {e}");
+    assert!(e.contains("Int") && e.contains("Bool"), "the refusal must name expected Int and found Bool; got {e}");
+}
+
+// ---- rule-number refusals (source_to_adt), gate S --------------------------
+fn rule(source: &str) -> Option<u8> {
+    match Compiler::source_to_adt(source) {
+        Err(InterpreterError::SortError { rule, .. }) => Some(rule),
+        _ => None,
+    }
+}
+
+// CA-29 (gate S): a process mentioning a typed channel, bound by match or by
+// let and then sent on an untyped channel, is refused under rule 5. Mirrors S's
+// two failing cases on f1r3lang-ca/F-typed-channel-leaves c3276875.
+#[test]
+#[ignore = "S: CA-29 rule-5 for a match-bound process mentioning a typed channel"]
+fn ca29_match_bound_process_refused_rule5() {
+    assert_eq!(rule("new s : T, c in { match {s!(T:X`a`)} { p => c!(p) } }"), Some(5));
+}
+#[test]
+#[ignore = "S: CA-29 rule-5 for a let-bound process mentioning a typed channel"]
+fn ca29_let_bound_process_refused_rule5() {
+    assert_eq!(rule("new s : T, c in { let p = { s!(T:X`a`) } in { c!(p) } }"), Some(5));
+}
+
+// TD-42 (gate S): an element taken out of a collection, sent on an untyped
+// channel, is refused under rule 5 (it is a theory term; it may only fill a
+// hole or travel on a typed channel).
+#[test]
+#[ignore = "S: TD-42 rule-5 for a collection element sent on an untyped channel"]
+fn td42_element_on_untyped_channel_refused_rule5() {
+    assert_eq!(
+        rule("new s : L, c in { for (@L:List`[${x}]` <- s) { c!(x) } }"),
+        Some(5)
+    );
+}
+
+// ---- TD-45: collections as written (gate B) --------------------------------
+// `[1,]` is read.
+stores!(td45_trailing_comma_list, "", "List", "[1,]", ExprInstance::EListBody(_), "B: collections as written (TD-45)");
+// `(1)`, `{1}` and `()` as an element are refused.
+refused!(td45_paren_element_refused, "", "List", "[(1)]", "B: collections as written (TD-45)");
+refused!(td45_brace_element_refused, "", "List", "[{1}]", "B: collections as written (TD-45)");
+refused!(td45_unit_element_refused, "", "List", "[()]", "B: collections as written (TD-45)");
+// `[a ...rest]` is not read.
+refused!(td45_rest_pattern_not_read, "", "List", "[a ...rest]", "B: collections as written (TD-45)");
+
+// ---- TD-41: the sign rule (gate B) -----------------------------------------
+// In a ground Int position `-7` is the literal -7 (the token carries the sign).
+stores!(td41_negative_literal, "", "Int", "-7", ExprInstance::GInt(_), "B: the sign rule (TD-41)");
+// A sign with a space after it is not a literal (`ground-types.md` §10).
+refused!(td41_signed_with_space_not_literal, "", "Int", "- 7", "B: the sign rule (TD-41)");
+
+// ---- a scalar under a binder (gate B, R) -----------------------------------
+// A number inside a binder's body survives: a small lambda theory with an Int
+// position stores the GInt that is written under the binder.
+#[test]
+#[ignore = "B,R: a scalar under a binder stores the same bytes as through a hole"]
+fn s_scalar_under_binder() {
+    let types = "";
+    let src = format!(
+        "Theory T() {{\n  Types {{ Val; }}\n  Exports {{ Val; }}\n  Terms {{\n    \
+         Lam . ^x.b:[Int -> Val] |- \"lam\" x \".\" b : Val;\n  }}\n}}\n"
+    );
+    let _ = types;
+    let theory = install_theory(&elaborate_theory(&src).expect("lambda-with-Int elaborates"))
+        .expect("installs");
+    let cat = category(&theory, "Val").expect("Val");
+    let pieces = [RuntimeTemplatePiece::Text("lam x . 7".to_string())];
+    let parse = parse_term_template(&theory, cat, &pieces, &[]).expect("lam x . 7 parses");
+    let (term, _) = template_ground_term(&theory, &parse, &BTreeMap::new(), GENEROUS).expect("grounds");
+    let par = reflect_stored_value(&theory, &term);
+    assert!(has(&par, &|i| matches!(i, ExprInstance::GInt(_))), "the number under the binder survives: {par:?}");
+}
 
 // ---- runtime harness (for the typed-channel behaviours) --------------------
 
@@ -259,22 +373,3 @@ async fn e_bare_ground_value_whole_term_refused() {
     );
 }
 
-// A carrier sort that declares its OWN constructors (not a bare `noadmit`
-// alias) reuses a builtin carrier with a different meaning, and is refused at
-// install — so an alias row's "stores the ground value" expectation holds only
-// for the constructor-free `noadmit` form.
-#[test]
-#[ignore = "D: install refusal for constructors on a carrier sort"]
-fn a_carrier_sort_with_constructors_refused() {
-    // A carrier sort `N = BigInt` given its OWN production `Mk`. The refusal
-    // must be at install, and must name the sort N — not the reflect of a
-    // literal that fails to lex.
-    let with_ctor = "Theory T() {\n  Types { Val; N = BigInt; }\n  Exports { Val; }\n  \
-                     Terms {\n    Mk . |- \"mk\" : N;\n    Lit . n:N |- \"lit\" \"(\" n \")\" : Val;\n  }\n}\n";
-    let language = elaborate_theory(with_ctor).expect("the theory elaborates");
-    let e = install_theory(&language)
-        .map(|_| ())
-        .map_err(|e| format!("{e:?}"))
-        .expect_err("a carrier sort with its own constructors must be refused at install");
-    assert!(e.contains("N"), "the install refusal must name the sort N; got {e}");
-}
