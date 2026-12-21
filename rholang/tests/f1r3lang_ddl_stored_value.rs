@@ -530,7 +530,7 @@ Theory Frames() {
   Types {
     noadmit Pattern;
     noadmit NFrames;
-    noadmit Flag = bool;
+    noadmit Flag;
   }
   Terms {
     PEpsilon . |- "()" : Pattern;
