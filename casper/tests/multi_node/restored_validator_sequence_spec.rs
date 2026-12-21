@@ -2650,7 +2650,7 @@ async fn a_restore_fetches_a_pair_s_lines_down_to_where_they_meet_before_landing
             .get(hash)
             .expect("store")
             .expect("held");
-        downloads = downloads.record_line(hash.clone(), step(&block));
+        downloads.record_line(hash.clone(), step(&block));
     }
     let mut height_map = window.clone();
     let mut fetched = Vec::new();
@@ -2669,7 +2669,7 @@ async fn a_restore_fetches_a_pair_s_lines_down_to_where_they_meet_before_landing
             .entry(block.body.state.block_number)
             .or_default()
             .insert(hash.clone());
-        downloads = downloads.record_line(hash.clone(), step(&block));
+        downloads.record_line(hash.clone(), step(&block));
         fetched.push(hash);
     }
     assert_eq!(

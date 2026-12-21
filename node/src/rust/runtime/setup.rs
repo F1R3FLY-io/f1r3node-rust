@@ -816,7 +816,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             Arc::new(runtime_manager.clone()),
             estimator.clone(),
             // Explicit parameters
-            ingest,
+            ingest.clone(),
             conf.casper.clone(),
             signing_record,
             !conf.protocol_client.disable_lfs,
@@ -1039,6 +1039,8 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
         let transport_layer_clone = transport_layer.clone();
         let rp_connections_clone = rp_connections.clone();
         let rp_conf_cell_clone = rp_conf_cell.clone();
+        let ingest_clone = ingest.clone();
+        let casper_launch_clone = casper_launch.clone();
         let fork_choice_check_interval = conf.casper.fork_choice_check_if_stale_interval;
         let fork_choice_stale_threshold = conf.casper.fork_choice_stale_threshold;
 
@@ -1047,6 +1049,8 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             let transport_layer = transport_layer_clone.clone();
             let rp_connections = rp_connections_clone.clone();
             let rp_conf_cell = rp_conf_cell_clone.clone();
+            let ingest = ingest_clone.clone();
+            let casper_launch = casper_launch_clone.clone();
 
             Box::pin(async move {
                 // Sleep first
@@ -1056,6 +1060,18 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                 let rp_conf = rp_conf_cell
                     .read()
                     .map_err(|e| CasperError::Other(e.to_string()))?;
+
+                if casper::rust::engine::running::sync_state_if_below_horizon(
+                    &engine_cell,
+                    &ingest,
+                    casper_launch.as_ref(),
+                    &transport_layer,
+                    &rp_conf,
+                )
+                .await?
+                {
+                    return Ok(());
+                }
 
                 debug!(stale_threshold = ?fork_choice_stale_threshold, "Checking fork choice staleness");
                 // Call the standalone function

@@ -669,14 +669,14 @@ mod tests {
             }
         }
 
-        /// `stale_view_floor` must return the lowest floor the pass could
+        /// `lowest_citable_floor` must return the lowest floor the pass could
         /// anchor on. Every signed active validator pulls the anchor down to
         /// its cached view floor, and the local LFB is the ceiling. A
         /// placeholder slot (no own testimony) cannot pull the anchor
         /// anywhere — it is filtered out by the same `own_testimony` rule
         /// `active_latest` entries use.
         #[test]
-        fn stale_view_floor_minimizes_across_every_signed_latest(
+        fn lowest_citable_floor_minimizes_across_every_signed_latest(
             local in 0u8..=TOP,
             a_floor in 0u8..=TOP,
             b_floor in 0u8..=TOP,
@@ -697,8 +697,8 @@ mod tests {
             ]
             .into_iter()
             .collect();
-            let result = super::job::stale_view_floor(&dag, local_floor, &active)
-                .expect("stale_view_floor");
+            let result = super::job::lowest_citable_floor(&dag, local_floor, &active)
+                .expect("lowest_citable_floor");
             let expected = (local as i64)
                 .min(a_floor as i64)
                 .min(b_floor as i64);

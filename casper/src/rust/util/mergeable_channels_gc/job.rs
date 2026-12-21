@@ -90,46 +90,85 @@ fn cached_floor(dag: &KeyValueDagRepresentation) -> Result<Option<Floor>, KvStor
     Ok(Some(Floor { hash, block_number }))
 }
 
-/// Floor anchor for a body-GC pass: the lower of the local LFB floor and the
-/// floors of every signed active validator's latest message.
+/// Floor anchor for a body-GC pass: the lowest floor among the local LFB
+/// floor and every block an active validator's next block can cite.
 ///
-/// `compute_parents_post_state` validates a block from that block's frozen
-/// view, so the settled-sig and prior-rejection walks it runs read bodies
-/// down to `block_floor - deploy_lifespan`. For a block proposed from a stale
-/// view, `block_floor` is well below the local LFB. Anchoring body-GC on the
-/// local LFB — the tip of the running chain's finality — misses that: a
-/// restarted validator whose view snapshot is old proposes a block whose
-/// validation reads bodies below the local LFB's deploy-lifespan window, and
-/// every peer that pruned to the local LFB panics. Taking the minimum across
-/// each active validator's cached floor pulls the anchor down to the most
-/// stale view the chain still accepts, so the depth clause in
-/// `reaches_ancestor_check` admits exactly the body range every active
-/// validator's next block can still walk.
+/// Validating a block reads bodies down to `floor - deploy_lifespan` for each
+/// of its settled floors, and those include every parent's own floor. A
+/// parent's floor trails its height by the finality lag when it was proposed,
+/// so no height margin bounds it. What bounds it is the justification: an
+/// active validator's next block cites, for each sender, a block at or above
+/// the one its latest message justifies, because its view only grows and
+/// `justification_regressions` rejects a regressed justification. The anchor
+/// therefore takes each active latest message, each block it justifies, and
+/// every block of a justified sender from the lowest justified one up to
+/// that sender's latest.
 ///
-/// Placeholder slots (a bonded validator that has never proposed) fail
-/// `own_testimony` and are skipped; their slot is the genesis hash, which
-/// would otherwise anchor the pass at genesis and freeze body-GC forever.
-pub(super) fn stale_view_floor(
+/// A block this node does not hold, or holds without a cached floor, is
+/// skipped: a restore discards a floor that names history it did not
+/// download, so either way the reads lie below what this node holds and no
+/// retention can serve them.
+///
+/// Placeholder slots (a bonded validator that has never proposed) hold the
+/// genesis hash under another sender and are skipped, so they cannot anchor
+/// the pass at genesis and freeze body-GC forever.
+pub(super) fn lowest_citable_floor(
     dag: &KeyValueDagRepresentation,
     local_floor: Floor,
     active_latest: &HashMap<Validator, BlockHash>,
 ) -> Result<Floor, KvStoreError> {
     let mut lowest = local_floor;
+    let mut lowest_justified: HashMap<Validator, i32> = HashMap::new();
     for (validator, hash) in active_latest {
-        if dag.own_testimony(validator, hash)?.is_some() {
-            let Some(floor_hash) = dag.get_cached_floor(hash)? else {
+        let Some(latest) = dag.own_testimony(validator, hash)? else {
+            continue;
+        };
+        lower_to_floor_of(dag, hash, &mut lowest)?;
+        for justification in &latest.justifications {
+            let Some(justified) =
+                dag.own_testimony(&justification.validator, &justification.latest_block_hash)?
+            else {
                 continue;
             };
-            let floor_number = dag.block_number_unsafe(&floor_hash)?;
-            if floor_number < lowest.block_number {
-                lowest = Floor {
-                    hash: floor_hash,
-                    block_number: floor_number,
-                };
+            lower_to_floor_of(dag, &justification.latest_block_hash, &mut lowest)?;
+            lowest_justified
+                .entry(justification.validator.clone())
+                .and_modify(|sequence| *sequence = (*sequence).min(justified.sequence_number))
+                .or_insert(justified.sequence_number);
+        }
+    }
+    for (sender, from_sequence) in lowest_justified {
+        let mut cursor = dag.latest_message_hash(&sender);
+        while let Some(hash) = cursor {
+            let Some(block) = dag.own_testimony(&sender, &hash)? else {
+                break;
+            };
+            if block.sequence_number < from_sequence {
+                break;
             }
+            lower_to_floor_of(dag, &hash, &mut lowest)?;
+            cursor = dag.self_justification(&hash)?;
         }
     }
     Ok(lowest)
+}
+
+fn lower_to_floor_of(
+    dag: &KeyValueDagRepresentation,
+    block_hash: &BlockHash,
+    lowest: &mut Floor,
+) -> Result<(), KvStoreError> {
+    let Some(floor_hash) = dag.get_cached_floor(block_hash)? else {
+        return Ok(());
+    };
+    let block_number = dag.block_number_unsafe(&floor_hash)?;
+    if block_number < lowest.block_number {
+        *lowest = Floor {
+            hash: floor_hash,
+            block_number,
+        };
+    }
+    Ok(())
 }
 
 /// A pre-pass peek at the floor to drive the async active-validator filter
@@ -177,13 +216,13 @@ fn start_pass(
     } else {
         citation_depth
     };
-    // Body-GC anchors on the lowest view floor any active validator still
-    // carries, not on the local LFB. See `stale_view_floor` for the
+    // Body-GC anchors on the lowest floor a block this node may still judge
+    // can cite, not on the local LFB. See `lowest_citable_floor` for the
     // derivation. Mergeable-only passes keep the local LFB — merges run
     // against the local view and do not reach into stale validators'
     // deploy-lifespan windows.
     let floor = if conf.enable_block_store_gc {
-        stale_view_floor(&preliminary, floor, &active_latest)?
+        lowest_citable_floor(&preliminary, floor, &active_latest)?
     } else {
         floor
     };
@@ -194,7 +233,7 @@ fn start_pass(
         return Ok(None);
     };
     let floor = if conf.enable_block_store_gc {
-        stale_view_floor(&dag, fresh_local_floor, &active_latest)?
+        lowest_citable_floor(&dag, fresh_local_floor, &active_latest)?
     } else {
         fresh_local_floor
     };
