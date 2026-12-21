@@ -1,4 +1,4 @@
-# G-4: the element ground check as a reducer primitive
+# G-4: the element ground check and the scalar kind test as reducer primitives
 
 Session Q, 21 December 2026, on `f1r3lang-ca/G-4-element-check`, cut from
 `f1r3lang-ca/G-1-ground-leaves` at `7e012660d`. It builds the primitive that
@@ -39,10 +39,9 @@ Each can be changed without changing the others.
    (`rholang-tree-sitter/grammar.js` at the pinned `360a286`), and the test
    `the_name_is_not_one_a_source_program_can_write` gives the parser a call
    by this name and sees it refused. The `^` is the mark mettail already
-   uses for labels that are not a user's (`^gnd`, `^nog`). The second
-   parser, the one a deploy's language field selects, was not read. The
-   primitive does not rely on being unreachable: it is safe for any deploy
-   to call.
+   uses for labels that are not a user's (`^gnd`, `^nog`). For the second
+   parser see "The second parser" below. The primitive does not rely on
+   being unreachable: it is safe for any deploy to call.
 2. **The schedule entry is one match step**, `match_steps_cost(1)`, which
    is 1 phlo. The schedule has no entry named a simple-pattern match. Its
    comment says a match step is a pattern level or an element a split
@@ -50,17 +49,14 @@ Each can be changed without changing the others.
    of evaluating a `match` process and was not taken.
 3. **The call itself is also charged, as every method call is.** The
    reducer charges `method_call_cost`, 10 phlo, before any method runs.
-   This primitive is left on that path. So one use costs 10 phlo and then
-   1 for each value visited below the top. TD-43 names only the visits.
-   **This needs a ruling.** If the 10 is not wanted, the call must be
-   taken off the common method path, and a call on a value that is not a
-   collection would then cost nothing.
+   **Ruled (TD-44):** the primitive stays on the common method path. One
+   use costs 10 phlo for the call and 1 for each value visited below the
+   top.
 4. **A path map is walked as its stored list.** The stored form,
    `EPathMap`, is one list of values. It has no separate path and value.
    Each stored value is visited in stored order, and one that is a
-   collection is walked. The specification says "each path and then its
-   value"; if the stored form is meant to be read another way, the count
-   for a path map changes.
+   collection is walked. The manager confirmed this reading on
+   2026-12-21.
 5. **A map entry is its key and then its value**, in stored order, as
    specified.
 6. **A list with a remainder or the connective flag is not treated
@@ -115,7 +111,127 @@ Limits of the tests:
 
 ## Open
 
-- The ruling on the method-call charge (decision 3).
-- Session R's reading of a path map (decision 4).
 - Whether a zipper can hold a term that should be tested. It is passed
   whole, as specified.
+
+## The second parser
+
+The question was whether the parser that a deploy's language field selects
+can write `^elementGround`. On this branch no such parser is selected.
+
+- The deploy message has a field `language` (`CasperMessage.proto`, field
+  12, "rholang or metta"). No Rust code in `models`, `casper`, `node` or
+  `rholang` reads it. The only other `language` is in the REPL's request
+  and the command line, and the REPL service does not read it.
+- Every path from source text to a term goes through
+  `compiler.rs`, `source_to_adt_with_normalizer_env`, which uses
+  `rholang_parser::RholangParser`. Its callers are the casper runtime, the
+  v6 executor, the interpreter, the REPL, the web API and the language
+  server.
+- A method name gets into a term in two places only: the method
+  normalizer, which copies the name the rholang parser read, and the
+  theory check, which writes the fixed names `slice` and `get`.
+- The other readers of user text do not make method calls. The theory
+  declaration parser makes a theory. A theory's term parser makes terms.
+  The fill of a scalar slot (`f1r3lang_ground::written_value`) uses the
+  same rholang parser. The term parser was not read from end to end; the
+  statement rests on the two places above.
+
+So neither name can be written by a deploy today. If a second parser for
+deploys is added, its token for a method name must be checked against the
+`^`. The test `neither_name_is_one_a_source_program_can_write` gives the
+rholang parser four forms of a call for each name and sees each refused.
+
+## The scalar kind test, `^scalarOfKind`
+
+It replaces the form
+`[x].nth({true: 0, false: 1}.get(x matches G))` for a hole at a scalar
+sort. Ruled: the standard 10 phlo for the call and one match step, no new
+schedule entry.
+
+**For Session S: the call.** A method call on the value with one
+argument, a string that is one of the 15 names in
+`f1r3lang_ground::SCALAR_SORTS`:
+
+```
+EMethod { method_name: "^scalarOfKind", target: x, arguments: [GString("Int")] }
+```
+
+The names are `Bool`, `Int`, `String`, `Uri`, `ByteArray`, `Int32`,
+`UInt8`, `UInt16`, `UInt32`, `UInt64`, `BigInt`, `BigRat`, `FixedPoint`,
+`Float64`, `Float32`. The constant is `scalar_kind::METHOD`. The result is
+the value, the same `Par`, so the call can stand where `x` stood.
+
+- **What passes.** A value that is one scalar and nothing else, of the
+  kind named: `f1r3lang_ground::scalar` and `sort_of`. A fixed-point
+  number passes as `FixedPoint` at any scale.
+- **What fails, and the text.** A value of another kind:
+  "a hole of the scalar kind Int was given a value of the kind String".
+  A value that is not a scalar: the same with "a list", "a tuple", "a
+  set", "a map", "a path map", "a zipper", "an unforgeable name", "a
+  process", "the empty process" or "an expression that is not a scalar".
+  `scalar_kind::not_of_kind(expected, found)` makes the text.
+- **A wrong argument.** An argument that is not one of the 15 names fails
+  the deploy with "^scalarOfKind: the argument is not the name of a scalar
+  kind". The wrong number of arguments fails as it does for any method.
+- **The charge.** 10 phlo for the call, by the common path, then 1 match
+  step, taken before the argument or the value is looked at. A test sees
+  that a send with the call costs 11 phlo more than the same send without
+  it, for each of the 15 kinds.
+- **The alias.** The primitive takes a kind, not a sort. A sort of another
+  name is tested as the kind of its carrier, and the caller gives that
+  kind. `scalar_kind::kind_of_sort(sort, carrier)` gives it: the sort's own
+  name when that is one of the 15, else `Bool`, `String` or `ByteArray` for
+  a Boolean, string or bytes carrier, else nothing. This is the same
+  mapping as `standing` in the theory check on
+  `f1r3lang-ca/ground-integration`. The integer, rational, fixed-point and
+  float carriers give nothing, because each has more than one rho kind;
+  that is the theory check's rule and is not changed here. A sort's own
+  name, such as `Flag`, is not a kind and is refused as a wrong argument.
+
+Where it is: `rholang/src/rust/interpreter/scalar_kind.rs`, one entry and
+one method in `reduce.rs`, and `rholang/tests/scalar_kind_spec.rs`. All are
+behind `f1r3lang-ddl`. Nothing calls it yet.
+
+### Tests
+
+Unit tests in `scalar_kind.rs`, 6: each of the 15 sample values against
+each of the 15 kinds (it passes as its own and is refused as the other 14,
+with both kinds in the text); fixed point at four scales; values that are
+not scalars; the alias mapping; names that are not kinds.
+
+Reducer tests in `scalar_kind_spec.rs`, 7. Each run is played, then
+replayed from play's log, and the error, the phlo spent and the list of
+charges are compared.
+
+| Test | What it shows |
+| --- | --- |
+| `each_of_the_fifteen_kinds_passes_unchanged_for_eleven_phlo` | each kind passes; the value out equals the value sent with no call, byte for byte; one method call of 10 and one match step of 1; 11 phlo more than without |
+| `a_value_of_another_kind_is_refused_and_both_kinds_are_named` | each sample as the next kind, and `Int` as six other integer kinds |
+| `what_is_not_a_scalar_is_refused_and_named` | a list, a name, the empty process |
+| `a_sort_of_another_name_tests_as_the_kind_of_its_carrier` | a sort `Flag` with a Boolean carrier tests as `Bool`; `Flag` itself is not a kind |
+| `the_argument_is_one_name_of_a_kind` | no argument, two arguments, an argument that is not a string |
+| `out_of_phlo_at_the_match_step_stops_before_the_value_is_looked_at` | with phlo for the call only, the deploy runs out of phlo whether the value is right or wrong |
+| `neither_name_is_one_a_source_program_can_write` | the rholang parser refuses both names |
+
+One check that the tests can fail: with the comparison of kinds replaced
+by "any scalar", two of the seven reducer tests failed. The change was
+reverted.
+
+### What was run for the second primitive
+
+With `f1r3lang-ddl`: the unit tests of both modules, 16 passed;
+`scalar_kind_spec` 7; `element_ground_check_spec` 10; `seal_record_spec`
+20; `guard_seal_spec` 17; `guard_replay_spec` 16. With the feature off:
+`cargo check -p rholang` builds, and the last three pass with the same
+counts. Not run: the rest of the `rholang` tests, any `casper` test, and
+the node.
+
+### Limits
+
+- The samples are one value of each kind. The test does not look at the
+  value, only at its kind, so the limits of a kind (an unsigned value
+  above its width, say) are not tested here.
+- It was not compared with the form it replaces: that form is not on this
+  branch. Session S should run its own tests of the old form against the
+  new call.
