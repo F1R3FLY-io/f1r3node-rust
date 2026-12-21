@@ -593,14 +593,16 @@ pub fn stored_value(
     let mut tests = Vec::new();
     for (name, _) in &reflected.hole_bindings {
         let sort = parsed.sorts.get(name);
-        scalars.push(sort.is_some_and(|sort| {
-            crate::rust::interpreter::f1r3lang_ddl::is_ground_sort(&parsed.theory, sort)
-        }));
-        tests.push(
-            sort.and_then(|sort| scalar_sort(&parsed.theory, sort))
-                .filter(|_| !term_bound.contains(name))
-                ,
+        let test = sort.and_then(|sort| hole_test(&parsed.theory, sort)).filter(|test| {
+            !matches!(test, HoleTest::Scalar(_)) || !term_bound.contains(name)
+        });
+        scalars.push(
+            matches!(test, Some(HoleTest::Element | HoleTest::Collection(_)))
+                || sort.is_some_and(|sort| {
+                    crate::rust::interpreter::f1r3lang_ddl::is_ground_sort(&parsed.theory, sort)
+                }),
         );
+        tests.push(test);
         indices.push(variable(name).ok_or_else(|| {
             error(
                 term.selector.name,
@@ -626,8 +628,26 @@ pub fn stored_value(
 enum Standing {
     Scalar(&'static str),
     Process,
+    Element,
+    Collection(&'static str),
     OtherGround,
     OfTheTheory,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoleTest {
+    Scalar(&'static str),
+    Element,
+    Collection(&'static str),
+}
+
+fn hole_test(theory: &InstalledTheory, sort: &str) -> Option<HoleTest> {
+    match standing(theory, sort) {
+        Standing::Scalar(name) => Some(HoleTest::Scalar(name)),
+        Standing::Element => Some(HoleTest::Element),
+        Standing::Collection(kind) => Some(HoleTest::Collection(kind)),
+        _ => None,
+    }
 }
 
 fn top_is_a_constructor(
@@ -653,17 +673,10 @@ fn top_is_a_constructor(
     }
 }
 
-fn scalar_sort(theory: &InstalledTheory, sort: &str) -> Option<&'static str> {
-    match standing(theory, sort) {
-        Standing::Scalar(name) => Some(name),
-        _ => None,
-    }
-}
-
 fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
-    use mettail_grammar_core::{BuiltinCarrier, Carrier};
+    use mettail_grammar_core::{BuiltinCarrier, Carrier, CollectionKind};
 
-    use crate::rust::interpreter::f1r3lang_ground::{PROCESS_SORT, SCALAR_SORTS};
+    use crate::rust::interpreter::f1r3lang_ground::{ELEMENT_SORT, PROCESS_SORT, SCALAR_SORTS};
     if let Some(name) = SCALAR_SORTS.iter().find(|name| **name == sort) {
         return Standing::Scalar(name);
     }
@@ -671,7 +684,13 @@ fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
         return Standing::Process;
     }
     if sort == ELEMENT_SORT {
-        return Standing::OtherGround;
+        return Standing::Element;
+    }
+    if let Some(kind) = crate::rust::interpreter::collection_kind::COLLECTION_KINDS
+        .iter()
+        .find(|kind| **kind == sort)
+    {
+        return Standing::Collection(kind);
     }
     let carrier = theory
         .grammar()
@@ -683,37 +702,43 @@ fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
         Some(Carrier::Builtin(BuiltinCarrier::Boolean)) => Standing::Scalar("Bool"),
         Some(Carrier::Builtin(BuiltinCarrier::String)) => Standing::Scalar("String"),
         Some(Carrier::Builtin(BuiltinCarrier::Bytes)) => Standing::Scalar("ByteArray"),
-        Some(Carrier::Builtin(_) | Carrier::Collection(_)) => Standing::OtherGround,
+        Some(Carrier::Collection(collection)) => match collection.kind {
+            CollectionKind::List => Standing::Collection("List"),
+            CollectionKind::Set => Standing::Collection("Set"),
+            CollectionKind::Map => Standing::Collection("Map"),
+            CollectionKind::PathMap => Standing::Collection("PathMap"),
+            CollectionKind::Bag => Standing::OtherGround,
+        },
+        Some(Carrier::Builtin(_)) => Standing::OtherGround,
         _ => Standing::OfTheTheory,
     }
 }
 
-pub const ELEMENT_SORT: &str = "F1r3langTerm";
-
 pub const RHO_VALUE_IN_A_HOLE_NOT_BUILT: &str =
     "filling a hole at this ground sort from a rho value is not built yet";
 
-pub fn tested_fill(variable: Par, kind: &str, depth: i32) -> Par {
+pub fn tested_fill(variable: Par, test: HoleTest, depth: i32) -> Par {
     use models::rhoapi::expr::ExprInstance;
-    use models::rhoapi::{EMethod, Expr};
-    use models::rust::utils::new_gstring_par;
+    use models::rhoapi::Expr;
 
+    use crate::rust::interpreter::f1r3lang_ground::element_checked;
     use crate::rust::interpreter::util::prepend_expr;
+    use crate::rust::interpreter::{collection_kind, scalar_kind};
 
-    let locally_free = variable.locally_free.clone();
-    prepend_expr(
-        Par::default(),
-        Expr {
-            expr_instance: Some(ExprInstance::EMethodBody(EMethod {
-                method_name: crate::rust::interpreter::scalar_kind::METHOD.to_string(),
-                target: Some(variable),
-                arguments: vec![new_gstring_par(kind.to_string(), Vec::new(), false)],
-                locally_free,
-                connective_used: false,
-            })),
-        },
-        depth,
-    )
+    let method = |call| {
+        prepend_expr(
+            Par::default(),
+            Expr {
+                expr_instance: Some(ExprInstance::EMethodBody(call)),
+            },
+            depth,
+        )
+    };
+    match test {
+        HoleTest::Scalar(kind) => method(scalar_kind::call(variable, kind)),
+        HoleTest::Element => element_checked(variable),
+        HoleTest::Collection(kind) => element_checked(method(collection_kind::call(variable, kind))),
+    }
 }
 
 fn holes_name_what_their_sorts_allow(
@@ -731,7 +756,7 @@ fn holes_name_what_their_sorts_allow(
         let sort = parsed.sorts.get(name).map(String::as_str);
         let standing = sort.map(|sort| standing(&parsed.theory, sort));
         match (sort, standing) {
-            (Some(_), Some(Standing::Scalar(_))) => {}
+            (Some(_), Some(Standing::Scalar(_) | Standing::Element | Standing::Collection(_))) => {}
             (Some(sort), Some(Standing::OtherGround | Standing::Process)) => {
                 return Err(error(
                     theory,
@@ -803,8 +828,14 @@ pub fn receive_pattern(
             .map(|sort| standing(&parsed.theory, sort));
         super::sort_check::settle_rho_uses(hole.span, |used| match (&standing, &used.channel) {
             (Some(Standing::Scalar(_) | Standing::Process), _) => Ok(()),
-            (Some(Standing::OtherGround), None) => Ok(()),
-            (Some(Standing::OtherGround), Some(channel)) => Err(used.refused_under_rule_5(channel)),
+            (
+                Some(Standing::OtherGround | Standing::Element | Standing::Collection(_)),
+                None,
+            ) => Ok(()),
+            (
+                Some(Standing::OtherGround | Standing::Element | Standing::Collection(_)),
+                Some(channel),
+            ) => Err(used.refused_under_rule_5(channel)),
             _ => Err(used.refused_under_rule_4()),
         })?;
     }
@@ -894,7 +925,7 @@ enum Fill<'f> {
     Variables {
         indices: &'f [i32],
         scalars: &'f [bool],
-        tests: &'f [Option<&'static str>],
+        tests: &'f [Option<HoleTest>],
         depth: i32,
     },
 }
@@ -955,7 +986,7 @@ impl Rewrite<'_> {
                         );
                         (
                             match &tests[level as usize] {
-                                Some(kind) => tested_fill(variable, kind, *depth),
+                                Some(test) => tested_fill(variable, *test, *depth),
                                 None => variable,
                             },
                             if scalars[level as usize] {

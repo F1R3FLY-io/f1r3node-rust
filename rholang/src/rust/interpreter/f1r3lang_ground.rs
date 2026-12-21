@@ -704,6 +704,17 @@ pub fn fill_written(
 
 pub const ELEMENT_SORT: &str = "F1r3langTerm";
 
+pub const BAG_LABEL: &str = "^dynamic-bag";
+
+pub const REFUSED_BAG: &str =
+    "a term may not hold a bag: Bag is not a ground type, because rholang has no bag value";
+
+pub fn holds_a_bag(term: &mettail_rholang_codegen::GroundTerm) -> bool {
+    stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || {
+        term.constructor == BAG_LABEL || term.children.iter().any(holds_a_bag)
+    })
+}
+
 pub fn element_checked(value: Par) -> Par {
     let locally_free = value.locally_free.clone();
     let mut checked = scalar_par(ExprInstance::EMethodBody(EMethod {

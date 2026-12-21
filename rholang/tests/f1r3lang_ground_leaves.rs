@@ -29,7 +29,7 @@ use rholang::rust::interpreter::f1r3lang_ground::{
 };
 use mettail_oslf_image::{CostSchedule, Engine, Literal, Matching};
 use rholang::rust::interpreter::f1r3lang_ground::{
-    leaf_term, process_wrapper, scalar, sort_of, written_with, Processes, PROCESS_LABEL,
+    holds_a_bag, leaf_term, process_wrapper, scalar, sort_of, written_with, Processes, PROCESS_LABEL, REFUSED_BAG,
 };
 use rholang::rust::interpreter::f1r3lang_oslf::{
     reflect_term, stored_term, stored_term_with, NodeEngine, NodeSchedule,
@@ -1081,4 +1081,36 @@ fn a_process_leaf_reads_as_the_hash_of_its_bytes_and_is_written_back_from_the_ta
     let blind = NodeEngine { label: LABEL, processes: &unknown };
     assert_eq!(blind.match_term(&read, &read, &mut Vec::new(), 1 << 20).0, Matching::Matched);
     assert_eq!(blind.match_term(&read, &other, &mut Vec::new(), 1 << 20).0, Matching::Failed);
+}
+
+const BAGS: &str = r#"
+Theory Bags() {
+  Types { E; }
+  Exports { E; }
+  Terms {
+    Unit . |- "u" : E;
+    Many . es:HashBag(E) |- "{" es.*sep(",") "}" : E;
+    Rows . es:List(E) |- "[" es.*sep(",") "]" : E;
+  }
+}
+"#;
+
+#[test]
+fn a_term_that_holds_a_bag_is_refused_by_name() {
+    let bags = match elaborate_theory(BAGS).and_then(|language| install_theory(&language)) {
+        Ok(theory) => theory,
+        Err(refusal) => panic!("the theory installs: {refusal}"),
+    };
+    let sort = category(&bags, "E").expect("the sort is a category");
+    let convert = |source: &str| {
+        let pieces = [RuntimeTemplatePiece::Text(source.to_string())];
+        let parse = parse_term_template(&bags, sort, &pieces, &[]).expect("the term parses");
+        template_ground_term(&bags, &parse, &BTreeMap::new(), GENEROUS).map(|(term, _)| term)
+    };
+    assert!(convert("u").is_ok());
+    let rows = convert("[u,u]").expect("a list converts");
+    assert!(!holds_a_bag(&rows));
+    assert_eq!(convert("{u,u}"), Err(REFUSED_BAG.to_string()));
+    assert_eq!(convert("[u,{u}]"), Err(REFUSED_BAG.to_string()));
+    assert_eq!(convert("{}"), Err(REFUSED_BAG.to_string()));
 }

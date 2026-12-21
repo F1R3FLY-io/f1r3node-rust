@@ -429,3 +429,102 @@ For Session D's review. Nothing here is built; step 3 has not started.
   canonical. Until then the writer refuses `^dynamic-bag` by name.
 
 The STE Check and the reference checker were not run on these sections.
+
+## The reader and the checker's writer (2026-12-21)
+
+Built on the trunk pin, with Session Q's `G-4-element-check` at
+`218c6fea1` merged in for `^collectionOfKind`.
+
+**The reader.** `scalar_term` gives the checker's own literal for `Bool`,
+`Int` and `String`. For each of the other twelve kinds it gives the
+application `^scalar/<Kind>` over one string literal, the lowercase hex of
+the value's encoded bytes. `term_scalar` is the inverse; it refuses a hex
+that does not decode to a value of the label's kind, that is not
+lowercase, or that is not the canonical encoding, and it refuses
+`^scalar/Bool`, `^scalar/Int` and `^scalar/String`. `Term::Other` is no
+longer made for a ground value.
+
+**The process leaf.** A process in a child position is stored under the
+wrapper `[tag(^proc/1), P]`, as adopted; a node counts the wrapper as a
+ground child. The reader gives `^process` over the lowercase hex of the
+BLAKE3 hash of `P`'s encoded bytes, and keeps `P` in a table
+(`Processes`) under that hash. The table lives for one check: `resolve`
+makes it, and the engine and the schedule borrow it. With the table a
+term is written back to the same bytes; without the entry a `^process`
+leaf still matches another of the same hash, and is not written back to
+the store's form. Nothing writes the wrapper yet: no hole or literal of
+sort `F1r3langProc` is built. BLAKE3 is now a dependency of the `rholang`
+crate under the feature.
+
+**The checker's writer** (`f1r3lang_oslf.rs`, Session S's half; S
+reviews). `reflect_term` and the three places that write inside a check
+now pass what mettail writes through `value_leaves`, which replaces, in a
+child position, a literal leaf, a `^scalar/<Kind>` node and a `^process`
+node by the value the store holds. The pattern and the template take the
+same pass, so both sides of a match are in the stored form. A value
+captured by a variable, and a reduct, are read with the leaf reader. The
+ruling said to call `written`; the pass is used instead because `written`
+has no form for a variable, which a pattern holds, and because a literal
+as the whole term keeps the form it had, which
+`stored_terms_read_back_and_reflect_alike` pins. The price of a
+substitution is now the encoded length of the stored form.
+
+**Tests** (`f1r3lang_ground_leaves`): the label and hex of each of the
+twelve kinds and nine refusals; the engine matches a leaf of each kind on
+the equal value and fails on every other of 21 values, among them `0.0`
+against `-0.0` and `42` against `42i32` and `42u8`; a variable binds the
+leaf; a substitution gives the stored term and its price is the stored
+length; the process leaf, its table, and the write back.
+
+Owed: a `where` guard, played and replayed, whose condition spells such a
+leaf. A condition cannot spell a `^scalar/<Kind>` leaf until the node
+fills a condition's slots, which waits on Session S's parser switch.
+
+## The fill of a hole at the element sort or a collection sort
+
+`theory_check.rs` (Session S reviews). A rho variable in a hole was
+refused as "not built yet" at every ground sort that is not a scalar.
+Now:
+
+- at `F1r3langTerm` the fill is `x.^elementGround()`;
+- at a collection sort, by one of the six names or by a list, set, map
+  or path map carrier, the fill is
+  `x.^collectionOfKind(kind).^elementGround()`: the kind first, then the
+  elements;
+- the node above is marked ground, since the fill fails when the value
+  is not;
+- `F1r3langProc`, a bag carrier and a builtin carrier that is not a
+  scalar alias are still refused as not built.
+
+**No installed theory can reach this yet.** On this pin the element sort
+and the six collection names are refused at install as reserved, so no
+position has such a sort. `f1r3lang_hole_tests_spec` therefore tests the
+fill itself: its shape for each of the three tests, and on the reducer,
+played and replayed, that a ground value is stored bare, that a term that
+is not ground is refused, that a set at a list sort is refused by kind
+before its elements are looked at. Pinned costs: the element check on a
+stored term adds 10 phlo; the kind test and the element check on a list
+of two add 23.
+
+## Bag, and a repeated key
+
+`template_ground_term` refuses a term that holds a `^dynamic-bag` node:
+"a term may not hold a bag: Bag is not a ground type, because rholang has
+no bag value" (TD-33). Pinned with a theory that has a bag field and a
+list field.
+
+By running (`ground_value_encoding_spec`): a map written with a repeated
+key keeps the **first** value, `{"a": 1, "a": 2}` is `{"a": 1}`; `union`
+keeps the value of its argument; a set keeps one of each element; a set
+and a map are stored in one order whatever the written order. The final
+pass will hand the entries to rholang's constructor in written order, so
+a repeated key in a term keeps the first value as it does in rholang.
+
+## Who owns the name of the element sort
+
+`ELEMENT_SORT` in `f1r3lang_ground.rs` owns `F1r3langTerm` until the pin
+carries `mettail_grammar_core::ELEMENT_SORT`. `theory_check.rs` now uses
+it. `sort_check.rs` keeps a copy of its own, because it is compiled
+without the feature and `f1r3lang_ground.rs` is not.
+
+The STE Check and the reference checker were not run on these sections.

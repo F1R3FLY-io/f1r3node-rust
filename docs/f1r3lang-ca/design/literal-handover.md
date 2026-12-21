@@ -203,8 +203,11 @@ the text alone, stable Rust 1.97.0, this two-core workspace:
 
 ## What the reader hands the checker for a ground value
 
-Ruled on 2026-12-21. A proposal for Session B on the spelling; the rest is
-fixed. Not built: it goes in with the scalar wiring.
+Ruled on 2026-12-21. Session B agreed the spelling on the same day
+(mettail `L-5-checker-collections` `215df16d`): the leaves are closed,
+bind to a variable, and compare unequal when the kind or the string
+differs. Built on `f1r3lang-ca/G-1-ground-leaves`; see
+`G-1-ground-leaves.md`, "The reader and the checker's writer".
 
 **Why.** The first G-1 reader gave the checker's own literal for `Bool`,
 `Int` and `String`, and `Term::Other` for the rest. Session B ran the
