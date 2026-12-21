@@ -223,3 +223,77 @@ async fn a_variable_bound_by_a_pattern_hole_at_a_ground_sort_is_the_rho_value() 
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_pattern_hole_with_no_written_sort_binds_a_rho_value_at_a_ground_sort() {
+    with_runtime("ground-fill-", |runtime| async move {
+        for (seed, sort, carrier) in [(1u8, "Int", "i64"), (2, "Word", "String")] {
+            let installed = run(
+                &runtime,
+                &install_deploy(&format!("Grounds{sort}"), &grounds(sort, carrier)),
+                seed,
+            )
+            .await;
+            assert!(installed.is_empty(), "{installed:?}");
+        }
+        let errors = run(
+            &runtime,
+            "new s : GroundsInt, w : GroundsWord in { \
+             for (@GroundsInt:E`c(${a})` <- s) { @\"sum\"!(a + 1) } | \
+             for (@GroundsWord:E`c(${b})` <- w) { @\"word\"!(b ++ \"c\") } | \
+             match [6, \"ab\"] { [v, x] => s!(GroundsInt:E`c(${v})`) | w!(GroundsWord:E`c(${x})`) } }",
+            3,
+        )
+        .await;
+        assert!(errors.is_empty(), "{errors:?}");
+        let written = run(&runtime, "@\"seven\"!(7) | @\"abc\"!(\"abc\")", 4).await;
+        assert!(written.is_empty(), "{written:?}");
+        let sums = sent_on(&runtime, "sum").await;
+        assert_eq!(sums.len(), 1);
+        assert_eq!(sums, sent_on(&runtime, "seven").await);
+        let words = sent_on(&runtime, "word").await;
+        assert_eq!(words.len(), 1);
+        assert_eq!(words, sent_on(&runtime, "abc").await);
+
+        let refused = run(
+            &runtime,
+            "new s : GroundsInt in { for (@GroundsInt:E`(${x},off)` <- s) { @\"out\"!(x) } }",
+            5,
+        )
+        .await;
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(
+            refused[0].contains("variable `x` is bound to a term of theory GroundsInt"),
+            "{refused:?}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_scalar_beside_an_unforgeable_name_is_refused_as_a_process() {
+    with_runtime("ground-fill-", |runtime| async move {
+        let installed = run(
+            &runtime,
+            &install_deploy("GroundsString", &grounds("String", "String")),
+            1,
+        )
+        .await;
+        assert!(installed.is_empty(), "{installed:?}");
+        let before = terms(&runtime).await;
+        let errors = run(
+            &runtime,
+            "new s : GroundsString, u in { \
+             match { \"ab\" | *u } { v => s!(GroundsString:E`c(${v})`) } }",
+            2,
+        )
+        .await;
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].contains("a hole of the scalar kind String was given a process"),
+            "{errors:?}"
+        );
+        assert_eq!(terms(&runtime).await, before);
+    })
+    .await;
+}

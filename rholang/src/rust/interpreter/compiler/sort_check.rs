@@ -69,7 +69,11 @@ enum Sort {
     Channel { path: String },
     /// A variable bound to a term of `theory`. `ty` is the term's type when
     /// it is known: a variable bound by a hole has none.
-    Term { theory: String, ty: Option<String> },
+    Term {
+        theory: String,
+        ty: Option<String>,
+        hole: Option<SourceSpan>,
+    },
 }
 
 /// A send's payload on an untyped channel is checked more strictly than code.
@@ -129,14 +133,74 @@ fn written(term: &ForeignTerm<'_>) -> String {
 /// violate any rule, and is accepted after one flat scan without being
 /// walked: the check cannot change what happens to such a program.
 pub fn check<'a>(proc: &AnnProc<'a>) -> Checked {
-    check_noting_term_holes(proc).map(|_| ())
+    noting(proc, false).map(|_| ())
 }
 
 pub type TermHole = (SourceSpan, String);
 
-pub fn check_noting_term_holes<'a>(proc: &AnnProc<'a>) -> Result<Vec<TermHole>, InterpreterError> {
+#[derive(Clone, Debug)]
+pub struct RhoUse {
+    pub hole: SourceSpan,
+    pub name: String,
+    pub theory: String,
+    pub at: SourceSpan,
+    pub channel: Option<String>,
+}
+
+impl RhoUse {
+    pub fn refused_under_rule_4(&self) -> InterpreterError {
+        not_a_rho_term(
+            self.channel.as_deref().unwrap_or(NO_CHANNEL),
+            &self.theory,
+            &self.name,
+            self.at,
+        )
+    }
+
+    pub fn refused_under_rule_5(&self, channel: &str) -> InterpreterError {
+        violation(
+            5,
+            channel,
+            NO_CHANNEL,
+            format!(
+                "variable `{}` is bound to an element taken out of a term and is used inside \
+                 the payload of a send on the untyped channel `{channel}`",
+                self.name
+            ),
+            self.at,
+        )
+    }
+}
+
+fn not_a_rho_term(channel: &str, theory: &str, name: &str, at: SourceSpan) -> InterpreterError {
+    violation(
+        4,
+        channel,
+        theory,
+        format!(
+            "variable `{name}` is bound to a term of theory {theory} and is used where a rho term is required"
+        ),
+        at,
+    )
+}
+
+#[derive(Default)]
+pub struct Notes {
+    pub term_holes: Vec<TermHole>,
+    pub rho_uses: Vec<RhoUse>,
+}
+
+pub fn check_noting<'a>(proc: &AnnProc<'a>) -> Result<Notes, InterpreterError> {
+    #[cfg(feature = "f1r3lang-ddl")]
+    let defer = super::theory_check::is_active();
+    #[cfg(not(feature = "f1r3lang-ddl"))]
+    let defer = false;
+    noting(proc, defer)
+}
+
+fn noting<'a>(proc: &AnnProc<'a>, defer: bool) -> Result<Notes, InterpreterError> {
     if !mentions_a_theory(proc) {
-        return Ok(Vec::new());
+        return Ok(Notes::default());
     }
     let mut checker = Checker {
         scope: Vec::new(),
@@ -144,32 +208,59 @@ pub fn check_noting_term_holes<'a>(proc: &AnnProc<'a>) -> Result<Vec<TermHole>, 
         depth: 0,
         inner: Vec::new(),
         term_holes: std::cell::RefCell::new(Vec::new()),
+        rho_uses: std::cell::RefCell::new(Vec::new()),
+        defer,
     };
     checker.proc(proc, Mode::Code)?;
-    Ok(checker.term_holes.into_inner())
+    Ok(Notes {
+        term_holes: checker.term_holes.into_inner(),
+        rho_uses: checker.rho_uses.into_inner(),
+    })
 }
 
 thread_local! {
-    static TERM_HOLES: std::cell::RefCell<Vec<TermHole>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    static NOTES: std::cell::RefCell<Notes> = std::cell::RefCell::new(Notes::default());
 }
 
-pub fn with_term_holes<R>(holes: Vec<TermHole>, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<Vec<TermHole>>);
+pub fn with_notes<R>(
+    notes: Notes,
+    f: impl FnOnce() -> Result<R, InterpreterError>,
+) -> Result<R, InterpreterError> {
+    struct Restore(Option<Notes>);
     impl Drop for Restore {
         fn drop(&mut self) {
             if let Some(previous) = self.0.take() {
-                TERM_HOLES.with(|cell| cell.replace(previous));
+                NOTES.with(|cell| cell.replace(previous));
             }
         }
     }
-    let _restore = Restore(Some(TERM_HOLES.with(|cell| cell.replace(holes))));
-    f()
+    let _restore = Restore(Some(NOTES.with(|cell| cell.replace(notes))));
+    let done = f()?;
+    match NOTES.with(|cell| cell.borrow().rho_uses.first().cloned()) {
+        Some(used) => Err(used.refused_under_rule_4()),
+        None => Ok(done),
+    }
+}
+
+pub fn settle_rho_uses(
+    hole: SourceSpan,
+    mut verdict: impl FnMut(&RhoUse) -> Result<(), InterpreterError>,
+) -> Result<(), InterpreterError> {
+    let settled: Vec<RhoUse> = NOTES.with(|cell| {
+        let mut notes = cell.borrow_mut();
+        let (settled, kept) = std::mem::take(&mut notes.rho_uses)
+            .into_iter()
+            .partition(|used| used.hole == hole);
+        notes.rho_uses = kept;
+        settled
+    });
+    settled.iter().try_for_each(&mut verdict)
 }
 
 pub fn names_a_term_variable(span: SourceSpan, name: &str) -> bool {
-    TERM_HOLES.with(|cell| {
+    NOTES.with(|cell| {
         cell.borrow()
+            .term_holes
             .iter()
             .any(|(at, hole)| *at == span && hole == name)
     })
@@ -219,6 +310,8 @@ struct Checker<'a> {
     depth: usize,
     inner: Vec<&'a str>,
     term_holes: std::cell::RefCell<Vec<TermHole>>,
+    rho_uses: std::cell::RefCell<Vec<RhoUse>>,
+    defer: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -312,7 +405,7 @@ impl<'a> Checker<'a> {
                 Some(term.ty.path.to_string()),
             )),
             Proc::ProcVar(Var::Id(id)) => match self.sort_of(id.name) {
-                Sort::Term { theory, ty } => Some((theory, ty)),
+                Sort::Term { theory, ty, .. } => Some((theory, ty)),
                 _ => None,
             },
             _ => None,
@@ -807,17 +900,30 @@ impl<'a> Checker<'a> {
                     span,
                 )),
             },
-            Sort::Term { theory, .. } => Err(violation(
-                4,
+            Sort::Term {
+                theory,
+                hole: Some(hole),
+                ..
+            } if self.defer => {
+                self.rho_uses.borrow_mut().push(RhoUse {
+                    hole,
+                    name: id.name.to_string(),
+                    theory,
+                    at: span,
+                    channel: match mode {
+                        Mode::Payload(channel) => Some(channel.to_string()),
+                        Mode::Code => None,
+                    },
+                });
+                Ok(())
+            }
+            Sort::Term { theory, .. } => Err(not_a_rho_term(
                 match mode {
                     Mode::Payload(channel) => channel,
                     Mode::Code => NO_CHANNEL,
                 },
                 &theory,
-                format!(
-                    "variable `{}` is bound to a term of theory {theory} and is used where a rho term is required",
-                    id.name
-                ),
+                id.name,
                 span,
             )),
             Sort::Channel { path } => Err(violation(
@@ -1071,7 +1177,9 @@ impl<'a> Checker<'a> {
                 self.holes_of_a_term_in_use(term)
             }
             Proc::ProcVar(Var::Id(id)) => match self.sort_of(id.name) {
-                Sort::Term { theory: bound, ty } => {
+                Sort::Term {
+                    theory: bound, ty, ..
+                } => {
                     if bound != theory {
                         Err(violation(
                             2,
@@ -1691,6 +1799,7 @@ impl<'a> Checker<'a> {
                     Sort::Term {
                         theory: theory.clone(),
                         ty: ty.clone(),
+                        hole: None,
                     },
                 )),
                 (None, Name::Quote(quoted)) => match quoted.proc {
@@ -1780,6 +1889,7 @@ fn bind_holes<'a>(term: &ForeignTerm<'a>, bound: &mut Vec<(&'a str, Sort)>) -> C
             _ => Sort::Term {
                 theory: term.selector.name.to_string(),
                 ty: None,
+                hole: Some(hole.span),
             },
         };
         bound.push((hole_variable(term, hole)?, sort));

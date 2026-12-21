@@ -131,3 +131,40 @@ fn one_hole_of_each_kind_in_one_term() {
         "NFrames",
     );
 }
+
+#[track_caller]
+fn refused(body: &str, number: u8, text: &str) {
+    match compile(body) {
+        Err(InterpreterError::SortError { rule, problem, .. }) => {
+            assert_eq!(rule, number, "{body}: {problem}");
+            assert!(problem.contains(text), "{body}: {problem}");
+        }
+        other => panic!("`{body}` should be refused under rule {number}, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_variable_bound_by_a_pattern_hole_is_a_rho_value_only_from_a_ground_sort() {
+    compiles("for(@RegexNullable:Pattern`${a:Scalar}` <- s) { c!(a ++ \"x\") }");
+    compiles("for(@RegexNullable:Computation`nEval(${a:Scalar},${k})` <- s) { c!([a, 1]) }");
+    refused(
+        "for(@RegexNullable:Pattern`${p}` <- s) { c!(p) }",
+        4,
+        "variable `p` is bound to a term of theory RegexNullable and is used where a rho term \
+         is required",
+    );
+    refused(
+        "for(@RegexNullable:Computation`nEval(${a:Scalar},${k})` <- s) { c!(a) | c!(k) }",
+        4,
+        "variable `k` is bound to a term of theory RegexNullable",
+    );
+    compiles("for(@RegexNullable:Pattern`${p}` <- s) { s!(RegexNullable:Pattern`${p}`) }");
+}
+
+#[test]
+fn a_bare_value_at_a_sort_that_is_ground_by_its_carrier_is_refused_by_name() {
+    let text = "RegexNullable:Scalar names the ground sort Scalar; the top of a term on a typed \
+                channel must be a constructor of RegexNullable";
+    refused("for(@x <- c) { s!(RegexNullable:Scalar`${x}`) }", 2, text);
+    refused("for(@RegexNullable:Scalar`${x}` <- s) { Nil }", 4, text);
+}

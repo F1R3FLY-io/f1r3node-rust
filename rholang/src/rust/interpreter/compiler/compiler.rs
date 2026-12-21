@@ -120,7 +120,7 @@ impl Compiler {
                     let proc = procs.into_iter().next().unwrap();
                     // Before elaboration and normalization, so that it runs
                     // ahead of the two "not yet checked" refusals.
-                    let term_holes = super::sort_check::check_noting_term_holes(&proc)?;
+                    let notes = super::sort_check::check_noting(&proc)?;
                     let proc = if super::normalizer::cost_accounting::elaborate::current()
                         .is_some_and(|e| e.pass)
                     {
@@ -128,7 +128,7 @@ impl Compiler {
                     } else {
                         proc
                     };
-                    super::sort_check::with_term_holes(term_holes, || {
+                    super::sort_check::with_notes(notes, || {
                         #[cfg(feature = "f1r3lang-ddl")]
                         let normalized =
                             super::theory_check::with_source(&preprocessed_source, || {
