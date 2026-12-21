@@ -25,7 +25,7 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 use rholang::rust::interpreter::f1r3lang_ddl::reflect_receive_pattern_with;
 use rholang::rust::interpreter::f1r3lang_ground::{
     element_checked, is_ground_child, is_scalar, node, scalar_par, scalar_term, term_scalar,
-    formula_kind, written, written_value, FormulaKind, WrittenScalar, ELEMENT_GROUND_METHOD,
+    formula_kind, written, written_value, FormulaKind, WrittenScalar,
 };
 use rholang::rust::interpreter::f1r3lang_oslf::stored_term;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -232,7 +232,7 @@ fn the_element_check_is_a_call_around_the_holes_variable_with_its_free_variables
     let Some(ExprInstance::EMethodBody(call)) = expr.expr_instance.as_ref() else {
         panic!("a method call");
     };
-    assert_eq!(call.method_name, ELEMENT_GROUND_METHOD);
+    assert_eq!(call.method_name, rholang::rust::interpreter::element_ground::METHOD);
     assert_eq!(call.method_name, "^elementGround");
     assert_eq!(call.target.as_ref(), Some(&variable));
     assert!(call.arguments.is_empty());

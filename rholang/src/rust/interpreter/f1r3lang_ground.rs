@@ -580,14 +580,12 @@ pub fn fill_written(
     })
 }
 
-pub const ELEMENT_GROUND_METHOD: &str = "^elementGround";
-
 pub const ELEMENT_SORT: &str = "F1r3langTerm";
 
 pub fn element_checked(value: Par) -> Par {
     let locally_free = value.locally_free.clone();
     let mut checked = scalar_par(ExprInstance::EMethodBody(EMethod {
-        method_name: ELEMENT_GROUND_METHOD.to_string(),
+        method_name: super::element_ground::METHOD.to_string(),
         target: Some(value),
         arguments: Vec::new(),
         locally_free: locally_free.clone(),

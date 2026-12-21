@@ -383,3 +383,49 @@ not fail. That guard test is owed and is not written: it needs the formula
 syntax and lowering, which are Session S's, and the scalar wiring.
 
 The STE Check and the reference checker were not run on this section.
+
+## State on the trunk pin (2026-12-21)
+
+The branch holds `f1r3lang-ca/ground-integration-2` at `d7dcabe1b` by a
+merge. The method name of the element check is Session Q's
+`element_ground::METHOD`; this branch no longer has a constant of its own.
+
+**The wiring is not done, and cannot be done as it was ordered.** The
+order was to take the term from `dynamic_syntax_to_ground_term_with_slots`
+and to pass the driver's table to the fill. The slots and the table
+(`Parsed { term, literals }`) come only from the crate
+`mettail-lalr-driver`. The node does not use that crate:
+
+- `rholang/Cargo.toml` pins six mettail crates; the driver is not one.
+- A term is parsed by `InstalledTheory::table.parse_template`, the
+  installed parser of `mettail-prattail`. It returns every reading of a
+  term (`WeightedParse`), has no slots, and decodes a literal to a native
+  leaf (`^dynamic-integer:..`), which is what the five label rules read.
+- `mettail_lalr` is used in one place: `grammar_admission` builds the
+  table to refuse a grammar with conflicts, and drops it.
+
+To get the table, the node's term parser must change to the driver. That
+is more than the fill: a seventh pin, the table kept with the installed
+theory, the driver's refusals in place of the parse limits and of the
+"more than 64 parses" rule, and the callers in `f1r3lang_holes.rs` and
+`sort_check.rs`, which read many readings and choose by sort.
+
+## Collections: what the writer will do (not built)
+
+For Session D's review. Nothing here is built; step 3 has not started.
+
+- **Set and map.** The final pass will not order anything itself. It
+  builds the rho value with rholang's own constructors,
+  `ParSet::create_from_vec` and `ParMap::create_from_vec`, which the
+  reducer uses for a set or a map written in rholang. The order and the
+  treatment of a repeated element or key are then rholang's by
+  construction. Byte tests against the value rholang stores for the same
+  set or map written in rholang will pin it, with a repeated element and
+  a repeated key among the cases. Which value a repeated key keeps is not
+  run yet.
+- **Bag.** rholang has no bag: no value keeps a repeated element with its
+  count and has a canonical order. A set loses the count; a list keeps
+  the written order. This needs a ruling before the writer can make a bag
+  canonical. Until then the writer refuses `^dynamic-bag` by name.
+
+The STE Check and the reference checker were not run on these sections.
