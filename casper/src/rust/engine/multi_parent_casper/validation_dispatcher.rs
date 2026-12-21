@@ -307,10 +307,6 @@ async fn run_validation_steps(
     .await
 }
 
-/// Judges everything about `block` but whether it equivocates: its deploys'
-/// phlo limits, the equivocations it builds on or cites, its summary, its
-/// replay, its bonds, the equivocations it neglects and its phlo price. `equivocation_time` is
-/// the timing of the equivocation step, for the breakdown log.
 /// Why `block`'s statements or handoff record are invalid, if they are: a
 /// block carrying either needs a finalized floor; a handoff or record must be
 /// one that floor calls for; every block keeps its sender's live recovery
@@ -385,6 +381,11 @@ async fn statement_fault(
     .map(|fault| fault.to_string()))
 }
 
+/// Judges everything about `block` but whether it equivocates: its deploys'
+/// phlo limits, the equivocations it builds on or cites, its summary, its
+/// statements, its replay, its bonds, the equivocations it neglects and its
+/// phlo price. `equivocation_time` is the timing of the equivocation step, for
+/// the breakdown log.
 async fn validate_contents(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
