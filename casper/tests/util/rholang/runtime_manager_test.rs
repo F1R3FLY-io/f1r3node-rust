@@ -4958,15 +4958,15 @@ async fn missing_system_deploy_reply_returns_error_and_runtime_can_run_again() {
         runtime
             .set_block_data(BlockData {
                 time_stamp: 0,
-                block_number: 163_385,
+                block_number: 1,
                 sender: sender.clone(),
-                seq_num: 80_644,
+                seq_num: 1,
             })
             .await;
         let mut no_reply = NoReply(CloseBlockDeploy {
             initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
                 sender.clone(),
-                80_644,
+                1,
             ),
         });
         let mut ops = RuntimeOps::new(runtime);
@@ -4978,9 +4978,7 @@ async fn missing_system_deploy_reply_returns_error_and_runtime_can_run_again() {
             ))
         ));
         let mut close = CloseBlockDeploy {
-            initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
-                sender, 80_644,
-            ),
+            initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(sender, 1),
         };
         let result = ops.play_system_deploy(state, &mut close).await.unwrap();
         assert!(matches!(result, SystemDeployResult::PlaySucceeded { .. }));
@@ -5000,7 +4998,7 @@ async fn missing_system_deploy_reply_still_returns_error_during_replay() {
         let mut no_reply = NoReply(CloseBlockDeploy {
             initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
                 genesis.validator_pks()[0].clone(),
-                80_644,
+                1,
             ),
         });
         let result = ops
@@ -5045,7 +5043,7 @@ async fn replay_system_deploy_without_reply_reports_leftover_replay_data() {
             let mut no_reply = NoReply(CloseBlockDeploy {
                 initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
                     genesis_context.validator_pks()[0].clone(),
-                    80_644,
+                    1,
                 ),
             });
             let result = replay

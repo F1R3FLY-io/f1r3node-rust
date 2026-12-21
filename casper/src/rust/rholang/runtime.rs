@@ -492,7 +492,17 @@ impl RuntimeOps {
                     pk: deploy.pk.clone(),
                     rand: pre_charge_rand,
                 })
-                .await?;
+                .await
+                .map_err(|error| match error {
+                    CasperError::SystemRuntimeError(SystemDeployPlatformFailure::ConsumeFailed) => {
+                        CasperError::SystemRuntimeError(
+                            SystemDeployPlatformFailure::GasPaymentFailure(format!(
+                                "PreCharge returned no reply, deploy_sig={deploy_sig_hex}"
+                            )),
+                        )
+                    }
+                    other => other,
+                })?;
             metrics::histogram!(BLOCK_PLAY_DEPLOY_PRECHARGE_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                 .record(precharge_start.elapsed().as_secs_f64());
             if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
@@ -547,7 +557,17 @@ impl RuntimeOps {
                             refund_amount: pd.refund_amount(),
                             rand: refund_rand,
                         })
-                        .await?;
+                        .await
+                        .map_err(|error| match error {
+                            CasperError::SystemRuntimeError(
+                                SystemDeployPlatformFailure::ConsumeFailed,
+                            ) => CasperError::SystemRuntimeError(
+                                SystemDeployPlatformFailure::GasRefundFailure(format!(
+                                    "Refund returned no reply, deploy_sig={deploy_sig_hex}"
+                                )),
+                            ),
+                            other => other,
+                        })?;
                     metrics::histogram!(BLOCK_PLAY_DEPLOY_REFUND_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                         .record(refund_start.elapsed().as_secs_f64());
                     eval_collector_state.add(event_log, mergeable_channels);
