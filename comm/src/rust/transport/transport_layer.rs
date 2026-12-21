@@ -50,6 +50,8 @@ impl StreamSlot {
 
     pub(crate) fn reserved(queue: Arc<StreamObservable>) -> Self { Self { queue: Some(queue) } }
 
+    pub(crate) fn queue(&self) -> Option<&Arc<StreamObservable>> { self.queue.as_ref() }
+
     pub(crate) fn take_queue(&mut self) -> Option<Arc<StreamObservable>> { self.queue.take() }
 }
 
@@ -120,6 +122,8 @@ pub trait TransportLayer {
         Ok(Some(StreamSlot::unbounded()))
     }
 
+    fn stream_slot_is_active(&self, _peer: &PeerNode, _slot: &StreamSlot) -> bool { true }
+
     async fn stream_in_slot(
         &self,
         peer: &PeerNode,
@@ -132,6 +136,14 @@ pub trait TransportLayer {
 
     /// Disconnect from a peer, shutting down any gRPC channels
     async fn disconnect(&self, peer: &PeerNode) -> Result<(), CommError>;
+
+    async fn disconnect_if_idle(&self, peer: &PeerNode) -> Result<bool, CommError> {
+        if self.peer_stream_queue(peer).packets > 0 {
+            return Ok(false);
+        }
+        self.disconnect(peer).await?;
+        Ok(true)
+    }
 
     /// Get the set of peers that have active channels
     async fn get_channeled_peers(&self) -> Result<std::collections::HashSet<PeerNode>, CommError>;

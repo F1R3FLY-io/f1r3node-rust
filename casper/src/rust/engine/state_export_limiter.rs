@@ -132,6 +132,7 @@ impl StateExportLimiter {
         total_bytes: impl Fn() -> usize,
         peer_bytes: impl Fn() -> usize,
         reserve_queue_slot: impl Fn() -> F,
+        queue_slot_is_active: impl Fn(&R) -> bool,
     ) -> Result<Option<(ExportPermit, R)>, E>
     where
         F: Future<Output = Result<Option<R>, E>>,
@@ -157,7 +158,8 @@ impl StateExportLimiter {
                     if Instant::now() >= deadline {
                         return Ok(None);
                     }
-                    if self.fresh_total_bytes(&total_bytes) < self.queued_bytes_budget
+                    if queue_slot_is_active(&queue_slot)
+                        && self.fresh_total_bytes(&total_bytes) < self.queued_bytes_budget
                         && peer_bytes() < self.queued_bytes_per_peer
                     {
                         break (export, queue_slot);
@@ -251,9 +253,11 @@ mod tests {
 
     async fn no_queue_slot() -> Result<Option<()>, ()> { Ok(None) }
 
+    fn always_active<R>(_slot: &R) -> bool { true }
+
     async fn admit(limiter: &StateExportLimiter, slot: &PeerSlot<'_>) -> Option<ExportPermit> {
         limiter
-            .acquire(slot, no_bytes, no_bytes, any_queue_slot)
+            .acquire(slot, no_bytes, no_bytes, any_queue_slot, always_active)
             .await
             .unwrap()
             .map(|(permit, ())| permit)
@@ -393,7 +397,7 @@ mod tests {
         });
         let started = Instant::now();
         let permit = limiter
-            .acquire(&slot, total, no_bytes, any_queue_slot)
+            .acquire(&slot, total, no_bytes, any_queue_slot, always_active)
             .await
             .unwrap();
         assert!(permit.is_some());
@@ -404,7 +408,7 @@ mod tests {
         tokio::time::sleep(QUEUED_STREAM_BYTES_POLL).await;
         assert!(
             limiter
-                .acquire(&slot, total, no_bytes, any_queue_slot)
+                .acquire(&slot, total, no_bytes, any_queue_slot, always_active)
                 .await
                 .unwrap()
                 .is_none(),
@@ -426,12 +430,11 @@ mod tests {
             .map(|name| limiter.reserve(&peer(name)).unwrap())
             .collect();
 
-        let results = futures::future::join_all(
-            slots
-                .iter()
-                .map(|slot| limiter.acquire(slot, &total, no_bytes, any_queue_slot)),
-        )
-        .await;
+        let results =
+            futures::future::join_all(slots.iter().map(|slot| {
+                limiter.acquire(slot, &total, no_bytes, any_queue_slot, always_active)
+            }))
+            .await;
 
         assert!(results.into_iter().all(|result| result.unwrap().is_none()));
         let polls = (wait.as_millis() / QUEUED_STREAM_BYTES_POLL.as_millis()) as usize + 1;
@@ -453,7 +456,7 @@ mod tests {
             .map(|name| limiter.reserve(&peer(name)).unwrap())
             .collect();
         let (running, ()) = limiter
-            .acquire(&slots[0], total, no_bytes, any_queue_slot)
+            .acquire(&slots[0], total, no_bytes, any_queue_slot, always_active)
             .await
             .unwrap()
             .unwrap();
@@ -461,7 +464,7 @@ mod tests {
 
         let waiters = futures::future::join_all(slots[1..].iter().map(|slot| async {
             let admitted = limiter
-                .acquire(slot, total, no_bytes, any_queue_slot)
+                .acquire(slot, total, no_bytes, any_queue_slot, always_active)
                 .await
                 .unwrap();
             admitted.map(|_| started.elapsed())
@@ -502,7 +505,7 @@ mod tests {
 
         let started = Instant::now();
         let admitted = limiter
-            .acquire(&slot, no_bytes, no_bytes, slow_reservation)
+            .acquire(&slot, no_bytes, no_bytes, slow_reservation, always_active)
             .await
             .unwrap();
 
@@ -550,13 +553,14 @@ mod tests {
         let fast_slot = limiter.reserve(&fast).unwrap();
         let total = || 100;
 
-        let slow_request = limiter.acquire(&slow_slot, total, || 100, any_queue_slot);
+        let slow_request =
+            limiter.acquire(&slow_slot, total, || 100, any_queue_slot, always_active);
         tokio::pin!(slow_request);
         assert!(futures::poll!(slow_request.as_mut()).is_pending());
 
         let started = Instant::now();
         let fast_permit = limiter
-            .acquire(&fast_slot, total, no_bytes, any_queue_slot)
+            .acquire(&fast_slot, total, no_bytes, any_queue_slot, always_active)
             .await
             .unwrap();
         assert!(fast_permit.is_some());
@@ -583,8 +587,8 @@ mod tests {
 
         let started = Instant::now();
         let (first, second) = tokio::join!(
-            limiter.acquire(&first, no_bytes, no_bytes, no_queue_slot),
-            limiter.acquire(&second, no_bytes, no_bytes, no_queue_slot),
+            limiter.acquire(&first, no_bytes, no_bytes, no_queue_slot, always_active),
+            limiter.acquire(&second, no_bytes, no_bytes, no_queue_slot, always_active),
         );
 
         assert!(first.unwrap().is_none());
@@ -616,13 +620,67 @@ mod tests {
         queue.enque(&blob("BlockMessage")).await.unwrap();
         let slot = limiter.reserve(&a).unwrap();
 
-        let request = limiter.acquire(&slot, no_bytes, no_bytes, reserve);
+        let request = limiter.acquire(&slot, no_bytes, no_bytes, reserve, always_active);
         tokio::pin!(request);
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(futures::poll!(request.as_mut()).is_pending());
 
         assert_eq!(sent.next().await.unwrap().size, 4);
         assert!(request.await.unwrap().is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_export_starts_with_a_place_in_a_queue_replaced_while_waiting_for_a_permit() {
+        let limiter = unbounded(1);
+        let (a, b) = (peer("a"), peer("b"));
+        let queue = || StreamObservable::new(b.clone(), 1, Arc::new(DashMap::new()));
+        let original = Arc::new(queue());
+        let active = Mutex::new(Arc::clone(&original));
+        let reserve = || {
+            let queue = Arc::clone(&active.lock().unwrap());
+            async move { Ok::<_, ()>(queue.try_reserve().then_some(queue)) }
+        };
+        let is_active =
+            |reserved: &Arc<StreamObservable>| Arc::ptr_eq(reserved, &active.lock().unwrap());
+        let (slot_a, slot_b) = (limiter.reserve(&a).unwrap(), limiter.reserve(&b).unwrap());
+        let running = admit(&limiter, &slot_a).await.unwrap();
+
+        let started = Instant::now();
+        let request = async {
+            let admitted = limiter
+                .acquire(&slot_b, no_bytes, no_bytes, reserve, is_active)
+                .await
+                .unwrap();
+            (admitted, started.elapsed())
+        };
+        let control = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(original.queued().packets, 1, "the request holds a place");
+            let mut full = queue();
+            let mut sent = full.subscribe().unwrap();
+            full.enque(&blob("BlockMessage")).await.unwrap();
+            let full = Arc::new(full);
+            *active.lock().unwrap() = Arc::clone(&full);
+            original.close_and_discard();
+            drop(running);
+
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            assert!(
+                limiter.try_acquire().is_some(),
+                "the waiting request holds no export permit"
+            );
+            let packet = sent.next().await.unwrap();
+            full.sent(&packet);
+            full
+        };
+        let ((admitted, at), replacement) = tokio::join!(request, control);
+
+        let (_permit, reserved) = admitted.expect("the replacement queue has room");
+        assert!(Arc::ptr_eq(&reserved, &replacement));
+        assert!(
+            at >= Duration::from_secs(6),
+            "the export started at {at:?} without a place in the active queue"
+        );
     }
 
     #[tokio::test]
@@ -639,7 +697,7 @@ mod tests {
         };
         let slot = limiter.reserve(&a).unwrap();
         let (_permit, ()) = limiter
-            .acquire(&slot, no_bytes, no_bytes, reserve)
+            .acquire(&slot, no_bytes, no_bytes, reserve, always_active)
             .await
             .unwrap()
             .expect("the queue has room");

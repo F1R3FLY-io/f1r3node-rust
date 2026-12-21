@@ -1093,6 +1093,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                 || self.transport.queued_stream_bytes(),
                 || self.transport.peer_stream_queue(&peer).bytes,
                 || self.transport.reserve_stream_slot(&peer),
+                |queue_slot| self.transport.stream_slot_is_active(&peer, queue_slot),
             )
             .await?;
         let Some((permit, queue_slot)) = admitted else {

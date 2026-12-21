@@ -885,6 +885,16 @@ impl TransportLayer for GrpcTransportClient {
         Ok(queue.try_reserve().then(|| StreamSlot::reserved(queue)))
     }
 
+    fn stream_slot_is_active(&self, peer: &PeerNode, slot: &StreamSlot) -> bool {
+        slot.queue().is_none_or(|queue| {
+            !queue.is_complete()
+                && self
+                    .stream_queues
+                    .get(peer)
+                    .is_some_and(|active| std::ptr::eq(active.as_ptr(), Arc::as_ptr(queue)))
+        })
+    }
+
     async fn stream_in_slot(
         &self,
         peer: &PeerNode,
@@ -942,6 +952,26 @@ impl TransportLayer for GrpcTransportClient {
             // The channel itself will be dropped when removed from the map
         }
         Ok(())
+    }
+
+    async fn disconnect_if_idle(&self, peer: &PeerNode) -> Result<bool, CommError> {
+        self.clear_dns_failure(peer).await;
+        let mut channels_map = self.channels_map.lock().await;
+        if let Some(channel) = channels_map.get(peer).and_then(|cell| cell.get()) {
+            if !channel.buffer_subscriber.is_finished() && !channel.buffer.close_if_idle() {
+                return Ok(false);
+            }
+            channel.buffer_subscriber.abort();
+            channel.buffer.close_and_discard();
+            self.unpublish_stream_queue(peer, channel);
+        }
+        if channels_map.remove(peer).is_some() {
+            tracing::info!(
+                "Shutting down idle gRPC channel to peer {}",
+                peer.to_address()
+            );
+        }
+        Ok(true)
     }
 
     /// Get the set of peers that have active channels
@@ -1162,6 +1192,65 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(disconnected, vec![peer]);
+    }
+
+    #[tokio::test]
+    async fn a_page_enqueued_while_orphan_cleanup_is_paused_is_delivered() {
+        let client = client(Duration::from_secs(5));
+        let peer = peer("a");
+        let (channel, mut subscription) = idle_channel(&client, &peer);
+        client.channels_map.lock().await.insert(
+            peer.clone(),
+            Arc::new(OnceCell::new_with(Some(Arc::clone(&channel)))),
+        );
+        client.publish_stream_queue(&peer, &channel);
+        let connections = crate::rust::rp::connect::ConnectionsCell::new();
+
+        let pause = client.dns_failures.lock().await;
+        let cleanup = crate::rust::rp::connect::disconnect_orphaned_channels(&connections, &client);
+        tokio::pin!(cleanup);
+        assert!(futures::poll!(cleanup.as_mut()).is_pending());
+
+        let slot = client.reserve_stream_slot(&peer).await.unwrap().unwrap();
+        client
+            .stream_in_slot(&peer, &page("StoreItemsMessage"), slot)
+            .await
+            .unwrap();
+        drop(pause);
+
+        assert!(cleanup.await.unwrap().is_empty());
+        assert!(!channel.buffer_subscriber.is_finished());
+        let sent = tokio::time::timeout(Duration::from_secs(5), subscription.next())
+            .await
+            .unwrap()
+            .expect("the accepted page is delivered");
+        assert_eq!(
+            client.cache.get(&sent.key).unwrap().type_id,
+            "StoreItemsMessage"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stream_slot_is_active_only_in_the_open_published_queue() {
+        let client = client(Duration::from_secs(5));
+        let peer = peer("a");
+        let queue = || Arc::new(StreamObservable::new(peer.clone(), 1, client.cache.clone()));
+        let publish = |queue: &Arc<StreamObservable>| {
+            client
+                .stream_queues
+                .insert(peer.clone(), Arc::downgrade(queue));
+        };
+        let (original, replacement) = (queue(), queue());
+        publish(&original);
+        let slot = client.reserve_stream_slot(&peer).await.unwrap().unwrap();
+        assert!(client.stream_slot_is_active(&peer, &slot));
+
+        publish(&replacement);
+        assert!(!client.stream_slot_is_active(&peer, &slot));
+
+        publish(&original);
+        original.close_and_discard();
+        assert!(!client.stream_slot_is_active(&peer, &slot));
     }
 
     #[test]

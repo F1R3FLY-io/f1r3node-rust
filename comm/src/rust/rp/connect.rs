@@ -504,13 +504,11 @@ where
         if connected.contains(&peer) {
             continue;
         }
-        let queued = transport.peer_stream_queue(&peer).packets;
-        if queued > 0 {
-            tracing::debug!(%peer, queued, "Keeping the orphaned channel until its queue is sent");
-            continue;
-        }
-        match transport.disconnect(&peer).await {
-            Ok(()) => disconnected.push(peer),
+        match transport.disconnect_if_idle(&peer).await {
+            Ok(true) => disconnected.push(peer),
+            Ok(false) => {
+                tracing::debug!(%peer, "Keeping the orphaned channel until its queue is sent")
+            }
             Err(e) => warn!("Failed to disconnect orphaned peer {}: {}", peer, e),
         }
     }

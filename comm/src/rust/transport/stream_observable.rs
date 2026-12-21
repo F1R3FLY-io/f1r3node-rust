@@ -1,7 +1,7 @@
 // See comm/src/main/scala/coop/rchain/comm/transport/StreamObservable.scala
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use chrono::{NaiveDateTime, Utc};
 
@@ -29,15 +29,27 @@ pub struct Stream {
     pub size: usize,
 }
 
+#[derive(Debug, Default)]
+struct Outstanding {
+    reserved: usize,
+    packets: usize,
+    bytes: usize,
+}
+
+impl Outstanding {
+    fn remove(&mut self, size: usize) {
+        self.packets = self.packets.saturating_sub(1);
+        self.bytes = self.bytes.saturating_sub(size);
+    }
+}
+
 /// StreamObservable provides bounded buffering for streaming messages with overflow handling
 #[derive(Debug)]
 pub struct StreamObservable {
     peer: PeerNode,
     cache: OutgoingPacketCache,
     subject: FlumeLimitedBuffer<Stream>,
-    reserved: Mutex<usize>,
-    sending: Arc<AtomicUsize>,
-    queued_bytes: Arc<AtomicUsize>,
+    outstanding: Mutex<Outstanding>,
 }
 
 impl StreamObservable {
@@ -138,53 +150,53 @@ impl StreamObservable {
             peer,
             cache,
             subject,
-            reserved: Mutex::new(0),
-            sending: Arc::new(AtomicUsize::new(0)),
-            queued_bytes: Arc::new(AtomicUsize::new(0)),
+            outstanding: Mutex::new(Outstanding::default()),
         }
     }
 
-    fn reserved(&self) -> std::sync::MutexGuard<'_, usize> {
-        self.reserved.lock().unwrap_or_else(PoisonError::into_inner)
+    fn outstanding(&self) -> std::sync::MutexGuard<'_, Outstanding> {
+        self.outstanding
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn queued(&self) -> PeerStreamQueue {
-        let reserved = *self.reserved();
+        let outstanding = self.outstanding();
         PeerStreamQueue {
-            packets: self.subject.len() + reserved + self.sending.load(Ordering::Acquire),
-            bytes: self.queued_bytes.load(Ordering::Acquire),
+            packets: outstanding.packets + outstanding.reserved,
+            bytes: outstanding.bytes,
             capacity: self.subject.buffer_size(),
         }
     }
 
     pub fn try_reserve(&self) -> bool {
-        let mut reserved = self.reserved();
+        let mut outstanding = self.outstanding();
         if self.subject.is_complete()
-            || self.subject.len() + *reserved >= self.subject.buffer_size()
+            || self.subject.len() + outstanding.reserved >= self.subject.buffer_size()
         {
             return false;
         }
-        *reserved += 1;
+        outstanding.reserved += 1;
         true
     }
 
     pub fn release_reservation(&self) {
-        let mut reserved = self.reserved();
-        *reserved = reserved.saturating_sub(1);
+        let mut outstanding = self.outstanding();
+        outstanding.reserved = outstanding.reserved.saturating_sub(1);
     }
 
     fn push(&self, stream_msg: Stream, reserved: bool) -> bool {
-        let mut slots = self.reserved();
+        let mut outstanding = self.outstanding();
         if reserved {
-            *slots = slots.saturating_sub(1);
-        } else if self.subject.len() + *slots >= self.subject.buffer_size() {
+            outstanding.reserved = outstanding.reserved.saturating_sub(1);
+        } else if self.subject.len() + outstanding.reserved >= self.subject.buffer_size() {
             return false;
         }
         let size = stream_msg.size;
-        self.queued_bytes.fetch_add(size, Ordering::AcqRel);
         let pushed = self.subject.push_next(stream_msg);
-        if !pushed {
-            self.queued_bytes.fetch_sub(size, Ordering::AcqRel);
+        if pushed {
+            outstanding.packets += 1;
+            outstanding.bytes += size;
         }
         pushed
     }
@@ -267,14 +279,31 @@ impl StreamObservable {
     /// Close the queue and remove the cache entries of every packet not yet
     /// taken by the subscriber. Returns the number of packets discarded.
     pub fn close_and_discard(&self) -> usize {
-        let discarded = self.subject.close_and_drain();
+        let discarded = {
+            let mut outstanding = self.outstanding();
+            let discarded = self.subject.close_and_drain();
+            for stream_msg in &discarded {
+                outstanding.remove(stream_msg.size);
+            }
+            discarded
+        };
         for stream_msg in &discarded {
             self.cache.remove(&stream_msg.key);
-            self.queued_bytes
-                .fetch_sub(stream_msg.size, Ordering::AcqRel);
         }
         self.update_stream_cache_metrics();
         discarded.len()
+    }
+
+    pub fn close_if_idle(&self) -> bool {
+        let outstanding = self.outstanding();
+        if self.subject.is_complete() {
+            return true;
+        }
+        if outstanding.packets + outstanding.reserved > 0 {
+            return false;
+        }
+        self.subject.complete();
+        true
     }
 
     /// Check if the stream is complete
@@ -282,20 +311,10 @@ impl StreamObservable {
 
     /// Get a stream subscription
     pub fn subscribe(&mut self) -> Option<impl tokio_stream::Stream<Item = Stream> + Unpin> {
-        let sending = Arc::clone(&self.sending);
-        self.subject.subscribe().map(|subscription| {
-            tokio_stream::StreamExt::map(subscription, move |stream_msg: Stream| {
-                sending.fetch_add(1, Ordering::AcqRel);
-                stream_msg
-            })
-        })
+        self.subject.subscribe()
     }
 
-    pub fn sent(&self, stream_msg: &Stream) {
-        self.queued_bytes
-            .fetch_sub(stream_msg.size, Ordering::AcqRel);
-        self.sending.fetch_sub(1, Ordering::AcqRel);
-    }
+    pub fn sent(&self, stream_msg: &Stream) { self.outstanding().remove(stream_msg.size); }
 
     /// Get the peer this observable is associated with
     pub fn peer(&self) -> &PeerNode { &self.peer }
@@ -523,6 +542,49 @@ mod tests {
             delivered.push(cache.get(&key).unwrap().type_id.clone());
         }
         assert_eq!(delivered, ["page-1", "other"]);
+    }
+
+    #[tokio::test]
+    async fn a_packet_leaving_the_buffer_keeps_the_queue_busy_until_it_is_sent() {
+        let mut observable = StreamObservable::new(create_test_peer(), 1, create_test_cache());
+        let mut receiver = observable.subject.subscribe().unwrap();
+        observable
+            .enque(&create_test_blob(create_test_peer(), vec![0; 5]))
+            .await
+            .unwrap();
+
+        let last = receiver.next().await.unwrap();
+        assert!(observable.subject.is_empty());
+        assert_eq!(observable.queued().packets, 1);
+        assert_eq!(observable.queued().bytes, 5);
+        assert!(!observable.close_if_idle());
+
+        observable.sent(&last);
+        assert!(observable.close_if_idle());
+        assert!(!observable.try_reserve());
+    }
+
+    #[test]
+    fn close_if_idle_never_closes_a_queue_that_accepted_a_packet_or_a_reservation() {
+        for round in 0..2000 {
+            let observable = StreamObservable::new(create_test_peer(), 4, create_test_cache());
+            let start = std::sync::Barrier::new(2);
+            let (closed, accepted) = std::thread::scope(|scope| {
+                let cleanup = scope.spawn(|| {
+                    start.wait();
+                    observable.close_if_idle()
+                });
+                start.wait();
+                let accepted = if round % 2 == 0 {
+                    observable.try_reserve()
+                } else {
+                    let blob = create_test_blob(create_test_peer(), vec![0; 5]);
+                    observable.enque_into(&blob, false).is_ok()
+                };
+                (cleanup.join().unwrap(), accepted)
+            });
+            assert_ne!(closed, accepted, "round {round}");
+        }
     }
 
     #[tokio::test]
