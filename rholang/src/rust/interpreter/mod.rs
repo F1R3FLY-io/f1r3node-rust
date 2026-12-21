@@ -12,6 +12,8 @@ pub mod deploy_parameters;
 pub mod dispatch;
 pub mod env;
 pub mod errors;
+#[cfg(feature = "f1r3lang-ddl")]
+pub mod element_ground;
 pub mod external_services;
 #[cfg(feature = "f1r3lang-ddl")]
 pub mod f1r3lang_ddl;

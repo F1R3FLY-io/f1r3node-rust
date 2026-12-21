@@ -7490,6 +7490,36 @@ impl DebruijnInterpreter {
         Box::new(ToBigIntMethod { outer: self })
     }
 
+    #[cfg(feature = "f1r3lang-ddl")]
+    fn element_ground_method<'a>(&'a self) -> Box<dyn Method + 'a> {
+        struct ElementGroundMethod<'a> {
+            outer: &'a DebruijnInterpreter,
+        }
+
+        impl<'a> Method for ElementGroundMethod<'a> {
+            fn apply(
+                &self,
+                p: Par,
+                args: Vec<Par>,
+                _env: &Env<Par>,
+            ) -> Result<Par, InterpreterError> {
+                if !args.is_empty() {
+                    return Err(InterpreterError::MethodArgumentNumberMismatch {
+                        method: String::from(super::element_ground::METHOD),
+                        expected: 0,
+                        actual: args.len(),
+                    });
+                }
+                super::element_ground::check(&p, || {
+                    self.outer.cost.charge(match_steps_cost(1))
+                })?;
+                Ok(p)
+            }
+        }
+
+        Box::new(ElementGroundMethod { outer: self })
+    }
+
     fn slice_method<'a>(&'a self) -> Box<dyn Method + 'a> {
         struct SliceMethod<'a> {
             outer: &'a DebruijnInterpreter,
@@ -8054,6 +8084,8 @@ impl DebruijnInterpreter {
             "toMap" => self.to_map_method(),
             "toString" => self.to_string_method(),
             "toBigInt" => self.to_bigint_method(),
+            #[cfg(feature = "f1r3lang-ddl")]
+            super::element_ground::METHOD => self.element_ground_method(),
             _ => return None,
         };
         Some(method)
