@@ -28,29 +28,35 @@ use crate::rust::errors::CasperError;
 
 pub fn get_main_chain_until_depth(
     block_store: &KeyValueBlockStore,
-    estimate: BlockMessage,
+    mut estimate: BlockMessage,
     mut acc: Vec<BlockMessage>,
     depth: i32,
 ) -> Result<Vec<BlockMessage>, KvStoreError> {
-    let parents_hashes = parent_hashes(&estimate);
-    let maybe_main_parent_hash = parents_hashes.first();
-    match maybe_main_parent_hash {
-        Some(main_parent_hash) => {
-            let updated_estimate = block_store.get_unsafe(main_parent_hash);
-            let depth_delta = block_number(&updated_estimate) - block_number(&estimate);
-            let new_depth = depth + depth_delta as i32;
-            if new_depth <= 0 {
-                acc.push(estimate);
-                Ok(acc)
-            } else {
-                acc.push(estimate);
-                get_main_chain_until_depth(block_store, updated_estimate, acc, new_depth)
-            }
+    let mut remaining = i64::from(depth);
+    loop {
+        let height = block_number(&estimate);
+        let parent_hash = estimate.header.parents_hash_list.first().cloned();
+        acc.push(estimate);
+        let Some(hash) = parent_hash.filter(|_| remaining > 1) else {
+            return Ok(acc);
+        };
+        let parent = block_store
+            .get(&hash)?
+            .ok_or_else(|| KvStoreError::MissingBlock {
+                hash,
+                context: MissingBlockContext::new("get_main_chain_until_depth"),
+            })?;
+        let distance = height.saturating_sub(block_number(&parent));
+        if distance <= 0 {
+            return Err(KvStoreError::InvalidArgument(
+                "Main parent height must decrease".to_string(),
+            ));
         }
-        None => {
-            acc.push(estimate);
-            Ok(acc)
+        remaining -= distance;
+        if remaining <= 0 {
+            return Ok(acc);
         }
+        estimate = parent;
     }
 }
 

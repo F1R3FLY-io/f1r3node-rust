@@ -379,7 +379,8 @@ pub(crate) async fn compute_snapshot(
     for validator in unheld_validators {
         valid_latest_msgs.remove(&validator);
     }
-    let (parent_blocks_list, missing) = load_parent_bodies(&this.block_store, &valid_latest_metas)?;
+    let (mut sorted_parents_list, missing) =
+        load_parent_bodies(&this.block_store, &valid_latest_metas)?;
     exclude_missing_retired_parents(this, &dag, &missing, &mut valid_latest_msgs).await?;
 
     // Sealed-floor: LMD-GHOST main-parent selection. Compute the ghost
@@ -394,50 +395,14 @@ pub(crate) async fn compute_snapshot(
     // finalization-anchored. A proposer-side parent filter cannot be a consensus-safety
     // mechanism (validators replay declared parents, not fork-choice), so it
     // was redundant. See docs/sealed-floor-merge-v2-status.md.
-    let fork_choice_floor = crate::rust::finality::floor::fork_choice_floor(
-        &dag,
-        &this.block_store,
-        valid_latest_msgs.values(),
-        BlockMetadata::from_block(&this.approved_block, None, None, None),
-        crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            this.casper_shard_conf.fault_tolerance_threshold_ppm,
-        ),
+    order_by_fork_choice(
+        this,
+        &mut dag,
+        valid_latest_msgs.clone(),
+        &mut sorted_parents_list,
+        |block| &block.block_hash,
     )
     .await?;
-    let fork_choice = this
-        .estimator
-        .tips_with_latest_messages(
-            &mut dag,
-            &fork_choice_floor,
-            valid_latest_msgs.clone(),
-            this.casper_shard_conf.max_number_of_parents,
-            Some(this.casper_shard_conf.max_parent_depth),
-        )
-        .await?;
-    // Fork choice's head is where its descent stops, which need not be anyone's
-    // latest message, so the main parent is the best-ranked tip that is a
-    // candidate.
-    let ghost_main_parent = fork_choice
-        .tips
-        .iter()
-        .find(|tip| parent_blocks_list.iter().any(|b| b.block_hash == **tip))
-        .cloned();
-    if ghost_main_parent.is_none() && !parent_blocks_list.is_empty() {
-        tracing::warn!(
-            target: "f1r3fly.casper.parent_selection",
-            ranked_tips = fork_choice.tips.len(),
-            candidates = parent_blocks_list.len(),
-            "fork choice ranked none of the candidate parents; the main parent falls back to block-hash order"
-        );
-    }
-    let mut sorted_parents_list = parent_blocks_list;
-    sorted_parents_list.sort_by(|a, b| {
-        let a_main = ghost_main_parent.as_ref() == Some(&a.block_hash);
-        let b_main = ghost_main_parent.as_ref() == Some(&b.block_hash);
-        b_main
-            .cmp(&a_main)
-            .then_with(|| a.block_hash.cmp(&b.block_hash))
-    });
     // The candidate set IS the latest-message frontier. Parent selection
     // only ORDERS it (the ghost-first sort above) and never drops tips: a
     // block that merges every tip keeps every branch's state in its cone,
@@ -862,6 +827,58 @@ fn cite_no_twins(snapshot: &mut CasperSnapshot) -> Result<(), CasperError> {
     Ok(())
 }
 
+async fn order_by_fork_choice<T>(
+    this: &MultiParentCasperImpl,
+    dag: &mut KeyValueDagRepresentation,
+    latest: HashMap<Validator, BlockHash>,
+    candidates: &mut [T],
+    hash: impl Fn(&T) -> &BlockHash,
+) -> Result<(), CasperError> {
+    let fork_choice_floor = crate::rust::finality::floor::fork_choice_floor(
+        dag,
+        &this.block_store,
+        latest.values(),
+        BlockMetadata::from_block(&this.approved_block, None, None, None),
+        crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+            this.casper_shard_conf.fault_tolerance_threshold_ppm,
+        ),
+    )
+    .await?;
+    let fork_choice = this
+        .estimator
+        .tips_with_latest_messages(
+            dag,
+            &fork_choice_floor,
+            latest,
+            this.casper_shard_conf.max_number_of_parents,
+            Some(this.casper_shard_conf.max_parent_depth),
+        )
+        .await?;
+    // Fork choice's head is where its descent stops, which need not be anyone's
+    // latest message, so the main parent is the best-ranked tip that is a
+    // candidate.
+    let ghost_main_parent = fork_choice
+        .tips
+        .iter()
+        .find(|tip| candidates.iter().any(|candidate| hash(candidate) == *tip));
+    if ghost_main_parent.is_none() && !candidates.is_empty() {
+        tracing::warn!(
+            target: "f1r3fly.casper.parent_selection",
+            ranked_tips = fork_choice.tips.len(),
+            candidates = candidates.len(),
+            "fork choice ranked none of the candidate parents; the main parent falls back to block-hash order"
+        );
+    }
+    candidates.sort_by(|a, b| {
+        let a = hash(a);
+        let b = hash(b);
+        let a_main = ghost_main_parent == Some(a);
+        let b_main = ghost_main_parent == Some(b);
+        b_main.cmp(&a_main).then_with(|| a.cmp(b))
+    });
+    Ok(())
+}
+
 pub(crate) async fn estimator(
     this: &MultiParentCasperImpl,
     dag: &mut KeyValueDagRepresentation,
@@ -888,11 +905,14 @@ pub(crate) async fn estimator(
     }
 
     if valid_latest.is_empty() {
-        Ok(vec![this.approved_block.block_hash.clone()])
-    } else {
-        let unique_hashes: HashSet<BlockHash> = valid_latest.values().cloned().collect();
-        Ok(unique_hashes.into_iter().collect())
+        return Ok(vec![this.approved_block.block_hash.clone()]);
     }
+    let mut tips: Vec<_> = valid_latest.values().cloned().collect();
+    if tips.len() > 1 {
+        order_by_fork_choice(this, dag, valid_latest, &mut tips, |hash| hash).await?;
+        tips.dedup();
+    }
+    Ok(tips)
 }
 
 pub(crate) fn chain_id(this: &MultiParentCasperImpl) -> Result<BlockHash, CasperError> {

@@ -1792,17 +1792,17 @@ impl BlockAPI {
             casper: &dyn MultiParentCasper,
             depth: i32,
         ) -> ApiErr<Vec<LightBlockInfo>> {
-            let dag = casper.block_dag().await?;
-
-            let mut dag_mut = dag;
-            let tip_hashes = casper.estimator(&mut dag_mut).await?;
+            let mut dag = casper.block_dag().await?;
+            let tip_hashes = casper.estimator(&mut dag).await?;
 
             let tip_hash = tip_hashes
                 .first()
-                .cloned()
                 .ok_or_else(|| eyre::eyre!("No tip hashes found"))?;
 
-            let tip = casper.block_store().get_unsafe(&tip_hash);
+            let tip = casper
+                .block_store()
+                .get(tip_hash)?
+                .ok_or_else(|| eyre::eyre!("Main chain head is unavailable"))?;
 
             let main_chain = proto_util::get_main_chain_until_depth(
                 casper.block_store(),
@@ -1813,7 +1813,7 @@ impl BlockAPI {
 
             BlockAPI::block_infos_with_dag(
                 casper,
-                &dag_mut,
+                &dag,
                 &main_chain,
                 BlockAPI::construct_light_block_info,
             )

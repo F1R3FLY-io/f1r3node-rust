@@ -250,6 +250,38 @@ Plus `casper` `proto_util.rs` (`weight_from_validator_missing_parent_is_typed_er
 existing bisimulation suite (`casper/tests/slashing/{prop_t_13c_forkchoice_bisim, uc_16,
 uc_17}`), and `three_writers_converge_under_load` exercise the estimator end-to-end.
 
+### 5.5 Main chain API
+
+Issue #1462 exposed an ordering error in `show_main_chain`. The API read the first
+[latest message](../../GLOSSARY.md#latest-message) from a set with no defined order.
+The original API test supplied a list that the estimator had already ranked.
+
+The [snapshot implementation](../../../../casper/src/rust/engine/multi_parent_casper/snapshot.rs)
+uses `order_by_fork_choice` for both [block proposal](../../../Glossary.md#block-proposal)
+and the API. It selects the first ranked candidate and orders the other candidates by hash.
+If the ranking contains no candidate, the lowest candidate hash comes first.
+An empty candidate set gives the approved block.
+
+The [API regressions](../../../../casper/tests/api/blocks_response_api_test.rs) use
+[test nodes](../../../Glossary.md#test-node) with the production estimator.
+
+| Input | Expected response |
+| --- | --- |
+| One validator signs a block and another signs its child | Repeated requests start at the child. |
+| Two validators propose siblings with equal weight | Both insertion orders give the smaller hash. |
+| The other sibling gains a child from a third validator | All three nodes return the child followed by its main parent at depth two. |
+| A shorter branch carries more weight | The API selects the shorter branch. |
+| The head is available but its parent body is missing | Depth one returns the head. Depth two returns the existing empty error response. |
+| The head body is missing | The API returns an empty response. |
+
+Run the regressions from the repository root.
+
+```bash
+scripts/ci/run-tests.sh cargo test --locked --release -p casper --test mod show_main_chain
+```
+
+These tests cover the API and the main parent walk. They do not establish the cause of any individual [deploy admission](../../../Glossary.md#deploy-admission) failure.
+
 ---
 
 ## 6. The T-VALID reframe (design boundary, not a bug)

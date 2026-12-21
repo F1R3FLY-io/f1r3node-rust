@@ -14,9 +14,12 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{BlockMessage, Bond};
 use models::rust::validator::Validator;
+use rspace_plus_plus::rspace::history::Either;
 
 use crate::helper::no_ops_casper_effect::NoOpsCasperEffect;
+use crate::helper::test_node::{ShardOverrides, TestNode};
 use crate::helper::{block_generator, block_util};
+use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::{
     generate_scope_id, mk_runtime_manager_at, mk_test_rnode_store_manager_shared,
 };
@@ -56,6 +59,126 @@ async fn create_storage(_prefix: &str) -> IndexedBlockDagStorage {
 }
 
 const MAX_BLOCK_LIMIT: i32 = 50;
+
+async fn assert_main_chain_head(node: &TestNode, expected: &BlockMessage) {
+    let chain = BlockAPI::show_main_chain(&node.engine_cell, 1, MAX_BLOCK_LIMIT).await;
+    assert_eq!(chain.len(), 1);
+    assert_eq!(chain[0].block_hash, hex::encode(&expected.block_hash));
+    assert_eq!(chain[0].block_number, expected.body.state.block_number);
+}
+
+async fn accept_block(node: &mut TestNode, block: &BlockMessage) {
+    assert!(matches!(
+        node.add_block(block.clone()).await.unwrap(),
+        Either::Right(_)
+    ));
+}
+
+#[tokio::test]
+async fn show_main_chain_follows_the_descendant_and_breaks_equal_weight_ties_by_hash() {
+    let parameters = GenesisBuilder::build_genesis_parameters_with_defaults(
+        Some(|keys| keys.into_iter().map(|key| (key, 1.into())).collect()),
+        Some(3),
+    );
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .unwrap();
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        synchrony_constraint_threshold: Some(0.0),
+        finalization_rate: Some(0),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    for node in &mut nodes {
+        node.allow_empty_blocks = true;
+    }
+    assert_main_chain_head(&nodes[0], &nodes[0].genesis).await;
+    let a = nodes[0].add_block_from_deploys(&[]).await.unwrap();
+    let b = nodes[1].add_block_from_deploys(&[]).await.unwrap();
+    assert_eq!(a.body.state.block_number, b.body.state.block_number);
+    let (winner, other) = if a.block_hash < b.block_hash {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    for (node, sibling) in nodes.iter_mut().zip([&b, &a]) {
+        accept_block(node, sibling).await;
+        assert_main_chain_head(node, winner).await;
+    }
+
+    accept_block(&mut nodes[2], other).await;
+    let child = nodes[2].add_block_from_deploys(&[]).await.unwrap();
+    assert_eq!(
+        child.header.parents_hash_list.first(),
+        Some(&other.block_hash)
+    );
+    for _ in 0..8 {
+        assert_main_chain_head(&nodes[2], &child).await;
+    }
+    for node in &mut nodes[..2] {
+        accept_block(node, &child).await;
+    }
+    accept_block(&mut nodes[2], winner).await;
+    for node in &nodes {
+        assert_main_chain_head(node, &child).await;
+        let chain = BlockAPI::show_main_chain(&node.engine_cell, 2, MAX_BLOCK_LIMIT).await;
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain[0].block_hash, hex::encode(&child.block_hash));
+        assert_eq!(chain[1].block_hash, hex::encode(&other.block_hash));
+    }
+}
+
+#[tokio::test]
+async fn show_main_chain_prefers_the_heavier_branch_even_when_it_is_shorter() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut nodes = TestNode::create_network(genesis, 2, Some(0.0), None, None, None)
+        .await
+        .unwrap();
+    for node in &mut nodes {
+        node.allow_empty_blocks = true;
+    }
+    let light = nodes[0].add_block_from_deploys(&[]).await.unwrap();
+    let heavy = nodes[1].add_block_from_deploys(&[]).await.unwrap();
+    let taller = nodes[0].add_block_from_deploys(&[]).await.unwrap();
+    assert!(taller.body.state.block_number > heavy.body.state.block_number);
+    accept_block(&mut nodes[0], &heavy).await;
+    for block in [&light, &taller] {
+        accept_block(&mut nodes[1], block).await;
+    }
+    for node in &nodes {
+        assert_main_chain_head(node, &heavy).await;
+    }
+}
+
+#[tokio::test]
+async fn show_main_chain_does_not_require_the_body_beyond_the_requested_depth() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis).await.unwrap();
+    node.allow_empty_blocks = true;
+    let parent = node.add_block_from_deploys(&[]).await.unwrap();
+    let head = node.add_block_from_deploys(&[]).await.unwrap();
+    assert!(node.block_store.remove_if_matches(&parent).unwrap());
+    assert_main_chain_head(&node, &head).await;
+    assert!(
+        BlockAPI::show_main_chain(&node.engine_cell, 2, MAX_BLOCK_LIMIT)
+            .await
+            .is_empty()
+    );
+    assert!(node.block_store.remove_if_matches(&head).unwrap());
+    assert!(
+        BlockAPI::show_main_chain(&node.engine_cell, 1, MAX_BLOCK_LIMIT)
+            .await
+            .is_empty()
+    );
+}
 
 fn create_dag_with_8_blocks(
     block_store: &mut KeyValueBlockStore,
