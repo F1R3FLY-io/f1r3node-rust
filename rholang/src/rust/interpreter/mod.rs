@@ -37,6 +37,8 @@ pub mod ollama_service;
 pub mod openai_service;
 pub mod pretty_printer;
 pub mod reduce;
+#[cfg(feature = "f1r3lang-ddl")]
+pub mod scalar_kind;
 pub mod registry;
 pub mod rho_runtime;
 pub mod rho_source;
