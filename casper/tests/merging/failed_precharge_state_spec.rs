@@ -2,13 +2,36 @@ use std::collections::HashMap;
 
 use casper::rust::merging::block_index;
 use casper::rust::util::construct_deploy;
+use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+use models::rust::block_hash::BlockHash;
+use num_bigint::BigInt;
+use prost::bytes::Bytes;
+use rholang::rust::interpreter::rho_type::RhoBigInt;
 use rholang::rust::interpreter::system_processes::BlockData;
+use rholang::rust::interpreter::util::vault_address::VaultAddress;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 
-use super::support::block_hash;
+use super::support::{block_hash, dag_with_children, index_block, merge_blocks, IndexedBlock};
 use crate::util::rholang::resources::with_runtime_manager;
+
+async fn balance(manager: &RuntimeManager, state: &Bytes, address: &str) -> Option<BigInt> {
+    let term = format!(
+        r#"new return, lookup(`rho:registry:lookup`), registry, found in {{
+            lookup!(`rho:vault:system`, *registry) |
+            for (@(_, system) <- registry) {{
+                @system!("findOrCreate", "{address}", *found) |
+                for (@(true, vault) <- found) {{ @vault!("balance", *return) }}
+            }}
+        }}"#
+    );
+    let (values, _) = manager
+        .play_exploratory_deploy(term, state, None, vec![])
+        .await
+        .unwrap();
+    values.first().and_then(RhoBigInt::unapply)
+}
 
 #[tokio::test]
 async fn failed_precharge_effects_are_available_to_the_merge_index() {
@@ -83,32 +106,6 @@ async fn failed_precharge_effects_are_available_to_the_merge_index() {
 
 #[tokio::test]
 async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed() {
-    use casper::rust::util::rholang::runtime_manager::RuntimeManager;
-    use models::rust::block_hash::BlockHash;
-    use num_bigint::BigInt;
-    use prost::bytes::Bytes;
-    use rholang::rust::interpreter::rho_type::RhoBigInt;
-    use rholang::rust::interpreter::util::vault_address::VaultAddress;
-
-    use super::support::{dag_with_children, index_block, merge_blocks, IndexedBlock};
-
-    async fn balance(manager: &RuntimeManager, state: &Bytes, address: &str) -> Option<BigInt> {
-        let term = format!(
-            r#"new return, lookup(`rho:registry:lookup`), registry, found in {{
-                lookup!(`rho:vault:system`, *registry) |
-                for (@(_, system) <- registry) {{
-                    @system!("findOrCreate", "{address}", *found) |
-                    for (@(true, vault) <- found) {{ @vault!("balance", *return) }}
-                }}
-            }}"#
-        );
-        let (values, _) = manager
-            .play_exploratory_deploy(term, state, None, vec![])
-            .await
-            .unwrap();
-        values.first().and_then(RhoBigInt::unapply)
-    }
-
     with_runtime_manager(|manager, genesis, genesis_block| async move {
         let base = &genesis_block.body.state.post_state_hash;
         let genesis_hash = BlockHash::from(genesis_block.block_hash.to_vec());
@@ -220,25 +217,6 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
             &metadata,
         )
         .unwrap();
-        let (user_metadata, system_metadata) = metadata.split_at(processed.len());
-        let (legacy_deploys, mut legacy_metadata): (Vec<_>, Vec<_>) = processed
-            .iter()
-            .zip(user_metadata)
-            .filter(|(deploy, _)| !deploy.is_failed)
-            .map(|(deploy, channels)| (deploy.clone(), channels.clone()))
-            .unzip();
-        legacy_metadata.extend_from_slice(system_metadata);
-        let legacy = block_index::new(
-            &hash,
-            1,
-            &legacy_deploys,
-            &system,
-            &Blake2b256Hash::from_bytes_prost(base),
-            &Blake2b256Hash::from_bytes_prost(&post_state),
-            &manager.get_history_repo(),
-            &legacy_metadata,
-        )
-        .unwrap();
         let funded = IndexedBlock {
             hash,
             number: 1,
@@ -278,25 +256,6 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
         assert!(merged.applied.contains(&funding_sig));
         assert!(merged.applied.contains(&failed_sig));
 
-        let old_funded = IndexedBlock {
-            hash: funded.hash.clone(),
-            number: funded.number,
-            post_state: funded.post_state.clone(),
-            chains: legacy.deploy_chains,
-            seeds: funded.seeds.clone(),
-        };
-        let old = merge_blocks(
-            &manager,
-            &dag,
-            &genesis_hash,
-            base,
-            &[&old_funded, &sibling],
-            None,
-        );
-        assert!(old.applied.contains(&funding_sig));
-        assert!(!old.applied.contains(&failed_sig));
-        assert_ne!(old.state, merged.state);
-
         let held = HashMap::from([(
             funded.seeds[&failed_sig].clone(),
             sibling.seeds.keys().next().unwrap().clone(),
@@ -312,6 +271,12 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
         );
         assert!(conflict.rejected.contains(&failed_sig));
         assert!(!conflict.applied.contains(&failed_sig));
+        assert!(conflict.rejected.contains(&funding_sig));
+        assert!(!conflict.applied.contains(&funding_sig));
+        assert_eq!(
+            balance(&manager, &conflict.state, &payer_address).await,
+            Some(BigInt::from(0))
+        );
         assert_eq!(
             balance(&manager, &merged.state, &payer_address).await,
             expected
@@ -365,6 +330,130 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
             .await
             .unwrap();
         assert_eq!(child_replay, child_state);
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn user_execution_failure_fee_survives_merge() {
+    const USER_CHANNEL: &str = "failed-user-deploy-rollback";
+
+    with_runtime_manager(|manager, genesis, genesis_block| async move {
+        let base = &genesis_block.body.state.post_state_hash;
+        let genesis_hash = BlockHash::from(genesis_block.block_hash.to_vec());
+        let validators = genesis.validator_pks();
+        let deployer = VaultAddress::from_public_key(&construct_deploy::DEFAULT_PUB)
+            .unwrap()
+            .to_base58();
+        let failing = construct_deploy::source_deploy(
+            format!(
+                r#"@"{USER_CHANNEL}"!!("user write") |
+                   for (_ <- @"{USER_CHANNEL}") {{ new x in {{ x!(1 / 0) }} }}"#
+            ),
+            2,
+            Some(100_000),
+            Some(1.into()),
+            Some(construct_deploy::DEFAULT_SEC.clone()),
+            None,
+            Some(genesis_block.shard_id.clone()),
+        )
+        .unwrap();
+        let sig = failing.sig.clone();
+        let seeds = HashMap::from([(
+            failing.sig.clone(),
+            models::rust::deploy_seed::deploy_name_seed(&failing),
+        )]);
+        let block_data = BlockData {
+            time_stamp: 2,
+            block_number: 1,
+            sender: validators[0].clone(),
+            seq_num: 1,
+        };
+        let (post_state, processed, system) = manager
+            .compute_state(
+                base,
+                vec![failing],
+                vec![],
+                block_data,
+                Some(HashMap::new()),
+            )
+            .await
+            .unwrap();
+        assert!(processed[0].is_failed, "fixture: deploy must fail");
+        assert!(
+            processed[0].system_deploy_error.is_none(),
+            "fixture: user-execution failure"
+        );
+        assert!(
+            !processed[0].user_log.is_empty(),
+            "fixture: the user term must record events before it fails"
+        );
+        assert!(
+            super::support::channel_values(&manager, &post_state, USER_CHANNEL)
+                .await
+                .is_empty(),
+            "the failed deploy must roll back its user write"
+        );
+        let base_balance = balance(&manager, base, &deployer).await;
+        let post_balance = balance(&manager, &post_state, &deployer).await;
+        assert_ne!(
+            base_balance, post_balance,
+            "fixture: the failed deploy must be charged"
+        );
+
+        let metadata = manager
+            .load_mergeable_channels(&post_state, validators[0].bytes.clone(), 1)
+            .unwrap();
+        let index = block_index::new(
+            &block_hash(170),
+            1,
+            &processed,
+            &system,
+            &Blake2b256Hash::from_bytes_prost(base),
+            &Blake2b256Hash::from_bytes_prost(&post_state),
+            &manager.get_history_repo(),
+            &metadata,
+        )
+        .unwrap();
+        let failed_block = IndexedBlock {
+            hash: block_hash(170),
+            number: 1,
+            post_state,
+            chains: index.deploy_chains,
+            seeds,
+        };
+        let sibling_deploy = construct_deploy::source_deploy(
+            "Nil".to_string(),
+            3,
+            Some(1_000),
+            Some(1.into()),
+            Some(genesis.genesis_vaults[1].0.clone()),
+            None,
+            Some(genesis_block.shard_id.clone()),
+        )
+        .unwrap();
+        let sibling = index_block(
+            &manager,
+            base,
+            vec![sibling_deploy],
+            &validators[1],
+            block_hash(171),
+            1,
+        )
+        .await;
+        let branches = [&failed_block, &sibling];
+        let dag = dag_with_children(&genesis_hash, &branches);
+        let merged = merge_blocks(&manager, &dag, &genesis_hash, base, &branches, None);
+        let merged_balance = balance(&manager, &merged.state, &deployer).await;
+        assert_eq!(merged_balance, post_balance);
+        assert!(merged.applied.contains(&sig));
+        assert!(
+            super::support::channel_values(&manager, &merged.state, USER_CHANNEL)
+                .await
+                .is_empty(),
+            "merge must not restore the rolled-back user write"
+        );
     })
     .await
     .unwrap();

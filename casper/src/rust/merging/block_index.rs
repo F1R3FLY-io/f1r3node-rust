@@ -138,23 +138,29 @@ pub fn new(
 
     let mut usr_deploy_indices = Vec::new();
     for (deploy, merge_chs) in usr_deploys_with_mergeable {
-        // A failed precharge can still create a vault whose state must survive the merge.
-        if !deploy.is_failed || deploy.system_deploy_error.is_some() {
-            let event_log_index = create_event_log_index(
-                &deploy.deploy_log,
-                history_repository.clone(),
-                pre_state_hash,
-                merge_chs.clone(),
-            )?;
-
-            let deploy_index = DeployIndex {
-                deploy_id: deploy.deploy.sig.clone(),
-                cost: deploy.cost.cost,
-                event_log_index,
-            };
-
-            usr_deploy_indices.push(deploy_index);
-        }
+        // A failed deploy rolls back its user events but keeps cost accounting effects.
+        let persisted;
+        let events = if deploy.is_failed && !deploy.user_log.is_empty() {
+            persisted = deploy.deploy_log[..deploy.user_log.start]
+                .iter()
+                .chain(&deploy.deploy_log[deploy.user_log.end..])
+                .cloned()
+                .collect::<Vec<_>>();
+            &persisted
+        } else {
+            &deploy.deploy_log
+        };
+        let event_log_index = create_event_log_index(
+            events,
+            history_repository.clone(),
+            pre_state_hash,
+            merge_chs.clone(),
+        )?;
+        usr_deploy_indices.push(DeployIndex {
+            deploy_id: deploy.deploy.sig.clone(),
+            cost: deploy.cost.cost,
+            event_log_index,
+        });
     }
 
     // Create system deploy indices - collect successful system deploys
