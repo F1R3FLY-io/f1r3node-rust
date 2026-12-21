@@ -73,3 +73,22 @@ Each also panics when it stands as a pattern:
 wrong syntax; the fault is that the parser panics where it must return a
 parse error. Not checked: what the node does with a deploy that carries one.
 Nothing was changed for them on this branch.
+
+## Known limit: `=s` under an inner binder of `s` (from Session R's review)
+
+With `s` a typed channel outside,
+
+```text
+for(@{new s in { for(@{=s} <- @Nil) { Nil } }} <- c) { Nil }
+```
+
+is refused under rule 5, though `=s` refers to the inner `s`. Item 4 above
+holds `=x` and `=*x` to the scope that encloses the whole pattern and does
+not consult `inner`. The refusal is on the safe side: no program that the
+rules refuse is accepted because of it. Not fixed now, on the manager's
+word.
+
+## Also not covered by a test
+
+To add to the list above: a signed bind and a join as the receiving form of
+such a pattern. (A join inside the pattern is tested.)
