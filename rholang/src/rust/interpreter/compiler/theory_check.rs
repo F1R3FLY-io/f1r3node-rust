@@ -25,7 +25,7 @@ use super::sort_check::hole_parts;
 use crate::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ddl::{
-    category, ground_marker, reflect_receive_pattern, reflect_stored_value, FltHole,
+    category, ground_marker, reflect_receive_pattern_with, reflect_stored_value, FltHole,
     FltPatternReflection, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
     RuleTable, RuntimeTemplateHole, RuntimeTemplatePiece, PARSE_LIMIT,
 };
@@ -398,6 +398,7 @@ struct Parsed {
     term: GroundTerm,
     holes: Vec<String>,
     sorts: BTreeMap<String, String>,
+    written: Vec<crate::rust::interpreter::f1r3lang_ground::WrittenScalar>,
 }
 
 /// The body as template pieces: the text between holes, and each hole by
@@ -562,6 +563,7 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         term: reading.term,
         holes,
         sorts,
+        written: reading.written,
     })
 }
 
@@ -858,7 +860,8 @@ fn reflected_pattern(
 ) -> Result<FltPatternReflection, InterpreterError> {
     let holes: Vec<FltHole> = parsed.holes.iter().map(FltHole::new).collect();
     let reflected =
-        reflect_receive_pattern(&parsed.theory, &parsed.term, &holes).map_err(|why| {
+        reflect_receive_pattern_with(&parsed.theory, &parsed.term, &holes, &parsed.written)
+            .map_err(|why| {
             error(
                 term.selector.name,
                 term.ty.path,

@@ -117,7 +117,7 @@ async fn terms(runtime: &RhoRuntimeImpl) -> Vec<Par> {
         .collect()
 }
 
-const NOT_READ_BY_TODAYS_PARSER: [&str; 1] = ["ByteArray"];
+const NOT_READ_BY_TODAYS_PARSER: [&str; 0] = [];
 
 #[tokio::test]
 async fn a_value_through_a_hole_is_tested_and_stored_as_the_written_value() {

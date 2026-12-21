@@ -88,9 +88,17 @@ pub struct InstalledTheory {
     grammar: GrammarCoreV1,
     binders: BinderTable,
     label: String,
+    term_table: std::sync::OnceLock<Result<mettail_lalr::Table, String>>,
 }
 
 impl InstalledTheory {
+    pub fn term_table(&self) -> Result<&mettail_lalr::Table, String> {
+        self.term_table
+            .get_or_init(|| grammar_table(&self.grammar))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -187,6 +195,7 @@ fn install_grammar(
         grammar,
         binders,
         label,
+        term_table: std::sync::OnceLock::new(),
     })
 }
 
@@ -336,8 +345,12 @@ pub fn ground_sorts_respected(grammar: &GrammarCoreV1) -> Result<(), String> {
 }
 
 pub fn grammar_admission(grammar: &GrammarCoreV1) -> Result<(), String> {
+    grammar_table(grammar).map(|_| ())
+}
+
+fn grammar_table(grammar: &GrammarCoreV1) -> Result<mettail_lalr::Table, String> {
     match mettail_lalr::build(grammar) {
-        Ok(_) => Ok(()),
+        Ok(built) => Ok(built.table),
         Err(mettail_lalr::Refusal::Conflicts(conflicts)) => {
             let shown: Vec<String> = conflicts
                 .iter()
@@ -795,6 +808,26 @@ fn parse_signature(parse: &WeightedParse) -> Option<Vec<String>> {
             Err(_) => return None,
         }
     }
+}
+
+pub fn value_ground_term(
+    theory: &InstalledTheory,
+    value: &DynamicValue,
+    hole_names: &BTreeMap<u32, String>,
+    allowance: ReflectionAllowance,
+) -> Result<GroundTerm, String> {
+    let mut work = 0;
+    let mut cancelled = || false;
+    let mut budget =
+        ReflectedCodecBudget::new(&mut work, allowance.work, allowance.bytes, &mut cancelled);
+    dynamic_syntax_to_ground_term_with_binders(
+        value,
+        &theory.grammar,
+        hole_names,
+        &theory.binders,
+        &mut budget,
+    )
+    .map_err(|error| error.to_string())
 }
 
 pub fn template_ground_term(

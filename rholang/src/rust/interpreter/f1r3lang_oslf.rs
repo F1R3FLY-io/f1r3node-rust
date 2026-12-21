@@ -1016,6 +1016,12 @@ impl<'a> Lowering<'a> {
             TEMPLATE_ALLOWANCE,
         )
         .map_err(|error| refuse(format!("the template does not parse: {error}")))?;
+        if let Some(scalar) = reading.written.first() {
+            return Err(refuse(format!(
+                "a scalar written in a condition's template ({}) is not built yet",
+                scalar.written
+            )));
+        }
         let term = ground_to_term(&reading.term)
             .ok_or_else(|| refuse("the template is not a first-order term".to_string()))?;
         Ok(ReadTemplate { term, conditions })
