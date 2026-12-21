@@ -99,3 +99,80 @@ Feature `f1r3lang-ddl`, at the new pin: `f1r3lang_hole_forks` 5,
 
 Not run: the whole rholang suite; anything in casper or the node crate at
 the new pin.
+
+## Added 2026-12-20, after the manager's acceptance of `5f6246e4`
+
+11. **The pin moves with the switch, not before** (manager). This branch
+    keeps its pin and does not merge before December 23.
+12. **The body cap.** `read_template_forked` now takes the body's bytes and
+    refuses a body over `TERM_BODY_BYTES` (256) with today's text, before
+    it lexes.
+13. **Two more counts**: `shifted_before_clones`, the sum over clones of
+    the symbols the parse had shifted when it was cloned, and
+    `most_shifted_before_a_clone`. The driver does not show its stack
+    depth; the symbols shifted are an upper bound on it, short of rules
+    with an empty right side.
+
+### The worst case under the cap, for charging (goes to Meredith after the 23rd)
+
+Counted by `the_worst_case_under_the_cap_for_a_body_of_256_bytes`. The
+theory `Deep` is made for it: a prefix operator `-` of low binding power, so
+every `-` stays on the stack, and two sorts a hole can be read at. The
+template is 232 `-` and then 6 unsorted holes: 256 bytes, each hole
+counted as 4.
+
+| | `Deep`, 256-byte body | RegexNullable, 6 holes in a row |
+| --- | --- | --- |
+| branches (all finish) | 64 | 64 |
+| clones | 126 | 126 |
+| symbols shifted before a clone, most | 237 | 5 |
+| symbols shifted before clones, summed | 29,748 | 516 |
+| shifts, all branches | 15,232 | 384 |
+| reductions, all branches | 15,744 | 896 |
+
+So the worst case is 126 clones at a stack of up to 237 entries: about
+30,000 stack entries copied, and 64 parses of up to 238 shifts each. A
+clone also copies the values on the stack; here they are small, because
+the prefix tokens carry none. A template that reduces as it goes keeps a
+short stack with one large value on it instead; either way a clone copies
+no more than the parse has read so far, which the body cap bounds at 256
+bytes. One branch of it is 238 shifts and, on average, 246
+reductions; the fork does that 64 times.
+
+### Loose ends for the switch
+
+Both refusal texts below become consensus once the theory check uses the
+fork, because a refused compile is compared on replay.
+
+a. **A choice with no hole.** A built-in literal that two sorts could read
+   is forked like a hole. If more than one branch finishes,
+   `choose_reading` refuses with "the hole ... can be read at the sorts
+   ...", naming the first unsorted hole of the template, or an empty name
+   when there is none. The message is wrong for this case. It needs its
+   own refusal: the literal's place, the sorts, and "write the term so
+   that one sort reads it". No theory in the tree reaches it.
+b. **Every branch refused.** The fork returns the first branch's
+   `DriverError` in `Debug` form. The theory check needs a sentence: where
+   in the body, and what was expected there (`Table::expected(state)`
+   gives the lookaheads).
+
+### One parse for each closed term
+
+Test `every_theory_gives_one_parse_for_each_closed_term_and_differs_from_today_in_two`.
+Theories: Monoid, Lambda, System F with `App` declared, RegexNullable (at
+`Pattern`, `Computation` and `NFrames`), Overloaded, Withheld. The
+undeclared juxtaposition System F is checked to be refused at install, so
+it has no table. 60 closed terms, some of them not terms:
+
+- none stops at a choice: each has one parse or is refused;
+- 50 are read to a term that is also the one reading of today's parser;
+- 8 are refused by both;
+- today's parser gives no second reading for any of them;
+- 2 are read by the driver and refused by today's parser: `.*?` and `.**`
+  at `RegexNullable:Pattern`. The driver reads `(POptional (PStar (PAny)))`
+  and `(PStar (PStar (PAny)))`. `PStar` and `POptional` are both declared
+  `nonassoc prefix(30)`. Today's parser will not chain them. The table has
+  no conflict at that place (after `. *` the only move is to reduce), so
+  the declaration is never consulted and the chain is read. The test pins
+  these two; it will fail when either parser changes. Which reading is the
+  language's is not mine to decide.

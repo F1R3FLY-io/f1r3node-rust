@@ -7,7 +7,7 @@ use mettail_rholang_codegen::GroundTerm;
 
 use super::f1r3lang_ddl::{
     value_ground_term, InstalledTheory, ReflectionAllowance, RuntimeTemplateHole,
-    RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT,
+    RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT, TERM_BODY_BYTES,
 };
 use super::f1r3lang_holes::{choose_reading, HoleChoice, SortOrder};
 
@@ -17,6 +17,8 @@ pub struct ForkCounts {
     pub finished: usize,
     pub refused: usize,
     pub clones: usize,
+    pub shifted_before_clones: u64,
+    pub most_shifted_before_a_clone: u64,
     pub shifts: u64,
     pub reductions: u64,
 }
@@ -44,8 +46,15 @@ pub fn read_template_forked(
     pieces: &[RuntimeTemplatePiece],
     holes: &[RuntimeTemplateHole],
     names: &BTreeMap<u32, String>,
+    body: usize,
     allowance: ReflectionAllowance,
 ) -> Result<ForkedReading, String> {
+    if body > TERM_BODY_BYTES {
+        return Err(format!(
+            "{PARSE_LIMIT}the term's body is {body} bytes and a body may be at most \
+             {TERM_BODY_BYTES} bytes"
+        ));
+    }
     let grammar = theory.grammar();
     let lexemes = lex(table, grammar, pieces, holes).map_err(|error| format!("{error:?}"))?;
     let first = Parse::new(table, grammar, root.0, &lexemes, end_of(pieces))
@@ -67,6 +76,9 @@ pub fn read_template_forked(
                 for sort in sorts.iter().rev() {
                     let mut branch = parse.clone();
                     counts.clones += 1;
+                    counts.shifted_before_clones += parse.shifts();
+                    counts.most_shifted_before_a_clone =
+                        counts.most_shifted_before_a_clone.max(parse.shifts());
                     branch.choose(*sort).map_err(|error| format!("{error:?}"))?;
                     open.push(branch);
                 }
