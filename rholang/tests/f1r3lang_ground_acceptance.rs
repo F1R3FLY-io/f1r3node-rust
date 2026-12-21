@@ -74,14 +74,26 @@ macro_rules! stores {
     };
 }
 
-// A row whose expected behaviour is a refusal / error: reflect must be Err.
+// A row whose expected behaviour is a refusal / error. The refusal must be the
+// row's OWN refusal — not the two refusals that stand in the way today and
+// would pass the test for the wrong reason: the ground sort not being a
+// declared category (`undeclared-category`), or the literal not lexing
+// (`Parse(Lex`). Those exclusions make the row red until the real refusal is
+// built; the owner tightens the positive text when it lands.
 macro_rules! refused {
     ($name:ident, $types:expr, $sort:expr, $elem:expr, $gate:literal) => {
         #[test]
         #[ignore = $gate]
         fn $name() {
-            let got = reflect_at($types, $sort, $elem);
-            assert!(got.is_err(), "expected a refusal, got stored {got:?}");
+            let e = reflect_at($types, $sort, $elem).expect_err("expected a refusal, got a stored value");
+            assert!(
+                !e.contains("undeclared-category"),
+                "refused for the wrong reason (ground sort not yet a declared category): {e}"
+            );
+            assert!(
+                !e.contains("Parse(Lex"),
+                "refused for the wrong reason (literal did not lex): {e}"
+            );
         }
     };
 }
@@ -224,22 +236,27 @@ async fn install_in_runtime(rt: &RhoRuntimeImpl, name: &str, src: &str, seed: u8
 // it is refused by name — the intended behaviour (ground-types / collections
 // rulings), recorded as an expected refusal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "expected refusal: a bare ground value as the whole term on a typed channel is refused by name"]
+#[ignore = "S: bare-ground refusal"]
 async fn e_bare_ground_value_whole_term_refused() {
     let name = "BareN";
     let theory = "Theory BareN() {\n  Types { noadmit N = BigInt; }\n  Exports { N; }\n}\n";
     let rt = runtime().await;
-    let installed = install_in_runtime(&rt, name, theory, 1).await;
-    // If the theory that exports a bare ground sort is itself refused at
-    // install, that is already a refusal by name — the behaviour holds.
-    if installed.is_err() {
-        return;
-    }
-    // Otherwise the bare ground value as the whole term on the typed channel
-    // must be refused when the program is evaluated.
+    // The theory must install.
+    install_in_runtime(&rt, name, theory, 1)
+        .await
+        .expect("the bare-ground-export theory installs");
+    // The bare ground value as the whole term on the typed channel must be
+    // refused by name, in D's wording as S will build it.
     let program = format!("new s : {name} in {{ s!({name}:N`7n`) | for (@{name}:N`${{x}}` <- s) {{ Nil }} }}");
-    let got = eval(&rt, &program, 2).await;
-    assert!(got.is_err(), "a bare ground value as the whole term must be refused by name, got {got:?}");
+    let e = eval(&rt, &program, 2)
+        .await
+        .expect_err("a bare ground value as the whole term must be refused");
+    assert!(
+        e.contains("names the ground sort")
+            && e.contains("the top of a term on a typed channel must be a constructor of"),
+        "the refusal must name the ground sort and say the top of a term on a typed channel \
+         must be a constructor of it; got {e}"
+    );
 }
 
 // A carrier sort that declares its OWN constructors (not a bare `noadmit`
@@ -247,20 +264,17 @@ async fn e_bare_ground_value_whole_term_refused() {
 // install — so an alias row's "stores the ground value" expectation holds only
 // for the constructor-free `noadmit` form.
 #[test]
-#[ignore = "D: refuse a carrier sort that declares its own constructors"]
+#[ignore = "D: install refusal for constructors on a carrier sort"]
 fn a_carrier_sort_with_constructors_refused() {
-    // `N = BigInt` given its own production `Mk`: a carrier sort with
-    // constructors. Expected: refused at install (or at elaboration).
-    let got = reflect_at("N = BigInt;", "N", "7n");
-    // The only acceptable non-refusal is the bare noadmit alias; a carrier
-    // sort with its own constructors must not install.
+    // A carrier sort `N = BigInt` given its OWN production `Mk`. The refusal
+    // must be at install, and must name the sort N — not the reflect of a
+    // literal that fails to lex.
     let with_ctor = "Theory T() {\n  Types { Val; N = BigInt; }\n  Exports { Val; }\n  \
                      Terms {\n    Mk . |- \"mk\" : N;\n    Lit . n:N |- \"lit\" \"(\" n \")\" : Val;\n  }\n}\n";
-    let installed = elaborate_theory(with_ctor)
+    let language = elaborate_theory(with_ctor).expect("the theory elaborates");
+    let e = install_theory(&language)
+        .map(|_| ())
         .map_err(|e| format!("{e:?}"))
-        .and_then(|l| install_theory(&l).map(|_| ()).map_err(|e| format!("{e:?}")));
-    assert!(
-        got.is_err() || installed.is_err(),
-        "a carrier sort with its own constructors must be refused, got {got:?} / {installed:?}"
-    );
+        .expect_err("a carrier sort with its own constructors must be refused at install");
+    assert!(e.contains("N"), "the install refusal must name the sort N; got {e}");
 }
