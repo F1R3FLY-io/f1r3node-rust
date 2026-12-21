@@ -183,106 +183,184 @@ async fn work_of_a_guarded_receive_by_candidates_and_term_size() {
     .await;
 }
 
-#[tokio::test]
-async fn probe_a_binder_inside_a_pattern_that_hides_a_typed_channel() {
+const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
+
+struct Probe {
+    errors: Vec<String>,
+    marks: usize,
+}
+
+async fn probe(theory: &'static str, source: &'static str, what: &str, body: &str) -> Probe {
+    let mark = format!("opt-r-probe-{what}");
+    let program = format!("new s : {theory}, c in {{ {} }}", body.replace("MARK", &mark));
+    let label = what.to_string();
     with_runtime("opt-r-probe-", |runtime| async move {
-        let installed = evaluate(&runtime, &install_deploy("Monoid", MONOID)).await;
+        let installed = evaluate(&runtime, &install_deploy(theory, source)).await;
         assert!(installed.result.errors.is_empty(), "{:?}", installed.result.errors);
-        let direct = evaluate(
-            &runtime,
-            "new s : Monoid in { s!(42) }",
-        )
-        .await;
-        println!("\nR-PROBE direct_rho_send_on_typed_channel errors={:?}", direct.result.errors);
-        let hidden = evaluate(
-            &runtime,
-            "new s : Monoid, c in { \
-               c!(for(x <- @Nil){ Nil }) | \
-               for(@{for(s <- @Nil){ Nil }} <- c) { s!(42) } | \
-               for(@Monoid:Elem`${a}` <- s) { @\"opt-r-probe-bound\"!(true) } | \
-               for(@Monoid:Elem`1` <- s) { @\"opt-r-probe-one\"!(true) } \
-             }",
-        )
-        .await;
+        let run = evaluate(&runtime, &program).await;
+        let found = Probe {
+            errors: run.result.errors.iter().map(|error| error.to_string()).collect(),
+            marks: fired(&runtime, &mark).await,
+        };
         println!(
-            "\nR-PROBE hidden errors={:?} hole_alone_bound_rho_data={} closed_pattern_matched_rho_data={}",
-            hidden.result.errors,
-            fired(&runtime, "opt-r-probe-bound").await,
-            fired(&runtime, "opt-r-probe-one").await,
+            "\nR-PROBE what={label} errors={:?} marks={}",
+            found
+                .errors
+                .iter()
+                .map(|error| error.chars().take(160).collect::<String>())
+                .collect::<Vec<_>>(),
+            found.marks
         );
+        found
     })
-    .await;
+    .await
+}
+
+const BOUND: &str = "for(@Monoid:Elem`${a}` <- s) { @\"MARK\"!(true) }";
+const HIDDEN: &str = "for(s <- @Nil){ Nil }";
+const SENT: &str = "for(x <- @Nil){ Nil }";
+
+#[tokio::test]
+async fn a_rho_send_on_a_typed_channel_is_refused() {
+    let found = probe("Monoid", MONOID, "direct", "s!(42)").await;
+    assert_eq!(found.errors.len(), 1, "{:?}", found.errors);
 }
 
 #[tokio::test]
-async fn probe_other_paths_by_which_a_name_might_change_sort() {
-    let fires = "for(@Monoid:Elem`${a}` <- s) { @\"MARK\"!(true) }";
-    let hidden = "for(s <- @Nil){ Nil }";
-    let sent = "for(x <- @Nil){ Nil }";
-    let cases: [(&str, String); 8] = [
+async fn a_binder_inside_a_pattern_does_not_hide_a_typed_channel() {
+    let cases = [
         (
-            "match_case",
-            format!("match {{{sent}}} {{ {{{hidden}}} => {{ s!(42) }} }} | {fires}"),
+            "receive",
+            format!("c!({SENT}) | for(@{{{HIDDEN}}} <- c) {{ s!(42) }} | {BOUND}"),
         ),
         (
-            "let_pattern",
-            format!("let @{{{hidden}}} = {{{sent}}} in {{ s!(42) }} | {fires}"),
+            "match_case",
+            format!("match {{{SENT}}} {{ {{{HIDDEN}}} => {{ s!(42) }} }} | {BOUND}"),
         ),
         (
             "contract_formal",
-            format!("contract c(@{{{hidden}}}) = {{ s!(42) }} | c!({sent}) | {fires}"),
+            format!("contract c(@{{{HIDDEN}}}) = {{ s!(42) }} | c!({SENT}) | {BOUND}"),
         ),
         (
             "new_in_pattern",
-            format!("c!(new x in {{ x!(1) }}) | for(@{{new s in {{ s!(1) }}}} <- c) {{ s!(42) }} | {fires}"),
+            format!(
+                "c!(new x in {{ x!(1) }}) | for(@{{new s in {{ s!(1) }}}} <- c) {{ s!(42) }} | {BOUND}"
+            ),
         ),
         (
             "match_in_pattern",
             format!(
-                "c!(match 1 {{ x => Nil }}) | for(@{{match 1 {{ s => Nil }}}} <- c) {{ s!(42) }} | {fires}"
+                "c!(match 1 {{ x => Nil }}) | for(@{{match 1 {{ s => Nil }}}} <- c) {{ s!(42) }} | {BOUND}"
             ),
         ),
         (
-            "join_rebinds_a_hole",
-            "s!(Monoid:Elem`1`) | c!(7) | for(@Monoid:Elem`${a}` <- s & a <- c) { @\"MARK\"!(a) }"
-                .to_string(),
+            "let_in_pattern",
+            format!(
+                "c!(let x = Nil in {{ Nil }}) | for(@{{let s = Nil in {{ Nil }}}} <- c) {{ s!(42) }} | {BOUND}"
+            ),
         ),
         (
-            "sequential_receipt_rebinds_a_hole",
-            "s!(Monoid:Elem`1`) | c!(7) | for(@Monoid:Elem`${a}` <- s ; @a <- c) { @\"MARK\"!(a) }"
-                .to_string(),
-        ),
-        (
-            "condition_beside_a_rho_test",
-            "s!(Monoid:Elem`1`) | for(@Monoid:Elem`${a}` <- s where (a matches (true)) and (a == 5)) \
-             { @\"MARK\"!(true) }"
-                .to_string(),
+            "contract_in_pattern",
+            format!(
+                "c!(contract q(x) = {{ Nil }}) | for(@{{contract q(s) = {{ Nil }}}} <- c) {{ s!(42) }} | {BOUND}"
+            ),
         ),
     ];
     for (what, body) in cases {
-        with_runtime("opt-r-probe2-", |runtime| async move {
-            let installed = evaluate(&runtime, &install_deploy("Monoid", MONOID)).await;
-            assert!(installed.result.errors.is_empty(), "{:?}", installed.result.errors);
-            let mark = format!("opt-r-probe-{what}");
-            let source = format!("new s : Monoid, c in {{ {} }}", body.replace("MARK", &mark));
-            let run = evaluate(&runtime, &source).await;
-            let data = runtime
-                .get_data(&RhoString::create_par(mark))
-                .await
-                .into_iter()
-                .flat_map(|datum| datum.a.pars)
-                .map(|par| par.exprs.len() + par.unforgeables.len())
-                .collect::<Vec<_>>();
-            println!(
-                "\nR-PROBE2 what={what} errors={:?} marks={}",
-                run.result
-                    .errors
-                    .iter()
-                    .map(|error| error.to_string().chars().take(150).collect::<String>())
-                    .collect::<Vec<_>>(),
-                data.len(),
-            );
-        })
-        .await;
+        let found = probe("Monoid", MONOID, what, &body).await;
+        assert_eq!(found.errors.len(), 1, "{what}: {:?}", found.errors);
+        assert!(
+            found.errors[0].contains("rule 2"),
+            "{what}: {}",
+            found.errors[0]
+        );
+        assert_eq!(found.marks, 0, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn other_paths_by_which_a_name_might_change_sort() {
+    let let_pattern = probe(
+        "Monoid",
+        MONOID,
+        "let_pattern",
+        &format!("let @{{{HIDDEN}}} = {{{SENT}}} in {{ s!(42) }} | {BOUND}"),
+    )
+    .await;
+    assert!(let_pattern.errors[0].contains("UnexpectedQuote"));
+    assert_eq!(let_pattern.marks, 0);
+
+    let join = probe(
+        "Monoid",
+        MONOID,
+        "join_rebinds_a_hole",
+        "s!(Monoid:Elem`1`) | c!(7) | for(@Monoid:Elem`${a}` <- s & a <- c) { @\"MARK\"!(a) }",
+    )
+    .await;
+    assert!(join.errors[0].contains("used twice as a binder"));
+    assert_eq!(join.marks, 0);
+
+    let sequential = probe(
+        "Monoid",
+        MONOID,
+        "sequential_receipt_rebinds_a_hole",
+        "s!(Monoid:Elem`1`) | c!(7) | for(@Monoid:Elem`${a}` <- s ; @a <- c) { @\"MARK\"!(a) }",
+    )
+    .await;
+    assert!(sequential.errors.is_empty(), "{:?}", sequential.errors);
+    assert_eq!(sequential.marks, 1);
+
+    let mixed = probe(
+        "Monoid",
+        MONOID,
+        "condition_beside_a_rho_test",
+        "s!(Monoid:Elem`1`) | for(@Monoid:Elem`${a}` <- s where (a matches (true)) and (a == 5)) \
+         { @\"MARK\"!(true) }",
+    )
+    .await;
+    assert!(mixed.errors[0].contains("mixed guard"));
+    assert_eq!(mixed.marks, 0);
+
+    let reference = probe(
+        "Monoid",
+        MONOID,
+        "var_ref_to_an_inner_binder",
+        "for(@{new s in { for(@{=s} <- @Nil) { Nil } }} <- c) { Nil }",
+    )
+    .await;
+    println!("\nR-PROBE-NOTE var_ref_to_an_inner_binder errors={}", reference.errors.len());
+}
+
+#[tokio::test]
+async fn a_modality_in_a_guard_whose_body_mentions_a_typed_channel() {
+    let listener = "for(@RegexNullable:Pattern`${a}` <- s) { @\"MARK\"!(true) }";
+    let context = "RegexNullable:Computation`nEval(${[]},nNil)`";
+    let cases = [
+        (
+            "bare_modality_on_a_typed_receive",
+            format!("for(@RegexNullable:Pattern`${{p}}` <- s where <||> (s!(42))) {{ Nil }} | {listener}"),
+        ),
+        (
+            "modality_under_matches_on_a_typed_receive",
+            format!(
+                "for(@RegexNullable:Pattern`${{p}}` <- s where p matches (<||> (s!(42)))) {{ Nil }} | {listener}"
+            ),
+        ),
+        (
+            "bare_modality_on_a_rho_receive",
+            format!("c!(1) | for(@x <- c where <||> (s!(42))) {{ Nil }} | {listener}"),
+        ),
+        (
+            "modality_with_a_context_on_a_rho_receive",
+            format!("c!(1) | for(@x <- c where <|{context}|> (s!(42))) {{ Nil }} | {listener}"),
+        ),
+        (
+            "modality_naming_the_channel_on_a_rho_receive",
+            format!("c!(1) | for(@x <- c where <||> *s) {{ Nil }} | {listener}"),
+        ),
+    ];
+    for (what, body) in cases {
+        let found = probe("RegexNullable", REGEX, what, &body).await;
+        assert_eq!(found.marks, 0, "{what}");
     }
 }
