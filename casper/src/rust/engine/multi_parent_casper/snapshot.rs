@@ -20,7 +20,7 @@ use prost::bytes::Bytes;
 use shared::rust::blocking::in_blocking;
 use shared::rust::store::key_value_store::KvStoreError;
 
-use super::types::{CommitteeExitProof, MultiParentCasperImpl};
+use super::types::{CommitteeExitProof, MainChainTips, MultiParentCasperImpl};
 use crate::rust::casper::{CasperSnapshot, OnChainCasperState};
 use crate::rust::errors::CasperError;
 use crate::rust::finality::floor::{active_latest_messages, Floor};
@@ -395,9 +395,11 @@ pub(crate) async fn compute_snapshot(
     // finalization-anchored. A proposer-side parent filter cannot be a consensus-safety
     // mechanism (validators replay declared parents, not fork-choice), so it
     // was redundant. See docs/sealed-floor-merge-v2-status.md.
+    let floor = fork_choice_floor(this, &dag, &valid_latest_msgs).await?;
     order_by_fork_choice(
         this,
         &mut dag,
+        &floor,
         valid_latest_msgs.clone(),
         &mut sorted_parents_list,
         |block| &block.block_hash,
@@ -827,14 +829,12 @@ fn cite_no_twins(snapshot: &mut CasperSnapshot) -> Result<(), CasperError> {
     Ok(())
 }
 
-async fn order_by_fork_choice<T>(
+async fn fork_choice_floor(
     this: &MultiParentCasperImpl,
-    dag: &mut KeyValueDagRepresentation,
-    latest: HashMap<Validator, BlockHash>,
-    candidates: &mut [T],
-    hash: impl Fn(&T) -> &BlockHash,
-) -> Result<(), CasperError> {
-    let fork_choice_floor = crate::rust::finality::floor::fork_choice_floor(
+    dag: &KeyValueDagRepresentation,
+    latest: &HashMap<Validator, BlockHash>,
+) -> Result<BlockMetadata, CasperError> {
+    crate::rust::finality::floor::fork_choice_floor(
         dag,
         &this.block_store,
         latest.values(),
@@ -843,12 +843,22 @@ async fn order_by_fork_choice<T>(
             this.casper_shard_conf.fault_tolerance_threshold_ppm,
         ),
     )
-    .await?;
+    .await
+}
+
+async fn order_by_fork_choice<T>(
+    this: &MultiParentCasperImpl,
+    dag: &mut KeyValueDagRepresentation,
+    floor: &BlockMetadata,
+    latest: HashMap<Validator, BlockHash>,
+    candidates: &mut [T],
+    hash: impl Fn(&T) -> &BlockHash,
+) -> Result<(), CasperError> {
     let fork_choice = this
         .estimator
         .tips_with_latest_messages(
             dag,
-            &fork_choice_floor,
+            floor,
             latest,
             this.casper_shard_conf.max_number_of_parents,
             Some(this.casper_shard_conf.max_parent_depth),
@@ -894,24 +904,44 @@ pub(crate) async fn estimator(
     // makes `show_main_chain` return a chain rooted at height 0.
     let mut valid_latest: HashMap<Validator, BlockHash> =
         HashMap::with_capacity(latest_message_hashes.len());
-    for (validator, hash) in latest_message_hashes.iter() {
-        if invalid_latest_messages.contains_key(validator) {
+    for (validator, hash) in latest_message_hashes {
+        if invalid_latest_messages.contains_key(&validator) {
             continue;
         }
-        if dag.own_testimony(validator, hash)?.is_none() {
+        if dag.own_testimony(&validator, &hash)?.is_none() {
             continue;
         }
-        valid_latest.insert(validator.clone(), hash.clone());
+        valid_latest.insert(validator, hash);
     }
 
     if valid_latest.is_empty() {
         return Ok(vec![this.approved_block.block_hash.clone()]);
     }
-    let mut tips: Vec<_> = valid_latest.values().cloned().collect();
-    if tips.len() > 1 {
-        order_by_fork_choice(this, dag, valid_latest, &mut tips, |hash| hash).await?;
-        tips.dedup();
+    if valid_latest.len() == 1 {
+        return Ok(valid_latest.into_values().collect());
     }
+    let sequence = dag.publication_sequence();
+    let floor = fork_choice_floor(this, dag, &valid_latest).await?;
+    let mut cache = this.main_chain_tips.lock().await;
+    if let Some(entry) = cache.as_ref().filter(|entry| {
+        entry.sequence == sequence
+            && entry.floor == floor.block_hash
+            && entry.latest == valid_latest
+    }) {
+        return Ok(entry.tips.clone());
+    }
+    let mut tips: Vec<_> = valid_latest.values().cloned().collect();
+    order_by_fork_choice(this, dag, &floor, valid_latest.clone(), &mut tips, |hash| {
+        hash
+    })
+    .await?;
+    tips.dedup();
+    *cache = Some(MainChainTips {
+        sequence,
+        floor: floor.block_hash,
+        latest: valid_latest,
+        tips: tips.clone(),
+    });
     Ok(tips)
 }
 

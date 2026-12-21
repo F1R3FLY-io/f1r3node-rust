@@ -10,6 +10,9 @@ use casper::rust::api::block_api::BlockAPI;
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::engine_with_casper::EngineWithCasper;
 use casper::rust::estimator::Estimator;
+use casper::rust::util::construct_deploy::source_deploy_now;
+use models::rhoapi::expr::ExprInstance;
+use models::rhoapi::{Expr, Par};
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::{BlockMessage, Bond};
@@ -67,6 +70,49 @@ async fn assert_main_chain_head(node: &TestNode, expected: &BlockMessage) {
     assert_eq!(chain[0].block_number, expected.body.state.block_number);
 }
 
+async fn publish_at_name(node: &mut TestNode, value: i64) -> BlockMessage {
+    let deploy = source_deploy_now(
+        format!("@0!({value})"),
+        None,
+        None,
+        Some(node.genesis.shard_id.clone()),
+    )
+    .unwrap();
+    node.add_block_from_deploys(&[deploy]).await.unwrap()
+}
+
+async fn assert_listening_head(node: &TestNode, expected: &BlockMessage) {
+    let name = Par {
+        exprs: vec![Expr {
+            expr_instance: Some(ExprInstance::GInt(0)),
+        }],
+        ..Default::default()
+    };
+    let reads = node.block_store.test_body_reads();
+    let (data, _) = BlockAPI::get_listening_name_data_response(
+        &node.engine_cell,
+        1,
+        name.clone(),
+        MAX_BLOCK_LIMIT,
+    )
+    .await
+    .unwrap();
+    let (continuations, _) = BlockAPI::get_listening_name_continuation_response(
+        &node.engine_cell,
+        1,
+        &[name],
+        MAX_BLOCK_LIMIT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(data.len(), 1);
+    assert_eq!(continuations.len(), 1);
+    let hash = hex::encode(&expected.block_hash);
+    assert_eq!(data[0].block.as_ref().unwrap().block_hash, hash);
+    assert_eq!(continuations[0].block.as_ref().unwrap().block_hash, hash);
+    assert_eq!(node.block_store.test_body_reads() - reads, 2);
+}
+
 async fn accept_block(node: &mut TestNode, block: &BlockMessage) {
     assert!(matches!(
         node.add_block(block.clone()).await.unwrap(),
@@ -91,12 +137,9 @@ async fn show_main_chain_follows_the_descendant_and_breaks_equal_weight_ties_by_
     })
     .await
     .unwrap();
-    for node in &mut nodes {
-        node.allow_empty_blocks = true;
-    }
     assert_main_chain_head(&nodes[0], &nodes[0].genesis).await;
-    let a = nodes[0].add_block_from_deploys(&[]).await.unwrap();
-    let b = nodes[1].add_block_from_deploys(&[]).await.unwrap();
+    let a = publish_at_name(&mut nodes[0], 1).await;
+    let b = publish_at_name(&mut nodes[1], 2).await;
     assert_eq!(a.body.state.block_number, b.body.state.block_number);
     let (winner, other) = if a.block_hash < b.block_hash {
         (&a, &b)
@@ -106,10 +149,11 @@ async fn show_main_chain_follows_the_descendant_and_breaks_equal_weight_ties_by_
     for (node, sibling) in nodes.iter_mut().zip([&b, &a]) {
         accept_block(node, sibling).await;
         assert_main_chain_head(node, winner).await;
+        assert_listening_head(node, winner).await;
     }
 
     accept_block(&mut nodes[2], other).await;
-    let child = nodes[2].add_block_from_deploys(&[]).await.unwrap();
+    let child = publish_at_name(&mut nodes[2], 3).await;
     assert_eq!(
         child.header.parents_hash_list.first(),
         Some(&other.block_hash)
@@ -123,6 +167,7 @@ async fn show_main_chain_follows_the_descendant_and_breaks_equal_weight_ties_by_
     accept_block(&mut nodes[2], winner).await;
     for node in &nodes {
         assert_main_chain_head(node, &child).await;
+        assert_listening_head(node, &child).await;
         let chain = BlockAPI::show_main_chain(&node.engine_cell, 2, MAX_BLOCK_LIMIT).await;
         assert_eq!(chain.len(), 2);
         assert_eq!(chain[0].block_hash, hex::encode(&child.block_hash));
@@ -136,15 +181,16 @@ async fn show_main_chain_prefers_the_heavier_branch_even_when_it_is_shorter() {
         .build_genesis_with_parameters(None)
         .await
         .unwrap();
-    let mut nodes = TestNode::create_network(genesis, 2, Some(0.0), None, None, None)
-        .await
-        .unwrap();
-    for node in &mut nodes {
-        node.allow_empty_blocks = true;
-    }
-    let light = nodes[0].add_block_from_deploys(&[]).await.unwrap();
-    let heavy = nodes[1].add_block_from_deploys(&[]).await.unwrap();
-    let taller = nodes[0].add_block_from_deploys(&[]).await.unwrap();
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 2, ShardOverrides {
+        synchrony_constraint_threshold: Some(0.0),
+        finalization_rate: Some(0),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let light = publish_at_name(&mut nodes[0], 0).await;
+    let heavy = publish_at_name(&mut nodes[1], 1).await;
+    let taller = publish_at_name(&mut nodes[0], 2).await;
     assert!(taller.body.state.block_number > heavy.body.state.block_number);
     accept_block(&mut nodes[0], &heavy).await;
     for block in [&light, &taller] {
@@ -152,7 +198,22 @@ async fn show_main_chain_prefers_the_heavier_branch_even_when_it_is_shorter() {
     }
     for node in &nodes {
         assert_main_chain_head(node, &heavy).await;
+        assert_listening_head(node, &heavy).await;
     }
+    assert!(nodes[0].block_store.remove_if_matches(&heavy).unwrap());
+    assert!(
+        BlockAPI::show_main_chain(&nodes[0].engine_cell, 1, MAX_BLOCK_LIMIT)
+            .await
+            .is_empty()
+    );
+    assert!(BlockAPI::get_listening_name_data_response(
+        &nodes[0].engine_cell,
+        1,
+        Par::default(),
+        MAX_BLOCK_LIMIT,
+    )
+    .await
+    .is_err());
 }
 
 #[tokio::test]

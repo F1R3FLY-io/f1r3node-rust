@@ -262,6 +262,12 @@ and the API. It selects the first ranked candidate and orders the other candidat
 If the ranking contains no candidate, the lowest candidate hash comes first.
 An empty candidate set gives the approved block.
 
+The [block API](../../../../casper/src/rust/api/block_api.rs) uses the same head for
+`show_main_chain` and both listening queries. Each Casper instance keeps one
+ranking for API reads. A request can reuse it only when the DAG publication
+sequence, eligible latest messages and [fork-choice floor](../../GLOSSARY.md#fork-choice-floor)
+match. Each query reads the selected block body again. Block proposal does not use this cache.
+
 The [API regressions](../../../../casper/tests/api/blocks_response_api_test.rs) use
 [test nodes](../../../Glossary.md#test-node) with the production estimator.
 
@@ -270,9 +276,10 @@ The [API regressions](../../../../casper/tests/api/blocks_response_api_test.rs) 
 | One validator signs a block and another signs its child | Repeated requests start at the child. |
 | Two validators propose siblings with equal weight | Both insertion orders give the smaller hash. |
 | The other sibling gains a child from a third validator | All three nodes return the child followed by its main parent at depth two. |
-| A shorter branch carries more weight | The API selects the shorter branch. |
+| A shorter branch carries more weight | All three queries select the shorter branch. |
+| Competing blocks publish data on the same name | Both listening queries report the same block as `show_main_chain(1)`. Each query reads one body. |
 | The head is available but its parent body is missing | Depth one returns the head. Depth two returns the existing empty error response. |
-| The head body is missing | The API returns an empty response. |
+| The selected body disappears after a read | `show_main_chain` returns an empty response. The data query reports an error instead of reading a competing branch. |
 
 Run the regressions from the repository root.
 

@@ -28,35 +28,34 @@ use crate::rust::errors::CasperError;
 
 pub fn get_main_chain_until_depth(
     block_store: &KeyValueBlockStore,
-    mut estimate: BlockMessage,
+    estimate: BlockMessage,
     mut acc: Vec<BlockMessage>,
     depth: i32,
 ) -> Result<Vec<BlockMessage>, KvStoreError> {
-    let mut remaining = i64::from(depth);
-    loop {
-        let height = block_number(&estimate);
-        let parent_hash = estimate.header.parents_hash_list.first().cloned();
-        acc.push(estimate);
-        let Some(hash) = parent_hash.filter(|_| remaining > 1) else {
-            return Ok(acc);
-        };
-        let parent = block_store
-            .get(&hash)?
-            .ok_or_else(|| KvStoreError::MissingBlock {
-                hash,
-                context: MissingBlockContext::new("get_main_chain_until_depth"),
-            })?;
-        let distance = height.saturating_sub(block_number(&parent));
-        if distance <= 0 {
-            return Err(KvStoreError::InvalidArgument(
-                "Main parent height must decrease".to_string(),
-            ));
+    let maybe_main_parent_hash = estimate.header.parents_hash_list.first();
+    match maybe_main_parent_hash {
+        Some(main_parent_hash) if depth > 1 => {
+            let updated_estimate =
+                block_store
+                    .get(main_parent_hash)?
+                    .ok_or_else(|| KvStoreError::MissingBlock {
+                        hash: main_parent_hash.clone(),
+                        context: MissingBlockContext::new("get_main_chain_until_depth"),
+                    })?;
+            let distance = block_number(&estimate).saturating_sub(block_number(&updated_estimate));
+            if distance <= 0 || distance >= i64::from(depth) {
+                acc.push(estimate);
+                Ok(acc)
+            } else {
+                let new_depth = depth - distance as i32;
+                acc.push(estimate);
+                get_main_chain_until_depth(block_store, updated_estimate, acc, new_depth)
+            }
         }
-        remaining -= distance;
-        if remaining <= 0 {
-            return Ok(acc);
+        _ => {
+            acc.push(estimate);
+            Ok(acc)
         }
-        estimate = parent;
     }
 }
 
