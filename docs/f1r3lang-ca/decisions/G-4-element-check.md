@@ -62,6 +62,25 @@ Each can be changed without changing the others.
 6. **A list with a remainder or the connective flag is not treated
    apart.** Such a list is a pattern and is not a value a hole holds at
    run time.
+7. **A list headed by a term tag with a reserved label is passed whole.**
+   Session R's point, taken on 2026-12-21. When the head is a bare name
+   that reads as a term tag and its label is not one mettail marks
+   (`is_marked_object_label` is false: `^gnd`, `^nog`, a `^dynamic-` leaf
+   and the other `^` labels), the list is the term's own structure. It is
+   not walked and it cannot fail. Before, it was walked as a collection.
+   It changes counts only: such a list at the top now costs no visit, and
+   as an element it costs one.
+   **One thing for Session R to confirm.** mettail marks the lambda, the
+   multi-lambda, the bound-variable and the free-variable labels
+   (`is_marked_object_label` is true for them). So a list headed by one of
+   those is case 1 of the specification: it must carry its theory's `^gnd`
+   or the check fails. R's note gives "a binder leaf, a bound-variable
+   leaf" as examples of a reserved label that is passed whole; by
+   mettail's function they are not, and the build follows the function.
+   The unit test
+   `a_list_headed_by_a_term_tag_with_a_reserved_label_is_passed_whole`
+   pins both sides: a `^dynamic-` head passes whole, and a bound-variable
+   head marked `^nog` fails.
 
 ## What was run
 
@@ -113,6 +132,18 @@ Limits of the tests:
 
 - Whether a zipper can hold a term that should be tested. It is passed
   whole, as specified.
+- Decision 7's question for Session R.
+- **Wiring.** Ruled (TD-46): Session R wires `^elementGround`. Nothing in
+  the primitive changes for that.
+- **The kind of an alias, when the mettail pin moves.** mettail's
+  `G-5-scalar-kind` at `64079dfd` gives a category its scalar kind
+  (`Category::scalar: Option<ScalarKind>`). The pin on this branch is
+  still `caba9e1`, so that field is not here. When the pin moves,
+  `scalar_kind::kind_of_sort` must take the kind from that field for every
+  alias, the numeric carriers included, and its own reading of the carrier
+  goes. Until then it gives nothing for the integer, rational, fixed-point
+  and float carriers. This session did not move the pin and did not read
+  the mettail branch.
 
 ## The second parser
 
@@ -195,7 +226,8 @@ behind `f1r3lang-ddl`. Nothing calls it yet.
 
 ### Tests
 
-Unit tests in `scalar_kind.rs`, 6: each of the 15 sample values against
+Unit tests in `scalar_kind.rs`, 8 (two added with the call's constructor
+and the scalar beside a name): each of the 15 sample values against
 each of the 15 kinds (it passes as its own and is refused as the other 14,
 with both kinds in the text); fixed point at four scales; values that are
 not scalars; the alias mapping; names that are not kinds.
@@ -227,11 +259,59 @@ With `f1r3lang-ddl`: the unit tests of both modules, 16 passed;
 counts. Not run: the rest of the `rholang` tests, any `casper` test, and
 the node.
 
+### For Session S: what changes at the call site
+
+The old form is `tested_fill` in `compiler/theory_check.rs` on
+`f1r3lang-ca/G-2-rule-4` (read at `6c7a3839`), called from `stored_value`.
+
+1. **What `stored_value` keeps for each hole.** Today `tests` holds a
+   type pattern: `scalar.filter(..).and_then(type_pattern)`. It should
+   hold the kind's name, the `&'static str` that `scalar_sort` already
+   gives: `scalar.filter(|_| !term_bound.contains(name))`.
+2. **The call.** Where the template has
+   `Some(pattern) => tested_fill(variable, pattern.clone(), *depth)`, it
+   becomes one method call on the variable:
+   `scalar_kind::call(variable, kind)` gives the `EMethod` (the name, the
+   variable as target, the kind's name as the one argument, the variable's
+   `locally_free`, `connective_used` false). Wrap it as `tested_fill` wraps
+   its last expression, with `prepend_expr(Par::default(), Expr { .. },
+   depth)`.
+3. **What goes.** `tested_fill`, and `type_pattern` if nothing else uses
+   it: the `EMatches`, the map `{true: 0, false: 1}`, the `get`, the
+   one-element list and the `nth`.
+4. **The failure text changes.** The old form fails in `nth` with
+   "Error: index out of bound: 1". The new one fails with
+   "a hole of the scalar kind K was given ...". A test that compares the
+   old text must change, and replay compares the new text.
+5. **The cost changes.** The old form pays two method calls (10 each),
+   the lookup, the `nth` call, the match and two substitutions. The new
+   one pays 11 phlo. Every cost a test pins for a term with a scalar hole
+   changes.
+6. **The stored bytes change.** The template is smaller. Where a term with
+   a hole sits in a stored continuation, the continuation's bytes and so
+   its hash and the state root change. Golden bytes and roots must be
+   taken again.
+7. **One difference in what passes.** The old test is `x matches G` with a
+   type pattern, and the matcher's `single_expr` looks only at sends,
+   receives, news, matches and bundles. So a value that is one scalar
+   beside an unforgeable name, a connective or a conditional passes the
+   old test as that scalar's kind. The new test uses G-1's `scalar`, which
+   asks for one expression and nothing else, so that value is refused as
+   "a process". This is the reading G-1's ground marker already takes of a
+   scalar leaf. The unit test `a_scalar_beside_a_name_is_not_a_scalar`
+   pins it. If the old behaviour is wanted, say so; it is one function.
+8. **No change:** a fixed-point number passes at any scale, as the old
+   pattern's wildcard scale did; the value is evaluated before the test,
+   as before; a hole that names a term variable still gets no test.
+
+The old form was read, not run: `theory_check.rs` of that branch is not on
+this one.
+
 ### Limits
 
 - The samples are one value of each kind. The test does not look at the
   value, only at its kind, so the limits of a kind (an unsigned value
   above its width, say) are not tested here.
-- It was not compared with the form it replaces: that form is not on this
-  branch. Session S should run its own tests of the old form against the
-  new call.
+- It was not run against the form it replaces. Session S should run its
+  tests of the old form against the new call; point 7 above is the one
+  difference found by reading.

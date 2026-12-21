@@ -38,6 +38,19 @@ pub fn kind_of_sort(
     }
 }
 
+pub fn call(value: Par, kind: &'static str) -> models::rhoapi::EMethod {
+    let locally_free = value.locally_free.clone();
+    models::rhoapi::EMethod {
+        method_name: METHOD.to_string(),
+        target: Some(value),
+        arguments: vec![Par::default().with_exprs(vec![models::rhoapi::Expr {
+            expr_instance: Some(ExprInstance::GString(kind.to_string())),
+        }])],
+        locally_free,
+        connective_used: false,
+    }
+}
+
 fn alone(par: &Par) -> bool {
     par.sends.is_empty()
         && par.receives.is_empty()
@@ -252,6 +265,36 @@ pub(crate) mod tests {
             Some("a hole of the scalar kind Bool was given a value of the kind Int".to_string())
         );
         assert_eq!(refusal(&expr(ExprInstance::GBool(true)), "Flag"), Some(not_a_kind()));
+    }
+
+    #[test]
+    fn the_call_holds_the_value_and_the_name_of_the_kind() {
+        let mut value = expr(ExprInstance::GInt(1));
+        value.locally_free = vec![5];
+        let made = call(value.clone(), "Int");
+        assert_eq!(made.method_name, METHOD);
+        assert_eq!(made.target, Some(value.clone()));
+        assert_eq!(made.arguments.len(), 1);
+        assert_eq!(kind_named(&made.arguments[0]), Some("Int"));
+        assert_eq!(made.locally_free, vec![5]);
+        assert!(!made.connective_used);
+        assert!(check(&value, &made.arguments[0]).is_ok());
+    }
+
+    #[test]
+    fn a_scalar_beside_a_name_is_not_a_scalar() {
+        let name = GUnforgeable {
+            unf_instance: Some(UnfInstance::GPrivateBody(GPrivate { id: vec![1] })),
+        };
+        let beside = Par {
+            exprs: expr(ExprInstance::GInt(1)).exprs,
+            unforgeables: vec![name],
+            ..Default::default()
+        };
+        assert_eq!(
+            refusal(&beside, "Int"),
+            Some("a hole of the scalar kind Int was given a process".to_string())
+        );
     }
 
     #[test]
