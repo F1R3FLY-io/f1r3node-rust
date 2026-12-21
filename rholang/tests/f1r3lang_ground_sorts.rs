@@ -118,6 +118,7 @@ fn a_ground_name_with_another_carrier_or_none_is_refused() {
 #[test]
 fn a_reserved_name_is_refused() {
     for name in [
+        "Int64",
         "List",
         "Tuple",
         "Set",
@@ -145,4 +146,15 @@ fn a_carrier_that_is_not_rholangs_is_a_sort_of_the_theory() {
         "Proc;",
         "    Stop . |- \"stop\" : Proc;\n"
     )));
+}
+
+#[test]
+fn int64_is_reserved_whatever_its_carrier() {
+    for types in ["noadmit Int64 = i64;", "noadmit Int64;"] {
+        assert_eq!(
+            refusal(&theory(types, "")),
+            format!("{REFUSED_GROUND_SORT}: sort Int64 is reserved for a ground type"),
+            "{types}"
+        );
+    }
 }

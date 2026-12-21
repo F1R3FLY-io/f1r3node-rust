@@ -22,8 +22,9 @@ sort under another name, and constructors on it are refused.
    kind, and the result sort of each production.
 3. **Three refusals**, each a fixed text after `ground-sort-redeclared: `,
    S the sort, G the ground type, P the production:
-   - `sort S is reserved for a ground type`, for `List`, `Tuple`, `Set`,
-     `Map`, `PathMap`, `Zipper`, `F1r3langProc` and `F1r3langTerm`;
+   - `sort S is reserved for a ground type`, for `Int64`, `List`, `Tuple`,
+     `Set`, `Map`, `PathMap`, `Zipper`, `F1r3langProc` and
+     `F1r3langTerm`;
    - `sort S has the name of a ground type and another carrier`, for one
      of the fifteen scalar names declared with a carrier that is not that
      scalar's, or with none;
@@ -39,9 +40,9 @@ sort under another name, and constructors on it are refused.
 7. **`Uri` cannot be declared by a theory today.** It has no carrier
    spelling, so a declaration of `Uri` is the second refusal. It becomes
    available when the ground sorts are predeclared.
-8. **`Int64` is not reserved.** Rholang accepts it as a type word meaning
-   `Int`; a theory may still call a sort of its own `Int64`. Raised for
-   the manager.
+8. **`Int64` is reserved** (ruled 21 December, after the first commit of
+   this branch). Rholang reads it as `Int`. A theory that declares a sort
+   `Int64`, with any carrier or none, gets the first refusal.
 9. **A carrier that is not rholang's** (`Small = i8`) has no kind, so
    none of the three tests applies and it may have constructors.
 
@@ -54,10 +55,10 @@ sort under another name, and constructors on it are refused.
 
 ## Tests
 
-`rholang/tests/f1r3lang_ground_sorts.rs`, 7 tests: the admitted theories
+`rholang/tests/f1r3lang_ground_sorts.rs`, 8 tests: the admitted theories
 install; a ground name with its carrier and no constructor installs; a
 ground name with a constructor is refused naming the production, the
 same text twice; an alias with a constructor is refused naming the
 ground type; a ground name with another carrier or none is refused; the
-eight reserved names are refused; `Small = i8` and a sort called `Proc`
+nine reserved names are refused, and `Int64` with a carrier or without; `Small = i8` and a sort called `Proc`
 install with constructors.

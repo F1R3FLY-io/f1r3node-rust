@@ -271,7 +271,8 @@ fn unsupported_construct(source: &str, diagnostic: &str) -> Option<(&'static str
 
 pub const REFUSED_GROUND_SORT: &str = "ground-sort-redeclared";
 
-const RESERVED_SORTS: [&str; 8] = [
+const RESERVED_SORTS: [&str; 9] = [
+    "Int64",
     "List",
     "Tuple",
     "Set",
