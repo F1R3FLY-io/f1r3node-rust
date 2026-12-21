@@ -15,19 +15,32 @@
 // owner as the part lands.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
+use crypto::rust::public_key::PublicKey;
 use models::rhoapi::expr::ExprInstance;
-use models::rhoapi::Par;
+use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use rholang::rust::interpreter::accounting::costs::Cost;
+use rholang::rust::interpreter::accounting::membrane::{Funding, MembraneMeter};
+use rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord;
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::errors::InterpreterError;
+use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, parse_term_template, reflect_stored_value,
     template_ground_term, theory_install_outcome, ReflectionAllowance, RuntimeTemplatePiece,
 };
-use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
-use rholang::rust::interpreter::test_utils::resources::create_runtimes;
+use rholang::rust::interpreter::matcher::r#match::Matcher;
+use rholang::rust::interpreter::rho_runtime::{
+    create_replay_rho_runtime, create_rho_runtime, RhoRuntime, RhoRuntimeImpl,
+};
+use rholang::rust::interpreter::rho_type::RhoString;
+use rholang::rust::interpreter::system_processes::DeployData;
+use rholang::rust::interpreter::test_utils::resources::{create_runtimes, replay_charged};
+use rspace_plus_plus::rspace::rspace::RSpace;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 
@@ -540,4 +553,281 @@ async fn charge_nested_list_is_13() {
     assert!(invokes_method(src, "^elementGround"), "the collection check is ^elementGround");
     let c = check_charge(src).await.expect("evaluates");
     assert_eq!(c, 13, "[[1,2]] element check is 13 phlo");
+}
+
+// ---------------------------------------------------------------------------
+// ScalarFormula comparator guards (TD-47..49, final 21 Dec). The rows below
+// need no refusal text: each asserts that a where-guard with a comparator
+// FIRES when the comparison holds and does NOT when it fails, played AND
+// replayed. Gate S,R,B: the ScalarFormula surface `{% x <cmp> rhs %}` is not
+// wired on opt-T yet, so every row is red today and goes green when it lands.
+// The per-kind expectations are R's reading, not yet run; see the .md table,
+// marked "pending R's run". Held for S's texts/branch (not here): the
+// mixed-kind refusal (TD-47), the no-arithmetic refusal (TD-48), the ordering
+// refusal on Uri/ByteArray (TD-49), and the charge rows.
+
+const ALICE: [u8; 65] = [4; 65];
+
+struct GLimit(AtomicU64);
+
+impl Funding for GLimit {
+    fn gates(&self, _record: &SealRecord) -> bool {
+        true
+    }
+    fn limit(&self, wallet: &WalletOwner) -> RevAmount {
+        match wallet {
+            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
+            _ => 1_000_000_000,
+        }
+    }
+}
+
+fn glimit(phlo: u64) -> Arc<GLimit> {
+    Arc::new(GLimit(AtomicU64::new(phlo)))
+}
+
+fn big_phlo() -> Cost {
+    Cost::create(100_000_000, "scalar guard".to_string())
+}
+
+fn deploy_data(seed: u8) -> DeployData {
+    DeployData {
+        timestamp: 1,
+        deployer_id: PublicKey::from_bytes(&ALICE),
+        deploy_id: vec![seed],
+        cosigners: vec![],
+        phlo_price: 1,
+        phlo_limit: 1_000_000,
+    }
+}
+
+type GuardSpace = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
+
+struct GuardPair {
+    play: RhoRuntimeImpl,
+    replay: RhoRuntimeImpl,
+}
+
+impl GuardPair {
+    async fn new() -> GuardPair {
+        let mut kvm = InMemoryStoreManager::new();
+        let stores = kvm.r_space_stores().await.unwrap();
+        let (space, _) =
+            GuardSpace::create_with_replay(stores.clone(), Arc::new(Box::new(Matcher))).unwrap();
+        let (_, replay) =
+            GuardSpace::create_with_replay(stores, Arc::new(Box::new(Matcher))).unwrap();
+        let mut play = create_rho_runtime(
+            space,
+            Arc::new(HashMap::new()),
+            true,
+            &mut Vec::new(),
+            ExternalServices::noop(),
+        )
+        .await
+        .expect("the play runtime starts");
+        let mut replay = create_replay_rho_runtime(
+            replay,
+            Arc::new(HashMap::new()),
+            true,
+            &mut Vec::new(),
+            ExternalServices::noop(),
+        )
+        .await
+        .expect("the replay runtime starts");
+        play.set_seal_records(true);
+        replay.set_seal_records(true);
+        let root = play.create_checkpoint().await.root;
+        replay.reset(&root).await.unwrap();
+        GuardPair { play, replay }
+    }
+
+    // Returns whether the guard fired under PLAY, after asserting the deploy is
+    // clean and that REPLAY reproduces it (same errors, every event consumed).
+    async fn fires(&mut self, source: &str, seed: u8) -> bool {
+        self.play.set_deploy_data(deploy_data(seed)).await;
+        self.play
+            .set_funding(Some(MembraneMeter::play(glimit(1_000_000))));
+        let result = self
+            .play
+            .evaluate(
+                source,
+                big_phlo(),
+                deployer_env(),
+                Blake2b512Random::create_from_bytes(&[seed]),
+            )
+            .await
+            .expect("play runs");
+        let errs: Vec<String> = result.errors.iter().map(ToString::to_string).collect();
+        assert!(errs.is_empty(), "play errors for `{source}`: {errs:?}");
+        let fired = self
+            .play
+            .get_data(&RhoString::create_par("gfired".to_string()))
+            .await
+            .len()
+            > 0;
+        let log = self.play.take_event_log().await;
+
+        self.replay.set_deploy_data(deploy_data(seed)).await;
+        self.replay
+            .set_funding(Some(MembraneMeter::replay(glimit(1_000_000))));
+        let replayed = replay_charged(
+            &mut self.replay,
+            log,
+            source,
+            big_phlo(),
+            deployer_env(),
+            Blake2b512Random::create_from_bytes(&[seed]),
+        )
+        .await
+        .expect("replay runs");
+        let rerrs: Vec<String> = replayed.errors.iter().map(ToString::to_string).collect();
+        assert_eq!(rerrs, errs, "replay errors differ for `{source}`");
+        self.replay
+            .check_replay_data()
+            .await
+            .expect("replay uses every recorded event");
+        fired
+    }
+}
+
+// One data `sent` on an untyped channel, read by a guarded receive whose
+// where-condition is a ScalarFormula comparing the bound `x` to `rhs`.
+async fn guard_fires(sent: &str, cmp: &str, rhs: &str) -> bool {
+    let source = format!(
+        "new t1 in {{ @\"gch\"!({sent}) | for (@x <- @\"gch\" where {{% x {cmp} {rhs} %}}[t1]) {{ @\"gfired\"!(1) }} }}",
+    );
+    GuardPair::new().await.fires(&source, 7).await
+}
+
+// All six comparators on an ordered kind, lo < hi: each fires when true and
+// not when false. The sent value and the rhs are chosen per comparator so the
+// true case holds and the false case does not.
+async fn ordered_kind(lo: &str, hi: &str) {
+    assert!(guard_fires(lo, "==", lo).await, "{lo} == {lo} holds");
+    assert!(!guard_fires(lo, "==", hi).await, "{lo} == {hi} fails");
+    assert!(guard_fires(lo, "=\\=", hi).await, "{lo} =\\= {hi} holds");
+    assert!(!guard_fires(lo, "=\\=", lo).await, "{lo} =\\= {lo} fails");
+    assert!(guard_fires(lo, "<", hi).await, "{lo} < {hi} holds");
+    assert!(!guard_fires(hi, "<", lo).await, "{hi} < {lo} fails");
+    assert!(guard_fires(lo, "<=", lo).await, "{lo} <= {lo} holds");
+    assert!(!guard_fires(hi, "<=", lo).await, "{hi} <= {lo} fails");
+    assert!(guard_fires(hi, ">", lo).await, "{hi} > {lo} holds");
+    assert!(!guard_fires(lo, ">", hi).await, "{lo} > {hi} fails");
+    assert!(guard_fires(hi, ">=", hi).await, "{hi} >= {hi} holds");
+    assert!(!guard_fires(lo, ">=", hi).await, "{lo} >= {hi} fails");
+}
+
+// Uri and ByteArray order on equality only: == and =\= .
+async fn eq_only_kind(lo: &str, hi: &str) {
+    assert!(guard_fires(lo, "==", lo).await, "{lo} == {lo} holds");
+    assert!(!guard_fires(lo, "==", hi).await, "{lo} == {hi} fails");
+    assert!(guard_fires(lo, "=\\=", hi).await, "{lo} =\\= {hi} holds");
+    assert!(!guard_fires(lo, "=\\=", lo).await, "{lo} =\\= {lo} fails");
+}
+
+macro_rules! ordered_row {
+    ($name:ident, $lo:expr, $hi:expr) => {
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        #[ignore = "S,R,B: ScalarFormula comparator guard, fires iff it holds (pending R's run)"]
+        async fn $name() {
+            ordered_kind($lo, $hi).await;
+        }
+    };
+}
+
+macro_rules! eq_only_row {
+    ($name:ident, $lo:expr, $hi:expr) => {
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        #[ignore = "S,R,B: ScalarFormula == / =\\= guard, fires iff it holds (pending R's run)"]
+        async fn $name() {
+            eq_only_kind($lo, $hi).await;
+        }
+    };
+}
+
+ordered_row!(cmp_bool, "false", "true");
+ordered_row!(cmp_int, "3", "5");
+ordered_row!(cmp_string, "\"a\"", "\"b\"");
+ordered_row!(cmp_int32, "3i32", "5i32");
+ordered_row!(cmp_uint8, "3u8", "5u8");
+ordered_row!(cmp_uint16, "3u16", "5u16");
+ordered_row!(cmp_uint32, "3u32", "5u32");
+ordered_row!(cmp_uint64, "3u64", "5u64");
+ordered_row!(cmp_float64, "3.0f64", "5.0f64");
+ordered_row!(cmp_float32, "3.0f32", "5.0f32");
+ordered_row!(cmp_bigint, "3n", "5n");
+ordered_row!(cmp_bigrat, "3r", "5r");
+ordered_row!(cmp_fixedpoint, "3.0p2", "5.0p2");
+
+eq_only_row!(cmp_uri, "`rho:a`", "`rho:b`");
+eq_only_row!(cmp_bytearray, "\"ab\".hexToBytes()", "\"cd\".hexToBytes()");
+
+// A comparison with NaN on either side is false for every ordering comparator.
+// The positive control (lo < hi fires) is included so this is not vacuously
+// green while nothing fires at all: today no guard fires, so the control is
+// red; it goes green only when the kind orders AND NaN is excluded.
+async fn nan_orderings_all_false(nan: &str, lo: &str, hi: &str) {
+    assert!(guard_fires(lo, "<", hi).await, "control: {lo} < {hi} fires");
+    for cmp in ["<", "<=", ">", ">="] {
+        assert!(!guard_fires(nan, cmp, hi).await, "{nan} {cmp} {hi} is false");
+        assert!(!guard_fires(hi, cmp, nan).await, "{hi} {cmp} {nan} is false");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S,R,B: NaN is false for every ordering comparator, Float64 (pending R's run)"]
+async fn cmp_float64_nan() {
+    nan_orderings_all_false("0.0f64 / 0.0f64", "3.0f64", "5.0f64").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S,R,B: NaN is false for every ordering comparator, Float32 (pending R's run)"]
+async fn cmp_float32_nan() {
+    nan_orderings_all_false("0.0f32 / 0.0f32", "3.0f32", "5.0f32").await;
+}
+
+// TD-47: a FixedPoint's scale is part of its kind. Two LITERALS of different
+// scales are refused at compile, by name, like mixed kinds. S owns the exact
+// text; until it lands this pins only the shape — refused at compile, and not
+// for a lex (B pending) or elaboration reason. Tighten to S's text on merge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S: two-scale FixedPoint literals refused at compile by name (exact text pending S)"]
+async fn fixedpoint_two_scale_literals_refused() {
+    let src = "new t1 in { @\"gch\"!(5.000p3) | \
+               for (@x <- @\"gch\" where {% 5.000p3 == 5.00p2 %}[t1]) { @\"gfired\"!(1) } }";
+    match Compiler::source_to_adt(src) {
+        Ok(_) => panic!("two different-scale FixedPoint literals must be refused at compile"),
+        Err(e) => {
+            let e = format!("{e:?}");
+            assert!(!e.contains("Parse(Lex"), "refused for the scale rule, not a lex error: {e}");
+            assert!(
+                !e.contains("undeclared-category"),
+                "refused for the scale rule, not elaboration: {e}"
+            );
+        }
+    }
+}
+
+// TD-51: a guard whose comparison errors at run time does not hold — the COMM
+// does not fire, the datum stays, the deploy does not fail, and play and
+// replay agree (as for an undecided guard). The instance (R): a bound
+// FixedPoint of another scale arriving. A variable's scale is not known at
+// compile, so the scale mismatch (TD-47) is not caught there; the reducer's
+// compare errors and is mapped to does-not-hold. guard_fires asserts the play
+// is clean and that replay reproduces it; false here is "no COMM".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "R,S,B: bound FixedPoint of another scale, no COMM, deploy clean, play=replay (TD-51)"]
+async fn fixedpoint_other_scale_bound_variable_no_comm() {
+    assert!(
+        guard_fires("3.00p2", "<", "5.00p2").await,
+        "control: a same-scale FixedPoint ordering holds and fires"
+    );
+    assert!(
+        !guard_fires("5.000p3", "<", "5.00p2").await,
+        "scale-3 x < scale-2 literal does not hold"
+    );
+    assert!(
+        !guard_fires("5.000p3", "==", "5.00p2").await,
+        "scale-3 x == scale-2 literal does not hold"
+    );
 }

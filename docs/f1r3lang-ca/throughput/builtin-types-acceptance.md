@@ -218,9 +218,61 @@ only non-ground term, and it cannot be placed in a collection). Recorded here,
 not as a source-level test, for that reason; it is covered by Q's unit test on
 `element_ground.rs` (`a_term_that_is_not_ground_is_refused_with_the_text`).
 
+**ScalarFormula comparator guards** (TD-47..49, final 21 Dec; gate S, R, B). A
+where-guard whose condition is a ScalarFormula — a literal or scalar-bound
+variable, a comparator, a literal or scalar-bound variable, no arithmetic
+(TD-48) — fires **iff** the comparison holds, played **and** replayed. Each row
+runs a play+replay `GuardPair` (seals on, funded): the guard fires iff a COMM
+reaches the fired channel, and replay must reproduce play (same errors, every
+event consumed). These rows assert fire/does-not-fire, so they need no refusal
+text.
+
+Per-kind expectations — **R's reading, PENDING R's RUN** (adjust if R's run
+differs):
+
+| kind | comparators tested | each: |
+| --- | --- | --- |
+| Bool, Int, String, Int32, UInt8, UInt16, UInt32, UInt64, Float64, Float32, BigInt, BigRat, FixedPoint (13, ordered by rholang) | `==` `=\=` `<` `<=` `>` `>=` | fires when true, not when false |
+| Uri, ByteArray (equality only) | `==` `=\=` | fires when true, not when false |
+
+- **NaN** (TD, Float64/Float32): a comparison with NaN on either side is false
+  for every ordering comparator. Each NaN row carries a positive control
+  (`lo < hi` fires) so it is not vacuously green while nothing fires yet.
+- **FixedPoint scale is part of the kind** (TD-47): two **literals** of different
+  scales are refused at compile, by name, like mixed kinds
+  (`fixedpoint_two_scale_literals_refused`). **S owns the exact text (PENDING)**;
+  the row pins only the shape today — refused at compile, not for a lex (B
+  pending) or elaboration reason — to be tightened to S's text on merge.
+- **Run-time compare error → does not hold** (TD-51): a guard whose comparison
+  errors at run time does not hold — no COMM, the datum stays, the deploy does
+  not fail, and play and replay agree (as for an undecided guard). Instance: a
+  bound FixedPoint of **another scale** arriving
+  (`fixedpoint_other_scale_bound_variable_no_comm`). A variable's scale is not
+  known at compile, so the mismatch (TD-47) is not caught there; the reducer's
+  compare errors and is mapped to does-not-hold. The row carries a same-scale
+  **ordering** control so it is not vacuously green.
+- **Observed baseline on opt-T today:** no guard fires on any ScalarFormula
+  comparator (the feature is not wired), so every comparator row is red. An `==`
+  on structurally identical operands does fire via the base matcher, which is
+  why the positive controls use an **ordering** comparator, not `==`.
+
+**Held** until the texts and figures land (not yet executable):
+- the **mixed-kind refusal** (TD-47) and the **no-arithmetic refusal** (TD-48) —
+  await S's refusal texts and the ScalarFormula branch;
+- the **ordering-comparator-refused-by-name** on a kind rholang does not order,
+  i.e. on `Uri` and `ByteArray` (TD-49) — awaits S's text;
+- the **charge rows** — the guard is charged by rholang's schedule, by the seal,
+  by arrival — await Q's or R's schedule figures.
+
+B keeps the distinct error answer on the trait as its own cause (with the other
+consensus texts), so a trace can tell does-not-hold-from-error apart from false.
+
 ## Count
 
 **22** ground types (rows 1–22): 15 scalars (`Int` and `g_big_int`/`BigInt`
 distinct), 6 collections (`List`, `Tuple`, `Set`, `Map`, `PathMap`, `Zipper`),
 and `F1r3langProc`. `Bag` and a standalone `CT`/`f1r3lang-term` are not ground
-types. The refusal/error rulings above are behaviours, not additional types.
+types. The refusal/error rulings above are behaviours, not additional types, and
+so are the ScalarFormula comparator guards. The executable suite in
+`f1r3lang_ground_acceptance.rs` now holds **82** rows, **0** passing under
+`--ignored`.
