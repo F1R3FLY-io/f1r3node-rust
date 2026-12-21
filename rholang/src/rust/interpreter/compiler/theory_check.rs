@@ -216,10 +216,16 @@ fn term_variable(variable: TermVariable) {
 
 /// Run `f` with the theory check active (or, with `None`, inactive).
 pub fn within<R>(context: Option<TheoryContext>, f: impl FnOnce() -> R) -> R {
-    let previous = CONTEXT.with(|cell| cell.replace(context));
-    let result = f();
-    CONTEXT.with(|cell| cell.replace(previous));
-    result
+    struct Restore(Option<Option<TheoryContext>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                CONTEXT.with(|cell| cell.replace(previous));
+            }
+        }
+    }
+    let _restore = Restore(Some(CONTEXT.with(|cell| cell.replace(context))));
+    f()
 }
 
 pub fn is_active() -> bool {
@@ -242,10 +248,12 @@ thread_local! {
 /// wallets a program names, whether it is sealed, whether it holds a bare
 /// stack. It is never run.
 pub fn as_skeleton<R>(f: impl FnOnce() -> R) -> R {
-    let previous = SKELETON.with(|cell| cell.replace(true));
-    let result = f();
-    SKELETON.with(|cell| cell.set(previous));
-    result
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) { SKELETON.with(|cell| cell.set(self.0)); }
+    }
+    let _restore = Restore(SKELETON.with(|cell| cell.replace(true)));
+    f()
 }
 
 pub(super) fn in_skeleton() -> bool {
