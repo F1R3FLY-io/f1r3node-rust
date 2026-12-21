@@ -12,8 +12,14 @@
 // or not the feature is on; with the feature off they report zero.
 //
 // Sessions Q, R and S add call sites with `count(Counter::X, n)` (or the
-// `perf_count!` macro). This commit publishes the API only and adds no call
-// site, so the feature changes nothing.
+// `perf_count!` macro), each in its own layer. The counter set beyond
+// `ParseItem` (guard arrival/search decisions, datum and continuation
+// clones with their byte counts, history reads, charges made, term_reflect,
+// rule_attempt, price_call, source_compile, where_check) was added at the
+// request of Sessions Q and S; this crate owns the enum, the call sites stay
+// in their crates. `GuardEval` remains where Session Q placed it. This file
+// publishes the API only and adds no call site, so the feature still changes
+// nothing on its own.
 
 use core::fmt;
 
@@ -26,7 +32,8 @@ pub enum Counter {
     AllocBytes,
     /// Bytes fed to a hash function.
     BytesHashed,
-    /// Reads served from the tuple-space store (hot or history).
+    /// Hot reads served from the tuple-space store. History reads are
+    /// counted separately as `HistoryRead`.
     StoreRead,
     /// Writes into the tuple-space store.
     StoreWrite,
@@ -34,15 +41,43 @@ pub enum Counter {
     LockAcquire,
     /// Calls into the matcher (pattern match / check-commit).
     MatcherCall,
-    /// Guard evaluations (where-clause conditions decided).
+    /// Guard evaluations (where-clause conditions decided). Placed by
+    /// Session Q in rspace++; distinct from the arrival/search decision
+    /// counters below.
     GuardEval,
     /// Items produced or consumed by the parser.
     ParseItem,
+    /// Guard decisions taken in the arrival pass.
+    GuardArrival,
+    /// Guard decisions taken in the search.
+    GuardSearch,
+    /// Datum clones.
+    DatumClone,
+    /// Bytes copied by datum clones.
+    DatumCloneBytes,
+    /// Continuation clones.
+    ContClone,
+    /// Bytes copied by continuation clones.
+    ContCloneBytes,
+    /// History reads (store reads that miss the hot layer).
+    HistoryRead,
+    /// Charges made against cost or a payer ledger.
+    ChargeMade,
+    /// Term reflections (reflect/reify of a quoted process).
+    TermReflect,
+    /// Rewrite-rule application attempts.
+    RuleAttempt,
+    /// Price computations (cost-of-work calls).
+    PriceCall,
+    /// Source compilations (parse-through-to-term of a source unit).
+    SourceCompile,
+    /// Where-condition checks (a where-clause's own evaluation).
+    WhereCheck,
 }
 
 impl Counter {
     /// Every counter, in index order. `as usize` on a variant is its index.
-    pub const ALL: [Counter; 9] = [
+    pub const ALL: [Counter; 22] = [
         Counter::AllocCount,
         Counter::AllocBytes,
         Counter::BytesHashed,
@@ -52,6 +87,19 @@ impl Counter {
         Counter::MatcherCall,
         Counter::GuardEval,
         Counter::ParseItem,
+        Counter::GuardArrival,
+        Counter::GuardSearch,
+        Counter::DatumClone,
+        Counter::DatumCloneBytes,
+        Counter::ContClone,
+        Counter::ContCloneBytes,
+        Counter::HistoryRead,
+        Counter::ChargeMade,
+        Counter::TermReflect,
+        Counter::RuleAttempt,
+        Counter::PriceCall,
+        Counter::SourceCompile,
+        Counter::WhereCheck,
     ];
 
     /// A short stable name, for ledger rows and report lines.
@@ -66,6 +114,19 @@ impl Counter {
             Counter::MatcherCall => "matcher_call",
             Counter::GuardEval => "guard_eval",
             Counter::ParseItem => "parse_item",
+            Counter::GuardArrival => "guard_arrival",
+            Counter::GuardSearch => "guard_search",
+            Counter::DatumClone => "datum_clone",
+            Counter::DatumCloneBytes => "datum_clone_bytes",
+            Counter::ContClone => "cont_clone",
+            Counter::ContCloneBytes => "cont_clone_bytes",
+            Counter::HistoryRead => "history_read",
+            Counter::ChargeMade => "charge_made",
+            Counter::TermReflect => "term_reflect",
+            Counter::RuleAttempt => "rule_attempt",
+            Counter::PriceCall => "price_call",
+            Counter::SourceCompile => "source_compile",
+            Counter::WhereCheck => "where_check",
         }
     }
 }
@@ -113,6 +174,19 @@ mod imp {
     static CELLS: [AtomicU64; Counter::ALL.len()] = {
         // One initializer per counter; keep the length in step with ALL.
         [
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
+            AtomicU64::new(0),
             AtomicU64::new(0),
             AtomicU64::new(0),
             AtomicU64::new(0),

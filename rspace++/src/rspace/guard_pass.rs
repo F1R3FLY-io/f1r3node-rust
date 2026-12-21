@@ -219,6 +219,29 @@ mod tests {
     }
 
     #[test]
+    fn the_pass_refuses_two_binds_on_one_channel_taking_the_same_datum() {
+        // Session Q finding (OPT-P item 4): `is_candidate` requires distinct
+        // datum indices for binds on the same channel, so it refuses the
+        // candidate that the search (`space_matcher::dfs_over_matches`)
+        // admits for a persistent datum. Because pricing happens only in the
+        // pass, a candidate the pass refuses is never charged for its guard.
+        let m = |index: usize| Matched { hash: hash(1), index, value: 1i64 };
+        let channels = ["c", "c"];
+        // Both binds take datum index 0 on channel c: refused by the pass.
+        let same = vec![vec![m(0)], vec![m(0)]];
+        assert!(
+            !is_candidate(&channels, &same, &[0, 0], None),
+            "the pass refuses two binds taking the same datum on one channel"
+        );
+        // Distinct data on the two binds is a valid candidate.
+        let distinct = vec![vec![m(0)], vec![m(1)]];
+        assert!(
+            is_candidate(&channels, &distinct, &[0, 0], None),
+            "distinct data on the two binds is priced as usual"
+        );
+    }
+
+    #[test]
     fn an_arriving_receive_runs_every_candidate_in_data_hash_order_with_no_early_stop() {
         let toy = Toy::costing(3);
         let data = [datum(30, 3), datum(10, 1), datum(20, 2)];
