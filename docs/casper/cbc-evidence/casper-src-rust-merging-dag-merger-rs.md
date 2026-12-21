@@ -140,3 +140,37 @@ Claim:
   "verified_at": "2026-12-02T02:07:32Z"
 }
 ```
+
+
+## Claim FAILED-DEPLOY-ACCOUNTING
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/merging/dag_merger.rs",
+    "commit": "ba53cb11346f8ca6e152faa01a09141158a162e3"
+  },
+  "claim": "Merge retains the accounting effects of failed deploys in surviving chains and excludes their signatures from applied_from_scope.",
+  "adapter": "rust-regression",
+  "status": "discharged",
+  "evidence": {
+    "kind": "rust-binding-tests",
+    "ref": "docs/cbc-evidence/failed-deploy-merge-accounting.md"
+  },
+  "verified_at": "2026-12-21T14:40:51.785322+00:00",
+  "claim_id": "FAILED-DEPLOY-ACCOUNTING",
+  "schema": "cbc-claim/v1",
+  "verification_id": "c4faaf7a-03b0-495b-847b-8edfd4b01c46",
+  "inputs": {
+    "artifact": "casper/src/rust/merging/dag_merger.rs",
+    "source_sha256": "db96ffa90537fc4df312496ccd0fc89f622d51067ca164030a5b377660a66968",
+    "claim": {
+      "path": "docs/claims/failed-deploy-merge-accounting.md",
+      "sha256": "8793ab6f267562814065addfed79c783eaeb11151751682a28bc4e990dce5351"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/failed-deploy-merge-accounting.md": "f1045725376ea1b967a67fbdce08f352424494b3c89f0bbe77582e9a77df7b99"
+  }
+}
+```
