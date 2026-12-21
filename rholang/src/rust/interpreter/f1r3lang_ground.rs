@@ -3,13 +3,15 @@ use mettail_grammar_core::DynamicValue;
 use mettail_oslf_image::{Literal, Term};
 use mettail_rholang_codegen::{
     decode_dynamic_native_label, ground_marker_tag_par, is_marked_object_label,
-    parse_reflected_tag, reflected_tag_string, ReflectedCodecBudget,
+    parse_reflected_tag, reflected_tag_string, FltPatternReflection, ReflectedCodecBudget,
+    BOUND_VAR_REFLECT_LABEL,
 };
+use models::rhoapi::var::VarInstance;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{Expr, GBigRational, GFixedPoint, Par};
 use models::rust::rholang::implicits::GPrivateBuilder;
-use models::rust::utils::{new_elist_par, union};
+use models::rust::utils::{new_elist_par, new_freevar_par, union};
 use prost::Message;
 
 const LEAF_WORK: u64 = 1 << 32;
@@ -266,7 +268,6 @@ fn leaf_scalar(label: &str, par: &Par) -> Option<Par> {
     let value = decode_dynamic_native_label(constructor, &mut budget).ok()??;
     let instance = match &value {
         DynamicValue::Boolean(value) => ExprInstance::GBool(*value),
-        DynamicValue::Integer(value) => ExprInstance::GInt(i64::try_from(*value).ok()?),
         DynamicValue::Text(text) => ExprInstance::GString(text.clone()),
         DynamicValue::BigInt(bytes) => ExprInstance::GBigInt(bytes.clone()),
         DynamicValue::BigRat {
@@ -309,4 +310,239 @@ fn with_scalar_leaves(label: &str, par: &Par) -> Option<Par> {
 
 pub fn scalar_leaves(label: &str, par: Par) -> Par {
     with_scalar_leaves(label, &par).unwrap_or(par)
+}
+
+pub fn sort_of(instance: &ExprInstance) -> Option<&'static str> {
+    Some(match instance {
+        ExprInstance::GBool(_) => "Bool",
+        ExprInstance::GInt(_) => "Int",
+        ExprInstance::GString(_) => "String",
+        ExprInstance::GUri(_) => "Uri",
+        ExprInstance::GByteArray(_) => "ByteArray",
+        ExprInstance::GInt32(_) => "Int32",
+        ExprInstance::GUint8(_) => "UInt8",
+        ExprInstance::GUint16(_) => "UInt16",
+        ExprInstance::GUint32(_) => "UInt32",
+        ExprInstance::GUint64(_) => "UInt64",
+        ExprInstance::GBigInt(_) => "BigInt",
+        ExprInstance::GBigRat(_) => "BigRat",
+        ExprInstance::GFixedPoint(_) => "FixedPoint",
+        ExprInstance::GDouble(_) => "Float64",
+        ExprInstance::GFloat32(_) => "Float32",
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenScalar {
+    pub slot: String,
+    pub kind: String,
+    pub written: String,
+}
+
+pub fn written_value(kind: &str, written: &str) -> Result<Par, String> {
+    use crate::rust::interpreter::compiler::compiler::preprocess_floats;
+    use crate::rust::interpreter::compiler::normalizer::ground_normalize_matcher::normalize_ground;
+
+    let refused = |why: String| format!("`{written}` is not a {kind}: {why}");
+    let source = preprocess_floats(written);
+    let parser = rholang_parser::RholangParser::new();
+    let procs = match parser.parse(&source) {
+        validated::Validated::Good(procs) => procs,
+        validated::Validated::Fail(failures) => {
+            return Err(refused(format!("rholang does not read it ({failures:?})")))
+        }
+    };
+    let [proc] = procs.as_slice() else {
+        return Err(refused(format!("it is {} processes", procs.len())));
+    };
+    let expr = normalize_ground(proc.proc).map_err(|error| match error {
+        crate::rust::interpreter::errors::InterpreterError::BugFoundError(_) => {
+            refused("it is not a ground value".to_string())
+        }
+        other => refused(other.to_string()),
+    })?;
+    let instance = expr
+        .expr_instance
+        .ok_or_else(|| refused("it has no value".to_string()))?;
+    match sort_of(&instance) {
+        Some(actual) if actual == kind => Ok(scalar_par(instance)),
+        Some(actual) => Err(refused(format!("rholang reads it as a {actual}"))),
+        None => Err(refused("it is not a ground value".to_string())),
+    }
+}
+
+struct Filled {
+    par: Par,
+    has_hole: bool,
+    ground: bool,
+}
+
+struct SlotFill<'a> {
+    label: &'a str,
+    levels: &'a [Option<i32>],
+    values: &'a [Option<Par>],
+}
+
+impl SlotFill<'_> {
+    fn walk(&self, par: &Par) -> Filled {
+        stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || self.walk_at(par))
+    }
+
+    fn walk_at(&self, par: &Par) -> Filled {
+        let unchanged = |ground: bool| Filled {
+            par: par.clone(),
+            has_hole: false,
+            ground,
+        };
+        match only_expr(par) {
+            Some(ExprInstance::EVarBody(var)) => {
+                match var.v.as_ref().and_then(|v| v.var_instance.as_ref()) {
+                    Some(VarInstance::FreeVar(level)) => {
+                        let level = *level as usize;
+                        match (&self.values[level], self.levels[level]) {
+                            (Some(value), _) => Filled {
+                                par: value.clone(),
+                                has_hole: false,
+                                ground: true,
+                            },
+                            (None, Some(renumbered)) => Filled {
+                                par: new_freevar_par(renumbered, Vec::new()),
+                                has_hole: true,
+                                ground: false,
+                            },
+                            (None, None) => unchanged(false),
+                        }
+                    }
+                    _ => unchanged(false),
+                }
+            }
+            Some(ExprInstance::EListBody(list)) => {
+                let ground_marker = ground_marker_tag_par(self.label, true);
+                let not_ground_marker = ground_marker_tag_par(self.label, false);
+                match list.ps.get(1) {
+                    Some(marker) if marker == &ground_marker => return unchanged(true),
+                    Some(marker) if marker == &not_ground_marker => return unchanged(false),
+                    _ => {}
+                }
+                let constructor = list
+                    .ps
+                    .first()
+                    .and_then(tag_of)
+                    .and_then(|tag| parse_reflected_tag(&tag).map(|(_, c)| c.to_string()));
+                let marked = list.ps.get(1).is_some_and(is_wildcard);
+                let first_child = if marked { 2 } else { 1 }.min(list.ps.len());
+                let mut elements: Vec<Par> = list.ps[..first_child].to_vec();
+                let mut has_hole = false;
+                let mut ground = constructor.as_deref() != Some(BOUND_VAR_REFLECT_LABEL);
+                for child in &list.ps[first_child..] {
+                    let child = self.walk(child);
+                    has_hole |= child.has_hole;
+                    ground &= child.ground;
+                    elements.push(child.par);
+                }
+                if has_hole {
+                    let mut pattern = par.clone();
+                    if let Some(ExprInstance::EListBody(list)) =
+                        pattern.exprs[0].expr_instance.as_mut()
+                    {
+                        list.ps = elements;
+                    }
+                    return Filled {
+                        par: pattern,
+                        has_hole: true,
+                        ground: false,
+                    };
+                }
+                if marked {
+                    elements[1] = ground_marker_tag_par(self.label, ground);
+                }
+                let locally_free = elements.iter().fold(Vec::new(), |free, element| {
+                    union(free, element.locally_free.clone())
+                });
+                Filled {
+                    par: new_elist_par(
+                        elements,
+                        locally_free.clone(),
+                        false,
+                        None,
+                        locally_free,
+                        false,
+                    ),
+                    has_hole: false,
+                    ground,
+                }
+            }
+            _ => unchanged(is_scalar(par)),
+        }
+    }
+}
+
+fn is_wildcard(par: &Par) -> bool {
+    matches!(
+        only_expr(par),
+        Some(ExprInstance::EVarBody(var)) if matches!(
+            var.v.as_ref().and_then(|v| v.var_instance.as_ref()),
+            Some(VarInstance::Wildcard(_))
+        )
+    )
+}
+
+pub fn fill_written(
+    label: &str,
+    reflected: FltPatternReflection,
+    written: &[WrittenScalar],
+) -> Result<FltPatternReflection, String> {
+    if written.is_empty() {
+        return Ok(reflected);
+    }
+    let count = usize::try_from(reflected.free_count).map_err(|_| "a negative count")?;
+    let mut values: Vec<Option<Par>> = vec![None; count];
+    let mut levels: Vec<Option<i32>> = vec![None; count];
+    let mut hole_bindings = Vec::new();
+    let mut seen = Vec::new();
+    for (name, level) in &reflected.hole_bindings {
+        let at = usize::try_from(*level).ok().filter(|at| *at < count).ok_or_else(|| {
+            format!("the hole {name} has the level {level} of {count}")
+        })?;
+        match written.iter().find(|scalar| &scalar.slot == name) {
+            Some(scalar) => {
+                if seen.contains(&name) {
+                    return Err(format!("the slot {name} stands at two places"));
+                }
+                seen.push(name);
+                values[at] = Some(written_value(&scalar.kind, &scalar.written)?);
+            }
+            None => {
+                let renumbered = hole_bindings.len() as i32;
+                levels[at] = Some(renumbered);
+                hole_bindings.push((name.clone(), renumbered));
+            }
+        }
+    }
+    if let Some(missing) = written.iter().find(|scalar| !seen.contains(&&scalar.slot)) {
+        return Err(format!("the slot {} is not in the term", missing.slot));
+    }
+    let renumber = |level: i32| {
+        usize::try_from(level)
+            .ok()
+            .and_then(|at| levels.get(at).copied().flatten())
+            .ok_or_else(|| format!("a guard names the level {level}, which is a slot"))
+    };
+    let linearity_guards = reflected
+        .linearity_guards
+        .iter()
+        .map(|(first, repeat)| Ok((renumber(*first)?, renumber(*repeat)?)))
+        .collect::<Result<Vec<_>, String>>()?;
+    let fill = SlotFill {
+        label,
+        levels: &levels,
+        values: &values,
+    };
+    Ok(FltPatternReflection {
+        pattern: fill.walk(&reflected.pattern).par,
+        free_count: hole_bindings.len() as i32,
+        hole_bindings,
+        linearity_guards,
+    })
 }

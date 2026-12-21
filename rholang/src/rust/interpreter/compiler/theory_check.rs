@@ -590,7 +590,7 @@ pub fn stored_value(
     let mut scalars = Vec::new();
     for (name, _) in &reflected.hole_bindings {
         scalars.push(parsed.sorts.get(name).is_some_and(|sort| {
-            crate::rust::interpreter::f1r3lang_ground::is_ground_sort(sort)
+            crate::rust::interpreter::f1r3lang_ddl::is_ground_sort(&parsed.theory, sort)
         }));
         indices.push(variable(name).ok_or_else(|| {
             error(
