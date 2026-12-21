@@ -128,6 +128,75 @@ Limits of the tests:
 - The terms are made by hand with mettail's tag functions, for the
   theories `thA` and `thB`. No theory is installed.
 
+## The collection kind test: `^collectionOfKind`
+
+Added 2026-12-21. A hole at a collection sort that is filled from a rho
+value must fail the deploy when the value is not that kind of collection.
+
+- **Name:** `^collectionOfKind`, in `collection_kind.rs`. It is a sibling of
+  `^scalarOfKind` and not the same method, so each keeps one fixed list of
+  names and one error text. A source program cannot write it, by the same
+  argument: a method name starts with a letter or `_`.
+- **Form:** `value.^collectionOfKind(kind)`. The one argument is a string:
+  `"List"`, `"Tuple"`, `"Set"`, `"Map"`, `"PathMap"` or `"Zipper"`
+  (`COLLECTION_KINDS`).
+- **Result:** the value, byte for byte, or the deploy fails.
+- **Charge:** the 10 phlo of a method call, then one match step. The match
+  step is taken before the value is looked at. No new schedule entry.
+- **Error:** "a hole of the collection kind K was given W". W is the text
+  `scalar_kind::found` gives: "a set", "a value of the kind Int", "an
+  unforgeable name", "a process", "the empty process".
+- **It does not look at elements.** It reads which collection the one
+  expression is and nothing else. A list of 51 elements costs the same 11.
+  `^elementGround` looks at elements.
+- **One expression and nothing else.** A collection beside an unforgeable
+  name, or two expressions, is "a process" and is refused. This is the
+  reading ruled correct for the scalar test.
+- **The argument.** No argument, two arguments: the usual argument-count
+  error, and no match step is charged. An argument that is not one of the
+  six names: "`^collectionOfKind`: the argument is not the name of a
+  collection kind", after the match step.
+
+### One point for a ruling
+
+A term in its stored form is a list: its tag, its marker, its children.
+Because the test does not look at elements, **a stored term passes as a
+`List`**. To refuse it the test would have to read the head of the list.
+That is one element, at no further charge. It is not done, because the
+instruction is that the test does not look at elements. If a term must not
+fill a `List` hole, say so; it is a small change.
+
+### For Session S
+
+`collection_kind::call(variable, kind)` gives the `EMethod`, as
+`scalar_kind::call` does: the name, the variable as target, the kind's name
+as the one argument, the variable's `locally_free`, `connective_used`
+false. Wrap it with `prepend_expr(Par::default(), Expr { .. }, depth)`.
+
+To put both tests on one value, nest the calls. `^elementGround` takes the
+value that `^collectionOfKind` gives back.
+
+### Tests
+
+Unit tests in `collection_kind.rs`, 7. Reducer tests in
+`rholang/tests/collection_kind_spec.rs`, 7, each played and replayed with
+the error, the phlo spent and the list of charges compared:
+
+1. each of the six kinds passes unchanged for 11 phlo;
+2. each kind given as each of the five others is refused, 30 cases, and
+   the error names the kind expected and what was found;
+3. an integer, a string, a name and the empty process are refused and
+   named;
+4. a list of 51 elements, with names and sets in it, passes as `List` for
+   11 phlo and is refused as `Set`;
+5. the argument: none, two, an integer, `"list"`, `"Int"`;
+6. out of phlo at the match step, for a value that would pass and for one
+   that would not;
+7. the name does not parse in source.
+
+A change that let any collection pass as any kind made 2 of the 7 reducer
+tests fail. It was reverted.
+
 ## Open
 
 - Whether a zipper can hold a term that should be tested. It is passed

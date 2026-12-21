@@ -7549,6 +7549,35 @@ impl DebruijnInterpreter {
         Box::new(ScalarKindMethod { outer: self })
     }
 
+    #[cfg(feature = "f1r3lang-ddl")]
+    fn collection_kind_method<'a>(&'a self) -> Box<dyn Method + 'a> {
+        struct CollectionKindMethod<'a> {
+            outer: &'a DebruijnInterpreter,
+        }
+
+        impl<'a> Method for CollectionKindMethod<'a> {
+            fn apply(
+                &self,
+                p: Par,
+                args: Vec<Par>,
+                _env: &Env<Par>,
+            ) -> Result<Par, InterpreterError> {
+                let [kind] = args.as_slice() else {
+                    return Err(InterpreterError::MethodArgumentNumberMismatch {
+                        method: String::from(super::collection_kind::METHOD),
+                        expected: 1,
+                        actual: args.len(),
+                    });
+                };
+                self.outer.cost.charge(match_steps_cost(1))?;
+                super::collection_kind::check(&p, kind)?;
+                Ok(p)
+            }
+        }
+
+        Box::new(CollectionKindMethod { outer: self })
+    }
+
     fn slice_method<'a>(&'a self) -> Box<dyn Method + 'a> {
         struct SliceMethod<'a> {
             outer: &'a DebruijnInterpreter,
@@ -8117,6 +8146,8 @@ impl DebruijnInterpreter {
             super::element_ground::METHOD => self.element_ground_method(),
             #[cfg(feature = "f1r3lang-ddl")]
             super::scalar_kind::METHOD => self.scalar_kind_method(),
+            #[cfg(feature = "f1r3lang-ddl")]
+            super::collection_kind::METHOD => self.collection_kind_method(),
             _ => return None,
         };
         Some(method)
