@@ -122,18 +122,11 @@ impl Side {
         self.runtime.set_funding(Some(meter));
     }
     fn seal_phlo(&self) -> u64 {
-        self.runtime
-            .cost
-            .comm_ledger()
-            .take_work()
-            .iter()
-            .filter(|(s, _)| {
-                s.as_ref().is_some_and(|s| {
-                    matches!(WalletOwner::from_canonical_bytes(&s.owner), Some(WalletOwner::Unforgeable(_)))
-                })
-            })
-            .map(|(_, p)| p)
-            .sum()
+        // All seal payers, not only unforgeable ones. An earlier
+        // unforgeable-only filter excluded the produce-storage charge, which
+        // rides the deployer's public-key wallet, so every workload's seal
+        // column under-reported (see P-006); summing all payers is correct.
+        self.runtime.cost.comm_ledger().take_work().iter().map(|(_, p)| p).sum()
     }
 }
 
@@ -387,15 +380,23 @@ fn w10(n: usize) -> String {
 }
 
 // W11: a two-channel join with n data on one channel and a single send
-// arriving on the other, for Q. When the c2 send arrives, the join searches
-// the product of c1's n data with c2's one datum (n combinations).
-fn w11(n: usize) -> String {
-    let sends: Vec<String> = (0..n).map(|i| format!("c1!({i})")).collect();
+// arriving on the other, for Q. Two deploys over SHARED named channels so the
+// join is genuinely waiting when the send lands, and only the second deploy is
+// measured. Deploy 1 (`w11_setup`) installs the join and parks n data on c1;
+// c2 is empty, so nothing fires. Deploy 2 (`W11_SEND`) sends one datum on c2,
+// which is the measured event: a send arriving at a waiting join, searching
+// the product of c1's n data with c2's one datum (n combinations). In a single
+// deploy the receive is reduced after the sends, so it would instead measure a
+// receive arriving at a join — the thing Q flagged.
+fn w11_setup(n: usize) -> String {
+    let sends: Vec<String> = (0..n).map(|i| format!(r#"@"w11c1"!({i})"#)).collect();
     format!(
-        r#"new c1, c2 in {{ {} | for (@x <- c1 & @y <- c2) {{ @"w11-done"!(x) }} | c2!(0) }}"#,
+        r#"{} | for (@x <- @"w11c1" & @y <- @"w11c2") {{ @"w11-done"!(x) }}"#,
         sends.join(" | ")
     )
 }
+
+const W11_SEND: &str = r#"@"w11c2"!(0)"#;
 
 // ---- correctness: each workload plays and replays to the same root --------
 
@@ -467,7 +468,9 @@ async fn w10_receive_matches_every_datum() {
 #[tokio::test]
 async fn w11_join_with_arriving_send() {
     let mut pair = Pair::new().await;
-    let counts = pair.run(&w11(8), 1).await;
+    let setup = pair.run(&w11_setup(8), 1).await;
+    assert_eq!(setup.comms, 0, "W11 setup parks the join; nothing fires until c2 arrives");
+    let counts = pair.run(W11_SEND, 2).await;
     assert!(counts.comms > 0, "W11's join fires on the arriving send");
 }
 
@@ -485,7 +488,7 @@ async fn baseline() {
         report("W7", &w7(size), size, false).await;
         report("W8", &w8(size), size, false).await;
         report("W10", &w10(size), size, false).await;
-        report("W11", &w11(size), size, false).await;
+        report("W11", &w11_setup(size), size, false).await;
     }
     for size in [1usize, 4, 16] {
         report("W3", "", size, true).await;
@@ -523,6 +526,11 @@ async fn report(name: &str, source: &str, size: usize, needs_theory: bool) {
             last = pair.install(9).await;
         }
         last
+    } else if name == "W11" {
+        // Deploy 1 parks the join + n data (uncounted); deploy 2 is the
+        // measured send arriving at the waiting join. `source` is the setup.
+        pair.run(source, 1).await;
+        pair.run(W11_SEND, 2).await
     } else {
         pair.run(source, 2).await
     };

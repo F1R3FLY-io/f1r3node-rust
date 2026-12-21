@@ -119,9 +119,12 @@ s!(RegexNullable:Pattern`.*<PAD>`)
 ```
 
 Probes the heaviest per-arrival cost in the set: the generated-logic guard.
-`seal_phlo` grows super-linearly in `n` (687 → 6,870 → 93,432 across
+`seal_phlo` grows super-linearly in `n` (3,524 → 24,086 → 402,188 across
 1/4/16), so this is the first place to point the allocation and hashing
-counters once the call sites land.
+counters once the call sites land. (The earlier 687 → 6,870 → 93,432
+figures were unforgeable-only filtered — they left out the produce-storage
+charge on the deployer wallet — and are withdrawn; see P-006 and the
+baseline withdrawal note.)
 
 ### W7 — mixed block
 
@@ -181,14 +184,37 @@ sees `n` candidates and the search matches every stored datum.
 ### W11 — join fed by an arriving send
 
 A two-channel join with `n` data on one channel and a single send arriving on
-the other. For Q: when the `c2` send arrives, the join searches the product
-of `c1`'s `n` data with `c2`'s one datum (`n` combinations).
+the other. For Q. **Two deploys over shared named channels**, so the join is
+genuinely waiting when the send lands and only the second deploy is measured:
 
 ```
-new c1, c2 in { c1!(0) | … | c1!(n-1) | for (@x <- c1 & @y <- c2) { @"w11-done"!(x) } | c2!(0) }
+# deploy 1 (setup, UNCOUNTED): parks the join + n data; c2 empty, nothing fires
+@"w11c1"!(0) | … | @"w11c1"!(n-1) | for (@x <- @"w11c1" & @y <- @"w11c2") { @"w11-done"!(x) }
+
+# deploy 2 (MEASURED): the send arriving at the waiting join
+@"w11c2"!(0)
 ```
 
-`produces` is `n + 1` plus the continuation; `consumes` is 1; one COMM fires.
+In a single deploy the receive is reduced after the sends, so it measures a
+receive arriving at a join; splitting it this way measures a send arriving at
+a waiting join — the case Q asked for.
+
+The measured deploy (the send) at `n = 1 / 8 / 32 / 64`:
+
+| n | produces | consumes | comms | cost | seal_phlo |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 2 | 0 | 1 | 12 | 325 |
+| 8 | 2 | 0 | 1 | 12 | 390 |
+| 32 | 2 | 0 | 1 | 12 | 614 |
+| 64 | 2 | 0 | 1 | 12 | 913 |
+
+`consumes` is 0 (the join was installed in deploy 1); `produces` is 2 (the `c2`
+send and the continuation's `@"w11-done"` send); one COMM fires; the deploy
+`cost` is constant at 12. `seal_phlo` (search + storage) grows with `n` — the
+search over the `n` candidates. The finer counts Q wants — matcher calls,
+datum clones, store reads — need the rspace++/reducer counter call sites on
+Q's branches; they are not present in the opt-P layer, so the apparatus here
+reports only the columns above.
 
 ## Seeding
 
