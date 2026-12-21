@@ -1,4 +1,3 @@
-use mettail_elab::canonical::RhoValue;
 use mettail_grammar_core::DynamicValue;
 use mettail_oslf_image::{Literal, Term};
 use mettail_rholang_codegen::{
@@ -97,57 +96,44 @@ pub fn scalar_par(instance: ExprInstance) -> Par {
     }])
 }
 
-const URI: &str = "uri";
-const BYTES: &str = "bytes";
-const INT32: &str = "int32";
-const UINT8: &str = "uint8";
-const UINT16: &str = "uint16";
-const UINT32: &str = "uint32";
-const UINT64: &str = "uint64";
-const BIG_INT: &str = "bigint";
-const BIG_RAT: &str = "bigrat";
-const FIXED_POINT: &str = "fixedpoint";
-const DOUBLE: &str = "double";
-const FLOAT32: &str = "float32";
+pub const SCALAR_LABEL: &str = "^scalar/";
+pub const PROCESS_LABEL: &str = "^process";
+pub const PROCESS_WRAPPER: &str = "^proc/1";
 
-fn other(kind: &str, value: RhoValue) -> Term {
-    Term::Other {
-        kind: kind.to_string(),
-        value,
+fn hex_leaf(label: String, bytes: &[u8]) -> Term {
+    Term::Apply(label, vec![Term::Literal(Literal::String(hex::encode(bytes)))])
+}
+
+fn hex_of(arguments: &[Term]) -> Option<&str> {
+    match arguments {
+        [Term::Literal(Literal::String(text))]
+            if text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
+        {
+            Some(text)
+        }
+        _ => None,
     }
 }
 
 pub fn scalar_term(par: &Par) -> Option<Term> {
-    Some(match scalar(par)? {
+    let instance = scalar(par)?;
+    Some(match instance {
         ExprInstance::GBool(value) => Term::Literal(Literal::Boolean(*value)),
         ExprInstance::GInt(value) => Term::Literal(Literal::Integer(i128::from(*value))),
         ExprInstance::GString(text) => Term::Literal(Literal::String(text.clone())),
-        ExprInstance::GUri(text) => other(URI, RhoValue::String(text.clone())),
-        ExprInstance::GByteArray(bytes) => other(BYTES, RhoValue::Bytes(bytes.clone())),
-        ExprInstance::GInt32(value) => other(INT32, RhoValue::Integer(i128::from(*value))),
-        ExprInstance::GUint8(value) => other(UINT8, RhoValue::Integer(i128::from(*value))),
-        ExprInstance::GUint16(value) => other(UINT16, RhoValue::Integer(i128::from(*value))),
-        ExprInstance::GUint32(value) => other(UINT32, RhoValue::Integer(i128::from(*value))),
-        ExprInstance::GUint64(value) => other(UINT64, RhoValue::Integer(i128::from(*value))),
-        ExprInstance::GBigInt(bytes) => other(BIG_INT, RhoValue::BigInt(bytes.clone())),
-        ExprInstance::GBigRat(value) => other(
-            BIG_RAT,
-            RhoValue::BigRat {
-                numerator: value.numerator.clone(),
-                denominator: value.denominator.clone(),
-            },
-        ),
-        ExprInstance::GFixedPoint(value) => other(
-            FIXED_POINT,
-            RhoValue::FixedPoint {
-                unscaled: value.unscaled.clone(),
-                scale: value.scale,
-            },
-        ),
-        ExprInstance::GDouble(bits) => other(DOUBLE, RhoValue::FloatBits(*bits)),
-        ExprInstance::GFloat32(bits) => other(FLOAT32, RhoValue::FloatBits(u64::from(*bits))),
-        _ => return None,
+        other => hex_leaf(format!("{SCALAR_LABEL}{}", sort_of(other)?), &par.encode_to_vec()),
     })
+}
+
+fn scalar_of_hex(kind: &str, text: &str) -> Option<Par> {
+    let bytes = hex::decode(text).ok()?;
+    let par = Par::decode(bytes.as_slice()).ok()?;
+    let instance = scalar(&par)?;
+    let plain = matches!(
+        instance,
+        ExprInstance::GBool(_) | ExprInstance::GInt(_) | ExprInstance::GString(_)
+    );
+    (!plain && sort_of(instance) == Some(kind) && par.encode_to_vec() == bytes).then_some(par)
 }
 
 pub fn term_scalar(term: &Term) -> Option<Par> {
@@ -155,48 +141,90 @@ pub fn term_scalar(term: &Term) -> Option<Par> {
         Term::Literal(Literal::Boolean(value)) => ExprInstance::GBool(*value),
         Term::Literal(Literal::Integer(value)) => ExprInstance::GInt(i64::try_from(*value).ok()?),
         Term::Literal(Literal::String(text)) => ExprInstance::GString(text.clone()),
-        Term::Other { kind, value } => match (kind.as_str(), value) {
-            (URI, RhoValue::String(text)) => ExprInstance::GUri(text.clone()),
-            (BYTES, RhoValue::Bytes(bytes)) => ExprInstance::GByteArray(bytes.clone()),
-            (INT32, RhoValue::Integer(value)) => ExprInstance::GInt32(i32::try_from(*value).ok()?),
-            (UINT8, RhoValue::Integer(value)) => {
-                ExprInstance::GUint8(u32::from(u8::try_from(*value).ok()?))
-            }
-            (UINT16, RhoValue::Integer(value)) => {
-                ExprInstance::GUint16(u32::from(u16::try_from(*value).ok()?))
-            }
-            (UINT32, RhoValue::Integer(value)) => {
-                ExprInstance::GUint32(u32::try_from(*value).ok()?)
-            }
-            (UINT64, RhoValue::Integer(value)) => {
-                ExprInstance::GUint64(u64::try_from(*value).ok()?)
-            }
-            (BIG_INT, RhoValue::BigInt(bytes)) => ExprInstance::GBigInt(bytes.clone()),
-            (BIG_RAT, RhoValue::BigRat { numerator, denominator }) => {
-                ExprInstance::GBigRat(GBigRational {
-                    numerator: numerator.clone(),
-                    denominator: denominator.clone(),
-                })
-            }
-            (FIXED_POINT, RhoValue::FixedPoint { unscaled, scale }) => {
-                ExprInstance::GFixedPoint(GFixedPoint {
-                    unscaled: unscaled.clone(),
-                    scale: *scale,
-                })
-            }
-            (DOUBLE, RhoValue::FloatBits(bits)) => ExprInstance::GDouble(*bits),
-            (FLOAT32, RhoValue::FloatBits(bits)) => {
-                ExprInstance::GFloat32(u32::try_from(*bits).ok()?)
-            }
-            _ => return None,
-        },
+        Term::Apply(label, arguments) => {
+            return scalar_of_hex(label.strip_prefix(SCALAR_LABEL)?, hex_of(arguments)?)
+        }
         _ => return None,
     };
     Some(scalar_par(instance))
 }
 
+#[derive(Default)]
+pub struct Processes {
+    kept: std::sync::Mutex<std::collections::BTreeMap<String, Par>>,
+}
+
+impl Processes {
+    pub fn keep(&self, process: &Par) -> String {
+        let hash = blake3::hash(&process.encode_to_vec()).to_hex().to_string();
+        self.kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(hash.clone())
+            .or_insert_with(|| process.clone());
+        hash
+    }
+
+    pub fn kept(&self, hash: &str) -> Option<Par> {
+        self.kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(hash)
+            .cloned()
+    }
+
+    pub fn len(&self) -> usize {
+        self.kept
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+fn wrapped_process<'p>(label: &str, par: &'p Par) -> Option<&'p Par> {
+    let ExprInstance::EListBody(list) = only_expr(par)? else {
+        return None;
+    };
+    let [head, process] = list.ps.as_slice() else {
+        return None;
+    };
+    if list.remainder.is_some() {
+        return None;
+    }
+    let tag = tag_of(head)?;
+    (parse_reflected_tag(&tag)? == (label, PROCESS_WRAPPER)).then_some(process)
+}
+
+pub fn process_wrapper(label: &str, process: Par) -> Par {
+    node(label, PROCESS_WRAPPER, vec![process])
+}
+
+pub fn leaf_term(label: &str, par: &Par, processes: &Processes) -> Option<Term> {
+    scalar_term(par).or_else(|| {
+        let process = wrapped_process(label, par)?;
+        Some(Term::Apply(
+            PROCESS_LABEL.to_string(),
+            vec![Term::Literal(Literal::String(processes.keep(process)))],
+        ))
+    })
+}
+
+fn term_leaf(label: &str, term: &Term, processes: Option<&Processes>) -> Option<Par> {
+    match term {
+        Term::Apply(constructor, arguments) if constructor == PROCESS_LABEL => {
+            let process = processes?.kept(hex_of(arguments)?)?;
+            Some(process_wrapper(label, process))
+        }
+        _ => term_scalar(term),
+    }
+}
+
 pub fn is_ground_child(label: &str, child: &Par) -> bool {
-    if is_scalar(child) {
+    if is_scalar(child) || wrapped_process(label, child).is_some() {
         return true;
     }
     matches!(
@@ -223,14 +251,21 @@ pub fn node(label: &str, constructor: &str, children: Vec<Par>) -> Par {
 }
 
 pub fn written(label: &str, term: &Term) -> Option<Par> {
+    written_with(label, term, None)
+}
+
+pub fn written_with(label: &str, term: &Term, processes: Option<&Processes>) -> Option<Par> {
     stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || match term {
+        Term::Apply(constructor, _) if constructor.starts_with('^') => {
+            term_leaf(label, term, processes)
+        }
         Term::Apply(constructor, arguments) => arguments
             .iter()
-            .map(|argument| written(label, argument))
+            .map(|argument| written_with(label, argument, processes))
             .collect::<Option<Vec<_>>>()
             .map(|children| node(label, constructor, children)),
-        Term::Literal(_) | Term::Other { .. } => term_scalar(term),
-        Term::Variable(_) | Term::Hole => None,
+        Term::Literal(_) => term_scalar(term),
+        Term::Variable(_) | Term::Hole | Term::Other { .. } => None,
     })
 }
 
@@ -306,6 +341,93 @@ fn with_scalar_leaves(label: &str, par: &Par) -> Option<Par> {
         }
         Some(rewritten)
     })
+}
+
+fn leaf_text(label: &str, par: &Par) -> Option<String> {
+    match only_expr(par)? {
+        ExprInstance::GString(text) => Some(text.clone()),
+        _ => match only_expr(&leaf_scalar(label, par)?)? {
+            ExprInstance::GString(text) => Some(text.clone()),
+            _ => None,
+        },
+    }
+}
+
+fn leaf_integer(label: &str, par: &Par) -> Option<Par> {
+    let ExprInstance::EListBody(list) = only_expr(par)? else {
+        return None;
+    };
+    let [head] = list.ps.as_slice() else {
+        return None;
+    };
+    if list.remainder.is_some() {
+        return None;
+    }
+    let tag = tag_of(head)?;
+    let (theory, constructor) = parse_reflected_tag(&tag)?;
+    if theory != label {
+        return None;
+    }
+    let mut work = 0;
+    let mut cancelled = || false;
+    let mut budget = ReflectedCodecBudget::new(&mut work, LEAF_WORK, LEAF_BYTES, &mut cancelled);
+    match decode_dynamic_native_label(constructor, &mut budget).ok()?? {
+        DynamicValue::Integer(value) => {
+            Some(scalar_par(ExprInstance::GInt(i64::try_from(value).ok()?)))
+        }
+        _ => None,
+    }
+}
+
+fn leaf_value(label: &str, par: &Par, processes: Option<&Processes>) -> Option<Par> {
+    if let Some(value) = leaf_scalar(label, par).or_else(|| leaf_integer(label, par)) {
+        return Some(value);
+    }
+    let ExprInstance::EListBody(list) = only_expr(par)? else {
+        return None;
+    };
+    let [head, argument] = list.ps.as_slice() else {
+        return None;
+    };
+    if list.remainder.is_some() {
+        return None;
+    }
+    let tag = tag_of(head)?;
+    let (theory, constructor) = parse_reflected_tag(&tag)?;
+    if theory != label {
+        return None;
+    }
+    if constructor == PROCESS_LABEL {
+        let process = processes?.kept(&leaf_text(label, argument)?)?;
+        return Some(process_wrapper(label, process));
+    }
+    scalar_of_hex(constructor.strip_prefix(SCALAR_LABEL)?, &leaf_text(label, argument)?)
+}
+
+fn with_value_leaves(label: &str, par: &Par, processes: Option<&Processes>) -> Option<Par> {
+    stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || {
+        let ExprInstance::EListBody(list) = only_expr(par)? else {
+            return None;
+        };
+        let mut changed: Option<Vec<Par>> = None;
+        for (index, element) in list.ps.iter().enumerate() {
+            let replaced = leaf_value(label, element, processes)
+                .or_else(|| with_value_leaves(label, element, processes));
+            if let Some(replaced) = replaced {
+                changed.get_or_insert_with(|| list.ps.clone())[index] = replaced;
+            }
+        }
+        let elements = changed?;
+        let mut rewritten = par.clone();
+        if let Some(ExprInstance::EListBody(list)) = rewritten.exprs[0].expr_instance.as_mut() {
+            list.ps = elements;
+        }
+        Some(rewritten)
+    })
+}
+
+pub fn value_leaves(label: &str, par: Par, processes: Option<&Processes>) -> Par {
+    with_value_leaves(label, &par, processes).unwrap_or(par)
 }
 
 pub fn scalar_leaves(label: &str, par: Par) -> Par {

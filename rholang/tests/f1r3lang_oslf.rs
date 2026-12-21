@@ -18,6 +18,7 @@ use rholang::rust::interpreter::accounting::costs::{
 use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::external_services::ExternalServices;
+use rholang::rust::interpreter::f1r3lang_ground::Processes;
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, parse_term_template, reflect_receive_pattern, reflect_stored_value,
     template_ground_term, FltHole, GroundTerm, InstalledTheory, ParserImageCache,
@@ -313,6 +314,7 @@ impl Installed {
             .expect("the guard resolves");
         let schedule = NodeSchedule {
             label: self.label(),
+            processes: &resolved.processes,
         };
         let checker = Checker {
             schedule: &schedule,
@@ -1241,8 +1243,9 @@ async fn one_procedure_sends_each_guard_to_its_own() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_reduct_the_node_engine_returns_has_a_price_below_the_maximum() {
     let i = installed().await;
-    let engine = NodeEngine { label: i.label() };
-    let schedule = NodeSchedule { label: i.label() };
+    let processes = Processes::default();
+    let engine = NodeEngine { label: i.label(), processes: &processes };
+    let schedule = NodeSchedule { label: i.label(), processes: &processes };
     let filler = t("(PAny)");
     let mut priced = 0;
     for rule in &i.logic.image.rules {
