@@ -1384,8 +1384,16 @@ impl WitnessMemo {
 /// * **Cold** ([`cold_parent_frontier`]) — no cached pivot, the pivot is off
 ///   `parent`'s spine, the committee changed across the band (L-ANC's premise
 ///   fails), or the pivot no longer finalizes over the larger snapshot (L-SNAP's
-///   premise fails): the original top-down walk from `parent`, one oracle call
-///   per step down to the first finalized block (or genesis).
+///   premise fails): the top-down walk from `parent`, one oracle call per step,
+///   down to the first finalized block, but never below `F(parent)`.
+///
+/// `F(parent)` bounds the result from below. It was witnessed over `parent`'s
+/// own snapshot and is committed in `parent`'s body. L-SNAP makes it witnessed
+/// over the child's snapshot too whenever that snapshot advances `parent`'s; it
+/// does not when a validator has left the committee, since the child's
+/// justifications no longer name it, and the stake of the departed can then
+/// keep every block of their bonded era from being witnessed again. Without the
+/// bound the walk would descend to before they bonded.
 #[cfg(test)]
 pub(crate) async fn parent_frontier(
     dag: &KeyValueDagRepresentation,
@@ -1414,17 +1422,11 @@ pub(crate) async fn parent_frontier_metered<W: WorkMeter>(
 ) -> Result<Floor, CasperError> {
     meter.step(WorkKind::Traversal)?;
     meter.allocate(4, 256)?;
-    if let Some(pivot_hash) = dag.get_cached_frontier(parent)? {
-        if let Some(frontier) = incremental_frontier_metered(
-            meter,
-            dag,
-            parent,
-            &pivot_hash,
-            latest_messages,
-            ftt,
-            memo,
-        )
-        .await?
+    let committed = dag.get_cached_frontier(parent)?;
+    if let Some(pivot_hash) = &committed {
+        if let Some(frontier) =
+            incremental_frontier_metered(meter, dag, parent, pivot_hash, latest_messages, ftt, memo)
+                .await?
         {
             metrics::counter!(
                 crate::rust::metrics_constants::FLOOR_FRONTIER_CACHE_HIT_METRIC,
@@ -1439,7 +1441,16 @@ pub(crate) async fn parent_frontier_metered<W: WorkMeter>(
         "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
     )
     .increment(1);
-    cold_parent_frontier_metered(meter, dag, parent, latest_messages, ftt, memo).await
+    cold_parent_frontier_metered(
+        meter,
+        dag,
+        parent,
+        latest_messages,
+        ftt,
+        memo,
+        committed.as_ref(),
+    )
+    .await
 }
 
 /// Warm frontier: resolve `parent`'s frontier over the (larger) `latest_messages`
@@ -1581,9 +1592,10 @@ async fn incremental_frontier_metered<W: WorkMeter>(
 }
 
 /// Cold frontier: the top-down walk from `parent`, one clique-oracle call per
-/// step, returning the first witnessed-finalized block (or genesis). Used on a
-/// cache miss or when a warm-path determinism guard trips; also the genesis
-/// terminator. Always terminates — main-parent chains end at genesis.
+/// step, returning the first witnessed-finalized block, `committed` when the
+/// walk reaches it (see [`parent_frontier`]), or genesis. Used on a cache miss
+/// or when a warm-path determinism guard trips; also the genesis terminator.
+/// Always terminates — main-parent chains end at genesis.
 #[cfg(test)]
 async fn cold_parent_frontier(
     dag: &KeyValueDagRepresentation,
@@ -1598,6 +1610,7 @@ async fn cold_parent_frontier(
         latest_messages,
         ftt,
         &mut WitnessMemo::default(),
+        None,
     )
     .await
 }
@@ -1609,6 +1622,7 @@ async fn cold_parent_frontier_metered<W: WorkMeter>(
     latest_messages: &BTreeMap<Validator, BlockHash>,
     ftt: FtThreshold,
     memo: &mut WitnessMemo,
+    committed: Option<&BlockHash>,
 ) -> Result<Floor, CasperError> {
     meter.step(WorkKind::Traversal)?;
     meter.allocate(4, 256)?;
@@ -1618,6 +1632,19 @@ async fn cold_parent_frontier_metered<W: WorkMeter>(
     loop {
         meter.step(WorkKind::Traversal)?;
         meter.allocate(4, 256)?;
+        if committed == Some(&current) {
+            let block_number = held_number_metered(meter, dag, &current)?;
+            metrics::counter!(
+                crate::rust::metrics_constants::FLOOR_WALK_ORACLE_CALLS_METRIC,
+                "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+            )
+            .increment(memo.evaluations - evaluations_before);
+            trace_frontier(parent, &current, block_number, walked, "committed-frontier");
+            return Ok(Floor {
+                hash: current,
+                block_number,
+            });
+        }
         // The first witnessed-finalized block down the main-parent chain is
         // the frontier.
         let finalized = memo
@@ -3564,6 +3591,77 @@ mod frontier_determinism_tests {
         );
     }
 
+    /// A chain `b_0 <- … <- b_n` under two present validators (stake 1 each) whose
+    /// latest messages `la`, `lb` sit on `b_n` and justify each other. Blocks
+    /// `b_s..=b_e` also bond `departed` stake of a third validator that has no
+    /// latest message: it has left the committee. `hold_from` is the lowest
+    /// height the node holds, as on a node restored above it.
+    fn departed_committee_dag(
+        n: u8,
+        era: (u8, u8),
+        departed: i64,
+        hold_from: u8,
+    ) -> (KeyValueDagRepresentation, BTreeMap<Bytes, Bytes>) {
+        use models::rust::casper::protocol::casper_message::Justification;
+
+        let va = Bytes::from(vec![0xAA; 65]);
+        let vb = Bytes::from(vec![0xBB; 65]);
+        let vd = Bytes::from(vec![0xDD; 65]);
+        let (la, lb) = (h(200), h(201));
+        let mut blocks: Vec<BlockMetadata> = Vec::new();
+        for i in hold_from..=n {
+            let parents = if i == 0 { vec![] } else { vec![h(i - 1)] };
+            let mut bonds = vec![(va.clone(), 1i64), (vb.clone(), 1i64)];
+            if departed > 0 && (era.0..=era.1).contains(&i) {
+                bonds.push((vd.clone(), departed));
+            }
+            blocks.push(md_wm(h(i), parents, i64::from(i), &va, bonds));
+        }
+        for (latest, sender, other, other_latest) in [(&la, &va, &vb, &lb), (&lb, &vb, &va, &la)] {
+            let mut meta = md_wm(latest.clone(), vec![h(n)], i64::from(n) + 1, sender, vec![]);
+            meta.justifications = vec![Justification {
+                validator: other.clone(),
+                latest_block_hash: other_latest.clone(),
+            }];
+            blocks.push(meta);
+        }
+        let mut latest_messages = BTreeMap::new();
+        latest_messages.insert(va, la);
+        latest_messages.insert(vb, lb);
+        (build_dag(blocks), latest_messages)
+    }
+
+    /// Validators holding most of an era's stake have left. No block of their
+    /// era is witnessed over the child's snapshot again, so the walk would
+    /// descend to before they bonded; on a restored node that history is not
+    /// held. The parent's committed frontier bounds it.
+    #[tokio::test]
+    async fn a_departed_committee_does_not_send_a_frontier_below_the_parents_committed_one() {
+        let thr = FtThreshold::from_f32_lossy(0.1);
+        let (dag, latest) = departed_committee_dag(4, (1, 3), 3, 2);
+        dag.put_cached_frontier(h(3), h(2)).unwrap();
+
+        let frontier = parent_frontier(&dag, &h(3), &latest, thr)
+            .await
+            .expect("the walk stops at the committed frontier, above the unheld history");
+        assert_eq!(frontier.hash, h(2));
+        assert_eq!(frontier.block_number, 2);
+    }
+
+    #[tokio::test]
+    async fn without_a_departure_the_committed_frontier_changes_no_frontier() {
+        let thr = FtThreshold::from_f32_lossy(0.1);
+        let (dag, latest) = departed_committee_dag(4, (1, 3), 0, 0);
+        dag.put_cached_frontier(h(3), h(1)).unwrap();
+
+        let bounded = parent_frontier(&dag, &h(3), &latest, thr).await.unwrap();
+        let unbounded = cold_parent_frontier(&dag, &h(3), &latest, thr)
+            .await
+            .unwrap();
+        assert_eq!(bounded, unbounded);
+        assert_eq!(bounded.hash, h(3), "the parent itself is witnessed");
+    }
+
     /// The other half: two lineages that both reach a root without meeting are
     /// genuinely disconnected, and that IS a verdict the caller may act on.
     #[test]
@@ -3903,6 +4001,54 @@ mod frontier_determinism_tests {
                     floor.hash, h(expected_num as u8),
                     "derive_floor must select the chain block at the highest candidate number"
                 );
+                Ok::<(), TestCaseError>(())
+            })?;
+        }
+    }
+
+    prop_compose! {
+        /// A chain of `n` blocks above genesis, a departure era `[s, e]` with
+        /// `departed` stake (0 is no departure), and the parent's committed
+        /// frontier `f`, below the parent `b_n`.
+        fn departure_scenario()(n in 3u8..=7)(
+            s in 1u8..=n,
+            len in 0u8..=n,
+            departed in 0i64..=3,
+            f in 0u8..n,
+            n in Just(n),
+        ) -> (u8, (u8, u8), i64, u8) {
+            (n, (s, (s + len).min(n)), departed, f)
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 64, max_shrink_iters: 16, ..ProptestConfig::default() })]
+
+        // A parent's frontier is never below its committed frontier, and it is
+        // the unbounded walk's result whenever the committed frontier is still
+        // witnessed over the child's snapshot (L-SNAP's case).
+        #[test]
+        fn a_frontier_is_never_below_the_committed_one_and_otherwise_unchanged(
+            (n, era, departed, f) in departure_scenario()
+        ) {
+            FLOOR_RUNTIME.block_on(async move {
+                let thr = FtThreshold::from_f32_lossy(0.1);
+                let (dag, latest) = departed_committee_dag(n, era, departed, 0);
+                dag.put_cached_frontier(h(n), h(f)).unwrap();
+
+                let bounded = parent_frontier(&dag, &h(n), &latest, thr).await.expect("bounded");
+                let unbounded = cold_parent_frontier(&dag, &h(n), &latest, thr).await.expect("unbounded");
+                prop_assert!(
+                    bounded.block_number >= i64::from(f),
+                    "frontier {} below the committed frontier {}", bounded.block_number, f
+                );
+                let committed_witnessed =
+                    CliqueOracle::ft_witnessed_exact(&h(f), &dag, &latest, thr, false)
+                        .await
+                        .expect("oracle");
+                if committed_witnessed {
+                    prop_assert_eq!(bounded, unbounded);
+                }
                 Ok::<(), TestCaseError>(())
             })?;
         }
