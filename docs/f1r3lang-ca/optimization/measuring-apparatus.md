@@ -85,12 +85,42 @@ session workspace. Glossary anchors: [Glossary](../../Glossary.md).
   observation-transport fixture (a test double for the campaign control
   loop), not a core sweep.
 
+## The OPT-P workloads
+
+### In-process workloads W1–W11 (`rholang/tests/opt_workloads.rs`)
+
+- The counter/cost workloads this survey adds: W1 plain COMMs, W2 sealed
+  COMMs, W3 theory install, W4 typed-channel terms, W5 boolean-guard where,
+  W6 generated-logic where, W7 mixed block, W8 n data with one waiting
+  receive (matching one), W9 term-size pairs, W10 n data with a receive that
+  matches every datum, W11 a two-channel join fed by an arriving send.
+  Definitions in [workloads.md](workloads.md); baseline counts in
+  [`../../../scripts/opt-P/counts-baseline.md`](../../../scripts/opt-P/counts-baseline.md).
+- Each plays and replays to the same post-state root. Counts come from the
+  `perf-counters` feature (counts-on run); times come from the two timing
+  scripts with the feature OFF (see below).
+
+### S-BLOCK (casper-level, Session S)
+
+- `casper/tests/v6/opt_s_block_compiles_spec.rs` — S's casper-level workload
+  (S-03), parametrized at sizes of the form `3n+1` and `5n+1`. It exercises
+  the block-compile path (execution code in the casper crate, in scope; the
+  consensus protocol is not). Counts/times recorded as S reports them.
+
+### Timing scripts (`scripts/opt-P/`)
+
+- `timing-macos-flamegraph.sh` (iMac, single-node flame graph) and
+  `timing-linux-core-sweep.sh` (Oracle, 1/8/16/32-core sweep) run the
+  `opt_workloads` baseline with the counter feature OFF, so the counting
+  allocator does not enter the timing. Counts are taken from a separate
+  counters-on run, not from these.
+
 ## Summary
 
 Nothing in the tree yet reports the per-operation COUNTS this survey wants
 (allocations, bytes hashed, store reads/writes, locks, matcher calls, guard
 evaluations, parse items). The existing apparatus reports times and
 throughput, from real or multi-host runs. OPT-P adds the counter feature
-(below) and in-process workloads W1..W7 that read counts from the workspace;
-times stay on Meredith's hosts. The W1..W7 definitions are in
-[workloads.md](workloads.md).
+(below) and the in-process workloads W1..W11 (plus the casper-level S-BLOCK)
+that read counts from the workspace; times stay on Meredith's hosts. The
+workload definitions are in [workloads.md](workloads.md).

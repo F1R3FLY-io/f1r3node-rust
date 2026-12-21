@@ -8,6 +8,11 @@
 # change with cores (they are deterministic); this measures how execution
 # time scales with cores on each workload mix.
 #
+# Timing runs with the counter feature OFF (`shared/perf-counters` is not in
+# the feature set): with it on, every allocation goes through the counting
+# allocator and the wall time is the counting, not the work. Take counts from
+# a separate counters-on baseline run, not from this sweep.
+#
 # Usage: scripts/opt-P/timing-linux-core-sweep.sh [OUTDIR]
 set -euo pipefail
 
@@ -15,7 +20,7 @@ outdir="${1:-target/opt-P/core-sweep}"
 mkdir -p "$outdir"
 
 export RUST_MIN_STACK="${RUST_MIN_STACK:-134217728}"
-features="f1r3lang-ddl shared/perf-counters"
+features="f1r3lang-ddl"   # counters OFF for timing
 
 echo "Building the baseline test (release)..."
 CARGO_PROFILE_RELEASE_DEBUG=0 cargo test -p rholang --release \
