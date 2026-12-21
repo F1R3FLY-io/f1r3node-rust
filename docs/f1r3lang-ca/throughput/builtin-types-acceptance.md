@@ -1,136 +1,121 @@
 # OPT-T item 6: builtin-types acceptance
 
 The requirement: a f1r3lang theory on the CA line must be able to use the
-rholang builtin ground types — as a term literal (A), through a hole from a rho
-value (B), carried on a channel typed for the theory (C), and testable by a
-where-condition (D). This file is the acceptance target: every ground type, the
-four routes, the **expected** value written down, and **today's** result.
+rholang builtin ground types — written inline in a term as rholang writes them
+(A), supplied through a hole from a rho value where there is no literal (B),
+carried on a channel typed for the theory (C), and testable by a where-condition
+(D). This file is the acceptance target: every ground type, the four routes, the
+**expected** value, and **today's** result.
 
-**Today's baseline (candidate `f1r3lang-ca/integration` `2c7679ef`): no ground
-type is usable on any route.** Each row below is FAIL today; the gate is noted.
-Evidence: `rholang/tests/opt_t_p1_builtin_literal_spec.rs`
-(`probe_builtin_types_across_routes`, `probe_typed_channels_bcd`) and R at
-integration `1bd3114c9` (route B and Bool). The gates, from the probe note:
+Expected values follow Session D's design notes at `6eda60175` on
+`f1r3lang-ca/N-1-collections-note`: `docs/f1r3lang-ca/design/ground-types.md`
+and `collections-in-terms.md`. The model there (the rulings of 21 Dec 2026):
+**22 ground types**, available to every theory without declaration; a ground
+value is stored in a term as the rho value itself; everything rholang can write
+is written inline as rholang writes it; a hole is needed only for a process, a
+term of another theory, a ByteArray or a Zipper. Sort names are rholang's own
+simple-type names (`Int`, `UInt8`, `Float64`, `FixedPoint`, …), so the sort a
+theory writes and the type pattern the run-time test is charged as are the same
+word.
 
-- **G-carrier** — the sort can't be declared: no carrier for this type.
-- **G-literal** — the value can't enter a term: no literal lexes (Int, String,
-  Bytes, …), or it lexes and is dropped to a `^dynamic-unit` placeholder (Bool).
-- **G-hole** — the `${…}` hole takes only a theory-sorted identifier
-  (`${x}`/`${x:Sort}`), never a rho value (rules 4 / 7).
+**Today's baseline (candidate `f1r3lang-ca/integration` `2c7679ef`; corroborated
+by R at `1bd3114c9`): no ground type is usable on any route.** Each value row is
+FAIL today. My probes (`rholang/tests/opt_t_p1_builtin_literal_spec.rs`)
+exercised the user-constructor / carrier-alias path (`noadmit N = <carrier>`,
+`lit(n)`), and found: literals do not lex into a term (`Int`/`String`/`Bytes`),
+`Bool` lexes but drops to a `^dynamic-unit` placeholder (347-byte term, reader
+returns None, guard never fires), and a `${…}` hole admits only a theory-sorted
+identifier (rules 4/7). The inline predeclared-ground path D's notes describe is
+the intended form and is not usable on the candidate per the baseline.
 
-Routes A and B therefore fail for every type; C fails because the term never
-constructs (except a value-dropped Bool term, which transports but carries no
-value); D is unreachable because its guarded term never carries a builtin.
-Expected columns describe the intended behaviour once the gates are lifted.
+## Step 1 — the original five scalars
 
-Carrier spellings are the recognized ones from `decode_carrier` (schema.rs).
+Written forms and stored exprs are D's ground-types.md §3.
 
-### Expected-value rulings (authoritative; not my own derivation)
+| # | sort | A: written inline | C: stored / round-trips | B (hole) | D (where) | today |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Bool | `true` / `false` | `g_bool` | `${x}` bound to a bool | fires iff the value matches | FAIL (Bool drops to `^dynamic-unit`) |
+| 2 | Int | `-?\d+` (also `7i64`), signed 64-bit | `g_int` | `${x}` bound to an int | `where {% y == 42 %}` fires | FAIL (no literal lexes; G-hole) |
+| 3 | String | `"…"` | `g_string` | `${x}` bound to a string | compares equal | FAIL (no literal lexes; term parser has no unquoting decoder) |
+| 4 | Uri | `` `…` `` (term must use a fence/brace opener — a backquote-opened term ends at the next backquote) | `g_uri` | `${x}` bound to a uri | compares equal | FAIL (per baseline) |
+| 5 | ByteArray | **none — a hole only** (`"…".hexToBytes()` is a method call, not a literal; accepted technical debt) | `g_byte_array` | `${x}` bound to bytes — the only route in | — | FAIL (per baseline) |
 
-These set what the expected columns mean. Two of them are expected *refusals /
-errors* — the right behaviour, recorded as such, not as a gate failure:
+## Step 2 — the ten extended numerics
 
-- **The process is a ground type.** `F1r3langProc` is a 22nd ground type:
-  opaque, and it enters a term only **through a hole** (row 22).
-- **Collection elements enter through a hole.** A term of any theory is a
-  collection element only through a hole — never written as a literal inside
-  the collection. So the collection carriers (Step 3) carry theory-term
-  elements via holes.
-- **A bare ground value as the whole term is an expected refusal.** On a typed
-  channel, a term that is a bare ground value (the exported sort being the
-  ground carrier itself, no constructor) is **refused by name**. That refusal
-  is the intended behaviour — recorded as PASS (expected refusal), not FAIL.
-- **A wrong-typed value in a ground-sorted hole is an expected deploy error.**
-  Supplying a value of the wrong type to a ground-sorted hole **fails the
-  deploy with an error** — intended; recorded per scalar below as an expected
-  error.
+Written forms, range checks and stored exprs are D's ground-types.md §4. Today
+every one fails: no numeric literal lexes into a term, and the hole admits no rho
+literal.
 
-## Step 1 — the original scalars
+| # | sort | A: written inline | stored | note | today |
+| --- | --- | --- | --- | --- | --- |
+| 6 | Int32 | `-?\d+i32` | `g_int32` | signed 32-bit | FAIL |
+| 7 | UInt8 | `\d+u8` | `g_uint8` | 0–255 | FAIL |
+| 8 | UInt16 | `\d+u16` | `g_uint16` | 0–65 535 | FAIL |
+| 9 | UInt32 | `\d+u32` | `g_uint32` | unsigned 32-bit | FAIL |
+| 10 | UInt64 | `\d+u64` | `g_uint64` | unsigned 64-bit | FAIL |
+| 11 | BigInt | `-?\d+n` | `g_big_int` | arbitrary precision | FAIL |
+| 12 | BigRat | `-?\d+r` (`3r` = 3/1; other rationals via a hole) | `g_big_rat` | | FAIL |
+| 13 | FixedPoint | `-?(?:\d+\.\d*|\.\d+|\d+)p\d+` (scale is part of the value) | `g_fixed_point` | drops digits past the scale, no error | FAIL |
+| 14 | Float64 | `…f64` | `g_double` (raw bits) | no range check in the node today | FAIL |
+| 15 | Float32 | `…f32` | `g_float32` (raw bits) | refuses non-finite | FAIL |
 
-`Int` is the same ground type as `g_big_int` (#10), so it is shown here as an
-alias and not counted again.
+`Int` (#2, `g_int`, 64-bit) and `BigInt` (#11, `g_big_int`, arbitrary precision)
+are **separate** ground types with separate stored values; a value of one is
+refused in a hole of the other — no widening (see refusals below).
 
-| # | type | carrier | A expected | B expected | C expected | D expected | today |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Bool | `bool` | `lit(true)` stores `GBool(true)` | `lit(${b})` stores the bound bool | received == sent `GBool(true)` | `where {% y %}` fires iff true | FAIL — G-literal (dropped to `^dynamic-unit`; 347-byte term, reader returns None, guard never fires) |
-| — | Int → alias of `g_big_int` (#10) | `BigInt` | `lit(42)` stores `GInt(42)` | `lit(${n})` stores the bound int | received == sent `GInt(42)` | `where {% y == 42 %}` fires | FAIL — G-literal (lexer), G-hole |
-| 2 | String | `String`/`str` | `lit("hi")` stores `GString("hi")` | `lit(${s})` stores the bound string | received == sent `GString("hi")` | `where {% y == "hi" %}` fires | FAIL — G-literal (lexer), G-hole |
-| 3 | Uri | (none) | `lit(\`rho:x\`)` stores `GUri` | `lit(${u})` stores the bound uri | received == sent `GUri` | `where {% y == \`rho:x\` %}` fires | FAIL — **G-carrier** (no Uri carrier; sort will not install) |
-| 4 | ByteArray | `Bytes` | stores `GByteArray` | `lit(${b})` stores the bound bytes | received == sent `GByteArray` | `where {% y == …hexToBytes() %}` fires | FAIL — G-literal (no bytes literal lexes), G-hole (sort installs via `Bytes`) |
+## Step 3 — the six collections
 
-## Step 2 — the extended numerics
+A collection in a term is typed `CT[f1r3lang-term]`; the six constructors are
+`List`, `Tuple`, `Set`, `Map`, `PathMap`, `Zipper` (collections-in-terms.md).
+Element sorts are not checked (`List[Int]` cannot be written). The collection and
+its ground-scalar or nested-collection elements are written **inline** as
+rholang writes them; **only** a process, a term of any theory (the enclosing one
+included), a ByteArray or a Zipper comes through a hole `${x}`.
 
-Expected across routes is uniform: the literal/bound numeric stores as its
-rholang ground expr, round-trips equal on a typed channel, and a where-condition
-comparing it fires. Today every one fails at G-literal (no numeric literal lexes
-into a term) and G-hole (rule 7); the carrier installs. `g_big_int` (#10) is the
-canonical `Int`.
-
-| # | type | carrier | expected ground expr | today |
+| # | sort | A: written inline | elements | today |
 | --- | --- | --- | --- | --- |
-| 5 | g_int32 | `i32` | `GInt32(42)` | FAIL — G-literal, G-hole |
-| 6 | g_uint8 | `u8` | `GUInt8(7)` | FAIL — G-literal, G-hole |
-| 7 | g_uint16 | `u16` | `GUInt16(7)` | FAIL — G-literal, G-hole |
-| 8 | g_uint32 | `u32` | `GUInt32(7)` | FAIL — G-literal, G-hole |
-| 9 | g_uint64 | `u64` | `GUInt64(7)` | FAIL — G-literal, G-hole |
-| 10 | g_big_int (= `Int`) | `BigInt` | `GBigInt(42)` | FAIL — G-literal, G-hole |
-| 11 | g_big_rat | `BigRat` | `GBigRat(1/2)` | FAIL — G-literal, G-hole |
-| 12 | g_fixed_point | `Fixed` | `GFixedPoint(…)` | FAIL — G-literal, G-hole |
-| 13 | g_double | `f64` | `GDouble(3.5)` | FAIL — G-literal, G-hole |
-| 14 | g_float32 | `f32` | `GFloat32(3.5)` | FAIL — G-literal, G-hole |
+| 16 | List | `[a, b]` | inline scalars/collections; hole for theory-term/process/ByteArray/Zipper | FAIL (per baseline) |
+| 17 | Tuple | `(a, b)`, `(a,)` for one | same | FAIL (per baseline) |
+| 18 | Set | `Set(a, b)` | same | FAIL (per baseline) |
+| 19 | Map | `{k: v}` | same, keys and values | FAIL (per baseline) |
+| 20 | PathMap | `{| [a, b], [c] |}` | same | FAIL (per baseline) |
+| 21 | Zipper | **none — a hole only** (opaque carrier, no production; accepted technical debt) | itself enters by a hole | FAIL (per baseline) |
 
-## Step 3 — the collections
-
-Expected: a term of the collection sort carries a rholang collection
-(`EList`/`ETuple`/`ESet`/`EMap`/…) and round-trips equal on a typed channel; a
-where-condition can test membership/shape. **A theory term is a collection
-element only through a hole** (ruling) — elements are never written as literals
-inside the collection. Carrier tags that exist (`decode_carrier`): `vec`, `bag`,
-`set`, `map`, `pathmap`, `extern`. There is no `tuple` or `zipper` carrier tag,
-so those two fail at G-carrier before any value question.
-
-| # | type | carrier | expected ground expr | today |
-| --- | --- | --- | --- | --- |
-| 15 | List | `vec[Elem]` | `EList[…]` | FAIL — G-hole (elements enter through a hole; carrier installs) |
-| 16 | Tuple | (none; no `tuple` tag) | `ETuple[…]` | FAIL — **G-carrier** |
-| 17 | Set | `set[Elem]` | `ESet{…}` | FAIL — G-hole (carrier installs) |
-| 18 | Map | `map[Key,Val]` | `EMap{…}` | FAIL — G-hole (carrier installs) |
-| 19 | PathMap | `pathmap[Key,Val]` | path-map value | FAIL — G-hole (carrier installs) |
-| 20 | Zipper | (none; no `zipper` tag) | zipper value | FAIL — **G-carrier** |
-| 21 | CT[f1r3lang-term] | `extern[urn]` | the typed container | FAIL — G-hole (carrier installs) |
+`Bag` is **not** a ground type (Meredith, provisional — accepted technical debt);
+it exists in the core's `CollectionKind` but is not one of the six. No row.
 
 ## Step 4 — the process
 
-| # | type | carrier | expected | today |
+| # | sort | A | B/C/D | today |
 | --- | --- | --- | --- | --- |
-| 22 | F1r3langProc | opaque (the process) | enters a term **only through a hole**; carried opaque, round-trips equal on a typed channel | FAIL — G-hole (the `${…}` hole admits no process value) |
+| 22 | F1r3langProc | **none — a hole only**; opaque | enters a term only through a hole `${x}` bound to a process; carried opaque, round-trips equal on a typed channel | FAIL (G-hole) |
+
+(`F1r3langProc`, not `Proc`, because `Proc` collides with a process-calculus
+theory's own sort — ground-types.md §Awaiting.)
 
 ## Expected refusals and errors (rulings, not gate failures)
 
-These behaviours are the **intended** ones; where the candidate already produces
-them they are PASS, not FAIL.
+Intended behaviours; where the candidate already produces them they are PASS.
 
-- **Bare ground value as the whole term, on a typed channel → refused by name.**
-  A theory whose exported sort is the ground carrier itself (no constructor
-  wrapping), sent on a channel typed for it, is refused by name. Expected:
-  refusal. Today: **PASS (expected refusal)** — per ruling.
-- **Wrong-typed value in a ground-sorted hole → deploy error, per scalar.**
-  Supplying a value of the wrong type to a ground-sorted hole fails the deploy
-  with an error. Expected: a deploy error. Today: **PASS (expected error)** —
-  per ruling, for each carrier-bearing scalar:
-
-  | hole sort | wrong value | expected |
-  | --- | --- | --- |
-  | `bool` | `42` | deploy error |
-  | `BigInt` | `true` | deploy error |
-  | `String` | `42` | deploy error |
-  | `Bytes` | `42` | deploy error |
-  | `i32` / `u8` / `u16` / `u32` / `u64` | `true` | deploy error |
-  | `BigRat` / `Fixed` / `f32` / `f64` | `true` | deploy error |
+- **Wrong-typed value in a ground-sorted hole → deploy error** (per scalar):
+  a value of the wrong type supplied to a ground-sorted hole fails the deploy
+  there with an error. Expected: a deploy error, e.g. `true` into an `Int` hole,
+  `42` into a `Bool` hole, for each of the 15 scalar sorts.
+- **Int vs BigInt — no widening**: a `g_int` value in a `BigInt` hole, or a
+  `g_big_int` value in an `Int` hole, is refused (they are distinct sorts).
+- **Bare ground value as the whole term, on a typed channel → refused by name**:
+  a theory whose exported sort is a ground sort itself (no constructor wrapping),
+  sent on a channel typed for it, is refused by name. Expected: refusal.
+- **A theory that declares a ground type's name with its own constructors →
+  refused at install** (ground-types.md §2/§3): a declaration that reuses a
+  ground type's name with a *different* meaning (its own productions, as
+  RegexNullable's `BTrue . |- "yes" : Bool`) is refused by name; a declaration
+  with the *same* meaning refers to the ground sort and is accepted (no
+  shadowing).
 
 ## Count
 
-The canonical set is **22** ground types (rows 1-22): 4 original scalars (`Int`
-folded into `g_big_int`), 10 extended numerics, 7 collections, and
-`F1r3langProc` as the 22nd. The two expected-refusal/error rulings above are
-behaviours, not additional ground types.
+**22** ground types (rows 1–22): 15 scalars (`Int` and `g_big_int`/`BigInt`
+distinct), 6 collections (`List`, `Tuple`, `Set`, `Map`, `PathMap`, `Zipper`),
+and `F1r3langProc`. `Bag` and a standalone `CT`/`f1r3lang-term` are not ground
+types. The refusal/error rulings above are behaviours, not additional types.
