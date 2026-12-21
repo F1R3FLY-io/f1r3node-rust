@@ -1,7 +1,7 @@
 #![cfg(feature = "f1r3lang-ddl")]
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
-use mettail_grammar_core::{BuiltinCarrier, Carrier};
+use mettail_grammar_core::ScalarKind;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{
@@ -226,18 +226,28 @@ async fn what_is_not_a_scalar_is_refused_and_named() {
 }
 
 #[tokio::test]
-async fn a_sort_of_another_name_tests_as_the_kind_of_its_carrier() {
-    let flag = kind_of_sort("Flag", Some(&Carrier::Builtin(BuiltinCarrier::Boolean)))
-        .expect("a sort with a Boolean carrier has a kind");
-    assert_eq!(flag, "Bool");
-    passes(expr(ExprInstance::GBool(true)), flag).await;
-    refuses(
-        expr(ExprInstance::GInt(1)),
-        flag,
-        not_of_kind("Bool", "a value of the kind Int"),
-    )
-    .await;
-    refuses(expr(ExprInstance::GBool(true)), "Flag", not_a_kind()).await;
+async fn a_sort_of_another_name_tests_as_the_kind_its_category_holds() {
+    use ScalarKind::*;
+    let kinds = [
+        Bool, Int, String, Uri, ByteArray, Int32, UInt8, UInt16, UInt32, UInt64, BigInt, BigRat,
+        FixedPoint, Float64, Float32,
+    ];
+    let samples = one_of_each();
+    for (index, scalar) in kinds.into_iter().enumerate() {
+        let kind = kind_of_sort("Level", Some(scalar)).expect("a sort with a scalar kind");
+        let (name, value) = &samples[index];
+        assert_eq!(kind, *name);
+        passes(value.clone(), kind).await;
+        let (other_name, other) = &samples[(index + 1) % samples.len()];
+        refuses(
+            other.clone(),
+            kind,
+            not_of_kind(kind, &format!("a value of the kind {other_name}")),
+        )
+        .await;
+    }
+    assert_eq!(kind_of_sort("Level", None), None);
+    refuses(expr(ExprInstance::GBool(true)), "Level", not_a_kind()).await;
 }
 
 #[tokio::test]

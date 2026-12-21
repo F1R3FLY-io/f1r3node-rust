@@ -23,19 +23,13 @@ pub fn kind_named(argument: &Par) -> Option<&'static str> {
 
 pub fn kind_of_sort(
     sort: &str,
-    carrier: Option<&mettail_grammar_core::Carrier>,
+    scalar: Option<mettail_grammar_core::ScalarKind>,
 ) -> Option<&'static str> {
-    use mettail_grammar_core::{BuiltinCarrier, Carrier};
-
-    if let Some(kind) = SCALAR_SORTS.iter().copied().find(|kind| *kind == sort) {
-        return Some(kind);
-    }
-    match carrier? {
-        Carrier::Builtin(BuiltinCarrier::Boolean) => Some("Bool"),
-        Carrier::Builtin(BuiltinCarrier::String) => Some("String"),
-        Carrier::Builtin(BuiltinCarrier::Bytes) => Some("ByteArray"),
-        _ => None,
-    }
+    SCALAR_SORTS
+        .iter()
+        .copied()
+        .find(|kind| *kind == sort)
+        .or_else(|| scalar.map(mettail_grammar_core::ScalarKind::sort_name))
 }
 
 pub fn call(value: Par, kind: &'static str) -> models::rhoapi::EMethod {
@@ -234,37 +228,24 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn a_sort_of_another_name_tests_as_the_kind_of_its_carrier() {
-        use mettail_grammar_core::{BuiltinCarrier, Carrier};
+    pub(crate) fn every_kind() -> [mettail_grammar_core::ScalarKind; 15] {
+        use mettail_grammar_core::ScalarKind::*;
+        [
+            Bool, Int, String, Uri, ByteArray, Int32, UInt8, UInt16, UInt32, UInt64, BigInt,
+            BigRat, FixedPoint, Float64, Float32,
+        ]
+    }
 
-        let boolean = Carrier::Builtin(BuiltinCarrier::Boolean);
-        let string = Carrier::Builtin(BuiltinCarrier::String);
-        let bytes = Carrier::Builtin(BuiltinCarrier::Bytes);
-        assert_eq!(kind_of_sort("Flag", Some(&boolean)), Some("Bool"));
-        assert_eq!(kind_of_sort("Label", Some(&string)), Some("String"));
-        assert_eq!(kind_of_sort("Blob", Some(&bytes)), Some("ByteArray"));
-        for kind in SCALAR_SORTS {
-            assert_eq!(kind_of_sort(kind, None), Some(kind));
-            assert_eq!(kind_of_sort(kind, Some(&Carrier::Dynamic)), Some(kind));
+    #[test]
+    fn a_sort_of_another_name_tests_as_the_kind_its_category_holds() {
+        let names: Vec<&str> = every_kind().iter().map(|kind| kind.sort_name()).collect();
+        assert_eq!(names, SCALAR_SORTS.to_vec());
+        for kind in every_kind() {
+            assert_eq!(kind_of_sort("Level", Some(kind)), Some(kind.sort_name()));
+            assert_eq!(kind_of_sort(kind.sort_name(), Some(kind)), Some(kind.sort_name()));
+            assert_eq!(kind_of_sort(kind.sort_name(), None), Some(kind.sort_name()));
         }
-        assert_eq!(kind_of_sort("Flag", None), None);
-        assert_eq!(kind_of_sort("Flag", Some(&Carrier::Dynamic)), None);
-        for wide in [
-            BuiltinCarrier::Integer,
-            BuiltinCarrier::Rational,
-            BuiltinCarrier::FixedPoint,
-            BuiltinCarrier::Float,
-        ] {
-            assert_eq!(kind_of_sort("Level", Some(&Carrier::Builtin(wide))), None);
-        }
-        let flag = kind_of_sort("Flag", Some(&boolean)).expect("a kind");
-        assert_eq!(refusal(&expr(ExprInstance::GBool(true)), flag), None);
-        assert_eq!(
-            refusal(&expr(ExprInstance::GInt(1)), flag),
-            Some("a hole of the scalar kind Bool was given a value of the kind Int".to_string())
-        );
-        assert_eq!(refusal(&expr(ExprInstance::GBool(true)), "Flag"), Some(not_a_kind()));
+        assert_eq!(kind_of_sort("Level", None), None);
     }
 
     #[test]
