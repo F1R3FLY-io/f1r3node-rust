@@ -561,10 +561,11 @@ async fn charge_nested_list_is_13() {
 // FIRES when the comparison holds and does NOT when it fails, played AND
 // replayed. Gate S,R,B: the ScalarFormula surface `{% x <cmp> rhs %}` is not
 // wired on opt-T yet, so every row is red today and goes green when it lands.
-// The per-kind expectations are R's reading, not yet run; see the .md table,
-// marked "pending R's run". Held for S's texts/branch (not here): the
-// mixed-kind refusal (TD-47), the no-arithmetic refusal (TD-48), the ordering
-// refusal on Uri/ByteArray (TD-49), and the charge rows.
+// The per-kind expectations were run by R: 13 kinds ordered, Uri and ByteArray
+// equality-only. Held for S's texts/branch (not here): the mixed-kind refusal
+// (TD-47), the no-arithmetic refusal (TD-48), the ordering refusal on
+// Uri/ByteArray (TD-49), and the charge rows. The route a ScalarFormula takes
+// is still being settled.
 
 const ALICE: [u8; 65] = [4; 65];
 
@@ -728,7 +729,7 @@ async fn eq_only_kind(lo: &str, hi: &str) {
 macro_rules! ordered_row {
     ($name:ident, $lo:expr, $hi:expr) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = "S,R,B: ScalarFormula comparator guard, fires iff it holds (pending R's run)"]
+        #[ignore = "S,R,B: ScalarFormula comparator guard, fires iff it holds"]
         async fn $name() {
             ordered_kind($lo, $hi).await;
         }
@@ -738,7 +739,7 @@ macro_rules! ordered_row {
 macro_rules! eq_only_row {
     ($name:ident, $lo:expr, $hi:expr) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = "S,R,B: ScalarFormula == / =\\= guard, fires iff it holds (pending R's run)"]
+        #[ignore = "S,R,B: ScalarFormula == / =\\= guard, fires iff it holds"]
         async fn $name() {
             eq_only_kind($lo, $hi).await;
         }
@@ -775,13 +776,13 @@ async fn nan_orderings_all_false(nan: &str, lo: &str, hi: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S,R,B: NaN is false for every ordering comparator, Float64 (pending R's run)"]
+#[ignore = "S,R,B: NaN is false for every ordering comparator, Float64"]
 async fn cmp_float64_nan() {
     nan_orderings_all_false("0.0f64 / 0.0f64", "3.0f64", "5.0f64").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S,R,B: NaN is false for every ordering comparator, Float32 (pending R's run)"]
+#[ignore = "S,R,B: NaN is false for every ordering comparator, Float32"]
 async fn cmp_float32_nan() {
     nan_orderings_all_false("0.0f32 / 0.0f32", "3.0f32", "5.0f32").await;
 }

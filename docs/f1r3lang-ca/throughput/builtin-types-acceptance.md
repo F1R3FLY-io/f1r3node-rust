@@ -227,8 +227,8 @@ reaches the fired channel, and replay must reproduce play (same errors, every
 event consumed). These rows assert fire/does-not-fire, so they need no refusal
 text.
 
-Per-kind expectations — **R's reading, PENDING R's RUN** (adjust if R's run
-differs):
+Per-kind expectations — **run by R**: 13 kinds ordered, Uri and ByteArray
+equality-only.
 
 | kind | comparators tested | each: |
 | --- | --- | --- |
