@@ -18,6 +18,8 @@ pub mod external_services;
 #[cfg(feature = "f1r3lang-ddl")]
 pub mod f1r3lang_ddl;
 #[cfg(feature = "f1r3lang-ddl")]
+pub mod f1r3lang_forks;
+#[cfg(feature = "f1r3lang-ddl")]
 pub mod f1r3lang_ground;
 #[cfg(feature = "f1r3lang-ddl")]
 pub mod f1r3lang_holes;

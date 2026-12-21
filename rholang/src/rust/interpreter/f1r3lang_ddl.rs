@@ -797,6 +797,26 @@ fn parse_signature(parse: &WeightedParse) -> Option<Vec<String>> {
     }
 }
 
+pub fn value_ground_term(
+    theory: &InstalledTheory,
+    value: &DynamicValue,
+    hole_names: &BTreeMap<u32, String>,
+    allowance: ReflectionAllowance,
+) -> Result<GroundTerm, String> {
+    let mut work = 0;
+    let mut cancelled = || false;
+    let mut budget =
+        ReflectedCodecBudget::new(&mut work, allowance.work, allowance.bytes, &mut cancelled);
+    dynamic_syntax_to_ground_term_with_binders(
+        value,
+        &theory.grammar,
+        hole_names,
+        &theory.binders,
+        &mut budget,
+    )
+    .map_err(|error| error.to_string())
+}
+
 pub fn template_ground_term(
     theory: &InstalledTheory,
     parse: &WeightedParse,
