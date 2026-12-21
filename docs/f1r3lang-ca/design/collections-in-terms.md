@@ -134,9 +134,10 @@ rule 4 otherwise.
    process is visible to it, is the question. This note recommends that
    it stays rule 5.
 3. What the receiving side may do with a leaf it takes out of a term: a
-   `F1r3langProc` leaf can be bound to a rho variable; an element of a collection
-   is a f1r3lang term of unknown kind and can be bound only to an untyped
-   variable.
+   `F1r3langProc` leaf can be bound to a rho variable; an element of a
+   collection is a f1r3lang term of unknown kind, and the variable it is
+   bound to is marked as such. **The marked variable is accepted as
+   technical debt TD-42, marked for review.**
 
 ## 4. How the parser reads an element
 
@@ -259,9 +260,10 @@ out cannot be done soundly, by the paragraph above. The cost of "ground
 by sort" alone is that a term taken from under a binder and put in a
 collection would sit under a parent marked ground; so an element that is
 a theory term must itself be ground, or the deploy fails. Where that
-test is made and what it is charged are not designed here: it is a
-run-time test over the elements that are this theory's terms, and by the
-paragraph above an element cannot always be told to be one.
+test is made is not designed here: it is a run-time test over the
+elements that are this theory's terms, and by the paragraph above an
+element cannot always be told to be one. **What the element check is
+charged is accepted as technical debt TD-43, marked for review.**
 
 **What "opaque" means for a process.** An earlier draft asked whether a
 process in a term is kept as written. R ran it (objection 7.4): a process

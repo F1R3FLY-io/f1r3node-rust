@@ -9,14 +9,18 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
 
 ## Open for Meredith
 
-The note is written to each of these; neither is ruled.
+1. In part 3: **a collection is ground by its sort, and an element that
+   is a theory term must itself be ground or the deploy fails.** The note
+   is written to it; it is not ruled.
 
-1. **Any sort with a rholang carrier is stored as the rho value and is an
-   alias of the ground sort.** From Session R's objection 6.3. Section 6
-   is written to it. It has a consequence for the sort RegexNullable was
-   just renamed to; see section 7.
-2. In part 3: **a collection is ground by its sort, and an element that
-   is a theory term must itself be ground or the deploy fails.**
+## Accepted technical debt, marked for review
+
+- **TD-41, the sign rule** (section 10): the sign stays in a numeric
+  token as rholang writes it, and the driver offers a signed literal only
+  where the table takes one.
+- **TD-42, the marked variable for an element taken out** (part 3,
+  section 3).
+- **TD-43, the charge for the element check** (part 3, section 7).
 
 ## 1. The rulings this note is written to
 
@@ -38,6 +42,10 @@ All of 21 December 2026.
 - **The kind of a scalar comes from the literal as rholang reads it; the
   position only checks it.** A bare `7` at an `Int32` position is a type
   error; one writes `7i32`.
+- **A sort with a rholang carrier is the ground sort under another name**
+  (an alias). Constructors on it are refused.
+- **A string is stored unescaped**, and a literal is made from its text
+  by rholang's compiler.
 
 Accepted by the manager from earlier drafts of this note: rholang's type
 names as sort names; a ground sort enters a theory's core only when the
@@ -78,9 +86,11 @@ values are `Expr` in `RhoTypes.proto`.
 
 - **`Int` and a suffix.** `7i64` is also an `Int`: the node's normalizer
   gives `g_int` for both (`ground_normalize_matcher.rs`).
-- **`String` escapes.** The stored text must be what rholang stores for
-  the same literal. The term parser needs an unquoting decoder; none of
-  mettail's token decoders unquotes today.
+- **A `String` is stored unescaped** (ruled). The stored text is the text
+  between the quotes exactly as written; an escape is not interpreted, so
+  `"a\n"` is stored as the three characters `a`, `\` and `n`. That is
+  what rholang's compiler does: its parser trims the two quotes and the
+  normalizer stores the rest. No decoder in mettail has to unquote.
 - **`Uri` and the backquote opener.** A term opened with a backquote ends
   at the next backquote, so a Uri cannot be written inside it. Such a
   term must use the fence or brace opener, or the refusal must name the
@@ -201,11 +211,12 @@ mettail's carrier names are those of `decode_carrier` in
 So a written value and a value through a hole are the same bytes by
 construction: one function makes both.
 
-- **A cost.** `normalize_ground` takes a parsed rholang node and not text
-  (`ground_normalize_matcher.rs`, line 11). Either the literal's text
-  goes through the rholang parser first, or the functions under it
-  (`parse_int_literal` and the others) are given an entry that takes
-  text. Recommendation: the second; it is small and adds no parse.
+- **How the text becomes the value** (ruled). The literal's text goes
+  through rholang's compiler whole, parser and normalizer, as Session R
+  proposes; that is built first. `normalize_ground` takes a parsed node
+  and not text (`ground_normalize_matcher.rs`, line 11), so giving the
+  functions under it an entry that takes text would save the parse. That
+  is a later saving and changes no stored byte.
 - **The writer becomes directed by the theory.** G-1's writer works from
   a leaf's label alone and makes any integer that fits a `g_int`
   (objection 6.1). With the rule above the leaf already is the rho value
@@ -220,14 +231,42 @@ construction: one function makes both.
   `u128`, `usize`) stay available only by explicit declaration
   (`noadmit Small = i8;`). They are not ground sorts, have no rho value
   to be stored as, and keep today's labelled leaf.
-- **A rholang carrier under another name** (awaiting Meredith's word,
-  top). A sort declared with one of rholang's carriers, such as
-  RegexNullable's `noadmit Scalar = String;`, is stored as the rho value
-  of that carrier and is an alias of the ground sort: `"ab"` at a
-  `Scalar` position and at a `String` position are the same bytes. An
-  earlier draft kept such a sort's present labelled leaf; R's objection
-  6.3 is right that this gives one value two stored forms and makes
-  every reader keep both.
+- **A rholang carrier under another name is an alias** (ruled). A sort
+  declared with one of rholang's carriers, such as RegexNullable's
+  `noadmit Scalar = String;`, is the ground sort under another name: it
+  is stored as the rho value, `"ab"` at a `Scalar` position and at a
+  `String` position are the same bytes, and it may have no constructor
+  of its own.
+- **`noadmit Small = i8;` is not an alias.** `i8` is not a rholang type,
+  so `Small` is a sort of the theory with that carrier, as today. It may
+  have constructors. It has no rho value to be stored as and keeps the
+  labelled leaf; a rho value in a hole at a `Small` position is refused
+  under rule 4 as at any sort that is not ground. The same for `i16`,
+  `i128`, `isize`, `u128` and `usize`.
+
+**The grammar core must carry the scalar kind** (with Session B). Today
+a `Category` in the core has a `Carrier` that keeps only the family:
+`Builtin(Integer)` for `i8`, `i32`, `i64` and `u64` alike. Three readers
+need the exact kind of a sort and cannot get it from the core:
+
+1. the driver, to know which literal token a position takes;
+2. the node, to check a value's kind against the position and to know a
+   hole is ground by its sort's name;
+3. the install refusal of section 7, which today reads the carrier's
+   spelling from the theory's stored value because the core does not
+   have it.
+
+**Built**, to Session B's shape, on mettail's
+`f1r3lang-ca/G-5-scalar-kind`: one field on the category,
+`Category::scalar: Option<ScalarKind>`, imported as
+`mettail_grammar_core::ScalarKind`. It is none for a theory's own sort
+and otherwise one of the 15 kinds. A sort of another name with a rholang
+carrier (`Scalar = String`) has the kind of its carrier. `Small = i8`
+has none. The table has a literal rule for every sort whose kind has a
+written form, and for no other; `Uri` is in the enumeration and will get
+its rule when the ground sorts are predeclared, since no carrier spelling
+sets it today. The field is in the core only, which is built at install
+and not stored.
 
 ## 7. Names a theory declares
 
@@ -253,36 +292,22 @@ Like the admission refusals, the text is compared on replay.
 This is by reading the six theory texts. Nothing is built, so no install
 was run under the ruling.
 
-**Done for RegexNullable** on `f1r3lang-ca/G-3-regex-sort` (node
-`ef81e4db3`, mettail `6cc8ebd`): the sort is renamed `Flag`, with `yes`
-and `no` as its constructors, and the carrier kept (`noadmit Flag =
-bool;`). The same in the `Frames` theory of `f1r3lang_ddl_stored_value`.
+**Done for RegexNullable** on `f1r3lang-ca/G-3-regex-sort`: the sort is
+renamed `Flag`, with `yes` and `no` as its constructors and no carrier
+(`noadmit Flag;`), since with the carrier it would be an alias of `Bool`.
+The same in the `Frames` theory of `f1r3lang_ddl_stored_value`. Its
+counts are re-recorded: 72 states, 100 kernel items, 4,673 set unions
+and a table of 5,222 bytes, against 73, 101, 4,688 and 5,338 before; the
+tokens `true` and `false` are gone from it.
 
-**The alias reading at the top would refuse that rename as it stands.**
-If a sort with a rholang carrier is an alias of the ground sort, then
-`Flag = bool` is `Bool` under another name, and `BFalse` and `BTrue` are
-again constructors of a ground sort. `Flag` then has to lose its carrier
-(`noadmit Flag;`). Measured for RegexNullable: 72 states, 100 kernel
-items, 4,673 set unions and a table of 5,222 bytes, against 73, 101,
-4,688 and 5,338 today; two fewer tokens (`true` and `false`). The
-recorded counts of the admitted theories would move with it. G-3 is not
-changed for this until the alias reading is ruled.
-
-**RegexNullable.** Its `Bool` has the ground carrier and two constructors
-of its own, `BFalse . |- "no" : Bool` and `BTrue . |- "yes" : Bool`, and
-its rules build `(BTrue)`. Constructors of its own are a different
-meaning, so it is refused. To install it must do one of:
-
-1. rename the sort, for example `noadmit Flag;` with `BFalse` and `BTrue`
-   as its constructors. Nothing else in the theory changes, and its
-   stored terms keep their present form apart from the sort's name;
-2. keep `Bool` as the ground sort, drop `BFalse` and `BTrue`, and write
-   `true` and `false` in its rules. Its terms then hold rho Booleans.
-
-It is the test theory of several sessions and one of the six whose table
-counts are recorded, so the change and the recounting are for the
-manager to assign. `Scalar = String` is not a ground name and is
-unaffected.
+**The refusal is built** on `f1r3lang-ca/G-4-ground-refusal`, in the
+node's install path before the grammar's admission
+(`ground_sorts_respected`). Its three texts, after
+`ground-sort-redeclared: `: "sort S is reserved for a ground type";
+"sort S has the name of a ground type and another carrier"; "sort S is
+the ground type G; production P constructs it". They are compared on
+replay. The decision log is `decisions/G-4-ground-refusal.md` on that
+branch.
 
 ## 8. The rho value that matches each ground sort
 
@@ -360,7 +385,8 @@ six theories as it is, and with 15 scalar sorts declared and unused
 | --- | --- | --- | --- | --- | --- | --- |
 | Monoid | 9 | 9 | 34 | 69 | 69 | 184 |
 | Lambda | 13 | 14 | 58 | 73 | 74 | 208 |
-| RegexNullable | 73 | 101 | 4,688 | 129 | 157 | 4,870 |
+| RegexNullable, as it was | 73 | 101 | 4,688 | 129 | 157 | 4,870 |
+| RegexNullable, `Flag` without a carrier | 72 | 100 | 4,673 | not run | | |
 | System F | 17 | 20 | 238 | 77 | 80 | 388 |
 | Overloaded | 17 | 19 | 54 | 77 | 79 | 204 |
 | Withheld | 9 | 9 | 32 | 69 | 69 | 182 |
@@ -394,7 +420,8 @@ A theory with an infix `-` meets the same question. With a lexer that
 takes the longest match everywhere, `x-1` lexes as `x` and `-1` and the
 subtraction is lost.
 
-**Recommendation.** The driver offers a signed literal only in a state
+**Accepted as technical debt TD-41, marked for review.** The driver
+offers a signed literal only in a state
 whose table row takes a literal, as tree-sitter does. The sign stays in
 the token, the written form stays rholang's, and no production is added.
 This is Session B's driver; whether its lexer can ask the table is for B
