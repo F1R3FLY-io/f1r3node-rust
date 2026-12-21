@@ -588,7 +588,11 @@ pub fn stored_value(
     holes_name_what_their_sorts_allow(term, &parsed)?;
     let reflected = reflected_pattern(term, span, &parsed)?;
     let mut indices = Vec::new();
+    let mut scalars = Vec::new();
     for (name, _) in &reflected.hole_bindings {
+        scalars.push(parsed.sorts.get(name).is_some_and(|sort| {
+            crate::rust::interpreter::f1r3lang_ground::is_ground_sort(sort)
+        }));
         indices.push(variable(name).ok_or_else(|| {
             error(
                 term.selector.name,
@@ -601,6 +605,7 @@ pub fn stored_value(
     let rewrite = Rewrite {
         fill: Fill::Variables {
             indices: &indices,
+            scalars: &scalars,
             depth,
         },
         ground: ground_marker(&parsed.theory, true),
@@ -780,7 +785,11 @@ enum Fill<'f> {
     Shift(i32),
     /// Bound variables, by level: a term in use. `depth` is the depth of the
     /// scope the term stands in.
-    Variables { indices: &'f [i32], depth: i32 },
+    Variables {
+        indices: &'f [i32],
+        scalars: &'f [bool],
+        depth: i32,
+    },
 }
 
 /// Whether a node carries the ground marker, as its parent needs to know it.
@@ -825,7 +834,9 @@ impl Rewrite<'_> {
                         new_freevar_par(level + by, Vec::new()),
                         Ground::Known(false),
                     ),
-                    Fill::Variables { indices, .. } => {
+                    Fill::Variables {
+                        indices, scalars, ..
+                    } => {
                         let index = indices[level as usize];
                         (
                             new_boundvar_par(
@@ -833,7 +844,11 @@ impl Rewrite<'_> {
                                 models::create_bit_vector(&[index as usize]),
                                 false,
                             ),
-                            Ground::When(vec![index]),
+                            if scalars[level as usize] {
+                                Ground::Known(true)
+                            } else {
+                                Ground::When(vec![index])
+                            },
                         )
                     }
                 }
@@ -909,7 +924,10 @@ impl Rewrite<'_> {
                     }
                 }
             }
-            _ => (par.clone(), Ground::Known(false)),
+            _ => (
+                par.clone(),
+                Ground::Known(crate::rust::interpreter::f1r3lang_ground::is_scalar(par)),
+            ),
         }
     }
 

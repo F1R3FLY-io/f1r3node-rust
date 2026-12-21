@@ -766,7 +766,10 @@ pub fn ground_marker(theory: &InstalledTheory, is_ground: bool) -> Par {
 }
 
 pub fn reflect_stored_value(theory: &InstalledTheory, term: &GroundTerm) -> Par {
-    reflect_ground_term_par(term, &theory.label)
+    super::f1r3lang_ground::scalar_leaves(
+        &theory.label,
+        reflect_ground_term_par(term, &theory.label),
+    )
 }
 
 pub fn reflect_receive_pattern(
@@ -774,5 +777,8 @@ pub fn reflect_receive_pattern(
     term: &GroundTerm,
     holes: &[FltHole],
 ) -> Result<FltPatternReflection, String> {
-    reflect_flt_pattern(term, holes, &theory.label).map_err(|error| format!("{error:?}"))
+    let mut reflected =
+        reflect_flt_pattern(term, holes, &theory.label).map_err(|error| format!("{error:?}"))?;
+    reflected.pattern = super::f1r3lang_ground::scalar_leaves(&theory.label, reflected.pattern);
+    Ok(reflected)
 }

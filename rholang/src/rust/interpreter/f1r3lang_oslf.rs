@@ -247,7 +247,9 @@ pub fn stored_term(label: &str, par: &Par) -> Option<Term> {
     }
     children
         .iter()
-        .map(|child| stored_term(label, child))
+        .map(|child| {
+            super::f1r3lang_ground::scalar_term(child).or_else(|| stored_term(label, child))
+        })
         .collect::<Option<Vec<_>>>()
         .map(|children| Term::Apply(constructor.to_string(), children))
 }
