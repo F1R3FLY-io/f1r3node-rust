@@ -91,6 +91,7 @@ pub struct ExecutorCore<R: ExecutionRecord> {
     window: VecDeque<BlockHash>,
     index: HashMap<BlockHash, usize>,
     senders: HashMap<BlockHash, Bytes>,
+    proposers: HashMap<Bytes, usize>,
     numbers: HashMap<BlockHash, i64>,
     unreadable: HashMap<BlockHash, Vec<Bytes>>,
     envelopes: HashMap<BlockHash, Vec<Bytes>>,
@@ -127,6 +128,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             window: VecDeque::new(),
             index: HashMap::new(),
             senders: HashMap::new(),
+            proposers: HashMap::new(),
             numbers: HashMap::new(),
             unreadable: HashMap::new(),
             envelopes: HashMap::new(),
@@ -153,6 +155,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         self.window.clear();
         self.index.clear();
         self.senders.clear();
+        self.proposers.clear();
         self.numbers.clear();
         self.unreadable.clear();
         self.envelopes.clear();
@@ -187,6 +190,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         self.window.len()
             + self.index.len()
             + self.senders.len()
+            + self.proposers.len()
             + self.numbers.len()
             + self.unreadable.len()
             + self.envelopes.len()
@@ -210,7 +214,9 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             };
             self.base += 1;
             self.index.remove(&block);
-            self.senders.remove(&block);
+            if let Some(sender) = self.senders.remove(&block) {
+                self.leave(&sender);
+            }
             self.numbers.remove(&block);
             self.unreadable.remove(&block);
             self.envelopes.remove(&block);
@@ -440,6 +446,7 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         let citer_index = self.order_len();
         self.index.insert(block.hash.clone(), citer_index);
         self.window.push_back(block.hash.clone());
+        *self.proposers.entry(block.sender.clone()).or_default() += 1;
         self.senders.insert(block.hash.clone(), block.sender);
         self.numbers.insert(block.hash.clone(), block.block_number);
         if !block.unreadable.is_empty() {
@@ -600,11 +607,18 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         ahead < self.params.max_speculation
             || ahead
                 < self
-                    .senders
-                    .values()
-                    .collect::<HashSet<_>>()
+                    .proposers
                     .len()
                     .saturating_mul(SPECULATION_PER_VALIDATOR)
+    }
+
+    fn leave(&mut self, sender: &Bytes) {
+        if let Some(count) = self.proposers.get_mut(sender) {
+            *count -= 1;
+            if *count == 0 {
+                self.proposers.remove(sender);
+            }
+        }
     }
 
     fn dismiss(&mut self, citer: BlockHash, target: BlockHash) {
@@ -826,6 +840,8 @@ fn register_unrun<R: ExecutionRecord>(record: &R) {
 mod tests {
     use super::*;
     use crate::rust::v6::block_record::BlockRecord;
+    use crate::rust::v6::propose::pack_records;
+    use crate::rust::v6::validity::Limits;
 
     fn h(s: &str) -> Bytes { Bytes::copy_from_slice(s.as_bytes()) }
 
@@ -1127,14 +1143,51 @@ mod tests {
         });
     }
 
+    const CLOSE_PHLO: u64 = 1;
+
+    fn closed(target: BlockHash, pre: StateHash, post: StateHash, run_by: usize) -> BlockRecord {
+        use models::rust::casper::protocol::casper_message::{
+            ConsumeEvent, Event, ProcessedSystemDeploy, ProduceEvent, SystemDeployData,
+        };
+        let produce = Event::Produce(ProduceEvent {
+            channels_hash: h("close"),
+            hash: h("produce"),
+            persistent: false,
+            times_repeated: 0,
+            is_deterministic: true,
+            output_value: Vec::new(),
+            failed: false,
+        });
+        let consume = Event::Consume(ConsumeEvent {
+            channels_hashes: vec![h("close")],
+            hash: h("consume"),
+            persistent: false,
+        });
+        let event_list = if run_by.is_multiple_of(2) {
+            vec![produce, consume]
+        } else {
+            vec![consume, produce]
+        };
+        BlockRecord::new(target, pre.clone(), pre, post, Vec::new(), vec![
+            ProcessedSystemDeploy::Succeeded {
+                event_list,
+                system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+            },
+        ])
+        .expect("a record with no entries")
+        .with_close_phlo(CLOSE_PHLO)
+    }
+
     #[test]
     fn a_record_that_differs_only_in_its_close_keeps_the_blocks_run_ahead() {
         let mut c = core();
+        let own = closed(h("b1"), h("r0"), h("r1"), 0);
+        let cited = closed(h("b1"), h("r0"), h("r1"), 1);
+        assert_ne!(own.digest(), cited.digest());
+        assert_eq!(own.close_phlo(), cited.close_phlo());
         c.emit(block("b1", "v1", vec![]));
-        c.apply_execute(rec("b1", "r0", "r1").with_close_phlo(1));
-        c.emit(block("b2", "v2", vec![
-            rec("b1", "r0", "r1").with_close_phlo(2)
-        ]));
+        c.apply_execute(own);
+        c.emit(block("b2", "v2", vec![cited]));
         c.apply_execute(rec("b2", "r1", "r2"));
         let Action::Replay {
             target,
@@ -1150,75 +1203,172 @@ mod tests {
         assert_eq!(c.next_action(), Action::Idle);
     }
 
-    fn drive(validators: usize, heights: usize) -> (Vec<usize>, usize) {
-        const ORDERING_HEIGHTS: usize = 3;
-        let mut c = ExecutorCore::with_store(
-            CoreParams::default(),
-            Box::new(MemoryRecordStore::new(
-                h("g"),
-                h("r0"),
-                Retention::default(),
-            )),
-        );
-        let mut created: Vec<Vec<EmittedBlock<BlockRecord>>> = Vec::new();
-        let (mut backlog, mut runs) = (Vec::new(), 0);
+    const ORDERING_HEIGHTS: usize = 3;
+
+    fn settle(c: &mut ExecutorCore<BlockRecord>, run_by: usize) -> usize {
+        let mut runs = 0;
+        loop {
+            match c.next_action() {
+                Action::Replay {
+                    target,
+                    citer,
+                    record,
+                } => {
+                    let root = record.post_root().clone();
+                    c.apply_replay(&target, &citer, &record, Ok(root));
+                }
+                Action::Execute { target, pre_root } => {
+                    runs += 1;
+                    let post = h(&format!("p-{}", String::from_utf8_lossy(&target)));
+                    c.apply_execute(closed(target, pre_root, post, run_by));
+                }
+                Action::Idle => return runs,
+            }
+        }
+    }
+
+    struct Drive {
+        backlog: Vec<usize>,
+        runs: Vec<usize>,
+    }
+
+    fn drive(validators: usize, heights: usize, limits: &Limits) -> Drive {
+        let mut cores: Vec<ExecutorCore<BlockRecord>> = (0..validators)
+            .map(|_| {
+                ExecutorCore::with_store(
+                    CoreParams::default(),
+                    Box::new(MemoryRecordStore::new(
+                        h("g"),
+                        h("r0"),
+                        Retention::default(),
+                    )),
+                )
+            })
+            .collect();
+        let mut created: Vec<Vec<(BlockHash, Bytes, Vec<BlockRecord>)>> = Vec::new();
+        let mut drive = Drive {
+            backlog: Vec::new(),
+            runs: vec![0; validators],
+        };
         for height in 0..heights {
-            let row = (0..validators)
-                .map(|v| {
-                    let sender = format!("v{v:03}");
-                    let records = c.records_to_cite(&h(&sender), 64);
+            let row = cores
+                .iter_mut()
+                .enumerate()
+                .map(|(v, c)| {
+                    let sender = h(&format!("v{v:03}"));
+                    let records =
+                        pack_records(c.records_to_cite(&sender, limits.max_records), limits);
                     c.mark_cited(&records);
-                    let records = records
-                        .into_iter()
-                        .map(|r: BlockRecord| r.with_close_phlo(1))
-                        .collect();
-                    block(&format!("b{height:03}-{v:03}"), &sender, records)
+                    (h(&format!("b{height:03}-{v:03}")), sender, records)
                 })
                 .collect();
             created.push(row);
             if height >= ORDERING_HEIGHTS {
-                for ordered in std::mem::take(&mut created[height - ORDERING_HEIGHTS]) {
-                    c.emit(ordered);
+                let ordered = std::mem::take(&mut created[height - ORDERING_HEIGHTS]);
+                for (v, c) in cores.iter_mut().enumerate() {
+                    for (hash, sender, records) in &ordered {
+                        c.emit(EmittedBlock {
+                            hash: hash.clone(),
+                            sender: sender.clone(),
+                            block_number: (height - ORDERING_HEIGHTS) as i64 + 1,
+                            envelope_ids: vec![],
+                            unreadable: vec![],
+                            records: records.clone(),
+                        });
+                    }
+                    drive.runs[v] += settle(c, v);
                 }
             }
-            loop {
-                match c.next_action() {
-                    Action::Replay {
-                        target,
-                        citer,
-                        record,
-                    } => {
-                        let root = record.post_root().clone();
-                        c.apply_replay(&target, &citer, &record, Ok(root));
-                    }
-                    Action::Execute { target, pre_root } => {
-                        runs += 1;
-                        let post = h(&format!("p-{}", String::from_utf8_lossy(&target)));
-                        c.apply_execute(BlockRecord::empty(target, pre_root, post));
-                    }
-                    Action::Idle => break,
-                }
-            }
-            backlog.push(c.emitted_len() - c.canonical_len());
+            drive.backlog.push(
+                cores
+                    .iter()
+                    .map(|c| c.emitted_len() - c.canonical_len())
+                    .max()
+                    .unwrap_or(0),
+            );
         }
-        (backlog, runs)
+        drive
+    }
+
+    fn records_a_block(block_records: usize) -> Limits {
+        crate::rust::v6::resource_policy::ShardResourcePolicy {
+            block_records,
+            ..Default::default()
+        }
+        .limits()
     }
 
     #[test]
-    fn the_backlog_does_not_grow_with_the_validator_count() {
+    fn the_backlog_does_not_grow_when_a_block_holds_a_record_for_each_validator() {
         for validators in [3, 14, 50] {
-            let (backlog, _) = drive(validators, 40);
+            let d = drive(validators, 40, &Limits::default());
             assert_eq!(
-                backlog[39], backlog[19],
-                "{validators} validators: {backlog:?}"
+                d.backlog[39], d.backlog[19],
+                "{validators} validators: {:?}",
+                d.backlog
+            );
+            assert_eq!(d.backlog[39], (ORDERING_HEIGHTS + 1) * validators);
+        }
+    }
+
+    #[test]
+    fn the_backlog_grows_by_the_validators_a_block_cannot_cite() {
+        let limits = records_a_block(8);
+        for validators in [3, 8] {
+            let d = drive(validators, 40, &limits);
+            assert_eq!(
+                d.backlog[39], d.backlog[19],
+                "{validators} validators: {:?}",
+                d.backlog
+            );
+        }
+        for validators in [9, 14] {
+            let d = drive(validators, 40, &limits);
+            assert_eq!(
+                d.backlog[39] - d.backlog[19],
+                20 * (validators - limits.max_records),
+                "{validators} validators: {:?}",
+                d.backlog
             );
         }
     }
 
     #[test]
     fn a_block_runs_once_when_records_differ_only_in_their_close() {
-        let (_, runs) = drive(14, 40);
-        assert_eq!(runs, 14 * 37);
+        let d = drive(14, 40, &Limits::default());
+        assert_eq!(d.runs, vec![14 * (40 - ORDERING_HEIGHTS); 14]);
+    }
+
+    #[test]
+    fn a_proposer_counts_until_its_last_block_leaves_the_window() {
+        let distinct =
+            |c: &ExecutorCore<BlockRecord>| c.senders.values().collect::<HashSet<_>>().len();
+        let mut c = core();
+        c.emit(block("b1", "v1", vec![]));
+        c.emit(block("b2", "v1", vec![]));
+        c.emit(block("b3", "v2", vec![]));
+        assert_eq!(c.proposers.get(&h("v1")), Some(&2));
+        assert_eq!(c.proposers.get(&h("v2")), Some(&1));
+        c.apply_execute(rec("b1", "r0", "r1"));
+        c.emit(block("b4", "v2", vec![rec("b1", "r0", "r1")]));
+        assert_eq!(c.next_action(), Action::Execute {
+            target: h("b2"),
+            pre_root: h("r1")
+        });
+        assert_eq!(c.canonical_len(), 2);
+        assert_eq!(c.proposers.get(&h("v1")), Some(&1));
+        assert_eq!(c.proposers.len(), distinct(&c));
+        c.apply_execute(rec("b2", "r1", "r2"));
+        c.emit(block("b5", "v2", vec![rec("b2", "r1", "r2")]));
+        assert_eq!(c.next_action(), Action::Execute {
+            target: h("b3"),
+            pre_root: h("r2")
+        });
+        assert_eq!(c.proposers.get(&h("v1")), None);
+        assert_eq!(c.proposers.get(&h("v2")), Some(&3));
+        assert_eq!(c.proposers.len(), distinct(&c));
+        c.reset().unwrap();
+        assert!(c.proposers.is_empty());
     }
 
     #[test]
