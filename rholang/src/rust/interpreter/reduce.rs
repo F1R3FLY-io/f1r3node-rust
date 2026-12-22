@@ -1808,7 +1808,7 @@ impl DebruijnInterpreter {
         env: &Env<Par>,
     ) -> Result<Par, rho_pure_eval::EvalError> {
         if self.new_protocol_version() {
-            rho_pure_eval::eval_metered(guard, env, &mut rho_pure_eval::Evaluating)
+            rho_pure_eval::eval_metered(guard, env, &mut super::guard::CaseGuard)
         } else {
             rho_pure_eval::eval(guard, env)
         }
