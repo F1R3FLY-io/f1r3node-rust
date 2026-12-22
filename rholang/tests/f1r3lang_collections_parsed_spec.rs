@@ -196,3 +196,45 @@ async fn a_term_of_the_theory_is_not_written_at_the_element_sort() {
     })
     .await;
 }
+
+const SETS_AND_MAPS: [(&str, &str, &str); 9] = [
+    ("x(Set(2, 1))", "X", "Set(1, 2)"),
+    ("x(Set(2, 1, 2))", "X", "Set(1, 2)"),
+    ("x(Set())", "X", "Set()"),
+    ("x({\"b\": 1, \"a\": 2})", "X", "{\"a\": 2, \"b\": 1}"),
+    ("x({\"a\": 1, \"a\": 2})", "X", "{\"a\": 1}"),
+    ("x({})", "X", "{}"),
+    ("x([Set(1), {1: (2,)}])", "X", "[Set(1), {1: (2,)}]"),
+    ("<\"b\": 1, \"a\": 2>", "M", "{\"a\": 2, \"b\": 1}"),
+    ("<\"a\": 1, \"a\": 2>", "M", "{\"a\": 1}"),
+];
+
+#[tokio::test]
+async fn a_set_and_a_map_with_written_scalars_are_stored_as_rholang_stores_the_same_value() {
+    with_runtime("collections-parsed-", |runtime| async move {
+        assert!(run(&runtime, &install_deploy("Colls", COLLS), 1).await.is_empty());
+        let mut seed = 2u8;
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        for (term, constructor, expression) in SETS_AND_MAPS {
+            let value = rholang_value(&runtime, expression, seed).await;
+            seed += 1;
+            let before = terms(&runtime).await;
+            let errors = run(&runtime, &format!("new s : Colls in {{ s!(Colls:E`{term}`) }}"), seed).await;
+            seed += 1;
+            assert!(errors.is_empty(), "{term}: {errors:?}");
+            let after = terms(&runtime).await;
+            let label = label_of(&after[0]).expect("the term carries its theory");
+            let expected = node(&label, constructor, vec![value]);
+            let bytes = expected.encode_to_vec();
+            assert!(
+                after.iter().any(|par| par.encode_to_vec() == bytes),
+                "{term}: the stored term is the node over rholang's value"
+            );
+            let new = after.iter().filter(|par| !before.contains(par)).count();
+            assert_eq!(new, usize::from(!seen.contains(&bytes)), "{term}: one term, or one seen before");
+            seen.push(bytes);
+            assert!(is_ground_child(&label, &expected), "{term}: stored ground");
+        }
+    })
+    .await;
+}

@@ -12,7 +12,7 @@ use prost::Message;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::env::Env;
 use rholang::rust::interpreter::f1r3lang_ground::{
-    collections_final, node, LIST_LABEL, SET_LABEL,
+    collections_final, node, LIST_LABEL, MAP_ENTRY_LABEL, MAP_LABEL, SET_LABEL,
 };
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::test_utils::resources::with_runtime;
@@ -27,6 +27,7 @@ Theory Sets() {
     Wrap . e:E |- "w" "(" e ")" : E;
     Some . es:Set(E) |- "{" es.*sep(",") "}" : E;
     Rows . es:List(E) |- "[" es.*sep(",") "]" : E;
+    Pairs . m:Map(E, E) |- "<" m.*sep(",") ">" : E;
   }
 }
 "#;
@@ -220,6 +221,70 @@ async fn control_a_hole_inside_a_list_is_built_and_is_matched_under_another_rece
             },
             ground_marker_tag_par(&label, true)
         );
+    })
+    .await;
+}
+
+fn pairs(label: &str, entries: Vec<(Par, Par)>) -> Par {
+    let entries = entries
+        .into_iter()
+        .map(|(key, value)| node(label, MAP_ENTRY_LABEL, vec![key, value]))
+        .collect();
+    collections_final(label, node(label, "Pairs", vec![node(label, MAP_LABEL, entries)]))
+}
+
+fn marker_of(par: &Par) -> Par {
+    match par.exprs[0].expr_instance.as_ref() {
+        Some(ExprInstance::EListBody(list)) => list.ps[1].clone(),
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn a_hole_as_a_map_key_in_a_pattern_binds_the_key_and_a_map_is_built_with_holes() {
+    with_runtime("hole-in-a-map-", |runtime| async move {
+        assert!(run(&runtime, &install_deploy("Sets", SETS), 1).await.is_empty());
+        let errors = run(
+            &runtime,
+            "new s : Sets, out : Sets in { \
+             @\"go\"!(0) | for (@y <- @\"go\") { \
+             for (@Sets:E`<${k}: v>` <- s) { out!(Sets:E`<${k}: ${k}, v: w(${k})>`) } } }",
+            2,
+        )
+        .await;
+        assert_eq!(errors, Vec::<String>::new());
+        let (channel, label) = waiting(&runtime).await;
+        let sent = pairs(&label, vec![(unit(&label), vee(&label))]);
+        let built = built_by_sending(&runtime, channel, &label, sent).await;
+        let expected = pairs(
+            &label,
+            vec![
+                (unit(&label), unit(&label)),
+                (vee(&label), node(&label, "Wrap", vec![unit(&label)])),
+            ],
+        );
+        assert_eq!(marker_of(&expected), ground_marker_tag_par(&label, true));
+        assert_eq!(built, vec![expected]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_map_pattern_with_a_hole_as_its_key_does_not_match_a_map_with_another_value() {
+    with_runtime("hole-in-a-map-", |runtime| async move {
+        assert!(run(&runtime, &install_deploy("Sets", SETS), 1).await.is_empty());
+        let errors = run(
+            &runtime,
+            "new s : Sets, out : Sets in { \
+             for (@Sets:E`<${k}: v>` <- s) { out!(Sets:E`w(${k})`) } }",
+            2,
+        )
+        .await;
+        assert_eq!(errors, Vec::<String>::new());
+        let (channel, label) = waiting(&runtime).await;
+        let sent = pairs(&label, vec![(unit(&label), unit(&label))]);
+        let built = built_by_sending(&runtime, channel, &label, sent.clone()).await;
+        assert_eq!(built, vec![sent], "the receive does not fire; the sent term stays");
     })
     .await;
 }
