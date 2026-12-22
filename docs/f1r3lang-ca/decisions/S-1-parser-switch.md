@@ -395,3 +395,20 @@ theory check the list is `Parsed.written`, already handed to
 `reflect_receive_pattern_with`. If the fill needs the `GroundLiteral`
 itself (its span or its `ScalarKind`), say so and `Reading` will carry
 it.
+
+## The `f1r3lang_where_e2e` harness charges storage as the node does
+
+On the manager's word, 22 December. After each `prepare`, on play and on
+replay, the harness calls `cost.charge_storage_left_in_space()`, as the v6
+executor does (`casper/src/rust/v6/executor.rs`, on play and on replay).
+Before, its totals were measured under a storage rule the node does not
+use, and under that rule the refund of a theory install that waits for
+its answer could go to either of two accounts (CA-33, Session Q's
+finding), which is where the harness's intermittent failure came from.
+Under the executor's rule a refund goes to the seal recorded at the send.
+
+Nothing in the file is re-pinned: it pins guard charges, the seals' work
+and that play and replay agree, and none of those moved. The totals it
+does not pin did move, in 35 of the 60 deploys its tests make: every
+theory install by -205 cost and -820 booked, one deploy by -205 and -716,
+and 18 others in booked phlo only, between -103 and +837.
