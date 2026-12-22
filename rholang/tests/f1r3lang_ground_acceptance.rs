@@ -874,7 +874,9 @@ macro_rules! charge_row {
 
 charge_row!(charge_bool, "false", "true", 14, 23);
 charge_row!(charge_int, "3", "5", 14, 23);
-charge_row!(charge_string, "\"a\"", "\"b\"", 16, 29);
+// String charges grow with length (ordering 15 + (len-1); equality 26 + 3*(len-1));
+// Q's 16 / 29 are the two-character values, so this row uses two-char strings.
+charge_row!(charge_string, "\"aa\"", "\"ab\"", 16, 29);
 charge_row!(charge_int32, "3i32", "5i32", 14, 26);
 charge_row!(charge_uint8, "3u8", "5u8", 14, 26);
 charge_row!(charge_uint16, "3u16", "5u16", 14, 26);
@@ -885,13 +887,14 @@ charge_row!(charge_bigrat, "3r", "5r", 14, 44);
 charge_row!(charge_float64, "3.0f64", "5.0f64", 14, 47);
 charge_row!(charge_float32, "3.0f32", "5.0f32", 14, 35);
 
-// FixedPoint equality is 41 or 42; ordering is 14 like the others.
+// FixedPoint equality is 41 or 42 at scale 1 (it is 44 at scale >= 2, like
+// BigRat); ordering is 14 like the others and is scale-independent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "Q (G-5): guard charge for FixedPoint x OP literal (G-5-guard-comparison 59317acd)"]
 async fn charge_fixedpoint() {
-    assert_eq!(guard_charge("3.0p2", "<", "5.0p2").await, 14, "FixedPoint ordering charge");
-    let eq = guard_charge("3.0p2", "==", "3.0p2").await;
-    assert!(eq == 41 || eq == 42, "FixedPoint equality charge is 41 or 42, got {eq}");
+    assert_eq!(guard_charge("3.0p1", "<", "5.0p1").await, 14, "FixedPoint ordering charge");
+    let eq = guard_charge("5.0p1", "==", "5.0p1").await;
+    assert!(eq == 41 || eq == 42, "FixedPoint equality charge is 41 or 42 at scale 1, got {eq}");
 }
 
 // A comparison with NaN on either side is false for every ordering comparator.

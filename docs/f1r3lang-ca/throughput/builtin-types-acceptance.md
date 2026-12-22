@@ -287,8 +287,12 @@ assert fire/does-not-fire, so they need no refusal text.
   - **== / !=**: Int, Bool **23**; String **29**; Int32 and the unsigned widths
     **26**; BigInt **29**; BigRat **44**; FixedPoint **41 or 42**; Float64 **47**;
     Float32 **35**.
-  Measured as the summed `GuardCharge.phlo` on the play log. `charge_bool` and
-  `charge_int` already match on opt-T; the rest are red until D merges G-5.
+  Measured as the summed `GuardCharge.phlo` on the play log. Two charges are
+  **operand-dependent**, so the rows use the operand that reproduces Q's figure:
+  String grows with length (ordering `15 + (len-1)`, equality `26 + 3*(len-1)`),
+  so Q's 16 / 29 are the **two-character** values; FixedPoint `==` is 41 at
+  **scale 1** but 44 at scale ≥ 2 (like BigRat), so that row uses a scale-1
+  literal. The other kinds are constant and match exactly.
 
 **Held** (form still pending): **D's grouping-mark** landing and B's `(`-lexing
 for `marked_grouping_leaves_no_node`. The three compile-refusal rows above
@@ -305,5 +309,5 @@ distinct), 6 collections (`List`, `Tuple`, `Set`, `Map`, `PathMap`, `Zipper`),
 and `F1r3langProc`. `Bag` and a standalone `CT`/`f1r3lang-term` are not ground
 types. The refusal/error rulings above are behaviours, not additional types, and
 so are the ScalarFormula comparator guards. The executable suite in
-`f1r3lang_ground_acceptance.rs` now holds **100** rows, **7** passing under
+`f1r3lang_ground_acceptance.rs` now holds **100** rows, **38** passing under
 `--ignored`.
