@@ -76,6 +76,8 @@ sysinfo = "0.28"
 tonic-reflection = "0.14"
 
 [dev-dependencies]
+imbl = { workspace = true }
+lazy_static = { workspace = true }
 tokio = { workspace = true }
 rspace_plus_plus = { path = "../rspace++" }
 casper = { path = "../casper", features = ["test-utils"] }
