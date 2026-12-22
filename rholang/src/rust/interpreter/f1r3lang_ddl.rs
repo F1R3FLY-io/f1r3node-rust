@@ -860,9 +860,12 @@ pub fn ground_marker(theory: &InstalledTheory, is_ground: bool) -> Par {
 }
 
 pub fn reflect_stored_value(theory: &InstalledTheory, term: &GroundTerm) -> Par {
-    super::f1r3lang_ground::scalar_leaves(
+    super::f1r3lang_ground::collections_final(
         &theory.label,
-        reflect_ground_term_par(term, &theory.label),
+        super::f1r3lang_ground::scalar_leaves(
+            &theory.label,
+            reflect_ground_term_par(term, &theory.label),
+        ),
     )
 }
 
