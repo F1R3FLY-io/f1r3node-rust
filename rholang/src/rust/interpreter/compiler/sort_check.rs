@@ -749,7 +749,8 @@ impl<'a> Checker<'a> {
                 left,
                 right,
             } if matches!(mode, Mode::Code)
-                && (self.as_term(left).is_some() || self.as_term(right).is_some()) =>
+                && (self.as_term(left).is_some() || self.as_term(right).is_some())
+                && !self.compares_a_hole_bound_variable_with_a_rho_value(left, right) =>
             {
                 // `==` and `!=` take two terms, or variables bound to terms,
                 // of one theory.
@@ -868,6 +869,21 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
         }
+    }
+
+    fn compares_a_hole_bound_variable_with_a_rho_value(
+        &self,
+        left: &AnnProc<'a>,
+        right: &AnnProc<'a>,
+    ) -> bool {
+        let hole_bound = |side: &AnnProc<'a>| match side.proc {
+            Proc::ProcVar(Var::Id(id)) => {
+                matches!(self.sort_of(id.name), Sort::Term { hole: Some(_), .. })
+            }
+            _ => false,
+        };
+        let term = |side: &AnnProc<'a>| self.as_term(side).is_some();
+        self.defer && ((hole_bound(left) && !term(right)) || (hole_bound(right) && !term(left)))
     }
 
     /// A variable used where a rho term or an untyped name is required.

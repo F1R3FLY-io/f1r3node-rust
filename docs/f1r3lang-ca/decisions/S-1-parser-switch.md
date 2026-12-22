@@ -181,3 +181,48 @@ allowance test is not re-measured (the depth depends on whether the
 grouping leaves a node); `NodeSchedule::comparison`, the
 `Sorted::Compare` arm and the lock-file edge are not added; B's new
 choice at an element position is not checked against the fork.
+
+## The compile refusals on the expression-guard route (TD-47, TD-49)
+
+`f1r3lang-ca/ground-integration-2` at `b7cd80da` is merged. In the one
+conflict of substance, `standing` in `theory_check.rs`, the scalar kind
+comes from `Category::scalar` as on this branch, and Session R's
+collection kinds are kept.
+
+Ruled 16:42: a ScalarFormula is rholang's expression guard; nothing is
+lowered to the checker. `where_check.rs`, `comparisons_are_of_one_kind`,
+is called for a guard that is not a where-condition, on a receive that
+binds at least one variable from a term pattern. A plain rholang receive
+is not looked at.
+
+It walks the guard through every connective and comparison. For each
+`==`, `!=`, `<`, `<=`, `>`, `>=` it takes the kind of each side when the
+side is a scalar literal (a leading minus allowed) or a variable the
+receive binds at a scalar sort; any other side has no known kind.
+
+- **TD-47.** Both kinds known and different, or both FixedPoint with two
+  known scales: "a comparison has the kind K1 on one side and the kind K2
+  on the other; both sides of a comparison are of the same kind". The
+  kinds are shown as Session R's `FormulaKind` shows them: "Int",
+  "FixedPoint of scale 2". A bound FixedPoint has no scale at compile, so
+  a bound variable against a literal of any scale is not refused here; it
+  is TD-51's case at run time.
+- **TD-49.** An ordering comparator with a side of kind Uri or ByteArray:
+  "`<=` does not order values of the kind Uri; only == and != compare
+  them".
+
+Both are theory errors at the comparison's place in the source.
+
+**The sort check and `==`.** A variable bound by a pattern hole with no
+written sort, compared by `==` or `!=` with something that is not a
+term, was refused under rule 4 by the sort check before the theory check
+could say the hole stands at a scalar sort. When the theory check will
+run, the sort check now treats that comparison as it treats `a < 5`: the
+use is noted and the theory check settles it by the hole's sort.
+
+Test: `a_comparison_in_a_guard_is_refused_at_compile_for_its_kinds` in
+`f1r3lang_ground_fill.rs`, five refusals with their texts and four
+guards that compile.
+
+Not covered: arithmetic. `a + 1 < 5i32` has no known kind on its left
+and compiles.

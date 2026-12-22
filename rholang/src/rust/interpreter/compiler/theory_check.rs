@@ -652,6 +652,18 @@ fn hole_test(theory: &InstalledTheory, sort: &str) -> Option<HoleTest> {
     }
 }
 
+pub(super) fn scalar_kind_of(theory: &str, sort: &str) -> Option<&'static str> {
+    if in_skeleton() {
+        return None;
+    }
+    let context = CONTEXT.with(|cell| cell.borrow().clone())?;
+    let installed = context.lookup.theory(theory).ok().flatten()?;
+    match standing(&installed, sort) {
+        Standing::Scalar(kind) => Some(kind),
+        _ => None,
+    }
+}
+
 fn top_is_a_constructor(
     term: &ForeignTerm<'_>,
     parsed: &Parsed,

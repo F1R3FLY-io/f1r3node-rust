@@ -7,6 +7,7 @@ use rholang_parser::{RholangParser, SourcePos, SourceSpan};
 
 use super::theory_check::{self, TermVariable};
 use crate::rust::interpreter::errors::InterpreterError;
+use crate::rust::interpreter::f1r3lang_ground::FormulaKind;
 use crate::rust::interpreter::f1r3lang_oslf::{
     lower_where, BoundVariable, Span, SurfaceCondition, SurfaceMatches, SurfacePiece,
     SurfaceTemplate, WhereTheory,
@@ -73,6 +74,98 @@ fn subjects<'a>(proc: &AnnProc<'a>, found: &mut Vec<&'a str>) {
             arg,
         } => subjects(arg, found),
         _ => {}
+    }
+}
+
+fn kind_of(proc: &AnnProc<'_>, variables: &[TermVariable]) -> Option<FormulaKind> {
+    let sort = match proc.proc {
+        Proc::BoolLiteral(_) => "Bool",
+        Proc::LongLiteral(_) => "Int",
+        Proc::SignedIntLiteral { bits: 32, .. } => "Int32",
+        Proc::UnsignedIntLiteral { bits: 8, .. } => "UInt8",
+        Proc::UnsignedIntLiteral { bits: 16, .. } => "UInt16",
+        Proc::UnsignedIntLiteral { bits: 32, .. } => "UInt32",
+        Proc::UnsignedIntLiteral { bits: 64, .. } => "UInt64",
+        Proc::BigIntLiteral(_) => "BigInt",
+        Proc::BigRatLiteral(_) => "BigRat",
+        Proc::FloatLiteral { bits: 64, .. } => "Float64",
+        Proc::FloatLiteral { bits: 32, .. } => "Float32",
+        Proc::FixedPointLiteral { scale, .. } => {
+            return Some(FormulaKind {
+                sort: "FixedPoint",
+                scale: Some(*scale),
+            })
+        }
+        Proc::StringLiteral(_) => "String",
+        Proc::UriLiteral(_) => "Uri",
+        Proc::UnaryExp {
+            op: UnaryExpOp::Neg,
+            arg,
+        } => return kind_of(arg, variables),
+        Proc::ProcVar(Var::Id(id)) => {
+            let variable = variables.iter().find(|v| v.name == id.name)?;
+            theory_check::scalar_kind_of(&variable.theory, variable.sort.as_deref()?)?
+        }
+        _ => return None,
+    };
+    Some(FormulaKind { sort, scale: None })
+}
+
+fn comparisons_are_of_one_kind(
+    guard: &AnnProc<'_>,
+    proc: &AnnProc<'_>,
+    variables: &[TermVariable],
+) -> Result<(), InterpreterError> {
+    match proc.proc {
+        Proc::BinaryExp { op, left, right } => {
+            let written = match op {
+                BinaryExpOp::Eq => Some(("==", false)),
+                BinaryExpOp::Neq => Some(("!=", false)),
+                BinaryExpOp::Lt => Some(("<", true)),
+                BinaryExpOp::Lte => Some(("<=", true)),
+                BinaryExpOp::Gt => Some((">", true)),
+                BinaryExpOp::Gte => Some((">=", true)),
+                _ => None,
+            };
+            if let Some((comparator, orders)) = written {
+                let refused = |problem: String| {
+                    Err(theory_check::error(
+                        &theory_in_question(guard, variables),
+                        NO_TYPE,
+                        problem,
+                        proc.span,
+                    ))
+                };
+                let kinds = (kind_of(left, variables), kind_of(right, variables));
+                if let (Some(one), Some(other)) = kinds {
+                    let scales_differ = matches!(
+                        (one.scale, other.scale),
+                        (Some(a), Some(b)) if a != b
+                    );
+                    if one.sort != other.sort || scales_differ {
+                        return refused(format!(
+                            "a comparison has the kind {one} on one side and the kind {other} on \
+                             the other; both sides of a comparison are of the same kind"
+                        ));
+                    }
+                }
+                let unordered = [kinds.0, kinds.1]
+                    .into_iter()
+                    .flatten()
+                    .find(|kind| matches!(kind.sort, "Uri" | "ByteArray"));
+                if let (true, Some(kind)) = (orders, unordered) {
+                    return refused(format!(
+                        "`{comparator}` does not order values of the kind {}; only == and != \
+                         compare them",
+                        kind.sort
+                    ));
+                }
+            }
+            comparisons_are_of_one_kind(guard, left, variables)?;
+            comparisons_are_of_one_kind(guard, right, variables)
+        }
+        Proc::UnaryExp { arg, .. } => comparisons_are_of_one_kind(guard, arg, variables),
+        _ => Ok(()),
     }
 }
 
@@ -240,6 +333,9 @@ pub fn where_guard<'a>(
     repeated_hole: bool,
 ) -> Result<Option<Par>, InterpreterError> {
     if !holds_a_condition(guard, variables) {
+        if !variables.is_empty() {
+            comparisons_are_of_one_kind(guard, guard, variables)?;
+        }
         return Ok(None);
     }
     if theory_check::in_skeleton() {

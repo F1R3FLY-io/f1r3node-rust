@@ -336,3 +336,68 @@ async fn a_numeric_alias_is_the_scalar_of_its_carrier() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_comparison_in_a_guard_is_refused_at_compile_for_its_kinds() {
+    with_runtime("ground-fill-", |runtime| async move {
+        for (seed, sort, carrier) in [(1u8, "Int", "i64"), (2, "ByteArray", "Bytes")] {
+            let installed = run(
+                &runtime,
+                &install_deploy(&format!("Grounds{sort}"), &grounds(sort, carrier)),
+                seed,
+            )
+            .await;
+            assert!(installed.is_empty(), "{installed:?}");
+        }
+        let guarded = |theory: &str, guard: &str| {
+            format!(
+                "new s : {theory} in {{ for (@{theory}:E`c(${{a}})` <- s where {guard}) {{ Nil }} }}"
+            )
+        };
+        for (theory, guard, problem) in [
+            (
+                "GroundsInt",
+                "a == 5i32",
+                "a comparison has the kind Int on one side and the kind Int32 on the other; both \
+                 sides of a comparison are of the same kind",
+            ),
+            (
+                "GroundsInt",
+                "a < 5 and not (a != 7u8)",
+                "a comparison has the kind Int on one side and the kind UInt8 on the other; both \
+                 sides of a comparison are of the same kind",
+            ),
+            (
+                "GroundsInt",
+                "a < 5 or 1.5p1 < 1.25p2",
+                "a comparison has the kind FixedPoint of scale 1 on one side and the kind \
+                 FixedPoint of scale 2 on the other; both sides of a comparison are of the same \
+                 kind",
+            ),
+            (
+                "GroundsInt",
+                "a < 5 and `rho:a` <= `rho:b`",
+                "`<=` does not order values of the kind Uri; only == and != compare them",
+            ),
+            (
+                "GroundsByteArray",
+                "a > a",
+                "`>` does not order values of the kind ByteArray; only == and != compare them",
+            ),
+        ] {
+            let errors = run(&runtime, &guarded(theory, guard), 9).await;
+            assert_eq!(errors.len(), 1, "{guard}: {errors:?}");
+            assert!(errors[0].contains(problem), "{guard}: {errors:?}");
+        }
+        for (theory, guard) in [
+            ("GroundsInt", "a < 5"),
+            ("GroundsInt", "a + 1 < 5 and a != 7"),
+            ("GroundsInt", "1.5p2 < 1.25p2 or `rho:a` == `rho:b`"),
+            ("GroundsByteArray", "a == a"),
+        ] {
+            let errors = run(&runtime, &guarded(theory, guard), 9).await;
+            assert!(errors.is_empty(), "{guard}: {errors:?}");
+        }
+    })
+    .await;
+}
