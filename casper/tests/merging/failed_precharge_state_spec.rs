@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use casper::rust::errors::CasperError;
-use casper::rust::merging::block_index;
+use casper::rust::merging::{block_index, dag_merger};
 use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::replay_failure::ReplayFailure;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
@@ -10,7 +10,9 @@ use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::rust::block_hash::BlockHash;
-use models::rust::casper::protocol::casper_message::{ProcessedDeploy, ProcessedSystemDeploy};
+use models::rust::casper::protocol::casper_message::{
+    Event, ProcessedDeploy, ProcessedSystemDeploy,
+};
 use num_bigint::BigInt;
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::rho_type::RhoBigInt;
@@ -178,6 +180,30 @@ async fn failed_precharge_effects_are_available_to_the_merge_index() {
         let mergeable = manager
             .load_mergeable_channels(&post, data.sender.bytes.clone(), 1)
             .unwrap();
+        let mut extra_event = processed.clone();
+        extra_event[0]
+            .deploy_log
+            .insert(0, processed[0].deploy_log[0].clone());
+        let mut changed_event = processed.clone();
+        let produce = changed_event[0]
+            .deploy_log
+            .iter_mut()
+            .find_map(|event| match event {
+                Event::Produce(produce) => Some(produce),
+                _ => None,
+            })
+            .unwrap();
+        produce.persistent = !produce.persistent;
+        for invalid in [extra_event, changed_event] {
+            assert!(matches!(
+                manager
+                    .replay_compute_state(start, invalid, system.clone(), &data, None, false)
+                    .await,
+                Err(CasperError::ReplayFailure(
+                    ReplayFailure::SearchMismatch { .. }
+                ))
+            ));
+        }
         for invalid in [0..1, 1..1, 0..processed[0].deploy_log.len()] {
             let mut changed = processed.clone();
             changed[0].user_log = invalid;
@@ -297,7 +323,7 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
         .unwrap();
         let funding_sig = funding.sig.clone();
         let failed_sig = failed_charge.sig.clone();
-        let deploys = vec![failed_charge, funding];
+        let deploys = vec![failed_charge.clone(), funding.clone()];
 
         let block_data = BlockData {
             time_stamp: 2,
@@ -358,6 +384,34 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
         assert!(merged.rejected.is_empty());
         assert!(merged.applied.contains(&funding_sig));
         assert!(!merged.applied.contains(&failed_sig));
+
+        let (settled_state, rejected, applied) = dag_merger::merge(
+            &dag,
+            &genesis_hash,
+            &Blake2b256Hash::from_bytes_prost(base),
+            |_| Ok(funded.chains.clone()),
+            &manager.get_history_repo(),
+            dag_merger::cost_optimal_rejection_alg(),
+            Some(HashSet::from([funded.hash.clone()])),
+            50,
+            50,
+            &|_| Ok(false),
+            &|sig| Ok(sig == &funding_sig),
+            &HashSet::new(),
+            &HashMap::new(),
+            &dag_merger::NameSeeds {
+                of_scope_deploys: funded.seeds.clone(),
+                held_by_base: HashMap::new(),
+            },
+            &[],
+        )
+        .unwrap();
+        assert!(rejected.is_empty(), "the funding transfer already settled");
+        assert_eq!(applied, HashSet::from([funding_sig.clone()]));
+        assert_eq!(
+            balance(&manager, &settled_state.to_bytes_prost(), &payer_address).await,
+            expected
+        );
 
         let held = HashMap::from([(
             funded.seeds[&failed_sig].clone(),
@@ -433,6 +487,52 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
             .await
             .unwrap();
         assert_eq!(child_replay, child_state);
+
+        let no_funds_data = BlockData {
+            time_stamp: 1,
+            block_number: 1,
+            sender: validators[0].clone(),
+            seq_num: 1,
+        };
+        let (post, failed, sys) = manager
+            .compute_state(
+                base,
+                vec![failed_charge.clone()],
+                vec![],
+                no_funds_data.clone(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(failed[0].is_failed);
+        let (no_funds, _) = index_and_replay(
+            &manager,
+            base,
+            block_hash(159),
+            no_funds_data,
+            post,
+            failed,
+            sys,
+        )
+        .await;
+        let successful = super::support::index_block(
+            &manager,
+            base,
+            vec![funding, failed_charge],
+            &validators[1],
+            block_hash(162),
+            1,
+        )
+        .await;
+        for other in [&no_funds, &funded] {
+            let copies = [other, &successful];
+            let copies_dag = dag_with_children(&genesis_hash, &copies);
+            let resolved = merge_blocks(&manager, &copies_dag, &genesis_hash, base, &copies, None);
+            assert!(resolved.rejected.is_empty());
+            assert!(resolved.applied.contains(&failed_sig));
+            assert!(resolved.applied.contains(&funding_sig));
+            assert_eq!(resolved.state, successful.post_state);
+        }
     })
     .await
     .unwrap();
@@ -508,6 +608,8 @@ async fn user_execution_failure_fee_survives_merge() {
         for invalid_range in [
             0..0,
             user.start - 1..user.end,
+            user.start..user.start,
+            user.start..user.end + 1,
             user.start..len,
             user.start..len + 1,
         ] {

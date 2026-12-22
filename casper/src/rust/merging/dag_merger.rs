@@ -1157,23 +1157,49 @@ pub fn merge(
                 }
             }
         }
+        let successful_in_scope: HashSet<_> =
+            if actual_set_vec.iter().any(|c| !c.failed_deploys.is_empty()) {
+                actual_set_vec
+                    .iter()
+                    .flat_map(DeployChainIndex::successful_user_sigs)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+        let mut collateral_sources = HashMap::new();
         for chain in &actual_set_vec {
+            let failure_superseded =
+                |sig: &Bytes| successful_in_scope.contains(sig) || settled_sigs.contains(sig);
+            let candidates = if chain.failed_deploys.iter().any(failure_superseded) {
+                &mut collateral_sources
+            } else {
+                &mut latest_for_deploy
+            };
             for deploy in &chain.deploys_with_cost.0 {
+                if chain.failed_deploys.contains(&deploy.deploy_id)
+                    && failure_superseded(&deploy.deploy_id)
+                {
+                    continue;
+                }
                 let candidate = (chain.source_block_number, chain.source_block_hash.clone());
-                match latest_for_deploy.get(&deploy.deploy_id) {
+                match candidates.get(&deploy.deploy_id) {
                     Some((best_num, best_hash)) => {
                         // Fresher = higher block number, or byte-lex smaller hash at tie.
                         let is_fresher = candidate.0 > *best_num
                             || (candidate.0 == *best_num && candidate.1 < *best_hash);
                         if is_fresher {
-                            latest_for_deploy.insert(deploy.deploy_id.clone(), candidate);
+                            candidates.insert(deploy.deploy_id.clone(), candidate);
                         }
                     }
                     None => {
-                        latest_for_deploy.insert(deploy.deploy_id.clone(), candidate);
+                        candidates.insert(deploy.deploy_id.clone(), candidate);
                     }
                 }
             }
+        }
+
+        for (sig, source) in collateral_sources {
+            latest_for_deploy.entry(sig).or_insert(source);
         }
 
         if tracing::enabled!(target: "f1r3fly.merge.step", tracing::Level::DEBUG) {
@@ -1358,15 +1384,10 @@ pub fn merge(
         };
         let mut ordinary: Vec<DeployChainIndex> = Vec::new();
         for chain in actual_set_vec {
-            let mut user_sigs = chain
-                .deploys_with_cost
-                .0
-                .iter()
-                .filter(|d| !is_system_deploy_id(&d.deploy_id))
-                .peekable();
+            let mut user_sigs = chain.successful_user_sigs().peekable();
             let mut settled = user_sigs.peek().is_some();
-            for deploy in user_sigs {
-                if !sig_settled(&deploy.deploy_id)? {
+            for sig in user_sigs {
+                if !sig_settled(sig)? {
                     settled = false;
                     break;
                 }

@@ -337,6 +337,38 @@ impl ReplayRuntimeOps {
         Ok(channels_data)
     }
 
+    async fn check_accounting_log(
+        &mut self,
+        expected: Option<&[Event]>,
+    ) -> Result<(), CasperError> {
+        use prost::Message;
+
+        let observed = self.runtime_ops.runtime.take_event_log().await;
+        let Some(expected) = expected else {
+            return Ok(());
+        };
+        let mismatch = || {
+            CasperError::ReplayFailure(ReplayFailure::search_mismatch(
+                "Failed deploy accounting events differ from replay".into(),
+            ))
+        };
+        if observed.len() != expected.len() {
+            return Err(mismatch());
+        }
+        let encode = |event: &Event| event.to_proto().encode_to_vec();
+        let mut recorded: Vec<_> = expected.iter().map(encode).collect();
+        let mut replayed: Vec<_> = observed
+            .into_iter()
+            .map(|event| encode(&event_converter::to_casper_event(event)))
+            .collect();
+        recorded.sort_unstable();
+        replayed.sort_unstable();
+        if recorded != replayed {
+            return Err(mismatch());
+        }
+        Ok(())
+    }
+
     async fn process_deploy_with_cost_accounting(
         &mut self,
         processed_deploy: &ProcessedDeploy,
@@ -359,6 +391,18 @@ impl ReplayRuntimeOps {
         let precharge_start = Instant::now();
         // The precharge phase was set before rig in `replay_deploy_e`.
         // No marker call is needed here.
+        let precharge_log = processed_deploy.is_failed.then(|| {
+            self.runtime_ops
+                .runtime
+                .reducer
+                .space
+                .record_replay_events_until_drain();
+            if processed_deploy.system_deploy_error.is_some() {
+                processed_deploy.deploy_log.as_slice()
+            } else {
+                &processed_deploy.deploy_log[..processed_deploy.user_log.start]
+            }
+        });
         let precharge_result = self
             .replay_system_deploy_internal(
                 &mut pre_charge_deploy,
@@ -369,7 +413,7 @@ impl ReplayRuntimeOps {
         match precharge_result {
             Ok((_, mut system_eval_result)) => {
                 let discard_start = Instant::now();
-                self.discard_event_log("precharge", false).await;
+                self.check_accounting_log(precharge_log).await?;
                 metrics::histogram!(BLOCK_REPLAY_DEPLOY_DISCARD_EVENT_LOG_TIME_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => "precharge")
                     .record(discard_start.elapsed().as_secs_f64());
                 if system_eval_result.errors.is_empty() {
@@ -418,6 +462,14 @@ impl ReplayRuntimeOps {
                 .runtime
                 .set_report_phase(ReportPhase::Refund)
                 .await;
+            let refund_log = processed_deploy.is_failed.then(|| {
+                self.runtime_ops
+                    .runtime
+                    .reducer
+                    .space
+                    .record_replay_events_until_drain();
+                &processed_deploy.deploy_log[processed_deploy.user_log.end..]
+            });
             let refund_result = self
                 .replay_system_deploy_internal(&mut refund_deploy, &None)
                 .await;
@@ -425,7 +477,7 @@ impl ReplayRuntimeOps {
             match refund_result {
                 Ok((_, mut system_eval_result)) => {
                     let discard_start = Instant::now();
-                    self.discard_event_log("refund", false).await;
+                    self.check_accounting_log(refund_log).await?;
                     metrics::histogram!(BLOCK_REPLAY_DEPLOY_DISCARD_EVENT_LOG_TIME_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => "refund")
                         .record(discard_start.elapsed().as_secs_f64());
                     if system_eval_result.errors.is_empty() {

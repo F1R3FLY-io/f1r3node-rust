@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -52,6 +52,7 @@ pub struct ReplayRSpace<C, P, A, K> {
     pub store: Arc<std::sync::RwLock<Arc<Box<dyn HotStore<C, P, A, K>>>>>,
     installs: Arc<Mutex<HashMap<Vec<C>, Install<P, K>>>>,
     event_log: Arc<Mutex<Log>>,
+    record_events: Arc<AtomicBool>,
     produce_counter: Arc<Mutex<BTreeMap<Produce, i32>>>,
     matcher: Arc<Box<dyn Match<P, A, K>>>,
     pub replay_data: Arc<Mutex<MultisetMultiMap<IOEvent, Arc<COMM>>>>,
@@ -183,6 +184,7 @@ where
         let next_history = self.get_history_repository().reset(root)?;
         *self.history_repository.write().expect("history write lock") = Arc::new(next_history);
 
+        self.record_events.store(false, Ordering::Relaxed);
         *self.event_log.lock().expect("event log lock") = Vec::new();
         *self.produce_counter.lock().expect("produce counter lock") = BTreeMap::new();
 
@@ -263,7 +265,12 @@ where
         }
     }
 
+    fn record_replay_events_until_drain(&self) {
+        self.record_events.store(true, Ordering::Relaxed);
+    }
+
     async fn take_event_log(&self) -> Log {
+        self.record_events.store(false, Ordering::Relaxed);
         let curr_event_log = std::mem::take(&mut *self.event_log.lock().expect("event log lock"));
         let _ = std::mem::take(&mut *self.produce_counter.lock().expect("produce counter lock"));
         curr_event_log
@@ -571,6 +578,7 @@ where
             matcher,
             installs: Arc::new(Mutex::new(HashMap::new())),
             event_log: Arc::new(Mutex::new(Vec::new())),
+            record_events: Arc::new(AtomicBool::new(false)),
             produce_counter: Arc::new(Mutex::new(BTreeMap::new())),
             replay_data: Arc::new(Mutex::new(MultisetMultiMap::empty())),
             consume_replay_index: Arc::new(Mutex::new(HashMap::new())),
@@ -604,6 +612,7 @@ where
             matcher,
             installs: Arc::new(Mutex::new(HashMap::new())),
             event_log: Arc::new(Mutex::new(Vec::new())),
+            record_events: Arc::new(AtomicBool::new(false)),
             produce_counter: Arc::new(Mutex::new(BTreeMap::new())),
             replay_data: Arc::new(Mutex::new(MultisetMultiMap::empty())),
             consume_replay_index: Arc::new(Mutex::new(HashMap::new())),
@@ -1128,6 +1137,12 @@ where
         }
     }
 
+    fn record_event(&self, event: impl FnOnce() -> Event) {
+        if self.record_events.load(Ordering::Relaxed) {
+            self.event_log.lock().expect("event log lock").push(event());
+        }
+    }
+
     pub fn log_comm(
         &self,
         data_candidates: &[ConsumeCandidate<C, A>],
@@ -1136,6 +1151,7 @@ where
         comm: &COMM,
         label: &str,
     ) {
+        self.record_event(|| Event::Comm(comm.clone()));
         // Record metrics using constants to avoid memory leaks
         let metric_label = match label {
             "comm.consume" => CONSUME_COMM_LABEL,
@@ -1166,6 +1182,7 @@ where
         persist: bool,
         peeks: &BTreeSet<i32>,
     ) {
+        self.record_event(|| Event::IoEvent(IOEvent::Consume(consume_ref.clone())));
         // Call logger for reporting events
         if let Ok(logger_guard) = self.logger.lock() {
             logger_guard.log_consume(consume_ref, channels, patterns, continuation, persist, peeks);
@@ -1173,6 +1190,7 @@ where
     }
 
     pub fn log_produce(&self, produce_ref: Produce, channel: &C, data: &A, persist: bool) {
+        self.record_event(|| Event::IoEvent(IOEvent::Produce(produce_ref.clone())));
         // Call logger for reporting events
         if let Ok(logger_guard) = self.logger.lock() {
             logger_guard.log_produce(produce_ref.clone(), channel, data, persist);
