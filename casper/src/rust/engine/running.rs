@@ -173,13 +173,6 @@ impl std::fmt::Display for LastFinalizedBlockNotFoundError {
 
 impl std::error::Error for LastFinalizedBlockNotFoundError {}
 
-/**
- * As we introduced synchrony constraint - there might be situation when node is stuck.
- * As an edge case with `sync = 0.99`, if node misses the block that is the last one to meet sync constraint,
- * it has no way to request it after it was broadcasted. So it will never meet synchrony constraint.
- * To mitigate this issue we can update fork choice tips if current fork-choice tip has old timestamp,
- * which means node does not propose new blocks and no new blocks were received recently.
- * */
 /// Asks every connected peer for its tips, with this node's recovery intent.
 pub async fn send_recovery_intent<T: TransportLayer + Send + Sync + ?Sized>(
     transport: &T,
@@ -201,6 +194,13 @@ pub async fn send_recovery_intent<T: TransportLayer + Send + Sync + ?Sized>(
     Ok(())
 }
 
+/**
+ * As we introduced synchrony constraint - there might be situation when node is stuck.
+ * As an edge case with `sync = 0.99`, if node misses the block that is the last one to meet sync constraint,
+ * it has no way to request it after it was broadcasted. So it will never meet synchrony constraint.
+ * To mitigate this issue we can update fork choice tips if current fork-choice tip has old timestamp,
+ * which means node does not propose new blocks and no new blocks were received recently.
+ */
 pub async fn update_fork_choice_tips_if_stuck<T: TransportLayer + Send + Sync>(
     engine_cell: &EngineCell,
     transport: &Arc<T>,
