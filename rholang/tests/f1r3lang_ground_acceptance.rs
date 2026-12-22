@@ -519,6 +519,57 @@ fn grouping_must_be_declared() {
     }
 }
 
+// TD-54 (Meredith, 22 Dec 06:17). One theory whose Box production holds a
+// List(F1r3langTerm):
+//   Theory T() { Types { E; } Exports { E; }
+//     Terms { Box . xs:List(F1r3langTerm) |- "box" "(" "[" xs.*sep(",") "]" ")" : E; } }
+// On a typed channel: a where-condition whose pattern looks INSIDE the collection
+// (`c matches (box([X, Y]))`) is refused at compile; the same destructuring in the
+// RECEIVE pattern (`box([${x}, ${y}])`) is accepted and binds both; a where-
+// condition matching the WHOLE collection with one variable (`c matches (box(XS))`)
+// is accepted. Gate S (S owns the refusal text and the parser switch). Today
+// `matches` is a parse error and the typed channel is "NotYetChecked", so all
+// three are red until S's branch lands.
+#[test]
+#[ignore = "S: where-condition looking inside a collection on a typed channel is refused (TD-54; text pending S)"]
+fn td54_where_collection_pattern_refused() {
+    let src = "new s : T, c in { s!(T:E`box([1, 2])`) | \
+               for (@T:E`${c}` <- s where {% c matches (box([X, Y])) %}) { Nil } }";
+    match Compiler::source_to_adt(src) {
+        Ok(_) => panic!("a where-condition destructuring a collection on a typed channel must be refused"),
+        Err(e) => {
+            let e = format!("{e:?}");
+            assert!(!e.contains("Parse failed"), "refused by the TD-54 rule, not a parse error: {e}");
+            assert!(
+                !e.contains("TypedChannelNotYetChecked"),
+                "refused by the TD-54 rule, not the unchecked placeholder: {e}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "S: receive pattern destructuring a collection via holes is accepted and binds both (TD-54)"]
+fn td54_receive_pattern_holes_accepted() {
+    let src = "new s : T in { s!(T:E`box([1, 2])`) | \
+               for (@T:E`box([${x}, ${y}])` <- s) { Nil } }";
+    assert!(
+        Compiler::source_to_adt(src).is_ok(),
+        "a receive pattern that destructures the collection into two holes is accepted and binds both"
+    );
+}
+
+#[test]
+#[ignore = "S: where-condition matching the whole collection with one variable is accepted (TD-54)"]
+fn td54_where_whole_collection_accepted() {
+    let src = "new s : T, c in { s!(T:E`box([1, 2])`) | \
+               for (@T:E`${c}` <- s where {% c matches (box(XS)) %}) { Nil } }";
+    assert!(
+        Compiler::source_to_adt(src).is_ok(),
+        "a where-condition matching the whole collection with one variable is accepted"
+    );
+}
+
 // A grouping production is MARKED and leaves no node (Meredith, 21 Dec 16:42):
 // in a theory with a marked grouping production, `(t)` and `t` store the same
 // bytes. An ordinary Paren (LITS, NEG) leaves a node, so it cannot serve here.

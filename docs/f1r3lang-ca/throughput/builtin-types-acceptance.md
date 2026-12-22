@@ -294,6 +294,16 @@ assert fire/does-not-fire, so they need no refusal text.
   **scale 1** but 44 at scale ≥ 2 (like BigRat), so that row uses a scale-1
   literal. The other kinds are constant and match exactly.
 
+**TD-54** (gate S) — collection patterns on a typed channel, over one theory
+whose `Box` production holds a `List(F1r3langTerm)`. A where-condition whose
+pattern looks **inside** the collection (`c matches (box([X, Y]))`) is refused at
+compile (`td54_where_collection_pattern_refused`; S owns the text). The same
+destructuring in the **receive pattern** (`box([${x}, ${y}])`) is accepted and
+binds both (`td54_receive_pattern_holes_accepted`). A where-condition matching
+the **whole** collection with one variable (`c matches (box(XS))`) is accepted
+(`td54_where_whole_collection_accepted`). All three red until S's parser switch
+lands (today `matches` is a parse error and the typed channel is "NotYetChecked").
+
 **Held** (form still pending): **D's grouping-mark** landing and B's `(`-lexing
 for `marked_grouping_leaves_no_node`. The three compile-refusal rows above
 (mixed-kind, Uri ordering, FixedPoint two-scale) assert S's texts and go green
@@ -309,5 +319,5 @@ distinct), 6 collections (`List`, `Tuple`, `Set`, `Map`, `PathMap`, `Zipper`),
 and `F1r3langProc`. `Bag` and a standalone `CT`/`f1r3lang-term` are not ground
 types. The refusal/error rulings above are behaviours, not additional types, and
 so are the ScalarFormula comparator guards. The executable suite in
-`f1r3lang_ground_acceptance.rs` now holds **100** rows, **38** passing under
+`f1r3lang_ground_acceptance.rs` now holds **103** rows, **38** passing under
 `--ignored`.
