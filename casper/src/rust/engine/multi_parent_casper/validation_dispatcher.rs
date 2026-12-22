@@ -549,7 +549,7 @@ async fn update_mergeable_cache_after_validation(
                 proto_util::block_number(block),
                 &block.body.deploys,
                 &block.body.system_deploys,
-                &Blake2b256Hash::from_bytes_prost(&block.body.state.pre_state_hash),
+                &Blake2b256Hash::from_bytes_prost(&proto_util::pre_state_hash(block)),
                 &Blake2b256Hash::from_bytes_prost(&block.body.state.post_state_hash),
                 &mergeable_chs,
             ) {

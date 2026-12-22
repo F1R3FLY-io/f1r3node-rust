@@ -439,6 +439,49 @@ impl WebApiImpl {
         }
     }
 
+    async fn validator_bonds(
+        &self,
+        block_hash: Option<String>,
+    ) -> Result<(
+        HashMap<String, TokenAmount>,
+        HashMap<String, TokenAmount>,
+        LightBlockInfo,
+    )> {
+        let term = r#"new return, rl(`rho:registry:lookup`), poSCh, ownCh, effectiveCh in {
+  rl!(`rho:system:pos`, *poSCh) |
+  for(@(_, PoS) <- poSCh) {
+    @PoS!("getBonds", *ownCh) |
+    @PoS!("getEffectiveBonds", *effectiveCh) |
+    for(@own <- ownCh & @effective <- effectiveCh) {
+      return!((own, effective))
+    }
+  }
+}"#;
+        let (pars, block, _) = BlockAPI::exploratory_deploy(
+            &self.engine_cell,
+            term.to_string(),
+            block_hash,
+            false,
+            self.dev_mode,
+            None,
+            Vec::new(),
+        )
+        .await?;
+        let Some(RhoExpr::ExprTuple { data }) =
+            pars.into_iter().next().and_then(expr_from_par_proto)
+        else {
+            return Err(eyre!("Expected validator bond maps from PoS"));
+        };
+        let [own, effective] = data.as_slice() else {
+            return Err(eyre!("Expected self and effective bond maps from PoS"));
+        };
+        Ok((
+            parse_amount_map("getBonds", own)?,
+            parse_amount_map("getEffectiveBonds", effective)?,
+            block,
+        ))
+    }
+
     async fn get_pos_value(&self, method: &str, resolved_hash: &str) -> Result<RhoExpr> {
         let term = format!(
             r#"new return, rl(`rho:registry:lookup`), poSCh in {{
@@ -1056,12 +1099,10 @@ impl WebApi for WebApiImpl {
     ) -> Result<BalanceResponse> {
         let (term, parameters) = balance_query_term(self.wallet_path, &address)?;
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1074,8 +1115,8 @@ impl WebApi for WebApiImpl {
         Ok(BalanceResponse {
             address,
             balance,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1091,12 +1132,10 @@ impl WebApi for WebApiImpl {
             value: RholangValue::Uri(uri.clone()),
         }];
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1109,17 +1148,13 @@ impl WebApi for WebApiImpl {
         Ok(RegistryResponse {
             uri,
             data,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
     async fn get_validators(&self, block_hash: Option<String>) -> Result<ValidatorsResponse> {
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-        let self_bonds = self.get_pos_amount_map("getBonds", &resolved_hash).await?;
-        let effective_bonds = self
-            .get_pos_amount_map("getEffectiveBonds", &resolved_hash)
-            .await?;
+        let (self_bonds, effective_bonds, block) = self.validator_bonds(block_hash).await?;
 
         let mut validators = Vec::new();
         for (public_key, effective_stake) in effective_bonds {
@@ -1148,8 +1183,8 @@ impl WebApi for WebApiImpl {
             total_stake,
             total_self_stake,
             total_delegated_stake,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1232,8 +1267,6 @@ impl WebApi for WebApiImpl {
         block_hash: Option<String>,
         deployer: Option<String>,
     ) -> Result<EstimateCostResponse> {
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
         let deployer_pk = deployer
             .map(|hex_str| {
                 validate_and_decode_pubkey(&hex_str).map(|bytes| PublicKey::from_bytes(&bytes))
@@ -1246,10 +1279,10 @@ impl WebApi for WebApiImpl {
             DeployerIdentity::Ephemeral
         };
 
-        let (_pars, _block, cost) = BlockAPI::exploratory_deploy(
+        let (_pars, block, cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             deployer_pk,
@@ -1260,8 +1293,8 @@ impl WebApi for WebApiImpl {
         Ok(EstimateCostResponse {
             cost: cost.cost,
             charges: cost.charges,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
             deployer_identity,
         })
     }
@@ -1275,12 +1308,10 @@ impl WebApi for WebApiImpl {
 }"#
         .to_string();
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1296,8 +1327,8 @@ impl WebApi for WebApiImpl {
 
         Ok(EpochRewardsResponse {
             rewards,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1308,11 +1339,7 @@ impl WebApi for WebApiImpl {
     ) -> Result<ValidatorStatusResponse> {
         let _ = validate_and_decode_pubkey(&pubkey)?;
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-        let self_bonds = self.get_pos_amount_map("getBonds", &resolved_hash).await?;
-        let effective_bonds = self
-            .get_pos_amount_map("getEffectiveBonds", &resolved_hash)
-            .await?;
+        let (self_bonds, effective_bonds, block) = self.validator_bonds(block_hash).await?;
         let self_stake = self_bonds.get(&pubkey).cloned();
         let effective_stake = effective_bonds.get(&pubkey).cloned();
         let is_bonded = self_stake.as_ref().is_some_and(|stake| !stake.is_zero());
@@ -1329,8 +1356,8 @@ impl WebApi for WebApiImpl {
             stake: effective_stake,
             self_stake,
             delegated_stake,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 

@@ -33,6 +33,7 @@ Trusted execution keeps separate revision rules:
 | Fork integration validation | Trusted workflow, approved fork source, and candidate harness pin | Existing launch approval and credential isolation remain required. |
 | Commit Policy Team | `master` under `workflow_run` | Reads organization membership without exposing its App credential to PR CI. |
 | Promote and Back-merge and Release Train Daily Back-merge | `master` only | The protected `release-credentials` environment holds the promotion app credentials. |
+| Merge Recovery Soak | `master`, except for [manual workflow tests on `dev`](soak-benchmarks.md#test-a-soak-workflow-change-on-dev) | `target_ref` selects the code to test, not the workflow branch. |
 | Deployment Train exact-merge CI | Trusted default-branch workflow, separate candidate `target_sha` | Release evidence binds the control revision separately from the candidate revision. |
 
 The deployment train dispatch intentionally retains the trusted default branch, currently `master`.
@@ -55,6 +56,18 @@ The only exception is a workflow that the workflow dependency lockfile covers.
 The repository setting **Require actions to be pinned to a full-length commit SHA** enforces this rule.
 A workflow run that reaches a reference without a full SHA fails, unless the lockfile covers the workflow.
 To update an action, replace the SHA and the tag comment in one change.
+
+The rule also applies to the actions that a pinned action uses.
+A composite action can have a full SHA and still call a second action by tag.
+The run then fails when it reaches the second action.
+Before you pin an action, make sure that the release pins its own actions.
+For example, `actions/upload-pages-artifact` pins its inner action from v4.0.0.
+
+Three workflows publish the soak dashboard to GitHub Pages: `merge-recovery-soak.yml`, `soak-checkpoint-publish.yml`, and `soak-dashboard-pages.yml`.
+Each one uses `actions/upload-pages-artifact` one time, and all three use the same commit.
+`check-workflow-invariants.sh` checks this rule.
+Update the three references in one change.
+`merge-recovery-soak.yml` is a soak cleanup artifact, so the change also needs a new signed soak-cleanup package.
 
 ### Workflow dependency lockfile
 
@@ -160,6 +173,20 @@ The Integration Pipeline waits for Static Checks and Script Tests. A failed inex
 
 The Integration Pipeline does not wait for Soak Harness Tests. That job tests only the casper-soak tool, which the pipeline does not run, and it takes approximately 18 minutes. The merge queues and the release jobs still require it.
 
+### Workflow cancellation
+
+A new pull request revision or a `ci-heavy` rerun can cancel a workflow before the tests finish.
+With `always()`, four jobs could still run and report failures caused by that cancellation.
+
+- Coverage Summary found no coverage files because the test jobs stopped before upload.
+- Test Gate (casper) treated the cancelled shard matrix as a test failure.
+- Integration Gate (amd64) and Integration Gate (arm64) reported failures for cancelled tests on their respective architectures.
+
+These jobs now use `!cancelled()` so they stop or skip when GitHub cancels the workflow.
+The integration gates for pull requests from forks use the same condition.
+The gates still evaluate failed dependencies while the workflow remains active.
+They reject missing required coverage, a cancelled Casper shard, or a failed integration test.
+
 ### Unit tests and coverage
 
 Each Test job runs the tests of its crate one time, under `cargo llvm-cov`, with `.github/scripts/run-crate-tests.sh`. The job writes the line coverage of that run as an lcov file and uploads it as the `coverage-<crate>` artifact. The two casper shards upload `coverage-casper-1` and `coverage-casper-2`. The job writes the report before the doctests run, so doctests do not count toward coverage.
@@ -180,6 +207,10 @@ The `DA` count can be different from the line totals that `cargo llvm-cov report
 
 The job checks local links and repository-hosting URLs. It excludes one immutable copy of the prior validation ledger: `docs/cbc-evidence/history/f373d6ce5659b6b342c6e7f3e5993b84d770e0e108c24f58a080ac5cfd745f58-casper-src-rust-validate-rs.md`.
 That copy retains links relative to the original ledger directory. Its bytes and content digest remain unchanged. Current ledgers and other history files still receive link checks.
+
+Lychee accepts HTTP 502, 503, and 504 from repository hosts, even if the error persists.
+If the check fails for another reason, the job waits 15 seconds and runs the same check again.
+A persistent HTTP 404 or 500 response fails the job.
 
 PR #1009 uses the integration harness pin of `master`, system-integration `54f89b684fb64aa0357e23d266d734782f17cb62`. It descends from merge `e155ed6d22466747a8fa73d3a2e8d0acf84e59bb`, which includes the standalone recreation fix from PR #182.
 The fix replaces stale Docker handles and preserves retired logs and their test ownership.
@@ -231,6 +262,12 @@ The job loads the source validator, checker, and exemption script from that veri
 Targets with the source validator retain their existing policy. Other PRs into targets without the validator use target-only ratification and report a notice. They never execute a PR copy of the source validator. A trusted validator failure stops the job.
 
 After this fix reaches `dev`, the normal promotion workflow can transfer its policy into `ca-canary`. No separate policy-only PR or force push is required. An existing sync needs the updated CI workflow in its head before it can use this behavior.
+
+#### Sync commit identity
+
+For a [dev sync](#dev-sync), the promotion app can create one empty commit on the selected `dev` commit. The [Commit Policy job](../.github/workflows/ci.yml) checks the app identity on the pull request and the GitHub signature verification result for that commit. The branch suffix must match the shared `dev` commit. The sync commit must have that single parent, the same tree, and the expected sync message.
+
+The exemption covers only that commit. The [identity checker](../.github/scripts/check-commit-trailers.sh) accepts the same commit in later transfers without granting general trust to the app email. Denied identities and forbidden trailers still fail. The rules for human authors and `ci-maintainers` stay the same.
 
 #### Maintainer author identities
 
@@ -289,6 +326,10 @@ Membership is captured for each CI attempt. A rerun reads a new snapshot.
 GitHub documents the [team API permissions](https://docs.github.com/en/rest/teams/members#list-team-members) and [workflow run events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
 
 ### Script Tests
+
+The release workflow tests check that this job runs both the pre-push hook tests and the stack CI gate tests.
+They separately check that the local pre-push hook runs the stack CI gate tests.
+Contributors can skip local hooks, so the local check alone cannot ensure that GitHub runs both suites.
 
 The job runs these script tests:
 
@@ -445,7 +486,7 @@ After a `hotfix/` pull request merges into `master`, merge `master` back into `d
 
 The rulesets require an up-to-date head. After the script opens the pull request, it comments `@Mergifyio update` on the URL that `gh pr create` printed. When `dev` has commits that `master` does not have, Mergify merges `dev` into the branch. The required checks thus run on the merged result before the queue. The queue runs them again only if `dev` changes before the merge. The `ca-backmerge` and `ca-sync` commands use the same script and do the same.
 
-The `mergify[bot]` merge commit already has a ratified identity. The promotion app identity does not, so the script does not create the merge commit itself. If the comment fails, the script prints a warning. Post the comment by hand.
+Mergify creates the merge commit with its existing ratified identity. The [sync commit exemption](#sync-commit-identity) does not apply to merge commits. If the comment fails, the script prints a warning. Post the comment by hand.
 
 By default, Mergify accepts `update` from a sender with write permission, or from the author of a fork pull request. The promotion app has no repository role, and its pull requests do not come from a fork. The `commands_restrictions` rule in `.mergify.yml` therefore also accepts `update` from the promotion app on its own pull requests. The head must be a `backmerge/master-*`, `backmerge/ca-release-*`, or `ca/sync-dev-*` branch. Mergify reads this rule from `master`.
 
@@ -506,6 +547,8 @@ The heavy pipeline and the soaks use the `oci-credentials` environment. It must 
 Only `dev` and `master` publish without reviewer approval, through `protected-branch-image-publish`. A push to `ca-release` and a `ca-v*` tag publish through `ephemeral-launch`, so each publication waits for one of its required reviewers. `check-workflow-invariants.sh` enforces this rule.
 
 ### Dev sync
+
+The [sync script](../.github/scripts/open-backmerge-pr.sh) creates one empty commit through the GitHub API before it opens the pull request. The commit has the same tree as the selected `dev` commit and has that commit as its only parent. The branch name and pull request description identify the source commit. The promotion and sync can run concurrently with different head SHAs. If GitHub cannot create the distinct commit, the command stops before it creates the branch.
 
 `dev` reaches the release train only through an occasional sync. A maintainer runs `just ca-sync`. The command opens a pull request from `dev` into `ca-canary` with the `ci-heavy` label. Its `ca/` head puts it in the `ca-item` queue, which uses the existing CI and review requirements. A merge into `ca-canary` does not require a soak. `ca-release` gets `dev` code only through a promotion from `ca-canary`.
 
@@ -707,6 +750,51 @@ After this check reaches `master`, run `just ca-sync` before the next `just ca-p
 Mergify reads its configuration from `master`, so the `ca-release` queue requires the check immediately.
 A promotion from a `ca-canary` without the job never gets the check.
 
+### Soak routing
+
+Scheduled daily and weekend soaks have separate concurrency groups.
+A manual run without a release train gate gets its own group and runner label.
+Its checkpoint and final reports stay in the run artifacts on GitHub Actions.
+It cannot replace a scheduled dashboard report.
+
+An automatic retry can use the scheduled group only for the original series, target branch, and window.
+The workflow checks the retry job name on the parent run for the series and the window end time.
+For an OCI dispatch, it also checks the scheduled slot in the run title.
+If the checks fail or GitHub cannot return the parent data, the retry runs in isolation.
+The [release train gates](#soak-gates) keep their own groups and retry rules.
+
+If the [soak harness](Glossary.md#soak-harness) stops before it records a [committed outcome](Glossary.md#committed-outcome), the report identifies the interrupted iteration.
+The report counts only completed iterations in the failure rate and retains earlier test failures.
+An incomplete run cannot pass or update the dashboard history.
+
+### Checkpoint dispatch
+
+The [soak harness](Glossary.md#soak-harness) uploads each checkpoint before it requests publication.
+The soak runner uses its OCI instance identity to invoke the [checkpoint dispatcher](../oci/soak-checkpoint-dispatch/README.md).
+The dispatcher obtains a new GitHub App token for each request.
+The separate preflight status dispatch still uses the job token and needs `actions: write`.
+
+Set the repository variable `SOAK_CHECKPOINT_FUNCTION_ID` to the OCID of the deployed dispatcher before the soak starts.
+If the variable is missing or dispatch fails, the workflow logs a warning and continues the soak.
+An uploaded artifact alone does not update the dashboard.
+
+### Recover a missing dashboard report
+
+Use [Soak Dashboard Pages](../.github/workflows/soak-dashboard-pages.yml) on `master` before the results artifact expires.
+Select a scheduled run, a verified automatic retry, or a `ca-release` gate run from `master`.
+In the same attempt, `Merge Recovery Soak` must have succeeded and `Publish Soak Dashboard` must have failed.
+For a scheduled retry, use the retry run ID and artifact duration.
+The schedule gate sets `run.trigger_source` to `scheduled-retry` after it verifies the parent run and window.
+Recovery rejects retries without this marker.
+
+1. Set `restore_run_id`, `restore_run_attempt`, and `restore_series` to the values for that run.
+2. Set `restore_duration_seconds` to the duration in the artifact name, for example `216000` for a [60h stability soak](Glossary.md#60h-stability-soak).
+3. Leave `remove_run_id` empty. A removal replaces the latest report with the specified predecessor instead.
+4. Run the workflow. Verify that the history contains the run ID once and that any newer checkpoint is still visible.
+
+Recovery compares run IDs first and attempts second to preserve a newer checkpoint, even when an older run finishes later.
+Recovery does not restart the soak or change the gate status.
+
 ### Soak gates
 
 `ca-soak-dispatch.yml` (Release Train Soak Dispatch) starts the gate soaks. `.github/scripts/ca-soak-dispatch.sh` does the work, and `test-ca-soak-dispatch.sh` checks it.
@@ -722,7 +810,7 @@ The dispatcher runs `merge-recovery-soak.yml` from `master` with the inputs `gat
 
 - It has its own concurrency group: one for each `ca/*` pull request, and one for `ca-release`. Item soaks run in parallel, and a gate run never cancels a `daily` or `weekend` run.
 - Its soak runner registers under a label of its own run, `f1r3fly-rust-soak-run-<run ID>`, so a parallel soak cannot take its VM.
-- It publishes no dashboard series. Its segments end on the same 07:30 and 13:00 Pacific checkpoints as a `daily` or `weekend` run. At each checkpoint, `soak-checkpoint-publish.yml` updates the pending `Soak Gate` status. The description gives the hours soaked, the iterations, and the failures.
+- A `ca-item` run publishes no dashboard series. A `ca-release` run publishes checkpoints and completed reports to its own series. At 07:30 and 13:00 Pacific, `soak-checkpoint-publish.yml` updates the pending `Soak Gate` status with the hours soaked, iterations, and failures.
 - Its one restart after an infrastructure failure soaks a full new window, not the rest of the old one.
 
 At the start, the run posts `Soak Gate (22h)` or `Soak Gate (60h)` as pending on the soaked commit. At the end, `.github/scripts/report-soak-gate.sh` posts the result:

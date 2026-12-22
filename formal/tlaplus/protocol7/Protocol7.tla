@@ -39,12 +39,13 @@ ValidVerdict ==
 
 Read(v7, hasLog, usePre, pre, post) ==
     IF hasLog \/ (v7 /\ Fault /= "RequireDeployLog")
-    THEN IF usePre THEN pre ELSE post
+    THEN IF v7 /\ Fault /= "ReadPreField" THEN post
+         ELSE IF usePre THEN pre ELSE post
     ELSE -1
 
 StateReadExact == checked =>
-    /\ \A root \in 0..1, usePre, hasLog \in BOOLEAN :
-        Read(TRUE, hasLog, usePre, root, root) = root
+    /\ \A root \in 0..1, pre \in 0..2, usePre, hasLog \in BOOLEAN :
+        Read(TRUE, hasLog, usePre, pre, root) = root
     /\ \A pre, post \in 0..1, usePre, hasLog \in BOOLEAN :
         Read(FALSE, hasLog, usePre, pre, post) =
             IF hasLog THEN (IF usePre THEN pre ELSE post) ELSE -1

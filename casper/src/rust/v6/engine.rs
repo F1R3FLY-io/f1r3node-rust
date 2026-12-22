@@ -910,7 +910,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         let extension = V6Body::with_records(attestation.clone(), &records);
         let body = Body {
             state: F1r3flyState {
-                pre_state_hash: attestation.root.clone(),
+                pre_state_hash: Bytes::new(),
                 post_state_hash: attestation.root.clone(),
                 bonds,
                 block_number: next_block_number,
@@ -950,7 +950,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         self.core.lock().count(&self_key, seq_num, &attestation);
         Ok(BlockCreatorResult::Created(
             block,
-            attestation.root.clone(),
+            Bytes::new(),
             attestation.root,
             admission,
         ))
