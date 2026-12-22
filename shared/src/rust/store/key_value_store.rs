@@ -22,6 +22,14 @@ pub struct StorePage {
     pub next: Option<ByteBuffer>,
 }
 
+/// The keys of the page [`KeyValueStore::scan_page`] would return, with the
+/// same cursor semantics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPage {
+    pub keys: Vec<ByteBuffer>,
+    pub next: Option<ByteBuffer>,
+}
+
 /// Maximum entries a single `scan_page` call may return. Matches the limit
 /// `atomic_store::AtomicStoreGroup::scan` already enforces, and the
 /// block-store GC's `GC_PAGE_SIZE` convention.
@@ -121,6 +129,30 @@ pub trait KeyValueStore: Send + Sync + 'static {
         Ok(StorePage { rows, next })
     }
 
+    /// [`scan_page`][Self::scan_page] without the values. A sweep that only
+    /// decides by key holds a page of keys instead of a page of values.
+    fn scan_key_page(&self, after: Option<&[u8]>, limit: usize) -> Result<KeyPage, KvStoreError> {
+        check_scan_limit(limit)?;
+        let mut keys: Vec<ByteBuffer> = Vec::with_capacity(limit);
+        let cursor_owned = after.map(|c| c.to_vec());
+        let mut past_cursor = cursor_owned.is_none();
+        self.iterate_while(&mut |key, _| {
+            if !past_cursor {
+                if let Some(cursor) = cursor_owned.as_ref() {
+                    if key.as_slice() > cursor.as_slice() {
+                        past_cursor = true;
+                    }
+                }
+            }
+            if past_cursor && keys.len() < limit {
+                keys.push(key);
+            }
+            Ok(keys.len() < limit)
+        })?;
+        let next = (keys.len() == limit).then(|| keys.last().expect("positive page limit").clone());
+        Ok(KeyPage { keys, next })
+    }
+
     fn clone_box(&self) -> Box<dyn KeyValueStore>;
 
     fn to_map(&self) -> Result<BTreeMap<ByteBuffer, ByteBuffer>, KvStoreError>;
@@ -174,8 +206,10 @@ impl Clone for Box<dyn KeyValueStore> {
 
 /// Which accessor asked for a block that is not held, plus — when captured at
 /// the storage boundary — the caller backtrace. `Display` owns the separator,
-/// so accessors are bare names. Equality compares the accessor only.
-#[derive(Debug, Clone)]
+/// so accessors are bare names, and is the only place the backtrace is
+/// printed: `Debug` reaches one-line verdict logs, so it reports only whether
+/// one was captured. Equality compares the accessor only.
+#[derive(Clone)]
 pub struct MissingBlockContext {
     accessor: &'static str,
     backtrace: Option<std::sync::Arc<std::backtrace::Backtrace>>,
@@ -205,6 +239,15 @@ impl MissingBlockContext {
 
 impl PartialEq for MissingBlockContext {
     fn eq(&self, other: &Self) -> bool { self.accessor == other.accessor }
+}
+
+impl std::fmt::Debug for MissingBlockContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("MissingBlockContext")
+            .field("accessor", &self.accessor)
+            .field("backtrace_captured", &self.backtrace.is_some())
+            .finish()
+    }
 }
 
 impl std::fmt::Display for MissingBlockContext {
@@ -238,6 +281,11 @@ pub enum KvStoreError {
         hash: prost::bytes::Bytes,
         context: MissingBlockContext,
     },
+    /// The underlying LMDB environment reached its configured map size and
+    /// cannot accept more writes. Distinct from [`KvStoreError::IoError`] so
+    /// callers can surface it as a retryable condition instead of a generic
+    /// 500 — see issue #1256.
+    MapFull,
 }
 
 impl std::fmt::Display for KvStoreError {
@@ -260,12 +308,23 @@ impl std::fmt::Display for KvStoreError {
                     context
                 )
             }
+            KvStoreError::MapFull => write!(
+                f,
+                "LMDB environment map size exhausted (MDB_MAP_FULL): the configured \
+                 store cannot accept more writes until space is reclaimed or the \
+                 map is enlarged"
+            ),
         }
     }
 }
 
 impl From<heed::Error> for KvStoreError {
-    fn from(error: heed::Error) -> Self { KvStoreError::IoError(error.to_string()) }
+    fn from(error: heed::Error) -> Self {
+        if matches!(error, heed::Error::Mdb(heed::MdbError::MapFull)) {
+            return KvStoreError::MapFull;
+        }
+        KvStoreError::IoError(error.to_string())
+    }
 }
 
 impl From<Box<bincode::ErrorKind>> for KvStoreError {
@@ -312,6 +371,7 @@ mod tests {
             .to_string(),
             "DAG storage is missing hash abcd [while merging]"
         );
+        assert!(KvStoreError::MapFull.to_string().contains("MDB_MAP_FULL"));
     }
 
     #[test]
@@ -326,5 +386,12 @@ mod tests {
         let heed_err = heed::Error::Io(std::io::Error::other("mmap failure"));
         let converted: KvStoreError = heed_err.into();
         assert_eq!(converted, KvStoreError::IoError("mmap failure".to_string()));
+    }
+
+    #[test]
+    fn heed_map_full_converts_to_map_full() {
+        let heed_err = heed::Error::Mdb(heed::MdbError::MapFull);
+        let converted: KvStoreError = heed_err.into();
+        assert_eq!(converted, KvStoreError::MapFull);
     }
 }

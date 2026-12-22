@@ -208,6 +208,15 @@ impl IngestHandle {
         }
     }
 
+    /// The recorded floor does not put this node below the horizon: the floor
+    /// is cleared and the blocks held back by it can be fetched again.
+    pub async fn horizon_refuted(&self) -> Result<(), CasperError> {
+        self.inputs
+            .send(IngestInput::HorizonRefuted)
+            .await
+            .map_err(|_| CasperError::RuntimeError("block ingest has stopped".to_string()))
+    }
+
     /// `peer` sent a block message that failed the integrity check. It never
     /// waits: when the owner's input is full the strike is dropped and counted.
     pub fn misbehaved(&self, peer: PeerNode, strike: Strike) {
@@ -302,6 +311,17 @@ impl StoreReads for Stores<'_> {
     fn pending_usage(&self) -> PendingUsage { self.block_store.pending_usage() }
 
     fn holds_pending(&self, hash: &BlockHash) -> bool { self.block_store.is_pending(hash) }
+
+    fn block_height(&self, hash: &BlockHash) -> Option<i64> {
+        // A storage read error is not a verdict about the block, so an
+        // unknown height is treated the same as "no metadata" — the caller
+        // handles both without the local below-horizon-floor update.
+        self.dag
+            .lookup(hash)
+            .ok()
+            .flatten()
+            .map(|metadata| metadata.block_number)
+    }
 
     fn bonded_in(&self, hash: &BlockHash) -> Option<HashSet<Validator>> {
         match self.dag.lookup(hash) {
@@ -615,11 +635,11 @@ async fn run_validation<T: TransportLayer + Send + Sync + 'static>(
                 super::ingest_state::WorkOutcome::Failed
             }
             (_, Ok(None)) => {
-                tracing::error!(
+                tracing::debug!(
                     hash = %PrettyPrinter::build_string_bytes(&hash),
                     "a dispatched block has no stored body"
                 );
-                super::ingest_state::WorkOutcome::Failed
+                super::ingest_state::WorkOutcome::BodyMissing
             }
             (_, Err(error)) => {
                 tracing::error!(

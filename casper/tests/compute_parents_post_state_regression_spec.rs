@@ -27,7 +27,6 @@ use models::rust::validator::Validator;
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::system_processes::BlockData;
-use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 
@@ -1044,7 +1043,7 @@ async fn concurrent_indexing_keeps_the_block_index_cache_within_its_bound() {
         ExternalServices::noop(),
     );
 
-    let state = Blake2b256Hash::new(b"state");
+    let state = runtime_manager.history_repo.root();
     let threads = 16;
     let blocks_per_thread = 2 * BLOCK_INDEX_CACHE_BOUND;
     let start = std::sync::Barrier::new(threads);

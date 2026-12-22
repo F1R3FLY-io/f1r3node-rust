@@ -15,11 +15,13 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::blocks::ingest::block_ingest::{IngestHandle, IngestPorts};
 use casper::rust::casper::{CasperShardConf, MultiParentCasper};
 use casper::rust::engine::block_approver_protocol::BlockApproverProtocol;
+use casper::rust::engine::casper_launch::CasperLaunchImpl;
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::running::Running;
 use casper::rust::errors::CasperError;
 use casper::rust::estimator::Estimator;
 use casper::rust::genesis::genesis::Genesis;
+use casper::rust::heartbeat_signal::{new_heartbeat_signal_ref, HeartbeatSignalRef};
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use casper::rust::validator_identity::ValidatorIdentity;
 use comm::rust::peer_node::{Endpoint, NodeIdentifier, PeerNode};
@@ -115,7 +117,13 @@ pub struct TestFixture {
 }
 
 impl TestFixture {
-    pub async fn new() -> Self {
+    pub async fn new() -> Self { Self::build(false).await }
+
+    /// A fixture whose genesis state lives in an RSpace scope no other test
+    /// shares, for tests that prune history.
+    pub async fn with_own_rspace() -> Self { Self::build(true).await }
+
+    async fn build(own_rspace: bool) -> Self {
         // Scala: val params @ (_, _, genesisParams) = GenesisBuilder.buildGenesisParameters()
         let mut genesis_builder = GenesisBuilder::new();
         let genesis_parameters_tuple =
@@ -123,10 +131,16 @@ impl TestFixture {
         let (_, _, genesis_params) = genesis_parameters_tuple.clone();
 
         // Scala: val context = GenesisBuilder.buildGenesis(params)
-        let context = genesis_builder
-            .build_genesis_with_parameters(Some(genesis_parameters_tuple.clone()))
-            .await
-            .expect("Failed to build genesis context");
+        let context = if own_rspace {
+            genesis_builder
+                .build_genesis_in_own_scope(genesis_parameters_tuple.clone())
+                .await
+        } else {
+            genesis_builder
+                .build_genesis_with_parameters(Some(genesis_parameters_tuple.clone()))
+                .await
+        }
+        .expect("Failed to build genesis context");
 
         // Scala: val genesis: BlockMessage = context.genesisBlock
         let genesis = context.genesis_block.clone();
@@ -610,8 +624,8 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         mergeable_channels_gc_depth_buffer: 10,
         enable_block_store_gc: false,
         enable_history_pruning: false,
-        enable_cold_gc_bookkeeping: false,
         enable_cold_gc_sweep: false,
+        enable_strict_missing_leaf: false,
         synchrony_recovery_stall_window: Duration::from_secs(60),
         synchrony_recovery_cooldown: Duration::from_secs(20),
         synchrony_recovery_max_bypasses: 2,
@@ -619,4 +633,100 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         synchrony_finalized_baseline_max_distance: 2048,
         max_user_deploys_per_block: 128,
     }
+}
+
+pub fn stored_approved_block(fixture: &TestFixture) {
+    fixture
+        .block_store
+        .put(fixture.genesis.block_hash.clone(), &fixture.genesis)
+        .expect("the approved block's body is stored");
+    fixture
+        .block_store
+        .put_approved_block(&ApprovedBlock {
+            candidate: fixture.approved_block_candidate.clone(),
+            sigs: vec![],
+            floor_seed: None,
+        })
+        .expect("the approved block is stored");
+}
+
+pub fn launcher(
+    fixture: &TestFixture,
+    rp_conf: RPConf,
+    engine_cell: Arc<EngineCell>,
+) -> CasperLaunchImpl<TransportLayerStub> {
+    launcher_with_heartbeat(
+        fixture,
+        rp_conf,
+        engine_cell,
+        new_heartbeat_signal_ref(),
+        false,
+    )
+}
+
+pub fn launcher_with_heartbeat(
+    fixture: &TestFixture,
+    rp_conf: RPConf,
+    engine_cell: Arc<EngineCell>,
+    heartbeat_signal: HeartbeatSignalRef,
+    deploy_wake: bool,
+) -> CasperLaunchImpl<TransportLayerStub> {
+    build_launcher(
+        fixture,
+        rp_conf,
+        engine_cell,
+        heartbeat_signal,
+        deploy_wake,
+        minimal_casper_conf(),
+    )
+}
+
+pub fn launcher_with_conf(
+    fixture: &TestFixture,
+    rp_conf: RPConf,
+    engine_cell: Arc<EngineCell>,
+    conf: casper::rust::casper_conf::CasperConf,
+) -> CasperLaunchImpl<TransportLayerStub> {
+    build_launcher(
+        fixture,
+        rp_conf,
+        engine_cell,
+        new_heartbeat_signal_ref(),
+        false,
+        conf,
+    )
+}
+
+fn build_launcher(
+    fixture: &TestFixture,
+    rp_conf: RPConf,
+    engine_cell: Arc<EngineCell>,
+    heartbeat_signal: HeartbeatSignalRef,
+    deploy_wake: bool,
+    conf: casper::rust::casper_conf::CasperConf,
+) -> CasperLaunchImpl<TransportLayerStub> {
+    CasperLaunchImpl::new(
+        fixture.transport_layer.clone(),
+        rp_conf,
+        fixture.connections_cell.clone(),
+        fixture.last_approved_block.clone(),
+        fixture.event_publisher.clone(),
+        engine_cell,
+        fixture.block_store.clone(),
+        fixture.block_dag_storage.clone(),
+        fixture.deploy_storage.clone(),
+        fixture.rejected_deploy_buffer.clone(),
+        fixture.rspace_state_manager.clone(),
+        fixture.runtime_manager.clone(),
+        fixture.estimator.clone(),
+        fixture.ingest.clone(),
+        conf,
+        true,
+        true,
+        heartbeat_signal,
+        false,
+        deploy_wake,
+        Vec::new(),
+        None,
+    )
 }

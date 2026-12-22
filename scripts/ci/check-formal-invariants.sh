@@ -155,7 +155,29 @@ run_rocq_checks() {
     reject_rocq_declarations node_observation
     reject_rocq_declarations node_authority
     reject_rocq_declarations heartbeat_wake
+    reject_rocq_declarations chain_quarantine
     reject_rocq_declarations node_observation/b11
+    reject_rocq_declarations cold_store_compression
+    reject_rocq_declarations dag_insert
+
+    build_rocq_project dag_insert DagInsert
+    check_assumptions dag_insert DagInsert 8 \
+        dag_insert_batch_rows_equivalent \
+        dag_insert_one_write_per_table \
+        dag_insert_one_commit_or_no_change \
+        dag_insert_history_equivalent \
+        dag_insert_separate_publication_order \
+        dag_insert_history_carriers_complete \
+        dag_insert_history_carriers_unique \
+        dag_insert_history_no_orphans
+
+    build_rocq_project chain_quarantine ChainQuarantine
+    check_assumptions chain_quarantine ChainQuarantine 14 \
+        in_range_exact decode_valid decode_sound decode_overflow \
+        decode_bad_count decode_non_integer decode_execution_failure \
+        adoption_ignores_local response_is_chain_value request_modes_agree \
+        failed_query_has_no_response approved_state_source read_preserves_state \
+        zero_preserved
 
     build_rocq_project heartbeat_wake HeartbeatWake
     check_assumptions heartbeat_wake HeartbeatWake 7 \
@@ -255,6 +277,15 @@ run_rocq_checks() {
     check_assumptions scope_trapped_gc ScopeTrappedGC 2 \
         rholang_scope_trapped_invariant \
         rholang_scope_trapped_sweep_safe
+
+    build_rocq_project cold_store_compression ColdStoreCompression
+    check_assumptions cold_store_compression ColdStoreCompression 16 \
+        canonical_roundtrip corrupt_frame_refused unknown_format_refused \
+        successful_compressed_read_verified physical_choice_preserves_state \
+        write_preserves_other_keys canonical_export_independent canonical_observer_independent \
+        changed_row_preserved different_value_preserved deletion_requires_matching_value \
+        stable_matching_row_deleted acquire_preserves_bounds release_preserves_bounds \
+        acquire_release_exact arbitrary_trace_preserves_bounds
 }
 
 if [[ "$run_tla" == true ]]; then

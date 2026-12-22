@@ -17,7 +17,8 @@ while IFS= read -r path; do
     mkdir -p "$base/$(dirname "$path")"
     cp "$ROOT/$path" "$base/$path"
 done < <(jq -r '[.artifacts|keys[]]+[.claims[]]+.build_inputs|unique[]' "$ROOT/$manifest")
-for path in .github/.gitattributes docs/.gitattributes formal/.gitattributes scripts/.gitattributes Cargo.lock Cargo.toml; do
+for path in .github/.gitattributes docs/.gitattributes formal/.gitattributes scripts/.gitattributes Cargo.lock Cargo.toml \
+    docs/casper/soak-cleanup-acceptance.json; do
     mkdir -p "$base/$(dirname "$path")"
     cp "$ROOT/$path" "$base/$path"
 done
@@ -44,8 +45,10 @@ while IFS= read -r path; do
     jq -n --arg path "$path" '{artifact:{path:$path,commit:"isolated-test-fixture"},status:"discharged",
         adapter:"isolated-test-fixture",claim:"isolated-test-fixture",evidence:{ref:"report.json"},waiver:null}' |
         bash "$cbc" record "$path" "$ledger" "$specification" '' "$claim" >/dev/null
-    bash "$cbc" acceptance-payload "$path" --claim-id "$claim" >"$TMP/payloads/$(basename "${ledger%.md}").json"
 done < <(jq -r '.artifacts|keys[]' "$manifest")
+inventory=docs/casper/soak-cleanup-acceptance.json
+name=soak-cleanup-set.json
+bash "$cbc" set-acceptance-payload "$inventory" >"$TMP/payloads/$name"
 cd "$ROOT"
 sign() {
     rm -f "$2.sig"
@@ -63,56 +66,48 @@ expect() {
     checks=$((checks + 1))
 }
 checks=0
-first="$(cd "$TMP/payloads" && ls ./*.json | head -1)"
-first="${first#./}"
+artifacts="$(jq '.artifacts|length' "$ROOT/$manifest")"
 expect 2 payloads-inside-worktree 'outside the worktree' kit "$base/docs" "$TMP/kit-a"
 expect 2 kit-inside-worktree 'outside the worktree' kit "$TMP/payloads" "$base/kit"
+mkdir "$TMP/empty"
+expect 2 missing-payload 'set payload is missing' kit "$TMP/empty" "$TMP/kit-b"
 cp -R "$TMP/payloads" "$TMP/filled"
-jq '.accepted_by="someone"' "$TMP/payloads/$first" >"$TMP/filled/$first"
-expect 2 filled-payload 'Not an unsigned approval' kit "$TMP/filled" "$TMP/kit-b"
-cp -R "$TMP/payloads" "$TMP/short"
-rm "$TMP/short/$first"
-expect 2 missing-payload 'the manifest covers' kit "$TMP/short" "$TMP/kit-c"
-mkdir "$TMP/duplicate"
-for index in $(seq 1 "$(jq '.artifacts|length' "$ROOT/$manifest")"); do
-    cp "$TMP/payloads/$first" "$TMP/duplicate/copy-$index.json"
-done
-expect 2 duplicate-payloads 'exactly once' kit "$TMP/duplicate" "$TMP/kit-d"
-expect 0 kit 'approvals for fixture' kit "$TMP/payloads" "$TMP/kit"
-[ "$(find "$TMP/kit" -name '*.json' | wc -l | tr -d ' ')" -eq "$(jq '.artifacts|length' "$ROOT/$manifest")" ]
-jq -e '.accepted_by=="fixture" and (.approval_ref|endswith("/pull/1"))' "$TMP/kit/$first" >/dev/null
-for approval in "$TMP/kit"/*.json; do sign "$TMP/fixture-key" "$approval"; done
+jq '.accepted_by="someone"' "$TMP/payloads/$name" >"$TMP/filled/$name"
+expect 2 filled-payload 'Not an unsigned approval' kit "$TMP/filled" "$TMP/kit-c"
+cp -R "$TMP/payloads" "$TMP/extra"
+printf '{}\n' >"$TMP/extra/other.json"
+expect 2 extra-payload 'more than the set payload' kit "$TMP/extra" "$TMP/kit-d"
+cp -R "$TMP/payloads" "$TMP/partial"
+jq '.manifest|=.[1:]' "$TMP/payloads/$name" >"$TMP/partial/$name"
+expect 2 partial-manifest 'Not the cleanup set approval' kit "$TMP/partial" "$TMP/kit-e"
+expect 0 kit 'One set approval for fixture' kit "$TMP/payloads" "$TMP/kit"
+[ "$(find "$TMP/kit" -name '*.json' | wc -l | tr -d ' ')" -eq 1 ]
+jq -e --argjson count "$artifacts" '.accepted_by=="fixture" and (.approval_ref|endswith("/pull/1")) and (.manifest|length)==$count' \
+    "$TMP/kit/$name" >/dev/null
+sign "$TMP/fixture-key" "$TMP/kit/$name"
 import() { bash "$import_script" --root "$base" --kit "$1" --payloads "$TMP/payloads"; }
 variant() {
     rm -rf "$TMP/variant"
     cp -R "$TMP/kit" "$TMP/variant"
 }
-variant; rm "$TMP/variant/$first.sig"
+variant; rm "$TMP/variant/$name.sig"
 expect 4 missing-signature 'Missing signature' import "$TMP/variant"
-variant; rm "$TMP/variant/$first" "$TMP/variant/$first.sig"
+variant; rm "$TMP/variant/$name" "$TMP/variant/$name.sig"
 expect 4 missing-approval 'Missing approval' import "$TMP/variant"
-variant; cp "$TMP/variant/$first" "$TMP/variant/extra.json"
-expect 4 extra-approval 'without an unsigned payload' import "$TMP/variant"
-variant; jq '.claim_set_sha256="0000"' "$TMP/kit/$first" >"$TMP/variant/$first"; sign "$TMP/fixture-key" "$TMP/variant/$first"
+variant; cp "$TMP/variant/$name" "$TMP/variant/extra.json"
+expect 4 extra-approval 'other than the set approval' import "$TMP/variant"
+variant; jq '.inventory_sha256="0000"' "$TMP/kit/$name" >"$TMP/variant/$name"; sign "$TMP/fixture-key" "$TMP/variant/$name"
 expect 4 changed-approval 'differs from its unsigned payload' import "$TMP/variant"
-variant; jq '.accepted_by="reviewer"' "$TMP/kit/$first" >"$TMP/variant/$first"; sign "$TMP/other-key" "$TMP/variant/$first"
-expect 4 mixed-signers 'do not share one signer' import "$TMP/variant"
-variant; sign "$TMP/other-key" "$TMP/variant/$first"
+variant; jq '.accepted_by="reviewer"' "$TMP/kit/$name" >"$TMP/variant/$name"; sign "$TMP/fixture-key" "$TMP/variant/$name"
+expect 4 wrong-principal 'does not verify' import "$TMP/variant"
+variant; sign "$TMP/other-key" "$TMP/variant/$name"
 expect 4 wrong-key 'does not verify' import "$TMP/variant"
-mkdir "$TMP/duplicate-kit"
-for unsigned in "$TMP/duplicate"/*.json; do
-    jq '.accepted_by="fixture"|.approved_at="2026-01-01T00:00:00Z"|.approval_ref="https://github.com/F1R3FLY-io/f1r3node-rust/pull/1"' \
-        "$unsigned" >"$TMP/duplicate-kit/$(basename "$unsigned")"
-    sign "$TMP/fixture-key" "$TMP/duplicate-kit/$(basename "$unsigned")"
-done
-expect 4 duplicate-artifacts 'exactly once' \
-    bash "$import_script" --root "$base" --kit "$TMP/duplicate-kit" --payloads "$TMP/duplicate"
-last="$(cd "$TMP/payloads" && ls ./*.json | tail -1)"
-stale="$(jq -r .artifact "$TMP/payloads/${last#./}")"
+stale="$(jq -r '.manifest[-1].artifact' "$TMP/payloads/$name")"
 cp "$base/$stale" "$TMP/stale-original"
 printf '\n' >>"$base/$stale"
 expect 4 stale-binding 'no longer binds' import "$TMP/kit"
 cp "$TMP/stale-original" "$base/$stale"
-[ -z "$(find "$base/docs/casper/cbc-evidence" -name '*.acceptance.json' -print -quit)" ]
+[ -z "$(find "$base/docs/casper" -name '*.acceptance.json' -print -quit)" ]
 expect 0 import '"status":"accepted"' import "$TMP/kit"
+[ "$(find "$base/docs/casper/soak-cleanup-acceptance.json.approvals" -name '*.acceptance.json' | wc -l | tr -d ' ')" -eq 1 ]
 printf 'Cleanup signing: %s kit and import controls passed.\n' "$checks"

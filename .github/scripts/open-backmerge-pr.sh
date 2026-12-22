@@ -4,7 +4,7 @@
 #
 #   master -> dev            `just backmerge`, branch backmerge/master-<sha>
 #   ca-release -> ca-canary  `just ca-backmerge`, branch backmerge/ca-release-<sha>
-#   dev -> ca-canary         `just ca-sync`, branch ca/sync-dev-<sha>, the dev sync
+#   dev -> ca-canary         `just ca-sync`, branch ca/sync-dev-<sha>, a child of dev with the same tree
 #
 # BACKMERGE_SOURCE and BACKMERGE_TARGET select the back-merge. They default to
 # master and dev, and any other pair is refused. The ca-release -> ca-canary
@@ -112,19 +112,40 @@ count="$(git rev-list --count "$remote/$target_branch..$sha")"
 # commit, also a concurrent one, then fails at branch creation instead of
 # opening a second pull request.
 branch="$prefix$source_branch-${sha:0:12}"
-if ! gh api "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$sha" >/dev/null; then
+head_sha="$sha"
+if [ "$kind" = sync ]; then
+	tree="$(git rev-parse "$sha^{tree}")"
+	head_sha="$(gh api "repos/$repo/git/commits" -f "message=chore(ci): sync dev $sha into ca-canary" \
+		-f "tree=$tree" -f "parents[]=$sha" |
+		jq -er --arg parent "$sha" --arg tree "$tree" '
+			select(.tree.sha == $tree and [.parents[].sha] == [$parent]) |
+			.sha | select(. != $parent and test("^[0-9a-f]{40}$"))')" ||
+		{ echo "ERROR: could not create a distinct sync commit with the dev tree." >&2; exit 1; }
+fi
+if ! gh api "repos/$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$head_sha" >/dev/null; then
 	echo "ERROR: $branch was not created. If the branch exists, a $kind of this $source_branch commit is already in progress." >&2
 	exit 1
 fi
-echo "Created $branch at ${sha:0:9} ($remote/$source_branch, $count commits not on $target_branch)."
+echo "Created $branch at ${head_sha:0:9} ($remote/$source_branch, $count commits not on $target_branch)."
 
-if ! gh pr create --repo "$repo" --base "$target_branch" --head "$branch" ${labels[@]+"${labels[@]}"} \
+if ! pr_url="$(gh pr create --repo "$repo" --base "$target_branch" --head "$branch" ${labels[@]+"${labels[@]}"} \
 	--title "$title $source_branch into $target_branch ($stamp)" \
 	--body "Merges \`$source_branch\` at \`${sha:0:9}\` into \`$target_branch\` ($count commits).
 
-This pull request comes from the temporary branch \`$branch\`, $creator. GitHub deletes \`$branch\` after the merge. Merge it with a merge commit, not a squash or a rebase, so that \`$target_branch\` keeps the \`$source_branch\` history.$review"; then
+This pull request comes from the temporary branch \`$branch\`, $creator. GitHub deletes \`$branch\` after the merge. Merge it with a merge commit, not a squash or a rebase, so that \`$target_branch\` keeps the \`$source_branch\` history.$review")"; then
 	echo "ERROR: the pull request was not opened. Deleting $branch." >&2
 	gh api -X DELETE "repos/$repo/git/refs/heads/$branch" >/dev/null ||
 		echo "WARNING: delete $branch by hand." >&2
 	exit 1
+fi
+
+pr_url="$(printf '%s\n' "$pr_url" | tail -n 1)"
+echo "$pr_url"
+
+if ! [[ "$pr_url" =~ ^https://github\.com/"$repo"/pull/[1-9][0-9]*$ ]]; then
+	echo "WARNING: gh did not print the pull request URL. Comment '@Mergifyio update' on the $branch pull request." >&2
+elif gh pr comment "$pr_url" --body "@Mergifyio update"; then
+	echo "Asked Mergify to merge $target_branch into $branch."
+else
+	echo "WARNING: Mergify was not asked to update $branch. Comment '@Mergifyio update' on $pr_url." >&2
 fi

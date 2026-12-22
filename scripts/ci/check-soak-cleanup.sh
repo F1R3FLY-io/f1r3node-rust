@@ -31,6 +31,7 @@ root="$(pwd -P)"
 revision="$(git rev-parse HEAD)"
 [ -z "$control" ] || [ "$control" = "$revision" ] || reject 'The control checkout has a different revision.'
 manifest=docs/casper/soak-cleanup.json
+inventory=docs/casper/soak-cleanup-acceptance.json
 claim=CLAIM-SOAK-CLEANUP-001
 cbc=scripts/cbc.sh
 hash() {
@@ -48,6 +49,10 @@ local_file() {
     [ -f "$1" ] || reject "A cleanup input is missing: $1"
 }
 local_file "$manifest"
+local_file "$inventory"
+[ "$(jq -cS '{schema,artifacts:(.artifacts|map_values(sort))}' "$inventory")" = \
+  "$(jq -cS --arg claim "$claim" '{schema:"cbc-acceptance-inventory/v1",artifacts:(.artifacts|map_values([$claim]))}' "$manifest")" ] ||
+    reject 'The cleanup acceptance inventory differs from the cleanup manifest.'
 jq -e '.schema=="soak-cleanup/v1" and (.artifacts|type=="object") and (.claims|type=="object") and (.build_inputs|type=="array")' "$manifest" >/dev/null
 for required in "$manifest" scripts/ci/check-soak-cleanup.sh scripts/run-merge-recovery-soak.sh \
     scripts/cbc.sh scripts/cbc-runtime.lock.json scripts/ci/install-cbc-runtime.sh \
@@ -61,14 +66,18 @@ closure="$(bash scripts/ci/soak-cleanup-lock-closure.sh --digest)" || reject 'Th
 rows="$(mktemp)"
 trap 'rm -f "$rows"' EXIT
 checked="|"
+mapfile -t artifacts < <(jq -r '.artifacts|keys[]' "$manifest")
+statuses="$(bash "$cbc" status --batch --json "${artifacts[@]}")"
+[ "$(jq -c 'map(.path)' <<<"$statuses")" = "$(jq -c '[.artifacts|keys[]]' "$manifest")" ] || reject 'The cleanup status batch differs from the manifest.'
 while IFS= read -r path; do
     local_file "$path"
-    policy="$(git check-attr cbc cbc-acceptance -- "$path")"
+    policy="$(git check-attr cbc cbc-acceptance cbc-acceptance-set -- "$path")"
     printf '%s\n' "$policy" | grep -q ': cbc: mandatory$' || reject "Cleanup verification is not mandatory: $path"
     printf '%s\n' "$policy" | grep -q ': cbc-acceptance: required$' || reject "Cleanup acceptance is not required: $path"
+    printf '%s\n' "$policy" | grep -qxF "$path: cbc-acceptance-set: $inventory" || reject "Cleanup acceptance does not use the set inventory: $path"
     ledger="$(bash "$cbc" attributes evidence-path "$path")"
     local_file "$ledger"
-    status="$(bash "$cbc" status "$path" --json)"
+    status="$(jq -c --arg path "$path" '.[]|select(.path==$path)' <<<"$statuses")"
     expected="$(jq -c --arg path "$path" '.artifacts[$path]|sort' "$manifest")"
     actual="$(jq -c '.claim_ids|sort' "${ledger%.md}.claims.json")"
     [ "$expected" = "$actual" ] || reject "The declared cleanup claims differ: $path"

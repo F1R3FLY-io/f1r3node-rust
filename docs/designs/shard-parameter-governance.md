@@ -66,7 +66,7 @@ The [glossary](../Glossary.md) defines each term. This list gives the short mean
 
 These facts come from `dev` at `5c604ba25`.
 
-1. **Adoption at startup.** All three paths that construct a running Casper instance call `hash_set_casper` in `casper/src/rust/casper.rs`. That function reads two getters of the proof-of-stake contract on the post-state of the approved block: `getFaultToleranceThresholdPpm` and `getConsensusParameters`. It always replaces the local values with the on-chain values.
+1. **Adoption at startup.** All three paths that construct a running Casper instance call `hash_set_casper` in `casper/src/rust/casper.rs`. That function reads two getters of the proof-of-stake contract on the post-state of the node's last finalized block: `getFaultToleranceThresholdPpm` and `getConsensusParameters`. It always replaces the local values with the on-chain values.
    - A missing or out-of-range value stops the node.
    - The Rocq lemma `FtProvenance.reconcile_agrees_on_onchain` states the result: `reconcile(local, onchain) = onchain`.
 2. **The adopted values are fixed.** `casper/src/main/resources/PoS.rhox` puts the values into the contract at genesis as macro parameters. The contract has no method that changes them. Its comment says "Immutable until an on-chain parameter-upgrade mechanism exists."
@@ -105,7 +105,7 @@ The class column is a proposal. The review in section 13 confirms each row.
 | Fault-tolerance threshold (ppm) | `getFaultToleranceThresholdPpm` | Finalized floor, finality decision | Governed | Mechanism |
 | Maximum parent depth | `getConsensusParameters` | Parent-spread validity, citability horizon, history and mergeable-channel GC horizon | Governed | Mechanism (`DagMedium`) |
 | Epoch length | `getConsensusParameters` | Slash authorization, neglect | Governed | Mechanism |
-| Quarantine length | Proof-of-stake contract at genesis | Withdrawal rules in the contract | Governed | Mechanism |
+| Quarantine length | `getConsensusParameters` | Withdrawal rules in the contract and epoch API reporting | Governed | Mechanism |
 | Bond minimum and bond maximum | Proof-of-stake contract at genesis | Bond method in the contract | Governed | Mechanism |
 | Number of active validators | Proof-of-stake contract at genesis | Validator rotation in the contract | Governed | Mechanism |
 | Cooperative multi-signature keys and quorum | `MultiSigSystemVault` at genesis | Vault transfers | Governed, if the review keeps this vault | Neutral (execution) |

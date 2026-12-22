@@ -38,6 +38,7 @@ cat >"$TMP/bin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
 if [ "${GH_FAIL_PR_CREATE:-0}" = 1 ] && [ "$1 $2" = "pr create" ]; then exit 1; fi
+if [ "$1 $2" = "pr list" ] && [ -n "${GH_OPENED_URL:-}" ]; then printf '%s\n' "$GH_OPENED_URL"; fi
 if [ "$1 $2" = "pr view" ]; then
 	[ -f "$GH_CLOSING/$3" ] || exit 0
 	[ "$(cat "$GH_CLOSING/$3")" != fail ] || exit 1
@@ -67,8 +68,8 @@ out="$(run_tool)"
 [[ "$out" == *"Created promote/20261009-0945 at ${dev_sha:0:9}"* ]] || fail "the promote branch was not reported: $out"
 grep -Fxq "api repos/example/repo/git/refs -f ref=refs/heads/promote/20261009-0945 -f sha=$dev_sha" "$TMP/gh.log" ||
 	fail "the promote branch was not created at the dev commit: $(cat "$TMP/gh.log")"
-grep -q '^pr create --repo example/repo --base master --head promote/20261009-0945 ' "$TMP/gh.log" ||
-	fail "the pull request was not opened from the promote branch to master: $(cat "$TMP/gh.log")"
+grep -q '^pr create --repo example/repo --base master --head promote/20261009-0945 --label ci-heavy ' "$TMP/gh.log" ||
+	fail "the pull request was not opened from the promote branch to master with ci-heavy: $(cat "$TMP/gh.log")"
 grep -Fq '@Mergifyio queue' "$TMP/gh.log" || fail 'the promotion does not explain the explicit merge request'
 if grep -q -- '--head dev' "$TMP/gh.log"; then
 	fail "the pull request used dev as its head branch"
@@ -112,6 +113,17 @@ if (cd "$TMP/work" && PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log" GH_FAIL_PR_CREA
 fi
 grep -Fxq "api -X DELETE repos/example/repo/git/refs/heads/promote/20261009-094501" "$TMP/gh.log" ||
 	fail "a failed pull request creation did not delete the promote branch: $(cat "$TMP/gh.log")"
+
+: >"$TMP/gh.log"
+(cd "$TMP/work" && PATH="$TMP/bin:$PATH" GH_LOG="$TMP/gh.log" GH_FAIL_PR_CREATE=1 \
+	GH_OPENED_URL=https://github.com/example/repo/pull/77 PROMOTE_REPOSITORY=example/repo \
+	PROMOTE_TIMESTAMP=20261009-094502 bash "$TOOL") >/dev/null 2>"$TMP/err" ||
+	fail "a pull request that opened before a gh error failed the command: $(cat "$TMP/err")"
+if grep -q '^api -X DELETE' "$TMP/gh.log"; then
+	fail "a pull request that opened before a gh error lost its promote branch: $(cat "$TMP/gh.log")"
+fi
+grep -Fxq "pr edit https://github.com/example/repo/pull/77 --repo example/repo --add-label ci-heavy" "$TMP/gh.log" ||
+	fail "a pull request that opened before a gh error did not get the ci-heavy label: $(cat "$TMP/gh.log")"
 
 merge_into_seed "Merge pull request #11 from example/topic-11"
 merge_into_seed "Merge branch 'dev' into topic-12"
@@ -173,7 +185,7 @@ grep -Fq 'Close their issues by hand after the merge: PR #14.' "$TMP/gh.log" ||
 	fail "the body does not name the unreadable pull request: $(cat "$TMP/gh.log")"
 grep -Fq 'the closing issues of PR #14 could not be read' "$TMP/err" ||
 	fail "the unreadable pull request was not reported: $(cat "$TMP/err")"
-grep -q '^pr create --repo example/repo --base master --head promote/20261009-094504 ' "$TMP/gh.log" ||
+grep -q '^pr create --repo example/repo --base master --head promote/20261009-094504 --label ci-heavy ' "$TMP/gh.log" ||
 	fail "the promotion with closing issues was not opened: $(cat "$TMP/gh.log")"
 
 run_ca_tool() {
@@ -199,8 +211,8 @@ out="$(run_ca_tool 20261020-1201)"
 	fail "the ca-release promote branch was not reported: $out"
 grep -Fxq "api repos/example/repo/git/refs -f ref=refs/heads/promote/ca-release-20261020-1201 -f sha=$canary_sha" "$TMP/gh.log" ||
 	fail "the ca-release promote branch was not created at the ca-canary commit: $(cat "$TMP/gh.log")"
-grep -q '^pr create --repo example/repo --base ca-release --head promote/ca-release-20261020-1201 --title Promote ca-canary to ca-release (20261020-1201) ' "$TMP/gh.log" ||
-	fail "the pull request was not opened from the promote branch to ca-release: $(cat "$TMP/gh.log")"
+grep -q '^pr create --repo example/repo --base ca-release --head promote/ca-release-20261020-1201 --label ci-heavy --title Promote ca-canary to ca-release (20261020-1201) ' "$TMP/gh.log" ||
+	fail "the pull request was not opened from the promote branch to ca-release with ci-heavy: $(cat "$TMP/gh.log")"
 grep -Fq 'created by `just ca-promote`.' "$TMP/gh.log" ||
 	fail "the just ca-promote body does not name just ca-promote: $(cat "$TMP/gh.log")"
 grep -Fq '@Mergifyio queue' "$TMP/gh.log" || fail 'the release promotion does not explain the explicit merge request'
@@ -229,4 +241,4 @@ for pair in master:dev dev:ca-release ca-canary:master ca-release:ca-canary; do
 	[[ ! -s "$TMP/gh.log" ]] || fail "the promotion pair $pair still called gh: $(cat "$TMP/gh.log")"
 done
 
-printf 'PASS: just promote opens the master pull request from a promote/* branch at the dev commit, just ca-promote opens the ca-release pull request from a promote/ca-release-* branch at the ca-canary commit, other branch pairs are refused, names the user who started the workflow, deletes the branch when the pull request fails, lists each issue that the promoted pull requests close once in the master promotion, ignores closing keywords in code blocks, HTML comments, and inline code, names a pull request whose issues it cannot read, and lists no issues in the ca-release promotion.\n'
+printf 'PASS: just promote opens the master pull request from a promote/* branch at the dev commit, just ca-promote opens the ca-release pull request from a promote/ca-release-* branch at the ca-canary commit, other branch pairs are refused, names the user who started the workflow, deletes the branch when the pull request fails, keeps the branch and labels the pull request when gh fails after it opens, lists each issue that the promoted pull requests close once in the master promotion, ignores closing keywords in code blocks, HTML comments, and inline code, names a pull request whose issues it cannot read, and lists no issues in the ca-release promotion.\n'

@@ -149,7 +149,17 @@ where
         let mut work = SearchWork::default();
         for receive in receives {
             for (pattern_size, (count, size)) in receive.pattern_sizes.iter().zip(totals) {
-                work += SearchWork::of(*count, *size, *pattern_size, receive.guard_size, 1);
+                work += SearchWork::of(*count, *size, *pattern_size, 1);
+            }
+            if let Some(guard) = receive.guard_size {
+                // A `where`-guarded receive's DFS evaluates the guard once
+                // per combination of per-channel data in the worst case,
+                // so price for the product, not the sum (plan §7.12 /
+                // fix for #1049). Saturating u64 math guards against
+                // overflow on pathological joins.
+                let combinations = SearchWork::combinations_of(totals.iter().map(|(c, _)| c));
+                let total_size = SearchWork::total_size_of(totals.iter().map(|(_, s)| s));
+                work += SearchWork::of_guard(combinations, total_size, guard, 1);
             }
         }
         work

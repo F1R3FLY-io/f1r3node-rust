@@ -347,7 +347,7 @@ mod http_deploy_validation {
         let web = app_state(EngineCell::init()).web_api;
         let mut request = signed_request();
         request.data.parameters[0].name = "invalid:name".into();
-        let error = web.deploy(request).await.unwrap_err();
+        let error = web.deploy(request, None).await.unwrap_err();
         assert!(error.downcast_ref::<DeployValidationError>().is_some());
         assert!(error.to_string().contains("Invalid deploy parameters"));
     }

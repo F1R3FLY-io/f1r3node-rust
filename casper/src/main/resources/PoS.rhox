@@ -317,7 +317,7 @@ in {
               // local configuration. Immutable until an on-chain
               // parameter-upgrade mechanism exists.
               contract PoS(@"getConsensusParameters", returnCh) = {
-                returnCh!(($$maxParentDepth$$, $$deployLifespan$$, $$minPhloPrice$$n, $$epochLength$$, $$maxPhloLimit$$))
+                returnCh!(($$maxParentDepth$$, $$deployLifespan$$, $$minPhloPrice$$n, $$epochLength$$, $$maxPhloLimit$$, $$quarantineLength$$))
               } |
               contract PoS(@"posVaultTransfer", @targetAddress, @amount, @deployerID, @transferRet) = {
                 // human transfer would just use this method
@@ -814,10 +814,16 @@ in {
         new availableValidatorsCh,
             isAvailable, pksCh
         in {
-          @ListOps!("map", allBonds, *fst, *pksCh) |
-          for (@pks <- pksCh) {
-            // TODO: Randomly select 100 active validators once we have on-chain randomness
-            returnCh!(pks.take($$numberOfActiveValidators$$).toSet())
+          @ListOps!("filter", allBonds, *isAvailable, *availableValidatorsCh) |
+          contract isAvailable(@(_, stake), resultCh) = {
+            resultCh!(stake > 0n)
+          } |
+          for (@availableBonds <- availableValidatorsCh) {
+            @ListOps!("map", availableBonds, *fst, *pksCh) |
+            for (@pks <- pksCh) {
+              // TODO: Randomly select 100 active validators once we have on-chain randomness
+              returnCh!(pks.take($$numberOfActiveValidators$$).toSet())
+            }
           }
         }
       }

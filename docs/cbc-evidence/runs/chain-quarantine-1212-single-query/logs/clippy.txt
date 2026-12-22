@@ -1,0 +1,7 @@
+[test-lock] attempting to acquire /tmp/f1r3node-pre-push.lock.d
+[test-lock] waiting for holder pid 4 (pid=4 host=fedora repo=/home/matania/Desktop/rho-calculus/pr1212-recovery acquired=2026-12-01T06:36:18Z )
+[test-lock] still waiting... (60s elapsed, holder pid 4)
+[test-lock] still waiting... (120s elapsed, holder pid 4)
+[test-lock] acquired after 170s
+    Checking casper v0.1.0 (/home/matania/Desktop/rho-calculus/pr1212-recovery/casper)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 30.15s

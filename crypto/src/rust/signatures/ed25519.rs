@@ -1,5 +1,4 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use rand_core::OsRng;
 
 use super::signatures_alg::SignaturesAlg;
 use crate::rust::private_key::PrivateKey;
@@ -44,9 +43,11 @@ impl SignaturesAlg for Ed25519 {
     }
 
     fn new_key_pair(&self) -> (PrivateKey, PublicKey) {
-        let mut csprng = OsRng;
+        let mut secret = [0u8; 32];
+        getrandom::getrandom(&mut secret)
+            .expect("Operating system random source must be available");
 
-        let signing_key = SigningKey::generate(&mut csprng);
+        let signing_key = SigningKey::from_bytes(&secret);
         let public_key = signing_key.verifying_key();
 
         let private_key = PrivateKey::from_bytes(&signing_key.to_bytes());

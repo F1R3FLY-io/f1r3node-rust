@@ -1,0 +1,64 @@
+`fn_call_width` cannot have a value that exceeds `max_width`. `fn_call_width` will be set to the same value as `max_width`
+`attr_fn_like_width` cannot have a value that exceeds `max_width`. `attr_fn_like_width` will be set to the same value as `max_width`
+`array_width` cannot have a value that exceeds `max_width`. `array_width` will be set to the same value as `max_width`
+`fn_call_width` cannot have a value that exceeds `max_width`. `fn_call_width` will be set to the same value as `max_width`
+`attr_fn_like_width` cannot have a value that exceeds `max_width`. `attr_fn_like_width` will be set to the same value as `max_width`
+`array_width` cannot have a value that exceeds `max_width`. `array_width` will be set to the same value as `max_width`
+[test-lock] attempting to acquire /tmp/f1r3node-pre-push.lock.d
+[test-lock] acquired
+   Compiling casper v0.1.0 (/home/matania/Desktop/rho-calculus/pr1212-recovery/casper)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 15s
+     Running unittests src/lib.rs (/home/matania/Desktop/rho-calculus/f1r3node-rust/target/debug/deps/casper-1d39dce44b67fee0)
+
+running 4 tests
+test rust::rholang::runtime::tests::quarantine_length_rejects_malformed_fields ... ok
+test rust::rholang::runtime::tests::quarantine_length_rejects_integer_overflow ... ok
+test rust::rholang::runtime::tests::quarantine_length_preserves_the_existing_integer_domain ... ok
+test rust::rholang::runtime::tests::quarantine_length_rejects_integer_with_parallel_terms ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 837 filtered out; finished in 0.01s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.25s
+     Running unittests src/lib.rs (/home/matania/Desktop/rho-calculus/f1r3node-rust/target/debug/deps/casper-1d39dce44b67fee0)
+
+running 1 test
+test rust::rholang::runtime::tests::consensus_parameters_rejects_malformed_tuple_and_preserves_legacy_absence ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 840 filtered out; finished in 0.01s
+
+   Compiling casper v0.1.0 (/home/matania/Desktop/rho-calculus/pr1212-recovery/casper)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 14s
+     Running tests/mod.rs (/home/matania/Desktop/rho-calculus/f1r3node-rust/target/debug/deps/mod-15c2cff73153d116)
+
+running 5 tests
+test util::rholang::runtime_manager_test::consensus_parameters_round_trip_through_genesis ... ok
+test util::rholang::runtime_manager_test::consensus_parameters_read_rejects_a_non_positive_phlo_cap ... ok
+test util::rholang::runtime_manager_test::consensus_parameters_preserve_a_zero_quarantine_length ... ok
+test util::rholang::runtime_manager_test::consensus_parameters_read_rejects_out_of_range_values ... ok
+test util::rholang::runtime_manager_test::consensus_parameters_are_adopted_from_chain_over_local_config ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 1255 filtered out; finished in 48.50s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.82s
+     Running tests/mod.rs (/home/matania/Desktop/rho-calculus/f1r3node-rust/target/debug/deps/mod-15c2cff73153d116)
+
+running 1 test
+{"timestamp":"2026-12-01T06:42:03.535128Z","level":"WARN","message":"Block Block #0 (b0d53ceef2...) with empty parents (supposedly genesis) sender is empty.","target":"block_storage::rust::dag::block_dag_key_value_storage","filename":"block-storage/src/rust/dag/block_dag_key_value_storage.rs","line_number":2189}
+{"timestamp":"2026-12-01T06:42:03.889346Z","level":"ERROR","message":"play_exploratory_par failed","error":"ReduceError(\"Division by zero\")","strict":false,"target":"casper::rust::rholang::runtime","filename":"casper/src/rust/rholang/runtime.rs","line_number":1194}
+{"timestamp":"2026-12-01T06:42:03.968682Z","level":"ERROR","message":"play_exploratory_par failed","error":"ReduceError(\"Division by zero\")","strict":true,"target":"casper::rust::rholang::runtime","filename":"casper/src/rust/rholang/runtime.rs","line_number":1194}
+test util::rholang::runtime_manager_test::strict_exploratory_query_propagates_execution_failure ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1259 filtered out; finished in 24.25s
+
+   Compiling casper v0.1.0 (/home/matania/Desktop/rho-calculus/pr1212-recovery/casper)
+   Compiling node v0.4.46 (/home/matania/Desktop/rho-calculus/pr1212-recovery/node)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 07s
+     Running tests/epoch_spec.rs (/home/matania/Desktop/rho-calculus/f1r3node-rust/target/debug/deps/epoch_spec-337bf70063b8cb7b)
+
+running 3 tests
+test epoch_preserves_a_zero_chain_quarantine_length ... ok
+test epoch_reports_chain_parameters_for_finalized_and_explicit_blocks ... ok
+test epoch_is_independent_of_local_quarantine_settings ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+

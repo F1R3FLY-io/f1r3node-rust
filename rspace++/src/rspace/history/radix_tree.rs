@@ -1,6 +1,6 @@
 // See rspace/src/main/scala/coop/rchain/rspace/history/RadixTree.scala
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use dashmap::DashMap;
@@ -12,7 +12,7 @@ use shared::rust::{Byte, ByteVector};
 
 use super::history_action::{DeleteAction, HistoryAction, InsertAction};
 use crate::rspace::errors::RadixTreeError;
-use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+use crate::rspace::hashing::blake2b256_hash::{Blake2b256Hash, LENGTH as HASH_LENGTH};
 use crate::rspace::history::history_action::HistoryActionTrait;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -304,30 +304,74 @@ fn byte_to_int(b: u8) -> usize { b as usize & 0xff }
  * @param leafPrefixes Leaf prefixes
  * @param leafValues Leaf values (it's pointer for data in datastore)
  */
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ExportData {
     pub node_prefixes: Vec<ByteVector>,
     pub node_keys: Vec<ByteVector>,
     pub node_values: Vec<ByteVector>,
     pub leaf_prefixes: Vec<ByteVector>,
     pub leaf_values: Vec<ByteVector>,
+    pub leaf_data: Vec<Option<ByteVector>>,
+    pub page_take: Option<i32>,
 }
 
-impl ExportData {
-    fn new(
-        node_prefixes: Vec<ByteVector>,
-        node_keys: Vec<ByteVector>,
-        node_values: Vec<ByteVector>,
-        leaf_prefixes: Vec<ByteVector>,
-        leaf_values: Vec<ByteVector>,
-    ) -> Self {
-        ExportData {
-            node_prefixes,
-            node_keys,
-            node_values,
-            leaf_prefixes,
-            leaf_values,
+pub type LeafDataReader<'a> =
+    Box<dyn FnMut(&[ByteVector]) -> Result<Vec<Option<ByteVector>>, RadixTreeError> + 'a>;
+
+pub struct ExportByteLimit<'a> {
+    pub max_bytes: u64,
+    pub item_overhead: u64,
+    pub read_leaf_data: LeafDataReader<'a>,
+}
+
+struct PageBudget<'a> {
+    limit: ExportByteLimit<'a>,
+    seen: HashSet<(ByteVector, bool)>,
+    bytes: u64,
+    nodes: Vec<(ByteVector, usize)>,
+}
+
+impl PageBudget<'_> {
+    fn item_cost(&mut self, key: &ByteVector, is_leaf: bool, value: Option<&ByteVector>) -> u64 {
+        match value {
+            Some(value) if self.seen.insert((key.clone(), is_leaf)) => {
+                value.len() as u64 + self.limit.item_overhead
+            }
+            _ => 0,
         }
+    }
+
+    fn read_pending_leaves(&mut self, exp_data: &mut ExportData) -> Result<u64, RadixTreeError> {
+        let keys = &exp_data.leaf_values[exp_data.leaf_data.len()..];
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        let values = (self.limit.read_leaf_data)(keys)?;
+        if values.len() != keys.len() {
+            return Err(RadixTreeError::KeyNotFound(format!(
+                "Export error: {} data values read for {} leaves.",
+                values.len(),
+                keys.len()
+            )));
+        }
+        let cost = keys
+            .iter()
+            .zip(values.iter())
+            .map(|(key, value)| self.item_cost(key, true, value.as_ref()))
+            .sum();
+        exp_data.leaf_data.extend(values);
+        Ok(cost)
+    }
+
+    fn cut(&self, exp_data: &mut ExportData, keep: usize) -> ByteVector {
+        let (prefix, leaves) = self.nodes[keep - 1].clone();
+        exp_data.node_prefixes.truncate(keep);
+        exp_data.node_keys.truncate(keep);
+        exp_data.node_values.truncate(keep);
+        exp_data.leaf_prefixes.truncate(leaves);
+        exp_data.leaf_values.truncate(leaves);
+        exp_data.leaf_data.truncate(leaves);
+        prefix
     }
 }
 
@@ -372,6 +416,70 @@ pub fn sequential_export(
     get_node_data_from_store: Arc<dyn Fn(&ByteVector) -> Option<ByteVector>>,
     settings: ExportDataSettings,
 ) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
+    sequential_export_with_lookup(
+        root_hash,
+        last_prefix,
+        skip_size,
+        take_size,
+        |key| Ok(get_node_data_from_store(key)),
+        settings,
+    )
+}
+
+pub(crate) fn sequential_export_with_lookup(
+    root_hash: ByteVector,
+    last_prefix: Option<ByteVector>,
+    skip_size: i32,
+    take_size: i32,
+    get_node_data_from_store: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
+    settings: ExportDataSettings,
+) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
+    export_pages(
+        root_hash,
+        last_prefix,
+        skip_size,
+        take_size,
+        get_node_data_from_store,
+        settings,
+        None,
+    )
+}
+
+pub fn sequential_export_within(
+    root_hash: ByteVector,
+    last_prefix: Option<ByteVector>,
+    skip_size: i32,
+    take_size: i32,
+    get_node_data_from_store: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
+    settings: ExportDataSettings,
+    limit: ExportByteLimit<'_>,
+) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
+    let settings = ExportDataSettings {
+        flag_node_keys: true,
+        flag_node_values: true,
+        flag_leaf_values: true,
+        ..settings
+    };
+    export_pages(
+        root_hash,
+        last_prefix,
+        skip_size,
+        take_size,
+        get_node_data_from_store,
+        settings,
+        Some(limit),
+    )
+}
+
+fn export_pages(
+    root_hash: ByteVector,
+    last_prefix: Option<ByteVector>,
+    skip_size: i32,
+    take_size: i32,
+    get_node_data_from_store: impl Fn(&ByteVector) -> Result<Option<ByteVector>, RadixTreeError>,
+    settings: ExportDataSettings,
+    limit: Option<ExportByteLimit<'_>>,
+) -> Result<(ExportData, Option<ByteVector>), RadixTreeError> {
     struct NodeData {
         prefix: ByteVector,
         decoded: Node,
@@ -382,10 +490,25 @@ pub fn sequential_export(
         panic!("Export error: invalid initial conditions (skipSize, takeSize)==(0,0).")
     }
 
-    let mut exp_data = ExportData::new(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if root_hash.len() != HASH_LENGTH as usize {
+        return Err(RadixTreeError::PrefixError(format!(
+            "RSpace export root must be {HASH_LENGTH} bytes, got {}",
+            root_hash.len()
+        )));
+    }
 
-    let Some(root_node_ser) = get_node_data_from_store(&root_hash) else {
-        return Ok((exp_data, None));
+    let mut exp_data = ExportData::default();
+    let mut budget = limit.map(|limit| PageBudget {
+        limit,
+        seen: HashSet::new(),
+        bytes: 0,
+        nodes: Vec::new(),
+    });
+
+    let Some(root_node_ser) = get_node_data_from_store(&root_hash)? else {
+        return Err(RadixTreeError::MissingNode {
+            ptr: Blake2b256Hash::from_bytes(root_hash),
+        });
     };
 
     let mut path: Vec<NodeData> = Vec::new();
@@ -406,11 +529,10 @@ pub fn sequential_export(
         let Some(next_rest_prefix) = rest_tail.strip_prefix(prefix.as_slice()) else {
             return Err(prefix_not_found());
         };
-        let Some(child_ser) = get_node_data_from_store(ptr) else {
-            return Err(RadixTreeError::KeyNotFound(format!(
-                "Radix Tree - Export error: node with key {} not found.",
-                hex::encode(ptr)
-            )));
+        let Some(child_ser) = get_node_data_from_store(ptr)? else {
+            return Err(RadixTreeError::MissingNode {
+                ptr: Blake2b256Hash::from_bytes(ptr.clone()),
+            });
         };
         let child_decoded = try_decode(&child_ser)?;
         let mut child_prefix = node_prefix.clone();
@@ -432,10 +554,16 @@ pub fn sequential_export(
 
     let mut skip = skip_size;
     let mut take = take_size;
+    let mut leaf_count = 0usize;
     if last_prefix.is_none() {
         if skip > 0 {
             skip -= 1;
         } else {
+            if let Some(budget) = budget.as_mut() {
+                let cost = budget.item_cost(&root_hash, false, Some(&root_node_ser));
+                budget.bytes = budget.bytes.saturating_add(cost);
+                budget.nodes.push((Vec::new(), leaf_count));
+            }
             if settings.flag_node_prefixes {
                 exp_data.node_prefixes.push(Vec::new());
             }
@@ -450,7 +578,7 @@ pub fn sequential_export(
     }
 
     while let Some(current) = path.last_mut() {
-        if (skip, take) == (0, 0) {
+        if (skip, take) == (0, 0) && budget.as_ref().is_none_or(|budget| budget.nodes.is_empty()) {
             return Ok((exp_data, Some(current.prefix.clone())));
         }
 
@@ -480,6 +608,7 @@ pub fn sequential_export(
             Item::EmptyItem => {}
             Item::Leaf { prefix, value } => {
                 if skip <= 0 {
+                    leaf_count += 1;
                     if settings.flag_leaf_prefixes {
                         exp_data.leaf_prefixes.push(item_prefix(prefix));
                     }
@@ -489,11 +618,16 @@ pub fn sequential_export(
                 }
             }
             Item::NodePtr { prefix, ptr } => {
-                let Some(child_ser) = get_node_data_from_store(ptr) else {
-                    return Err(RadixTreeError::KeyNotFound(format!(
-                        "Radix Tree - Export error: node with key {} not found. here",
-                        hex::encode(ptr)
-                    )));
+                if (skip, take) == (0, 0) {
+                    if let Some(budget) = budget.as_ref() {
+                        let cursor = budget.cut(&mut exp_data, budget.nodes.len());
+                        return Ok((exp_data, Some(cursor)));
+                    }
+                }
+                let Some(child_ser) = get_node_data_from_store(ptr)? else {
+                    return Err(RadixTreeError::MissingNode {
+                        ptr: Blake2b256Hash::from_bytes(ptr.clone()),
+                    });
                 };
                 let child_decoded = try_decode(&child_ser)?;
                 let child_prefix = item_prefix(prefix);
@@ -501,6 +635,20 @@ pub fn sequential_export(
                 if skip > 0 {
                     skip -= 1;
                 } else {
+                    if let Some(budget) = budget.as_mut() {
+                        let cost = budget
+                            .read_pending_leaves(&mut exp_data)?
+                            .saturating_add(budget.item_cost(ptr, false, Some(&child_ser)));
+                        let bytes = budget.bytes.saturating_add(cost);
+                        if !budget.nodes.is_empty() && bytes > budget.limit.max_bytes {
+                            let keep = budget.nodes.len();
+                            let cursor = budget.cut(&mut exp_data, keep);
+                            exp_data.page_take = Some(keep as i32);
+                            return Ok((exp_data, Some(cursor)));
+                        }
+                        budget.bytes = bytes;
+                        budget.nodes.push((child_prefix.clone(), leaf_count));
+                    }
                     if settings.flag_node_prefixes {
                         exp_data.node_prefixes.push(child_prefix.clone());
                     }
@@ -521,6 +669,25 @@ pub fn sequential_export(
         }
     }
 
+    let Some(mut budget) = budget else {
+        return Ok((exp_data, None));
+    };
+    let emitted = budget.nodes.len();
+    if take == 0 && emitted > 0 {
+        if emitted > 1 {
+            let cursor = budget.cut(&mut exp_data, emitted - 1);
+            exp_data.page_take = Some(emitted as i32 - 1);
+            return Ok((exp_data, Some(cursor)));
+        }
+        let cursor = budget.cut(&mut exp_data, emitted);
+        return Ok((exp_data, Some(cursor)));
+    }
+    let trailing = budget.read_pending_leaves(&mut exp_data)?;
+    if emitted > 1 && budget.bytes.saturating_add(trailing) > budget.limit.max_bytes {
+        let cursor = budget.cut(&mut exp_data, emitted - 1);
+        exp_data.page_take = Some(emitted as i32 - 1);
+        return Ok((exp_data, Some(cursor)));
+    }
     Ok((exp_data, None))
 }
 
@@ -576,15 +743,10 @@ impl RadixTreeImpl {
      * Load one node from [[cacheR]].
      *
      * If there is no such record in cache - load and decode from KVDB, then
-     * save to cacheR. If there is no such record in KVDB - execute
-     * assert (if set noAssert flag - return emptyNode).
+     * save to cacheR. A pointer absent from KVDB is `MissingNode`.
      */
-    pub fn load_node(
-        &self,
-        node_ptr: ByteVector,
-        no_assert: Option<bool>,
-    ) -> Result<Node, RadixTreeError> {
-        self.load_node_arc(node_ptr, no_assert)
+    pub fn load_node(&self, node_ptr: ByteVector) -> Result<Node, RadixTreeError> {
+        self.load_node_arc(node_ptr)
             .map(|node| node.as_ref().clone())
     }
 
@@ -605,22 +767,7 @@ impl RadixTreeImpl {
         }
     }
 
-    pub fn load_node_arc(
-        &self,
-        node_ptr: ByteVector,
-        no_assert: Option<bool>,
-    ) -> Result<Arc<Node>, RadixTreeError> {
-        // `no_assert = Some(true)` preserves the legacy "tolerate missing
-        // root" semantics used by `RadixHistory::create` / `::reset`: an
-        // absent root is reported as an empty tree, so a newly-created
-        // history can bootstrap against a not-yet-imported root. Any OTHER
-        // call site now gets a typed `MissingNode` error instead of the
-        // panic it used to get. See issue #923 Option D: the pre-#1045
-        // assert crashed the node on a sweep-vs-write race; the typed error
-        // lets replay / merge / block-report / exploratory-deploy surface
-        // a precise "pruned subtree" answer.
-        let tolerate_missing = no_assert.unwrap_or(false);
-
+    pub fn load_node_arc(&self, node_ptr: ByteVector) -> Result<Arc<Node>, RadixTreeError> {
         if let Some(cached) = self.cache_r.get(&node_ptr) {
             return Ok(Arc::clone(cached.value()));
         }
@@ -633,7 +780,6 @@ impl RadixTreeImpl {
                 self.enforce_read_cache_bounds();
                 Ok(node_arc)
             }
-            None if tolerate_missing => Ok(Arc::new(empty_node())),
             None => Err(RadixTreeError::MissingNode {
                 ptr: Blake2b256Hash::from_bytes(node_ptr),
             }),
@@ -812,7 +958,7 @@ impl RadixTreeImpl {
             return Ok(None);
         }
 
-        let node = self.load_node_arc(node_ptr.clone(), None)?;
+        let node = self.load_node_arc(node_ptr.clone())?;
         self.read_at_cached(node.as_ref(), prefix)
     }
 
@@ -875,9 +1021,7 @@ impl RadixTreeImpl {
      */
     fn construct_node_from_item(&self, item: &Item) -> Result<Arc<Node>, RadixTreeError> {
         match item {
-            Item::NodePtr { prefix, ptr } if prefix.is_empty() => {
-                self.load_node_arc(ptr.clone(), None)
-            }
+            Item::NodePtr { prefix, ptr } if prefix.is_empty() => self.load_node_arc(ptr.clone()),
             _ => Ok(Arc::new(self.create_node_from_item(item.clone()))),
         }
     }
@@ -965,7 +1109,7 @@ impl RadixTreeImpl {
         let insert_new_node_to_child: Box<
             dyn Fn(ByteVector, ByteVector, ByteVector) -> Result<Option<Item>, RadixTreeError>,
         > = Box::new(|child_ptr: ByteVector, child_prefix: ByteVector, ins_prefix: ByteVector| {
-            let child_node = self.load_node_arc(child_ptr, None)?;
+            let child_node = self.load_node_arc(child_ptr)?;
             let (ins_prefix_head, ins_prefix_tail) = ins_prefix.split_first().unwrap();
             let (child_item_idx, child_ins_prefix) =
                 (byte_to_int(*ins_prefix_head), ins_prefix_tail);
@@ -1091,7 +1235,7 @@ impl RadixTreeImpl {
         let delete_from_child_node: Box<
             dyn Fn(ByteVector, ByteVector, ByteVector) -> Result<Option<Item>, RadixTreeError>,
         > = Box::new(|child_ptr: ByteVector, child_prefix: ByteVector, del_prefix: ByteVector| {
-            let child_node = self.load_node_arc(child_ptr, None)?;
+            let child_node = self.load_node_arc(child_ptr)?;
             let (del_prefix_head, del_prefix_tail) = del_prefix.split_first().unwrap();
             let (del_item_idx, del_item_prefix) = (byte_to_int(*del_prefix_head), del_prefix_tail);
             let child_item_opt = self.delete(
@@ -1392,12 +1536,12 @@ mod load_node_arc_tests {
     fn empty_store() -> Arc<dyn KeyValueStore> { Arc::new(InMemoryKeyValueStore::new()) }
 
     #[test]
-    fn missing_pointer_without_no_assert_returns_typed_error() {
+    fn missing_pointer_returns_typed_error() {
         let imple = RadixTreeImpl::new(empty_store());
         let bogus = vec![0x42u8; 32];
         let err = imple
-            .load_node_arc(bogus.clone(), None)
-            .expect_err("a missing pointer must not resolve to an empty node when no_assert=false");
+            .load_node_arc(bogus.clone())
+            .expect_err("a missing pointer must not resolve to an empty node");
         match err {
             RadixTreeError::MissingNode { ptr } => {
                 assert_eq!(
@@ -1408,18 +1552,5 @@ mod load_node_arc_tests {
             }
             other => panic!("expected MissingNode, got {:?}", other),
         }
-    }
-
-    #[test]
-    fn missing_pointer_with_no_assert_returns_empty_node() {
-        // The legacy escape hatch used by RadixHistory::create / ::reset:
-        // a not-yet-imported root bootstraps to an empty tree instead of
-        // raising.
-        let imple = RadixTreeImpl::new(empty_store());
-        let bogus = vec![0xABu8; 32];
-        let node = imple
-            .load_node_arc(bogus, Some(true))
-            .expect("no_assert=true must tolerate a missing pointer");
-        assert_eq!(node.as_ref(), &empty_node(), "no_assert=true must synthesize an empty node");
     }
 }

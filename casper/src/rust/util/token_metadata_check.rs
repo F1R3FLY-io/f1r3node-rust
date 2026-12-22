@@ -161,7 +161,7 @@ pub async fn read_on_chain_fault_tolerance_threshold(
 /// Compares the on-chain token metadata against the node's local config.
 /// Returns `Err` with a descriptive message if any field disagrees.
 ///
-/// This is called once after the node transitions to Running state. A mismatch
+/// `hash_set_casper` calls this once while it builds the casper. A mismatch
 /// means the operator's config does not reflect the values baked into this
 /// chain's genesis block; the safest behaviour is to abort the node so the
 /// API never reports misleading values to clients.

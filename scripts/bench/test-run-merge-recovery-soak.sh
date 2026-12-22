@@ -99,8 +99,13 @@ Propose timing: total_ms=3525
 LOG
 cp "$FAKE_DATA_DIR/session/validator1.log" "$FAKE_ARCHIVE_DIR/session/validator1.log"
 printf 'fake pytest started\n'
-printf 'low      |      30 |    1.0 |    1.9    5.9    5.9 |   90.0  100.0  101.0 |   45.4\r\n'
-printf 'sustained |    1200 |    4.0 |   18.3   87.6  106.6 |   85.1  120.6  133.3 |  -20.2\r\n'
+if [ "${FAKE_CURRENT_FINALITY_FORMAT:-false}" = "true" ]; then
+	printf '  Phase sustained: inclusion p50=18.3s p95=87.6s, finalization p50=85.1s p95=120.6s, LFB #19->#27 (7.9 blk/min), unfinalized=0\r\n'
+	printf '  Phase sustained first node: finalization p50=500.0s p95=600.0s\n'
+else
+	printf 'low      |      30 |    1.0 |    1.9    5.9    5.9 |   90.0  100.0  101.0 |   45.4\r\n'
+	printf 'sustained |    1200 |    4.0 |   18.3   87.6  106.6 |   85.1  120.6  133.3 |  -20.2\r\n'
+fi
 printf 'All-node LFBs at drain: {validator1: 12, validator2: 9} (spread 3 blocks)\n'
 printf '  Phase high: inclusion p50=6.5s p95=11.6s, finalization p50=27.7s p95=35.6s, LFB #19->#27 (7.9 blk/min), unfinalized=13\n'
 printf '  Node internals (validator1):\n'
@@ -147,6 +152,13 @@ replay_cache_retained_bytes{source="casper"} 1048576
 block_processing_active{source="block-processor"} 2
 block_processing_parallel_limit{source="block-processor"} 2
 block_processing_queue_pending{source="block-processor"} 7
+v7_envelope_time_sum{source="casper",phase="play"} 0.0004
+v7_envelope_time_count{source="casper",phase="play"} 10
+v7_envelope_time_sum{source="casper",phase="replay"} 0.0006
+v7_envelope_time_count{source="casper",phase="replay"} 10
+accounting_seal_attribution_time_sum{source="casper",phase="play"} 0.0001
+accounting_seal_attribution_time_count{source="casper",phase="play"} 20
+v6_conservation_audit_runs 3
 METRICS
 SH
 chmod +x "$TMP/bin/poetry" "$TMP/bin/docker" "$TMP/bin/curl"
@@ -192,6 +204,12 @@ test -s "$TMP/output/iteration-00001-docker/resource-percore-timeseries.csv"
 test -s "$TMP/output/iteration-00001-docker/node-metrics-timeseries.csv"
 grep -q 'test.validator1.*12.*1048576.*2.*2.*7' \
 	"$TMP/output/iteration-00001-docker/node-memory-timeseries.tsv"
+CA_LOG="$TMP/output/iteration-00001-docker/cost-accounting-metrics.log"
+grep -qx 'SOAK_METRIC name=ca_envelope_mean_us value=50.000 node=rnode.test.validator1' "$CA_LOG"
+grep -qx 'SOAK_METRIC name=ca_seal_attribution_mean_us value=5.000 node=rnode.test.validator1' "$CA_LOG"
+grep -qx 'SOAK_METRIC name=ca_conservation_audit_failures value=0 node=rnode.test.validator1' "$CA_LOG"
+grep -qx 'SOAK_METRIC name=ca_conservation_audit_runs value=3 node=rnode.test.validator1' "$CA_LOG"
+test "$(grep -c 'name=ca_envelope_mean_us' "$CA_LOG")" -eq 1
 printf '%s\n' 'injected orchestrator host guardian breach' \
 	>"$TMP/output/host-guardian-breach.txt"
 
@@ -232,6 +250,10 @@ jq -e '
   and .iteration_metrics[0].too_far_ahead_errors == 1
   and .iteration_metrics[0].metrics.lfb_spread == {p50: 3, p95: 3, max: 3, min: 3, samples: 1}
   and .tracked_metrics.lfb_spread == {p50: 3, p95: 3, max: 3, samples: 1}
+  and .tracked_metrics.ca_envelope_mean_us == {p50: 50, p95: 50, max: 50, samples: 1}
+  and .tracked_metrics.ca_seal_attribution_mean_us == {p50: 5, p95: 5, max: 5, samples: 1}
+  and .tracked_metrics.ca_conservation_audit_failures.max == 0
+  and .tracked_metrics.ca_conservation_audit_runs.max == 3
 ' "$TMP/output/summary.json" >/dev/null
 grep -q 'replay_cache_retained_bytes,1048576' \
 	"$TMP/output/iteration-00001-docker/node-metrics-timeseries.csv"
@@ -271,6 +293,7 @@ PATH="$TMP/bin:$PATH" \
 	FAKE_DATA_DIR="$TMP/si2/integration-tests/data" \
 	FAKE_ARCHIVE_DIR="$TMP/si2/integration-tests/.subprocess-data" \
 	FAKE_EMIT_SOAK_METRIC=true \
+	FAKE_CURRENT_FINALITY_FORMAT=true \
 	SOAK_DURATION_SECONDS=6 \
 	SYSTEM_INTEGRATION_DIR="$TMP/si2" \
 	SOAK_OUTPUT_DIR="$TMP/output2" \
@@ -341,10 +364,10 @@ jq -e '
   and .iteration_metrics[0].exit_code == 124
   and .iteration_metrics[0].deadline_truncated == true
   and .iteration_metrics[0].rss_peak_mb == 768
-  and .iteration_metrics[0].finalization_latency == {p50_ms: 85100, p95_ms: 120600, p99_ms: 133300, samples: 2}
+  and .iteration_metrics[0].finalization_latency == {p50_ms: 85100, p95_ms: 120600, p99_ms: null, samples: 2}
   and .finalization_p50_ms == 85100
   and .finalization_p95_ms == 120600
-  and .finalization_p99_ms == 133300
+  and .finalization_p99_ms == null
   and .iteration_metrics[0].cpu_peak_per_node_pct == {"validator1": 10, "validator2": 20}
   and .iteration_metrics[0].cpu_peak_per_node_core_pct == {"validator1": {"0": 7.5, "1": 42}}
   and .iteration_metrics[0].metrics.lfb_spread == {p50: 4, p95: 4, max: 4, min: 4, samples: 1}
@@ -870,11 +893,12 @@ grep -q "harness archive reset incomplete for $TMP/si5/integration-tests/log-arc
 	{ cat "$TMP/driver5.log" >&2; echo 'the failed archive reset was not logged' >&2; exit 1; }
 test -s "$TMP/si5/integration-tests/log-archive/session-1/validator1.log"
 
-for state_case in valid executable duplicate unknown missing overflow; do
+for state_case in valid interrupted executable duplicate unknown missing overflow; do
 	state_output="$TMP/state-$state_case"
 	mkdir -p "$state_output"
 	printf 'STARTED_AT=1\nITERATIONS=0\nFAILURES=0\nSEGMENT=1\n' >"$state_output/.soak-state"
 	case "$state_case" in
+		interrupted) printf 'STARTED_AT=1\nITERATIONS=49\nINFLIGHT_ITERATION=1\nFAILURES=1\nSEGMENT=1\n' >"$state_output/.soak-state" ;;
 		executable) printf 'printf executed >"$OUTPUT_DIR/executed"\nexit 2\n' >>"$state_output/.soak-state" ;;
 		duplicate) printf 'ITERATIONS=0\n' >>"$state_output/.soak-state" ;;
 		unknown) printf 'UNRECOGNIZED=0\n' >>"$state_output/.soak-state" ;;
@@ -892,6 +916,14 @@ for state_case in valid executable duplicate unknown missing overflow; do
 	if [ "$state_case" = valid ]; then
 		[ "$status" -eq 0 ] || { cat "$TMP/state-$state_case.log" >&2; exit 1; }
 		grep -q '^SEGMENT=2$' "$state_output/.soak-state"
+	elif [ "$state_case" = interrupted ]; then
+		[ "$status" -eq 1 ] || { cat "$TMP/state-$state_case.log" >&2; exit 1; }
+		grep -q '^interrupted_iteration: iteration 49 ' "$state_output/early-exit.txt"
+		jq -e '.iterations == 49 and .failures == 2' "$state_output/summary.json" >/dev/null
+		SOAK_DIR="$state_output" OUT_DIR="$TMP/interrupted-report" "$ROOT/scripts/bench/aggregate-perf-report.sh"
+		jq -e '.run.interrupted_iteration == 49 and .passive.iterations == 48 and
+			.passive.failures == 1 and .passive.failure_rate == (1 / 48)' "$TMP/interrupted-report/weekly-summary.json" >/dev/null
+		jq -e '.verdict == "incomplete" and (.failures | length) == 1' "$TMP/interrupted-report/verdict.json" >/dev/null
 	else
 		[ "$status" -eq 2 ] || { printf 'Invalid state accepted: %s (exit %s)\n' "$state_case" "$status" >&2; exit 1; }
 		[ ! -e "$state_output/executed" ] || { printf 'Saved state executed shell input.\n' >&2; exit 1; }

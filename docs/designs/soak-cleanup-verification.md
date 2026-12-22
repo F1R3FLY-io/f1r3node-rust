@@ -138,7 +138,7 @@ After the import, the script runs `scripts/ci/check-soak-cleanup.sh`.
 The scoped admission gate passes only when every cleanup approval is current.
 
 The unsigned payloads and the kit are temporary files.
-The package keeps the report, the status, the model, the regressions, and the check logs.
+The committed package keeps the report only. The report contains the model results and the regression results, and it records the digest of each check log.
 Each accepted envelope keeps the signed payload and its signature.
 
 ### Record a package
@@ -180,10 +180,10 @@ Start from a clean worktree, because the report records the control revision.
      --output docs/casper/cbc-evidence/runs/<run>
    ```
 
-5. Keep the check logs. The repository ignores `*.log` files, so add a `.gitignore` file to the run directory:
-
-   ```bash
-   printf '!check-*.log\n' > docs/casper/cbc-evidence/runs/<run>/.gitignore
-   ```
+5. Commit only `report.json` from the run directory. Do not commit the check logs or `status.json`.
+   The report records the exit code and the SHA-256 digest of each check log.
+   The repository ignores `*.log` files, so the logs stay local.
+   To read the output of a check, do the record step again on the same tree.
+   Packages recorded before 2026-12-12 can contain the check logs and `status.json`.
 
 Name each run `soak-cleanup-<YYYYMMDD>-<NN>`.

@@ -482,9 +482,12 @@ fn normalize_ann_proc_level<'ast>(
         }
 
         // ForComprehension - handle for-comprehensions (was Input in old AST)
-        Proc::ForComprehension { receipts, proc } => {
+        Proc::ForComprehension {
+            receipts,
+            proc: body,
+        } => {
             use crate::rust::interpreter::compiler::normalizer::processes::p_input_normalizer::normalize_p_input;
-            normalize_p_input(receipts, proc, input, _env, parser)
+            normalize_p_input(receipts, body, proc.span, input, _env, parser)
         }
 
         // Let - handle let bindings

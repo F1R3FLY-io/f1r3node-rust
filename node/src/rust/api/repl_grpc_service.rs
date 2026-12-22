@@ -131,7 +131,7 @@ impl Repl for ReplGrpcServiceImpl {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::Arc;
 
     use rholang::rust::interpreter::external_services::ExternalServices;
@@ -143,7 +143,7 @@ mod tests {
 
     use super::*;
 
-    async fn create_test_runtime_with_stdout() -> RhoRuntimeImpl {
+    pub(in crate::rust::api) async fn create_test_runtime_with_stdout() -> RhoRuntimeImpl {
         let mut kvm = InMemoryStoreManager::new();
         let store = kvm.r_space_stores().await.unwrap();
         let runtime = create_runtime_from_kv_store(

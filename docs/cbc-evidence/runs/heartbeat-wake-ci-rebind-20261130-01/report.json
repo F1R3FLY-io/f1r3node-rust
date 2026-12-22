@@ -1,0 +1,48 @@
+{
+  "schema": "cbc-run-report/v1",
+  "run_id": "heartbeat-wake-ci-rebind-20261130-01",
+  "claim_id": "CLAIM-HEARTBEAT-WAKE-CI-001",
+  "verified_at": "2026-11-30T18:31:15Z",
+  "runner": {
+    "path": "scripts/ci/check-formal-invariants.sh",
+    "previous_sha256": "902dd2a717231b4867e521fb371caacf069e87232ce120a37dde12792692b6e6",
+    "previous_commit": "60853a71900c38021f0315a9f14fae71d6e1553b",
+    "current_sha256": "66d1185babef35a8596cbb24fd7b9f9a0befe96de65494f122585c7e82901689"
+  },
+  "delta": {
+    "path": "docs/cbc-evidence/runs/heartbeat-wake-ci-rebind-20261130-01/runner-delta.diff",
+    "sha256": "e83e420b293bdafb78b6ac0c8ffb62a6d74329f95e6f670ef8e9b01a4f725e6a",
+    "added_lines": 12,
+    "removed_lines": 0,
+    "detail": "The only change adds the dag_insert declaration scan, build, and assumption check before the heartbeat steps. The heartbeat_wake declaration scan, build, and seven-theorem assumption check lines, and the reject_rocq_declarations, build_rocq_project, and check_assumptions functions, are unchanged. The declaration controls of the earlier record therefore still apply."
+  },
+  "executions": [
+    {
+      "kind": "local",
+      "ref": "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json",
+      "sha256": "279eb404ff72cce7e4a1f063d6a145f22cdeb360e64949994742f5f644463e86",
+      "command": "bash scripts/ci/check-formal-invariants.sh --rocq",
+      "runner_sha256": "66d1185babef35a8596cbb24fd7b9f9a0befe96de65494f122585c7e82901689",
+      "exit_code": 0,
+      "closed_statements": 94
+    },
+    {
+      "kind": "ci",
+      "ref": "https://github.com/F1R3FLY-io/f1r3node-rust/actions/runs/46478665000/job/142063967542",
+      "revision": "05ac7af6f",
+      "job": "Rocq construction and node wire correspondence",
+      "command": "bash scripts/ci/check-formal-invariants.sh --rocq",
+      "runner_sha256": "66d1185babef35a8596cbb24fd7b9f9a0befe96de65494f122585c7e82901689",
+      "conclusion": "success",
+      "closed_statements": 94
+    }
+  ],
+  "unchanged_inputs": {
+    "scripts/ci/test-check-tla-invariants.sh": "98830ea9f2b08b237b718d39a438db3fd182646dacf0371609c726a7ae926f26",
+    "docs/claims/heartbeat-wake-ci.md": "f2243fdad69cce95f8e7dc9958bb20364ba8fa1eb693deed119c0e8a5d44b63f"
+  },
+  "limits": [
+    "The scratch declaration controls were not run again. The delta does not change the scan function or the heartbeat scan line.",
+    "No new maintainer review is recorded for this rebind. The earlier record cites the 2026-11-27 review and approval."
+  ]
+}

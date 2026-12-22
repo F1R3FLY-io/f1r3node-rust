@@ -336,6 +336,13 @@ impl LspGrpcServiceImpl {
                     format!("Syntax error: Syntax error in code: {}", source.trim());
                 self.default_validation(source, formatted_message)
             }
+            InterpreterError::MixedJoinBindKinds { source_span } => self.validation(
+                source_span.start.line,
+                source_span.start.col,
+                source_span.end.line,
+                source_span.end.col,
+                error.to_string(),
+            ),
             InterpreterError::LexerError(_message) => {
                 // Format as "Syntax error in code: {source}"
                 let formatted_message = format!("Syntax error in code: {}", source.trim());
@@ -585,6 +592,19 @@ mod tests {
             .contains("Syntax error: Syntax error in code: for (x <- @Nil { Nil }"));
         // in Scala we also expect "at 1:9-1:10"
         // the Compiler::source_to_adt_with_normalizer_env logic should be checked
+    }
+
+    #[tokio::test]
+    async fn test_mixed_join_bind_kinds_reports_source_range() {
+        let code = "Nil |\nfor (_ <- @\"a\" & _ <= @\"b\") { Nil }";
+        let diagnostics = validate_and_get_diagnostics(code).await;
+
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].message, "A join must use one bind operator");
+        let range = diagnostics[0].range.as_ref().unwrap();
+        assert_eq!(range.start, Some(Position { line: 1, column: 0 }));
+        assert_eq!(range.end.as_ref().unwrap().line, 1);
+        assert!(range.end.as_ref().unwrap().column > 0);
     }
 
     #[tokio::test]

@@ -1,0 +1,25 @@
+Rocq Prover 9.1.1
+coq_makefile -f _CoqProject -o Makefile
+make -f Makefile -j1
+coqchk -Q theories DagInsert DagInsert.MainTheorem
+Modules were successfully checked
+
+coqc -Q theories DagInsert Assumptions.v
+dag_insert_batch_rows_equivalent.	Closed under the global context
+dag_insert_one_write_per_table.	Closed under the global context
+dag_insert_one_commit_or_no_change.	Closed under the global context
+dag_insert_history_equivalent.	Closed under the global context
+dag_insert_separate_publication_order.	Closed under the global context
+dag_insert_history_carriers_complete.	Closed under the global context
+dag_insert_history_carriers_unique.	Closed under the global context
+dag_insert_history_no_orphans.	Closed under the global context
+
+bash scripts/ci/check-formal-invariants.sh --rocq
+94 closed statements across the full suite (exit 0)
+
+Local gate refusal controls (each exit 1)
+ERROR: prohibited Rocq declaration in dag_insert.
+ERROR: expected 8 closed dag_insert trust bases, found 7
+
+bash scripts/ci/test-check-formal-gate.sh
+Formal gate: positive round trips, workflow wiring, and 51 exact-exit refusal controls passed.

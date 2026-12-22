@@ -101,7 +101,9 @@ case "$MODE" in
     # first soak publishes.
     for f in history.json latest-summary.json latest-verdict.json latest-report.md \
              history-daily.json latest-summary-daily.json latest-verdict-daily.json \
-             latest-report-daily.md; do
+             latest-report-daily.md \
+             history-ca-release.json latest-summary-ca-release.json \
+             latest-verdict-ca-release.json latest-report-ca-release.md; do
       code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
         -o "$SITE_DIR/data/$f" "${DASHBOARD_URL}data/${f}?cb=$$" 2>/dev/null)" || code=000
       if [ "$code" = "200" ]; then
@@ -115,7 +117,7 @@ case "$MODE" in
     # same indirection the publishers use). Best-effort like everything else
     # here, but manifest entries are remote content even in a preview — only
     # bare <name>.svg tokens are fetched.
-    for m in charts-manifest-weekend.json charts-manifest-daily.json; do
+    for m in charts-manifest-weekend.json charts-manifest-daily.json charts-manifest-ca-release.json; do
       code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
         -o "$SITE_DIR/data/$m" "${DASHBOARD_URL}data/${m}?cb=$$" 2>/dev/null)" || code=000
       if [ "$code" != "200" ]; then
@@ -157,7 +159,7 @@ esac
 if command -v cargo >/dev/null 2>&1; then
   if cargo build --release --locked \
        --manifest-path "$REPO_ROOT/scripts/soak-charts/Cargo.toml"; then
-    for spec in ":weekend" "-daily:daily"; do
+    for spec in ":weekend" "-daily:daily" "-ca-release:ca-release"; do
       h="$SITE_DIR/data/history${spec%%:*}.json"
       [ -s "$h" ] || continue
       "$REPO_ROOT/scripts/soak-charts/target/release/soak-charts" \

@@ -29,25 +29,22 @@ kit="$(cd "$kit" && pwd -P)"
 for directory in "$payloads" "$kit"; do
     [[ "$directory/" != "$ROOT/"* ]] || { printf 'Keep the signing files outside the worktree: %s\n' "$directory" >&2; exit 2; }
 done
-manifest="$ROOT/docs/casper/soak-cleanup.json"
-expected="$(jq '.artifacts|length' "$manifest")"
+inventory=docs/casper/soak-cleanup-acceptance.json
+name=soak-cleanup-set.json
+unsigned="$payloads/$name"
+[ -f "$unsigned" ] || { printf 'The set payload is missing: %s\n' "$name" >&2; exit 2; }
+extra="$(find "$payloads" -mindepth 1 -maxdepth 1 ! -name "$name" -print -quit)"
+[ -z "$extra" ] || { printf 'The payload directory has more than the set payload: %s\n' "$(basename "$extra")" >&2; exit 2; }
+jq -e '.accepted_by=="" and .approved_at=="" and .approval_ref==""' "$unsigned" >/dev/null ||
+    { printf 'Not an unsigned approval: %s\n' "$name" >&2; exit 2; }
+jq -e --arg inventory "$inventory" --slurpfile declared "$ROOT/$inventory" \
+    '.schema=="cbc-acceptance-set/v1" and .inventory==$inventory and
+     ([.manifest[].artifact]|sort)==($declared[0].artifacts|keys|sort)' "$unsigned" >/dev/null ||
+    { printf 'Not the cleanup set approval: %s\n' "$name" >&2; exit 2; }
 at="$(date -u +%FT%TZ)"
 ref="https://github.com/F1R3FLY-io/f1r3node-rust/pull/$pr"
-count=0
-for unsigned in "$payloads"/*.json; do
-    [ -f "$unsigned" ] || continue
-    jq -e '.accepted_by=="" and .approved_at=="" and .approval_ref==""' "$unsigned" >/dev/null ||
-        { printf 'Not an unsigned approval: %s\n' "$unsigned" >&2; exit 2; }
-    jq -e --slurpfile manifest "$manifest" '. as $approval | .claim_id=="CLAIM-SOAK-CLEANUP-001" and ($manifest[0].artifacts|has($approval.artifact))' \
-        "$unsigned" >/dev/null || { printf 'Not a cleanup approval: %s\n' "$unsigned" >&2; exit 2; }
-    jq --arg by "$signer" --arg at "$at" --arg ref "$ref" \
-        '.accepted_by=$by|.approved_at=$at|.approval_ref=$ref' "$unsigned" >"$kit/$(basename "$unsigned")"
-    count=$((count + 1))
-done
-[ "$count" -eq "$expected" ] || { printf 'Found %s approvals; the manifest covers %s artifacts.\n' "$count" "$expected" >&2; exit 2; }
-jq -s -e --slurpfile manifest "$manifest" \
-    '[.[].artifact] as $covered | ($covered|length)==($covered|unique|length) and ($covered|unique)==($manifest[0].artifacts|keys|sort)' \
-    "$kit"/*.json >/dev/null || { printf 'The approvals must cover each manifest artifact exactly once.\n' >&2; exit 2; }
-printf '%s approvals for %s, review %s\n' "$count" "$signer" "$ref"
-printf 'Sign them in %s:\n' "$kit"
-printf '  for f in *.json; do ssh-keygen -Y sign -f <private key> -n cbc-acceptance "$f"; done\n'
+jq --arg by "$signer" --arg at "$at" --arg ref "$ref" \
+    '.accepted_by=$by|.approved_at=$at|.approval_ref=$ref' "$unsigned" >"$kit/$name"
+printf 'One set approval for %s, review %s, covering %s artifacts\n' "$signer" "$ref" "$(jq '.manifest|length' "$unsigned")"
+printf 'Sign it in %s:\n' "$kit"
+printf '  ssh-keygen -Y sign -f <private key> -n cbc-acceptance %s\n' "$name"

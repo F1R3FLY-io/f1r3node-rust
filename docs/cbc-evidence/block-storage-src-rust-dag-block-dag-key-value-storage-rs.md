@@ -15,34 +15,34 @@ The file changed after each acceptance. The records for 002, 003, and 005 theref
 {
   "artifact": {
     "path": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
-    "commit": "77f16f7459b852cd1763a3d4dddddf514e6bc5f0",
+    "commit": "53177da44a9000c466ce75380daf5ea531a385e3",
     "id": "block-storage-src-rust-dag-block-dag-key-value-storage-rs"
   },
   "claim": "docs/claims/dag-insert-batched-writes.md",
-  "adapter": "embedded",
-  "status": "pending",
-  "scope": "binding-tier",
+  "adapter": "manual",
+  "status": "discharged",
+  "scope": "dag-insert-lock-scope",
   "evidence": {
-    "kind": "bounded-regression-tests",
-    "ref": "docs/cbc-evidence/runs/dag-insert-batch-20261125-01/report.json",
+    "kind": "production-binding",
+    "ref": "docs/cbc-evidence/runs/dag-insert-lock-scope-20261130-01/report.json",
     "counterexample": null,
-    "detail": "Binding tier reached. Counting-store tests prove P1, and equivalence tests against test copies of the pre-change writers cover the tested instances of P2. The claim stays pending until the construction tier proves P2 for every block sequence."
+    "detail": "The insert now takes the carrier guard only for blocks with deploys, and releases the guards before the timing warnings and, without persistence, before the in-memory publication. The Rocq model, TLA+ model, and test sources are unchanged, so the prior construction run still applies to them. The full block-storage release suite passed on the changed source, including the per-item history trace and the LMDB rollback regression."
   },
   "waiver": null,
-  "verified_at": "2026-11-25T15:15:41Z",
+  "verified_at": "2026-11-30T18:29:45Z",
   "claim_id": "CLAIM-DAG-INSERT-BATCH-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "976c88f6-b55c-474d-8e2d-0fdf482b25e2",
+  "verification_id": "788e3744-d5f8-4052-823c-17f47af7e389",
   "inputs": {
     "artifact": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
-    "source_sha256": "a247350dda3ee9a9e6e355cd3d7f709e9f13ce23dddace5f4bf80b47c8b23d6a",
+    "source_sha256": "b663f16213fa8c5653c915b8adb21eac5b5b44755329b1145b3e40780a022b52",
     "claim": {
       "path": "docs/claims/dag-insert-batched-writes.md",
-      "sha256": "3561abaa0464cd19d172d1306644448edc65831f045750c5a2386f558e4e605b"
+      "sha256": "37c31fcb06eb770f16decdbbea04f97b8bf81540281f25b8093a0cca83ab9e0d"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/runs/dag-insert-batch-20261125-01/report.json": "5323bb409bfa3f4f68768546c287cbc5dcf92e59090aa7c555738163d2908a77"
+    "docs/cbc-evidence/runs/dag-insert-lock-scope-20261130-01/report.json": "808a1194493193a0c628c5991082250050b961f317481532bed401838b33c75a"
   }
 }
 ```
@@ -426,6 +426,45 @@ The file changed after each acceptance. The records for 002, 003, and 005 theref
   },
   "evidence_files": {
     "docs/cbc-evidence/runs/observer-report-recovery-20261125-01/report.json": "de3d0e11d1bf16d47a36dcdbede273e3602c7db689d3b8466a0740ce375a1b5f"
+  }
+}
+```
+
+
+## Claim CLAIM-FINALITY-002
+
+```json
+{
+  "artifact": {
+    "path": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
+    "commit": "75886902ee5865a140422d8f0ccf8d6a67432ca6",
+    "id": "block-storage-src-rust-dag-block-dag-key-value-storage-rs"
+  },
+  "claim": "docs/claims/repeat-deploy-carrier-index-equivalence.md",
+  "adapter": "manual",
+  "status": "pending",
+  "scope": "dag-insert-construction",
+  "evidence": {
+    "kind": "kernel-and-production-binding",
+    "ref": "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json",
+    "counterexample": null,
+    "detail": "Closed Rocq proofs cover insert-side carrier completeness and uniqueness from states that satisfy those properties. The full claim requires typed verdict equivalence over unavailable history and qualifying soak evidence."
+  },
+  "waiver": null,
+  "verified_at": "2026-11-28T20:23:16Z",
+  "claim_id": "CLAIM-FINALITY-002",
+  "schema": "cbc-claim/v1",
+  "verification_id": "a14ab369-4051-41d5-b479-17bf7a8e6ab8",
+  "inputs": {
+    "artifact": "block-storage/src/rust/dag/block_dag_key_value_storage.rs",
+    "source_sha256": "0acd4bcf90630c87b5b6a3e09cc70cf0b6e9765c6b4cce37f7e321243babcf8b",
+    "claim": {
+      "path": "docs/claims/repeat-deploy-carrier-index-equivalence.md",
+      "sha256": "e00ffbfe2950a31eeb8b41daff1727a2d9c2dba166071ed3a7aec6b820d2f189"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json": "279eb404ff72cce7e4a1f063d6a145f22cdeb360e64949994742f5f644463e86"
   }
 }
 ```

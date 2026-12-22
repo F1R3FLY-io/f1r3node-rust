@@ -12,6 +12,7 @@ use models::rust::casper::protocol::casper_message::{
 };
 use models::rust::validator::Validator;
 use rholang::rust::interpreter::accounting::costs::searches_cost;
+use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -24,7 +25,7 @@ use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::merger::merging_logic::{MergeType, NumberChannelsEndVal};
 use rspace_plus_plus::rspace::reporting_rspace::ReportPhase;
 
-use super::runtime::{RuntimeOps, SysEvalResult};
+use super::runtime::{system_deploy_kind, RuntimeOps, SysEvalResult};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     BLOCK_REPLAY_DEPLOY_CHECK_REPLAY_DATA_TIME_METRIC,
@@ -46,6 +47,7 @@ use crate::rust::util::rholang::costacc::refund_deploy::RefundDeploy;
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 use crate::rust::util::rholang::replay_failure::ReplayFailure;
 use crate::rust::util::rholang::system_deploy::SystemDeployTrait;
+use crate::rust::util::rholang::system_deploy_user_error::SystemDeployPlatformFailure;
 use crate::rust::util::rholang::{interpreter_util, system_deploy_util};
 
 pub struct ReplayRuntimeOps {
@@ -498,6 +500,7 @@ impl ReplayRuntimeOps {
             user_eval_result.charge_search(
                 searches_cost(&work),
                 processed_deploy.deploy.data.phlo_limit,
+                self.runtime_ops.runtime.cost().credits(),
             );
         }
 
@@ -663,9 +666,27 @@ impl ReplayRuntimeOps {
     ) -> Result<SysEvalResult<S>, CasperError> {
         // Time system deploy evaluation
         let eval_start = Instant::now();
-        let (result, eval_res) = self.runtime_ops.eval_system_deploy(system_deploy).await?;
+        let evaluated = self.runtime_ops.eval_system_deploy(system_deploy).await;
         metrics::histogram!(BLOCK_REPLAY_SYSDEPLOY_EVAL_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(eval_start.elapsed().as_secs_f64());
+        if let Err(CasperError::SystemRuntimeError(SystemDeployPlatformFailure::ConsumeFailed)) =
+            &evaluated
+        {
+            if let Err(error) = self.runtime_ops.runtime.check_replay_data().await {
+                let kind = system_deploy_kind(system_deploy);
+                tracing::error!(
+                    target: "f1r3fly.casper.replay_block",
+                    kind,
+                    "System deploy returned no result and replay data was left over: {}", error
+                );
+                return Err(CasperError::ReplayFailure(ReplayFailure::internal_error(
+                    format!(
+                        "System deploy {kind} returned no result and replay data was left over: {error}"
+                    ),
+                )));
+            }
+        }
+        let (result, eval_res) = evaluated?;
 
         // Compare evaluation from play and replay, successful or failed
         match (expected_failure_msg, &result) {
@@ -797,13 +818,22 @@ impl ReplayRuntimeOps {
             // A deploy whose evaluation failed is allowed to leave recorded COMM events
             // unconsumed: the rollback restores the hot store, event log and produce counter, but
             // not the replay-data multimap, so leftover entries are expected rather than a
-            // divergence. Matched on the variant — an earlier form compared rendered text and
-            // never fired, because the message renders "Unused COMM event" while the guard tested
-            // for a lowercase "unused".
+            // divergence. They belong to the rolled-back deploy, so they are discarded here rather
+            // than left for the block's checkpoint to find. Matched on the variant — an earlier
+            // form compared rendered text and never fired, because the message renders "Unused
+            // COMM event" while the guard tested for a lowercase "unused".
             Err(InterpreterError::RSpaceError(RSpaceError::UnusedCommEvent { .. }))
                 if !eval_successful =>
             {
-                Ok(())
+                self.runtime_ops
+                    .runtime
+                    .rig(Vec::new())
+                    .await
+                    .map_err(|err| {
+                        ReplayFailure::internal_error(format!(
+                            "Discarding a failed deploy's unused COMM events failed: {err}"
+                        ))
+                    })
             }
             Err(err @ InterpreterError::RSpaceError(RSpaceError::UnusedCommEvent { .. })) => {
                 Err(ReplayFailure::unused_comm_event(err.to_string()))

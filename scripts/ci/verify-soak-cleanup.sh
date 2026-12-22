@@ -30,6 +30,7 @@ if [ "$record" -eq 1 ]; then
     [ -z "$(ls -A "$payloads")" ] || { printf 'Use an empty directory for the unsigned approvals.\n' >&2; exit 4; }
 fi
 manifest=docs/casper/soak-cleanup.json
+inventory=docs/casper/soak-cleanup-acceptance.json
 claim=CLAIM-SOAK-CLEANUP-001
 specification=docs/claims/soak-segment-cleanup.md
 cbc=scripts/cbc.sh
@@ -84,6 +85,7 @@ jq -n --slurpfile sources "$TMP/before.json" --slurpfile checks "$TMP/checks" \
       checks:$checks,model:$model[0],regressions:$regressions[0],
       tlc_sha256:$jar,harness_binary_sha256:$harness,lock_closure_sha256:$closure,scope:"bounded-segment-cleanup",
       node_execution:false,maintainer_acceptance:"pending",live_soak:"pending"}' >"$output/report.json"
+rm -f "$output/model.json" "$output/regressions.json"
 if [ "$record" -eq 1 ]; then
     reference="${output#"$ROOT/"}/report.json"
     while IFS= read -r path; do
@@ -113,11 +115,11 @@ if [ "$record" -eq 1 ]; then
               claim:$claim,adapter:"bounded-model-and-linux-fixture",status:"discharged",scope:"bounded-segment-cleanup",
               evidence:{kind:"bounded-model-and-linux-fixture",ref:$ref},waiver:null,verified_at:$at}' |
             bash "$cbc" record "$path" "$ledger" "$specification" "$inputs" "$claim" >/dev/null
-        bash "$cbc" acceptance-payload "$path" --claim-id "$claim" >"$payloads/$(basename "${ledger%.md}").json"
     done < <(jq -r '.artifacts|keys[]' "$manifest")
+    bash "$cbc" set-acceptance-payload "$inventory" >"$payloads/soak-cleanup-set.json"
     status=0
     bash scripts/ci/check-soak-cleanup.sh --root "$ROOT" --output "$output/status.json" >/dev/null || status=$?
     [ "$status" -eq 0 ] || [ "$status" -eq 4 ] || exit "$status"
-    printf 'Unsigned approvals: %s\n' "$payloads"
+    printf 'Unsigned set approval: %s\n' "$payloads/soak-cleanup-set.json"
 fi
 printf 'Cleanup verification passed. Maintainer acceptance remains separate.\n'

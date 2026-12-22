@@ -4,13 +4,13 @@
 #
 #   .github/oci-validation.env                    (source of truth; sourced at runtime)
 #   .github/workflows/_integration-pipeline.yml   (workflow-level env literal)
-#   .github/workflows/merge-recovery-soak.yml     (workflow-level env literal)
 #
-# The workflow literals cannot read the env file at env-resolution time
+# The reusable workflow cannot read the env file at env-resolution time
 # (GitHub resolves workflow-level `env:` before any step can run), so the pin
 # is deliberately duplicated and check-workflow-invariants.sh fails CI when
-# the sites disagree. This helper makes a bump one reviewed command instead
-# of three hand edits that can drift.
+# the sites disagree. merge-recovery-soak.yml reads the env file at run time,
+# so a repin does not change a soak cleanup artifact. This helper makes a
+# bump one reviewed command instead of hand edits that can drift.
 #
 # Usage: scripts/repin-system-integration.sh <40-hex commit sha>
 #   or:  just repin-system-integration <40-hex commit sha>
@@ -25,7 +25,6 @@ ROOT=${REPIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 ENV_FILE="$ROOT/.github/oci-validation.env"
 WORKFLOWS=(
 	"$ROOT/.github/workflows/_integration-pipeline.yml"
-	"$ROOT/.github/workflows/merge-recovery-soak.yml"
 )
 
 new_sha="${1:-}"
@@ -89,4 +88,4 @@ if [ "${REPIN_SKIP_INVARIANTS:-0}" != "1" ]; then
 	bash "$ROOT/.github/scripts/check-workflow-invariants.sh"
 fi
 
-echo "reminder: add a dated entry to the pin-history comment above the pin in .github/workflows/merge-recovery-soak.yml — what the new ref carries and how it was verified"
+echo "reminder: add a dated entry to the pin-history comment above the pin in .github/oci-validation.env — what the new ref carries and how it was verified"

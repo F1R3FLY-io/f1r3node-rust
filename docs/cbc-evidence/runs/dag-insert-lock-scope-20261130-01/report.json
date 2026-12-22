@@ -1,0 +1,66 @@
+{
+  "schema": "cbc-run-report/v1",
+  "run_id": "dag-insert-lock-scope-20261130-01",
+  "issue": 1151,
+  "production_source_commit": "53177da44a9000c466ce75380daf5ea531a385e3",
+  "verified_at": "2026-11-30T18:29:45Z",
+  "change": [
+    "Each timed lock guard is released before its timing warning. The DAG global write lock is released before the slow-insert warning.",
+    "The insert takes the carrier write lock only when the block has deploys. A block without deploys has no carrier or seed-carrier rows.",
+    "Without persistence, the carrier and lifecycle guards are released after their rows are written and before the in-memory publication.",
+    "Debug builds check that the carrier, seed-carrier, and lifecycle stores have the positions CARRIERS, SEED_CARRIERS, and LIFECYCLE_EVENTS in the atomic store group.",
+    "The claim document states that the P1 Rocq theorems prove unique dirty keys and one commit or no change, and that one write for each table follows from publish_with."
+  ],
+  "sources": {
+    "block-storage/src/rust/dag/block_dag_key_value_storage.rs": "b663f16213fa8c5653c915b8adb21eac5b5b44755329b1145b3e40780a022b52",
+    "block-storage/src/rust/dag/carrier_index.rs": "faefc69cdb646d47caf8e578cb0147cdad56941184501111aa70c5d7112f23c4",
+    "block-storage/src/rust/dag/dag_persistence.rs": "7b1de42e8d05ef8bb9529a1535ff2461df8812b14edf1815b3b61fa606a3eeff",
+    "block-storage/src/rust/dag/deploy_lifecycle_types.rs": "d72ebee8cdbe31a748fbf887fd89a18017022b856ae2793012f36e8129bc6e5b",
+    "block-storage/tests/bounded_dag_test.rs": "3f1a80d1ecf5b53d813dd4b0b5fe75efff5493d60abe51eb853def26b2bbf076",
+    "casper/src/rust/validate.rs": "5e83923e8e0ee0d62262bef98885bace236f2a40f1b7dc161aa05967b76df1e9",
+    "formal/rocq/dag_insert/README.md": "d1e4caadaf6c58c6caf5fafa0599be83044dab3bbd0bdb60e91379b1dabb131c",
+    "formal/rocq/dag_insert/_CoqProject": "d262f892add90579849b1b9183674f36735f8ace5554faa6cb73d6246af4103f",
+    "formal/rocq/dag_insert/theories/KeyedRows.v": "6486ac2632c4d5197bcb97f0c416029794333d4574a080efe9c53fde90e0ba6d",
+    "formal/rocq/dag_insert/theories/MainTheorem.v": "73205e0ea18fba2f52b7f022394d5bf7ebf019418d2a2707769377136a6dbc3f",
+    "scripts/ci/check-formal-gate.sh": "f3d4ec0d5b6187bc68c4680b4b21c9093dc82d01755e2e489a3fbae38d41956d",
+    "scripts/ci/check-formal-invariants.sh": "66d1185babef35a8596cbb24fd7b9f9a0befe96de65494f122585c7e82901689",
+    "scripts/ci/test-check-formal-gate.sh": "87b6d5cd374c745d4d7a739a2b58826475431ccff3ece3c3fd7c9aa52ca75a83",
+    "shared/src/rust/store/atomic_store.rs": "b4cecd1dccb89bdc3237f1ed18e5bf11a0f8f07692be150fcac26f04f6c9bb26",
+    "shared/src/rust/store/key_value_typed_store_impl.rs": "cdab5f92f618cd4136a17de0ab504381c6b3661d9ade583e16d3b1b8058be60d",
+    "formal/tlaplus/carrier_index/CarrierIndex.tla": "ca833e3d51bfab876e5fbf1155839f0a64f6d64f3bb2d4bda3b7f1b8488e423f",
+    "formal/tlaplus/carrier_index/MC_CarrierIndex.cfg": "67ab7a12ca2d2647c3dea376cf69a3b19eba89a1b3aaa1a0bb7524445f70ccdf"
+  },
+  "claims": {
+    "docs/claims/dag-insert-batched-writes.md": "37c31fcb06eb770f16decdbbea04f97b8bf81540281f25b8093a0cca83ab9e0d",
+    "docs/claims/dag-insert-proof-gate.md": "52b080e6042f1fa03e0af3b3d24c84cdf3951c808af7afbbee4ec75a4e5aa8b9",
+    "docs/claims/repeat-deploy-carrier-index-equivalence.md": "e00ffbfe2950a31eeb8b41daff1727a2d9c2dba166071ed3a7aec6b820d2f189"
+  },
+  "logs": {
+    "docs/cbc-evidence/runs/dag-insert-lock-scope-20261130-01/rust.txt": "19416609a8aa79e74136317e87b8afb93697b41fc35edf93cbbfb9a8e90745c0"
+  },
+  "prior_construction": {
+    "path": "docs/cbc-evidence/runs/dag-insert-construction-20261128-01/report.json",
+    "sha256": "279eb404ff72cce7e4a1f063d6a145f22cdeb360e64949994742f5f644463e86",
+    "model_sources": "unchanged",
+    "detail": "KeyedRows.v, MainTheorem.v, _CoqProject, the Rocq runner, CarrierIndex.tla, and MC_CarrierIndex.cfg have the same digests as in the prior run. Its Rocq kernel check, closed-assumption audit, and TLC results still apply. Only the Rocq README text changed."
+  },
+  "binding": {
+    "rustc": "rustc 1.95.0-nightly (6efa357bf 2026-02-08)",
+    "command": "cargo test --locked --offline --release -p block-storage",
+    "exit_code": 0,
+    "passed": 288,
+    "failed": 0,
+    "ignored": 1,
+    "clippy_exit": 0,
+    "independent_trace": "persisted_insert_matches_per_item_rows_across_block_histories",
+    "lmdb_regression": "invalid_future_and_failed_publication_preserve_the_valid_frontier"
+  },
+  "claim_status": {
+    "CLAIM-DAG-INSERT-BATCH-001": "discharged",
+    "CLAIM-FINALITY-002": "pending"
+  },
+  "limits": [
+    "The lock-scope change has no new test. The existing tests check the rows and the publication, not the lock hold times.",
+    "The limits of the prior construction run still apply."
+  ]
+}

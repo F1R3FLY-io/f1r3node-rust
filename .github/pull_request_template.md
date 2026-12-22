@@ -16,6 +16,7 @@ Use neutral text. See docs/security-advisory-process.md.
 ## Checklist
 
 - [ ] New behavior has tests.
+- [ ] If this pull request adds new features, it adds or updates soak profiles to exercise each feature.
 - [ ] Public API, CLI, and configuration changes have documentation.
 - [ ] Code, commits, fixtures, and logs contain no secrets, credentials, or PII.
 - [ ] A change to a `cbc=mandatory` file has its CbC evidence, or this pull request states why it needs none.

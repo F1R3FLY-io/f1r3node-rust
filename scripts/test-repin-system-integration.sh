@@ -22,7 +22,8 @@ make_fixture() {
 	mkdir -p "$TMP/root/.github/workflows"
 	printf 'SYSTEM_INTEGRATION_REF=%s\n' "$1" >"$ENV_FILE"
 	printf 'env:\n  SYSTEM_INTEGRATION_REF: %s\n  OTHER_VAR: unrelated\n' "$2" >"$PIPELINE"
-	printf 'env:\n  SYSTEM_INTEGRATION_REF: %s\njobs:\n  x:\n    steps:\n      - uses: actions/checkout@v5\n        with:\n          ref: ${{ env.SYSTEM_INTEGRATION_REF }}\n' "$3" >"$SOAK"
+	printf 'jobs:\n  x:\n    steps:\n      - uses: actions/checkout@v5\n        with:\n          ref: ${{ steps.launcher.outputs.ref }}\n' >"$SOAK"
+	cp "$SOAK" "$TMP/soak.before"
 }
 
 run_repin() {
@@ -41,13 +42,12 @@ make_fixture "$OLD" "$OLD" "$OLD"
 run_repin "$NEW" >/dev/null
 grep -q "^SYSTEM_INTEGRATION_REF=$NEW\$" "$ENV_FILE"
 grep -q "^  SYSTEM_INTEGRATION_REF: $NEW\$" "$PIPELINE"
-grep -q "^  SYSTEM_INTEGRATION_REF: $NEW\$" "$SOAK"
-if grep -q "$OLD" "$ENV_FILE" "$PIPELINE" "$SOAK"; then
+cmp -s "$SOAK" "$TMP/soak.before"
+if grep -q "$OLD" "$ENV_FILE" "$PIPELINE"; then
 	echo 'old sha survived the rewrite' >&2
 	exit 1
 fi
 grep -q 'OTHER_VAR: unrelated' "$PIPELINE"
-grep -qF 'ref: ${{ env.SYSTEM_INTEGRATION_REF }}' "$SOAK"
 
 run_repin "$NEW" | grep -q 'nothing to do'
 

@@ -999,6 +999,7 @@ pub fn merge(
     // instead of starving to expiry.
     prior_rejection_counts: &HashMap<Bytes, u64>,
     name_seeds: &NameSeeds,
+    parents: &[BlockHash],
 ) -> Result<
     (
         Blake2b256Hash,
@@ -1885,8 +1886,24 @@ pub fn merge(
             branches
         };
 
+    let sample_scope_blocks = actual_blocks.len();
     let resolve_once = |actual_seq: Vec<DeployChainIndex>, late_seq: Vec<DeployChainIndex>| {
-        conflict_set_merger::resolve_conflicts(
+        let sample_n = tracing::enabled!(target: "f1r3fly.merge.sample", tracing::Level::INFO)
+            .then(|| {
+                #[allow(clippy::mutable_key_type)]
+                let actual: HashSet<DeployChainIndex> = actual_seq.iter().cloned().collect();
+                #[allow(clippy::mutable_key_type)]
+                let late: HashSet<DeployChainIndex> = late_seq.iter().cloned().collect();
+                let (_, merge_set) =
+                    conflict_set_merger::split_late_dependents(&actual, &late, &depends_fn);
+                merge_set
+                    .0
+                    .iter()
+                    .flat_map(|chain| chain.deploys_with_cost.0.iter())
+                    .filter(|deploy| !is_system_deploy_id(&deploy.deploy_id))
+                    .count()
+            });
+        let resolved = conflict_set_merger::resolve_conflicts(
             actual_seq,
             late_seq,
             &depends_fn,
@@ -1898,7 +1915,20 @@ pub fn merge(
             &compute_conflict_map_fn,
             &pinned,
         )
-        .map_err(CasperError::HistoryError)
+        .map_err(CasperError::HistoryError)?;
+        if let Some(n) = sample_n {
+            tracing::info!(
+                target: "f1r3fly.merge.sample",
+                n,
+                scope_anchor = %hex::encode(base),
+                scope_blocks = sample_scope_blocks,
+                branches_seconds = resolved.branches_time.as_secs_f64(),
+                conflicts_map_seconds = resolved.conflicts_map_time.as_secs_f64(),
+                rejection_options_seconds = resolved.rejection_options_time.as_secs_f64(),
+                "merge sample"
+            );
+        }
+        Ok::<_, CasperError>(resolved)
     };
 
     // A seed-dropped chain's effect is absent from the base, as a rejected
@@ -2194,9 +2224,15 @@ pub fn merge(
             .iter()
             .map(|(sig, _)| hex::encode(&sig[..std::cmp::min(8, sig.len())]))
             .collect();
+        let parents_str: Vec<_> = parents
+            .iter()
+            .map(|hash| hex::encode(&hash[..std::cmp::min(8, hash.len())]))
+            .collect();
         tracing::info!(
-            "DagMerger rejected {} slashes: {}",
+            "DagMerger rejected {} slashes (parents [{}], base {}): {}",
             rejected_slashes.len(),
+            parents_str.join(", "),
+            hex::encode(&base[..std::cmp::min(8, base.len())]),
             rejected_str.join(", ")
         );
     }

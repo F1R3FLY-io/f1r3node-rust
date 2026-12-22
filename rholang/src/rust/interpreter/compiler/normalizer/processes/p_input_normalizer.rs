@@ -27,6 +27,7 @@ use crate::rust::interpreter::util::filter_and_adjust_bitset;
 pub fn normalize_p_input<'ast>(
     receipts: &'ast Receipts<'ast>,
     body: &'ast AnnProc<'ast>,
+    source_span: SourceSpan,
     input: ProcVisitInputs,
     env: &HashMap<String, Par>,
     parser: &'ast rholang_parser::RholangParser<'ast>,
@@ -39,6 +40,20 @@ pub fn normalize_p_input<'ast>(
         return Err(InterpreterError::BugFoundError(
             "Expected at least one receipt".to_string(),
         ));
+    }
+
+    for receipt in receipts {
+        let Some(first_bind) = receipt.first() else {
+            continue;
+        };
+        let first_kind = std::mem::discriminant(first_bind);
+        if receipt
+            .iter()
+            .skip(1)
+            .any(|bind| std::mem::discriminant(bind) != first_kind)
+        {
+            return Err(InterpreterError::MixedJoinBindKinds { source_span });
+        }
     }
 
     // Multiple receipt groups (separated by `;`) are desugared into nested

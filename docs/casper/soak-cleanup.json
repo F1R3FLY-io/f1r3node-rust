@@ -89,6 +89,7 @@
   },
   "build_inputs": [
     ".cargo/config.toml",
+    ".github/scripts/read-system-integration-pin.sh",
     "rust-toolchain.toml",
     "scripts/casper-soak/Cargo.toml",
     "scripts/casper-soak/src/authority_execution.rs",

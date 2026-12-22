@@ -1,0 +1,108 @@
+{
+  "schema": "cbc-run-report/v1",
+  "run_id": "dag-insert-atomic-20261128-01",
+  "issue": 1151,
+  "source_commit": "75886902ee5865a140422d8f0ccf8d6a67432ca6",
+  "baseline_commit": "f15a12357b128d764f8825c5ab4d23bd9c6abc96",
+  "verified_at": "2026-11-28T19:42:01Z",
+  "status": "pending",
+  "claim_ids": [
+    "CLAIM-DAG-INSERT-BATCH-001",
+    "CLAIM-FINALITY-002"
+  ],
+  "sources": {
+    "block-storage/src/rust/dag/block_dag_key_value_storage.rs": "0acd4bcf90630c87b5b6a3e09cc70cf0b6e9765c6b4cce37f7e321243babcf8b",
+    "block-storage/src/rust/dag/carrier_index.rs": "faefc69cdb646d47caf8e578cb0147cdad56941184501111aa70c5d7112f23c4",
+    "block-storage/src/rust/dag/dag_persistence.rs": "7b1de42e8d05ef8bb9529a1535ff2461df8812b14edf1815b3b61fa606a3eeff",
+    "block-storage/src/rust/dag/deploy_lifecycle_types.rs": "d72ebee8cdbe31a748fbf887fd89a18017022b856ae2793012f36e8129bc6e5b",
+    "shared/src/rust/store/atomic_store.rs": "b4cecd1dccb89bdc3237f1ed18e5bf11a0f8f07692be150fcac26f04f6c9bb26",
+    "shared/src/rust/store/key_value_typed_store_impl.rs": "cdab5f92f618cd4136a17de0ab504381c6b3661d9ade583e16d3b1b8058be60d",
+    "block-storage/tests/bounded_dag_test.rs": "94a9883d5997d98fa550e7d167254a6863dd9a2d1036589fa2c99ad5c1c2e41d",
+    "formal/tlaplus/carrier_index/CarrierIndex.tla": "ca833e3d51bfab876e5fbf1155839f0a64f6d64f3bb2d4bda3b7f1b8488e423f",
+    "formal/tlaplus/carrier_index/MC_CarrierIndex.tla": "2018d282687b9489c801c5f279be34fe680e896fb2a60b0c42936fa2f47db0cb",
+    "formal/tlaplus/carrier_index/MC_CarrierIndex.cfg": "67ab7a12ca2d2647c3dea376cf69a3b19eba89a1b3aaa1a0bb7524445f70ccdf",
+    "formal/tlaplus/carrier_index/MC_CarrierIndex_dag_first_pre_fix.tla": "186e6f96007d49f027d12c5a21e1e0c3c9e07f8fa1a948a05665b03842cc0f08",
+    "formal/tlaplus/carrier_index/MC_CarrierIndex_dag_first_pre_fix.cfg": "f341aef94e5d562adf42615f3a71f5ebdacbbe41b3603818bd30f233071887e5",
+    "formal/tlaplus/carrier_index/MC_CarrierIndex_read_failure_pre_fix.tla": "9316c773d6b2a7a6842382662fe737be9a25398b3fe559e89ebabc3221443a55",
+    "formal/tlaplus/carrier_index/MC_CarrierIndex_read_failure_pre_fix.cfg": "d41fe8f3b8fda8afbd673a74a5b5eda10ea54b8b99775f05cc983776554fbbfa"
+  },
+  "claims": {
+    "docs/claims/dag-insert-batched-writes.md": "5ed03eaa836d8b99e0e0993078315bbd43219d7833213050c75736a8c08ab601",
+    "docs/claims/repeat-deploy-carrier-index-equivalence.md": "bccc1ed4055f867bb6db46f64fa1a36de740d25231154f36f1fd08efa7b2c60e"
+  },
+  "logs": {
+    "docs/cbc-evidence/runs/dag-insert-atomic-20261128-01/rust-tests.txt": "dae2afd80c1fdee0d57419869200266f682db77e672ce0d9d3feef0a2b5e02ba",
+    "docs/cbc-evidence/runs/dag-insert-atomic-20261128-01/tlc.txt": "75749f781d31e5d2525991b56ecf9289a421a4d9744fd869415de09a48b1ad35"
+  },
+  "source_review": [
+    "The persistence constructor puts the three derived tables in the same atomic group as DAG membership and metadata. The group validates the shared LMDB environment.",
+    "insert_internal holds the carrier and applicable lifecycle guards through publish_with. Row encoding uses the stores used by the standalone writers.",
+    "publish_with stages the derived rows, updates the DAG indexes, and returns through one LMDB transaction. An error in the closure drops the write transaction.",
+    "The separate path calls its batch writers before updating the metadata index. Redelivery of an existing member skips both derived writers."
+  ],
+  "refutation": {
+    "tool": "TLC 2.19",
+    "jar_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+    "bounds": {
+      "signatures": 2,
+      "blocks": 3,
+      "heights": [
+        0,
+        1,
+        2
+      ],
+      "scan_start": [
+        0,
+        1,
+        2
+      ]
+    },
+    "configurations": [
+      {
+        "model": "MC_CarrierIndex",
+        "exit_code": 0,
+        "distinct_states": 76,
+        "invariants": [
+          "TypeOK",
+          "IndexCompleteForWindow",
+          "AllIndexedBlocksPublished",
+          "AbsenceProofSound"
+        ]
+      },
+      {
+        "model": "MC_CarrierIndex_dag_first_pre_fix",
+        "exit_code": 12,
+        "violated": "IndexCompleteForWindow"
+      },
+      {
+        "model": "MC_CarrierIndex_read_failure_pre_fix",
+        "exit_code": 12,
+        "violated": "AbsenceProofSound"
+      }
+    ]
+  },
+  "binding": {
+    "rustc": "rustc 1.95.0-nightly (6efa357bf 2026-02-08)",
+    "suite": {
+      "command": "cargo test --locked --offline --release -p block-storage",
+      "exit_code": 0,
+      "passed": 287,
+      "failed": 0,
+      "ignored": 1
+    },
+    "regression": {
+      "test": "invalid_future_and_failed_publication_preserve_the_valid_frontier",
+      "fixture": "An invalid gc.discovery value causes a decode error after staging derived rows and DAG indexes in the LMDB transaction.",
+      "green_exit": 0,
+      "red_exit": 101,
+      "red_failure": "aborted carrier row",
+      "note": "The full suite ran before the final redelivery assertions were strengthened. The focused regression used the same final fixture on both revisions."
+    }
+  },
+  "construction": "pending",
+  "limits": [
+    "TLC covers the bounded signature-carrier projection. Seed-carrier and lifecycle event rollback are checked by the LMDB regression.",
+    "The regression exercises one transaction error and one block with a deploy. The LMDB transaction contract supplies the atomic visibility premise.",
+    "Full repeat-deploy verdict equivalence and its soak evidence remain pending."
+  ]
+}

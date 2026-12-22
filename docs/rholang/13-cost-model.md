@@ -1,5 +1,12 @@
 # Cost Model
 
+This reference describes the protocol 1 phlogiston contract on `dev`.
+See [Execution and Resource Authorization](../execution-and-resource-authorization.md) for completion boundaries, concurrency levels, and the historical PR #216 token proposal. The [CbC Casper binding](../casper/execution-and-resource-authorization.md) records the Casper decisions on the cost fields.
+
+[D-12](../casper/design/decision-ledger/12-deploy-cost-limits.md#decision-2026-09-16) preserves `phloLimit` and `phloPrice`.
+Token accounting requires separate approval and does not replace those fields under the recorded decision.
+Economic cost units alone do not establish CPU-time, memory, or elapsed-time bounds.
+
 Every Rholang operation consumes phlogiston (gas). Deploys specify a `phlo_limit` and `phlo_price`. The runtime charges costs as it executes. If the limit is exhausted, execution halts with `OutOfPhlogistonsError`. The shard caps `phlo_limit` at `max-phlo-limit`, a genesis parameter: admission refuses a deploy above it, and a block carrying one is invalid.
 
 ## Charging Mechanism
@@ -14,6 +21,34 @@ The deployer pays for the full limit upfront. Unused phlogiston is refunded afte
 Default limits (from `construct_deploy.rs`):
 - Standard deploy: 90,000
 - Full deploy: 1,000,000
+
+## Execution Bounds and Size-Dependent Charges
+
+These bounds and charges were added on `dev` in November 2026. Each one changes replay results, so all validators of a shard need the same version.
+
+| Bound or charge | Rule | Source |
+|---|---|---|
+| Phlo limit cap | A deploy may not declare a `phlo_limit` above the genesis parameter `max-phlo-limit` (default 20,000,000). Admission refuses such a deploy. A block that carries one is invalid (`ExcessivePhloLimit`), and the verdict is not slashable. `/api/status` reports `maxPhloLimit`. | PR #1081 |
+| Nesting limits | Terms and values nested deeper than 128 levels are refused. Evaluation depth is bounded at 256. The error is `NestingLimitExceeded`, and the HTTP API reports 422 `nesting_limit_exceeded`. | PR #1091 |
+| Match step budget | Each match runs under a step budget of 4,096 plus 16 for each byte of the target. | PR #1092 |
+| Match steps | `match` and `matches` cost one phlo for each match step. Running out fails the deploy as out of phlo. | PR #1094 |
+| Copied bytes | Variable reads and COMMs cost one phlo for each 32 bytes they copy. | PR #1094 |
+| Collections | Collection evaluation costs 10 phlo for each element. | PR #1094 |
+| Byte arrays and strings | Byte-array `++` is charged by the lengths of both operands. String `<` and `>` are charged by the shorter length. | PR #1094 |
+| Searches | Before it searches, each send and receive pays `3 * candidates + ceil(bytes / 3)`. The bytes cover every datum and pattern pair it could try, and a `where` guard for each candidate. Sizes are measured once, when the datum or continuation is stored. A play search outside a charging scope fails. | PR #1173 |
+
+### Validator-Work Bound
+
+The rejection search of the merge is validator work, not a deploy charge. Conflict groups of up to 16 branches are searched exhaustively, and larger groups are resolved greedily. Branches are grouped only through the number cells on which a rejection is possible. This bound can change merge results (PR #1174).
+
+### Protocol 7 Differences
+
+On `ca-canary`, the cost-accounted protocol charges one phlo for each COMM surface and prices other work by its own cost schedule. Two rules differ from this page:
+
+- Protocol 7 envelopes and the block close do not pay for RSpace searches. This is an interim selection (FX-20 decisions D5 and D6, recorded by PR #1211). Search charges for envelopes and the close remain open until step B6.
+- The close is recorded, not charged, in the first release.
+
+The [Casper binding](../casper/execution-and-resource-authorization.md#accounting-versus-resource-protection) compares the two protocols.
 
 ## Cost Table: Arithmetic
 
@@ -137,5 +172,7 @@ When phlogiston is exhausted:
 - All state changes from the current deploy are rolled back
 - The `OutOfPhlogistonsError` is recorded in the deploy result
 - The deployer is charged for the full `phlo_limit * phlo_price`
+
+Two errors are charged for the work done instead of the full limit: an unknown URN in `new` (`UnknownUrnError`, reported as a 422 execution error) and a non-Boolean `if` condition. Parallel errors that are all of these two kinds are charged the same way. Any other error keeps the full-limit charge (PR #1129).
 
 To diagnose: check the deploy result's `cost` field to see how much was consumed before the error.

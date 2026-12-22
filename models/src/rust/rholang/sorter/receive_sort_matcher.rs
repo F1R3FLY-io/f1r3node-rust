@@ -9,17 +9,21 @@ use crate::rhoapi::{Par, Receive, ReceiveBind};
 pub struct ReceiveSortMatcher;
 
 impl ReceiveSortMatcher {
-    pub fn sort_bind(bind: ReceiveBind) -> ScoredTerm<ReceiveBind> {
-        let patterns = bind.patterns;
+    pub fn sort_bind(bind: &ReceiveBind) -> ScoredTerm<ReceiveBind> {
         let source = bind
             .source
+            .as_ref()
             .expect("source field on Bind was None, should be Some");
 
-        let sorted_patterns: Vec<ScoredTerm<Par>> = patterns
-            .into_iter()
-            .map(|p| ParSortMatcher::sort_match(&p))
-            .collect();
-        let sorted_channel = ParSortMatcher::sort_match(&source);
+        let (pattern_terms, pattern_scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = bind
+            .patterns
+            .iter()
+            .map(|p| {
+                let s = ParSortMatcher::sort_match(p);
+                (s.term, s.score)
+            })
+            .unzip();
+        let sorted_channel = ParSortMatcher::sort_match(source);
         let sorted_remainder = match &bind.remainder {
             Some(bind_remainder) => {
                 let scored_var = VarSortMatcher::sort_match(bind_remainder);
@@ -36,19 +40,15 @@ impl ReceiveSortMatcher {
 
         ScoredTerm {
             term: ReceiveBind {
-                patterns: sorted_patterns
-                    .clone()
-                    .into_iter()
-                    .map(|p| p.term)
-                    .collect(),
+                patterns: pattern_terms,
                 source: Some(sorted_channel.term),
-                remainder: bind.remainder,
+                remainder: bind.remainder.clone(),
                 free_count: bind.free_count,
             },
             score: Tree::Node(
                 vec![sorted_channel.score]
                     .into_iter()
-                    .chain(sorted_patterns.into_iter().map(|p| p.score))
+                    .chain(pattern_scores)
                     .chain(vec![sorted_remainder.score].into_iter())
                     .collect(),
             ),
@@ -60,12 +60,14 @@ impl Sortable<Receive> for ReceiveSortMatcher {
     // The order of the binds must already be presorted by the time this is called.
     // This function will then sort the insides of the preordered binds.
     fn sort_match(r: &Receive) -> ScoredTerm<Receive> {
-        let sorted_binds: Vec<ScoredTerm<ReceiveBind>> = r
+        let (bind_terms, bind_scores): (Vec<ReceiveBind>, Vec<Tree<ScoreAtom>>) = r
             .binds
-            .clone()
-            .into_iter()
-            .map(|rb| ReceiveSortMatcher::sort_bind(rb))
-            .collect();
+            .iter()
+            .map(|rb| {
+                let s = ReceiveSortMatcher::sort_bind(rb);
+                (s.term, s.score)
+            })
+            .unzip();
 
         let persistent_score: i64 = if r.persistent { 1 } else { 0 };
         let peek_score: i64 = if r.peek { 1 } else { 0 };
@@ -80,17 +82,20 @@ impl Sortable<Receive> for ReceiveSortMatcher {
         // score is stable. Collapse `Some(empty Par)` to `None` on the
         // output term so the wire format doesn't preserve a distinction
         // the runtime treats as identical (eval_receive ignores empty).
-        let condition_par = r.condition.clone().unwrap_or_default();
-        let sorted_condition = ParSortMatcher::sort_match(&condition_par);
-        let condition_term = r
-            .condition
-            .as_ref()
-            .filter(|p| *p != &Par::default())
-            .map(|_| sorted_condition.term.clone());
+        let (condition_term, condition_score) = match r.condition.as_ref() {
+            Some(cond) if cond != &Par::default() => {
+                let sorted = ParSortMatcher::sort_match(cond);
+                (Some(sorted.term), sorted.score)
+            }
+            _ => {
+                let sorted = ParSortMatcher::sort_match(&Par::default());
+                (None, sorted.score)
+            }
+        };
 
         ScoredTerm {
             term: Receive {
-                binds: sorted_binds.clone().into_iter().map(|rb| rb.term).collect(),
+                binds: bind_terms,
                 body: Some(sorted_body.term),
                 persistent: r.persistent,
                 peek: r.peek,
@@ -106,12 +111,12 @@ impl Sortable<Receive> for ReceiveSortMatcher {
                     Tree::<ScoreAtom>::create_leaf_from_i64(peek_score),
                 ]
                 .into_iter()
-                .chain(sorted_binds.into_iter().map(|rb| rb.score))
+                .chain(bind_scores)
                 .chain(vec![sorted_body.score])
                 .chain(vec![
                     Tree::<ScoreAtom>::create_leaf_from_i64(r.bind_count as i64),
                     Tree::<ScoreAtom>::create_leaf_from_i64(connective_used_score),
-                    sorted_condition.score,
+                    condition_score,
                 ])
                 .collect(),
             ),

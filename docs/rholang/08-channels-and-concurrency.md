@@ -94,6 +94,8 @@ for (@x <- chan1 & @y <- chan2) {
 }
 ```
 
+All binds in one join must use the same receive operator: `<-`, `<=`, or `<<-`. Separate receipts, delimited by `;`, can use different operators.
+
 This is a synchronization primitive. The body does not execute until both `chan1` and `chan2` have pending messages, and the consumption is atomic — neither message is removed unless both can be.
 
 ### Sequential nesting with `;`

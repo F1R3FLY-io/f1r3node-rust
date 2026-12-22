@@ -78,6 +78,8 @@ The following flags override HOCON configuration at startup. CLI flags always ta
 | `--disable-mergeable-channel-gc` | `casper.enable_mergeable_channel_gc = false` | Disable mergeable channel GC (takes precedence over `--enable-mergeable-channel-gc`) |
 | `--enable-block-store-gc` | `casper.enable_block_store_gc = true` | Delete finalized block bodies that no honest validator can still cite (piggybacks on the mergeable-channel GC pass) |
 | `--disable-block-store-gc` | `casper.enable_block_store_gc = false` | Disable block-store GC (takes precedence over `--enable-block-store-gc`) |
+| `--mergeable-channels-gc-interval` | `casper.mergeable_channels_gc_interval` | Interval between mergeable-channel GC passes, which also run block-store GC |
+| `--deploy-lifespan` | `casper.deploy_lifespan` | Blocks a deploy stays valid after its valid-after block. A node with chain data uses the on-chain value instead |
 | `--heartbeat-enabled` | `casper.heartbeat_conf.enabled = true` | Enable heartbeat block proposing for liveness |
 | `--heartbeat-disabled` | `casper.heartbeat_conf.enabled = false` | Disable heartbeat proposing (takes precedence over `--heartbeat-enabled`) |
 | `--heartbeat-check-interval` | `casper.heartbeat_conf.check_interval` | How often the heartbeat loop wakes to evaluate its decision tree |
@@ -214,7 +216,7 @@ Returns the active validator set with stake from the PoS contract at `rho:system
 
 ### `GET /api/epoch`
 
-Returns current epoch info. `epochLength` and `quarantineLength` are from genesis configuration (cached at startup). `currentEpoch` and `blocksUntilNextEpoch` are derived from the block number. No exploratory deploy — available on both validators and readonly nodes.
+Returns current epoch info. `epochLength` and `quarantineLength` come from the PoS contract values adopted at startup. `currentEpoch` and `blocksUntilNextEpoch` are derived from the block number. No exploratory deploy runs per request. The endpoint is available on both validators and readonly nodes.
 
 ```json
 {"currentEpoch": 15, "epochLength": 100, "quarantineLength": 10, "blocksUntilNextEpoch": 3, "lastFinalizedBlockNumber": 1497, "blockHash": "abc..."}
@@ -226,7 +228,7 @@ Current epoch rewards from the PoS contract. Readonly only.
 
 ### `POST /api/estimate-cost`
 
-Estimate phlogiston cost of Rholang code. Takes `{"term": "..."}`, returns `{"cost": 39, ...}`. Readonly only.
+Estimate phlogiston cost of Rholang code. Takes `{"term": "..."}`, returns `{"cost": 39, "charges": 52, ...}`. `cost` is what the deploy is billed; `charges` is what its `phloLimit` must cover. Readonly only.
 
 ### `GET /api/validator/{pubkey}`
 

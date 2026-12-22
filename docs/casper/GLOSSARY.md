@@ -202,6 +202,23 @@ fixed point computed over it.
 *Avoid*: "evidence graph" unqualified (the report action mutates which
 edges are *active*; the neglect graph is the specific active-edge structure).
 
+### Block
+
+A block is a signed consensus artifact with parents, justifications, deploy results, and state commitments.
+It is the CbC Casper form of a commit, the unit that a replication mechanism orders and finalizes.
+
+**Preferred usage.** Use this term for the artifact that [block proposal](#block-proposal) constructs and [block validation](#block-validation) checks.
+Distinguish a block from a CPU task, an execution attempt, and an application lifetime.
+See [Execution and Resource Authorization](./execution-and-resource-authorization.md#units-of-work).
+
+### Validator workload
+
+A validator workload is the proposal, replay, validation, merge, and finalization work that one validator performs.
+
+**Preferred usage.** Name the specific work when discussing concurrency or performance.
+Do not use this term for an exclusive portion of execution assigned across validators.
+See the [concurrency levels](./execution-and-resource-authorization.md#concurrency-levels).
+
 ### Block proposal
 
 Block proposal is the end-to-end process of selecting parents and deploys,
@@ -706,6 +723,25 @@ permits normal packaging after three blocks. **Status: implemented.**
 legality rule; this packaging policy is node-local discretion on top of it.
 *Avoid*: "retry deferral" without qualification.
 
+### UCC suite
+
+The UCC (User Contract Concurrency) suite is the integration test file
+`integration-tests/test/tests/custom/test_user_contract_concurrency.py` in
+system-integration. It checks that the multi-parent merge gives one
+deterministic result on every node when validators write the same user
+contract state concurrently, without PoS involvement. Its cases go from
+independent channels to same-key conflicts, guarded read-modify-writes,
+mergeable counters, and an overdraft that keeps the higher-cost transfer
+(see [Content ordering](#content-ordering)). Each case checks the value on
+every node at a common finalized block.
+
+**Preferred usage.** Use for the suite and for the CI jobs
+`Integration Tests (<arch>-<provider>, ucc)`, which run it on one pytest worker.
+*Distinguish from* the main integration suite, which deselects this file and
+runs on 16 workers.
+*Avoid*: "concurrency level", because the suite checks merge correctness and
+does not set or measure a concurrency level.
+
 [← Back to the Casper documentation map](./README.md)
 
 ### Protocol 7
@@ -790,8 +826,8 @@ governed Casper parameters with the proof-of-stake contract values. `hash_set_ca
 does it once, on the post-state of the approved block. It covers the
 [fault-tolerance threshold](#fault-tolerance-threshold), the
 [maximum parent depth](#maximum-parent-depth), the
-[deploy lifespan](#deploy-lifespan), the minimum phlo price, and the epoch
-length. A missing or out-of-range value stops the node.
+[deploy lifespan](#deploy-lifespan), the minimum phlo price, the epoch
+length, and the quarantine length. A missing or out-of-range value stops the node.
 
 **Preferred usage.** Use "adoption point" for `hash_set_casper`.
 *Distinguish from* a [parameter change](../Glossary.md#parameter-change).
@@ -827,7 +863,7 @@ canonical inside Casper documents.
 | `DagMedium` capability | Parents, [merge scope](#merge-scope), and the [finalized floor](#finalized-floor) |
 | `EquivocationEvidence` capability | Equivocation records of the [equivocation detector](#equivocation-detector) |
 | Proposal timing (internal to the CBC Casper adapter) | Heartbeat proposal and [block proposal](#block-proposal) |
-| [Shard parameter](../Glossary.md#shard-parameter), governed class | Values that [consensus parameter adoption](#consensus-parameter-adoption) reads, and the quarantine length, bond limits, and active-validator count in the proof-of-stake contract |
+| [Shard parameter](../Glossary.md#shard-parameter), governed class | Values that [consensus parameter adoption](#consensus-parameter-adoption) reads, and the bond limits and active-validator count in the proof-of-stake contract |
 | [Governance authorization](../Glossary.md#governance-authorization) | Proposed: signatures of validators whose stake forms an actionable coalition. No Casper path exists yet |
 | [Activation point](../Glossary.md#activation-point) | Proposed: a block pre-state that holds the change, or a finalized block plus a fixed delay. Not selected |
 | [Visibility rule](../Glossary.md#visibility-rule) | A block is judged with the values in its justifications. Proposed for slash and neglect verdicts |

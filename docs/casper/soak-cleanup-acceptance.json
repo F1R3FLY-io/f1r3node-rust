@@ -1,0 +1,80 @@
+{
+  "schema": "cbc-acceptance-inventory/v1",
+  "artifacts": {
+    ".github/actions/soak-segment/action.yml": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    ".github/workflows/merge-recovery-soak.yml": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "docs/casper/soak-cleanup.json": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "docs/claims/soak-segment-cleanup.md": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "formal/tlaplus/soak_cleanup/EraseReason.cfg": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "formal/tlaplus/soak_cleanup/IgnoreStopFailure.cfg": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "formal/tlaplus/soak_cleanup/SkipOwnerStop.cfg": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "formal/tlaplus/soak_cleanup/SkipResidualStop.cfg": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "formal/tlaplus/soak_cleanup/SoakCleanup.tla": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "formal/tlaplus/soak_cleanup/clean.cfg": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/bench/test-run-merge-recovery-soak.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/bench/test-soak-segment-cleanup.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/casper-soak/src/host_control.rs": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/cbc-runtime.lock.json": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/cbc.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/ci/check-soak-cleanup.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/ci/configure-cbc-trust.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/ci/install-cbc-runtime.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/ci/soak-cleanup-lock-closure.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/ci/test-cbc-runtime.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/ci/test-soak-cleanup-model.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/ci/test-soak-cleanup-regressions.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/ci/test-soak-cleanup.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/ci/verify-soak-cleanup.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ],
+    "scripts/run-merge-recovery-soak.sh": [
+      "CLAIM-SOAK-CLEANUP-001"
+    ]
+  }
+}

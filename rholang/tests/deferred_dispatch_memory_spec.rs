@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use rholang::rust::interpreter::accounting::costs::{searches_cost, Cost};
+use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
@@ -98,7 +99,11 @@ async fn tail_recursive_contract_play_and_replay_do_not_hold_per_iteration_heap(
         .search_work(&pre_state, term_log)
         .await
         .expect("walking the replay log failed");
-    replay.result.charge_search(searches_cost(&work), i64::MAX);
+    replay.result.charge_search(
+        searches_cost(&work),
+        i64::MAX,
+        replay_runtime.cost().credits(),
+    );
     assert!(
         replay.result.errors.is_empty(),
         "replay errors: {:?}",

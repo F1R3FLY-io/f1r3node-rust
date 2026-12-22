@@ -134,11 +134,8 @@ impl InitializingSpec {
         let start_path1 = vec![(post_state_hash, None::<u8>)];
 
         let rspace_store = &fixture.rspace_store;
-        let genesis_exporter_impl = RSpaceExporterStore::create(
-            rspace_store.history.clone(),
-            rspace_store.cold.clone(),
-            rspace_store.roots.clone(),
-        );
+        let genesis_exporter_impl =
+            RSpaceExporterStore::create(rspace_store.history.clone(), rspace_store.cold.clone());
         let genesis_exporter_arc = Arc::new(genesis_exporter_impl);
 
         // Build all StoreItems requests/responses dynamically until exporter indicates completion.
@@ -157,6 +154,7 @@ impl InitializingSpec {
                 start_path: next_start_path.clone(),
                 skip: 0,
                 take: chunk_size,
+                max_bytes: 0,
             };
 
             let (history_items, data_items, last_path) = genesis_export(
@@ -177,6 +175,7 @@ impl InitializingSpec {
                     .into_iter()
                     .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
                     .collect(),
+                page_take: 0,
             };
 
             store_request_messages.push(request);
@@ -623,6 +622,80 @@ async fn a_failed_restore_requests_the_approved_block_again() {
     InitializingSpec::after_each(&fixture);
 }
 
+/// Issue #1299: Initializing keeps re-sending ApprovedBlockRequest while
+/// waiting, because a single send can be lost on the responder when a cached
+/// channel still points at the validator's previous pod.
+#[tokio::test(start_paused = true)]
+async fn periodic_retry_re_asks_the_approved_block_while_waiting() {
+    use std::time::Duration;
+
+    use casper::rust::engine::engine::Engine;
+    use models::casper::ApprovedBlockRequestProto;
+    use prost::Message;
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+
+    let engine_cell = Arc::new(EngineCell::init());
+    let initializing_engine = create_initializing_engine(&fixture, the_init, engine_cell.clone())
+        .await
+        .expect("Failed to create Initializing engine");
+
+    initializing_engine
+        .init()
+        .await
+        .expect("init should succeed");
+
+    let expected_content = prost::bytes::Bytes::from(
+        ApprovedBlockRequestProto {
+            identifier: String::new(),
+            trim_state: true,
+        }
+        .encode_to_vec(),
+    );
+    let count_approved_requests = || {
+        fixture
+            .transport_layer
+            .get_all_requests()
+            .iter()
+            .filter(|req| match &req.msg.message {
+                Some(ProtocolMessage::Packet(packet)) => packet.content == expected_content,
+                _ => false,
+            })
+            .count()
+    };
+
+    let after_init = count_approved_requests();
+    assert!(
+        after_init >= 1,
+        "init() must send at least one ApprovedBlockRequest, got {after_init}"
+    );
+
+    tokio::task::yield_now().await;
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::task::yield_now().await;
+    let after_one_tick = count_approved_requests();
+    assert!(
+        after_one_tick > after_init,
+        "the retry loop must re-send ApprovedBlockRequest after one interval: \
+         before={after_init}, after={after_one_tick}"
+    );
+
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::task::yield_now().await;
+    assert!(
+        count_approved_requests() > after_one_tick,
+        "the retry loop must keep re-sending across intervals, not stop after one tick"
+    );
+
+    InitializingSpec::after_each(&fixture);
+}
+
 /// An Initializing engine whose DAG holds only the anchor of a truncated
 /// restore, at height 5. Such a restore learns its genesis hash only from the
 /// bootstrap's floor-cache response.
@@ -1018,11 +1091,8 @@ fn honest_store_items(
     use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
 
     let rspace_store = &fixture.rspace_store;
-    let exporter = RSpaceExporterStore::create(
-        rspace_store.history.clone(),
-        rspace_store.cold.clone(),
-        rspace_store.roots.clone(),
-    );
+    let exporter =
+        RSpaceExporterStore::create(rspace_store.history.clone(), rspace_store.cold.clone());
     let history_store = rspace_store.history.clone();
     let get_from_history =
         Arc::new(move |key: &ByteVector| history_store.get_one(key).ok().flatten());
@@ -1061,6 +1131,7 @@ fn honest_store_items(
                 .into_iter()
                 .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
                 .collect(),
+            page_take: 0,
         });
 
         if last_path.is_empty() || last_path == start_path {
@@ -1188,6 +1259,223 @@ async fn a_corrupt_store_items_chunk_is_rejected_and_the_restore_completes() {
     InitializingSpec::after_each(&fixture);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stored_body_deleted_during_the_restore_does_not_end_it() {
+    use casper::rust::engine::engine::Engine;
+    use models::casper::BlockRequestProto;
+    use models::rust::block_implicits::get_random_block;
+    use models::rust::casper::protocol::casper_message::{ApprovedBlockCandidate, Justification};
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let own = fixture.validator_id.public_key.bytes.clone();
+    let other = Bytes::from(vec![0x77; 65]);
+    let template = |number: i64, parents: Vec<Bytes>, justifications: Vec<Justification>| {
+        fixture.validator_id.sign_block(&get_random_block(
+            Some(number),
+            None,
+            None,
+            Some(fixture.genesis.body.state.post_state_hash.clone()),
+            None,
+            None,
+            None,
+            Some(parents),
+            Some(justifications),
+            Some(vec![]),
+            Some(vec![]),
+            Some(vec![]),
+            Some(fixture.casper_shard_conf.shard_name.clone()),
+            None,
+        ))
+    };
+    let genesis = fixture.genesis.clone();
+    let fetched = template(1, vec![genesis.block_hash.clone()], vec![Justification {
+        validator: own.clone(),
+        latest_block_hash: genesis.block_hash.clone(),
+    }]);
+    let held_back = template(1, vec![genesis.block_hash.clone()], vec![Justification {
+        validator: Bytes::from(vec![0x78; 65]),
+        latest_block_hash: genesis.block_hash.clone(),
+    }]);
+    let anchor = template(
+        2,
+        vec![
+            fetched.block_hash.clone(),
+            held_back.block_hash.clone(),
+            genesis.block_hash.clone(),
+        ],
+        vec![
+            Justification {
+                validator: own,
+                latest_block_hash: fetched.block_hash.clone(),
+            },
+            Justification {
+                validator: other,
+                latest_block_hash: genesis.block_hash.clone(),
+            },
+            Justification {
+                validator: Bytes::from(vec![0x78; 65]),
+                latest_block_hash: held_back.block_hash.clone(),
+            },
+        ],
+    );
+    let approved_block = ApprovedBlock {
+        candidate: ApprovedBlockCandidate {
+            block: anchor.clone(),
+            required_sigs: 0,
+        },
+        floor_seed: None,
+        sigs: vec![],
+    };
+    let honest = honest_store_items(&fixture, &approved_block);
+    fixture
+        .block_store
+        .put_block_message(&genesis)
+        .expect("a body another component stored");
+
+    let mut kvm = InMemoryStoreManager::new();
+    let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
+        .await
+        .expect("empty DAG storage");
+    let the_init = Arc::new(|| {
+        Box::pin(async { Ok(()) }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
+    });
+    let engine = create_initializing_engine_with_dag(
+        &fixture,
+        the_init,
+        Arc::new(EngineCell::init()),
+        dag_storage,
+    )
+    .await
+    .expect("Failed to create Initializing engine");
+
+    let restore = tokio::spawn({
+        let (engine, local) = (engine.clone(), fixture.local.clone());
+        async move {
+            engine
+                .handle(local, CasperMessage::ApprovedBlock(approved_block))
+                .await
+        }
+    });
+    for chunk in &honest {
+        engine
+            .handle(
+                fixture.local.clone(),
+                CasperMessage::StoreItemsMessage(chunk.clone()),
+            )
+            .await
+            .expect("StoreItemsMessage handling");
+    }
+
+    let mut deleted = false;
+    let mut removed = false;
+    let mut requested: Vec<Bytes> = Vec::new();
+    let mut held_back_requested = false;
+    let mut fetched_at: Option<std::time::Instant> = None;
+    let mut answered = 0;
+    let mut floor_cache_answered = 0;
+    let settled = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while !restore.is_finished() {
+            let requests = fixture.transport_layer.get_all_requests();
+            let seen = requests.len();
+            for request in requests.iter().skip(answered) {
+                let Some(ProtocolMessage::Packet(packet)) = &request.msg.message else {
+                    continue;
+                };
+                if packet.type_id != "BlockRequest" {
+                    continue;
+                }
+                let hash = BlockRequestProto::decode(packet.content.as_ref())
+                    .expect("BlockRequest")
+                    .hash;
+                requested.push(hash.clone());
+                if hash == held_back.block_hash {
+                    held_back_requested = true;
+                    continue;
+                }
+                if let Some(block) = [&anchor, &fetched]
+                    .into_iter()
+                    .find(|block| block.block_hash == hash)
+                {
+                    engine
+                        .handle(
+                            fixture.local.clone(),
+                            CasperMessage::BlockMessage(block.clone()),
+                        )
+                        .await
+                        .expect("BlockMessage handling");
+                    if hash == fetched.block_hash {
+                        fetched_at = Some(std::time::Instant::now());
+                    }
+                }
+            }
+            answered = seen;
+            let genesis_processed =
+                fetched_at.is_some_and(|at| at.elapsed() > std::time::Duration::from_millis(1500));
+            if held_back_requested && genesis_processed && !deleted {
+                removed = fixture
+                    .block_store
+                    .discard_stored(&genesis.block_hash)
+                    .expect("the delete runs");
+                deleted = true;
+                engine
+                    .handle(
+                        fixture.local.clone(),
+                        CasperMessage::BlockMessage(held_back.clone()),
+                    )
+                    .await
+                    .expect("BlockMessage handling");
+            }
+            if floor_cache_requests(&fixture) > floor_cache_answered {
+                floor_cache_answered = floor_cache_requests(&fixture);
+                respond_with_floor_cache(
+                    &engine,
+                    fixture.local.clone(),
+                    genesis.block_hash.clone(),
+                )
+                .await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .is_ok();
+
+    assert!(
+        deleted,
+        "the restore asked for a block while it relied on the stored body"
+    );
+    assert!(
+        !removed,
+        "a body the restore counts as downloaded is not deleted under it"
+    );
+    let label = |hash: &Bytes| {
+        if *hash == genesis.block_hash {
+            "genesis"
+        } else if *hash == fetched.block_hash {
+            "fetched"
+        } else if *hash == anchor.block_hash {
+            "anchor"
+        } else if *hash == held_back.block_hash {
+            "held_back"
+        } else {
+            "other"
+        }
+    };
+    let asked: Vec<&str> = requested.iter().map(label).collect();
+    assert!(settled, "the restore finishes; block requests: {:?}", asked);
+    let outcome = restore.await;
+    assert!(
+        matches!(outcome, Ok(Ok(()))),
+        "a body deleted under the restore must not end it: {:?}; block requests: {:?}",
+        outcome,
+        asked
+    );
+
+    InitializingSpec::after_each(&fixture);
+}
+
 /// Issue #713: state chunks are asked only of the bootstrap, so a chunk from
 /// any other peer has no effect on the restore.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1211,6 +1499,7 @@ async fn store_items_from_a_peer_that_was_not_asked_are_ignored() {
         start_path: honest[0].start_path.clone(),
         skip: 0,
         take: lfs_tuple_space_requester::PAGE_SIZE,
+        max_bytes: 0,
     }
     .to_proto()
     .encode_to_vec();

@@ -18,6 +18,9 @@ const EQUIVOCATIONS: usize = 2;
 const GENESIS: usize = 3;
 const STATE: usize = 7;
 const SEQUENCES: usize = 9;
+pub(crate) const CARRIERS: usize = 10;
+pub(crate) const SEED_CARRIERS: usize = 11;
+pub(crate) const LIFECYCLE_EVENTS: usize = 12;
 const PROGRESS: &[u8] = b"dag.progress";
 const GC_SLOTS: DagGcSlots = DagGcSlots {
     metadata: METADATA,
@@ -188,7 +191,20 @@ impl DagPersistence {
         latest: &HashMap<Validator, BlockHash>,
         approved: bool,
     ) -> Result<(BlockMetadata, DagProgress, bool), KvStoreError> {
+        self.publish_with(metadata, latest, approved, Vec::new())
+    }
+
+    pub fn publish_with(
+        &self,
+        metadata: &BlockMetadata,
+        latest: &HashMap<Validator, BlockHash>,
+        approved: bool,
+        rows: Vec<(usize, Vec<u8>, Vec<u8>)>,
+    ) -> Result<(BlockMetadata, DagProgress, bool), KvStoreError> {
         self.group.transaction(|tx| {
+            for (slot, key, value) in rows {
+                tx.put(slot, key, value)?;
+            }
             let mut progress = Self::progress_in(tx)?;
             let existing = self.history.membership_in(tx, &metadata.block_hash)?;
             let expected_hash = metadata.block_hash.clone();

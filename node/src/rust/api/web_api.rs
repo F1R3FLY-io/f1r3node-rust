@@ -91,7 +91,7 @@ pub trait WebApi {
     async fn prepare_deploy(&self, request: Option<PrepareRequest>) -> Result<PrepareResponse>;
 
     /// Deploy a contract
-    async fn deploy(&self, request: DeployRequest) -> Result<String>;
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String>;
 
     /// Get data at a par (parallel expression)
     async fn get_data_at_par(
@@ -557,7 +557,7 @@ impl WebApi for WebApiImpl {
         Ok(PrepareResponse { names, seq_number })
     }
 
-    async fn deploy(&self, request: DeployRequest) -> Result<String> {
+    async fn deploy(&self, request: DeployRequest, owner: Option<[u8; 32]>) -> Result<String> {
         let signed_deploy = request.to_signed().map_err(|error| {
             eyre::Report::new(DeployValidationError {
                 message: error.to_string(),
@@ -571,6 +571,7 @@ impl WebApi for WebApiImpl {
             &self.trigger_propose_f,
             self.is_node_read_only,
             &self.shard_id,
+            owner,
         )
         .await
     }
@@ -780,7 +781,7 @@ impl WebApi for WebApiImpl {
         )
         .await?;
 
-        Ok(to_rho_data_response(pars, block, cost))
+        Ok(to_rho_data_response(pars, block, cost.cost))
     }
 
     async fn get_blocks_by_heights(
@@ -917,12 +918,10 @@ impl WebApi for WebApiImpl {
             value: RholangValue::String(address.clone()),
         }];
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -940,8 +939,8 @@ impl WebApi for WebApiImpl {
         Ok(BalanceResponse {
             address,
             balance,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -957,12 +956,10 @@ impl WebApi for WebApiImpl {
             value: RholangValue::Uri(uri.clone()),
         }];
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -975,8 +972,8 @@ impl WebApi for WebApiImpl {
         Ok(RegistryResponse {
             uri,
             data,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -989,12 +986,10 @@ impl WebApi for WebApiImpl {
 }"#
         .to_string();
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1033,19 +1028,23 @@ impl WebApi for WebApiImpl {
         Ok(ValidatorsResponse {
             validators,
             total_stake,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
     async fn get_epoch(&self, block_hash: Option<String>) -> Result<EpochResponse> {
         let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
 
-        let epoch_length = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => casper.casper_shard_conf().epoch_length,
-            None => self.epoch_length,
-        } as i64;
-        let quarantine_length = self.quarantine_length as i64;
+        let (epoch_length, quarantine_length) = match self.engine_cell.get().await.with_casper() {
+            Some(casper) => {
+                let conf = casper.casper_shard_conf();
+                (conf.epoch_length, conf.quarantine_length)
+            }
+            None => (self.epoch_length, self.quarantine_length),
+        };
+        let epoch_length = i64::from(epoch_length);
+        let quarantine_length = i64::from(quarantine_length);
 
         let current_epoch = if epoch_length > 0 {
             block_number / epoch_length
@@ -1074,8 +1073,6 @@ impl WebApi for WebApiImpl {
         block_hash: Option<String>,
         deployer: Option<String>,
     ) -> Result<EstimateCostResponse> {
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
         let deployer_pk = deployer
             .map(|hex_str| {
                 validate_and_decode_pubkey(&hex_str).map(|bytes| PublicKey::from_bytes(&bytes))
@@ -1088,10 +1085,10 @@ impl WebApi for WebApiImpl {
             DeployerIdentity::Ephemeral
         };
 
-        let (_pars, _block, cost) = BlockAPI::exploratory_deploy(
+        let (_pars, block, cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             deployer_pk,
@@ -1100,9 +1097,10 @@ impl WebApi for WebApiImpl {
         .await?;
 
         Ok(EstimateCostResponse {
-            cost,
-            block_number,
-            block_hash: resolved_hash,
+            cost: cost.cost,
+            charges: cost.charges,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
             deployer_identity,
         })
     }
@@ -1116,12 +1114,10 @@ impl WebApi for WebApiImpl {
 }"#
         .to_string();
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1137,8 +1133,8 @@ impl WebApi for WebApiImpl {
 
         Ok(EpochRewardsResponse {
             rewards,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1155,12 +1151,10 @@ impl WebApi for WebApiImpl {
         }"#
         .to_string();
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1186,8 +1180,8 @@ impl WebApi for WebApiImpl {
             public_key: pubkey,
             is_bonded,
             stake,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1752,7 +1746,11 @@ pub enum DeployerIdentity {
 /// Cost estimation response
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct EstimateCostResponse {
+    /// What the deploy is billed.
     pub cost: u64,
+    /// What the deploy charges before its refunds settle; its phlo limit must
+    /// cover this.
+    pub charges: u64,
     #[serde(rename = "blockNumber")]
     pub block_number: i64,
     #[serde(rename = "blockHash")]

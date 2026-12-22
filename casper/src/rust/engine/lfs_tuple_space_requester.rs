@@ -9,10 +9,12 @@ use async_stream;
 use async_trait::async_trait;
 use futures::Stream;
 use imbl::HashMap;
-use models::rust::casper::protocol::casper_message::{ApprovedBlock, StoreItemsMessage};
+use models::rust::casper::protocol::casper_message::{
+    ApprovedBlock, StoreItemsMessage, StoreItemsPrunedResponse,
+};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_importer::{RSpaceImporter, RSpaceImporterInstance};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
@@ -47,12 +49,20 @@ pub type StatePartPath = Vec<(Blake2b256Hash, Option<u8>)>;
 /// it); independent of `lfs_horizon_requester::PAGE_SIZE`.
 pub const PAGE_SIZE: i32 = 750;
 
+pub fn state_page_byte_budget(max_stream_message_size: u64) -> u64 {
+    max_stream_message_size / 4 * 3
+}
+
 /// Trait that abstracts the network operations needed by the LFS tuple space requester
 ///
 /// **Scala equivalent**: Function parameter `requestForStoreItem: (StatePartPath, Int) => F[Unit]`
 /// in the stream method - we extract this into a trait for better Rust patterns
 #[async_trait]
 pub trait TupleSpaceRequesterOps: Send + Sync {
+    fn subscribe_pruned_replies(&self) -> Option<broadcast::Receiver<StoreItemsPrunedResponse>> {
+        None
+    }
+
     /// Send request for state chunk
     ///
     /// **Scala equivalent**: `requestForStoreItem(id, pageSize)` call in broadcastStreams
@@ -68,6 +78,7 @@ pub trait TupleSpaceRequesterOps: Send + Sync {
         data_items: StoreItems,
         start_path: StatePartPath,
         last_path: StatePartPath,
+        page_take: i32,
         get_from_history: Arc<dyn RSpaceImporter>,
     ) -> Result<ValidChunk, CasperError> {
         validate_store_items(
@@ -76,10 +87,33 @@ pub trait TupleSpaceRequesterOps: Send + Sync {
             start_path,
             last_path,
             PAGE_SIZE,
+            page_take,
             get_from_history,
         )
         .await
     }
+}
+
+pub(super) async fn receive_pruned_reply(
+    receiver: Option<&mut broadcast::Receiver<StoreItemsPrunedResponse>>,
+) -> Option<StoreItemsPrunedResponse> {
+    let Some(receiver) = receiver else {
+        return std::future::pending().await;
+    };
+    loop {
+        match receiver.recv().await {
+            Ok(reply) => return Some(reply),
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => return None,
+        }
+    }
+}
+
+pub(super) fn pruned_path_error(phase: &str, reply: &StoreItemsPrunedResponse) -> CasperError {
+    CasperError::PrunedStatePath(format!(
+        "{phase}: bootstrap pruned requested state path {:?} (retention floor {})",
+        reply.start_path, reply.retention_floor
+    ))
 }
 
 pub type StoreItems = Vec<(Blake2b256Hash, Vec<u8>)>;
@@ -96,24 +130,28 @@ pub async fn validate_store_items(
     start_path: StatePartPath,
     last_path: StatePartPath,
     page_size: i32,
+    page_take: i32,
     get_from_history: Arc<dyn RSpaceImporter>,
 ) -> Result<ValidChunk, CasperError> {
     tokio::task::spawn_blocking(move || {
-        RSpaceImporterInstance::validate_state_items(
-            &history_items,
-            &data_items,
-            start_path,
-            &last_path,
-            page_size,
-            0,
-            get_from_history,
-        )
-        .map(|()| ValidChunk {
-            complete: last_path.len() == 1,
-            history_items,
-            data_items,
-        })
-        .map_err(|e| CasperError::RuntimeError(e.to_string()))
+        RSpaceImporterInstance::page_take(page_size, page_take)
+            .and_then(|take| {
+                RSpaceImporterInstance::validate_state_items(
+                    &history_items,
+                    &data_items,
+                    start_path,
+                    &last_path,
+                    take,
+                    0,
+                    get_from_history,
+                )
+            })
+            .map(|()| ValidChunk {
+                complete: last_path.len() == 1,
+                history_items,
+                data_items,
+            })
+            .map_err(|e| CasperError::RuntimeError(e.to_string()))
     })
     .await
     .map_err(|e| CasperError::RuntimeError(format!("State chunk validation failed: {}", e)))?
@@ -291,6 +329,7 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             last_path,
             history_items,
             data_items,
+            page_take,
         } = message;
 
         // Convert Bytes to Vec<u8> for compatibility
@@ -328,6 +367,7 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
                 data_items,
                 start_path.clone(),
                 last_path.clone(),
+                page_take,
                 self.state_importer.clone(),
             )
             .await
@@ -630,9 +670,6 @@ pub async fn stream<T: TupleSpaceRequesterOps>(
     // 2. Create start request (Scala: val startRequest: StatePartPath = Seq((stateHash, None)))
     let start_request: StatePartPath = vec![(state_hash.clone(), None)];
 
-    // 3. Set root (Scala: stateImporter.setRoot(stateHash))
-    state_importer.set_root(&state_hash);
-
     // 4. Create ST state (Scala: st <- Ref.of[F, ST[StatePartPath]](ST(Seq(startRequest))))
     let st = Arc::new(Mutex::new(ST::new(vec![start_request.clone()])));
 
@@ -645,6 +682,7 @@ pub async fn stream<T: TupleSpaceRequesterOps>(
         .await
         .map_err(|_| CasperError::StreamError("Failed to send initial request".to_string()))?;
 
+    let mut pruned_replies = request_ops.subscribe_pruned_replies();
     // Create the stream processor
     let mut processor =
         TupleSpaceStreamProcessor::new(request_ops, state_importer, st.clone(), request_tx.clone());
@@ -687,6 +725,16 @@ pub async fn stream<T: TupleSpaceRequesterOps>(
                             overall_deadline
                         )));
                     break;
+                }
+
+                Some(reply) = receive_pruned_reply(pruned_replies.as_mut()) => {
+                    let is_requested = st.lock().expect("state lock").d.get(&reply.start_path)
+                        == Some(&ReqStatus::Requested);
+                    if is_requested {
+                        *last_error_for_stream.lock().expect("last_error lock") =
+                            Some(pruned_path_error("LFS tuple-space", &reply));
+                        break;
+                    }
                 }
 
                 // Prioritize incoming responses over new requests for better flow
@@ -739,6 +787,7 @@ pub async fn stream<T: TupleSpaceRequesterOps>(
                     let is_finished = current_state.is_finished();
 
                     if is_finished {
+                        processor.state_importer.set_root(&state_hash);
                         tracing::info!("Response processing completed - all state downloaded");
                         yield current_state;
                         break;

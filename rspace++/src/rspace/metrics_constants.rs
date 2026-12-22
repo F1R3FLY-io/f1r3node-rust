@@ -140,6 +140,7 @@ macro_rules! lock_site_metrics {
 lock_site_metrics!(ROOTS_LOCK_RESET_SITE, "roots_repository", "reset");
 lock_site_metrics!(ROOTS_LOCK_RECORD_ROOT_SITE, "roots_repository", "record_root");
 lock_site_metrics!(ROOTS_LOCK_CONTAINS_ROOT_SITE, "roots_repository", "contains_root");
+lock_site_metrics!(ROOTS_LOCK_READER_SITE, "roots_repository", "history_reader");
 lock_site_metrics!(HISTORY_LOCK_RESET_SITE, "current_history", "reset");
 lock_site_metrics!(HISTORY_LOCK_CHECKPOINT_SITE, "current_history", "checkpoint");
 lock_site_metrics!(HISTORY_LOCK_READER_SITE, "current_history", "history_reader");
@@ -153,8 +154,6 @@ pub const HISTORY_ROOTS_STORE_WRITES_METRIC: &str = "history.roots_store.writes"
 // Cold-path history reader — bottleneck #2 backing-store instrumentation.
 pub const HISTORY_FETCH_DATA_CALLS_METRIC: &str = "history.fetch_data.calls";
 pub const HISTORY_FETCH_DATA_TIME_NS_METRIC: &str = "history.fetch_data.time_ns";
-pub const HISTORY_FETCH_DATA_LEGACY_FALLBACK_METRIC: &str =
-    "history.fetch_data.legacy_fallback_fired";
 pub const HISTORY_FETCH_DATA_TRIE_READ_NS_METRIC: &str =
     "history.fetch_data.target_history_read_ns";
 pub const HISTORY_FETCH_DATA_LEAF_GET_NS_METRIC: &str = "history.fetch_data.leaf_store_get_ns";

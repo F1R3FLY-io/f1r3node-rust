@@ -19,10 +19,10 @@ use super::support::{block_hash, dag_with_parents, index_block, merge_blocks, In
 use crate::util::genesis_builder::GenesisContext;
 use crate::util::rholang::resources::with_runtime_manager;
 
-const MAP: &str = "number-cell-creator-map";
-const CONFLICT: &str = "number-cell-creator-conflict";
+pub(super) const MAP: &str = "number-cell-creator-map";
+pub(super) const CONFLICT: &str = "number-cell-creator-conflict";
 
-fn deploy(source: String, sec: &PrivateKey) -> Signed<DeployData> {
+pub(super) fn deploy(source: String, sec: &PrivateKey) -> Signed<DeployData> {
     construct_deploy::source_deploy_now_full(
         source,
         Some(5_000_000),
@@ -46,7 +46,7 @@ fn nybbles(key: &str) -> (u8, u8) {
 
 /// Keys whose paths share one interior node: the first creates it, the others
 /// only set further bits in it.
-fn keys_through_one_node() -> (String, String, String) {
+pub(super) fn keys_through_one_node() -> (String, String, String) {
     let k1 = "creator-key-0".to_string();
     let (n0, n1) = nybbles(&k1);
     let sibling = |skip: u8| {
@@ -63,7 +63,7 @@ fn keys_through_one_node() -> (String, String, String) {
     (k1, k2, k3)
 }
 
-fn init_map() -> String {
+pub(super) fn init_map() -> String {
     format!(
         r#"new rl(`rho:registry:lookup`), thmCh, mapCh in {{
   rl!(`rho:lang:treeHashMap`, *thmCh) |
@@ -75,7 +75,7 @@ fn init_map() -> String {
     )
 }
 
-fn insert(key: &str, conflict: bool) -> String {
+pub(super) fn insert(key: &str, conflict: bool) -> String {
     let race = if conflict {
         format!(r#" | @"{CONFLICT}"!(0)"#)
     } else {

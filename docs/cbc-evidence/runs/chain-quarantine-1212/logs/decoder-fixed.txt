@@ -1,0 +1,29 @@
+   Compiling tempfile v3.27.0
+   Compiling prost-build v0.14.4
+   Compiling tonic-prost-build v0.14.6
+   Compiling curve25519-dalek v5.1.0
+   Compiling rusty-fork v0.3.1
+   Compiling shared v0.1.0 (REPO/shared)
+   Compiling ed25519 v3.0.0
+   Compiling proptest v1.11.0
+   Compiling ed25519-dalek v3.0.0
+   Compiling models v0.1.0 (REPO/models)
+   Compiling rspace_plus_plus v0.1.0 (REPO/rspace++)
+   Compiling crypto v0.1.0 (REPO/crypto)
+   Compiling comm v0.1.0 (REPO/comm)
+   Compiling rho-pure-eval v0.1.0 (REPO/rho-pure-eval)
+   Compiling rholang v0.1.0 (REPO/rholang)
+   Compiling block-storage v0.1.0 (REPO/block-storage)
+   Compiling graphz v0.1.0 (REPO/graphz)
+   Compiling casper v0.1.0 (REPO/casper)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8m 36s
+     Running unittests src/lib.rs (TARGET/debug/deps/casper-1d39dce44b67fee0)
+
+running 4 tests
+test rust::rholang::runtime::tests::quarantine_length_preserves_the_existing_integer_domain ... ok
+test rust::rholang::runtime::tests::quarantine_length_rejects_integer_overflow ... ok
+test rust::rholang::runtime::tests::quarantine_length_rejects_missing_duplicate_and_non_integer_results ... ok
+test rust::rholang::runtime::tests::quarantine_length_rejects_integer_with_parallel_terms ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 836 filtered out; finished in 0.00s
+

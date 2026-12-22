@@ -1,0 +1,42 @@
+cargo test --locked --offline --release -p block-storage
+
+     Running unittests src/lib.rs (target/release/deps/block_storage-964af3d06e8cff18)
+test result: ok. 158 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.15s
+     Running tests/block_dag_storage_test.rs (target/release/deps/block_dag_storage_test-011e0fcf08844800)
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/bounded_dag_test.rs (target/release/deps/bounded_dag_test-05ef4cd973de7ee4)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
+     Running tests/carrier_index_property_test.rs (target/release/deps/carrier_index_property_test-b5bff4b21a46250c)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+     Running tests/dag_memory_bound_test.rs (target/release/deps/dag_memory_bound_test-12e3abcfc1ccee12)
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 92.73s
+     Running tests/dag_window_parity_test.rs (target/release/deps/dag_window_parity_test-68a8ca5aa9eb6a40)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/loom_frontier_floor_cache.rs (target/release/deps/loom_frontier_floor_cache-74a91cb2706b7ef5)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.88s
+     Running tests/mod.rs (target/release/deps/mod-1b82e5812c4404e5)
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/soak_snapshot.rs (target/release/deps/soak_snapshot-7eac971072ff1d63)
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.22s
+   Doc-tests block_storage
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Named checks from the suite
+
+test rust::dag::carrier_index::tests::a_block_records_its_carriers_in_one_write_for_each_table ... ok
+test rust::dag::carrier_index::tests::a_block_record_matches_the_pre_change_per_deploy_writer ... ok
+test rust::dag::carrier_index::tests::a_redelivered_block_writes_nothing ... ok
+test rust::dag::deploy_lifecycle_types::tests::a_block_appends_its_events_in_one_write ... ok
+test rust::dag::deploy_lifecycle_types::tests::a_block_append_matches_the_pre_change_per_event_writer ... ok
+test carrier_index_matches_reference_operation_trace ... ok
+
+cargo test --locked --offline --release -p block-storage --test bounded_dag_test invalid_future_and_failed_publication_preserve_the_valid_frontier -- --exact
+
+75886902ee5865a140422d8f0ccf8d6a67432ca6, final fixture, exit 0
+test invalid_future_and_failed_publication_preserve_the_valid_frontier ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.14s
+
+f15a12357b128d764f8825c5ab4d23bd9c6abc96, same final fixture, exit 101
+test invalid_future_and_failed_publication_preserve_the_valid_frontier ... FAILED
+aborted carrier row
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.14s

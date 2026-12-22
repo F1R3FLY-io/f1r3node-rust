@@ -231,6 +231,49 @@ async fn block_approver_protocol_should_successfully_validate_correct_candidate(
 }
 
 #[tokio::test]
+async fn fresh_node_replays_genesis_before_its_pre_state_root_is_stored() {
+    use casper::rust::genesis::genesis::Genesis;
+    use casper::rust::util::rholang::runtime_manager::RuntimeManager;
+    use rholang::rust::interpreter::external_services::ExternalServices;
+    use rholang::rust::interpreter::system_processes::BlockData;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+    use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
+
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, None),
+        ))
+        .await
+        .expect("genesis");
+    let block = &genesis.genesis_block;
+    let mut store_manager = InMemoryStoreManager::new();
+    let stores = store_manager.r_space_stores().await.expect("rspace stores");
+    let mergeable_store = RuntimeManager::mergeable_store(&mut store_manager)
+        .await
+        .expect("mergeable store");
+    let (runtime_manager, _) = RuntimeManager::create_with_history(
+        stores,
+        mergeable_store,
+        Genesis::default_mergeable_tags_arc(),
+        ExternalServices::noop(),
+    );
+
+    let actual = runtime_manager
+        .replay_compute_state(
+            &RuntimeManager::empty_state_hash_fixed(),
+            block.body.deploys.clone(),
+            Vec::new(),
+            &BlockData::from_block(block),
+            None,
+            true,
+        )
+        .await
+        .expect("a fresh node replays genesis");
+
+    assert_eq!(actual, block.body.state.post_state_hash);
+}
+
+#[tokio::test]
 #[serial]
 async fn block_approver_protocol_should_reject_candidate_with_incorrect_bonds() {
     let ctx = TestContext::create_protocol().await.unwrap();

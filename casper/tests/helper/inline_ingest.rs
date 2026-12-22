@@ -9,7 +9,7 @@ use casper::rust::blocks::ingest::checked_block::{CheckedBlock, IntegrityFailure
 use casper::rust::blocks::ingest::dependency_tracker::Work;
 use casper::rust::blocks::ingest::fetch_scheduler::FetchAction;
 use casper::rust::blocks::ingest::ingest_state::{
-    Effect, IngestInput, IngestState, Refusal, WorkOutcome,
+    Effect, IngestInput, IngestState, Refusal, StateFetchResult, WorkOutcome,
 };
 use casper::rust::blocks::ingest::ingest_view::IngestView;
 use casper::rust::blocks::ingest::intake_worker::{Intake, SenderAuthorization};
@@ -25,6 +25,7 @@ use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
 
 use crate::util::comm::transport_layer_test_impl::TransportLayerTestImpl;
@@ -42,6 +43,7 @@ pub struct InlineIngest {
     transport: Arc<TransportLayerTestImpl>,
     connections: ConnectionsCell,
     conf: RPConf,
+    requested_state_roots: Vec<Blake2b256Hash>,
 }
 
 impl InlineIngest {
@@ -84,10 +86,30 @@ impl InlineIngest {
             transport,
             connections,
             conf,
+            requested_state_roots: Vec::new(),
         })
     }
 
     pub fn handle(&self) -> IngestHandle { self.handle.clone() }
+
+    /// State roots block ingest asked to fetch, in order. Test nodes run no
+    /// state requester, so a test imports the state itself and reports it
+    /// through `state_root_imported`.
+    pub fn requested_state_roots(&self) -> &[Blake2b256Hash] { &self.requested_state_roots }
+
+    /// Report `root` as imported, as the state requester does, and validate
+    /// what that makes ready.
+    pub async fn state_root_imported(
+        &mut self,
+        casper: Arc<dyn Casper + Send + Sync>,
+        root: Blake2b256Hash,
+    ) -> Result<HashMap<BlockHash, ValidBlockProcessing>, CasperError> {
+        let mut queue = VecDeque::from([IngestInput::StateFetch {
+            root,
+            result: StateFetchResult::Imported,
+        }]);
+        self.settle(casper, &mut queue).await
+    }
 
     pub fn view(&self) -> &IngestView { self.handle.view() }
 
@@ -255,8 +277,10 @@ impl InlineIngest {
                     .broadcast_has_block_request(&self.connections, &self.conf, &hash)
                     .await?;
             }
-            // Test nodes run no state requester: a state-root need stays open.
-            Effect::Fetch(FetchAction::FetchStateRoot(_)) | Effect::Struck { .. } => {}
+            Effect::Fetch(FetchAction::FetchStateRoot(root)) => {
+                self.requested_state_roots.push(root);
+            }
+            Effect::Struck { .. } => {}
             Effect::DiscardPending(hash) => {
                 self.block_store.discard_pending(&hash);
             }

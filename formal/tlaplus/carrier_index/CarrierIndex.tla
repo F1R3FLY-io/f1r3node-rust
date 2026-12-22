@@ -1,11 +1,12 @@
 --------------------------- MODULE CarrierIndex ---------------------------
 \* Rust mapping:
-\* RecordBlock -> CarrierIndex::record_once from BlockDagKeyValueStorage::insert
-\* PublishBlock -> BlockDagKeyValueStorage::insert metadata publication
+\* PublishAtomic -> DagPersistence::publish_with
+\* RecordBlock -> CarrierIndex::record_block without DAG persistence
+\* PublishBlock -> metadata publication without DAG persistence
 \* AdvanceWindow -> KeyValueDagRepresentation::prune_carriers_below
 \* FailRead -> carrier_index_watermark or carrier_index_proves_absence failure
-\* Crash -> interruption between carrier recording and DAG publication
-\* IndexBeforeDag distinguishes ingest-first ordering from the regression.
+\* Crash -> failed atomic transaction or interruption of separate writes
+\* IndexBeforeDag controls the separate publication path.
 \* FallbackOnReadFailure distinguishes refusal from false absence.
 EXTENDS Naturals, FiniteSets
 
@@ -16,6 +17,7 @@ CONSTANTS
   BlockSigs,
   Watermark,
   MaxScanStart,
+  AtomicPublication,
   IndexBeforeDag,
   FallbackOnReadFailure
 
@@ -32,16 +34,25 @@ Init ==
   /\ readable = TRUE
 
 RecordBlock(block) ==
+  /\ ~AtomicPublication
   /\ block \in Blocks
   /\ indexed' = indexed \union CarrierPairs(block)
   /\ UNCHANGED <<visible, scanStart, readable>>
 
 PublishBlock(block) ==
+  /\ ~AtomicPublication
   /\ block \in Blocks
   /\ block \notin visible
   /\ (~IndexBeforeDag \/ CarrierPairs(block) \subseteq indexed)
   /\ visible' = visible \union {block}
   /\ UNCHANGED <<indexed, scanStart, readable>>
+
+PublishAtomic(block) ==
+  /\ AtomicPublication
+  /\ block \in Blocks \ visible
+  /\ indexed' = indexed \union CarrierPairs(block)
+  /\ visible' = visible \union {block}
+  /\ UNCHANGED <<scanStart, readable>>
 
 AdvanceWindow(nextStart) ==
   /\ nextStart \in scanStart..MaxScanStart
@@ -64,6 +75,7 @@ RestoreRead ==
 Crash == UNCHANGED vars
 
 Next ==
+  \/ \E block \in Blocks : PublishAtomic(block)
   \/ \E block \in Blocks : RecordBlock(block)
   \/ \E block \in Blocks : PublishBlock(block)
   \/ \E nextStart \in scanStart..MaxScanStart : AdvanceWindow(nextStart)
@@ -83,6 +95,9 @@ IndexCompleteForWindow ==
   \A block \in visible :
     (Height[block] >= scanStart /\ Height[block] >= Watermark)
       => CarrierPairs(block) \subseteq indexed
+
+AllIndexedBlocksPublished ==
+  \A pair \in indexed : pair[2] \in visible
 
 NoIndexedCarrier(sig) ==
   ~\E block \in Blocks :

@@ -16,7 +16,7 @@ base64 = { workspace = true }
 bincode = { workspace = true }
 blake2 = { workspace = true }
 byteorder = { workspace = true }
-ed25519-dalek = { version = "2.1.1", features = ["rand_core"] }
+ed25519-dalek = "3.0.0"
 ff = "0.13.1"
 getrandom = "0.2.16"
 hex = { workspace = true }

@@ -60,7 +60,6 @@ pub(crate) fn export_page(
     let exporter = Arc::new(RSpaceExporterStore::create(
         store.history.clone(),
         store.cold.clone(),
-        store.roots.clone(),
     ));
     let (history, data) =
         RSpaceExporterItems::get_history_and_data(exporter, start_path.clone(), 0, page_size)
@@ -78,6 +77,7 @@ pub(crate) fn export_page(
             .into_iter()
             .map(|(k, v)| (k, Bytes::from(v)))
             .collect(),
+        page_take: 0,
     })
 }
 
@@ -189,6 +189,7 @@ pub(crate) fn a_redirect_to_malformed_bytes(first: &StoreItemsMessage) -> [Store
         last_path: target.clone(),
         history_items: vec![(malformed_hash, malformed)],
         data_items: vec![],
+        page_take: 0,
     };
     [redirected, malformed_chunk]
 }
@@ -328,6 +329,7 @@ async fn a_forged_chunk_does_not_overwrite_held_state_or_record_its_root() {
         last_path: path,
         history_items: vec![(held_root.clone(), Bytes::from_static(b"garbage"))],
         data_items: vec![],
+        page_take: 0,
     };
     engine
         .handle(
@@ -445,6 +447,7 @@ async fn store_items_from_a_peer_that_was_not_asked_are_dropped() {
         last_path: path,
         history_items: vec![],
         data_items: vec![],
+        page_take: 0,
     };
     engine
         .handle(stranger(), CasperMessage::StoreItemsMessage(chunk.clone()))

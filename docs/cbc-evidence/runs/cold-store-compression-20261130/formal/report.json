@@ -1,0 +1,16 @@
+{
+  "schema": "cold-store-formal-evidence/v1",
+  "timestamp": "2026-11-30T23:36:32Z",
+  "source_manifest_sha256": "5ad6d1a3fc0d2453d2c6a769165896b9456c0a6db0e4b49aa2e930571910d393",
+  "tlc": {
+    "positive": 1,
+    "negative_controls": 5
+  },
+  "construction": {
+    "theorems": 16,
+    "axioms": 0,
+    "kernel_checked": true
+  },
+  "rust_binding": "run separately",
+  "maintainer_acceptance": "pending"
+}

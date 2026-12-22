@@ -15,7 +15,8 @@ while IFS= read -r path; do
     mkdir -p "$base/$(dirname "$path")"
     cp "$ROOT/$path" "$base/$path"
 done < <(jq -r '[.artifacts|keys[]]+[.claims[]]+.build_inputs|unique[]' "$ROOT/$manifest")
-for path in .github/.gitattributes docs/.gitattributes formal/.gitattributes scripts/.gitattributes Cargo.lock Cargo.toml; do
+for path in .github/.gitattributes docs/.gitattributes formal/.gitattributes scripts/.gitattributes Cargo.lock Cargo.toml \
+    docs/casper/soak-cleanup-acceptance.json; do
     mkdir -p "$base/$(dirname "$path")"
     cp "$ROOT/$path" "$base/$path"
 done
@@ -41,12 +42,12 @@ while IFS= read -r path; do
     jq -n --arg path "$path" '{artifact:{path:$path,commit:"isolated-test-fixture"},status:"discharged",
         adapter:"isolated-test-fixture",claim:"isolated-test-fixture",evidence:{ref:"report.json"},waiver:null}' |
         bash "$cbc" record "$path" "$ledger" "$specification" '' "$claim" >/dev/null
-    bash "$cbc" acceptance-payload "$path" --claim-id "$claim" |
-        jq '.accepted_by="fixture"|.approved_at="2026-10-25T00:00:00Z"|.approval_ref="isolated-test-fixture"' >"$TMP/approval.json"
-    rm -f "$TMP/approval.json.sig"
-    ssh-keygen -Y sign -f "$TMP/fixture-key" -n cbc-acceptance "$TMP/approval.json" >/dev/null 2>&1
-    bash "$cbc" accept "$path" --claim-id "$claim" --approval "$TMP/approval.json" --signature "$TMP/approval.json.sig" >/dev/null
 done < <(jq -r '.artifacts|keys[]' "$manifest")
+inventory=docs/casper/soak-cleanup-acceptance.json
+bash "$cbc" set-acceptance-payload "$inventory" |
+    jq '.accepted_by="fixture"|.approved_at="2026-10-25T00:00:00Z"|.approval_ref="isolated-test-fixture"' >"$TMP/approval.json"
+ssh-keygen -Y sign -f "$TMP/fixture-key" -n cbc-acceptance "$TMP/approval.json" >/dev/null 2>&1
+bash "$cbc" accept-set "$inventory" --approval "$TMP/approval.json" --signature "$TMP/approval.json.sig" >/dev/null
 cd "$ROOT"
 # bump_lock_version LOCK NAME: changes the version of every NAME entry in LOCK.
 bump_lock_version() {
@@ -55,7 +56,7 @@ bump_lock_version() {
     mv "$1.new" "$1"
 }
 checks=0
-for name in current unrelated-lock changed-closure unrelated-workspace-dependency changed-workspace-feature changed-profile stale-control changed-claim changed-build changed-report missing-signature invalid-signature missing-policy missing-record wrong-control missing-runtime corrupt-runtime changed-runtime-pin; do
+for name in current changed-inventory missing-set-policy unrelated-lock changed-closure unrelated-workspace-dependency changed-workspace-feature changed-profile stale-control changed-claim changed-build changed-report missing-signature invalid-signature missing-policy missing-record wrong-control missing-runtime corrupt-runtime changed-runtime-pin; do
     directory="$TMP/$name"
     cp -R "$base" "$directory"
     expected=4
@@ -83,11 +84,19 @@ for name in current unrelated-lock changed-closure unrelated-workspace-dependenc
         changed-profile) printf '\n[profile.release]\npanic = "abort"\n' >>"$directory/Cargo.toml" ;;
         changed-build) printf '\nchanged toolchain\n' >>"$directory/rust-toolchain.toml" ;;
         changed-report) printf '{}\n' >"$directory/report.json" ;;
+        changed-inventory)
+            jq '.artifacts["scripts/cbc.sh"]=["CLAIM-SOAK-CLEANUP-001","CLAIM-CASPER-SOAK-001"]' \
+                "$directory/docs/casper/soak-cleanup-acceptance.json" >"$TMP/inventory.json"
+            mv "$TMP/inventory.json" "$directory/docs/casper/soak-cleanup-acceptance.json" ;;
+        missing-set-policy)
+            printf '/run-merge-recovery-soak.sh !cbc-acceptance-set\n' >>"$directory/scripts/.gitattributes" ;;
         missing-signature)
-            signature="$(find "$directory/docs/casper/cbc-evidence" -name '*.acceptance.json' -not -path '*/history/*' -print -quit)"
+            signature="$(find "$directory/docs/casper/soak-cleanup-acceptance.json.approvals" -name '*.acceptance.json' -print -quit)"
+            [ -n "$signature" ]
             rm -f "$signature" ;;
         invalid-signature)
-            signature="$(find "$directory/docs/casper/cbc-evidence" -name '*.acceptance.json' -not -path '*/history/*' -print -quit)"
+            signature="$(find "$directory/docs/casper/soak-cleanup-acceptance.json.approvals" -name '*.acceptance.json' -print -quit)"
+            [ -n "$signature" ]
             jq '.approval |= gsub("isolated-test-fixture";"changed-review")' "$signature" >"$TMP/changed.json"
             mv "$TMP/changed.json" "$signature" ;;
         missing-policy) printf '/run-merge-recovery-soak.sh cbc-acceptance=unspecified\n' >>"$directory/scripts/.gitattributes" ;;

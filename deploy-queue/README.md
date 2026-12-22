@@ -33,6 +33,10 @@ cap and its source, saturated) and `shard` (seconds per height, backpressure, fi
 
 ## Admission
 
+For browser clients, set `--cors-allow-origin https://wallet.example` to an exact HTTP(S) origin.
+The queue then handles preflight for deploy submission and single-deploy verdicts. The browser
+can send JSON and read the `Retry-After` header. The setting is optional.
+
 The queue refuses a deploy with the node's own error when its signature, shard id, phlo price, expiration
 or validity window is not valid, when its `validAfterBlockNumber` is more than `maxParentDepth`
 above the tip, or when the queue already holds it. The node checks the Rholang term when the queue releases

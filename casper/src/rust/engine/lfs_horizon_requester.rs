@@ -32,13 +32,14 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::Stream;
-use models::rust::casper::protocol::casper_message::StoreItemsMessage;
+use models::rust::casper::protocol::casper_message::{StoreItemsMessage, StoreItemsPrunedResponse};
 use rspace_plus_plus::rspace::errors::RadixTreeError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_importer::{RSpaceImporter, RSpaceImporterInstance};
 use rspace_plus_plus::rspace::state::state_walk::{StateWalk, WALK_PAGE_SIZE};
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
+use super::lfs_tuple_space_requester::{pruned_path_error, receive_pruned_reply};
 use crate::rust::engine::lfs_tuple_space_requester::{StatePartPath, StoreItems};
 use crate::rust::errors::CasperError;
 
@@ -53,6 +54,10 @@ pub const MAX_IN_FLIGHT_REQUESTS: usize = 64;
 /// transport stack. Mirrors `lfs_tuple_space_requester::TupleSpaceRequesterOps`.
 #[async_trait]
 pub trait HorizonRequesterOps: Send + Sync {
+    fn subscribe_pruned_replies(&self) -> Option<broadcast::Receiver<StoreItemsPrunedResponse>> {
+        None
+    }
+
     /// Send a `StoreItemsMessageRequest` for the given chunk path. The
     /// production impl unicasts to bootstrap; the response arrives on the
     /// shared `mpsc::Receiver<StoreItemsMessage>` correlated by `start_path`.
@@ -113,6 +118,14 @@ impl Requests {
         self.wanted.insert(path, wanted);
     }
 
+    fn add_data(&mut self, path: StatePartPath, kind: Option<u8>, data: HashSet<Blake2b256Hash>) {
+        if let Some(Wanted::Data { data: wanted, .. }) = self.wanted.get_mut(&path) {
+            wanted.extend(data);
+            return;
+        }
+        self.add(path, Wanted::Data { kind, data });
+    }
+
     fn add_nodes(&mut self, nodes: Vec<Blake2b256Hash>) {
         for node in nodes {
             self.add(vec![(node.clone(), None)], Wanted::Node(node));
@@ -171,6 +184,7 @@ impl Requests {
 
 struct ValidPage {
     path: StatePartPath,
+    last_path: StatePartPath,
     wanted: Wanted,
     history_items: StoreItems,
     data_items: StoreItems,
@@ -225,6 +239,7 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                 last_path,
                 history_items,
                 data_items,
+                page_take,
             } = message;
             let Some(wanted) = self.requests.received(&start_path) else {
                 tracing::debug!("LFS forward-horizon: ignoring chunk for unknown/stale path");
@@ -254,20 +269,23 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                 };
                 let page = ValidPage {
                     path: start_path,
+                    last_path,
                     wanted,
                     history_items: bytes(history_items),
                     data_items: bytes(data_items),
                 };
-                match RSpaceImporterInstance::validate_subtree_items(
-                    &page.history_items,
-                    &page.data_items,
-                    page.path.clone(),
-                    &last_path,
-                    PAGE_SIZE,
-                    0,
-                    kind,
-                    importer,
-                ) {
+                match RSpaceImporterInstance::page_take(PAGE_SIZE, page_take).and_then(|take| {
+                    RSpaceImporterInstance::validate_subtree_items(
+                        &page.history_items,
+                        &page.data_items,
+                        page.path.clone(),
+                        &page.last_path,
+                        take,
+                        0,
+                        kind,
+                        importer,
+                    )
+                }) {
                     Ok(()) => Ok(page),
                     Err(error) => Err((page.path, error)),
                 }
@@ -295,23 +313,34 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
         let mut history_items = Vec::new();
         let mut data_items = Vec::new();
         let mut nodes = Vec::new();
+        let mut continued = Vec::new();
         for page in pages {
             match page.wanted {
                 Wanted::Node(node) => nodes.push(node),
-                Wanted::Data { data, .. } => {
+                Wanted::Data { kind, data } => {
                     let received: HashSet<&Blake2b256Hash> =
                         page.data_items.iter().map(|(hash, _)| hash).collect();
-                    if let Some(absent) = data.iter().find(|hash| !received.contains(hash)) {
-                        return Err(CasperError::RuntimeError(format!(
-                            "LFS forward-horizon: a valid chunk does not carry the leaf {}",
-                            absent
-                        )));
+                    let absent: HashSet<Blake2b256Hash> = data
+                        .into_iter()
+                        .filter(|hash| !received.contains(hash))
+                        .collect();
+                    if let Some(leaf) = absent.iter().next() {
+                        if page.last_path.len() <= 1 {
+                            return Err(CasperError::RuntimeError(format!(
+                                "LFS forward-horizon: a valid chunk does not carry the leaf {}",
+                                leaf
+                            )));
+                        }
+                        continued.push((page.last_path, kind, absent));
                     }
                 }
             }
             self.requests.imported(&page.path);
             history_items.extend(page.history_items);
             data_items.extend(page.data_items);
+        }
+        for (path, kind, data) in continued {
+            self.requests.add_data(path, kind, data);
         }
 
         let walk = self.walk.clone();
@@ -420,6 +449,7 @@ pub async fn stream<T: HorizonRequesterOps>(
     ),
     CasperError,
 > {
+    let mut pruned_replies = request_ops.subscribe_pruned_replies();
     let total_input = horizon_roots.len();
 
     // Pre-filter roots already present (LFB root is the typical hit, since
@@ -511,6 +541,13 @@ pub async fn stream<T: HorizonRequesterOps>(
                             overall_deadline
                         )));
                         break;
+                    }
+
+                    Some(reply) = receive_pruned_reply(pruned_replies.as_mut()) => {
+                        if sync.requests.in_flight.contains_key(&reply.start_path) {
+                            fail(pruned_path_error("LFS forward-horizon", &reply));
+                            break;
+                        }
                     }
 
                     received = store_items_message_receiver

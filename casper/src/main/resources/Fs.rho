@@ -390,69 +390,116 @@ new Fs, fsBundleP,
           false => {
       match name {
         n /\ String => {
-          new modeCh in {
-            // M-10 A5-RH-A5-1 (2026-09-04): reject `path: true`
-            // explicitly.  Full mkdir-p implementation deferred to
-            // a follow-up.  Same guard lives at Dir.rho::openDir
-            // for the nested path.
-            // M-22 (2026-09-04, RH-A5-3): see Fs.openFile above for
-            // the type-guard rationale.
-            match options {
-              {"path": true ..._} => return!(
-                [false, "FSERR_UNSUPPORTED", "path=true not yet implemented"])
-              {} => modeCh!("r")
-              {"mode": v /\ String ..._} => modeCh!(v)
-              {"mode": _ ..._} => modeCh!(
-                (false, "FSERR_BAD_ARG", "mode must be a String"))
-              {_ : _ ..._} => modeCh!("r")
-              _ => modeCh!(Nil)
-            } |
-            for (@requestedMode <- modeCh) {
-              match requestedMode {
-                Nil => return!(
-                  [false, "FSERR_BAD_ARG", "options must be a Map"])
-                (false, code, msg) => return!([false, code, msg])
-                m /\ String => {
-                  for (@bMap <<- @[*private, *fsBundleP]) {
-                    match bMap.contains(n) {
-                      false => return!(
-                        [false, "FSERR_UNSUPPORTED",
-                         "logical name not in static bundle"])
-                      true => {
-                        match bMap.get(n) {
-                          (canonRoot, rel, provisioned, "dir", cmode) => {
-                            match m {
-                              "r" => openDirImpl!(
-                                canonRoot, "", rel, "r", cmode, *File, *return)
-                              "r+" => {
-                                match provisioned {
-                                  "r+" => openDirImpl!(
-                                    canonRoot, "", rel, m, cmode, *File, *return)
+          match options {
+            om /\ Map => {
+              new pathCh, modeCh in {
+                // Issue #1316: path=true dispatches to fsMkdir with
+                // parents=true before minting (mkdir-p semantics) at
+                // the Fs cap level.  Requires "r+" provisioned
+                // attenuation because it mutates the filesystem.
+                match options.get("path") {
+                  Nil         => pathCh!(false)
+                  b /\ Bool   => pathCh!(b)
+                  _           => pathCh!(Nil)
+                } |
+                match options.get("mode") {
+                  Nil          => modeCh!("r")
+                  s /\ String  => modeCh!(s)
+                  _            => modeCh!(Nil)
+                } |
+                for (@pathArg <- pathCh; @requestedMode <- modeCh) {
+                  match pathArg {
+                    Nil => return!([false, "FSERR_BAD_ARG", "path must be a Bool"])
+                    p /\ Bool => {
+                      match requestedMode {
+                        Nil => return!([false, "FSERR_BAD_ARG", "mode must be a String"])
+                        md /\ String => {
+                          for (@bMap <<- @[*private, *fsBundleP]) {
+                            match bMap.contains(n) {
+                              false => return!(
+                                [false, "FSERR_UNSUPPORTED",
+                                 "logical name not in static bundle"])
+                              true => {
+                                match bMap.get(n) {
+                                  (canonRoot, rel, provisioned, "dir", cmode) => {
+                                    new allowed in {
+                                      match md {
+                                        "r" => allowed!([true, "r"])
+                                        "r+" => {
+                                          match provisioned {
+                                            "r+" => allowed!([true, "r+"])
+                                            _ => allowed!([false, "FSERR_UNSUPPORTED",
+                                              "requested mode exceeds provisioned attenuation"])
+                                          }
+                                        }
+                                        _ => allowed!([false, "FSERR_BAD_ARG",
+                                          "dir mode must be \"r\" or \"r+\""])
+                                      } |
+                                      for (@gate <- allowed) {
+                                        match gate {
+                                          [false, code, msg] => return!([false, code, msg])
+                                          [true, resolvedMode] => {
+                                            match p {
+                                              false => openDirImpl!(
+                                                canonRoot, "", rel, resolvedMode, cmode, *File, *return)
+                                              true => {
+                                                match provisioned {
+                                                  "r+" => {
+                                                    // Dir bundles emit `rel=""`
+                                                    // (see format_bundle_for_rholang
+                                                    // in fs_genesis.rs: Dir entries
+                                                    // root ON the provisioned path).
+                                                    // A `path: true` request at the
+                                                    // Fs cap level is therefore a
+                                                    // no-op — the bundle root is
+                                                    // already provisioned — so skip
+                                                    // the fsMkdir dispatch when rel
+                                                    // is empty.
+                                                    match rel {
+                                                      "" => openDirImpl!(
+                                                        canonRoot, "", rel, resolvedMode, cmode, *File, *return)
+                                                      _ => {
+                                                        new mkRetCh in {
+                                                          fsMkdir!(canonRoot, rel, 493, true, cmode, *mkRetCh) |
+                                                          for (@mkReply <- mkRetCh) {
+                                                            match mkReply {
+                                                              [true] => openDirImpl!(
+                                                                canonRoot, "", rel, resolvedMode, cmode, *File, *return)
+                                                              _ => return!(mkReply)
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                  _ => return!([false, "FSERR_UNSUPPORTED",
+                                                    "openDir with path=true requires \"r+\" provisioned attenuation"])
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                  (_, _, _, "file", _) => return!(
+                                    [false, "FSERR_BAD_ARG",
+                                     "logical name is a file; use openFile"])
                                   _ => return!(
                                     [false, "FSERR_UNSUPPORTED",
-                                     "requested mode exceeds provisioned attenuation"])
+                                     "logical name malformed"])
                                 }
                               }
-                              _ => return!(
-                                [false, "FSERR_BAD_ARG",
-                                 "dir mode must be \"r\" or \"r+\""])
                             }
                           }
-                          (_, _, _, "file", _) => return!(
-                            [false, "FSERR_BAD_ARG",
-                             "logical name is a file; use openFile"])
-                          _ => return!(
-                            [false, "FSERR_UNSUPPORTED",
-                             "logical name malformed"])
                         }
                       }
                     }
                   }
                 }
-                _ => return!(
-                  [false, "FSERR_BAD_ARG", "mode must be a String"])
               }
             }
+            _ => return!([false, "FSERR_BAD_ARG", "options must be a Map"])
           }
         }
         _ => return!(

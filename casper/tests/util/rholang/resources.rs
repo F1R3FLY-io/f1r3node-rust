@@ -142,7 +142,7 @@ pub fn mk_test_rnode_store_manager_with_scope(
     // usage matches data written).
     let limit_size = 4 * GB;
 
-    let db_mappings: Vec<(Db, LmdbEnvConfig)> = rnode_db_mapping(None)
+    let db_mappings: Vec<(Db, LmdbEnvConfig)> = rnode_db_mapping(None, None)
         .into_iter()
         .map(|(db, mut conf)| {
             let new_conf = if conf.max_env_size > limit_size {
@@ -226,7 +226,7 @@ pub fn mk_test_rnode_store_manager_with_dual_scope(
     // space; real disk usage matches data written.
     let limit_size = 4 * GB;
 
-    let db_mappings: Vec<(Db, LmdbEnvConfig)> = rnode_db_mapping(None)
+    let db_mappings: Vec<(Db, LmdbEnvConfig)> = rnode_db_mapping(None, None)
         .into_iter()
         .map(|(db, mut conf)| {
             let new_conf = if conf.max_env_size > limit_size {
@@ -347,15 +347,7 @@ pub async fn key_value_deploy_storage_from_dyn(
     block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage,
     shared::rust::store::key_value_store::KvStoreError,
 > {
-    use block_storage::rust::deploy::key_value_deploy_storage::{
-        KeyValueDeployStorage, DEPLOY_STORAGE_DB, DEPLOY_STORAGE_QUARANTINE_DB,
-        DEPLOY_STORAGE_SEEDS_DB,
-    };
-
-    let deploy_storage_kv_store = store_from_dyn(kvm, DEPLOY_STORAGE_DB).await?;
-    let quarantine_kv_store = store_from_dyn(kvm, DEPLOY_STORAGE_QUARANTINE_DB).await?;
-    let seeds_kv_store = store_from_dyn(kvm, DEPLOY_STORAGE_SEEDS_DB).await?;
-    KeyValueDeployStorage::from_stores(deploy_storage_kv_store, quarantine_kv_store, seeds_kv_store)
+    block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage::new_with_evictions(kvm).await
 }
 
 pub async fn key_value_rejected_deploy_buffer_from_dyn(
