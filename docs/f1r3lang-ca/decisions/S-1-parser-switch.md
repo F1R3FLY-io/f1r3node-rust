@@ -412,3 +412,37 @@ and that play and replay agree, and none of those moved. The totals it
 does not pin did move, in 35 of the 60 deploys its tests make: every
 theory install by -205 cost and -820 booked, one deploy by -205 and -716,
 and 18 others in booked phlo only, between -103 and +837.
+
+Thirty runs of the file's 18 tests at once, on this two-core machine,
+after the change: 30 of 30 pass.
+
+## TD-54: a where-condition whose pattern looks inside a collection
+
+Ruled 22 December: refused, as debt for this tranche; retired with TD-37
+when the node passes each position's sort to the reader. Nothing is
+changed in the node for it; three tests in `f1r3lang_where_e2e.rs` pin
+what it does, on one theory with a `List(E)` position:
+
+- `a_condition_whose_pattern_looks_inside_a_collection_is_refused`: the
+  condition's template `box([${_},${_}])`, and also `box([z,y])`,
+  `box([])` and `wrap(box([${_}]))`, is refused at compile with
+  "where-condition: the template is not a first-order term". The refusal
+  is for any template with a collection in it, closed or not.
+- `a_receive_pattern_may_look_inside_a_collection`: the same shape as
+  the receive's own pattern, `box([${x},${y}])`, compiles and takes the
+  datum `box([z,y])`.
+- `a_condition_may_name_what_holds_a_collection_as_a_whole`: the
+  condition `c matches (wrap(${_}))` compiles and holds on the datum
+  `wrap(box([z,y]))`.
+
+The last is not quite the ruling's `box(XS)`. In a theory as the
+elaborator admits it here, a list position is written with its
+separator, `xs.*sep(",")`, and has no place where one variable can stand
+for the whole list; so the test names the term that holds the collection
+with one wildcard. A wildcard in a condition's template is written
+`${_}`.
+
+Seen while writing these and not followed up: in a receive of two binds,
+a where-condition whose template uses a variable bound by the other
+bind's pattern compiles and then fails the deploy at run time with
+"Substitute error: Illegal Substitution". Not run on integration.
