@@ -184,3 +184,13 @@ The [area README](../../formal/tlaplus/report_capture/README.md#review-changes) 
 The local run of this round found a defect in `capture_replay_keeps_the_post_state_of_plain_replay`. For a block with repeated events and an added operation, the test required the same end from two replays. Repeated replays without capture of the failing block end in two ways: some succeed, and some fail with `UnusedCommEvent`. The replays with capture have the same two ends. The defect is older than this round. The earlier runs did not find it.
 
 The test now accepts, for this class only, each end that a replay without capture also has. All other classes keep the exact comparison. The failing case is in the regression file of the test.
+
+## Merge of dev on 2026-12-22
+
+Pull request #1429 added a record for `casper/src/rust/rholang/replay_runtime.rs` in the single-record format. The merge keeps it in the multi-claim ledger:
+
+- The record gets `schema` = `cbc-claim/v1` and the claim identifier `PR1429-SYSTEM-DEPLOY-MISSING-REPLY`. The status, claim, evidence, and digests do not change.
+- The claim set of the ledger declares `CLAIM-REPORT-CAPTURE-001` and `PR1429-SYSTEM-DEPLOY-MISSING-REPLY`.
+- `CLAIM-REPORT-CAPTURE-001` is recorded again for the merged bytes.
+
+The merged file contains the change of each pull request, so the `PR1429-SYSTEM-DEPLOY-MISSING-REPLY` record is stale for the merged bytes. Its owner or the maintainer must record it again or accept it.

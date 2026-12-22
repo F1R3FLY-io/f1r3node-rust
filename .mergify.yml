@@ -76,7 +76,6 @@ commands_restrictions:
               - head~=^(backmerge/(master|ca-release)|ca/sync-dev)-[0-9a-f]{12}$
 
 merge_queue:
-  mode: serial
   max_parallel_checks: 1
   queue_controls_comment: true
   status_comments: all
