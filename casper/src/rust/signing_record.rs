@@ -28,23 +28,54 @@ pub enum SigningRecordError {
          sequence number {recorded} for this chain"
     )]
     NotAbove { requested: i32, recorded: i32 },
+    #[error(
+        "signing record {path} is held by another open record; two holders would sign one \
+         sequence number twice"
+    )]
+    Held { path: String },
 }
 
 pub struct SigningRecord {
     path: PathBuf,
     validator: Vec<u8>,
     by_chain: Mutex<BTreeMap<Bytes, BlockMessage>>,
+    _held: File,
 }
 
 impl SigningRecord {
     /// Opens the record at `path` for the key whose public key is
     /// `validator`, creating its directory. An absent file is an empty record.
+    /// The record is held exclusively until it is dropped, by a lock on a file
+    /// beside it: the record file itself is replaced on every write.
     pub fn open(path: &Path, validator: &[u8]) -> Result<Self, SigningRecordError> {
         let io = |error: std::io::Error| SigningRecordError::Io {
             path: path.display().to_string(),
             reason: error.to_string(),
         };
         fs::create_dir_all(Self::directory_of(path)).map_err(io)?;
+        let mut lock_name = path
+            .file_name()
+            .ok_or_else(|| SigningRecordError::Io {
+                path: path.display().to_string(),
+                reason: "the path names no file".to_string(),
+            })?
+            .to_os_string();
+        lock_name.push(".lock");
+        let held = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(Self::directory_of(path).join(lock_name))
+            .map_err(io)?;
+        match held.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(SigningRecordError::Held {
+                    path: path.display().to_string(),
+                })
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(io(error)),
+        }
         let by_chain = match fs::read(path) {
             Ok(bytes) => Self::decode(path, &bytes, validator)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
@@ -54,6 +85,7 @@ impl SigningRecord {
             path: path.to_path_buf(),
             validator: validator.to_vec(),
             by_chain: Mutex::new(by_chain),
+            _held: held,
         })
     }
 
@@ -203,6 +235,7 @@ mod tests {
         let record = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
         record.record(&block).unwrap();
         record.record(&signed(&key, 1, b"other chain")).unwrap();
+        drop(record);
 
         let reopened = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
         assert_eq!(reopened.last_signed_on(b"chain"), Some(block));
@@ -241,6 +274,23 @@ mod tests {
         }
         record.record(&signed(&key, 5, b"chain")).unwrap();
         assert_eq!(record.last_signed_on(b"chain").unwrap().seq_num, 5);
+    }
+
+    #[test]
+    fn a_record_has_one_holder_until_it_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("record");
+        let key = identity();
+        let first = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
+        first.record(&signed(&key, 7, b"chain")).unwrap();
+
+        assert!(matches!(
+            SigningRecord::open(&path, &key.public_key.bytes),
+            Err(SigningRecordError::Held { .. })
+        ));
+        drop(first);
+        let next = SigningRecord::open(&path, &key.public_key.bytes).unwrap();
+        assert_eq!(next.last_signed_on(b"chain").unwrap().seq_num, 7);
     }
 
     #[test]
