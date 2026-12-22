@@ -189,8 +189,10 @@ suite that groups already declares a `Paren . x:E |- "(" x ")" : E` production
 A grouping production can be **marked**, and a marked one **leaves no node**
 (Meredith, 21 Dec 16:42): in a theory with a marked grouping production, `(t)`
 and `t` store the same bytes (`marked_grouping_leaves_no_node`, gate D, B, S).
-The mark's written form is **PENDING D** — the row uses a placeholder, to be
-swapped for D's form on merge; `LITS`/`NEG` keep an ordinary `Paren` until then.
+D's mark form (21 Dec 17:15) is the `grouping` marker on the production —
+`Group . t:Term |- "(" t ")" : Term grouping;` (the row uses it over sort `E`).
+The row is red until the mark lands and B lexes the `(`; `LITS`/`NEG` keep an
+ordinary `Paren` until then.
 
 **An element taken out of a collection** (TD-42, gate S): bound at
 `F1r3langTerm` it may fill a hole; sent on an untyped channel it is refused under
@@ -247,8 +249,12 @@ assert fire/does-not-fire, so they need no refusal text.
 - **Per-kind status on opt-T today** (the suite goes green row by row as parts
   land): **PASS** — Bool, Int, String (all six comparators), Uri (`==` / `!=`),
   and arithmetic in a guard (`guard_arithmetic_fires`, `x + 1 < 5`). **RED** —
-  the extended numerics (Int32, UInt8/16/32/64, BigInt, BigRat, FixedPoint),
-  both floats, and ByteArray: their literals parse but they do not compare yet.
+  the extended numerics (Int32, UInt8/16/32/64, BigInt, BigRat, FixedPoint) and
+  both floats (incl. the NaN rows), and ByteArray: their literals parse but they
+  do not compare yet. **Why (CA-32):** the guard's expression evaluator orders
+  only Int, Bool and String today. **Q** is extending it, so these rows are
+  **gated on Q**, not S/R/B; the ByteArray `==`-through-`hexToBytes()` row is
+  likewise under test by Q.
 - **Arithmetic is allowed** (TD, 21 Dec 16:42): a ScalarFormula may contain
   arithmetic — `x + 1 < 5` fires when true. The earlier no-arithmetic refusal is
   dropped.

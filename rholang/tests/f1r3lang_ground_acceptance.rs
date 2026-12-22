@@ -521,21 +521,22 @@ fn grouping_must_be_declared() {
 // A grouping production is MARKED and leaves no node (Meredith, 21 Dec 16:42):
 // in a theory with a marked grouping production, `(t)` and `t` store the same
 // bytes. An ordinary Paren (LITS, NEG) leaves a node, so it cannot serve here.
-// The mark's written form is PENDING D — the `grouping` keyword below is a
-// placeholder to be replaced with D's form on merge; the row is red until then
-// (and until B lexes the `(`). It unwraps both parses, so it cannot be
-// vacuously green: it holds only when both parse and are byte-equal.
+// D's mark form (21 Dec 17:15) is the `grouping` marker on the production:
+// `Group . t:Term |- "(" t ")" : Term grouping;` (here over sort E, so
+// reflect_in's `E` category applies). The row is red until the mark lands and B
+// lexes the `(`. It unwraps both parses, so it cannot be vacuously green: it
+// holds only when both parse and are byte-equal.
 const MARKED_GROUPING: &str = r#"Theory MarkedGroup() {
     Types { E; noadmit Int = i64; }
     Exports { E; }
     Terms {
         Num . v:Int |- v : E;
-        Paren . x:E |- "(" x ")" : E grouping;
+        Group . t:E |- "(" t ")" : E grouping;
     }
 }"#;
 
 #[test]
-#[ignore = "D,B,S: a marked grouping production leaves no node, (t) and t store the same bytes (mark form pending D)"]
+#[ignore = "D,B,S: a marked grouping production leaves no node, (t) and t store the same bytes"]
 fn marked_grouping_leaves_no_node() {
     let grouped = reflect_in(MARKED_GROUPING, "(7)").expect("marked grouping parses `(7)`");
     let bare = reflect_in(MARKED_GROUPING, "7").expect("bare `7` parses");
@@ -790,9 +791,9 @@ async fn eq_only_kind(lo: &str, hi: &str) {
 }
 
 macro_rules! ordered_row {
-    ($name:ident, $lo:expr, $hi:expr) => {
+    ($name:ident, $lo:expr, $hi:expr, $gate:literal) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = "S,R,B: ScalarFormula comparator guard, fires iff it holds"]
+        #[ignore = $gate]
         async fn $name() {
             ordered_kind($lo, $hi).await;
         }
@@ -800,31 +801,34 @@ macro_rules! ordered_row {
 }
 
 macro_rules! eq_only_row {
-    ($name:ident, $lo:expr, $hi:expr) => {
+    ($name:ident, $lo:expr, $hi:expr, $gate:literal) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = "S,R,B: ScalarFormula == / != guard, fires iff it holds"]
+        #[ignore = $gate]
         async fn $name() {
             eq_only_kind($lo, $hi).await;
         }
     };
 }
 
-ordered_row!(cmp_bool, "false", "true");
-ordered_row!(cmp_int, "3", "5");
-ordered_row!(cmp_string, "\"a\"", "\"b\"");
-ordered_row!(cmp_int32, "3i32", "5i32");
-ordered_row!(cmp_uint8, "3u8", "5u8");
-ordered_row!(cmp_uint16, "3u16", "5u16");
-ordered_row!(cmp_uint32, "3u32", "5u32");
-ordered_row!(cmp_uint64, "3u64", "5u64");
-ordered_row!(cmp_float64, "3.0f64", "5.0f64");
-ordered_row!(cmp_float32, "3.0f32", "5.0f32");
-ordered_row!(cmp_bigint, "3n", "5n");
-ordered_row!(cmp_bigrat, "3r", "5r");
-ordered_row!(cmp_fixedpoint, "3.0p2", "5.0p2");
+// CA-32: the guard's expression evaluator orders only Int, Bool and String
+// today, so those rows pass; the extended numerics and floats are gated on Q,
+// who is extending the evaluator (not S, R or B).
+ordered_row!(cmp_bool, "false", "true", "CA-32: Int/Bool/String ordered by the guard evaluator (passes on opt-T)");
+ordered_row!(cmp_int, "3", "5", "CA-32: Int/Bool/String ordered by the guard evaluator (passes on opt-T)");
+ordered_row!(cmp_string, "\"a\"", "\"b\"", "CA-32: Int/Bool/String ordered by the guard evaluator (passes on opt-T)");
+ordered_row!(cmp_int32, "3i32", "5i32", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
+ordered_row!(cmp_uint8, "3u8", "5u8", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
+ordered_row!(cmp_uint16, "3u16", "5u16", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
+ordered_row!(cmp_uint32, "3u32", "5u32", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
+ordered_row!(cmp_uint64, "3u64", "5u64", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
+ordered_row!(cmp_float64, "3.0f64", "5.0f64", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
+ordered_row!(cmp_float32, "3.0f32", "5.0f32", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
+ordered_row!(cmp_bigint, "3n", "5n", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
+ordered_row!(cmp_bigrat, "3r", "5r", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
+ordered_row!(cmp_fixedpoint, "3.0p2", "5.0p2", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
 
-eq_only_row!(cmp_uri, "`rho:a`", "`rho:b`");
-eq_only_row!(cmp_bytearray, "\"ab\".hexToBytes()", "\"cd\".hexToBytes()");
+eq_only_row!(cmp_uri, "`rho:a`", "`rho:b`", "CA-32: Uri == / != via the guard evaluator (passes on opt-T)");
+eq_only_row!(cmp_bytearray, "\"ab\".hexToBytes()", "\"cd\".hexToBytes()", "Q: ByteArray == through hexToBytes(), under test by Q");
 
 // A comparison with NaN on either side is false for every ordering comparator.
 // The positive control (lo < hi fires) is included so this is not vacuously
@@ -839,13 +843,13 @@ async fn nan_orderings_all_false(nan: &str, lo: &str, hi: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S,R,B: NaN is false for every ordering comparator, Float64"]
+#[ignore = "Q (CA-32): NaN false for every ordering comparator, Float64 (needs float ordering, Q)"]
 async fn cmp_float64_nan() {
     nan_orderings_all_false("0.0f64 / 0.0f64", "3.0f64", "5.0f64").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S,R,B: NaN is false for every ordering comparator, Float32"]
+#[ignore = "Q (CA-32): NaN false for every ordering comparator, Float32 (needs float ordering, Q)"]
 async fn cmp_float32_nan() {
     nan_orderings_all_false("0.0f32 / 0.0f32", "3.0f32", "5.0f32").await;
 }
