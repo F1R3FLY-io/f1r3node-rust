@@ -334,13 +334,13 @@ const ANOTHER_SCALE: [(&str, &str); 9] = [
     ("a == 1.5p1", "1.50p2"),
 ];
 
-const SAME_SCALE_ORDERED: [(&str, &str); 6] = [
-    ("a < 1.50p2", "1.25p2"),
-    ("not (a < 1.50p2)", "1.25p2"),
-    ("a > 1.50p2", "1.25p2"),
-    ("not (a > 1.50p2)", "1.25p2"),
-    ("a <= 1.25p2", "1.25p2"),
-    ("a >= 1.25p2", "1.25p2"),
+const SAME_SCALE_ORDERED: [(&str, &str, bool); 6] = [
+    ("a < 1.50p2", "1.25p2", true),
+    ("not (a < 1.50p2)", "1.25p2", false),
+    ("a > 1.50p2", "1.25p2", false),
+    ("not (a > 1.50p2)", "1.25p2", true),
+    ("a <= 1.25p2", "1.25p2", true),
+    ("a >= 1.25p2", "1.25p2", true),
 ];
 
 async fn holds_nowhere(cases: &[(&str, &str)]) {
@@ -371,7 +371,12 @@ async fn a_comparison_with_a_fixed_point_of_another_scale_does_not_hold_nor_does
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn today_an_ordering_comparison_of_fixed_points_of_one_scale_does_not_hold_either_nor_does_its_negation(
-) {
-    holds_nowhere(&SAME_SCALE_ORDERED).await
+async fn an_ordering_comparison_of_fixed_points_of_one_scale_holds_as_the_reducer_orders_them() {
+    for (guard, value, holds) in SAME_SCALE_ORDERED {
+        let outcome = case(guard, value).await;
+        assert_eq!(outcome.errors, Vec::<String>::new(), "{guard} on {value}");
+        assert_eq!(outcome.fired, usize::from(holds), "{guard} on {value}");
+        assert_eq!(outcome.comms, usize::from(holds), "{guard} on {value}");
+        assert_eq!(outcome.charges, vec![(14, false)], "{guard} on {value}");
+    }
 }
