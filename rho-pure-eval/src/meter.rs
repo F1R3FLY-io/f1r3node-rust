@@ -35,6 +35,23 @@ pub enum Ordered {
     NotProvided,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Sum,
+    Subtraction,
+    Multiplication,
+    Division,
+    Modulo,
+    Concatenation,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Operated {
+    Value(ExprInstance),
+    NotDefined,
+    NotProvided,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Collections {
     #[default]
@@ -54,6 +71,17 @@ pub trait Meter {
         _right: &ExprInstance,
     ) -> Result<Ordered, Stopped> {
         Ok(Ordered::NotProvided)
+    }
+
+    fn concatenates(&mut self) -> Result<bool, Stopped> { Ok(false) }
+
+    fn operated(
+        &mut self,
+        _operation: Operation,
+        _left: &ExprInstance,
+        _right: &ExprInstance,
+    ) -> Result<Operated, Stopped> {
+        Ok(Operated::NotProvided)
     }
 }
 

@@ -5,13 +5,14 @@ use models::rhoapi::{
 };
 use prost::Message;
 use rho_pure_eval::{
-    Collections, Env as PureEnv, EvalError, Meter, Order, Ordered, Stopped, Work,
+    Collections, Env as PureEnv, EvalError, Meter, Operated, Operation, Order, Ordered, Stopped,
+    Work,
 };
 use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardVerdict, GuardWork};
 
 use super::accounting::costs::{
     boolean_and_cost, boolean_or_cost, collection_eval_cost, comparison_cost, division_cost,
-    equality_check_cost, modulo_cost, multiplication_cost, string_comparison_cost,
+    equality_check_cost, modulo_cost, multiplication_cost, op_call_cost, string_comparison_cost,
     subtraction_cost, sum_cost, var_eval_cost, Cost,
 };
 use super::accounting::membrane::MembraneMeter;
@@ -19,6 +20,7 @@ use super::accounting::rev_stack::seal::{SealKind, SealRecord};
 use super::accounting::_cost;
 use super::comparison::{self, Comparator};
 use super::errors::InterpreterError;
+use super::operation::{self, Operator};
 use super::storage::charging_rspace::is_reissue;
 use super::accounting::rev_stack::region::signature_owner_among;
 use super::accounting::rev_stack::seal;
@@ -237,6 +239,69 @@ impl Meter for Schedule {
             Err(_) => Ok(Ordered::NotDefined),
         }
     }
+
+    fn concatenates(&mut self) -> Result<bool, Stopped> {
+        if self.collections == Collections::PassThrough {
+            return Ok(false);
+        }
+        let next = self.spent.saturating_add(op_call_cost().value);
+        if next > self.budget {
+            return Err(Stopped);
+        }
+        self.spent = next;
+        Ok(true)
+    }
+
+    fn operated(
+        &mut self,
+        operation: Operation,
+        left: &ExprInstance,
+        right: &ExprInstance,
+    ) -> Result<Operated, Stopped> {
+        if self.collections == Collections::PassThrough {
+            return Ok(Operated::NotProvided);
+        }
+        let mut stopped = false;
+        let value = operation::operate(
+            operator_of(operation),
+            left.clone(),
+            right.clone(),
+            |cost| {
+                let next = self.spent.saturating_add(cost.value);
+                if next > self.budget {
+                    stopped = true;
+                    return Err(InterpreterError::OutOfPhlogistonsError);
+                }
+                self.spent = next;
+                Ok(())
+            },
+        );
+        match value {
+            _ if stopped => Err(Stopped),
+            Ok(by_reducer) => Ok(value_of(by_reducer)),
+            Err(_) => Ok(Operated::NotDefined),
+        }
+    }
+}
+
+fn value_of(by_reducer: operation::Operated) -> Operated {
+    match by_reducer {
+        operation::Operated::Value(Expr {
+            expr_instance: Some(instance),
+        }) => Operated::Value(instance),
+        _ => Operated::NotDefined,
+    }
+}
+
+fn operator_of(operation: Operation) -> Operator {
+    match operation {
+        Operation::Sum => Operator::Plus,
+        Operation::Subtraction => Operator::Minus,
+        Operation::Multiplication => Operator::Mult,
+        Operation::Division => Operator::Div,
+        Operation::Modulo => Operator::Mod,
+        Operation::Concatenation => Operator::PlusPlus,
+    }
 }
 
 pub struct CaseGuard;
@@ -258,6 +323,19 @@ impl Meter for CaseGuard {
                 Err(_) => Ordered::NotDefined,
             },
         )
+    }
+
+    fn concatenates(&mut self) -> Result<bool, Stopped> { Ok(true) }
+
+    fn operated(
+        &mut self,
+        operation: Operation,
+        left: &ExprInstance,
+        right: &ExprInstance,
+    ) -> Result<Operated, Stopped> {
+        let value =
+            operation::operate(operator_of(operation), left.clone(), right.clone(), |_| Ok(()));
+        Ok(value.map_or(Operated::NotDefined, value_of))
     }
 }
 

@@ -13,7 +13,7 @@ use models::rust::sorted_par_map::SortedParMap;
 
 use crate::env::Env;
 use crate::error::EvalError;
-use crate::meter::{Collections, Meter, Order, Ordered, Unmetered, Work};
+use crate::meter::{Collections, Meter, Operated, Operation, Order, Ordered, Unmetered, Work};
 
 /// Evaluates the `exprs` slot of a Par against the given environment.
 ///
@@ -246,19 +246,24 @@ fn eval_expr_to_par(
         }
 
         ExprInstance::EPlusBody(EPlus { p1, p2 }) => {
-            int_binop_checked("+", p1.as_ref(), p2.as_ref(), env, meter, Work::Sum, i64::checked_add)
+            let (work, operation) = (Work::Sum, Operation::Sum);
+            arithmetic("+", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_add)
         }
         ExprInstance::EMinusBody(EMinus { p1, p2 }) => {
-            int_binop_checked("-", p1.as_ref(), p2.as_ref(), env, meter, Work::Subtraction, i64::checked_sub)
+            let (work, operation) = (Work::Subtraction, Operation::Subtraction);
+            arithmetic("-", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_sub)
         }
         ExprInstance::EMultBody(EMult { p1, p2 }) => {
-            int_binop_checked("*", p1.as_ref(), p2.as_ref(), env, meter, Work::Multiplication, i64::checked_mul)
+            let (work, operation) = (Work::Multiplication, Operation::Multiplication);
+            arithmetic("*", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_mul)
         }
         ExprInstance::EDivBody(models::rhoapi::EDiv { p1, p2 }) => {
-            int_div_or_mod("/", p1.as_ref(), p2.as_ref(), env, meter, Work::Division, i64::checked_div)
+            let (work, operation) = (Work::Division, Operation::Division);
+            arithmetic("/", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_div)
         }
         ExprInstance::EModBody(models::rhoapi::EMod { p1, p2 }) => {
-            int_div_or_mod("%", p1.as_ref(), p2.as_ref(), env, meter, Work::Modulo, i64::checked_rem)
+            let (work, operation) = (Work::Modulo, Operation::Modulo);
+            arithmetic("%", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_rem)
         }
 
         // Stubs — supported in the full reducer but not here yet.
@@ -271,9 +276,21 @@ fn eval_expr_to_par(
         ExprInstance::EPercentPercentBody(_) => Err(EvalError::UnsupportedExpression {
             kind: "EPercentPercentBody",
         }),
-        ExprInstance::EPlusPlusBody(_) => Err(EvalError::UnsupportedExpression {
-            kind: "EPlusPlusBody",
-        }),
+        ExprInstance::EPlusPlusBody(models::rhoapi::EPlusPlus { p1, p2 }) => {
+            if !meter.concatenates()? {
+                return Err(EvalError::UnsupportedExpression {
+                    kind: "EPlusPlusBody",
+                });
+            }
+            let v1 = single_expr_instance(&eval_metered(require_par(p1.as_ref())?, env, meter)?)?;
+            let v2 = single_expr_instance(&eval_metered(require_par(p2.as_ref())?, env, meter)?)?;
+            match meter.operated(Operation::Concatenation, &v1, &v2)? {
+                Operated::Value(value) => Ok(par_with_instance(value)),
+                Operated::NotDefined | Operated::NotProvided => {
+                    Err(operator_mismatch_binary("++", &v1, &v2))
+                }
+            }
+        }
         ExprInstance::EMinusMinusBody(_) => Err(EvalError::UnsupportedExpression {
             kind: "EMinusMinusBody",
         }),
@@ -348,6 +365,11 @@ fn expr_variable_references(expr: &Expr, collections: Collections) -> usize {
             | ExprInstance::EDivBody(models::rhoapi::EDiv { p1, p2 })
             | ExprInstance::EModBody(models::rhoapi::EMod { p1, p2 }),
         ) => operand(p1) + operand(p2),
+        Some(ExprInstance::EPlusPlusBody(models::rhoapi::EPlusPlus { p1, p2 }))
+            if collections == Collections::Evaluate =>
+        {
+            operand(p1) + operand(p2)
+        }
         Some(ExprInstance::EListBody(list)) => list.ps.iter().map(within).sum(),
         Some(ExprInstance::ETupleBody(tuple)) => tuple.ps.iter().map(within).sum(),
         Some(ExprInstance::ESetBody(set)) => set.ps.iter().map(within).sum(),
@@ -540,13 +562,15 @@ where
     Ok(par_with_bool(interpret(order)))
 }
 
-fn int_binop_checked<F>(
+#[allow(clippy::too_many_arguments)]
+fn arithmetic<F>(
     op: &'static str,
     p1: Option<&Par>,
     p2: Option<&Par>,
     env: &Env<Par>,
     meter: &mut dyn Meter,
     work: Work<'static>,
+    operation: Operation,
     f: F,
 ) -> Result<Par, EvalError>
 where
@@ -554,35 +578,15 @@ where
 {
     let v1 = single_expr_instance(&eval_metered(require_par(p1)?, env, meter)?)?;
     let v2 = single_expr_instance(&eval_metered(require_par(p2)?, env, meter)?)?;
-    match (&v1, &v2) {
-        (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => {
-            meter.work(work)?;
-            f(*i1, *i2)
-                .map(par_with_int)
-                .ok_or(EvalError::ArithmeticOverflow { op })
-        }
-        _ => Err(operator_mismatch_binary(op, &v1, &v2)),
+    match meter.operated(operation, &v1, &v2)? {
+        Operated::Value(value) => return Ok(par_with_instance(value)),
+        Operated::NotDefined => return Err(operator_mismatch_binary(op, &v1, &v2)),
+        Operated::NotProvided => {}
     }
-}
-
-fn int_div_or_mod<F>(
-    op: &'static str,
-    p1: Option<&Par>,
-    p2: Option<&Par>,
-    env: &Env<Par>,
-    meter: &mut dyn Meter,
-    work: Work<'static>,
-    f: F,
-) -> Result<Par, EvalError>
-where
-    F: Fn(i64, i64) -> Option<i64>,
-{
-    let v1 = single_expr_instance(&eval_metered(require_par(p1)?, env, meter)?)?;
-    let v2 = single_expr_instance(&eval_metered(require_par(p2)?, env, meter)?)?;
     match (&v1, &v2) {
         (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => {
             meter.work(work)?;
-            if *i2 == 0 {
+            if *i2 == 0 && matches!(operation, Operation::Division | Operation::Modulo) {
                 return Err(EvalError::DivisionByZero);
             }
             f(*i1, *i2)
