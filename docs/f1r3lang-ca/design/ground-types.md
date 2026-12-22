@@ -72,7 +72,9 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
     I first guessed.
   - **On the v6 executor there is no order-dependence, and the reason
     is found** (Q's record at `8e580257`). The v6 executor sets the
-    storage rule "left in space" on play and on replay. With it the
+    storage rule "left in space" on play and on replay
+    (`cost.charge_storage_left_in_space()`, `executor.rs` lines 267 and
+    340, as given to me). With it the
     space remembers, for each datum, the seal that was current when it
     was sent, and refunds a removed datum to that seal; it does not read
     the datum's stored seal. So the installer's work, settlement debit
@@ -82,6 +84,10 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
     agree. So CA-33 is a property of a run that does not set the rule:
     the `rholang` harness, and the classic path, where no seal is gated
     and both accounts are the deploy counter.
+  - **Two residues with the rule on in the harness**, seen by Q and not
+    followed further: play and replay split the two refunds of one COMM
+    between accounts differently, with the same sum; and the table the
+    rule keeps lasts one run.
   - The 53 phlo of Q's first version came from comparing two programs of
     different shape (42 of substitution and 11 of one variable
     evaluation), not from the order.
