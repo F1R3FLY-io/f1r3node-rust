@@ -11,31 +11,36 @@ Claim:
 
 ```json
 {
-  "schema": "cbc-claim/v1",
-  "claim_id": "PR1429-SYSTEM-DEPLOY-MISSING-REPLY",
   "artifact": {
     "path": "casper/src/rust/rholang/replay_runtime.rs",
-    "commit": "8a9384e61028596316f54b68418319c52e793ce2"
+    "commit": "1e4097936e5651b98706632a34b15998b8448ebd",
+    "commit_is_base": true,
+    "working_tree": true,
+    "id": "casper-src-rust-rholang-replay-runtime-rs"
   },
   "claim": "When a system deploy returns no reply, normal evaluation returns `ConsumeFailed` without inspecting replay data. Replay reports leftover data as `ReplayFailure::InternalError`. After the block creator isolates a missing precharge or refund reply, a proposal that permits empty blocks retries once with only system deploys. Other queued deploys remain available. The same proposer worker can handle a heartbeat after a failed manual proposal.",
   "adapter": "rust-regression",
   "status": "discharged",
   "evidence": {
     "kind": "rust-binding-tests",
-    "ref": "docs/cbc-evidence/system-deploy-missing-reply.md"
+    "ref": "docs/cbc-evidence/system-deploy-missing-reply.md",
+    "detail": "The seven regressions of the verification report passed on the merged source at 1e4097936 (pull request #1340, merge of dev). The merge added report capture to this file; the other inputs did not change. The section \"Merge with report capture\" of the verification report lists the commands and the new digest."
   },
-  "verified_at": "2026-12-21T12:32:34.5735603+00:00",
-  "verification_id": "832188a6-cec5-4a14-9bda-1aa12c4276e5",
+  "waiver": null,
+  "verified_at": "2026-12-22T13:09:09Z",
+  "claim_id": "PR1429-SYSTEM-DEPLOY-MISSING-REPLY",
+  "schema": "cbc-claim/v1",
+  "verification_id": "9b722f7e-8771-4040-810d-48673948439f",
   "inputs": {
     "artifact": "casper/src/rust/rholang/replay_runtime.rs",
-    "source_sha256": "01feff43615e96cc5b334ff1d39c4e288517cc51045771c742dda7215248810a",
+    "source_sha256": "413816e99883e9ebb5ab3f26c4ec1fa260e0aeb6c6d74cf4c5c488702a9d6e3d",
     "claim": {
       "path": "docs/claims/system-deploy-missing-reply.md",
       "sha256": "2bdfe92d1f3348058e7bc4b62495049ab684d048d8a85a9137551f6abec273c4"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/system-deploy-missing-reply.md": "53dcf383938cac0dba504104953f441f11d87f3df5869baab0589ea001377317"
+    "docs/cbc-evidence/system-deploy-missing-reply.md": "3895b7b10c2e6418f9d848ddd44c7a28f506baf8f549c8a8785f10cba7fd7a49"
   }
 }
 ```

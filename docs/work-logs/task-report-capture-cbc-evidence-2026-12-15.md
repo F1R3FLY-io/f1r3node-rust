@@ -193,4 +193,4 @@ Pull request #1429 added a record for `casper/src/rust/rholang/replay_runtime.rs
 - The claim set of the ledger declares `CLAIM-REPORT-CAPTURE-001` and `PR1429-SYSTEM-DEPLOY-MISSING-REPLY`.
 - `CLAIM-REPORT-CAPTURE-001` is recorded again for the merged bytes.
 
-The merged file contains the change of each pull request, so the `PR1429-SYSTEM-DEPLOY-MISSING-REPLY` record is stale for the merged bytes. Its owner or the maintainer must record it again or accept it.
+Pull request #1429 is merged, so this pull request records `PR1429-SYSTEM-DEPLOY-MISSING-REPLY` again for the merged bytes. Its seven regressions passed on the merged source at `1e4097936`. The [verification report](../cbc-evidence/system-deploy-missing-reply.md#merge-with-report-capture) lists the commands and the new digest. The maintainer acceptance is still necessary for both records.
