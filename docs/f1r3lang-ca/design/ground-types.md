@@ -48,28 +48,37 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
   meter trait (Session Q builds it).
 
 - **CA-33, the refund of a system process's answer depends on which
-  side arrives second.** (Session Q's record, `CA-33-refund-race.md`;
-  read by me, run by Q.) A system process sends its answer with no seal.
-  Its storage is charged to the seal that is current, and the stored
-  datum does not record that seal. At the COMM that removes the answer,
-  the refund goes to the current seal when the answer arrives second,
-  and to the stored datum's seal, which is none, when the receive
-  arrives second. Play and replay each run that race.
-  - What I saw: `f1r3lang_where_e2e` failing now and then on "phlo in
-    all on replay, deploy 1" by 88, the storage of the install process's
-    answer. Deploy 1 is the theory install, which waits for its answer.
-    Session R's `expression_guard_fixed_point_spec` installs the same
-    way.
-  - It is not tests disturbing each other, as I first guessed: each test
-    has its own runtime and the race is inside one deploy. Running one
-    test at a time makes it rare and does not remove it.
-  - On the v6 executor, with the order forced, the order changes a
-    wallet: the party whose continuation calls the system process pays
-    53 phlo more when the receive arrives second. Play and replay were
-    never seen to take different orders there.
-  - The same line is on `ca-canary` and on integration; it is not of
-    this tranche. Nothing is fixed. A failure by exactly 88 at that
-    assertion is noted and not chased.
+  side arrives second, in the test harness.** (Session Q's corrected
+  record, `CA-33-refund-race.md` on `f1r3lang-ca/F-ca-33-refund-race` at
+  `66edeef6`; read by me, run by Q. It replaces Q's first version, which
+  this note followed for a few hours.)
+  - **The mechanism.** A system process sends its answer with no seal.
+    Its storage is charged to the seal that is current, and the stored
+    datum does not record that seal. At the COMM that removes the
+    answer, the payer of the refund is the current seal when the answer
+    arrives second, and the stored datum's record, which is none, when
+    the receive arrives second.
+  - **In the `rholang` harness the effect is real and deterministic.**
+    With the order forced, the refund of the answer's storage (38 for
+    `rho:io:stdoutAck`) goes to no seal and lowers the deploy counter
+    when the receive arrives second, and goes to the current seal when
+    the answer arrives second. Q pins this in
+    `rholang/tests/ca_33_refund_account_spec.rs`.
+  - **What I saw is the same effect with the order left to a race.**
+    `f1r3lang_where_e2e` and `expression_guard_fixed_point_spec` fail now
+    and then on "phlo in all on replay, deploy 1" by 88, the storage of
+    the install process's answer: play and replay took different orders
+    inside the install deploy. It is not tests disturbing each other, as
+    I first guessed.
+  - **On the v6 executor no order-dependence was found.** With two
+    programs of one shape, the installer's work, settlement debit and
+    wallet, the firing deploy's recorded cost and the work of no seal
+    are the same in both orders. The 53 phlo of Q's first version came
+    from comparing two programs of different shape (42 of substitution
+    and 11 of one variable evaluation), not from the order. Why the
+    harness and the v6 executor differ was not found.
+  - Nothing is fixed. A failure by exactly 88 at that assertion in the
+    harness is noted and not chased.
 - **TD-52, what a guard evaluates.** Arithmetic in an expression guard is
   Int only; on another kind the guard does not hold. A method call in a
   guard is not evaluated; the guard does not hold. (Session Q's log,
