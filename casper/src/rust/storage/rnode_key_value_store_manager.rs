@@ -172,6 +172,21 @@ pub fn rnode_db_mapping(
             dag_storage_env_config(),
         ),
         (
+            // Each held recovery, by its validator and recovery id.
+            Db::new("recoveries-v1".to_string(), None),
+            dag_storage_env_config(),
+        ),
+        (
+            // The recovery intents this node will commit to, by validator.
+            Db::new("recovery-intents-v1".to_string(), None),
+            dag_storage_env_config(),
+        ),
+        (
+            // The false recovery commitments this node holds proof of.
+            Db::new("recovery-lies-v1".to_string(), None),
+            dag_storage_env_config(),
+        ),
+        (
             // WRITE-ONCE terminal deploy verdicts (Finalized/Expired/Failed),
             // written by the finality layer's lifecycle register.
             Db::new("deploy-lifecycle-terminal".to_string(), None),

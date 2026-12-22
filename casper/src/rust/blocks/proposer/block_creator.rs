@@ -3757,7 +3757,7 @@ pub async fn create_with_progress(
         committee
     };
 
-    let intents = block_store.recovery_intents()?;
+    let intents = casper_snapshot.dag.recovery_records.intents()?;
     let parent_hashes: Vec<BlockHash> = parents.iter().map(|p| p.block_hash.clone()).collect();
     let owed = crate::rust::recovery::owed_commitments(
         &own,
@@ -3779,7 +3779,10 @@ pub async fn create_with_progress(
             matches!(statement, Statement::RecoveryCommitment { target, .. } if *target == intent.validator)
         });
         if !answered {
-            block_store.remove_recovery_intent(&intent.validator, &intent.recovery_id)?;
+            casper_snapshot
+                .dag
+                .recovery_records
+                .remove_intent(&intent.validator, &intent.recovery_id)?;
         }
     }
     let commitments = owed.restated.into_iter().chain(owed.made);

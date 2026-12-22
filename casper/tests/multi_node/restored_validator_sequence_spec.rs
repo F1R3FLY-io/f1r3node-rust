@@ -517,6 +517,15 @@ fn latest_of(node: &TestNode, validator: &Bytes) -> Option<Bytes> {
         .latest_message_hash(validator)
 }
 
+fn recovery_records(
+    node: &TestNode,
+) -> block_storage::rust::dag::recovery_records::RecoveryRecords {
+    node.block_dag_storage
+        .get_representation()
+        .expect("dag")
+        .recovery_records
+}
+
 /// A block the validator signed before it crashed, which no committer held,
 /// reaches the network after the recovery that reuses its sequence number.
 /// Whichever of the two a node receives first, it keeps both as valid blocks
@@ -1734,8 +1743,7 @@ async fn refused_and_slashed(
         verdict,
         Either::Left(BlockError::Invalid(InvalidBlock::IgnorableEquivocation))
     );
-    let evidence = node
-        .block_store
+    let evidence = recovery_records(node)
         .lie_of(&lying.sender)
         .expect("store")
         .expect("the refusing node keeps the evidence");
@@ -2142,9 +2150,8 @@ async fn an_intent_is_answered_by_a_stored_block_not_a_discarded_one() {
     let discarded = nodes[1].create_block_unsafe(&[]).await.expect("block");
     assert_eq!(commitments(&discarded), expected);
     assert_eq!(
-        nodes[1]
-            .block_store
-            .recovery_intents()
+        recovery_records(&nodes[1])
+            .intents()
             .expect("intents")
             .len(),
         1,
@@ -2157,7 +2164,7 @@ async fn an_intent_is_answered_by_a_stored_block_not_a_discarded_one() {
         .expect("the peer proposes");
     assert_eq!(commitments(&stored), expected, "the next block commits");
     assert_eq!(
-        nodes[1].block_store.recovery_intents().expect("intents"),
+        recovery_records(&nodes[1]).intents().expect("intents"),
         vec![],
         "the stored block answered the intent"
     );
@@ -2852,9 +2859,8 @@ async fn the_waiting_peer_follows_the_recovered_validator(mut shard: RecoveredWh
     );
     assert_eq!(cited(&first), Some(shard.recovery.block_hash.clone()));
     assert!(
-        shard.nodes[WAITING_PEER]
-            .block_store
-            .recovery_intents()
+        recovery_records(&shard.nodes[WAITING_PEER])
+            .intents()
             .expect("intents")
             .is_empty(),
         "the intent of a recovery the peer holds is dropped"
@@ -2891,9 +2897,8 @@ async fn the_waiting_peer_follows_the_recovered_validator(mut shard: RecoveredWh
 async fn a_peer_that_builds_after_the_recovery_makes_no_commitment_for_it() {
     let shard = recovered_while_one_peer_waits(true).await;
     assert!(
-        shard.nodes[WAITING_PEER]
-            .block_store
-            .recovery_intents()
+        recovery_records(&shard.nodes[WAITING_PEER])
+            .intents()
             .expect("intents")
             .iter()
             .any(|kept| kept.recovery_id == shard.intent.recovery_id),

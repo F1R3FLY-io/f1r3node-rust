@@ -376,7 +376,9 @@ pub fn authorized_slash_candidates(
             }
         }
         if evidence.is_none() {
-            evidence = block_store
+            evidence = snapshot
+                .dag
+                .recovery_records
                 .lie_of(offender)?
                 .map(|lie| SlashEvidence::LyingCommitment(Box::new(lie)))
                 .filter(|lie| authorized(lie).as_ref() == Ok(offender));

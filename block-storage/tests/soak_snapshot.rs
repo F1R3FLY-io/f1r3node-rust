@@ -24,7 +24,7 @@ use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
 use shared::rust::store::soak_snapshot::{ReadLimits, SnapshotError};
 use tokio::runtime::Runtime;
 
-const DAG_STORES: [&str; 19] = [
+const DAG_STORES: [&str; 22] = [
     "block-metadata",
     "latest-messages",
     "dag-equivocations-v1",
@@ -37,6 +37,9 @@ const DAG_STORES: [&str; 19] = [
     "carrier-index-meta",
     "committee-handoffs-v1",
     "recovery-commitments-v1",
+    "recoveries-v1",
+    "recovery-intents-v1",
+    "recovery-lies-v1",
     "genesis-hash",
     "dag-membership-v1",
     "dag-height-v1",

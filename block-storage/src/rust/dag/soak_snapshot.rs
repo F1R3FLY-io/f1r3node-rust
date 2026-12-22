@@ -26,7 +26,7 @@ use crate::rust::key_value_block_store::{BlockDecodeLimits, KeyValueBlockStore};
 
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 4;
 pub const SNAPSHOT_SCOPE: &str = "batch-b1-bounded-detached-capture";
-pub const EXCLUDED_STORES: [&str; 8] = [
+pub const EXCLUDED_STORES: [&str; 11] = [
     "blocks-approved",
     "deploy-lifecycle-events",
     "deploy-lifecycle-terminal",
@@ -35,6 +35,9 @@ pub const EXCLUDED_STORES: [&str; 8] = [
     "carrier-index-meta",
     "committee-handoffs-v1",
     "recovery-commitments-v1",
+    "recoveries-v1",
+    "recovery-intents-v1",
+    "recovery-lies-v1",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1048,6 +1051,7 @@ impl DetachedDagSnapshot {
             committee_handoffs: super::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
             recovery_commitments:
                 super::recovery_commitment_index::RecoveryCommitmentIndex::in_memory(),
+            recovery_records: super::recovery_records::RecoveryRecords::in_memory(),
         };
 
         let block_rows: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
@@ -1102,6 +1106,9 @@ mod tests {
             "carrier-index-meta",
             "committee-handoffs-v1",
             "recovery-commitments-v1",
+            "recoveries-v1",
+            "recovery-intents-v1",
+            "recovery-lies-v1",
             "genesis-hash",
             "blocks",
             "blocks-approved",

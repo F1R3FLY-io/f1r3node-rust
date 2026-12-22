@@ -23,6 +23,7 @@ pub(crate) const SEED_CARRIERS: usize = 11;
 pub(crate) const LIFECYCLE_EVENTS: usize = 12;
 pub(crate) const COMMITTEE_HANDOFFS: usize = 13;
 pub(crate) const RECOVERY_COMMITMENTS: usize = 14;
+pub(crate) const RECOVERIES: usize = 15;
 const PROGRESS: &[u8] = b"dag.progress";
 const GC_SLOTS: DagGcSlots = DagGcSlots {
     metadata: METADATA,

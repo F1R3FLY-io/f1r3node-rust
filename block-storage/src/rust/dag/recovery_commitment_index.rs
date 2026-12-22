@@ -3,8 +3,8 @@
 //! block must restate are read from its sender's previous block, and a
 //! validator's earlier recoveries from its own chain.
 //! Keys are the block number, big-endian so keys sort by height, then the
-//! block hash. Each recovery is also kept under its validator and recovery
-//! id, so a node knows which recoveries it holds.
+//! block hash. Each recovery is also kept in a store of its own under its
+//! validator and recovery id, so a node knows which recoveries it holds.
 
 use std::sync::Arc;
 
@@ -18,12 +18,27 @@ use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
 #[derive(Clone)]
 pub struct RecoveryCommitmentIndex {
     store: Arc<dyn KeyValueStore>,
+    recoveries: Arc<dyn KeyValueStore>,
+}
+
+/// The rows a block adds to each store of the index.
+#[derive(Debug, Default, PartialEq)]
+pub struct IndexRows {
+    pub statements: Vec<(Vec<u8>, Vec<u8>)>,
+    pub recoveries: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 impl RecoveryCommitmentIndex {
-    pub fn new(store: Arc<dyn KeyValueStore>) -> Self { Self { store } }
+    pub fn new(store: Arc<dyn KeyValueStore>, recoveries: Arc<dyn KeyValueStore>) -> Self {
+        Self { store, recoveries }
+    }
 
-    pub fn in_memory() -> Self { Self::new(Arc::new(InMemoryKeyValueStore::new())) }
+    pub fn in_memory() -> Self {
+        Self::new(
+            Arc::new(InMemoryKeyValueStore::new()),
+            Arc::new(InMemoryKeyValueStore::new()),
+        )
+    }
 
     fn key(block_number: i64, block_hash: &[u8]) -> Result<Vec<u8>, KvStoreError> {
         let number = u64::try_from(block_number).map_err(|_| {
@@ -34,13 +49,8 @@ impl RecoveryCommitmentIndex {
         Ok(key)
     }
 
-    /// A block number is never negative, so its big-endian first byte is at
-    /// most `0x7f`: no block key starts with this tag.
-    const RECOVERY_TAG: u8 = 0xff;
-
     fn recovery_key(validator: &[u8], recovery_id: &[u8]) -> Vec<u8> {
-        let mut key = vec![Self::RECOVERY_TAG];
-        key.extend_from_slice(&(validator.len() as u32).to_be_bytes());
+        let mut key = (validator.len() as u32).to_be_bytes().to_vec();
         key.extend_from_slice(validator);
         key.extend_from_slice(recovery_id);
         key
@@ -48,12 +58,12 @@ impl RecoveryCommitmentIndex {
 
     /// The rows `block` adds: its recovery commitments and recoveries, when
     /// it carries any, and each recovery under its validator and id.
-    pub fn rows(&self, block: &BlockMessage) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvStoreError> {
+    pub fn rows(&self, block: &BlockMessage) -> Result<IndexRows, KvStoreError> {
         let mut encoded = Vec::new();
-        let mut rows = Vec::new();
+        let mut rows = IndexRows::default();
         for statement in &block.body.statements {
             if let Statement::Recovery { recovery_id, .. } = statement {
-                rows.push((
+                rows.recoveries.push((
                     Self::recovery_key(&block.sender, recovery_id),
                     block.block_hash.to_vec(),
                 ));
@@ -68,13 +78,12 @@ impl RecoveryCommitmentIndex {
                     .map_err(|error| KvStoreError::SerializationError(error.to_string()))?;
             }
         }
-        if encoded.is_empty() {
-            return Ok(Vec::new());
+        if !encoded.is_empty() {
+            rows.statements.push((
+                Self::key(block.body.state.block_number, &block.block_hash)?,
+                encoded,
+            ));
         }
-        rows.push((
-            Self::key(block.body.state.block_number, &block.block_hash)?,
-            encoded,
-        ));
         Ok(rows)
     }
 
@@ -85,19 +94,25 @@ impl RecoveryCommitmentIndex {
         recovery_id: &[u8],
     ) -> Result<bool, KvStoreError> {
         Ok(self
-            .store
+            .recoveries
             .get_one(&Self::recovery_key(validator, recovery_id))?
             .is_some())
     }
 
-    /// Writes `block`'s row directly, for storage without a transactional
+    /// Writes `block`'s rows directly, for storage without a transactional
     /// group.
     pub fn record(&self, block: &BlockMessage) -> Result<(), KvStoreError> {
-        let rows = self.rows(block)?;
-        if rows.is_empty() {
-            return Ok(());
+        let IndexRows {
+            statements,
+            recoveries,
+        } = self.rows(block)?;
+        if !statements.is_empty() {
+            self.store.put(statements)?;
         }
-        self.store.put(rows)
+        if !recoveries.is_empty() {
+            self.recoveries.put(recoveries)?;
+        }
+        Ok(())
     }
 
     /// The recovery commitments of the block `block_hash` at `block_number`.

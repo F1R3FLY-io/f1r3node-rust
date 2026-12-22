@@ -363,10 +363,10 @@ impl MultiParentCasperImpl {
         if !bonded {
             return refuse("its validator is not bonded in this node's view");
         }
-        let held = self.block_store.recovery_intents()?.iter().any(|kept| {
+        let held = dag.recovery_records.intents()?.iter().any(|kept| {
             kept.validator == intent.validator && kept.recovery_id == intent.recovery_id
         });
-        self.block_store.put_recovery_intent(&intent)?;
+        dag.recovery_records.put_intent(&intent)?;
         if held {
             tracing::debug!(
                 target: LOG_TARGET,

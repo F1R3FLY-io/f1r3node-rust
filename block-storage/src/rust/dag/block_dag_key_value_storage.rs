@@ -58,15 +58,16 @@ use super::committee_handoff_index::CommitteeHandoffIndex;
 use super::dag_gc_store::DagGcStore;
 use super::dag_history_index::{DagHistoryIndex, HistoryPage};
 use super::dag_persistence::{
-    DagPersistence, CARRIERS, COMMITTEE_HANDOFFS, LIFECYCLE_EVENTS, RECOVERY_COMMITMENTS,
-    SEED_CARRIERS,
+    DagPersistence, CARRIERS, COMMITTEE_HANDOFFS, LIFECYCLE_EVENTS, RECOVERIES,
+    RECOVERY_COMMITMENTS, SEED_CARRIERS,
 };
 use super::deploy_lifecycle_types::{
     AppendTiming, DeployLifecycleTables, LifecycleEvent, LifecycleEventKind, LifecycleEvents,
     TerminalRecord,
 };
-use super::recovery_commitment_index::RecoveryCommitmentIndex;
+use super::recovery_commitment_index::{IndexRows, RecoveryCommitmentIndex};
 use super::recovery_lines::{recovered_side, takes_slot, twin_of, walk_to_meeting, ChainEnd, Side};
+use super::recovery_records::RecoveryRecords;
 
 pub type DeployId = shared::rust::ByteString;
 
@@ -159,6 +160,9 @@ pub struct KeyValueDagRepresentation {
     /// The recovery commitments each held block carries, settled history
     /// included, readable after its body is pruned.
     pub recovery_commitments: RecoveryCommitmentIndex,
+    /// The recovery intents this node will commit to and the false recovery
+    /// commitments it holds proof of.
+    pub recovery_records: RecoveryRecords,
 }
 
 #[cfg(any(test, feature = "test-internals"))]
@@ -212,6 +216,7 @@ impl DagFixture {
             carrier_index: self.carrier_index,
             committee_handoffs: self.committee_handoffs,
             recovery_commitments: RecoveryCommitmentIndex::in_memory(),
+            recovery_records: RecoveryRecords::in_memory(),
         }
     }
 }
@@ -1439,6 +1444,8 @@ pub struct BlockDagKeyValueStorage {
     pub(crate) committee_handoffs: CommitteeHandoffIndex,
     /// See `KeyValueDagRepresentation::recovery_commitments`.
     pub(crate) recovery_commitments: RecoveryCommitmentIndex,
+    /// See `KeyValueDagRepresentation::recovery_records`.
+    pub(crate) recovery_records: RecoveryRecords,
     /// Monotonically increasing counter incremented on every successful block insert.
     /// Used by caches to detect when the DAG has changed.
     pub(crate) dag_generation: Arc<AtomicU64>,
@@ -1778,6 +1785,11 @@ impl BlockDagKeyValueStorage {
         let committee_handoffs_kv_store = kvm.store("committee-handoffs-v1".to_string()).await?;
         let recovery_commitments_kv_store =
             kvm.store("recovery-commitments-v1".to_string()).await?;
+        let recoveries_kv_store = kvm.store("recoveries-v1".to_string()).await?;
+        let recovery_records = RecoveryRecords::new(
+            kvm.store("recovery-intents-v1".to_string()).await?,
+            kvm.store("recovery-lies-v1".to_string()).await?,
+        );
         let genesis_hash_kv_store = kvm.store("genesis-hash".to_string()).await?;
         let genesis_hash_db: KeyValueTypedStoreImpl<String, BlockHashSerde> =
             KeyValueTypedStoreImpl::new(genesis_hash_kv_store.clone());
@@ -1808,6 +1820,8 @@ impl BlockDagKeyValueStorage {
         atomic_stores.push(committee_handoffs_kv_store.clone());
         debug_assert_eq!(atomic_stores.len(), RECOVERY_COMMITMENTS);
         atomic_stores.push(recovery_commitments_kv_store.clone());
+        debug_assert_eq!(atomic_stores.len(), RECOVERIES);
+        atomic_stores.push(recoveries_kv_store.clone());
         let membership_store = atomic_stores[4].clone();
         let persistence = Arc::new(DagPersistence::new(
             Arc::new(AtomicStoreGroup::new(atomic_stores)?),
@@ -1826,7 +1840,11 @@ impl BlockDagKeyValueStorage {
             lifecycle: Arc::new(PlRwLock::new(lifecycle_tables)),
             carrier_index: Arc::new(PlRwLock::new(carrier_index_tables)),
             committee_handoffs: CommitteeHandoffIndex::new(committee_handoffs_kv_store),
-            recovery_commitments: RecoveryCommitmentIndex::new(recovery_commitments_kv_store),
+            recovery_commitments: RecoveryCommitmentIndex::new(
+                recovery_commitments_kv_store,
+                recoveries_kv_store,
+            ),
+            recovery_records,
             latest_messages_index: latest_messages_db,
             dag_generation: Arc::new(AtomicU64::new(0)),
             ft_lower_bound: Arc::new(AtomicU32::new(0.0f32.to_bits())),
@@ -1956,6 +1974,7 @@ impl BlockDagKeyValueStorage {
             carrier_index: Arc::new(PlRwLock::new(CarrierIndex::in_memory())),
             committee_handoffs: CommitteeHandoffIndex::in_memory(),
             recovery_commitments: RecoveryCommitmentIndex::in_memory(),
+            recovery_records: RecoveryRecords::in_memory(),
             dag_generation,
             ft_lower_bound: Arc::new(AtomicU32::new(0.0f32.to_bits())),
             genesis_hash_index: KeyValueTypedStoreImpl::new(Arc::new(
@@ -2124,6 +2143,7 @@ impl BlockDagKeyValueStorage {
             carrier_index: self.carrier_index.clone(),
             committee_handoffs: self.committee_handoffs.clone(),
             recovery_commitments: self.recovery_commitments.clone(),
+            recovery_records: self.recovery_records.clone(),
         })
     }
 
@@ -2546,11 +2566,19 @@ impl BlockDagKeyValueStorage {
             // hash commits them, and a restored node must read what its
             // senders' chains promised below its anchor.
             if self.persistence.is_some() {
+                let IndexRows {
+                    statements,
+                    recoveries,
+                } = self.recovery_commitments.rows(block)?;
                 staged_rows.extend(
-                    self.recovery_commitments
-                        .rows(block)?
+                    statements
                         .into_iter()
                         .map(|(key, value)| (RECOVERY_COMMITMENTS, key, value)),
+                );
+                staged_rows.extend(
+                    recoveries
+                        .into_iter()
+                        .map(|(key, value)| (RECOVERIES, key, value)),
                 );
             } else {
                 self.recovery_commitments.record(block)?;
@@ -2909,7 +2937,7 @@ mod tests {
 
     use super::*;
 
-    const DAG_STORES: [&str; 19] = [
+    const DAG_STORES: [&str; 22] = [
         "block-metadata",
         "latest-messages",
         "dag-equivocations-v1",
@@ -2922,6 +2950,9 @@ mod tests {
         "carrier-index-meta",
         "committee-handoffs-v1",
         "recovery-commitments-v1",
+        "recoveries-v1",
+        "recovery-intents-v1",
+        "recovery-lies-v1",
         "genesis-hash",
         "dag-membership-v1",
         "dag-height-v1",

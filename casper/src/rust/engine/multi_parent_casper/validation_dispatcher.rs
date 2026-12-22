@@ -842,7 +842,7 @@ pub(crate) fn dispatch_handle_invalid_block(
                             block = %PrettyPrinter::build_string_bytes(&block.block_hash),
                             "Keeping evidence of a false recovery commitment"
                         );
-                        this.block_store.put_lie(&block.sender, &evidence)?;
+                        dag.recovery_records.put_lie(&block.sender, &evidence)?;
                         metrics::counter!(
                             crate::rust::metrics_constants::RECOVERY_LIES_KEPT_METRIC,
                             "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
