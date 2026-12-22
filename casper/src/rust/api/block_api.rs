@@ -2630,6 +2630,7 @@ impl BlockAPI {
         };
 
         let timeout = execution_budget;
+        let protocol_version = block.header.version;
         let outcome = Arc::new(AtomicU8::new(ExploratoryDeployOutcome::Failed as u8));
         let task_outcome = outcome.clone();
         let task_runtime_manager = runtime_manager.clone();
@@ -2637,7 +2638,13 @@ impl BlockAPI {
             let _permit = permit;
             let _metrics = ExploratoryDeployMetrics::new(task_outcome.clone());
             let result = task_runtime_manager
-                .play_exploratory_deploy(term, &state_hash, deployer, parameters)
+                .play_exploratory_deploy_for_protocol(
+                    term,
+                    &state_hash,
+                    deployer,
+                    parameters,
+                    protocol_version,
+                )
                 .await;
             if result.is_ok() {
                 task_outcome.store(ExploratoryDeployOutcome::Completed as u8, Ordering::Relaxed);

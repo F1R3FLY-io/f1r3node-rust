@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use models::rust::block_hash::BlockHash;
+use models::rust::casper::protocol::casper_message::ExecutionEntry;
 use prost::bytes::Bytes;
 
 use super::body::{Attestation, StateHash};
@@ -245,38 +246,27 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             .index
             .get(record.target())
             .map_or(u64::MAX, |index| *index as u64);
-        let entry = |status| PriorEntry {
-            block_number,
-            position,
-            status,
-            completed: false,
-        };
-        match record.void_reason() {
-            Some(VoidReason::CloseFailed) => record
-                .envelope_ids()
-                .iter()
-                .map(|id| (id.clone(), entry(PriorStatus::Discarded)))
-                .collect(),
-            Some(VoidReason::UnreadableTerms) => self
-                .unreadable
-                .get(record.target())
-                .into_iter()
-                .flatten()
-                .map(|id| (id.clone(), entry(PriorStatus::Discarded)))
-                .collect(),
-            Some(_) => Vec::new(),
-            None => record
-                .envelope_ids()
-                .iter()
-                .zip(record.ran().into_iter().zip(record.completed()))
-                .filter(|(_, (ran, _))| *ran)
-                .map(|(id, (_, completed))| {
-                    (id.clone(), PriorEntry {
-                        completed,
-                        ..entry(PriorStatus::Included)
-                    })
-                })
-                .collect(),
+        let unreadable = self
+            .unreadable
+            .get(record.target())
+            .map_or(&[][..], Vec::as_slice);
+        record_statuses(record, block_number, position, unreadable)
+    }
+
+    pub fn execution_entry(&self, block: &BlockHash) -> ExecutionEntry {
+        match (self.store.position_of(block), self.store.executed(block)) {
+            (Some(position), Some(root)) => ExecutionEntry {
+                block_hash: block.clone(),
+                position: position as u64,
+                root,
+                citer_hash: self.store.citer_of(block).unwrap_or_default(),
+            },
+            _ => ExecutionEntry {
+                block_hash: block.clone(),
+                position: 0,
+                root: StateHash::new(),
+                citer_hash: BlockHash::new(),
+            },
         }
     }
 
@@ -355,6 +345,31 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
     pub fn params(&self) -> &CoreParams { &self.params }
 
     pub fn position_of(&self, block: &BlockHash) -> Option<usize> { self.store.position_of(block) }
+
+    pub fn canonical_prior(
+        &self,
+        target: &BlockHash,
+        number: i64,
+        envelopes: &[Bytes],
+    ) -> Result<Prior, shared::rust::store::key_value_store::KvStoreError> {
+        let position = self.store.position_of(target).ok_or_else(|| {
+            shared::rust::store::key_value_store::KvStoreError::KeyNotFound(hex::encode(target))
+        })?;
+        let mut prior = Prior::new();
+        for envelope in envelopes {
+            if let Some(entry) = self.store.prior(envelope)? {
+                if entry.position < position as u64
+                    && entry
+                        .block_number
+                        .saturating_add(self.params.deploy_lifespan)
+                        > number
+                {
+                    prior.insert(envelope.clone(), entry.status);
+                }
+            }
+        }
+        Ok(prior)
+    }
 
     pub fn count(&mut self, sender: &Bytes, seq_num: i32, attestation: &Attestation) {
         match self.tally.get(sender) {
@@ -795,6 +810,44 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             });
         }
         self.prune();
+    }
+}
+
+pub(crate) fn record_statuses<R: ExecutionRecord>(
+    record: &R,
+    block_number: i64,
+    position: u64,
+    unreadable: &[Bytes],
+) -> Vec<(Bytes, PriorEntry)> {
+    let entry = |status| PriorEntry {
+        block_number,
+        position,
+        status,
+        completed: false,
+    };
+    match record.void_reason() {
+        Some(VoidReason::CloseFailed) => record
+            .envelope_ids()
+            .iter()
+            .map(|id| (id.clone(), entry(PriorStatus::Discarded)))
+            .collect(),
+        Some(VoidReason::UnreadableTerms) => unreadable
+            .iter()
+            .map(|id| (id.clone(), entry(PriorStatus::Discarded)))
+            .collect(),
+        Some(_) => Vec::new(),
+        None => record
+            .envelope_ids()
+            .iter()
+            .zip(record.ran().into_iter().zip(record.completed()))
+            .filter(|(_, (ran, _))| *ran)
+            .map(|(id, (_, completed))| {
+                (id.clone(), PriorEntry {
+                    completed,
+                    ..entry(PriorStatus::Included)
+                })
+            })
+            .collect(),
     }
 }
 

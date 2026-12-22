@@ -113,6 +113,7 @@ The Cargo workspace contains 10 crates:
 |----------|-------------|
 | [F1r3fly Architecture](./f1r3fly_architecture.md) | High-level architecture overview |
 | [F1r3fly State Diagram](./f1r3fly_state_diagram.md) | Node lifecycle state diagrams |
+| [Protocol 7 Execution APIs and State Recovery](./designs/protocol-7-execution-repairs.md) | Five repair mechanisms, causes, minimum viable examples, and verification limits |
 | [Namespaces & Scaling](./archive/namespaces-scaling-mercury.md) | Namespace organization, regional namespaces |
 | [Features](./features.md) | Feature requirements and status |
 

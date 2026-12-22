@@ -321,11 +321,15 @@ impl DeployGrpcServiceV1Impl {
             .await
         {
             Ok(report) => {
-                let transfers_by_deploy =
-                    crate::rust::web::block_info_enricher::extract_transfers_from_report(
-                        &report,
-                        &self.transfer_unforgeable,
-                    );
+                let Some(transfers_by_deploy) =
+                    crate::rust::web::block_info_enricher::TransferSummaries::load(
+                        &self.engine_cell,
+                    )
+                    .await
+                    .by_deploy(&report, &self.transfer_unforgeable)
+                else {
+                    return;
+                };
                 for deploy in &mut block_info.deploys {
                     deploy.transfers_available = true;
                     if let Some(transfers) = transfers_by_deploy.get(&deploy.sig) {

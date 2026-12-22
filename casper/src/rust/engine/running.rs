@@ -1024,6 +1024,14 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             return Ok(());
         }
         let dag = self.casper.block_dag().await?;
+        let mut executions = Vec::new();
+        if let Some(engine) = self.casper.v6_engine() {
+            for hash in &hashes {
+                if dag.contains(hash)? {
+                    executions.push(engine.execution_entry(hash));
+                }
+            }
+        }
         let mut entries = Vec::new();
         for hash in hashes {
             let (Some(floor), Some(frontier)) = (
@@ -1040,6 +1048,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         }
         tracing::info!(
             entries = entries.len(),
+            executions = executions.len(),
             %peer,
             "Serving finalized-floor cache entries"
         );
@@ -1053,6 +1062,7 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             entries,
             genesis_hash,
             genesis_block,
+            executions,
         };
         self.transport
             .stream_message_to_peer(&self.conf, &peer, Arc::new(resp.to_proto()))

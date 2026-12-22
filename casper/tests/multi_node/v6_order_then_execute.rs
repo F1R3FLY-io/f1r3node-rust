@@ -118,10 +118,14 @@ async fn validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_c
         blocks.push(block.block_hash.clone());
     }
 
-    assert!(
-        wait_canonical(&nodes, 4).await,
-        "the executors did not fix canonical records"
-    );
+    let fixed = |node: &TestNode| engine(node).canonical_len() >= 4;
+    let mut round = 0;
+    while !wake_until(&nodes, 5, fixed).await {
+        assert!(round < 120, "the executors did not fix canonical records");
+        round += 1;
+        let block = propose_and_broadcast(&mut nodes, round % 3, &[]).await;
+        blocks.push(block.block_hash.clone());
+    }
     assert!(
         engine(&nodes[0]).executed(&first.block_hash).is_some(),
         "the racing block has no canonical root"
@@ -134,14 +138,6 @@ async fn validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_c
             .any(|record| record.target() == &first.block_hash)
     });
     assert!(cited, "no block carried a record of the racing block");
-}
-
-async fn wait_canonical(nodes: &[TestNode], target: usize) -> bool {
-    wait_until(nodes, |node| engine(node).canonical_len() >= target).await
-}
-
-async fn wait_until<F: Fn(&TestNode) -> bool>(nodes: &[TestNode], done: F) -> bool {
-    wake_until(nodes, 600, done).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -558,4 +554,80 @@ async fn protocol_7_exposes_attested_data_continuations_and_a_completed_verdict(
         .await
         .unwrap();
     assert_eq!(status.state, DeployFinalizationState::Finalized);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn protocol_7_exploratory_api_preserves_stored_origins_and_state() {
+    let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_v6_network(genesis, 3).await.unwrap();
+    let deploy = deploys.deploy(
+        r#"contract @"sealed-query"(@depth, ret) = {
+            if (depth == 0) { ret!("ok") } else {
+                new state in {
+                    state!(depth - 1) |
+                    for (@next <- state) { @"sealed-query"!(next, *ret) }
+                }
+            }
+        }"#,
+        0,
+    );
+    let sig = deploy.sig.clone();
+    propose_and_broadcast(&mut nodes, 0, &[deploy]).await;
+
+    let mut attesting_block = None;
+    for round in 1..=40 {
+        let block = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            propose_and_broadcast(&mut nodes, round % 3, &[]),
+        )
+        .await
+        .expect("the next block was proposed and accepted");
+        let attestation = block
+            .body
+            .v6
+            .as_ref()
+            .unwrap()
+            .attestation
+            .as_ref()
+            .unwrap();
+        if engine(&nodes[0]).execution_fact(&sig, &attestation.block_hash)
+            == casper::rust::finality::deploy_lifecycle::ExecutionFact::Completed
+        {
+            attesting_block = Some(block);
+        }
+        let status = BlockAPI::deploy_finalization_status(&nodes[0].engine_cell, &sig)
+            .await
+            .unwrap();
+        if status.state == DeployFinalizationState::Finalized && attesting_block.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    let node = &nodes[0];
+    let block = attesting_block.expect("a block attests the stored contract");
+    let hash = hex::encode(&block.block_hash);
+    let (values, selected_block, _) = BlockAPI::exploratory_deploy(
+        &node.engine_cell,
+        r#"new ret in { @"sealed-query"!(1, *ret) | @"query-write"!(1) }"#.into(),
+        Some(hash.clone()),
+        false,
+        true,
+        None,
+        Vec::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(selected_block.block_hash, hash);
+    assert_eq!(values, vec![models::rust::utils::new_gstring_par(
+        "ok".into(),
+        Vec::new(),
+        false
+    )]);
+    let channel = models::rust::utils::new_gstring_par("query-write".into(), Vec::new(), false);
+    let (data, _) = BlockAPI::get_data_at_par(&node.engine_cell, &channel, hash, false)
+        .await
+        .unwrap();
+    assert!(data.is_empty());
 }

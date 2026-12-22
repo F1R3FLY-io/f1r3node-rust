@@ -183,3 +183,45 @@ async fn the_facade_has_no_transfer() {
     assert_eq!(stacks(&runtime).balance(&alice.owner).unwrap(), 1_000);
     assert_eq!(stacks(&runtime).balance(&bob.owner).unwrap(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_legacy_client_transfer_term_completes_without_moving_rev() {
+    let runtime = runtime_with_facade().await;
+    let (alice, bob) = (key(), key());
+    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    let transfer = format!(
+        r#"new rl(`rho:registry:lookup`), SystemVaultCh, vaultCh, authKeyCh, deployerId(`rho:system:deployerId`), resultCh in {{
+             rl!(`rho:vault:system`, *SystemVaultCh) |
+             for (@(_, SystemVault) <- SystemVaultCh) {{
+               @SystemVault!("findOrCreate", "{from}", *vaultCh) |
+               @SystemVault!("deployerAuthKey", *deployerId, *authKeyCh) |
+               for (@(true, vault) <- vaultCh; key <- authKeyCh) {{
+                 @vault!("transfer", "{to}", 250, *key, *resultCh) |
+                 for (@result <- resultCh) {{ @"legacy transfer"!(result) }}
+               }}
+             }}
+           }}"#,
+        from = alice.address,
+        to = bob.address
+    );
+    eval_signed(&runtime, &alice, &transfer, 10).await;
+    assert!(take(&runtime, "legacy transfer").await.is_empty());
+    assert_eq!(stacks(&runtime).balance(&alice.owner).unwrap(), 1_000);
+    assert_eq!(stacks(&runtime).balance(&bob.owner).unwrap(), 0);
+
+    let balance = format!(
+        r#"new rl(`rho:registry:lookup`), SystemVaultCh, vaultCh, balanceCh in {{
+             rl!(`rho:vault:system`, *SystemVaultCh) |
+             for (@(_, SystemVault) <- SystemVaultCh) {{
+               @SystemVault!("findOrCreate", "{}", *vaultCh) |
+               for (@(true, vault) <- vaultCh) {{
+                 @vault!("balance", *balanceCh) |
+                 for (@balance <- balanceCh) {{ @"legacy balance"!(balance) }}
+               }}
+             }}
+           }}"#,
+        alice.address
+    );
+    eval_signed(&runtime, &alice, &balance, 11).await;
+    assert!(take(&runtime, "legacy balance").await.is_empty());
+}

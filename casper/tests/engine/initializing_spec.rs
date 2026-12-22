@@ -794,6 +794,7 @@ async fn respond_with_floor_cache(
                 entries: vec![],
                 genesis_hash,
                 genesis_block: None,
+                executions: vec![],
             }),
         )
         .await
@@ -809,7 +810,7 @@ fn request_floor_cache_in_background(
         engine
             .request_floor_cache(&approved_block, 0, i64::MAX)
             .await
-            .unwrap()
+            .unwrap();
     })
 }
 

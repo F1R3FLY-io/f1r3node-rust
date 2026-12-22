@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
@@ -49,6 +49,8 @@ pub trait RecordStore<R: ExecutionRecord>: Send {
     fn prior(&self, _envelope: &[u8]) -> Result<Option<PriorEntry>, KvStoreError> { Ok(None) }
 
     fn position_of(&self, block: &BlockHash) -> Option<usize>;
+
+    fn citer_of(&self, _block: &BlockHash) -> Option<BlockHash> { None }
 
     fn reset(&mut self) -> Result<(), KvStoreError>;
 
@@ -327,6 +329,17 @@ pub enum Opened {
 }
 
 impl<R: ExecutionRecord> LmdbRecordStore<R> {
+    pub fn stored_anchor(
+        db: &dyn KeyValueStore,
+    ) -> Result<Option<(BlockHash, StateHash)>, KvStoreError> {
+        let Some(bytes) = db.get_one(&META_KEY.to_vec())? else {
+            return Ok(None);
+        };
+        let meta = ExecutorMetaProto::decode(bytes.as_slice())
+            .map_err(|error| corrupt(&error.to_string()))?;
+        Ok((meta.version == EXECUTOR_STATE_VERSION).then_some((meta.anchor, meta.anchor_root)))
+    }
+
     pub fn open(
         db: Arc<dyn KeyValueStore>,
         source: Arc<dyn RecordSource<R>>,
@@ -410,7 +423,7 @@ impl<R: ExecutionRecord> RecordStore<R> for LmdbRecordStore<R> {
 
     fn record(&self, block: &BlockHash) -> Option<R> {
         let root = self.executed(block)?;
-        let citer = Bytes::from(self.db.get_one(&keyed(CITER, block)).ok()??);
+        let citer = self.citer_of(block)?;
         self.source.record_in(&citer, block, &root)
     }
 
@@ -455,6 +468,10 @@ impl<R: ExecutionRecord> RecordStore<R> for LmdbRecordStore<R> {
             .map(|bytes| u64::from_be_bytes(bytes) as usize)
     }
 
+    fn citer_of(&self, block: &BlockHash) -> Option<BlockHash> {
+        self.db.get_one(&keyed(CITER, block)).ok()?.map(Bytes::from)
+    }
+
     fn prior(&self, envelope: &[u8]) -> Result<Option<PriorEntry>, KvStoreError> {
         self.db
             .get_one(&keyed(PRIOR, envelope))?
@@ -483,7 +500,60 @@ impl<R: ExecutionRecord> RecordStore<R> for LmdbRecordStore<R> {
     fn resident(&self) -> usize { 1 }
 }
 
+pub struct ImportedPosition {
+    pub position: usize,
+    pub target: BlockHash,
+    pub root: StateHash,
+    pub citer: BlockHash,
+    pub statuses: Vec<(Bytes, PriorEntry)>,
+}
+
 impl<R: ExecutionRecord> LmdbRecordStore<R> {
+    pub fn import(
+        &mut self,
+        positions: Vec<ImportedPosition>,
+        mut rows: Vec<(Vec<u8>, Vec<u8>)>,
+    ) -> Result<(), KvStoreError> {
+        let Some(last) = positions.last() else {
+            return Ok(());
+        };
+        if last.position < self.head.len {
+            return Err(corrupt("an import does not extend the prefix"));
+        }
+        let next = Head {
+            anchor: self.head.anchor.clone(),
+            anchor_root: self.head.anchor_root.clone(),
+            len: last
+                .position
+                .checked_add(1)
+                .ok_or_else(|| corrupt("an import position is too large"))?,
+            last: last.target.clone(),
+            canonical_root: last.root.clone(),
+        };
+        rows.reserve(positions.len() * 5 + 1);
+        let mut settled = HashSet::new();
+        for entry in positions {
+            for (envelope, status) in entry.statuses {
+                if RecordStore::<R>::prior(self, &envelope)?.is_none()
+                    && settled.insert(envelope.clone())
+                {
+                    rows.push((keyed(PRIOR, &envelope), encode_prior(&status)));
+                }
+            }
+            rows.push((position_key(entry.position), entry.target.to_vec()));
+            rows.push((keyed(ROOT, &entry.target), entry.root.to_vec()));
+            rows.push((keyed(CITER, &entry.target), entry.citer.to_vec()));
+            rows.push((
+                keyed(INDEX, &entry.target),
+                (entry.position as u64).to_be_bytes().to_vec(),
+            ));
+        }
+        rows.push((META_KEY.to_vec(), next.meta()));
+        self.db.put(rows)?;
+        self.head = next;
+        Ok(())
+    }
+
     fn fix_rows(
         &mut self,
         target: BlockHash,

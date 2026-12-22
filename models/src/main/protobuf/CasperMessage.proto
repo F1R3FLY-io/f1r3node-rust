@@ -276,6 +276,13 @@ message FloorCacheEntryProto {
   bytes frontierHash = 3;
 }
 
+message ExecutionEntryProto {
+  bytes blockHash = 1;
+  uint64 position = 2;
+  bytes root      = 3;
+  bytes citerHash = 4;
+}
+
 message FloorCacheResponseProto {
   repeated FloorCacheEntryProto entries = 1;
   // The shard's genesis block hash (empty when the responder does not hold
@@ -291,6 +298,7 @@ message FloorCacheResponseProto {
   // node's — the newly-bonded sentinel points at it and the propose snapshot
   // dereferences every slot.
   BlockMessageProto genesisBlock = 3;
+  repeated ExecutionEntryProto executions = 4;
 }
 
 message ApprovedBlockRequestProto {

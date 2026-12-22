@@ -62,3 +62,65 @@ The bindings below exercise those dependencies through the Rust call paths.
 
 The [branch verification record](../../../docs/cbc-evidence/protocol-7-pr-1118.md) identifies the inputs and executed checks.
 The [record for PR #1376](../../../docs/cbc-evidence/protocol-7-pr-1376.md) covers the change to an empty pre-state field.
+
+## Execution API and restore decisions
+
+The [execution-boundary claim](../../../docs/claims/protocol-7-execution-boundaries.md)
+extends this package to exploratory origins, executor anchors, checked roots,
+rollback reports, and historical prior selection.
+
+The model uses three representative identities and roots, an unavailable-root
+value, and both Boolean values. Four additional negative controls remove stored
+origin retention, substitute the approved block for genesis, accept an unchecked
+report root, or report a void block as successful. The clean configuration and
+all nine negative controls are registered in the
+[TLC gate](../../../scripts/ci/check-tla-invariants.sh).
+
+The six additional Rocq theorems cover these decision functions over unbounded
+integers. `historical_prior_exact` receives the already computed lifespan bound;
+Rust uses its existing saturating addition. These proofs do not establish the
+correctness of canonical ordering, record replay, genesis execution, storage,
+or seal elaboration. Those are explicit dependencies. They do establish that
+the modeled decisions preserve their supplied identities and reject a mismatched
+execution root. This is not a proof of the complete network restore algorithm.
+
+The Rust bindings are the nested exploratory regression in
+[runtime manager tests](../../../casper/tests/util/rholang/runtime_manager_test.rs),
+the separate-runtime restore and native report tests in
+[conservation tests](../../../casper/tests/v6/conservation_spec.rs),
+the tampered-record tests in
+[executor tests](../../../casper/tests/v6/block_executor_spec.rs),
+the whole-block rollback report in
+[close tests](../../../casper/tests/v6/close_charge_spec.rs), and
+the canonical API and restart test in
+[engine state tests](../../../casper/tests/multi_node/v6_engine_state.rs).
+The [repair evidence](../../../docs/cbc-evidence/protocol-7-execution-repairs.md)
+records test results.
+
+## Checkpoint import decisions
+
+[CheckpointImport.tla](../../tlaplus/protocol7/CheckpointImport.tla) models a node
+that imports an executor checkpoint from a bounded block window and then follows
+the chain. The clean configuration must exit 0. Each control must exit 12:
+
+| Control | Fault | Invariant |
+| --- | --- | --- |
+| `missing_block_unsafe` | Accepts a window with a missing block | `RepeatExact` |
+| `wrong_root_unsafe` | Accepts a root that is not attested | `ExactRoots` |
+| `short_window_unsafe` | Accepts a window that is too short for the deploy statuses | `RepeatExact` |
+| `order_floor_unsafe` | Keeps the old order floor | `LinearizerNotHeld` |
+
+```bash
+for config in CheckpointImport*.cfg; do
+    java -jar "$TLA_TOOLS_JAR" -workers 1 -config "$config" CheckpointImport.tla
+done
+```
+
+`imported_checkpoint_exact` proves that an import yields only the attested root.
+`covered_reach_holds_every_earlier_run` proves that an accepted window holds each
+height at which a pending deploy could already have run.
+`uncovered_reach_misses_a_possible_run` proves that the bound is not stricter than
+necessary. The proofs trust the entries that the bootstrap sends and the block
+store. The [import tests](../../../casper/tests/v6/conservation_spec.rs) and the
+[network tests](../../../casper/tests/engine/state_sync_v7_checkpoint_spec.rs)
+bind these decisions to the Rust code.

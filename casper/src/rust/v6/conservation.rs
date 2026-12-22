@@ -169,6 +169,20 @@ impl WalletIndex {
 
 const WALLET_KEY: &[u8] = b"conservation/wallet/";
 const MINT_KEY: &[u8] = b"conservation/mint/";
+const PARTIAL_KEY: &[u8] = b"conservation/partial";
+
+pub(crate) fn partial_index_row() -> (Vec<u8>, Vec<u8>) { (PARTIAL_KEY.to_vec(), Vec::new()) }
+
+pub(crate) fn index_rows<'a>(
+    executed: impl Iterator<Item = (&'a BlockMessage, &'a Settlement)>,
+) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut index = WalletIndex::default();
+    for (block, settlement) in executed {
+        index.observe_bonds(block);
+        index.observe_settlement(&block.block_hash, settlement);
+    }
+    index.take_fresh().iter().map(entry_key).collect()
+}
 
 fn kind_prefixed(prefix: &[u8], kind: &TokenKind, rest: &[u8]) -> Vec<u8> {
     let name = kind.name();
@@ -352,13 +366,39 @@ impl Conservation {
         genesis: &BlockMessage,
         store: Arc<dyn KeyValueStore>,
     ) -> Result<Arc<Self>, CasperError> {
-        let mut index = WalletIndex::from_genesis(genesis);
+        Self::open_with_genesis(schedule, Some(genesis), store)
+    }
+
+    pub(crate) fn open_with_genesis(
+        schedule: AuditSchedule,
+        genesis: Option<&BlockMessage>,
+        store: Arc<dyn KeyValueStore>,
+    ) -> Result<Arc<Self>, CasperError> {
+        let mut index = genesis.map(WalletIndex::from_genesis).unwrap_or_default();
         let stored = load_entries(store.as_ref())?;
+        if genesis.is_none() && stored.is_empty() {
+            return Err(CasperError::RuntimeError(
+                "v6 restore: the conservation index and genesis body are both unavailable".into(),
+            ));
+        }
         let fresh = index.take_fresh();
         for entry in stored {
             index.apply(entry);
         }
         write_entries(store.as_ref(), &fresh)?;
+        let partial = store
+            .get_one(&PARTIAL_KEY.to_vec())
+            .map_err(|e| CasperError::RuntimeError(format!("conservation: {e}")))?
+            .is_some();
+        let schedule = if partial {
+            tracing::warn!(
+                target: "f1r3fly.v6",
+                "the wallet index starts at an imported checkpoint; conservation audits are off on this node"
+            );
+            AuditSchedule { interval: 0 }
+        } else {
+            schedule
+        };
         Ok(Arc::new(Conservation {
             schedule,
             store: Some(store),

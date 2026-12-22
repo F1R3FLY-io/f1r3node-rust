@@ -1,6 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/engine/Initializing.scala
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -25,8 +25,8 @@ use futures::stream::StreamExt;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, BlockMessage, BlockPrunedResponse, CasperMessage, FloorCacheResponse,
-    StoreItemsMessage, StoreItemsMessageRequest, StoreItemsPrunedResponse,
+    ApprovedBlock, BlockMessage, BlockPrunedResponse, CasperMessage, ExecutionEntry,
+    FloorCacheResponse, StoreItemsMessage, StoreItemsMessageRequest, StoreItemsPrunedResponse,
 };
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use shared::rust::shared::f1r3fly_event::F1r3flyEvent;
@@ -1114,6 +1114,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
     ) -> Result<(), CasperError> {
         // Starting minimum block height. When latest blocks are downloaded new minimum will be calculated.
         let block = &approved_block.candidate.block;
+        let ordered_execution =
+            block.header.version == crate::rust::v6::resource_policy::PROTOCOL_V7;
         let start_block_number = proto_util::block_number(block);
         // Compute the LFS lower bound: take the lower (= older floor) of
         // (a) deploy_lifespan window and (b) forward-horizon parent reach.
@@ -1289,16 +1291,32 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             .copied()
             .unwrap_or(start_block_number);
         let genesis_skipped = st.skipped.values().any(|height| *height == 0);
-        self.populate_dag(st.coverage_bound(), st.height_map)
+        let covered_from = self
+            .populate_dag(st.coverage_bound(), st.height_map)
             .await?;
         // After the blocks are in, never before: the caches are keyed by
         // hash, and a floor entry pointing at a block the DAG does not hold
         // reads back as a missing block rather than as a floor.
         self.seed_floor_caches(approved_block)?;
-        self.request_floor_cache(approved_block, restored_min, restored_max)
+        let executions = self
+            .request_floor_cache(approved_block, restored_min, restored_max)
             .await?;
         establish_chain_identity(&self.block_dag_storage, &self.rp_conf_ask.chain_id)?;
         require_cited_genesis_block(&self.block_dag_storage, genesis_skipped)?;
+        if ordered_execution && !executions.is_empty() {
+            let imported = crate::rust::v6::checkpoint::import_checkpoint(
+                block,
+                &executions,
+                &crate::rust::v6::checkpoint::RestoredWindow {
+                    lowest_height: restored_min,
+                    covered_from: covered_from.unwrap_or(start_block_number),
+                    deploy_lifespan: self.casper_shard_conf.deploy_lifespan,
+                },
+                &self.block_store,
+                &self.block_dag_storage,
+            )?;
+            tracing::info!(target: "f1r3fly.v6", ?imported, "v6 executor checkpoint restored");
+        }
 
         // Forward-horizon rspace history sync — ship rspace state for every
         // block from `min_state_block_number` up. That floor is the parent
@@ -1420,8 +1438,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // Bounded by the state floor, not the block floor: the replay executes
         // blocks, so it must not walk below the history the horizon sync just
         // imported, and a block below the parent reach is never merged on.
-        self.replay_blocks_for_mergeable_channels(approved_block, min_state_block_number)
-            .await?;
+        if !ordered_execution {
+            self.replay_blocks_for_mergeable_channels(approved_block, min_state_block_number)
+                .await?;
+        }
 
         // Transition to Running state
         tracing::info!("request_approved_state: transitioning to Running");
@@ -1461,15 +1481,16 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         approved_block: &ApprovedBlock,
         restored_min: i64,
         restored_max: i64,
-    ) -> Result<(), CasperError> {
+    ) -> Result<HashMap<BlockHash, ExecutionEntry>, CasperError> {
         const ATTEMPTS: u32 = 30;
         const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 
         // A genesis-anchored restore holds a parentless root, so every floor
         // derivation terminates locally — the same discriminator guard_deferral
         // and the settled door use. Nothing to ask for.
+        let mut executions = HashMap::new();
         if proto_util::block_number(&approved_block.candidate.block) == 0 {
-            return Ok(());
+            return Ok(executions);
         }
 
         let result: Result<bool, CasperError> = async {
@@ -1500,8 +1521,14 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                         }
                         match tokio::time::timeout(RESPONSE_TIMEOUT, rx.recv()).await {
                             Ok(Some(response)) => {
-                                if !response.entries.is_empty()
-                                    && !response.entries.iter().any(|entry| solicited.contains(&entry.block_hash))
+                                let mut answered = response
+                                    .entries
+                                    .iter()
+                                    .map(|entry| &entry.block_hash)
+                                    .chain(response.executions.iter().map(|entry| &entry.block_hash))
+                                    .peekable();
+                                if answered.peek().is_some()
+                                    && !answered.any(|hash| solicited.contains(hash))
                                 {
                                     continue;
                                 }
@@ -1545,6 +1572,13 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                                     }
                                     _ => false,
                                 };
+                                executions.extend(
+                                    response
+                                        .executions
+                                        .into_iter()
+                                        .filter(|entry| solicited.contains(&entry.block_hash))
+                                        .map(|entry| (entry.block_hash.clone(), entry)),
+                                );
                                 let written =
                                     apply_floor_cache_entries(&dag, &solicited, response.entries)?;
                                 tracing::info!(
@@ -1581,7 +1615,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                  will re-derive finality gap-by-gap (slow, not wrong)"
             );
         }
-        Ok(())
+        Ok(executions)
     }
 
     /// Record the anchor's floor and frontier as this node's own, so the first
@@ -1651,7 +1685,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         &self,
         min_height: i64,
         height_map: BTreeMap<i64, HashSet<BlockHash>>,
-    ) -> Result<(), CasperError> {
+    ) -> Result<Option<i64>, CasperError> {
         tracing::info!("Adding blocks for approved state to DAG.");
 
         let mut inserted = 0usize;
@@ -1704,7 +1738,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             coverage_from,
             "Blocks for approved state added to DAG."
         );
-        Ok(())
+        Ok(coverage_from)
     }
 
     /// Replay blocks in topological order to populate the mergeable channel cache.

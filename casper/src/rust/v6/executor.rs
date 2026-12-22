@@ -160,6 +160,15 @@ struct Runs {
     workers: usize,
     play_pool: parking_lot::Mutex<Vec<Pooled>>,
     replay_pool: parking_lot::Mutex<Vec<Pooled>>,
+    reports: Option<Arc<ExecutionReports>>,
+}
+
+#[derive(Default)]
+struct ExecutionReports {
+    deploys: parking_lot::Mutex<
+        HashMap<prost::bytes::Bytes, crate::rust::reporting_casper::DeployReportEvents>,
+    >,
+    system: Arc<parking_lot::Mutex<crate::rust::reporting_casper::DeployReportEvents>>,
 }
 
 struct Pooled {
@@ -179,6 +188,7 @@ impl EnvelopeExecutor {
                 workers,
                 play_pool: parking_lot::Mutex::new(Vec::new()),
                 replay_pool: parking_lot::Mutex::new(Vec::new()),
+                reports: None,
             }),
             runtime_manager,
             workers,
@@ -328,7 +338,35 @@ impl Runs {
         meter: Arc<MembraneMeter>,
         committed: u64,
     ) -> Result<EnvelopeEffect, CasperError> {
-        let Pooled { runtime, base } = self.runtime_at(true, pre_root).await?;
+        let _permit = if self.reports.is_some() {
+            Some(
+                self.runtime_manager
+                    .replay_lock()
+                    .acquire_reporting()
+                    .await
+                    .map_err(|e| invalid(format!("reporting permit: {e}")))?,
+            )
+        } else {
+            None
+        };
+        let (Pooled { runtime, base }, report_space) = if self.reports.is_some() {
+            let (mut runtime, space) = self
+                .runtime_manager
+                .spawn_reporting_runtime(pre_root, false)
+                .await?;
+            runtime
+                .reset(&Blake2b256Hash::from_bytes_prost(pre_root))
+                .await?;
+            (
+                Pooled {
+                    runtime,
+                    base: None,
+                },
+                Some(space),
+            )
+        } else {
+            (self.runtime_at(true, pre_root).await?, None)
+        };
         let mut replay = ReplayRuntimeOps::new_from_runtime(runtime);
         let runtime = &mut replay.runtime_ops.runtime;
         runtime.set_block_data(block_data).await;
@@ -368,10 +406,17 @@ impl Runs {
         let changes = runtime_cells(&replay.runtime_ops.runtime)?.0.changes();
         drop(free_searches);
         replay.runtime_ops.runtime.set_funding(None);
-        self.give_back(true, Pooled {
-            runtime: replay.runtime_ops.runtime,
-            base,
-        });
+        if let (Some(reports), Some(space)) = (&self.reports, report_space) {
+            reports.deploys.lock().insert(
+                recorded.deploy.sig.clone(),
+                space.get_report().map_err(invalid)?,
+            );
+        } else {
+            self.give_back(true, Pooled {
+                runtime: replay.runtime_ops.runtime,
+                base,
+            });
+        }
         Ok(EnvelopeEffect {
             run: envelope_run(&recorded),
             surfaces,
@@ -916,6 +961,12 @@ impl BlockExecutor {
         Ok(SystemGate {
             funding: Some(meter),
             close_phlo: Arc::default(),
+            report: self
+                .envelopes
+                .runs
+                .reports
+                .as_ref()
+                .map(|reports| reports.system.clone()),
         })
     }
 
@@ -926,6 +977,75 @@ impl BlockExecutor {
             slashes: Arc::new(NoSlashing),
             conservation: None,
         }
+    }
+
+    pub async fn report(
+        runtime_manager: Arc<RuntimeManager>,
+        record: &BlockRecord,
+        block: &BlockMessage,
+        prior: &Prior,
+    ) -> Result<crate::rust::reporting_casper::ReplayResult, CasperError> {
+        use models::rust::casper::protocol::casper_message::{
+            ProcessedSystemDeploy, SystemDeployData,
+        };
+
+        use crate::rust::reporting_casper::{
+            DeployReportResult, ReplayResult, SystemDeployReportResult,
+        };
+
+        let reports = Arc::new(ExecutionReports::default());
+        let mut executor = Self::new(runtime_manager, 1);
+        Arc::get_mut(&mut executor.envelopes.runs)
+            .expect("new executor owns its runs")
+            .reports = Some(reports.clone());
+        let post_state_hash = executor.replay_after(record, block, prior).await?;
+        let executed = record.executed();
+        let mut captured = reports.deploys.lock();
+        let deploy_report_result = block
+            .body
+            .deploys
+            .iter()
+            .zip(executed.iter())
+            .map(|(deploy, entry)| {
+                let mut processed = deploy.clone();
+                processed.cost.cost = entry.compute_phlo;
+                processed.deploy_log = entry.user_log.clone();
+                processed.user_log = 0..processed.deploy_log.len();
+                processed.is_failed =
+                    record.void_reason().is_some() || entry.outcome != EnvelopeOutcome::Completed;
+                let mut events = captured.remove(&processed.deploy.sig).unwrap_or_default();
+                if events.is_empty() {
+                    events.push(rspace_plus_plus::rspace::reporting_rspace::ReportBatch {
+                        phase: rspace_plus_plus::rspace::reporting_rspace::ReportPhase::User,
+                        events: Vec::new(),
+                    });
+                }
+                DeployReportResult {
+                    processed_deploy: processed,
+                    events,
+                }
+            })
+            .collect();
+        let mut system_events = std::mem::take(&mut *reports.system.lock());
+        let system_deploy_report_result = record
+            .system_deploys()
+            .iter()
+            .map(|deploy| {
+                let processed_system_deploy = match deploy {
+                    ProcessedSystemDeploy::Succeeded { system_deploy, .. } => system_deploy.clone(),
+                    ProcessedSystemDeploy::Failed { .. } => SystemDeployData::Empty,
+                };
+                SystemDeployReportResult {
+                    processed_system_deploy,
+                    events: std::mem::take(&mut system_events),
+                }
+            })
+            .collect();
+        Ok(ReplayResult {
+            deploy_report_result,
+            system_deploy_report_result,
+            post_state_hash: post_state_hash.to_vec(),
+        })
     }
 
     pub async fn void_before_runs(

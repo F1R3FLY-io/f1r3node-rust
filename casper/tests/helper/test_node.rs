@@ -111,6 +111,7 @@ fn v6_engine_for_test(
     block_store: KeyValueBlockStore,
     block_dag_storage: BlockDagKeyValueStorage,
     deploy_storage: Arc<KeyValueDeployStorage>,
+    deploy_lifespan: i64,
 ) -> Arc<casper::rust::v6::V6Engine> {
     let engine = casper::rust::v6::V6Engine::new(
         genesis,
@@ -127,7 +128,7 @@ fn v6_engine_for_test(
         config
             .audit_interval
             .unwrap_or(casper::rust::v6::conservation::CONSERVATION_AUDIT_INTERVAL_DEFAULT),
-        casper::rust::casper::DEPLOY_LIFESPAN_DEFAULT,
+        deploy_lifespan,
     )
     .expect("the v6 engine opens its executor state");
     if config.start_engine {
@@ -1252,6 +1253,7 @@ impl TestNode {
                 block_store.clone(),
                 block_dag_storage.clone(),
                 deploy_storage.clone(),
+                deploy_lifespan.unwrap_or(casper::rust::casper::DEPLOY_LIFESPAN_DEFAULT),
             )
         });
 
