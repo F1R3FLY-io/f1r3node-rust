@@ -34,6 +34,15 @@ async fn fired(runtime: &RhoRuntimeImpl, mark: &str) -> usize {
 }
 
 async fn two_binds(between: &str, second: &str) -> (Vec<String>, usize) {
+    two_binds_testing(between, second, "c", "d").await
+}
+
+async fn two_binds_testing(
+    between: &str,
+    second: &str,
+    subject: &str,
+    hole: &str,
+) -> (Vec<String>, usize) {
     let mut seen = (Vec::new(), 0);
     let slot = &mut seen;
     with_runtime("two-bind-condition-", |runtime| async move {
@@ -55,7 +64,7 @@ async fn two_binds(between: &str, second: &str) -> (Vec<String>, usize) {
                 "new s : RegexNullable, t : RegexNullable in {{ \
                  for (@RegexNullable:Pattern`${{c}}` <- s {between} \
                  @RegexNullable:Pattern`${{d}}` <- t \
-                 where c matches (RegexNullable:Pattern`${{d}}`)) {{ @\"fired\"!(true) }} | \
+                 where {subject} matches (RegexNullable:Pattern`${{{hole}}}`)) {{ @\"fired\"!(true) }} | \
                  s!(RegexNullable:Pattern`.`) | t!(RegexNullable:Pattern`{second}`) }}"
             ),
             2,
@@ -77,4 +86,13 @@ async fn a_condition_may_use_a_variable_the_other_bind_of_a_join_binds() {
 async fn a_condition_may_use_a_variable_an_earlier_bind_binds() {
     assert_eq!(two_binds(";", ".").await, (Vec::new(), 1));
     assert_eq!(two_binds(";", ".*").await, (Vec::new(), 0));
+}
+
+#[tokio::test]
+async fn a_condition_s_template_may_use_a_variable_an_earlier_bind_binds() {
+    assert_eq!(two_binds_testing(";", ".", "d", "c").await, (Vec::new(), 1));
+    assert_eq!(
+        two_binds_testing(";", ".*", "d", "c").await,
+        (Vec::new(), 0)
+    );
 }
