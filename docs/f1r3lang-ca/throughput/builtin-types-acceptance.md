@@ -179,6 +179,14 @@ a subtract/operator keeps the operand positive (`7 - 1` → operands 7 and 1,
 **Collections as written** (TD-45, gate B): `[1,]` is read; `(1)`, `{1}` and `()`
 as an element are refused; `[a ...rest]` is not read.
 
+**Grouping parentheses are declared** (Meredith, 21 Dec 16:06; gate S). A theory
+declares its own grouping: a parenthesised term in a theory that declares no
+grouping production is refused by name (`grouping_must_be_declared`). S owns the
+exact text (PENDING); the row pins only the shape — refused, and not for a lexer
+(the `(` is not lexed on opt-T today) or elaboration reason. Every theory in the
+suite that groups already declares a `Paren . x:E |- "(" x ")" : E` production
+(`LITS`, `NEG`); none relied on implicit grouping, so no production was added.
+
 **An element taken out of a collection** (TD-42, gate S): bound at
 `F1r3langTerm` it may fill a hole; sent on an untyped channel it is refused under
 rule 5.
@@ -274,5 +282,5 @@ distinct), 6 collections (`List`, `Tuple`, `Set`, `Map`, `PathMap`, `Zipper`),
 and `F1r3langProc`. `Bag` and a standalone `CT`/`f1r3lang-term` are not ground
 types. The refusal/error rulings above are behaviours, not additional types, and
 so are the ScalarFormula comparator guards. The executable suite in
-`f1r3lang_ground_acceptance.rs` now holds **82** rows, **0** passing under
+`f1r3lang_ground_acceptance.rs` now holds **83** rows, **0** passing under
 `--ignored`.

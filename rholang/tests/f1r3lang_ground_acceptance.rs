@@ -487,6 +487,37 @@ fn td41_prefix_operator_vs_literal() {
     assert!(ints_in(NEG, "int(-7)").contains(&-7), "int(-7)");
 }
 
+// A theory declares its own grouping parentheses (Meredith, 21 Dec 16:06). A
+// parenthesised term in a theory that declares NO grouping production is refused
+// by name. Every theory in this file that groups already declares a Paren
+// production (LITS, NEG); none relies on implicit grouping, so none needed a
+// production added. S owns the exact refusal text (pending); until it lands this
+// pins only the shape — refused, and not for a lexer (B pending) or elaboration
+// reason — to be tightened to S's text on merge.
+const NO_GROUPING: &str = r#"Theory NoGroup() {
+    Types { E; noadmit Int = i64; }
+    Exports { E; }
+    Terms { Num . v:Int |- v : E; }
+}"#;
+
+#[test]
+#[ignore = "S: a parenthesised term in a theory with no grouping production is refused (exact text pending S)"]
+fn grouping_must_be_declared() {
+    match reflect_in(NO_GROUPING, "(7)") {
+        Ok(p) => panic!("a theory with no grouping production must refuse `(7)`, got {p:?}"),
+        Err(e) => {
+            assert!(
+                !e.contains("Parse(Lex"),
+                "refused for the missing grouping production, not a lexer error: {e}"
+            );
+            assert!(
+                !e.contains("undeclared-category"),
+                "refused for the missing grouping production, not elaboration: {e}"
+            );
+        }
+    }
+}
+
 // ======================================================================
 // Element-ground-check charges (TD-43/44, gate B,D,Q). The check is the
 // `^elementGround` method (10) plus one `match steps` (1) per value visited
