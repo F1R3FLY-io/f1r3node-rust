@@ -102,6 +102,17 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
   stored form; it reaches a term only through a hole at the element
   sort.
 
+- **TD-54, a where-condition whose pattern looks inside a collection is
+  refused** (ruled by Meredith, 22 December, 06:17; accepted as debt for
+  this tranche). On a typed channel, `c matches (box([X, Y]))` is
+  refused at compile as not a first-order term. Two forms on the same
+  theory are accepted: the same shape in the receive pattern, and a
+  condition that names the collection as a whole,
+  `c matches (box(XS))`. Session S pins the refusal with its text and
+  the two accepted forms; Session R's reader stays as built. It is
+  retired, with TD-37, when the node passes each position's sort to the
+  reader. (TD-37 is not otherwise in this note; I do not have its text.)
+
 ## 1. The rulings this note is written to
 
 All of 21 December 2026.
