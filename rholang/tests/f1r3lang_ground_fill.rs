@@ -299,7 +299,7 @@ async fn a_scalar_beside_an_unforgeable_name_is_refused_as_a_process() {
 }
 
 #[tokio::test]
-async fn a_numeric_alias_is_marked_and_not_filled_until_the_grammar_gives_its_kind() {
+async fn a_numeric_alias_is_the_scalar_of_its_carrier() {
     with_runtime("ground-fill-", |runtime| async move {
         let installed = run(
             &runtime,
@@ -308,35 +308,30 @@ async fn a_numeric_alias_is_marked_and_not_filled_until_the_grammar_gives_its_ki
         )
         .await;
         assert!(installed.is_empty(), "{installed:?}");
-        let filled = run(
+        let errors = run(
             &runtime,
-            "new s : GroundsSmall in { match 7i32 { v => s!(GroundsSmall:E`c(${v})`) } }",
+            "new s : GroundsSmall in { \
+             for (@GroundsSmall:E`c(${a})` <- s) { @\"small\"!(a + 1i32) } | \
+             match 7i32 { v => s!(GroundsSmall:E`c(${v})`) } }",
             2,
         )
         .await;
-        assert_eq!(filled.len(), 1, "{filled:?}");
-        assert!(
-            filled[0]
-                .contains("filling a hole at this ground sort from a rho value is not built yet"),
-            "{filled:?}"
-        );
-        let in_code = run(
+        assert!(errors.is_empty(), "{errors:?}");
+        let written = run(&runtime, "@\"eight\"!(8i32)", 3).await;
+        assert!(written.is_empty(), "{written:?}");
+        let sums = sent_on(&runtime, "small").await;
+        assert_eq!(sums.len(), 1);
+        assert_eq!(sums, sent_on(&runtime, "eight").await);
+        let wrong = run(
             &runtime,
-            "new s : GroundsSmall in { for (@GroundsSmall:E`c(${a})` <- s) { a | Nil } }",
-            3,
-        )
-        .await;
-        assert!(in_code.is_empty(), "{in_code:?}");
-        let sent = run(
-            &runtime,
-            "new s : GroundsSmall in { for (@GroundsSmall:E`c(${a})` <- s) { @\"out\"!(a) } }",
+            "new s : GroundsSmall in { match 7 { v => s!(GroundsSmall:E`c(${v})`) } }",
             4,
         )
         .await;
-        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
         assert!(
-            sent[0].contains("variable `a` is bound to an element taken out of a term"),
-            "{sent:?}"
+            wrong[0].contains("a hole of the scalar kind Int32 was given a value of the kind Int"),
+            "{wrong:?}"
         );
     })
     .await;

@@ -663,7 +663,7 @@ fn scalar_sort(theory: &InstalledTheory, sort: &str) -> Option<&'static str> {
 }
 
 fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
-    use mettail_grammar_core::{BuiltinCarrier, Carrier};
+    use mettail_grammar_core::Carrier;
 
     use crate::rust::interpreter::f1r3lang_ground::{PROCESS_SORT, SCALAR_SORTS};
     if let Some(name) = SCALAR_SORTS.iter().find(|name| **name == sort) {
@@ -675,18 +675,18 @@ fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
     if sort == ELEMENT_SORT {
         return Standing::OtherGround;
     }
-    let carrier = theory
+    let category = theory
         .grammar()
         .categories
         .iter()
-        .find(|category| category.name == sort)
-        .map(|category| &category.carrier);
-    match carrier {
-        Some(Carrier::Builtin(BuiltinCarrier::Boolean)) => Standing::Scalar("Bool"),
-        Some(Carrier::Builtin(BuiltinCarrier::String)) => Standing::Scalar("String"),
-        Some(Carrier::Builtin(BuiltinCarrier::Bytes)) => Standing::Scalar("ByteArray"),
-        Some(Carrier::Builtin(_) | Carrier::Collection(_)) => Standing::OtherGround,
-        _ => Standing::OfTheTheory,
+        .find(|category| category.name == sort);
+    match category {
+        Some(category) => match (category.scalar, &category.carrier) {
+            (Some(kind), _) => Standing::Scalar(kind.sort_name()),
+            (None, Carrier::Builtin(_) | Carrier::Collection(_)) => Standing::OtherGround,
+            _ => Standing::OfTheTheory,
+        },
+        None => Standing::OfTheTheory,
     }
 }
 

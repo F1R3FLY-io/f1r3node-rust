@@ -81,3 +81,65 @@ The other two:
   no table, and the term is refused with the admission text. Not
   re-pinned: the whole file pins the old limits and moves with their
   removal.
+
+## After the rulings and orders of 16:06 and 16:07
+
+**Pins.** `f1r3lang-ca/P-2-pin-trunk` (`8cf6c7f4`) is merged; all seven
+mettail pins, the driver's included, are at trunk `a4927571`.
+
+**Grouping (ruled: a theory declares its own; the table builder adds
+none).** The fifth behaviour difference at the switch: the old parser
+read parentheses as grouping in any theory; the driver reads only what
+the theory's productions declare.
+
+- `theory_check_spec.rs`: the `SystemF` test theory gains
+  `Group . inner:Term |- "(" inner ")" : Term;`. No assertion is changed.
+  With it the grammar builds with no conflict: 19 states, 24 kernel
+  items, 370 set unions, pinned in
+  `the_test_theory_with_its_grouping_builds_with_no_conflict`.
+- `a_parenthesis_the_theory_does_not_declare_is_refused` pins the
+  refusal for `(k y) k` in the same theory without the production: "the
+  term does not parse as a SystemF:Term: the term's body does not parse;
+  it stops at byte 1 of the body, where one of these is expected:
+  `lam`", and that the term is read once the grouping is declared.
+- **Search of the tree.** Every term written between backticks in
+  `rholang/tests`, `casper/tests`, `rholang/src` and `casper/src` whose
+  body has a parenthesis, by theory: Binders, the Grounds theories,
+  Lambda, Lits, Monoid, Overloaded, RegexNullable, SystemF, and the
+  sort check's `T` (which is never parsed). Only `SystemF` in
+  `theory_check_spec.rs` relies on grouping it does not declare; in the
+  others every parenthesis belongs to a declared production, and their
+  tests pass on the driver. The terms in `f1r3lang_parse_bound/` belong
+  to the juxtaposition System F, which has no table at all.
+- **One of the six still fails with the grouping declared**:
+  `the_conversion_allowance_is_proportional_to_the_body`. It expects a
+  40-deep term to exhaust the conversion allowance when the allowance per
+  byte is cut to 1 unit of work. Read by the driver, the term converts
+  within the base allowance, so the refusal does not come. I have not
+  changed the assertion. It pins a cost of the old conversion from a
+  parse; the new conversion is from the driver's term and does less.
+  The allowance constants themselves are untouched. Whether the bound
+  is to be re-measured is for the manager.
+
+**`Category::scalar`.** `standing` takes the scalar kind of a sort from
+the grammar's `Category::scalar`; the three carrier aliases it knew are
+gone. A numeric alias is the scalar of its carrier. The test marked for
+this change is replaced by `a_numeric_alias_is_the_scalar_of_its_carrier`:
+`Small = i32` is filled from `7i32`, bound and used as `a + 1i32`, and
+refused for an `Int` with "a hole of the scalar kind Int32 was given a
+value of the kind Int".
+
+**Not done.**
+
+- *Removing the old parse limits and the "more than 64 parses" rule.*
+  Nothing in the node's own code reaches them any more: the two call
+  sites read through the fork. The functions stay because eight test
+  files use them as helpers to parse a term
+  (`f1r3lang_ddl_stored_value`, `f1r3lang_ground_leaves`,
+  `f1r3lang_hole_forks`, `f1r3lang_holes`, `f1r3lang_oslf`,
+  `f1r3lang_parse_limits`, `f1r3lang_theory_install`,
+  `f1r3lang_where_e2e`, and `theory_check_spec` makes nine), four of
+  them other sessions' files. Removing them means moving each helper to
+  the driver, and `f1r3lang_parse_limits` (7 tests) is about limits that
+  then no longer exist and has to be rewritten, not re-pinned.
+- *Session B's element-position rule against the fork.* Not checked.
