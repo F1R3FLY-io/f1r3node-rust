@@ -1,3 +1,4 @@
+use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::Par;
 
 #[derive(Clone, Copy, Debug)]
@@ -19,6 +20,21 @@ pub enum Work<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stopped;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    Lt,
+    Lte,
+    Gt,
+    Gte,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ordered {
+    Holds(bool),
+    NotDefined,
+    NotProvided,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Collections {
     #[default]
@@ -30,6 +46,15 @@ pub trait Meter {
     fn work(&mut self, work: Work<'_>) -> Result<(), Stopped>;
 
     fn collections(&self) -> Collections { Collections::PassThrough }
+
+    fn ordered(
+        &mut self,
+        _order: Order,
+        _left: &ExprInstance,
+        _right: &ExprInstance,
+    ) -> Result<Ordered, Stopped> {
+        Ok(Ordered::NotProvided)
+    }
 }
 
 pub struct Evaluating;
