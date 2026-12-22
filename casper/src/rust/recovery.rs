@@ -26,53 +26,108 @@ fn short(hash: &[u8]) -> String {
 
 fn short_or_none(hash: Option<&[u8]>) -> String { hash.map_or_else(|| "none".to_string(), short) }
 
+/// A hash that may be empty, which names no block.
+fn short_or_empty(hash: &[u8]) -> String { short_or_none((!hash.is_empty()).then_some(hash)) }
+
+fn short_at(depended_on: &Option<(BlockHash, i32)>) -> String {
+    depended_on.as_ref().map_or_else(
+        || "none".to_string(),
+        |(hash, seq)| format!("{} at {seq}", short(hash)),
+    )
+}
+
 /// Why a block's recovery or recovery commitments are invalid, with the
 /// blocks and sequence numbers that decided it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RecoveryFault {
+    #[error("it carries two recoveries")]
     TwoRecoveries,
-    NoQuorum {
-        members_committed: usize,
-    },
+    #[error(
+        "its committers do not hold a quorum ({members_committed} committee members committed)"
+    )]
+    NoQuorum { members_committed: usize },
+    #[error(
+        "its committers name two blocks of the validator at one sequence number ({} and {} at \
+         {seq})",
+        short(.first),
+        short(.second)
+    )]
     TwoBlocksAtOneSequence {
         seq: i32,
         first: BlockHash,
         second: BlockHash,
     },
+    #[error(
+        "it does not continue above the highest committed block (recovered to {}, highest \
+         committed {})",
+        short_or_empty(.recovered_to),
+        short_or_empty(.highest)
+    )]
     NotAboveHighestCommitted {
         recovered_to: ByteString,
         highest: ByteString,
     },
+    #[error(
+        "its own previous block is not the one it recovers to (previous {}, recovered to {})",
+        short_or_none(.previous.as_deref()),
+        short_or_empty(.recovered_to)
+    )]
     PreviousNotRecoveredTo {
         previous: Option<BlockHash>,
         recovered_to: ByteString,
     },
-    CommittedNotInChain {
-        committed: BlockHash,
-        seq: i32,
-    },
-    AlreadyRecoveredInEpoch {
-        earlier: BlockHash,
-        epoch: i64,
-    },
+    #[error(
+        "a committed block is not in the chain it recovers ({} at {seq})",
+        short(.committed)
+    )]
+    CommittedNotInChain { committed: BlockHash, seq: i32 },
+    #[error(
+        "its validator already recovered in this epoch ({} in epoch {epoch})",
+        short(.earlier)
+    )]
+    AlreadyRecoveredInEpoch { earlier: BlockHash, epoch: i64 },
+    #[error(
+        "it restates a recovery commitment its target's recovery kept (target {}, kept by {})",
+        short(.target),
+        short(.depended_on)
+    )]
     RestatesKept {
         target: ByteString,
         depended_on: BlockHash,
     },
-    DropsLive {
-        target: ByteString,
-    },
-    TwoForOneTarget {
-        target: ByteString,
-    },
+    #[error(
+        "it drops a live recovery commitment of its sender's previous block (target {})",
+        short(.target)
+    )]
+    DropsLive { target: ByteString },
+    #[error(
+        "it carries two recovery commitments for one target (target {})",
+        short(.target)
+    )]
+    TwoForOneTarget { target: ByteString },
+    #[error(
+        "it restates a recovery commitment that has lapsed (target {}, made in epoch \
+         {since_epoch}, block in epoch {epoch})",
+        short(.target)
+    )]
     RestatesLapsed {
         target: ByteString,
         since_epoch: i64,
         epoch: i64,
     },
-    TargetNotBonded {
-        target: ByteString,
-    },
+    #[error(
+        "it commits for a validator not bonded in it (target {})",
+        short(.target)
+    )]
+    TargetNotBonded { target: ByteString },
+    #[error(
+        "its new recovery commitment does not name the target's block it depends on, in its \
+         epoch (target {}, names {} at {named_seq} in epoch {since_epoch}, depends on {} in \
+         epoch {epoch})",
+        short(.target),
+        short_or_empty(.named),
+        short_at(.depended_on)
+    )]
     NewDoesNotNameDependedOn {
         target: ByteString,
         named: ByteString,
@@ -81,162 +136,41 @@ pub enum RecoveryFault {
         since_epoch: i64,
         epoch: i64,
     },
+    #[error(
+        "its new recovery commitment names a block below one its floor finalizes (target {}, \
+         names sequence {named_seq}, floor finalizes {})",
+        short(.target),
+        short(.finalized)
+    )]
     NamesBelowFinalized {
         target: ByteString,
         named_seq: i32,
         finalized: BlockHash,
     },
+    #[error(
+        "it cites a block of a target above the sequence it committed to (target {}, \
+         committed to {committed_seq}, cites {} at {cited_seq})",
+        short(.target),
+        short(.cited)
+    )]
     CitesAbove {
         target: ByteString,
         committed_seq: i32,
         cited: BlockHash,
         cited_seq: i32,
     },
+    #[error(
+        "it builds on a block of a target above the sequence it committed to (target {}, \
+         committed to {committed_seq}, parent {} at {parent_seq})",
+        short(.target),
+        short(.parent)
+    )]
     BuildsOnAbove {
         target: ByteString,
         committed_seq: i32,
         parent: BlockHash,
         parent_seq: i32,
     },
-}
-
-impl std::fmt::Display for RecoveryFault {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::TwoRecoveries => write!(f, "it carries two recoveries"),
-            Self::NoQuorum { members_committed } => write!(
-                f,
-                "its committers do not hold a quorum ({members_committed} committee members \
-                 committed)"
-            ),
-            Self::TwoBlocksAtOneSequence { seq, first, second } => write!(
-                f,
-                "its committers name two blocks of the validator at one sequence number \
-                 ({} and {} at {seq})",
-                short(first),
-                short(second)
-            ),
-            Self::NotAboveHighestCommitted {
-                recovered_to,
-                highest,
-            } => write!(
-                f,
-                "it does not continue above the highest committed block (recovered to {}, \
-                 highest committed {})",
-                short_or_none((!recovered_to.is_empty()).then_some(recovered_to.as_ref())),
-                short_or_none((!highest.is_empty()).then_some(highest.as_ref()))
-            ),
-            Self::PreviousNotRecoveredTo {
-                previous,
-                recovered_to,
-            } => write!(
-                f,
-                "its own previous block is not the one it recovers to (previous {}, recovered \
-                 to {})",
-                short_or_none(previous.as_deref()),
-                short_or_none((!recovered_to.is_empty()).then_some(recovered_to.as_ref()))
-            ),
-            Self::CommittedNotInChain { committed, seq } => write!(
-                f,
-                "a committed block is not in the chain it recovers ({} at {seq})",
-                short(committed)
-            ),
-            Self::AlreadyRecoveredInEpoch { earlier, epoch } => write!(
-                f,
-                "its validator already recovered in this epoch ({} in epoch {epoch})",
-                short(earlier)
-            ),
-            Self::RestatesKept {
-                target,
-                depended_on,
-            } => write!(
-                f,
-                "it restates a recovery commitment its target's recovery kept (target {}, kept \
-                 by {})",
-                short(target),
-                short(depended_on)
-            ),
-            Self::DropsLive { target } => write!(
-                f,
-                "it drops a live recovery commitment of its sender's previous block (target {})",
-                short(target)
-            ),
-            Self::TwoForOneTarget { target } => write!(
-                f,
-                "it carries two recovery commitments for one target (target {})",
-                short(target)
-            ),
-            Self::RestatesLapsed {
-                target,
-                since_epoch,
-                epoch,
-            } => write!(
-                f,
-                "it restates a recovery commitment that has lapsed (target {}, made in epoch \
-                 {since_epoch}, block in epoch {epoch})",
-                short(target)
-            ),
-            Self::TargetNotBonded { target } => write!(
-                f,
-                "it commits for a validator not bonded in it (target {})",
-                short(target)
-            ),
-            Self::NewDoesNotNameDependedOn {
-                target,
-                named,
-                named_seq,
-                depended_on,
-                since_epoch,
-                epoch,
-            } => write!(
-                f,
-                "its new recovery commitment does not name the target's block it depends on, in \
-                 its epoch (target {}, names {} at {named_seq} in epoch {since_epoch}, depends \
-                 on {} in epoch {epoch})",
-                short(target),
-                short_or_none((!named.is_empty()).then_some(named.as_ref())),
-                depended_on.as_ref().map_or_else(
-                    || "none".to_string(),
-                    |(hash, seq)| format!("{} at {seq}", short(hash))
-                )
-            ),
-            Self::NamesBelowFinalized {
-                target,
-                named_seq,
-                finalized,
-            } => write!(
-                f,
-                "its new recovery commitment names a block below one its floor finalizes \
-                 (target {}, names sequence {named_seq}, floor finalizes {})",
-                short(target),
-                short(finalized)
-            ),
-            Self::CitesAbove {
-                target,
-                committed_seq,
-                cited,
-                cited_seq,
-            } => write!(
-                f,
-                "it cites a block of a target above the sequence it committed to (target {}, \
-                 committed to {committed_seq}, cites {} at {cited_seq})",
-                short(target),
-                short(cited)
-            ),
-            Self::BuildsOnAbove {
-                target,
-                committed_seq,
-                parent,
-                parent_seq,
-            } => write!(
-                f,
-                "it builds on a block of a target above the sequence it committed to (target \
-                 {}, committed to {committed_seq}, parent {} at {parent_seq})",
-                short(target),
-                short(parent)
-            ),
-        }
-    }
 }
 
 /// What the validator signs: every field of the intent and the chain it is
