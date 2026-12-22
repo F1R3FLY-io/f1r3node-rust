@@ -759,3 +759,47 @@ fn an_unsorted_hole_at_an_element_of_a_collection_is_forked_like_any_other() {
         ]
     );
 }
+
+const MAPPED: &str = r#"Theory Mapped() { Types { E; K; V; } Exports { E; } Terms {
+  A . |- "a" : K;
+  B . |- "b" : V;
+  M . m:Map(K, V) |- "{" m.*sep(",") "}" : E;
+} }"#;
+
+#[test]
+fn an_unsorted_hole_at_a_key_or_a_value_of_a_map_has_its_sort() {
+    let mapped = theory("Mapped", MAPPED);
+    let mut seen = Vec::new();
+    for parts in [
+        vec![
+            Text("{"),
+            Hole("k", None),
+            Text(":"),
+            Hole("v", None),
+            Text("}"),
+        ],
+        vec![
+            Text("{"),
+            Hole("k", None),
+            Text(":b,a:"),
+            Hole("v", None),
+            Text("}"),
+        ],
+    ] {
+        seen.push(format!(
+            "{:?}",
+            mapped.forked(MostGeneral, "E", &parts).map(|reading| (
+                reading.0,
+                reading.1,
+                reading.2.branches
+            ))
+        ));
+    }
+    assert_eq!(
+        seen,
+        [
+            r#"Ok(("(M (^dynamic-map (^kv k v)))", {"k": "K", "v": "V"}, 1))"#,
+            r#"Ok(("(M (^dynamic-map (^kv k (B)) (^kv (A) v)))", {"k": "K", "v": "V"}, 1))"#,
+        ]
+    );
+}

@@ -446,3 +446,7 @@ Seen while writing these and not followed up: in a receive of two binds,
 a where-condition whose template uses a variable bound by the other
 bind's pattern compiles and then fails the deploy at run time with
 "Substitute error: Illegal Substitution". Not run on integration.
+
+## The map case of the element-position check
+
+Run with a theory `Mapped` whose one collection production is `M . m:Map(K, V) |- "{" m.*sep(",") "}" : E`. The driver reads an entry as `key:value`, and entries are separated by the declared separator. An unsorted hole written at a key gets the sort K and one written at a value gets the sort V, in one branch, both when the entry is all holes and when each entry has one hole. Pinned by `an_unsorted_hole_at_a_key_or_a_value_of_a_map_has_its_sort` in `rholang/tests/f1r3lang_hole_forks.rs`. The branch of `hole_sorts` for three-part sorts needed no change.
