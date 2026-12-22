@@ -518,6 +518,30 @@ fn grouping_must_be_declared() {
     }
 }
 
+// A grouping production is MARKED and leaves no node (Meredith, 21 Dec 16:42):
+// in a theory with a marked grouping production, `(t)` and `t` store the same
+// bytes. An ordinary Paren (LITS, NEG) leaves a node, so it cannot serve here.
+// The mark's written form is PENDING D — the `grouping` keyword below is a
+// placeholder to be replaced with D's form on merge; the row is red until then
+// (and until B lexes the `(`). It unwraps both parses, so it cannot be
+// vacuously green: it holds only when both parse and are byte-equal.
+const MARKED_GROUPING: &str = r#"Theory MarkedGroup() {
+    Types { E; noadmit Int = i64; }
+    Exports { E; }
+    Terms {
+        Num . v:Int |- v : E;
+        Paren . x:E |- "(" x ")" : E grouping;
+    }
+}"#;
+
+#[test]
+#[ignore = "D,B,S: a marked grouping production leaves no node, (t) and t store the same bytes (mark form pending D)"]
+fn marked_grouping_leaves_no_node() {
+    let grouped = reflect_in(MARKED_GROUPING, "(7)").expect("marked grouping parses `(7)`");
+    let bare = reflect_in(MARKED_GROUPING, "7").expect("bare `7` parses");
+    assert_eq!(grouped, bare, "a marked grouping leaves no node: (7) and 7 store the same bytes");
+}
+
 // ======================================================================
 // Element-ground-check charges (TD-43/44, gate B,D,Q). The check is the
 // `^elementGround` method (10) plus one `match steps` (1) per value visited
@@ -587,16 +611,24 @@ async fn charge_nested_list_is_13() {
 }
 
 // ---------------------------------------------------------------------------
-// ScalarFormula comparator guards (TD-47..49, final 21 Dec). The rows below
-// need no refusal text: each asserts that a where-guard with a comparator
-// FIRES when the comparison holds and does NOT when it fails, played AND
-// replayed. Gate S,R,B: the ScalarFormula surface `{% x <cmp> rhs %}` is not
-// wired on opt-T yet, so every row is red today and goes green when it lands.
-// The per-kind expectations were run by R: 13 kinds ordered, Uri and ByteArray
-// equality-only. Held for S's texts/branch (not here): the mixed-kind refusal
-// (TD-47), the no-arithmetic refusal (TD-48), the ordering refusal on
-// Uri/ByteArray (TD-49), and the charge rows. The route a ScalarFormula takes
-// is still being settled.
+// ScalarFormula comparator guards (TD-47..49, final 21 Dec). ROUTE DECIDED
+// (Meredith, 21 Dec 16:42): a ScalarFormula IS the existing rholang expression
+// guard, so these rows stand as rows about expression guards. Each asserts a
+// where-guard with a comparator FIRES when the comparison holds and does NOT
+// when it fails, played AND replayed. The comparator is rholang's: == != < <=
+// > >= (the not-equal is `!=`, NOT `=\=`, which is a parse error).
+//
+// Per-kind status on opt-T today (the suite goes green row by row): Bool, Int,
+// String fire on all six comparators, and Uri on == / != — these rows PASS.
+// Arithmetic fires too (guard_arithmetic_fires). The extended numerics (Int32,
+// UInt8/16/32/64, BigInt, BigRat, FixedPoint), both floats, and ByteArray
+// parse but do NOT compare yet, so those rows are red until they do. An
+// erroring comparison makes the guard not hold (TD-51). Mixed kinds at run time
+// (kinds not known at compile) give rholang's answer — == false, != true; where
+// kinds ARE known at compile, S's compile refusal applies. Held for S's text
+// (not here): that compile refusal for known mixed kinds, the
+// ordering-refused-by-name on Uri/ByteArray (TD-49), and the charge rows (Q/R
+// schedule figures).
 
 const ALICE: [u8; 65] = [4; 65];
 
@@ -737,8 +769,8 @@ async fn guard_fires(sent: &str, cmp: &str, rhs: &str) -> bool {
 async fn ordered_kind(lo: &str, hi: &str) {
     assert!(guard_fires(lo, "==", lo).await, "{lo} == {lo} holds");
     assert!(!guard_fires(lo, "==", hi).await, "{lo} == {hi} fails");
-    assert!(guard_fires(lo, "=\\=", hi).await, "{lo} =\\= {hi} holds");
-    assert!(!guard_fires(lo, "=\\=", lo).await, "{lo} =\\= {lo} fails");
+    assert!(guard_fires(lo, "!=", hi).await, "{lo} != {hi} holds");
+    assert!(!guard_fires(lo, "!=", lo).await, "{lo} != {lo} fails");
     assert!(guard_fires(lo, "<", hi).await, "{lo} < {hi} holds");
     assert!(!guard_fires(hi, "<", lo).await, "{hi} < {lo} fails");
     assert!(guard_fires(lo, "<=", lo).await, "{lo} <= {lo} holds");
@@ -753,8 +785,8 @@ async fn ordered_kind(lo: &str, hi: &str) {
 async fn eq_only_kind(lo: &str, hi: &str) {
     assert!(guard_fires(lo, "==", lo).await, "{lo} == {lo} holds");
     assert!(!guard_fires(lo, "==", hi).await, "{lo} == {hi} fails");
-    assert!(guard_fires(lo, "=\\=", hi).await, "{lo} =\\= {hi} holds");
-    assert!(!guard_fires(lo, "=\\=", lo).await, "{lo} =\\= {lo} fails");
+    assert!(guard_fires(lo, "!=", hi).await, "{lo} != {hi} holds");
+    assert!(!guard_fires(lo, "!=", lo).await, "{lo} != {lo} fails");
 }
 
 macro_rules! ordered_row {
@@ -770,7 +802,7 @@ macro_rules! ordered_row {
 macro_rules! eq_only_row {
     ($name:ident, $lo:expr, $hi:expr) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = "S,R,B: ScalarFormula == / =\\= guard, fires iff it holds"]
+        #[ignore = "S,R,B: ScalarFormula == / != guard, fires iff it holds"]
         async fn $name() {
             eq_only_kind($lo, $hi).await;
         }
@@ -816,6 +848,20 @@ async fn cmp_float64_nan() {
 #[ignore = "S,R,B: NaN is false for every ordering comparator, Float32"]
 async fn cmp_float32_nan() {
     nan_orderings_all_false("0.0f32 / 0.0f32", "3.0f32", "5.0f32").await;
+}
+
+// A ScalarFormula is the existing rholang expression guard (Meredith, 21 Dec
+// 16:42), so arithmetic in a guard is allowed: `x + 1 < 5` fires when it holds.
+// x = 3 holds (4 < 5), x = 5 does not (6 < 5); played and replayed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S,R,B: arithmetic in an expression guard, x + 1 < 5 fires when true"]
+async fn guard_arithmetic_fires() {
+    let holds = "new t1 in { @\"gch\"!(3) | \
+                 for (@x <- @\"gch\" where {% x + 1 < 5 %}[t1]) { @\"gfired\"!(1) } }";
+    assert!(GuardPair::new().await.fires(holds, 7).await, "x + 1 < 5 with x=3 fires");
+    let fails = "new t1 in { @\"gch\"!(5) | \
+                 for (@x <- @\"gch\" where {% x + 1 < 5 %}[t1]) { @\"gfired\"!(1) } }";
+    assert!(!GuardPair::new().await.fires(fails, 8).await, "x + 1 < 5 with x=5 does not fire");
 }
 
 // TD-47: a FixedPoint's scale is part of its kind. Two LITERALS of different
