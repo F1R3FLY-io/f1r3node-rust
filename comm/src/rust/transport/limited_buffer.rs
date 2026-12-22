@@ -60,6 +60,10 @@ impl<T> FlumeLimitedBuffer<T> {
     /// Get the buffer size
     pub fn buffer_size(&self) -> usize { self.buffer_size }
 
+    pub fn len(&self) -> usize { self.receiver.len() }
+
+    pub fn is_empty(&self) -> bool { self.receiver.is_empty() }
+
     /// Complete the buffer and remove every element still queued.
     ///
     /// No push can succeed after this returns, so the result holds every

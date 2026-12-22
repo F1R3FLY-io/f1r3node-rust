@@ -14,7 +14,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 use block_storage::rust::deploy::key_value_deploy_storage::{
     KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
-use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use block_storage::rust::key_value_block_store::{BodyClaims, KeyValueBlockStore};
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::chain_id::ChainIdCell;
@@ -31,6 +31,7 @@ use models::rust::casper::protocol::casper_message::{
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use shared::rust::shared::f1r3fly_event::F1r3flyEvent;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
+use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::sleep;
 
@@ -107,6 +108,49 @@ pub(crate) fn horizon_required_height(
         citation_depth
     };
     peer_floor.saturating_sub(depth)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HorizonVerdict {
+    pub peer_floor: i64,
+    pub our_latest: i64,
+    pub required: i64,
+}
+
+impl HorizonVerdict {
+    pub fn is_within(&self) -> bool { self.our_latest >= self.required }
+}
+
+/// The highest block number among the latest messages this node holds.
+pub fn latest_message_height(dag: &KeyValueDagRepresentation) -> Result<i64, CasperError> {
+    let mut highest = 0;
+    for hash in dag.latest_message_hashes().values() {
+        if let Some(meta) = dag.lookup(hash)? {
+            highest = highest.max(meta.block_number);
+        }
+    }
+    Ok(highest)
+}
+
+/// Judges a peer's finalized floor: the window below it is what the peer's
+/// block-store GC and history pruning retain.
+pub fn horizon_verdict(
+    dag: &KeyValueDagRepresentation,
+    shard: &CasperShardConf,
+    peer_floor: i64,
+) -> Result<HorizonVerdict, CasperError> {
+    Ok(HorizonVerdict {
+        peer_floor,
+        our_latest: latest_message_height(dag)?,
+        required: horizon_required_height(
+            peer_floor,
+            shard.max_parent_depth,
+            shard.mergeable_channels_gc_depth_buffer,
+            shard.deploy_lifespan,
+            shard.enable_block_store_gc,
+            shard.enable_history_pruning,
+        ),
+    })
 }
 
 fn install_slot<V>(slot: &Arc<Mutex<Option<V>>>, value: V, name: &str) -> Result<(), CasperError> {
@@ -882,26 +926,15 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                     let peer_floor = seed.floor_number;
                     if peer_floor > 0 {
                         let dag = self.block_dag_storage.get_representation()?;
-                        let our_latest: i64 = dag
-                            .latest_message_hashes()
-                            .values()
-                            .filter_map(|h| dag.lookup(h).ok().flatten().map(|m| m.block_number))
-                            .max()
-                            .unwrap_or(0);
                         let shard = &self.casper_shard_conf;
-                        let required = horizon_required_height(
-                            peer_floor,
-                            shard.max_parent_depth,
-                            shard.mergeable_channels_gc_depth_buffer,
-                            shard.deploy_lifespan,
-                            shard.enable_block_store_gc,
-                            shard.enable_history_pruning,
-                        );
-                        if our_latest >= required {
+                        let verdict = horizon_verdict(&dag, shard, peer_floor)?;
+                        if verdict.is_within() {
                             tracing::info!(
                                 peer_floor,
-                                our_latest_height = our_latest,
-                                required_height = required,
+                                our_latest_height = verdict.our_latest,
+                                required_height = verdict.required,
+                                max_parent_depth = shard.max_parent_depth,
+                                deploy_lifespan = shard.deploy_lifespan,
                                 enable_block_store_gc = shard.enable_block_store_gc,
                                 enable_history_pruning = shard.enable_history_pruning,
                                 "Startup horizon probe: stored state is within window. \
@@ -932,8 +965,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                         }
                         tracing::warn!(
                             peer_floor,
-                            our_latest_height = our_latest,
-                            required_height = required,
+                            our_latest_height = verdict.our_latest,
+                            required_height = verdict.required,
+                            max_parent_depth = shard.max_parent_depth,
+                            deploy_lifespan = shard.deploy_lifespan,
                             enable_block_store_gc = shard.enable_block_store_gc,
                             enable_history_pruning = shard.enable_history_pruning,
                             "Startup horizon probe: stored state is below peers' GC horizon. \
@@ -1647,9 +1682,12 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
 
         // Add sorted DAG in order from approved block to oldest
         for hash in blocks_for_dag(&height_map) {
-            // NOTE: This is not in original Scala code. Added because we changed block_store
-            // to Option<KeyValueBlockStore> to support moving it in create_casper_and_transition_to_running
-            let block = self.block_store.get_unsafe(&hash);
+            let block = self.block_store.get(&hash)?.ok_or_else(|| {
+                CasperError::BlockNotHeld(
+                    hash.clone(),
+                    MissingBlockContext::new("restored block body"),
+                )
+            })?;
             tracing::info!(
                 "Adding {}.",
                 PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true)
@@ -2141,7 +2179,7 @@ impl<T: TransportLayer + Send + Sync> BlockRequesterOps for BlockRequesterWrappe
     }
 
     fn contains_block(&self, block_hash: &BlockHash) -> Result<bool, CasperError> {
-        Ok(self.block_store.contains(block_hash)?)
+        Ok(self.claims.claim_stored(block_hash)?)
     }
 
     fn get_block_from_store(&self, block_hash: &BlockHash) -> BlockMessage {
@@ -2153,7 +2191,7 @@ impl<T: TransportLayer + Send + Sync> BlockRequesterOps for BlockRequesterWrappe
         block_hash: BlockHash,
         block: &BlockMessage,
     ) -> Result<(), CasperError> {
-        Ok(self.block_store.put(block_hash, block)?)
+        Ok(self.claims.put(block_hash, block)?)
     }
 
     fn validate_block(&self, block: &BlockMessage) -> bool { (self.validate_block_fn)(block) }
@@ -2165,6 +2203,10 @@ pub struct BlockRequesterWrapper<'a, T: TransportLayer> {
     connections_cell: &'a ConnectionsCell,
     rp_conf_ask: &'a RPConf,
     block_store: KeyValueBlockStore,
+    /// Every body the restore counts as downloaded stays on disk until the
+    /// restore ends: block ingest and block-store GC delete bodies the DAG
+    /// does not hold yet.
+    claims: BodyClaims,
     validate_block_fn: Box<dyn Fn(&BlockMessage) -> bool + Send + Sync + 'a>,
 }
 
@@ -2180,6 +2222,7 @@ impl<'a, T: TransportLayer> BlockRequesterWrapper<'a, T> {
             transport_layer,
             connections_cell,
             rp_conf_ask,
+            claims: block_store.claims(),
             block_store,
             validate_block_fn,
         }
