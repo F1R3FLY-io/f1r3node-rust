@@ -418,7 +418,7 @@ async fn a_late_block_is_judged_the_same_however_far_the_floor_has_moved() {
             .block_dag_storage
             .get_representation()
             .expect("dag")
-            .statements
+            .votes
             .votes_from(voted.body.state.block_number)
             .is_err(),
         "votes a retention window below the floor are pruned"

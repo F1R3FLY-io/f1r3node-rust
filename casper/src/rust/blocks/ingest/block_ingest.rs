@@ -153,6 +153,20 @@ impl IngestHandle {
             .map_err(|_| CasperError::RuntimeError("block ingest has stopped".to_string()))
     }
 
+    /// Stop ingesting for the attached casper, which is being replaced by a
+    /// sync of the finalized state: a block the sync lands must not release
+    /// a held block to a casper that no longer judges for this node. Held
+    /// blocks wait for the next `attach_casper`.
+    pub async fn detach_casper(&self) -> Result<(), CasperError> {
+        *self.attached.write().map_err(|_| {
+            CasperError::RuntimeError("block ingest casper slot poisoned".to_string())
+        })? = None;
+        self.inputs
+            .send(IngestInput::Detached)
+            .await
+            .map_err(|_| CasperError::RuntimeError("block ingest has stopped".to_string()))
+    }
+
     /// A peer sent a block. It never waits: when its lane is full the block
     /// is dropped, and a block the node needs is asked for again.
     pub fn deliver(&self, block: CheckedBlock, from: PeerNode) {
@@ -206,6 +220,15 @@ impl IngestHandle {
             metrics::counter!(BLOCK_INGEST_LANE_DROPS_METRIC, "source" => BLOCK_INGEST_METRICS_SOURCE, "lane" => "pruned-responses")
                 .increment(1);
         }
+    }
+
+    /// The recorded floor does not put this node below the horizon: the floor
+    /// is cleared and the blocks held back by it can be fetched again.
+    pub async fn horizon_refuted(&self) -> Result<(), CasperError> {
+        self.inputs
+            .send(IngestInput::HorizonRefuted)
+            .await
+            .map_err(|_| CasperError::RuntimeError("block ingest has stopped".to_string()))
     }
 
     /// `peer` sent a block message that failed the integrity check. It never
@@ -454,7 +477,18 @@ async fn run_intake(
             }
         };
         let Some(attached) = attached(&slot) else {
-            tracing::debug!("block ingest has no casper yet; intake job dropped");
+            tracing::debug!("block ingest has no casper; intake job dropped");
+            // A local lookup always gets a report, or its need would never
+            // reach the network.
+            if let IntakeJob::Local(hash) = job {
+                if inputs
+                    .send(IngestInput::LocalDeferred { hash })
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
             continue;
         };
         let report = match job {
@@ -621,10 +655,7 @@ async fn run_validation<T: TransportLayer + Send + Sync + 'static>(
                     }
                 }
             }
-            (None, _) => {
-                tracing::error!("a block was dispatched before casper was attached");
-                super::ingest_state::WorkOutcome::Failed
-            }
+            (None, _) => super::ingest_state::WorkOutcome::Detached,
             (_, Ok(None)) => {
                 tracing::debug!(
                     hash = %PrettyPrinter::build_string_bytes(&hash),

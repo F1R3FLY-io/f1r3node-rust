@@ -519,6 +519,15 @@ fn latest_of(node: &TestNode, validator: &Bytes) -> Option<Bytes> {
         .latest_message_hash(validator)
 }
 
+fn recovery_records(
+    node: &TestNode,
+) -> block_storage::rust::dag::recovery_records::RecoveryRecords {
+    node.block_dag_storage
+        .get_representation()
+        .expect("dag")
+        .recovery_records
+}
+
 /// A block the validator signed before it crashed, which no committer held,
 /// reaches the network after the recovery that reuses its sequence number.
 /// Whichever of the two a node receives first, it keeps both as valid blocks
@@ -898,10 +907,13 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
         commitments_fault(&block, &dag, epoch_length).expect("judged"),
         None
     );
-    let refused = Some("its new recovery commitment names a block below one its floor finalizes");
-    assert_eq!(
-        commitments_fault(&lie, &dag, epoch_length).expect("judged"),
-        refused
+    let refused = commitments_fault(&lie, &dag, epoch_length).expect("judged");
+    assert!(
+        matches!(
+            refused,
+            Some(casper::rust::recovery::RecoveryFault::NamesBelowFinalized { .. })
+        ),
+        "{refused:?}"
     );
 
     let mut window = extra.pop().expect("restored node");
@@ -1030,7 +1042,7 @@ async fn judge_recovery(
     own_previous: Option<&BlockMessage>,
     committed: [Option<&BlockMessage>; 3],
     recovered_to: Bytes,
-) -> Option<&'static str> {
+) -> Option<casper::rust::recovery::RecoveryFault> {
     judge_recovery_against(
         nodes,
         held,
@@ -1049,7 +1061,7 @@ fn judge_recovery_against(
     committed: [Option<&BlockMessage>; 3],
     recovered_to: Bytes,
     bonds: Vec<models::rust::casper::protocol::casper_message::Bond>,
-) -> Option<&'static str> {
+) -> Option<casper::rust::recovery::RecoveryFault> {
     use casper::rust::committee_handoff::Genesis;
     use casper::rust::recovery::recovery_fault;
     use casper::rust::safety::clique_oracle::FtThreshold;
@@ -1060,6 +1072,7 @@ fn judge_recovery_against(
     let justifications = committed_justifications(nodes, held, own_previous, committed);
     let mut recovery = models::rust::block_implicits::get_random_block_default();
     recovery.header.chain_id = held.genesis.block_hash.clone();
+    recovery.header.parents_hash_list = vec![parent.block_hash.clone()];
     recovery.body.state.block_number = parent.body.state.block_number + 2;
     recovery.body.state.bonds = bonds;
     recovery.justifications = justifications;
@@ -1171,6 +1184,7 @@ async fn a_committer_outside_the_committee_adds_no_stake_but_bounds_the_recovery
             &lost.sender,
             &vec![7; 32].into(),
             &justifications,
+            0,
             &committee,
             &dag,
             &held.block_store,
@@ -1212,7 +1226,12 @@ async fn a_committer_outside_the_committee_adds_no_stake_but_bounds_the_recovery
             earlier.block_hash.clone(),
             committee.clone()
         ),
-        Some("it does not continue above the highest committed block"),
+        Some(
+            casper::rust::recovery::RecoveryFault::NotAboveHighestCommitted {
+                recovered_to: earlier.block_hash.clone(),
+                highest: lost.block_hash.clone(),
+            }
+        ),
         "the departed committer's block bounds the recovery"
     );
     assert_eq!(
@@ -1264,17 +1283,84 @@ async fn committers_naming_two_blocks_at_one_sequence_number_admit_no_recovery()
         None,
         "committers naming one block admit a recovery above it"
     );
-    assert_eq!(
-        judge_recovery(
-            &nodes,
-            &held,
-            Some(&lost),
-            [Some(&lost), Some(&lost), Some(&twin)],
-            lost.block_hash.clone()
-        )
-        .await,
-        Some("its committers name two blocks of the validator at one sequence number")
+    let refused = judge_recovery(
+        &nodes,
+        &held,
+        Some(&lost),
+        [Some(&lost), Some(&lost), Some(&twin)],
+        lost.block_hash.clone(),
+    )
+    .await;
+    assert!(
+        matches!(
+            &refused,
+            Some(casper::rust::recovery::RecoveryFault::TwoBlocksAtOneSequence { seq, .. })
+                if *seq == lost.seq_num
+        ),
+        "{refused:?}"
     );
+}
+
+/// Commitments made in epoch 0 count toward a recovery in epochs 0 and 1 and
+/// toward none after: a committer whose commitment lapsed may cite, and help
+/// finalize, the validator's blocks above the one it committed to.
+#[tokio::test]
+async fn a_lapsed_commitment_counts_toward_no_recovery() {
+    use casper::rust::committee_handoff::{FloorCommittees, Genesis};
+    use casper::rust::recovery::{recovery_fault, RecoveryFault};
+    use casper::rust::safety::clique_oracle::FtThreshold;
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (nodes, mut held, lost) = restored_after_losing_the_latest_block(&record).await;
+    admit(&mut held, &lost).await;
+
+    let recovering = identity(&nodes[VALIDATOR]);
+    let justifications = committed_justifications(&nodes, &held, None, [None, None, None]);
+    let mut recovery = models::rust::block_implicits::get_random_block_default();
+    recovery.header.chain_id = held.genesis.block_hash.clone();
+    recovery.header.parents_hash_list = vec![held.genesis.block_hash.clone()];
+    recovery.body.state.block_number = held.genesis.body.state.block_number + 2;
+    recovery.body.state.bonds = held.genesis.body.state.bonds.clone();
+    recovery.justifications = justifications;
+    recovery.body.statements = vec![Statement::Recovery {
+        recovery_id: vec![7; 32].into(),
+        recovered_to: Bytes::new(),
+        unheard: Vec::new(),
+    }];
+    let recovery = recovering.sign_block(&recovery);
+    let dag = held.block_dag_storage.get_representation().expect("dag");
+    let judge = |epoch_length: i32| {
+        recovery_fault(
+            &recovery,
+            &dag,
+            &held.block_store,
+            &Genesis::of(&held.genesis),
+            FtThreshold::from_ppm(100_000),
+            epoch_length,
+        )
+        .expect("judged")
+    };
+
+    for (epoch_length, expected) in [
+        (1000, None),
+        (2, None),
+        (
+            1,
+            Some(RecoveryFault::NoQuorum {
+                members_committed: 0,
+            }),
+        ),
+    ] {
+        let epoch = FloorCommittees::epoch_of(recovery.body.state.block_number, epoch_length)
+            .expect("epoch");
+        assert_eq!(
+            judge(epoch_length),
+            expected,
+            "commitments made in epoch 0, recovery in epoch {epoch}"
+        );
+    }
 }
 
 /// A key no peer has seen sign recovers to nothing: its recovery is its
@@ -1300,7 +1386,12 @@ async fn a_never_used_key_recovers_at_its_first_sequence_number() {
             lost.block_hash.clone()
         )
         .await,
-        Some("it does not continue above the highest committed block")
+        Some(
+            casper::rust::recovery::RecoveryFault::NotAboveHighestCommitted {
+                recovered_to: lost.block_hash.clone(),
+                highest: Bytes::new(),
+            }
+        )
     );
 }
 
@@ -1718,8 +1809,7 @@ async fn refused_and_slashed(
         verdict,
         Either::Left(BlockError::Invalid(InvalidBlock::IgnorableEquivocation))
     );
-    let evidence = node
-        .block_store
+    let evidence = recovery_records(node)
         .lie_of(&lying.sender)
         .expect("store")
         .expect("the refusing node keeps the evidence");
@@ -2126,9 +2216,8 @@ async fn an_intent_is_answered_by_a_stored_block_not_a_discarded_one() {
     let discarded = nodes[1].create_block_unsafe(&[]).await.expect("block");
     assert_eq!(commitments(&discarded), expected);
     assert_eq!(
-        nodes[1]
-            .block_store
-            .recovery_intents()
+        recovery_records(&nodes[1])
+            .intents()
             .expect("intents")
             .len(),
         1,
@@ -2141,7 +2230,7 @@ async fn an_intent_is_answered_by_a_stored_block_not_a_discarded_one() {
         .expect("the peer proposes");
     assert_eq!(commitments(&stored), expected, "the next block commits");
     assert_eq!(
-        nodes[1].block_store.recovery_intents().expect("intents"),
+        recovery_records(&nodes[1]).intents().expect("intents"),
         vec![],
         "the stored block answered the intent"
     );
@@ -2653,7 +2742,7 @@ async fn a_restore_fetches_a_pair_s_lines_down_to_where_they_meet_before_landing
             .get(hash)
             .expect("store")
             .expect("held");
-        downloads = downloads.record_line(hash.clone(), step(&block));
+        downloads.record_line(hash.clone(), step(&block));
     }
     let mut height_map = window.clone();
     let mut fetched = Vec::new();
@@ -2672,7 +2761,7 @@ async fn a_restore_fetches_a_pair_s_lines_down_to_where_they_meet_before_landing
             .entry(block.body.state.block_number)
             .or_default()
             .insert(hash.clone());
-        downloads = downloads.record_line(hash.clone(), step(&block));
+        downloads.record_line(hash.clone(), step(&block));
         fetched.push(hash);
     }
     assert_eq!(
@@ -2755,6 +2844,381 @@ async fn an_anchor_proof_stops_at_the_witnesses_that_first_hold_a_quorum() {
         "the proof stops at a quorum: {} witnesses of {} members",
         proof.witnesses.len(),
         everyone.len()
+    );
+}
+
+const WAITING_PEER: usize = 3;
+
+/// Four validators, one restored: peers 1 and 2 commit, the restored
+/// validator recovers, and every node holds the recovery. Peer 3 builds
+/// nothing meanwhile, and keeps the intent before the recovery when
+/// `noted_early`.
+struct RecoveredWhileOnePeerWaits {
+    _directory: tempfile::TempDir,
+    nodes: Vec<TestNode>,
+    restored: TestNode,
+    record: std::path::PathBuf,
+    intent: RecoveryIntent,
+    recovery: BlockMessage,
+}
+
+async fn recovered_while_one_peer_waits(noted_early: bool) -> RecoveredWhileOnePeerWaits {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let (_, mut nodes, mut restored, lost) =
+        restored_with(&directory.path().join("signing-record"), equal(4), 4, 1).await;
+    let mut restored = restored.remove(0);
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    let record = directory.path().join("record-of-a-new-volume");
+
+    if noted_early {
+        assert!(nodes[WAITING_PEER]
+            .casper
+            .note_recovery_intent(intent.clone())
+            .expect("intent"));
+    }
+    for peer in 1..WAITING_PEER {
+        commit(&mut nodes, peer, &intent, &mut [&mut restored]).await;
+    }
+    let recovery = propose(&restored, &record)
+        .await
+        .block_message_opt
+        .expect("the restored validator signs its recovery");
+    assert_eq!(recovery_of(&recovery), Some(lost.block_hash.clone()));
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
+    RecoveredWhileOnePeerWaits {
+        _directory: directory,
+        nodes,
+        restored,
+        record,
+        intent,
+        recovery,
+    }
+}
+
+/// The waiting peer builds, the recovered validator proposes again, and the
+/// waiting peer builds once more: neither block commits, and each cites the
+/// recovered validator at its newest block.
+async fn the_waiting_peer_follows_the_recovered_validator(mut shard: RecoveredWhileOnePeerWaits) {
+    let target = shard.recovery.sender.clone();
+    let cited = |block: &BlockMessage| {
+        block
+            .justifications
+            .iter()
+            .find(|j| j.validator == target)
+            .map(|j| j.latest_block_hash.clone())
+    };
+    let first = shard.nodes[WAITING_PEER]
+        .create_block_unsafe(&[])
+        .await
+        .expect("block");
+    assert_eq!(
+        commitments(&first),
+        vec![],
+        "no commitment to a recovery the peer holds"
+    );
+    assert_eq!(cited(&first), Some(shard.recovery.block_hash.clone()));
+    assert!(
+        recovery_records(&shard.nodes[WAITING_PEER])
+            .intents()
+            .expect("intents")
+            .is_empty(),
+        "the intent of a recovery the peer holds is dropped"
+    );
+    for node in shard.nodes.iter_mut().skip(1) {
+        admit(node, &first).await;
+    }
+    admit(&mut shard.restored, &first).await;
+
+    let next = propose(&shard.restored, &shard.record)
+        .await
+        .block_message_opt
+        .expect("the recovered validator proposes again");
+    for node in shard.nodes.iter_mut().skip(1) {
+        admit(node, &next).await;
+    }
+    let second = shard.nodes[WAITING_PEER]
+        .create_block_unsafe(&[])
+        .await
+        .expect("block");
+    assert_eq!(commitments(&second), vec![]);
+    assert_eq!(
+        cited(&second),
+        Some(next.block_hash.clone()),
+        "the waiting peer cites the recovered validator's newest block"
+    );
+    admit(&mut shard.nodes[1], &second).await;
+}
+
+/// A peer keeps the intent before the recovery but builds only once it
+/// holds the recovery. A commitment then would name the recovery, which no
+/// later block keeps, and would hold the peer's citations there.
+#[tokio::test]
+async fn a_peer_that_builds_after_the_recovery_makes_no_commitment_for_it() {
+    let shard = recovered_while_one_peer_waits(true).await;
+    assert!(
+        recovery_records(&shard.nodes[WAITING_PEER])
+            .intents()
+            .expect("intents")
+            .iter()
+            .any(|kept| kept.recovery_id == shard.intent.recovery_id),
+        "the peer still holds the intent when it builds"
+    );
+    the_waiting_peer_follows_the_recovered_validator(shard).await;
+}
+
+/// The intent reaches a peer only once the peer holds the recovery.
+#[tokio::test]
+async fn an_intent_for_a_recovery_already_held_is_refused() {
+    let shard = recovered_while_one_peer_waits(false).await;
+    assert!(
+        !shard.nodes[WAITING_PEER]
+            .casper
+            .note_recovery_intent(shard.intent.clone())
+            .expect("intent"),
+        "the peer refuses the intent of a recovery it holds"
+    );
+    the_waiting_peer_follows_the_recovered_validator(shard).await;
+}
+
+/// A peer holds the validator's pre-crash block at the recovery's sequence
+/// number, which no committer held, and builds before the recovery reaches
+/// it, committing to that block. The recovery stands on another line, above
+/// where it meets the committed block's chain, and keeps the commitment: the
+/// peer then cites the recovered validator's newest block.
+#[tokio::test]
+async fn a_recovery_on_another_line_keeps_a_commitment_to_a_pre_crash_twin() {
+    use casper::rust::block_status::ValidBlock;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (mut nodes, mut restored, lost) = restored_after_losing_the_latest_block(&record).await;
+    let target = lost.sender.clone();
+    let late = 3;
+    let stale = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    let lost_record = directory.path().join("record-of-a-new-volume");
+
+    assert!(nodes[late]
+        .casper
+        .note_recovery_intent(intent.clone())
+        .expect("intent"));
+    for peer in 1..late {
+        commit(&mut nodes, peer, &intent, &mut [&mut restored]).await;
+    }
+    let recovery = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("the restored validator signs its recovery");
+    assert_eq!(
+        recovery.seq_num, stale.seq_num,
+        "the recovery reuses the twin's sequence number"
+    );
+    for node in nodes.iter_mut().take(late).skip(1) {
+        admit(node, &recovery).await;
+    }
+
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &stale).await;
+    }
+    admit(&mut restored, &stale).await;
+    let x = nodes[late].create_block_unsafe(&[]).await.expect("block");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &x).await;
+    }
+    admit(&mut restored, &x).await;
+    admit(&mut nodes[late], &recovery).await;
+
+    let next = propose(&restored, &lost_record)
+        .await
+        .block_message_opt
+        .expect("the recovered validator proposes again");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &next).await;
+    }
+
+    let cited = |block: &BlockMessage| {
+        block
+            .justifications
+            .iter()
+            .find(|j| j.validator == target)
+            .map(|j| j.latest_block_hash.clone())
+    };
+    let on_time = nodes[1].create_block_unsafe(&[]).await.expect("block");
+    let y = nodes[late].create_block_unsafe(&[]).await.expect("block");
+    let y_verdict = nodes[1].add_block(y.clone()).await.expect("process");
+    assert_eq!(
+        commitments(&x),
+        vec![(target.clone(), stale.block_hash.clone(), stale.seq_num)],
+        "a peer holding the twin but not the recovery commits to the twin"
+    );
+    assert_eq!(cited(&on_time), Some(next.block_hash.clone()));
+    assert_eq!(
+        cited(&y),
+        Some(next.block_hash.clone()),
+        "the recovery keeps the commitment, and the peer cites the newest block"
+    );
+    assert_eq!(commitments(&y), vec![], "a kept commitment is not restated");
+    assert!(
+        matches!(y_verdict, Either::Right(ValidBlock::Valid)),
+        "{y_verdict:?}"
+    );
+}
+
+/// A node judges the statements of a block it made as its peers will: one
+/// that commits for a validator not bonded in it is refused before it is
+/// sent.
+#[tokio::test]
+async fn a_node_refuses_its_own_block_whose_recovery_commitment_its_peers_would_refuse() {
+    use casper::rust::block_status::{BlockError, InvalidBlock};
+    use casper::rust::casper::Casper;
+    use casper::rust::committee_handoff::FloorCommittees;
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    let mut shard = recovered_while_one_peer_waits(false).await;
+    let node = &mut shard.nodes[1];
+    let block = node.create_block_unsafe(&[]).await.expect("block");
+    let mut snapshot = node.casper.get_snapshot().await.expect("snapshot");
+    let epoch = FloorCommittees::epoch_of(
+        block.body.state.block_number,
+        snapshot.on_chain_state.chain.epoch_length,
+    )
+    .expect("epoch");
+    let mut unbonded = block.clone();
+    unbonded
+        .body
+        .statements
+        .push(Statement::RecoveryCommitment {
+            target: Bytes::from(vec![7; 65]),
+            recovery_id: Bytes::from(vec![1; 32]),
+            latest_hash: Bytes::new(),
+            latest_seq: 0,
+            since_epoch: epoch,
+        });
+    let unbonded = identity(node).sign_block(&unbonded);
+    let verdict = node
+        .casper
+        .validate_self_created(
+            &unbonded,
+            &mut snapshot,
+            unbonded.body.state.pre_state_hash.clone(),
+            unbonded.body.state.post_state_hash.clone(),
+        )
+        .await
+        .expect("judged");
+    assert!(
+        matches!(
+            verdict,
+            Either::Left(BlockError::Invalid(InvalidBlock::InvalidStatement))
+        ),
+        "{verdict:?}"
+    );
+}
+
+/// A recovered target outside the committee its latest block records is not
+/// cited, but its block is still a parent. The committer judges its promise
+/// by the block it builds on, as validators do: kept by the recovery, so it
+/// is not restated, and the block is valid.
+#[tokio::test]
+async fn a_promise_to_a_target_its_block_builds_on_uncited_is_kept_by_that_block() {
+    use casper::rust::casper::Casper;
+    use casper::rust::recovery::{cite_committed, commitments_fault, owed_commitments};
+    use models::rust::casper::protocol::casper_message::{Bond, Justification};
+
+    let shard = recovered_while_one_peer_waits(false).await;
+    let RecoveredWhileOnePeerWaits {
+        _directory,
+        mut nodes,
+        restored,
+        record,
+        recovery,
+        ..
+    } = shard;
+    let above = propose(&restored, &record)
+        .await
+        .block_message_opt
+        .expect("a block above the recovery");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &above).await;
+    }
+    let target = recovery.sender.clone();
+    let own = identity(&nodes[1]).public_key.bytes.clone();
+    let genesis = nodes[VALIDATOR].genesis.block_hash.clone();
+    let epoch_length = nodes[1]
+        .casper
+        .get_snapshot()
+        .await
+        .expect("snapshot")
+        .on_chain_state
+        .chain
+        .epoch_length;
+    let dag = nodes[1]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag");
+
+    let mut latest: HashMap<Bytes, Bytes> = dag.latest_message_hashes().into_iter().collect();
+    cite_committed(&mut latest, &own, &dag, &genesis).expect("cite");
+    assert_eq!(
+        latest.get(&target),
+        Some(&above.block_hash),
+        "the promise is kept by the block above the recovery: no pin"
+    );
+
+    let justifications: Vec<Justification> = latest
+        .iter()
+        .filter(|(validator, _)| **validator != target)
+        .map(|(validator, hash)| Justification {
+            validator: validator.clone(),
+            latest_block_hash: hash.clone(),
+        })
+        .collect();
+    let bonds: Vec<Bond> = above
+        .body
+        .state
+        .bonds
+        .iter()
+        .filter(|bond| bond.validator != target)
+        .cloned()
+        .collect();
+    let parents = vec![above.block_hash.clone()];
+    let owed = owed_commitments(
+        &own,
+        &[],
+        &justifications,
+        &parents,
+        &bonds,
+        None,
+        &dag,
+        &genesis,
+        above.body.state.block_number + 1,
+        epoch_length,
+    )
+    .expect("owed");
+    assert_eq!(owed, Default::default(), "the kept promise is not restated");
+
+    let mut block = above.clone();
+    block.sender = own.clone();
+    block.header.parents_hash_list = parents;
+    block.justifications = justifications;
+    block.body.state.bonds = bonds;
+    block.body.state.block_number += 1;
+    block.body.statements = Vec::new();
+    assert_eq!(
+        commitments_fault(&block, &dag, epoch_length).expect("judged"),
+        None,
+        "the block that no longer restates it is valid"
     );
 }
 

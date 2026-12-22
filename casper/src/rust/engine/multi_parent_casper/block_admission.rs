@@ -296,8 +296,9 @@ pub(crate) async fn admit_handle_valid_block(
                 ..
             } = statement
             {
-                this.block_store
-                    .remove_recovery_intent(target, recovery_id)?;
+                updated_dag
+                    .recovery_records
+                    .remove_intent(target, recovery_id)?;
             }
         }
     }

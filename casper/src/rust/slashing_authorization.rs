@@ -427,7 +427,7 @@ pub fn authorized_slash_candidates(
             }
         }
         if evidence.is_none() {
-            if let Some(lie) = block_store.lie_of(offender)? {
+            if let Some(lie) = snapshot.dag.recovery_records.lie_of(offender)? {
                 let lie = SlashEvidence::LyingCommitment(Box::new(lie));
                 if authorized(&lie, offender)? {
                     evidence = Some(lie);

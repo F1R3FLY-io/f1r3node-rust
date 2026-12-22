@@ -1,14 +1,10 @@
-//! The statements each block carries that a node reads from blocks other than
-//! the one it judges, kept apart from block bodies so a pruned body does not
-//! hide them: the recovery commitments a block must restate are read from its
-//! sender's previous block and a validator's earlier recoveries from its own
-//! chain, both at any depth, so recovery statements are kept as long as the
-//! DAG keeps the block. Votes are read to rebuild a node's vote tally and to
+//! The votes each block carries, kept apart from block bodies so a pruned body
+//! does not hide them. Votes are read to rebuild a node's vote tally and to
 //! judge a nay, both within a retention window below the last finalized
 //! block, and are pruned below it.
 //!
-//! A key is the kind of its row, the block number big-endian so rows of a
-//! kind sort by height, then the block hash.
+//! A key is the kind of its row, the block number big-endian so votes sort by
+//! height, then the block hash.
 
 use std::sync::Arc;
 
@@ -19,27 +15,27 @@ use prost::Message;
 use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
 use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
 
-const RECOVERY: u8 = 0;
+const BELOW_VOTES: u8 = 0;
 const VOTES: u8 = 1;
 const PRUNED: u8 = 2;
 const KEY_LENGTH: usize = 1 + 8 + 32;
 const PAGE: usize = 1_024;
 
 #[derive(Clone)]
-pub struct StatementIndex {
+pub struct VoteIndex {
     store: Arc<dyn KeyValueStore>,
 }
 
-impl StatementIndex {
+impl VoteIndex {
     pub fn new(store: Arc<dyn KeyValueStore>) -> Self { Self { store } }
 
     pub fn in_memory() -> Self { Self::new(Arc::new(InMemoryKeyValueStore::new())) }
 
-    fn key(kind: u8, block_number: i64, block_hash: &[u8]) -> Result<Vec<u8>, KvStoreError> {
+    fn key(block_number: i64, block_hash: &[u8]) -> Result<Vec<u8>, KvStoreError> {
         let number = u64::try_from(block_number).map_err(|_| {
             KvStoreError::InvalidArgument(format!("block number {block_number} is negative"))
         })?;
-        let mut key = vec![kind];
+        let mut key = vec![VOTES];
         key.extend_from_slice(&number.to_be_bytes());
         key.extend_from_slice(block_hash);
         if key.len() != KEY_LENGTH {
@@ -67,44 +63,24 @@ impl StatementIndex {
         u64::from_be_bytes(key[1..9].try_into().expect("a key holds a height"))
     }
 
-    fn encode<'a>(
-        statements: impl Iterator<Item = &'a Statement>,
-    ) -> Result<Vec<u8>, KvStoreError> {
-        let mut encoded = Vec::new();
-        for statement in statements {
-            statement
-                .to_proto()
-                .encode_length_delimited(&mut encoded)
-                .map_err(|error| KvStoreError::SerializationError(error.to_string()))?;
-        }
-        Ok(encoded)
-    }
-
-    /// The rows `block` adds: one of its recovery statements and one of its
-    /// votes, each when it carries any.
+    /// The row `block` adds: its votes, when it carries any.
     pub fn rows(&self, block: &BlockMessage) -> Result<Vec<(Vec<u8>, Vec<u8>)>, KvStoreError> {
-        let statements = &block.body.statements;
-        let recovery = Self::encode(statements.iter().filter(|statement| {
-            matches!(
-                statement,
-                Statement::RecoveryCommitment { .. } | Statement::Recovery { .. }
-            )
-        }))?;
-        let votes = Self::encode(
-            statements
-                .iter()
-                .filter(|statement| matches!(statement, Statement::Vote { .. })),
-        )?;
-        let mut rows = Vec::new();
-        for (kind, encoded) in [(RECOVERY, recovery), (VOTES, votes)] {
-            if !encoded.is_empty() {
-                rows.push((
-                    Self::key(kind, block.body.state.block_number, &block.block_hash)?,
-                    encoded,
-                ));
+        let mut encoded = Vec::new();
+        for statement in &block.body.statements {
+            if matches!(statement, Statement::Vote { .. }) {
+                statement
+                    .to_proto()
+                    .encode_length_delimited(&mut encoded)
+                    .map_err(|error| KvStoreError::SerializationError(error.to_string()))?;
             }
         }
-        Ok(rows)
+        if encoded.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(vec![(
+            Self::key(block.body.state.block_number, &block.block_hash)?,
+            encoded,
+        )])
     }
 
     /// Writes `block`'s row directly, for storage without a transactional
@@ -129,22 +105,6 @@ impl StatementIndex {
         Ok(statements)
     }
 
-    /// The recovery commitments and recovery statements of the block
-    /// `block_hash` at `block_number`.
-    pub fn commitments_of(
-        &self,
-        block_number: i64,
-        block_hash: &BlockHash,
-    ) -> Result<Vec<Statement>, KvStoreError> {
-        match self
-            .store
-            .get_one(&Self::key(RECOVERY, block_number, block_hash)?)?
-        {
-            Some(bytes) => Self::decode(&bytes),
-            None => Ok(Vec::new()),
-        }
-    }
-
     /// The votes of the block `block_hash` at `block_number`. An error when
     /// votes at that height are pruned.
     pub fn votes_of(
@@ -152,7 +112,7 @@ impl StatementIndex {
         block_number: i64,
         block_hash: &BlockHash,
     ) -> Result<Vec<Statement>, KvStoreError> {
-        let key = Self::key(VOTES, block_number, block_hash)?;
+        let key = Self::key(block_number, block_hash)?;
         if self
             .pruned_below()?
             .is_some_and(|pruned| Self::height_of(&key) < pruned)
@@ -185,18 +145,17 @@ impl StatementIndex {
             .transpose()
     }
 
-    /// The rows of `kind` after `after`, page by page, until `visit` stops or
-    /// the kind ends.
-    fn scan_kind(
+    /// The vote rows after `after`, page by page, until `visit` stops or the
+    /// votes end.
+    fn scan_votes(
         &self,
-        kind: u8,
         mut after: Vec<u8>,
         mut visit: impl FnMut(&[u8], &[u8]) -> Result<bool, KvStoreError>,
     ) -> Result<(), KvStoreError> {
         loop {
             let page = self.store.scan_page(Some(&after), PAGE)?;
             for (key, value) in &page.rows {
-                if key.len() != KEY_LENGTH || key[0] != kind || !visit(key, value)? {
+                if key.len() != KEY_LENGTH || key[0] != VOTES || !visit(key, value)? {
                     return Ok(());
                 }
             }
@@ -222,10 +181,10 @@ impl StatementIndex {
         }
         let after = match from.checked_sub(1) {
             Some(below) => Self::last_key_at(VOTES, below),
-            None => Self::last_key_at(RECOVERY, u64::MAX),
+            None => Self::last_key_at(BELOW_VOTES, u64::MAX),
         };
         let mut rows = Vec::new();
-        self.scan_kind(VOTES, after, |key, value| {
+        self.scan_votes(after, |key, value| {
             rows.push((BlockHash::from(key[9..].to_vec()), Self::decode(value)?));
             Ok(true)
         })?;
@@ -246,7 +205,7 @@ impl StatementIndex {
         let mut removed = 0;
         loop {
             let mut doomed = Vec::new();
-            self.scan_kind(VOTES, Self::last_key_at(RECOVERY, u64::MAX), |key, _| {
+            self.scan_votes(Self::last_key_at(BELOW_VOTES, u64::MAX), |key, _| {
                 let take = Self::height_of(key) < below && doomed.len() < PAGE;
                 if take {
                     doomed.push(key.to_vec());
@@ -299,27 +258,23 @@ mod tests {
         block
     }
 
-    /// A block's recovery statements are read back by its height and hash,
-    /// and votes from a height up by height. Votes below a height are pruned,
-    /// recovery statements at every height kept, and votes are no longer read
-    /// from below it.
+    /// Votes are read back by block and from a height up, recovery statements
+    /// are not kept here, and votes below a pruned height are no longer read.
     #[test]
-    fn votes_are_pruned_below_a_height_and_recovery_statements_kept() {
-        let index = StatementIndex::in_memory();
+    fn votes_are_read_by_height_and_pruned_below_one() {
+        let index = VoteIndex::in_memory();
         let block = block_at(12, vec![commitment(1), vote(4, true), commitment(5)]);
-        let plain = block_at(13, Vec::new());
+        let plain = block_at(13, vec![commitment(2)]);
         let above = block_at(256, vec![vote(6, false)]);
         let below = block_at(11, vec![vote(7, true), commitment(8)]);
         for recorded in [&block, &plain, &above, &below] {
             index.record(recorded).unwrap();
         }
 
-        assert_eq!(index.commitments_of(12, &block.block_hash).unwrap(), vec![
-            commitment(1),
-            commitment(5)
-        ]);
-        assert_eq!(index.commitments_of(13, &plain.block_hash).unwrap(), vec![]);
-        assert_eq!(index.commitments_of(13, &block.block_hash).unwrap(), vec![]);
+        assert!(
+            index.rows(&plain).unwrap().is_empty(),
+            "no row without votes"
+        );
         assert_eq!(index.votes_from(12).unwrap(), vec![
             (block.block_hash.clone(), vec![vote(4, true)]),
             (above.block_hash.clone(), vec![vote(6, false)]),
@@ -344,12 +299,5 @@ mod tests {
             index.votes_of(12, &block.block_hash).is_err(),
             "nor is a pruned block's"
         );
-        assert_eq!(index.commitments_of(11, &below.block_hash).unwrap(), vec![
-            commitment(8)
-        ]);
-        assert_eq!(index.commitments_of(12, &block.block_hash).unwrap(), vec![
-            commitment(1),
-            commitment(5)
-        ]);
     }
 }

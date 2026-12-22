@@ -259,7 +259,7 @@ The node limits these checks. It runs at most 2 checks at a time, and one at a t
 - Structural consistency: block number progression, justification format
 
 ### Statements
-- Judged from the block's finalized floor alone, before the replay (`validation_dispatcher::statement_fault`): a committee handoff must be the one the floor calls for, with its record proven against the committee before it; recovery commitments must restate the sender's live ones and make new ones only for a bonded target it cites, in its epoch; a `Recovery` must hold a quorum of commitments; the votes must be exactly the ones the sender owes at the floor, up to the vote bound, a nay on an overflow claim carrying what the floor records of the claimant. Any fault is `InvalidStatement`
+- Judged from the block's finalized floor alone, before the replay (`validation_dispatcher::statement_fault`): a committee handoff must be the one the floor calls for, with its record proven against the committee before it; recovery commitments must restate the sender's live ones that are not kept and make new ones only for a bonded target, naming the target's block the block depends on, in its epoch, and the block must depend on no block of a target above the sequence number committed to ([Validator recovery](#validator-recovery)); a `Recovery` must hold a quorum of commitments; the votes must be exactly the ones the sender owes at the floor, up to the vote bound, a nay on an overflow claim carrying what the floor records of the claimant. Self-created blocks are judged too. Any fault is `InvalidStatement`
 - The floor and frontier the block commits must be the ones its parents and justifications derive (`Validate::floor_packaging`, with the bonds check): otherwise `InvalidFloor`
 
 ### Step 9: Checkpoint Validation (Deploy Replay)
@@ -580,24 +580,43 @@ a replay. A block built on one has that parent's contents judged first
 ### Validator recovery
 
 A validator keeps a signing record (`signing_record::SigningRecord`): for each
-chain, the last block its key signed. A restore that keeps the record signs
-above that block. A restore past genesis whose record names nothing of the
-chain cannot know which blocks the key signed. It records a recovery
-(`RecoveryState`: a fresh recovery id and the anchor) before the restored chain
-is visible, and the proposer holds with `recovering`. A restore of genesis
-starts none.
+chain, the last block its key signed. One process holds the record at a time,
+by a lock on a file beside it; a second open is refused. A restore that keeps
+the record signs above that block. A restore past genesis whose record names
+nothing of the chain cannot know which blocks the key signed. It records a
+recovery (`RecoveryState`: a recovery id and the anchor) before the restored
+chain is visible, and the proposer holds with `recovering`. The id is fresh,
+unless the node restores again while it recovers: then it keeps the recorded
+id, which its peers' commitments name. A restore of genesis starts none.
+
+The block of a validator that a block depends on is the one it cites as that
+validator's latest or, when it cites none, its highest parent of that
+validator (`recovery::depended_on`). A validator outside the committee of a
+block's main parent is not cited, yet its block may be a parent. Commitments
+are made, restated and judged by this block, by the block's creator and its
+validators alike.
 
 1. **Intent.** While it recovers, the node puts a signed `RecoveryIntent`
    (validator, recovery id, anchor) on its fork-choice tip requests. A peer
    keeps an intent only from a validator bonded at its last finalized block or
-   in one of its latest messages (`keep_recovery_intent`).
+   in one of its latest messages, and refuses one for a recovery it already
+   holds (`keep_recovery_intent`).
 2. **Commitment.** A peer's next block answers a kept intent with a
-   `RecoveryCommitment`: the target's latest block that the peer cites (hash
-   and sequence number) and the epoch of the promise. The peer restates the
-   commitment in each later block while it is live, and it lapses at the end of
-   the epoch after that one (`recovery::owed_commitments`).
+   `RecoveryCommitment`: the target's block the peer's block depends on (hash
+   and sequence number) and the epoch of the promise. It makes none for a
+   recovery it holds: no commitment made then counts toward it, and no later
+   block would keep it. The peer restates the commitment in each later block
+   while it is live and not kept, and it lapses at the end of the epoch after
+   that one (`recovery::owed_commitments`). The target's chain keeps the
+   promise once it carries the recovery above where it meets the chain of the
+   committed block; a recovery on another line keeps it too, since that line
+   continues below the committed block (`recovery::fulfilled`). Until it is
+   kept, the peer's blocks depend on no block of the target above the
+   committed one.
 3. **Recovery.** Once the committers hold a quorum of the committee without the
-   recovering validator, weighed as finality weighs stake, the validator's next
+   recovering validator, weighed as finality weighs stake, by commitments live
+   in the recovery block's epoch (a lapsed one binds its committer no longer,
+   so it counts for nothing), the validator's next
    block carries a `Recovery` and continues above the highest block they
    committed to (`recovery::recovery_statement`). Committers that name two
    blocks at one sequence number of it admit no recovery. The node then clears
@@ -608,17 +627,22 @@ starts none.
    names a block of the target below one the committer had (cited by its
    previous block or finalized by its floor), is slashable.
 
+A node judges the statements of each block it creates as its peers judge them,
+before it sends the block.
+
 Whether a commitment is kept, whether a block of its target is finalized
 above it, and whether two blocks of a validator stand on one line, each walk
 the validator's chain down. A node that does not hold a block of that walk, as
 after a restore, defers the block it judges and fetches the missing one, so it
 judges as a node that holds the whole chain does.
 
-`GET /api/status` reports a node's recovery in `recovery`. Metrics:
-`recovery.recovering` and `recovery.committed-stake` (gauges);
-`recovery.intents.sent`, `recovery.intents.received` (label `outcome`, kept or
-refused), `recovery.commitments.made`, `recovery.completed`,
-`recovery.separated-lines` and `recovery.lies-kept` (counters).
+`GET /api/status` reports a node's recovery in `recovery`. Logs use the target
+`f1r3fly.casper.validator_recovery`. Metrics: `validator-recovery.recovering`
+and `validator-recovery.committed-stake` (gauges);
+`validator-recovery.intents.sent`, `validator-recovery.intents.received` (label
+`outcome`, kept or refused), `validator-recovery.commitments.made`,
+`validator-recovery.completed`, `validator-recovery.separated-lines` and
+`validator-recovery.lies-kept` (counters).
 
 ### Slashing Flow
 

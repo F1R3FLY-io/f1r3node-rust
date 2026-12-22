@@ -167,8 +167,29 @@ pub fn rnode_db_mapping(
             dag_storage_env_config(),
         ),
         (
-            // The recovery statements and votes each held block carries.
-            Db::new("statements-v1".to_string(), None),
+            // The recovery commitments each held block carries.
+            Db::new("recovery-commitments-v1".to_string(), None),
+            dag_storage_env_config(),
+        ),
+        (
+            // The votes each held block carries, pruned below the retention
+            // window.
+            Db::new("votes-v1".to_string(), None),
+            dag_storage_env_config(),
+        ),
+        (
+            // Each held recovery, by its validator and recovery id.
+            Db::new("recoveries-v1".to_string(), None),
+            dag_storage_env_config(),
+        ),
+        (
+            // The recovery intents this node will commit to, by validator.
+            Db::new("recovery-intents-v1".to_string(), None),
+            dag_storage_env_config(),
+        ),
+        (
+            // The false recovery commitments this node holds proof of.
+            Db::new("recovery-lies-v1".to_string(), None),
             dag_storage_env_config(),
         ),
         (

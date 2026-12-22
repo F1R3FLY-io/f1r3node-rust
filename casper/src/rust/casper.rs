@@ -361,7 +361,7 @@ pub trait MultiParentCasper: Casper + Send + Sync {
 /// The post-state a starting node reads its on-chain configuration from: its
 /// last finalized block's. History pruning always retains that state, while
 /// the stored approved block's state may already be swept.
-fn consensus_state_hash(
+pub(crate) fn consensus_state_hash(
     block_dag_storage: &BlockDagKeyValueStorage,
     block_store: &KeyValueBlockStore,
 ) -> Result<models::rust::block::state_hash::StateHash, CasperError> {

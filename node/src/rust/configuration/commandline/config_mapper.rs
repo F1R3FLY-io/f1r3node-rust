@@ -395,6 +395,10 @@ impl ConfigMapper<Options> for NodeConf {
             } else if run.enable_block_store_gc {
                 self.casper.enable_block_store_gc = true;
             }
+            Self::try_override_value(
+                &mut self.casper.mergeable_channels_gc_interval,
+                run.mergeable_channels_gc_interval,
+            );
 
             // Heartbeat configuration overrides
             // Keep backward compatibility with --heartbeat-disabled while preserving
@@ -556,6 +560,7 @@ mod tests {
         "--deploy-lifespan=111111",
         "--fork-choice-stale-threshold=111111seconds",
         "--fork-choice-check-if-stale-interval=111111seconds",
+        "--mergeable-channels-gc-interval=111111seconds",
         "--synchrony-constraint-threshold=111111",
         "--height-constraint-threshold=111111",
         "--max-user-deploys-per-block=777777",
@@ -890,6 +895,7 @@ mod tests {
                 disable_mergeable_channel_gc: false,
                 enable_block_store_gc: false,
                 disable_block_store_gc: false,
+                mergeable_channels_gc_interval: Some(Duration::from_secs(111111)),
                 heartbeat_enabled: true,
                 heartbeat_disabled: true,
                 heartbeat_check_interval: Some(Duration::from_secs(111111)),
@@ -1266,6 +1272,10 @@ mod tests {
         );
         assert_eq!(
             default_config.casper.fork_choice_check_if_stale_interval,
+            Duration::from_secs(111111)
+        );
+        assert_eq!(
+            default_config.casper.mergeable_channels_gc_interval,
             Duration::from_secs(111111)
         );
         assert_eq!(

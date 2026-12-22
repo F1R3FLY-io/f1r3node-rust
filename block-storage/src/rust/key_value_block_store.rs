@@ -4,19 +4,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use models::casper::{
-    ApprovedBlockProto, BlockMessageProto, LyingCommitmentEvidenceProto, RecoveryIntentProto,
-    RecoveryStateProto,
-};
+use models::casper::{ApprovedBlockProto, BlockMessageProto, RecoveryStateProto};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, BlockMessage, LyingCommitmentEvidence, RecoveryIntent, RecoveryState,
-};
+use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage, RecoveryState};
 
 const RECOVERY_STATE_KEY: [u8; 1] = [43];
-const RECOVERY_INTENT_PREFIX: [u8; 1] = [44];
-const LIE_PREFIX: [u8; 1] = [45];
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -65,8 +58,67 @@ pub struct KeyValueBlockStore {
     store_approved_block: Arc<dyn KeyValueStore>,
     approved_block_key: [u8; 1],
     pending: Arc<PendingBlocks>,
+    claimed: Arc<Mutex<HashMap<BlockHash, usize>>>,
     #[cfg(feature = "test-internals")]
     test_body_reads: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Bodies on disk that their holder reads until it drops these claims.
+/// `discard_stored` keeps a claimed body.
+pub struct BodyClaims {
+    store: KeyValueBlockStore,
+    held: Mutex<HashSet<BlockHash>>,
+}
+
+impl BodyClaims {
+    /// Claims `block_hash` and reports whether its body is on disk. A body
+    /// that is not on disk is left unclaimed.
+    pub fn claim_stored(&self, block_hash: &BlockHash) -> Result<bool, KvStoreError> {
+        let newly = self.hold(block_hash);
+        let stored = self.store.disk_contains(block_hash);
+        if !matches!(stored, Ok(true)) && newly {
+            self.release(block_hash);
+        }
+        stored
+    }
+
+    /// Claims `block_hash`, then writes its body.
+    pub fn put(&self, block_hash: BlockHash, block: &BlockMessage) -> Result<(), KvStoreError> {
+        self.hold(&block_hash);
+        self.store.put(block_hash, block)
+    }
+
+    fn hold(&self, block_hash: &BlockHash) -> bool {
+        let mut held = self.held.lock().expect("body claims lock poisoned");
+        if !held.insert(block_hash.clone()) {
+            return false;
+        }
+        *self
+            .store
+            .claimed
+            .lock()
+            .expect("block store claims lock poisoned")
+            .entry(block_hash.clone())
+            .or_insert(0) += 1;
+        true
+    }
+
+    fn release(&self, block_hash: &BlockHash) {
+        self.held
+            .lock()
+            .expect("body claims lock poisoned")
+            .remove(block_hash);
+        self.store.unclaim(block_hash);
+    }
+}
+
+impl Drop for BodyClaims {
+    fn drop(&mut self) {
+        let held = std::mem::take(&mut *self.held.lock().expect("body claims lock poisoned"));
+        for block_hash in held {
+            self.store.unclaim(&block_hash);
+        }
+    }
 }
 
 thread_local! {
@@ -98,8 +150,29 @@ impl KeyValueBlockStore {
             store_approved_block,
             approved_block_key: [42],
             pending: Arc::new(PendingBlocks::new(pending_limits)),
+            claimed: Arc::default(),
             #[cfg(feature = "test-internals")]
             test_body_reads: Arc::default(),
+        }
+    }
+
+    pub fn claims(&self) -> BodyClaims {
+        BodyClaims {
+            store: self.clone(),
+            held: Mutex::default(),
+        }
+    }
+
+    fn unclaim(&self, block_hash: &BlockHash) {
+        let mut claimed = self
+            .claimed
+            .lock()
+            .expect("block store claims lock poisoned");
+        if let Some(count) = claimed.get_mut(block_hash) {
+            *count -= 1;
+            if *count == 0 {
+                claimed.remove(block_hash);
+            }
         }
     }
 
@@ -394,10 +467,17 @@ impl KeyValueBlockStore {
         self.store.delete_if_value(&key, &bytes)
     }
 
-    /// Delete the body stored on disk for `block_hash`, if there is one. The
-    /// delete compares against the bytes just read, so a body rewritten in
-    /// between stays.
+    /// Delete the body stored on disk for `block_hash`, if there is one and no
+    /// `BodyClaims` holds it. The delete compares against the bytes just read,
+    /// so a body rewritten in between stays.
     pub fn discard_stored(&self, block_hash: &BlockHash) -> Result<bool, KvStoreError> {
+        let claimed = self
+            .claimed
+            .lock()
+            .expect("block store claims lock poisoned");
+        if claimed.contains_key(block_hash) {
+            return Ok(false);
+        }
         let key = block_hash.to_vec();
         let Some(bytes) = self.store.get_one(&key)? else {
             return Ok(false);
@@ -497,93 +577,6 @@ impl KeyValueBlockStore {
             RECOVERY_STATE_KEY.to_vec(),
             state.to_proto().encode_to_vec(),
         )
-    }
-
-    /// Keeps a peer's recovery intent until this node commits to it; a newer
-    /// intent of the same validator replaces it.
-    pub fn put_recovery_intent(&self, intent: &RecoveryIntent) -> Result<(), KvStoreError> {
-        let mut key = RECOVERY_INTENT_PREFIX.to_vec();
-        key.extend_from_slice(&intent.validator);
-        self.store_approved_block
-            .put_one(key, intent.clone().to_proto().encode_to_vec())
-    }
-
-    /// The recovery intents kept and not yet committed to, by validator.
-    pub fn recovery_intents(&self) -> Result<Vec<RecoveryIntent>, KvStoreError> {
-        let mut intents = Vec::new();
-        let mut after: Option<Vec<u8>> = None;
-        loop {
-            let page = self.store_approved_block.scan_page(after.as_deref(), 256)?;
-            for (key, value) in &page.rows {
-                if key.first() == Some(&RECOVERY_INTENT_PREFIX[0]) {
-                    let proto = RecoveryIntentProto::decode(value.as_slice()).map_err(|err| {
-                        KvStoreError::SerializationError(format!(
-                            "Recovery intent decoding error. Cause: {err}"
-                        ))
-                    })?;
-                    intents.push(RecoveryIntent::from_proto(proto));
-                }
-            }
-            match page.next {
-                Some(next) => after = Some(next),
-                None => return Ok(intents),
-            }
-        }
-    }
-
-    /// Keeps `evidence` that `offender` made a false recovery commitment, until
-    /// a slash takes its stake; one per offender.
-    pub fn put_lie(
-        &self,
-        offender: &[u8],
-        evidence: &LyingCommitmentEvidence,
-    ) -> Result<(), KvStoreError> {
-        let mut key = LIE_PREFIX.to_vec();
-        key.extend_from_slice(offender);
-        self.store_approved_block
-            .put_one(key, evidence.to_proto().encode_to_vec())
-    }
-
-    /// The false recovery commitment kept against `offender`, if any.
-    pub fn lie_of(&self, offender: &[u8]) -> Result<Option<LyingCommitmentEvidence>, KvStoreError> {
-        let mut key = LIE_PREFIX.to_vec();
-        key.extend_from_slice(offender);
-        self.store_approved_block
-            .get_one(&key)?
-            .map(|bytes| {
-                LyingCommitmentEvidenceProto::decode(&*bytes)
-                    .map_err(|err| err.to_string())
-                    .and_then(LyingCommitmentEvidence::from_proto)
-                    .map_err(|err| {
-                        KvStoreError::SerializationError(format!(
-                            "False recovery commitment decoding error. Cause: {err}"
-                        ))
-                    })
-            })
-            .transpose()
-    }
-
-    /// Drops `validator`'s kept intent for the recovery `recovery_id`; a newer
-    /// intent of it stays.
-    pub fn remove_recovery_intent(
-        &self,
-        validator: &[u8],
-        recovery_id: &[u8],
-    ) -> Result<(), KvStoreError> {
-        let mut key = RECOVERY_INTENT_PREFIX.to_vec();
-        key.extend_from_slice(validator);
-        let Some(bytes) = self.store_approved_block.get_one(&key)? else {
-            return Ok(());
-        };
-        let kept = RecoveryIntentProto::decode(bytes.as_slice()).map_err(|err| {
-            KvStoreError::SerializationError(format!(
-                "Recovery intent decoding error. Cause: {err}"
-            ))
-        })?;
-        if kept.recovery_id.as_ref() != recovery_id {
-            return Ok(());
-        }
-        self.store_approved_block.delete(vec![key]).map(|_| ())
     }
 
     pub fn soak_capture_store(&self) -> &Arc<dyn KeyValueStore> { &self.store }
@@ -2121,6 +2114,62 @@ mod tests {
             .unwrap();
         assert!(bs.discard_copy(&pending).unwrap());
         assert!(!bs.is_pending(&pending.block_hash));
+    }
+
+    #[test]
+    fn a_claimed_body_stays_on_disk_until_its_claims_are_dropped() {
+        let (bs, _disk) = in_mem_store();
+        let stored = models::rust::block_implicits::get_random_block_default();
+        bs.put_block_message(&stored).unwrap();
+
+        let claims = bs.claims();
+        assert!(claims.claim_stored(&stored.block_hash).unwrap());
+        assert!(!bs.discard_stored(&stored.block_hash).unwrap());
+        assert_eq!(bs.get(&stored.block_hash).unwrap(), Some(stored.clone()));
+
+        drop(claims);
+        assert!(bs.discard_stored(&stored.block_hash).unwrap());
+        assert_eq!(bs.get(&stored.block_hash).unwrap(), None);
+    }
+
+    #[test]
+    fn a_body_written_through_claims_is_claimed() {
+        let (bs, _disk) = in_mem_store();
+        let block = models::rust::block_implicits::get_random_block_default();
+        let claims = bs.claims();
+        claims.put(block.block_hash.clone(), &block).unwrap();
+        assert!(!bs.discard_stored(&block.block_hash).unwrap());
+        drop(claims);
+        assert!(bs.discard_stored(&block.block_hash).unwrap());
+    }
+
+    #[test]
+    fn a_body_held_only_in_the_pending_area_is_not_claimed() {
+        let (bs, _disk) = in_mem_store();
+        let pending = models::rust::block_implicits::get_random_block_default();
+        bs.put_pending(&pending, encoded(&pending), PendingClass::Unsolicited)
+            .unwrap();
+        let claims = bs.claims();
+        assert!(!claims.claim_stored(&pending.block_hash).unwrap());
+
+        bs.put_block_message(&pending).unwrap();
+        assert!(bs.discard_stored(&pending.block_hash).unwrap());
+    }
+
+    #[test]
+    fn a_body_stays_claimed_while_any_holder_claims_it() {
+        let (bs, _disk) = in_mem_store();
+        let stored = models::rust::block_implicits::get_random_block_default();
+        bs.put_block_message(&stored).unwrap();
+        let first = bs.claims();
+        let second = bs.claims();
+        assert!(first.claim_stored(&stored.block_hash).unwrap());
+        assert!(second.claim_stored(&stored.block_hash).unwrap());
+
+        drop(first);
+        assert!(!bs.discard_stored(&stored.block_hash).unwrap());
+        drop(second);
+        assert!(bs.discard_stored(&stored.block_hash).unwrap());
     }
 }
 

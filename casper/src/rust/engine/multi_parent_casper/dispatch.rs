@@ -324,20 +324,41 @@ impl MultiParentCasper for MultiParentCasperImpl {
 }
 
 impl MultiParentCasperImpl {
-    /// Keeps `intent` when its validator signed it for this chain and is
-    /// bonded at the last finalized block.
+    /// Keeps `intent` when its validator signed it for this chain, is bonded
+    /// at the last finalized block, and this node holds no block carrying
+    /// the recovery it asks for.
     fn keep_recovery_intent(
         &self,
         intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
     ) -> Result<bool, CasperError> {
+        use crate::rust::recovery::LOG_TARGET;
+
+        let validator = PrettyPrinter::build_string_bytes(&intent.validator);
+        let recovery_id = PrettyPrinter::build_string_bytes(&intent.recovery_id);
+        let refuse = |reason: &str| -> Result<bool, CasperError> {
+            tracing::debug!(
+                target: LOG_TARGET,
+                %validator,
+                %recovery_id,
+                reason,
+                "Refusing a recovery intent"
+            );
+            Ok(false)
+        };
         let chain_id = super::snapshot::chain_id(self)?;
         if !crate::rust::recovery::signed_for(&intent, &chain_id) {
-            return Ok(false);
+            return refuse("it is not signed for this chain by its validator");
+        }
+        let dag = self.block_dag_storage.get_representation()?;
+        if dag
+            .recovery_commitments
+            .holds_recovery(&intent.validator, &intent.recovery_id)?
+        {
+            return refuse("this node holds its recovery");
         }
         // Bonded at the last finalized block, or in the bonds of the latest
         // block of some validator: a validator just activated holds stake
         // finality may need, so its intent cannot wait for finality.
-        let dag = self.block_dag_storage.get_representation()?;
         let lfb_hash = dag.last_finalized_block();
         let lfb = self.block_store.get(&lfb_hash)?.ok_or_else(|| {
             CasperError::BlockNotHeld(
@@ -358,9 +379,27 @@ impl MultiParentCasperImpl {
                 .values()
                 .any(|latest| latest.weight_map.contains_key(&intent.validator));
         if !bonded {
-            return Ok(false);
+            return refuse("its validator is not bonded in this node's view");
         }
-        self.block_store.put_recovery_intent(&intent)?;
+        let held = dag.recovery_records.intents()?.iter().any(|kept| {
+            kept.validator == intent.validator && kept.recovery_id == intent.recovery_id
+        });
+        dag.recovery_records.put_intent(&intent)?;
+        if held {
+            tracing::debug!(
+                target: LOG_TARGET,
+                %validator,
+                %recovery_id,
+                "Keeping a recovery intent already held"
+            );
+        } else {
+            tracing::info!(
+                target: LOG_TARGET,
+                %validator,
+                %recovery_id,
+                "Keeping a recovery intent: this node commits to it in its next block"
+            );
+        }
         Ok(true)
     }
 }

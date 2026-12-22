@@ -22,6 +22,7 @@ pub const BLOCK_HASH_RECEIVED_METRIC: &str = "block.hash.received";
 pub const BLOCK_REQUEST_RECEIVED_METRIC: &str = "block.request.received";
 pub const BLOCK_REQUESTS_TOTAL_METRIC: &str = "block.requests.total";
 pub const BLOCK_REQUESTS_RETRIES_METRIC: &str = "block.requests.retries";
+pub const LFS_HORIZON_STALLS_METRIC: &str = "lfs.horizon.stalls";
 pub const BLOCK_INGEST_METRICS_SOURCE: &str = "f1r3fly.casper.block-ingest";
 pub const BLOCK_INGEST_HELD_METRIC: &str = "block.ingest.held";
 pub const BLOCK_INGEST_DISK_ENTRIES_METRIC: &str = "block.ingest.disk-entries";
@@ -532,15 +533,15 @@ pub const DEPLOY_ADMISSION_REFUSED_METRIC: &str = "deploy-admission.refused";
 
 // Validator recovery. Gauges: 1 while this node's validator recovers, and the
 // stake that has committed to its recovery.
-pub const RECOVERY_RECOVERING_METRIC: &str = "recovery.recovering";
-pub const RECOVERY_COMMITTED_STAKE_METRIC: &str = "recovery.committed-stake";
+pub const RECOVERY_RECOVERING_METRIC: &str = "validator-recovery.recovering";
+pub const RECOVERY_COMMITTED_STAKE_METRIC: &str = "validator-recovery.committed-stake";
 // Counters: intents this node sent; intents it received, labelled `outcome`
 // kept or refused; commitments its blocks made; recoveries it signed; blocks
 // that met a held block of their sender at their sequence number on another
 // line; false commitments it kept proof of.
-pub const RECOVERY_INTENTS_SENT_METRIC: &str = "recovery.intents.sent";
-pub const RECOVERY_INTENTS_RECEIVED_METRIC: &str = "recovery.intents.received";
-pub const RECOVERY_COMMITMENTS_MADE_METRIC: &str = "recovery.commitments.made";
-pub const RECOVERY_COMPLETED_METRIC: &str = "recovery.completed";
-pub const RECOVERY_SEPARATED_LINES_METRIC: &str = "recovery.separated-lines";
-pub const RECOVERY_LIES_KEPT_METRIC: &str = "recovery.lies-kept";
+pub const RECOVERY_INTENTS_SENT_METRIC: &str = "validator-recovery.intents.sent";
+pub const RECOVERY_INTENTS_RECEIVED_METRIC: &str = "validator-recovery.intents.received";
+pub const RECOVERY_COMMITMENTS_MADE_METRIC: &str = "validator-recovery.commitments.made";
+pub const RECOVERY_COMPLETED_METRIC: &str = "validator-recovery.completed";
+pub const RECOVERY_SEPARATED_LINES_METRIC: &str = "validator-recovery.separated-lines";
+pub const RECOVERY_LIES_KEPT_METRIC: &str = "validator-recovery.lies-kept";

@@ -3165,6 +3165,10 @@ pub async fn create_with_progress(
                 &own,
                 &state.recovery_id,
                 &cited,
+                crate::rust::committee_handoff::FloorCommittees::epoch_of(
+                    next_block_num,
+                    casper_snapshot.on_chain_state.chain.epoch_length,
+                )?,
                 &committee,
                 &casper_snapshot.dag,
                 block_store,
@@ -3387,7 +3391,7 @@ pub async fn create_with_progress(
         };
         (v, Some(admission))
     };
-    let dummy_deploys = {
+    let mut dummy_deploys = {
         let t = std::time::Instant::now();
         let v = prepare_dummy_deploy(next_block_num, shard_id.clone(), dummy_deploy_opt)?;
         tracing::debug!(
@@ -3831,6 +3835,13 @@ pub async fn create_with_progress(
                     removed_from_rejected_buffer,
                     msg
                 );
+                if allow_empty_blocks && attempted_total_deploys > 0 {
+                    user_deploy_limit = 0;
+                    dummy_deploys.clear();
+                    retry_count += 1;
+                    record_empty_block_build();
+                    continue;
+                }
                 return Ok(BlockCreatorResult::NoNewDeploys);
             }
             Err(err) if is_retryable_single_value_batch_error(&err) => {
@@ -3910,12 +3921,13 @@ pub async fn create_with_progress(
         );
     }
 
-    let intents = block_store.recovery_intents()?;
+    let intents = casper_snapshot.dag.recovery_records.intents()?;
+    let parent_hashes: Vec<BlockHash> = parents.iter().map(|p| p.block_hash.clone()).collect();
     let owed = crate::rust::recovery::owed_commitments(
         &own,
-        own_latest.as_ref(),
         &intents,
         &cited,
+        &parent_hashes,
         &block_bonds,
         Some(&ctx.floor.hash),
         &casper_snapshot.dag,
@@ -3931,7 +3943,10 @@ pub async fn create_with_progress(
             matches!(statement, Statement::RecoveryCommitment { target, .. } if *target == intent.validator)
         });
         if !answered {
-            block_store.remove_recovery_intent(&intent.validator, &intent.recovery_id)?;
+            casper_snapshot
+                .dag
+                .recovery_records
+                .remove_intent(&intent.validator, &intent.recovery_id)?;
         }
     }
     let commitments = owed.restated.into_iter().chain(owed.made);
@@ -3956,7 +3971,7 @@ pub async fn create_with_progress(
     let post_state_hash_for_result = post_state_hash.clone();
     let unsigned_block = package_block(
         &block_data,
-        parents.iter().map(|p| p.block_hash.clone()).collect(),
+        parent_hashes,
         justifications.iter().cloned().collect(),
         pre_state_hash,
         post_state_hash,

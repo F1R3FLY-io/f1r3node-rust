@@ -96,6 +96,11 @@ pub struct ST<Key: Hash + Eq + Clone> {
     pub pruned_reports: HashMap<Key, PrunedReport>,
     pub skipped: HashMap<Key, i64>,
     pub lines: HashMap<Key, LineStep<Key>>,
+    /// Each sender's received blocks whose previous block is not received:
+    /// each begins a chain of its own.
+    starts: HashMap<Validator, HashSet<Key>>,
+    /// The starts waiting on each previous block not yet received.
+    awaiting: HashMap<Key, Vec<Key>>,
 }
 
 impl<Key: Hash + Eq + Clone> ST<Key> {
@@ -123,102 +128,64 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
             pruned_reports: HashMap::new(),
             skipped: HashMap::new(),
             lines: HashMap::new(),
+            starts: HashMap::new(),
+            awaiting: HashMap::new(),
         }
     }
 
     /// Adds new keys to Init state, ready for processing. Existing keys are skipped.
-    /// Returns a new ST instance with the added keys.
-    pub fn add(&self, keys: HashSet<Key>) -> Self {
-        // Filter keys that are in Done status or in request Map.
-        let new_keys: HashSet<Key> = keys
-            .difference(&self.finished)
-            .filter(|k| !self.d.contains_key(k))
-            .cloned()
-            .collect();
-
-        // Set Init status for new keys
-        let mut new_d = self.d.clone();
-        for key in new_keys {
-            new_d.insert(key, ReqStatus::Init);
-        }
-
-        // Return new ST instance with updated request map
-        Self {
-            d: new_d,
-            latest: self.latest.clone(),
-            lower_bound: self.lower_bound,
-            height_map: self.height_map.clone(),
-            finished: self.finished.clone(),
-            pruned_reports: self.pruned_reports.clone(),
-            skipped: self.skipped.clone(),
-            lines: self.lines.clone(),
+    pub fn add(&mut self, keys: HashSet<Key>) {
+        for key in keys {
+            if self.finished.contains(&key) || self.d.contains_key(&key) {
+                continue;
+            }
+            self.d.insert(key, ReqStatus::Init);
         }
     }
 
     /// Get next keys not already requested or in case of resend together with Requested.
-    /// Returns updated state with requested keys and the set of keys that were marked for request.
-    pub fn get_next(&self, resend: bool) -> (Self, HashSet<Key>) {
-        // Check if latest are requested
-        let requests = if self.latest.is_empty() {
-            self.d.clone()
-        } else {
-            // Add latest to Init if not already in d
-            let mut requests = self.d.clone();
-            for key in &self.latest {
-                if !self.d.contains_key(key) {
-                    requests.insert(key.clone(), ReqStatus::Init);
-                }
+    /// Marks the selected keys as `Requested` in place and returns the set that was marked.
+    pub fn get_next(&mut self, resend: bool) -> HashSet<Key> {
+        // Admit latest keys that haven't been seen yet as Init so the selection
+        // loop can mark them Requested alongside existing entries.
+        if !self.latest.is_empty() {
+            let latest_keys: Vec<Key> = self.latest.iter().cloned().collect();
+            for key in latest_keys {
+                self.d.entry(key).or_insert(ReqStatus::Init);
             }
-            requests
-        };
+        }
 
-        let mut new_requests = HashMap::new();
+        let latest_empty = self.latest.is_empty();
         let mut request_keys = HashSet::new();
 
-        for (key, status) in &requests {
-            // Select initialized or re-request if resending
+        for (key, status) in &self.d {
             let check_for_request =
                 *status == ReqStatus::Init || (resend && *status == ReqStatus::Requested);
 
-            let should_request = if self.latest.is_empty() {
-                // Latest are downloaded, no additional conditions
+            let should_request = if latest_empty {
                 check_for_request
             } else {
-                // Only latest are requested first
                 check_for_request && self.latest.contains(key)
             };
 
             if should_request {
-                new_requests.insert(key.clone(), ReqStatus::Requested);
                 request_keys.insert(key.clone());
             }
         }
 
-        let mut pruned_reports = self.pruned_reports.clone();
+        for key in &request_keys {
+            self.d.insert(key.clone(), ReqStatus::Requested);
+        }
+
         if resend {
             for key in &request_keys {
-                if let Some(report) = pruned_reports.get_mut(key) {
+                if let Some(report) = self.pruned_reports.get_mut(key) {
                     *report = PrunedReport::AskedAgain;
                 }
             }
         }
 
-        // Create new d map with updated requests
-        let mut new_d = self.d.clone();
-        new_d.extend(new_requests);
-
-        let new_state = Self {
-            d: new_d,
-            latest: self.latest.clone(),
-            lower_bound: self.lower_bound,
-            height_map: self.height_map.clone(),
-            finished: self.finished.clone(),
-            pruned_reports,
-            skipped: self.skipped.clone(),
-            lines: self.lines.clone(),
-        };
-
-        (new_state, request_keys)
+        request_keys
     }
 
     /// Confirm key is Received if it was Requested.
@@ -228,93 +195,40 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
     /// acceptance window at -1, where the restore walks to genesis. It is still
     /// consumed from `latest`, so the stream terminates.
     pub fn received(
-        &self,
+        &mut self,
         k: Key,
         height: i64,
         latest_replacement: Option<Key>,
         lowers_bound: bool,
-    ) -> (Self, ReceiveInfo) {
+    ) -> ReceiveInfo {
         let is_req = self.d.get(&k) == Some(&ReqStatus::Requested);
-
-        if is_req {
-            // Remove message from the set of latest messages (if exists)
-            let mut adj_latest = self.latest.clone();
-            let was_removed = adj_latest.remove(&k);
-            let is_latest = was_removed;
-
-            // Add replacement message if supplied
-            let new_latest = if let Some(replacement) = latest_replacement {
-                adj_latest.insert(replacement);
-                adj_latest
-            } else {
-                adj_latest
-            };
-
-            let is_last_latest = is_latest && new_latest.is_empty();
-
-            // Save in height map
-            let mut new_height_map = self.height_map.clone();
-            let height_keys = new_height_map.entry(height).or_default();
-            height_keys.insert(k.clone());
-
-            // Calculate new minimum height if latest message
-            // - we need parents of latest message so it's `-1`
-            let new_lower_bound = if is_latest && lowers_bound {
-                std::cmp::min(height - 1, self.lower_bound)
-            } else {
-                self.lower_bound
-            };
-
-            // Set new status to Received
-            let mut new_d = self.d.clone();
-            new_d.insert(k, ReqStatus::Received);
-
-            // Set new minimum height and update latest
-            let new_state = Self {
-                d: new_d,
-                latest: new_latest,
-                lower_bound: new_lower_bound,
-                height_map: new_height_map,
-                finished: self.finished.clone(),
-                pruned_reports: self.pruned_reports.clone(),
-                skipped: self.skipped.clone(),
-                lines: self.lines.clone(),
-            };
-
-            (
-                new_state,
-                ReceiveInfo::new(is_req, is_latest, is_last_latest),
-            )
-        } else {
-            (self.clone(), ReceiveInfo::new(false, false, false))
+        if !is_req {
+            return ReceiveInfo::new(false, false, false);
         }
+
+        let is_latest = self.latest.remove(&k);
+        if let Some(replacement) = latest_replacement {
+            self.latest.insert(replacement);
+        }
+        let is_last_latest = is_latest && self.latest.is_empty();
+
+        self.height_map.entry(height).or_default().insert(k.clone());
+
+        // Parents of a latest message are needed, hence `height - 1`.
+        if is_latest && lowers_bound {
+            self.lower_bound = std::cmp::min(height - 1, self.lower_bound);
+        }
+
+        self.d.insert(k, ReqStatus::Received);
+
+        ReceiveInfo::new(is_req, is_latest, is_last_latest)
     }
 
-    /// Mark key as finished (Done) with optionally set minimum lower bound.
-    /// Returns a new ST instance with the key moved from requests to finished.
-    pub fn done(&self, k: Key) -> Self {
-        let is_received = self.d.get(&k) == Some(&ReqStatus::Received);
-
-        if is_received {
-            // If Received key, remove from request Map and add to Done Set
-            let mut new_d = self.d.clone();
-            new_d.remove(&k);
-
-            let mut new_finished = self.finished.clone();
-            new_finished.insert(k);
-
-            Self {
-                d: new_d,
-                latest: self.latest.clone(),
-                lower_bound: self.lower_bound,
-                height_map: self.height_map.clone(),
-                finished: new_finished,
-                pruned_reports: self.pruned_reports.clone(),
-                skipped: self.skipped.clone(),
-                lines: self.lines.clone(),
-            }
-        } else {
-            self.clone()
+    /// Mark key as finished (Done). Moves the key from requests to finished in place.
+    pub fn done(&mut self, k: Key) {
+        if self.d.get(&k) == Some(&ReqStatus::Received) {
+            self.d.remove(&k);
+            self.finished.insert(k);
         }
     }
 
@@ -325,24 +239,22 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
         self.d.get(k) == Some(&ReqStatus::Requested) && outside_window && window_is_final
     }
 
-    pub fn pruned(&self, k: Key, height: i64) -> (Self, bool) {
-        let mut state = self.clone();
-        if !state.may_skip(&k, height) {
-            return (state, false);
+    pub fn pruned(&mut self, k: Key, height: i64) -> bool {
+        if !self.may_skip(&k, height) {
+            return false;
         }
-        if state.pruned_reports.get(&k) != Some(&PrunedReport::AskedAgain) {
-            state
-                .pruned_reports
+        if self.pruned_reports.get(&k) != Some(&PrunedReport::AskedAgain) {
+            self.pruned_reports
                 .entry(k)
                 .or_insert(PrunedReport::Reported);
-            return (state, false);
+            return false;
         }
-        state.pruned_reports.remove(&k);
-        state.d.remove(&k);
-        state.latest.remove(&k);
-        state.finished.insert(k.clone());
-        state.skipped.insert(k, height);
-        (state, true)
+        self.pruned_reports.remove(&k);
+        self.d.remove(&k);
+        self.latest.remove(&k);
+        self.finished.insert(k.clone());
+        self.skipped.insert(k, height);
+        true
     }
 
     pub fn coverage_bound(&self) -> i64 {
@@ -361,34 +273,39 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
     /// chains that meet, below the window included: landing compares each
     /// block with the sender's others by walking down to where their chains
     /// meet, and tells two lines apart only there.
-    pub fn record_line(&self, k: Key, step: LineStep<Key>) -> Self {
-        let mut state = self.clone();
-        if state.lines.contains_key(&k) {
-            return state;
+    pub fn record_line(&mut self, k: Key, step: LineStep<Key>) {
+        if self.lines.contains_key(&k) {
+            return;
         }
         let sender = step.sender.clone();
-        state.lines.insert(k, step);
-        // A received block whose previous block is not received begins a
-        // chain of its own.
-        let starts: Vec<&Key> = state
-            .lines
-            .iter()
-            .filter(|(_, held)| {
-                held.sender == sender
-                    && held
-                        .self_parent
-                        .as_ref()
-                        .is_some_and(|parent| !state.lines.contains_key(parent))
-            })
-            .map(|(key, _)| key)
-            .collect();
+        for child in self.awaiting.remove(&k).into_iter().flatten() {
+            let child_sender = &self.lines[&child].sender;
+            self.starts
+                .get_mut(child_sender)
+                .expect("a start awaiting its previous block is among its sender's starts")
+                .remove(&child);
+        }
+        let sender_starts = self.starts.entry(sender.clone()).or_default();
+        if let Some(parent) = step
+            .self_parent
+            .as_ref()
+            .filter(|parent| !self.lines.contains_key(*parent))
+        {
+            sender_starts.insert(k.clone());
+            self.awaiting
+                .entry(parent.clone())
+                .or_default()
+                .push(k.clone());
+        }
+        self.lines.insert(k, step);
+        let starts: Vec<&Key> = self.starts[&sender].iter().collect();
         let mut gaps = HashSet::new();
         for (index, first) in starts.iter().enumerate() {
             for second in &starts[index + 1..] {
-                gaps.extend(state.gaps_to_meeting(first, second));
+                gaps.extend(self.gaps_to_meeting(first, second));
             }
         }
-        state.add(gaps)
+        self.add(gaps);
     }
 
     /// Walks the chains of `first` and `second` down through the received
@@ -503,9 +420,7 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
                     "Failed to acquire state lock for pruned block".to_string(),
                 )
             })?;
-            let (new_state, skipped) = state.pruned(resp.hash.clone(), resp.block_height);
-            *state = new_state;
-            skipped
+            state.pruned(resp.hash.clone(), resp.block_height)
         };
         if skipped {
             tracing::info!(
@@ -576,22 +491,20 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
 
             let lowers_bound = slot_is_own_testimony(&self.latest_messages, block);
 
-            let (new_state, receive_info) = state.received(
+            let receive_info = state.received(
                 block.block_hash.clone(),
                 block_number,
                 lm_replacement,
                 lowers_bound,
             );
-            *state = if receive_info.requested {
-                new_state.record_line(block.block_hash.clone(), LineStep {
+            if receive_info.requested {
+                state.record_line(block.block_hash.clone(), LineStep {
                     sender: block.sender.clone(),
                     seq_num: block.seq_num,
                     self_parent: proto_util::creator_justification_block_message(block)
                         .map(|justification| justification.latest_block_hash),
-                })
-            } else {
-                new_state
-            };
+                });
+            }
             receive_info
         };
 
@@ -670,7 +583,7 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
                         "Failed to acquire state lock for dependencies".to_string(),
                     )
                 })?;
-                *state = state.add(deps);
+                state.add(deps);
             } else {
                 tracing::debug!(
                     "Block {} not accepted due to validation criteria",
@@ -732,7 +645,7 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
             let mut state = self.st.lock().map_err(|_| {
                 CasperError::StreamError("Failed to acquire state lock for done".to_string())
             })?;
-            *state = state.done(block.block_hash.clone());
+            state.done(block.block_hash.clone());
         }
         let state_update_duration = state_update_start.elapsed();
 
@@ -788,9 +701,7 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
             let mut state = self.st.lock().map_err(|_| {
                 CasperError::StreamError("Failed to acquire state lock".to_string())
             })?;
-            let (new_state, next_hashes) = state.get_next(resend);
-            *state = new_state;
-            next_hashes
+            state.get_next(resend)
         };
 
         if hashes.is_empty() {
@@ -890,7 +801,8 @@ pub async fn stream<'a, T: BlockRequesterOps>(
     initial_minimum_height: i64,
     request_timeout: Duration,
     block_ops: &'a mut T,
-) -> Result<impl futures::stream::Stream<Item = ST<BlockHash>> + use<'a, T>, CasperError> {
+) -> Result<impl futures::stream::Stream<Item = Arc<Mutex<ST<BlockHash>>>> + use<'a, T>, CasperError>
+{
     let max_request_timeout = LFS_MAX_REQUEST_TIMEOUT;
     let block = &approved_block.candidate.block;
 
@@ -985,7 +897,8 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
     response_queue_pending: Arc<AtomicUsize>,
     request_timeout: Duration,
     max_request_timeout: Duration,
-) -> Result<impl futures::stream::Stream<Item = ST<BlockHash>> + use<'a, T>, CasperError> {
+) -> Result<impl futures::stream::Stream<Item = Arc<Mutex<ST<BlockHash>>>> + use<'a, T>, CasperError>
+{
     // num_cpus::get() reads the host's core count, not the pod's cgroup CPU
     // quota or the tokio runtime's actual worker pool size — see
     // https://github.com/F1R3FLY-io/f1r3node-rust/issues/147. Bound
@@ -1058,20 +971,16 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                         }
                     }
 
-                    // Map to current state after requestNext
-                    let current_state = {
-                        match processor.st.lock() {
-                            Ok(state) => state.clone(),
-                            Err(e) => {
-                                tracing::debug!(error = ?e, "failed to acquire state lock for request processing");
-                                // Try to continue with other arms instead of breaking immediately
-                                continue;
-                            }
+                    let current_state = processor.st.clone();
+                    let is_finished = match current_state.lock() {
+                        Ok(state) => state.is_finished(),
+                        Err(e) => {
+                            tracing::debug!(error = ?e, "failed to acquire state lock for request processing");
+                            continue;
                         }
                     };
 
-                    // Terminate when state is finished
-                    if current_state.is_finished() {
+                    if is_finished {
                         tracing::info!("Request processing completed - all blocks downloaded");
                         yield current_state;
                         break;
@@ -1081,7 +990,6 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                     current_timeout = request_timeout;
                     idle_timeout = Box::pin(tokio::time::sleep(current_timeout));
 
-                    // Emit state to stream
                     yield current_state;
                 }
 
@@ -1163,19 +1071,16 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                         }
                     };
 
-                    // Emit current state after processing initial response
-                    let current_state = {
-                        match processor.st.lock() {
-                            Ok(state) => state.clone(),
-                            Err(e) => {
-                                tracing::debug!(error = ?e, "failed to acquire state lock for initial response processing");
-                                continue;
-                            }
+                    let current_state = processor.st.clone();
+                    let is_finished = match current_state.lock() {
+                        Ok(state) => state.is_finished(),
+                        Err(e) => {
+                            tracing::debug!(error = ?e, "failed to acquire state lock for initial response processing");
+                            continue;
                         }
                     };
 
-                    // Check termination condition after initial response processing
-                    if current_state.is_finished() {
+                    if is_finished {
                         tracing::info!("Initial response processing completed - all blocks downloaded");
                         yield current_state;
                         break;
@@ -1186,7 +1091,6 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                         idle_timeout = Box::pin(tokio::time::sleep(current_timeout));
                     }
 
-                    // Emit state to stream
                     yield current_state;
                 }
 
@@ -1230,19 +1134,16 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                         }
                     };
 
-                    // Emit current state after processing response
-                    let current_state = {
-                        match processor.st.lock() {
-                            Ok(state) => state.clone(),
-                            Err(e) => {
-                                tracing::debug!(error = ?e, "failed to acquire state lock for response processing");
-                                continue;
-                            }
+                    let current_state = processor.st.clone();
+                    let is_finished = match current_state.lock() {
+                        Ok(state) => state.is_finished(),
+                        Err(e) => {
+                            tracing::debug!(error = ?e, "failed to acquire state lock for response processing");
+                            continue;
                         }
                     };
 
-                    // Check termination condition after response processing
-                    if current_state.is_finished() {
+                    if is_finished {
                         tracing::info!("Response processing completed - all blocks downloaded");
                         yield current_state;
                         break;
@@ -1253,7 +1154,6 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                         idle_timeout = Box::pin(tokio::time::sleep(current_timeout));
                     }
 
-                    // Emit state to stream
                     yield current_state;
                 }
 
@@ -1278,17 +1178,16 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                         continue;
                     }
 
-                    let current_state = {
-                        match processor.st.lock() {
-                            Ok(state) => state.clone(),
-                            Err(e) => {
-                                tracing::debug!(error = ?e, "failed to acquire state lock for pruned block processing");
-                                continue;
-                            }
+                    let current_state = processor.st.clone();
+                    let is_finished = match current_state.lock() {
+                        Ok(state) => state.is_finished(),
+                        Err(e) => {
+                            tracing::debug!(error = ?e, "failed to acquire state lock for pruned block processing");
+                            continue;
                         }
                     };
 
-                    if current_state.is_finished() {
+                    if is_finished {
                         tracing::info!("Pruned block processing completed - all blocks downloaded");
                         yield current_state;
                         break;
@@ -1333,19 +1232,16 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                         }
                     };
 
-                    // Emit current state after processing existing block
-                    let current_state = {
-                        match processor.st.lock() {
-                            Ok(state) => state.clone(),
-                            Err(e) => {
-                                tracing::debug!(error = ?e, "failed to acquire state lock for hash response processing");
-                                continue;
-                            }
+                    let current_state = processor.st.clone();
+                    let is_finished = match current_state.lock() {
+                        Ok(state) => state.is_finished(),
+                        Err(e) => {
+                            tracing::debug!(error = ?e, "failed to acquire state lock for hash response processing");
+                            continue;
                         }
                     };
 
-                    // Check termination condition after hash response processing
-                    if current_state.is_finished() {
+                    if is_finished {
                         tracing::info!("Hash response processing completed - all blocks downloaded");
                         yield current_state;
                         break;
@@ -1356,44 +1252,37 @@ async fn create_stream_with_processor<'a, T: BlockRequesterOps>(
                         idle_timeout = Box::pin(tokio::time::sleep(current_timeout));
                     }
 
-                    // Emit state to stream
                     yield current_state;
                 }
             }
         }
 
-        // Integration testing and final state validation
-        let final_state = {
-            match processor.st.lock() {
-                Ok(state) => {
-                    let final_stats = (
-                        state.d.len(),
-                        state.latest.len(),
-                        state.finished.len(),
-                        state.lower_bound,
-                        state.is_finished()
-                    );
-                    tracing::info!("LFS Block Requester stream completed - Final state: active: {}, latest: {}, finished: {}, lower_bound: {}, is_finished: {}",
-                        final_stats.0, final_stats.1, final_stats.2, final_stats.3, final_stats.4);
-
-                    if final_stats.4 {
-                        tracing::info!("LFS Block Requester completed successfully - all required blocks downloaded");
-                    } else {
-                        tracing::warn!("LFS Block Requester terminated with incomplete state - some blocks may be missing");
-                    }
-
-                    Some(state.clone())
+        // Final-state validation — share the Arc rather than clone the state.
+        let have_state = match processor.st.lock() {
+            Ok(state) => {
+                tracing::info!(
+                    "LFS Block Requester stream completed - Final state: active: {}, latest: {}, finished: {}, lower_bound: {}, is_finished: {}",
+                    state.d.len(),
+                    state.latest.len(),
+                    state.finished.len(),
+                    state.lower_bound,
+                    state.is_finished()
+                );
+                if state.is_finished() {
+                    tracing::info!("LFS Block Requester completed successfully - all required blocks downloaded");
+                } else {
+                    tracing::warn!("LFS Block Requester terminated with incomplete state - some blocks may be missing");
                 }
-                Err(e) => {
-                    tracing::error!(error = ?e, "LFS stream failed to acquire final state lock");
-                    None
-                }
+                true
+            }
+            Err(e) => {
+                tracing::error!(error = ?e, "LFS stream failed to acquire final state lock");
+                false
             }
         };
 
-        // Emit final state if available for integration testing
-        if let Some(final_state) = final_state {
-            yield final_state;
+        if have_state {
+            yield processor.st.clone();
         }
 
         tracing::info!("LFS Block Requester stream processing completed");
@@ -1479,8 +1368,8 @@ mod window_tests {
     ) {
         let block = signed_block_below_window();
         let mut ops = ProgressBlockOps::default();
-        let state = ST::new(HashSet::from([block.block_hash.clone()]), None, Some(10));
-        let (state, _) = state.get_next(false);
+        let mut state = ST::new(HashSet::from([block.block_hash.clone()]), None, Some(10));
+        state.get_next(false);
         let state = Arc::new(Mutex::new(state));
         let mut processor = StreamProcessor::new(&mut ops, state.clone(), HashMap::new());
 
@@ -1508,8 +1397,8 @@ mod window_tests {
         let mut invalid_signature = block.clone();
         invalid_signature.sig = Default::default();
         let mut ops = ProgressBlockOps::default();
-        let state = ST::new(HashSet::from([block.block_hash.clone()]), None, Some(10));
-        let (state, _) = state.get_next(false);
+        let mut state = ST::new(HashSet::from([block.block_hash.clone()]), None, Some(10));
+        state.get_next(false);
         let state = Arc::new(Mutex::new(state));
         let mut processor = StreamProcessor::new(&mut ops, state.clone(), HashMap::new());
 
@@ -1539,12 +1428,12 @@ mod window_tests {
         for valid in [true, false] {
             let mut block = signed_block_below_window();
             let remaining = hash(0xdd);
-            let state = ST::new(
+            let mut state = ST::new(
                 HashSet::from([block.block_hash.clone(), remaining.clone()]),
                 None,
                 Some(10),
             );
-            let (state, _) = state.get_next(false);
+            state.get_next(false);
             let state = Arc::new(Mutex::new(state));
             let mut ops = ProgressBlockOps::default();
             let (request_tx, request_rx) = mpsc::channel(2);
@@ -1572,7 +1461,14 @@ mod window_tests {
             }
             message_tx.send(block.clone()).await.unwrap();
             let received = stream.next().await.unwrap();
-            assert_eq!(received.finished.contains(&block.block_hash), valid);
+            assert_eq!(
+                received
+                    .lock()
+                    .unwrap()
+                    .finished
+                    .contains(&block.block_hash),
+                valid
+            );
 
             tokio::time::advance(Duration::from_secs(3)).await;
             let retry = stream.next().now_or_never();
@@ -1580,12 +1476,14 @@ mod window_tests {
                 assert!(retry.is_none(), "valid response must postpone the retry");
                 tokio::time::advance(Duration::from_secs(7)).await;
                 let retry = stream.next().await.unwrap();
+                let retry = retry.lock().unwrap();
                 assert_eq!(retry.d.len(), 1);
                 assert_eq!(retry.d.get(&remaining), Some(&ReqStatus::Requested));
             } else {
                 let retry = retry
                     .expect("invalid response must not postpone the retry")
                     .unwrap();
+                let retry = retry.lock().unwrap();
                 assert_eq!(retry.d.len(), 2);
                 assert!(retry.finished.is_empty());
             }
@@ -1596,15 +1494,17 @@ mod window_tests {
 
     fn requested(keys: &[BlockHash], latest: &[BlockHash], bound: i64) -> ST<BlockHash> {
         let set = |hashes: &[BlockHash]| hashes.iter().cloned().collect::<HashSet<_>>();
-        ST::new(set(keys), Some(set(latest)), Some(bound))
-            .get_next(false)
-            .0
+        let mut state = ST::new(set(keys), Some(set(latest)), Some(bound));
+        state.get_next(false);
+        state
     }
 
     fn answered_twice(state: &ST<BlockHash>, k: &BlockHash, height: i64) -> ST<BlockHash> {
-        let (state, _) = state.pruned(k.clone(), height);
-        let (state, _) = state.get_next(true);
-        state.pruned(k.clone(), height).0
+        let mut state = state.clone();
+        state.pruned(k.clone(), height);
+        state.get_next(true);
+        state.pruned(k.clone(), height);
+        state
     }
 
     /// x4 and r4, two blocks of one sender at sequence number 4, stand on the
@@ -1622,14 +1522,14 @@ mod window_tests {
         let (x3, x4, r3, r4) = (hash(3), hash(4), hash(5), hash(6));
         let asked = |state: &ST<BlockHash>| state.d.keys().cloned().collect::<HashSet<_>>();
 
-        let state = ST::new(HashSet::new(), None, Some(10)).record_line(x4.clone(), step(4, 3));
+        let mut state = ST::new(HashSet::new(), None, Some(10));
+        state.record_line(x4.clone(), step(4, 3));
         assert!(asked(&state).is_empty(), "one chain of the sender");
 
-        let state = state.record_line(r4, step(4, 5));
+        state.record_line(r4, step(4, 5));
         assert_eq!(asked(&state), HashSet::from([r3.clone(), x3.clone()]));
-        let state = state
-            .record_line(r3.clone(), step(3, 2))
-            .record_line(x3.clone(), step(3, 2));
+        state.record_line(r3.clone(), step(3, 2));
+        state.record_line(x3.clone(), step(3, 2));
         assert_eq!(
             asked(&state),
             HashSet::from([r3, x3]),
@@ -1637,7 +1537,7 @@ mod window_tests {
         );
 
         let other = Validator::from(vec![2; 65]);
-        let state = state.record_line(hash(9), LineStep {
+        state.record_line(hash(9), LineStep {
             sender: other,
             seq_num: 4,
             self_parent: Some(hash(8)),
@@ -1663,16 +1563,15 @@ mod window_tests {
         };
         let asked = |state: &ST<BlockHash>| state.d.keys().cloned().collect::<HashSet<_>>();
 
-        let state = ST::new(HashSet::new(), None, Some(10))
-            .record_line(hash(5), step(5, 4))
-            .record_line(hash(9), step(9, 8))
-            .record_line(hash(10), step(10, 9));
+        let mut state = ST::new(HashSet::new(), None, Some(10));
+        state.record_line(hash(5), step(5, 4));
+        state.record_line(hash(9), step(9, 8));
+        state.record_line(hash(10), step(10, 9));
         assert_eq!(asked(&state), HashSet::from([hash(8)]));
-        let state = state
-            .record_line(hash(8), step(8, 7))
-            .record_line(hash(7), step(7, 6));
+        state.record_line(hash(8), step(8, 7));
+        state.record_line(hash(7), step(7, 6));
         assert_eq!(asked(&state), HashSet::from([hash(8), hash(7), hash(6)]));
-        let state = state.record_line(hash(6), step(6, 5));
+        state.record_line(hash(6), step(6, 5));
         assert_eq!(
             asked(&state),
             HashSet::from([hash(8), hash(7), hash(6)]),
@@ -1680,23 +1579,50 @@ mod window_tests {
         );
     }
 
+    /// A sender's chain received from its top down, or from its bottom up, is
+    /// one chain: it keeps a single start, so recording a block costs the same
+    /// however long the chain has grown.
+    #[test]
+    fn a_chain_received_in_either_order_keeps_one_start() {
+        let sender = Validator::from(vec![1; 65]);
+        let step = |seq_num: u8| LineStep {
+            sender: sender.clone(),
+            seq_num: seq_num.into(),
+            self_parent: Some(hash(seq_num - 1)),
+        };
+        let mut top_down = ST::new(HashSet::new(), None, Some(10));
+        let mut bottom_up = ST::new(HashSet::new(), None, Some(10));
+        for seq_num in (2..=200).rev() {
+            top_down.record_line(hash(seq_num), step(seq_num));
+            assert_eq!(top_down.starts[&sender], HashSet::from([hash(seq_num)]));
+        }
+        for seq_num in 2..=200 {
+            bottom_up.record_line(hash(seq_num), step(seq_num));
+            assert_eq!(bottom_up.starts[&sender], HashSet::from([hash(2)]));
+        }
+        assert!(top_down.d.is_empty() && bottom_up.d.is_empty());
+        assert_eq!(top_down.awaiting.len(), 1);
+        assert_eq!(bottom_up.awaiting.len(), 1);
+    }
+
     #[test]
     fn a_pruned_block_is_skipped_only_on_the_answer_to_a_repeated_request() {
         let old = hash(0x01);
-        let state = requested(&[old.clone()], &[], 10);
+        let mut state = requested(&[old.clone()], &[], 10);
 
-        let (state, skipped) = state.pruned(old.clone(), 5);
-        assert!(!skipped);
-        let (state, skipped) = state.pruned(old.clone(), 5);
-        assert!(!skipped, "the same round cannot confirm its own answer");
+        assert!(!state.pruned(old.clone(), 5));
+        assert!(
+            !state.pruned(old.clone(), 5),
+            "the same round cannot confirm its own answer"
+        );
         assert!(!state.is_finished());
 
-        let (state, _) = state.get_next(true);
-        let (state, skipped) = state.pruned(old.clone(), 5);
-        assert!(skipped);
+        state.get_next(true);
+        assert!(state.pruned(old.clone(), 5));
         assert!(state.is_finished());
         assert!(state.height_map.is_empty());
-        assert!(state.add(HashSet::from([old])).is_finished());
+        state.add(HashSet::from([old]));
+        assert!(state.is_finished());
     }
 
     #[test]
@@ -1726,8 +1652,10 @@ mod window_tests {
         let state = answered_twice(&state, &genesis, 0);
         assert!(state.latest.contains(&genesis));
 
-        let (state, _) = state.received(tip.clone(), 20, None, true);
-        let state = answered_twice(&state.done(tip), &genesis, 0);
+        let mut state = state;
+        state.received(tip.clone(), 20, None, true);
+        state.done(tip);
+        let state = answered_twice(&state, &genesis, 0);
         assert!(state.is_finished());
     }
 
@@ -1789,15 +1717,18 @@ mod window_tests {
             let mut last = None;
             let finished = tokio::time::timeout(Duration::from_secs(120), async {
                 while let Some(state) = stream.next().await {
-                    for (key, height) in [(&genesis, 0), (&parent, 250)] {
-                        if state.d.get(key) == Some(&ReqStatus::Requested) {
-                            pruned_tx
-                                .try_send(BlockPrunedResponse {
-                                    hash: key.clone(),
-                                    block_height: height,
-                                    prune_floor: 271,
-                                })
-                                .ok();
+                    {
+                        let state = state.lock().unwrap();
+                        for (key, height) in [(&genesis, 0), (&parent, 250)] {
+                            if state.d.get(key) == Some(&ReqStatus::Requested) {
+                                pruned_tx
+                                    .try_send(BlockPrunedResponse {
+                                        hash: key.clone(),
+                                        block_height: height,
+                                        prune_floor: 271,
+                                    })
+                                    .ok();
+                            }
                         }
                     }
                     last = Some(state);
@@ -1809,6 +1740,7 @@ mod window_tests {
                 "sends_fail {sends_fail}: the restore must not wait for a pruned block"
             );
             let last = last.unwrap_or_else(|| panic!("sends_fail {sends_fail}: no state"));
+            let last = last.lock().unwrap();
             assert!(last.is_finished(), "sends_fail {sends_fail}");
             assert_eq!(last.skipped, HashMap::from([(genesis, 0), (parent, 250)]));
         }
@@ -1877,19 +1809,19 @@ mod window_tests {
         let floor = 25_824i64;
         let genesis = hash(0xba);
 
-        let state = ST::new(
+        let mut state = ST::new(
             HashSet::from([hash(0x01)]),
             Some(HashSet::from([genesis.clone()])),
             Some(floor),
         );
-        let (state, requested) = state.get_next(false);
+        let requested = state.get_next(false);
         assert!(
             requested.contains(&genesis),
             "the placeholder is requested as a latest message"
         );
 
         // Genesis has no sender, so the stream passes `lowers_bound = false`.
-        let (state, _) = state.received(genesis.clone(), 0, None, false);
+        state.received(genesis.clone(), 0, None, false);
 
         assert!(
             state.lower_bound >= floor,
@@ -1962,18 +1894,89 @@ mod window_tests {
         let floor = 25_824i64;
         let signed = hash(0x11);
 
-        let state = ST::new(
+        let mut state = ST::new(
             HashSet::from([hash(0x01)]),
             Some(HashSet::from([signed.clone()])),
             Some(floor),
         );
-        let (state, _) = state.get_next(false);
-        let (state, _) = state.received(signed, floor, None, true);
+        state.get_next(false);
+        state.received(signed, floor, None, true);
 
         assert_eq!(
             state.lower_bound,
             floor - 1,
             "a signed latest message at the floor must still reach its parents"
+        );
+    }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::ST;
+
+    // Key that counts every Clone, so chain-length scaling of internal copies is
+    // measurable. Issue #1420: `received -> add -> done -> get_next(false)` per
+    // block on a linear chain used to clone `height_map` and `finished` each
+    // call, giving quadratic growth.
+    static CLONE_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    struct CountedKey(u64);
+
+    impl Clone for CountedKey {
+        fn clone(&self) -> Self {
+            CLONE_COUNT.fetch_add(1, Ordering::Relaxed);
+            CountedKey(self.0)
+        }
+    }
+
+    fn run_linear_chain(n: u64) -> usize {
+        CLONE_COUNT.store(0, Ordering::Relaxed);
+
+        // Seed with the tip; parents are discovered as the chain is walked.
+        let mut state: ST<CountedKey> =
+            ST::new(HashSet::from_iter([CountedKey(n - 1)]), None, Some(0));
+
+        for i in (0..n).rev() {
+            state.get_next(false);
+            state.received(CountedKey(i), i as i64, None, true);
+            if i > 0 {
+                state.add(HashSet::from_iter([CountedKey(i - 1)]));
+            }
+            state.done(CountedKey(i));
+        }
+
+        CLONE_COUNT.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn state_updates_scale_linearly_with_chain_length() {
+        // Warm-up to settle any one-off allocations.
+        run_linear_chain(100);
+
+        let c_1k = run_linear_chain(1_000);
+        let c_2k = run_linear_chain(2_000);
+
+        // With the quadratic behavior fixed, doubling the chain roughly
+        // doubles the clone count. The old implementation jumped by ~4x
+        // (see issue #1420: 4.01M -> 16.02M for 1k -> 2k). Allow slack but
+        // reject anything close to quadratic growth.
+        assert!(
+            c_2k < c_1k * 3,
+            "clone count must scale sub-quadratically; 1k={}, 2k={} (ratio {:.2})",
+            c_1k,
+            c_2k,
+            c_2k as f64 / c_1k as f64
+        );
+
+        // Per-block clone cost is bounded by a small constant with the fix.
+        assert!(
+            c_1k < 50_000,
+            "per-chain clone count must stay O(n); got {} for n=1000",
+            c_1k
         );
     }
 }

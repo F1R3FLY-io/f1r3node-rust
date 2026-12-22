@@ -533,7 +533,7 @@ fn settle_blocking(
         }
         // A restarted node rebuilds its vote tally from the same height.
         if let Err(e) = dag
-            .statements
+            .votes
             .prune_votes_below(lfb_height - ctx.chain.leaky_bucket.retention_window_blocks)
         {
             tracing::warn!("vote prune failed (retention only): {}", e);

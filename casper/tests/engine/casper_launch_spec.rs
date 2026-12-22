@@ -7,88 +7,25 @@ use casper::rust::engine::casper_launch::{CasperLaunch, CasperLaunchImpl};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::estimator::Estimator;
 use casper::rust::heartbeat_signal::{
-    install_heartbeat_signal, new_heartbeat_signal_ref, HeartbeatSignal, HeartbeatSignalRef,
+    install_heartbeat_signal, new_heartbeat_signal_ref, HeartbeatSignal,
 };
 use casper::rust::util::construct_deploy::basic_deploy_data;
 use casper::rust::util::rspace_history_gc::prune_history_once;
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::{Endpoint, NodeIdentifier, PeerNode};
-use comm::rust::rp::rp_conf::RPConf;
-use comm::rust::test_instances::TransportLayerStub;
 use models::casper::ApprovedBlockRequestProto;
 use models::routing::protocol::Message as ProtocolMessage;
-use models::rust::casper::protocol::casper_message::ApprovedBlock;
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::history::Either;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 
-use crate::engine::setup::{minimal_casper_conf, TestFixture};
+use crate::engine::setup::{
+    launcher, launcher_with_conf, launcher_with_heartbeat, minimal_casper_conf,
+    stored_approved_block, TestFixture,
+};
 use crate::helper::test_node::{ShardOverrides, TestNode};
 use crate::util::genesis_builder::GenesisBuilder;
-
-fn stored_approved_block(fixture: &TestFixture) {
-    fixture
-        .block_store
-        .put(fixture.genesis.block_hash.clone(), &fixture.genesis)
-        .expect("the approved block's body is stored");
-    fixture
-        .block_store
-        .put_approved_block(&ApprovedBlock {
-            candidate: fixture.approved_block_candidate.clone(),
-            sigs: vec![],
-            anchor_proof: None,
-        })
-        .expect("the approved block is stored");
-}
-
-fn launcher(
-    fixture: &TestFixture,
-    rp_conf: RPConf,
-    engine_cell: Arc<EngineCell>,
-) -> CasperLaunchImpl<TransportLayerStub> {
-    launcher_with_heartbeat(
-        fixture,
-        rp_conf,
-        engine_cell,
-        new_heartbeat_signal_ref(),
-        false,
-    )
-}
-
-fn launcher_with_heartbeat(
-    fixture: &TestFixture,
-    rp_conf: RPConf,
-    engine_cell: Arc<EngineCell>,
-    heartbeat_signal: HeartbeatSignalRef,
-    deploy_wake: bool,
-) -> CasperLaunchImpl<TransportLayerStub> {
-    CasperLaunchImpl::new(
-        fixture.transport_layer.clone(),
-        rp_conf,
-        fixture.connections_cell.clone(),
-        fixture.last_approved_block.clone(),
-        fixture.event_publisher.clone(),
-        engine_cell,
-        fixture.block_store.clone(),
-        fixture.block_dag_storage.clone(),
-        fixture.deploy_storage.clone(),
-        fixture.rejected_deploy_buffer.clone(),
-        fixture.rspace_state_manager.clone(),
-        fixture.runtime_manager.clone(),
-        fixture.estimator.clone(),
-        fixture.ingest.clone(),
-        minimal_casper_conf(),
-        None,
-        true,
-        true,
-        heartbeat_signal,
-        false,
-        deploy_wake,
-        Vec::new(),
-        None,
-    )
-}
 
 #[tokio::test]
 async fn only_a_new_admitted_deploy_wakes_an_enabled_heartbeat() {
@@ -348,6 +285,96 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
     if let Err(err) = resumed {
         panic!("the node cannot resume from its stored approved block: {err:?}");
     }
+}
+
+#[tokio::test]
+async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
+    use models::rust::casper::protocol::casper_message::{
+        ApprovedBlock, ApprovedBlockCandidate, CasperMessage, FinalizedFloor,
+    };
+    use shared::rust::tracing_init::EventCapture;
+
+    const WITHIN: &str = "Startup horizon probe: stored state is within window";
+    const BELOW: &str = "Startup horizon probe: stored state is below peers' GC horizon";
+
+    let capture = EventCapture::new();
+    let _guard = capture.install();
+    let fixture = TestFixture::new().await;
+    stored_approved_block(&fixture);
+    let bootstrap = PeerNode {
+        id: NodeIdentifier {
+            key: Bytes::from_static(b"another-bootstrap"),
+        },
+        endpoint: Endpoint::new("rnode.bootstrap".to_string(), 40400, 40404),
+    };
+    let mut rp_conf = fixture.rp_conf_ask.clone();
+    rp_conf.bootstrap = Some(bootstrap.clone());
+    fixture.transport_layer.reset();
+    fixture
+        .transport_layer
+        .set_responses(|_peer, _protocol| Ok(()));
+    let mut conf = minimal_casper_conf();
+    conf.enable_block_store_gc = true;
+    conf.max_parent_depth = 100;
+    let depth_buffer = conf.mergeable_channels_gc_depth_buffer;
+    let engine_cell = Arc::new(EngineCell::init());
+    let launch = launcher_with_conf(&fixture, rp_conf, engine_cell.clone(), conf);
+    tokio::time::timeout(Duration::from_secs(60), launch.launch())
+        .await
+        .expect("launch returns")
+        .expect("launch succeeds");
+
+    let genesis = &fixture.genesis;
+    let chain = fixture
+        .runtime_manager
+        .chain_parameters(&genesis.body.state.post_state_hash)
+        .await
+        .expect("the chain's parameters");
+    // One past the window peers keep with body GC on: the chain's retention
+    // window and the buffer, below which a stored latest block at genesis
+    // falls.
+    let peer_floor =
+        chain.leaky_bucket.retention_window_blocks + i64::from(depth_buffer) + 1;
+    let mut anchor = models::rust::block_implicits::get_random_block_default();
+    anchor.header.parents_hash_list = vec![Bytes::from(vec![0xcd; 32])];
+    anchor.header.chain_id = genesis.block_hash.clone();
+    anchor.shard_id = genesis.shard_id.clone();
+    anchor.body.state.block_number = peer_floor + 1;
+    anchor.body.state.bonds = genesis.body.state.bonds.clone();
+    anchor.body.state.floor = Some(FinalizedFloor {
+        floor_hash: Bytes::from(vec![0xcd; 32]),
+        floor_number: peer_floor,
+        frontier_hash: Bytes::from(vec![0xcd; 32]),
+        frontier_number: peer_floor,
+    });
+    let anchor = fixture.validator_id.sign_block(&anchor);
+    let approved = CasperMessage::ApprovedBlock(ApprovedBlock {
+        candidate: ApprovedBlockCandidate {
+            block: anchor.clone(),
+            required_sigs: 0,
+        },
+        sigs: vec![],
+        anchor_proof: Some(crate::engine::setup::witnessed(genesis, &anchor)),
+    });
+    let initializing = engine_cell.get().await;
+    let restore = tokio::spawn(async move { initializing.handle(bootstrap, approved).await });
+    let decided = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if !capture.with_message(WITHIN).is_empty() || !capture.with_message(BELOW).is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    restore.abort();
+
+    assert!(decided.is_ok(), "the horizon probe made no decision");
+    assert!(
+        capture.with_message(WITHIN).is_empty() && !capture.with_message(BELOW).is_empty(),
+        "with the chain's retention window the peer floor leaves this node's latest block below \
+         the window; a local max-parent-depth of 100 must not decide it"
+    );
 }
 
 #[tokio::test]

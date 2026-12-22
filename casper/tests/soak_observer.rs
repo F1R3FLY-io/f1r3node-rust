@@ -46,7 +46,7 @@ use shared::rust::dag::observation_work::{
 };
 use shared::rust::store::key_value_store::KeyValueStore;
 
-const STORES: [&str; 21] = [
+const STORES: [&str; 25] = [
     "block-metadata",
     "latest-messages",
     "dag-equivocations-v1",
@@ -58,7 +58,11 @@ const STORES: [&str; 21] = [
     "carrier-index-seeds",
     "carrier-index-meta",
     "committee-handoffs-v1",
-    "statements-v1",
+    "recovery-commitments-v1",
+    "recoveries-v1",
+    "recovery-intents-v1",
+    "recovery-lies-v1",
+    "votes-v1",
     "genesis-hash",
     "blocks",
     "blocks-approved",

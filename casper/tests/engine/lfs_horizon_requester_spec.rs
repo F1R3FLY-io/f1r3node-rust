@@ -620,25 +620,23 @@ async fn an_empty_answer_for_a_root_ends_the_sync() {
     assert!(error.is_some());
 }
 
-#[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
+/// The stall reports the forward-horizon sync has counted on this thread's
+/// metrics recorder.
+fn stall_reports(snapshotter: &metrics_util::debugging::Snapshotter) -> u64 {
+    use metrics_util::debugging::DebugValue;
 
-impl std::io::Write for Captured {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
-}
-
-impl Captured {
-    fn stall_reports(&self) -> usize {
-        String::from_utf8(self.0.lock().unwrap().clone())
-            .unwrap()
-            .matches("LFS forward-horizon: no imported chunk for")
-            .count()
-    }
+    snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter(|(key, ..)| {
+            key.key().name() == casper::rust::metrics_constants::LFS_HORIZON_STALLS_METRIC
+        })
+        .map(|(.., value)| match value {
+            DebugValue::Counter(count) => count,
+            other => panic!("the stall metric is a counter, not {other:?}"),
+        })
+        .sum()
 }
 
 /// A stall is reported one request timeout after the last import, wherever
@@ -646,27 +644,23 @@ impl Captured {
 /// sync.
 #[tokio::test]
 async fn a_stall_is_reported_one_request_timeout_after_the_last_import() {
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _recorder = metrics::set_default_local_recorder(&recorder);
     let fixture = TestFixture::new().await;
     let served = genesis_root(&fixture);
     let first: StatePartPath = vec![(served.clone(), None)];
     let page = export_page(&fixture.rspace_store, &first, PAGE_SIZE).expect("genesis exports");
     let store = private_store().await;
+    let (_, has_root) = importer_and_has_root(&store);
     let ops = RecordingOps::default();
     let (items_tx, items_rx) = mpsc::channel(64);
-    let logs = Captured::default();
-    let writer = logs.clone();
-    let _subscriber = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::WARN)
-            .with_writer(move || writer.clone())
-            .finish(),
-    );
     let request_timeout = Duration::from_secs(30);
 
     tokio::time::pause();
     let run = drive(
         vec![
-            served,
+            served.clone(),
             Blake2b256Hash::new(b"a horizon root no peer answers for"),
         ],
         &store,
@@ -678,16 +672,23 @@ async fn a_stall_is_reported_one_request_timeout_after_the_last_import() {
     .await;
     wait_for("the served root's request", || ops.requests_for(&first) > 0).await;
     tokio::time::sleep(request_timeout / 2).await;
+    let requested = ops.requested.lock().unwrap().len();
     items_tx.send(page).await.expect("the sync receives");
+    // The import runs on a blocking thread. Yielding, unlike sleeping, keeps
+    // the paused clock still until the import has landed: the sync then
+    // holds the root or asks for the pages below it.
+    while !has_root(&served).unwrap() && ops.requested.lock().unwrap().len() == requested {
+        tokio::task::yield_now().await;
+    }
     tokio::time::sleep(request_timeout * 9 / 10).await;
     assert_eq!(
-        logs.stall_reports(),
+        stall_reports(&snapshotter),
         0,
         "no stall is reported before a request timeout has passed since the import"
     );
     tokio::time::sleep(request_timeout / 5).await;
     assert_eq!(
-        logs.stall_reports(),
+        stall_reports(&snapshotter),
         1,
         "the stall is reported once a request timeout has passed since the import"
     );

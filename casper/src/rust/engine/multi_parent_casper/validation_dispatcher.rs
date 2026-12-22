@@ -313,10 +313,6 @@ async fn run_validation_steps(
     .await
 }
 
-/// Judges everything about `block` but whether it equivocates: its deploys'
-/// phlo limits, the equivocations it builds on or cites, its summary, its
-/// bonds, its replay, the equivocations it neglects and its phlo price. `equivocation_time` is
-/// the timing of the equivocation step, for the breakdown log.
 /// Why `block`'s statements or handoff record are invalid, if they are: a
 /// block carrying either needs a finalized floor; a handoff or record must be
 /// one that floor calls for; every block keeps its sender's live recovery
@@ -328,7 +324,7 @@ async fn statement_fault(
     block: &BlockMessage,
     snapshot: &dyn BlockValidationContext,
     floor: Option<&crate::rust::finality::floor_context::FloorContext>,
-) -> Result<Option<&'static str>, CasperError> {
+) -> Result<Option<String>, CasperError> {
     use models::rust::casper::protocol::casper_message::Statement;
 
     use crate::rust::{committee_handoff, recovery};
@@ -337,7 +333,9 @@ async fn statement_fault(
     let record = proto_util::handoff_record(block);
     if !block.body.statements.is_empty() || record.is_some() {
         let Some(floor) = floor else {
-            return Ok(Some("it carries statements without a finalized floor"));
+            return Ok(Some(
+                "it carries statements without a finalized floor".to_string(),
+            ));
         };
         let hands_off = record.is_some()
             || block
@@ -357,12 +355,12 @@ async fn statement_fault(
             )
             .await?
             {
-                return Ok(Some(fault));
+                return Ok(Some(fault.to_string()));
             }
         }
     }
     if let Some(fault) = recovery::commitments_fault(block, snapshot.dag(), chain.epoch_length)? {
-        return Ok(Some(fault));
+        return Ok(Some(fault.to_string()));
     }
     if let Some(floor) = floor {
         let state = this.runtime_manager.floor_state(&floor.floor_state).await?;
@@ -382,7 +380,7 @@ async fn statement_fault(
             &recorded,
             &chain.leaky_bucket,
         ) {
-            return Ok(Some(fault));
+            return Ok(Some(fault.to_string()));
         }
     }
     let votes = crate::rust::economics::claims::recorded_votes(&block.body.statements);
@@ -404,7 +402,9 @@ async fn statement_fault(
         _ => false,
     };
     if !records_its_votes {
-        return Ok(Some("it does not record exactly the votes it carries"));
+        return Ok(Some(
+            "it does not record exactly the votes it carries".to_string(),
+        ));
     }
     if !block
         .body
@@ -418,7 +418,7 @@ async fn statement_fault(
         &this.block_store,
         snapshot.chain_id(),
     )?);
-    recovery::recovery_fault(
+    Ok(recovery::recovery_fault(
         block,
         snapshot.dag(),
         &this.block_store,
@@ -427,7 +427,8 @@ async fn statement_fault(
             chain.fault_tolerance_threshold_ppm,
         ),
         chain.epoch_length,
-    )
+    )?
+    .map(|fault| fault.to_string()))
 }
 
 /// Why `block`'s claim resolution is wrong, if it is: it must resolve exactly
@@ -498,6 +499,11 @@ async fn resolution_fault(
         .then_some("its claim resolutions are not those its floor calls for of its open claims"))
 }
 
+/// Judges everything about `block` but whether it equivocates: its deploys'
+/// phlo limits, the equivocations it builds on or cites, its summary, its
+/// statements, its bonds, its replay, the equivocations it neglects and its
+/// phlo price. `equivocation_time` is the timing of the equivocation step, for
+/// the breakdown log.
 async fn validate_contents(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
@@ -554,31 +560,34 @@ async fn validate_contents(
         return Ok(Either::Left(block_error));
     }
 
-    let (t2_opt, t3_opt) = if !skip_checkpoint_and_bonds {
-        // Reuse the floor derived by block_summary's fill; a deploy-less
-        // block never filled it, so derive here — same frozen inputs, same
-        // result, same BlockException class on failure.
-        if floor_ctx.is_none() && !block.header.parents_hash_list.is_empty() {
-            match derive_floor_context(this, block, snapshot).await {
-                Ok(ctx) => floor_ctx = Some(ctx),
-                Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
-            }
-        }
-        // Judged from the floor alone, so before the replay: a forged handoff
-        // record would otherwise surface as a post-state mismatch.
-        match statement_fault(this, block, &*snapshot, floor_ctx.as_ref()).await {
-            Ok(None) => {}
-            Ok(Some(fault)) => {
-                tracing::warn!(
-                    "Block {} is invalid: {fault}.",
-                    PrettyPrinter::build_string_bytes(&block.block_hash)
-                );
-                return Ok(Either::Left(BlockError::Invalid(
-                    InvalidBlock::InvalidStatement,
-                )));
-            }
+    // Reuse the floor derived by block_summary's fill; a deploy-less block
+    // never filled it, so derive here — same frozen inputs, same result, same
+    // BlockException class on failure.
+    if floor_ctx.is_none() && !block.header.parents_hash_list.is_empty() {
+        match derive_floor_context(this, block, snapshot).await {
+            Ok(ctx) => floor_ctx = Some(ctx),
             Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
         }
+    }
+    // Judged from the floor alone, so before the replay: a forged handoff
+    // record would otherwise surface as a post-state mismatch. A self-created
+    // block is judged too: its creator decides its statements apart from
+    // these rules, and its peers apply them.
+    match statement_fault(this, block, &*snapshot, floor_ctx.as_ref()).await {
+        Ok(None) => {}
+        Ok(Some(fault)) => {
+            tracing::warn!(
+                "Block {} is invalid: {fault}.",
+                PrettyPrinter::build_string_bytes(&block.block_hash)
+            );
+            return Ok(Either::Left(BlockError::Invalid(
+                InvalidBlock::InvalidStatement,
+            )));
+        }
+        Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
+    }
+
+    let (t2_opt, t3_opt) = if !skip_checkpoint_and_bonds {
         // The block's bonds are the committee its deploys read, so they are
         // judged from the floor before the replay that reads them.
         let (bonds_cache_result, t3) = timed_step(
@@ -965,7 +974,7 @@ pub(crate) fn dispatch_handle_invalid_block(
                             block = %PrettyPrinter::build_string_bytes(&block.block_hash),
                             "Keeping evidence of a false recovery commitment"
                         );
-                        this.block_store.put_lie(&block.sender, &evidence)?;
+                        dag.recovery_records.put_lie(&block.sender, &evidence)?;
                         metrics::counter!(
                             crate::rust::metrics_constants::RECOVERY_LIES_KEPT_METRIC,
                             "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE

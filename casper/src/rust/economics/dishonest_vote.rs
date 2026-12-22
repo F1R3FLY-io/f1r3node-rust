@@ -204,7 +204,7 @@ fn nay_of(
         return Ok(Err("the claim is not an overflow claim"));
     }
     let nay = dag
-        .statements
+        .votes
         .votes_of(block.block_number, vote_block)?
         .into_iter()
         .find_map(|statement| match statement {
@@ -306,7 +306,7 @@ impl Accusations {
 
     /// Notes the nays of every block `dag` holds numbered `from` or above.
     pub fn rebuild(&self, dag: &KeyValueDagRepresentation, from: i64) -> Result<(), CasperError> {
-        for (hash, statements) in dag.statements.votes_from(from)? {
+        for (hash, statements) in dag.votes.votes_from(from)? {
             let block = dag.lookup_unsafe(&hash)?;
             self.note(block.block_number, &hash, &block.sender, &statements);
         }

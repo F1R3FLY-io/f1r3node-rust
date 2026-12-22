@@ -58,14 +58,17 @@ use super::committee_handoff_index::CommitteeHandoffIndex;
 use super::dag_gc_store::DagGcStore;
 use super::dag_history_index::{DagHistoryIndex, HistoryPage};
 use super::dag_persistence::{
-    DagPersistence, CARRIERS, COMMITTEE_HANDOFFS, LIFECYCLE_EVENTS, SEED_CARRIERS, STATEMENTS,
+    DagPersistence, CARRIERS, COMMITTEE_HANDOFFS, LIFECYCLE_EVENTS, RECOVERIES,
+    RECOVERY_COMMITMENTS, SEED_CARRIERS, VOTES,
 };
 use super::deploy_lifecycle_types::{
     AppendTiming, DeployLifecycleTables, LifecycleEvent, LifecycleEventKind, LifecycleEvents,
     TerminalRecord,
 };
+use super::recovery_commitment_index::{IndexRows, RecoveryCommitmentIndex};
 use super::recovery_lines::{recovered_side, takes_slot, twin_of, walk_to_meeting, ChainEnd, Side};
-use super::statement_index::StatementIndex;
+use super::recovery_records::RecoveryRecords;
+use super::vote_index::VoteIndex;
 
 pub type DeployId = shared::rust::ByteString;
 
@@ -157,7 +160,13 @@ pub struct KeyValueDagRepresentation {
     pub committee_handoffs: CommitteeHandoffIndex,
     /// The recovery commitments each held block carries, settled history
     /// included, readable after its body is pruned.
-    pub statements: StatementIndex,
+    pub recovery_commitments: RecoveryCommitmentIndex,
+    /// The recovery intents this node will commit to and the false recovery
+    /// commitments it holds proof of.
+    pub recovery_records: RecoveryRecords,
+    /// The votes each held block carries, settled history included, within
+    /// the retention window below the last finalized block.
+    pub votes: VoteIndex,
 }
 
 #[cfg(any(test, feature = "test-internals"))]
@@ -210,7 +219,9 @@ impl DagFixture {
             lifecycle: self.lifecycle,
             carrier_index: self.carrier_index,
             committee_handoffs: self.committee_handoffs,
-            statements: StatementIndex::in_memory(),
+            recovery_commitments: RecoveryCommitmentIndex::in_memory(),
+            recovery_records: RecoveryRecords::in_memory(),
+            votes: VoteIndex::in_memory(),
         }
     }
 }
@@ -1017,7 +1028,7 @@ impl KeyValueDagRepresentation {
             block,
             self.blocks_at(&block.sender, block.seq_num)?,
             |hash| self.lookup(hash),
-            &self.statements,
+            &self.recovery_commitments,
         )
     }
 
@@ -1029,7 +1040,12 @@ impl KeyValueDagRepresentation {
             return Ok(true);
         };
         let slot = self.lookup_unsafe(&slot)?;
-        takes_slot(block, &slot, |hash| self.lookup(hash), &self.statements)
+        takes_slot(
+            block,
+            &slot,
+            |hash| self.lookup(hash),
+            &self.recovery_commitments,
+        )
     }
 
     /// The side whose chain alone holds a recovery above where the chains of
@@ -1039,7 +1055,12 @@ impl KeyValueDagRepresentation {
         first: ChainEnd,
         second: ChainEnd,
     ) -> Result<Option<Side>, KvStoreError> {
-        recovered_side(first, second, |hash| self.lookup(hash), &self.statements)
+        recovered_side(
+            first,
+            second,
+            |hash| self.lookup(hash),
+            &self.recovery_commitments,
+        )
     }
 
     /// The blocks two blocks of one validator step past, top first, down to
@@ -1426,8 +1447,12 @@ pub struct BlockDagKeyValueStorage {
     pub(crate) carrier_index: Arc<PlRwLock<CarrierIndex>>,
     /// Committee handoff index (see `KeyValueDagRepresentation::committee_handoffs`).
     pub(crate) committee_handoffs: CommitteeHandoffIndex,
-    /// See `KeyValueDagRepresentation::statements`.
-    pub(crate) statements: StatementIndex,
+    /// See `KeyValueDagRepresentation::recovery_commitments`.
+    pub(crate) recovery_commitments: RecoveryCommitmentIndex,
+    /// See `KeyValueDagRepresentation::recovery_records`.
+    pub(crate) recovery_records: RecoveryRecords,
+    /// See `KeyValueDagRepresentation::votes`.
+    pub(crate) votes: VoteIndex,
     /// Monotonically increasing counter incremented on every successful block insert.
     /// Used by caches to detect when the DAG has changed.
     pub(crate) dag_generation: Arc<AtomicU64>,
@@ -1765,7 +1790,14 @@ impl BlockDagKeyValueStorage {
         );
 
         let committee_handoffs_kv_store = kvm.store("committee-handoffs-v1".to_string()).await?;
-        let statements_kv_store = kvm.store("statements-v1".to_string()).await?;
+        let recovery_commitments_kv_store =
+            kvm.store("recovery-commitments-v1".to_string()).await?;
+        let recoveries_kv_store = kvm.store("recoveries-v1".to_string()).await?;
+        let recovery_records = RecoveryRecords::new(
+            kvm.store("recovery-intents-v1".to_string()).await?,
+            kvm.store("recovery-lies-v1".to_string()).await?,
+        );
+        let votes_kv_store = kvm.store("votes-v1".to_string()).await?;
         let genesis_hash_kv_store = kvm.store("genesis-hash".to_string()).await?;
         let genesis_hash_db: KeyValueTypedStoreImpl<String, BlockHashSerde> =
             KeyValueTypedStoreImpl::new(genesis_hash_kv_store.clone());
@@ -1794,8 +1826,12 @@ impl BlockDagKeyValueStorage {
         atomic_stores.push(lifecycle_events_kv_store);
         debug_assert_eq!(atomic_stores.len(), COMMITTEE_HANDOFFS);
         atomic_stores.push(committee_handoffs_kv_store.clone());
-        debug_assert_eq!(atomic_stores.len(), STATEMENTS);
-        atomic_stores.push(statements_kv_store.clone());
+        debug_assert_eq!(atomic_stores.len(), RECOVERY_COMMITMENTS);
+        atomic_stores.push(recovery_commitments_kv_store.clone());
+        debug_assert_eq!(atomic_stores.len(), RECOVERIES);
+        atomic_stores.push(recoveries_kv_store.clone());
+        debug_assert_eq!(atomic_stores.len(), VOTES);
+        atomic_stores.push(votes_kv_store.clone());
         let membership_store = atomic_stores[4].clone();
         let persistence = Arc::new(DagPersistence::new(
             Arc::new(AtomicStoreGroup::new(atomic_stores)?),
@@ -1814,7 +1850,12 @@ impl BlockDagKeyValueStorage {
             lifecycle: Arc::new(PlRwLock::new(lifecycle_tables)),
             carrier_index: Arc::new(PlRwLock::new(carrier_index_tables)),
             committee_handoffs: CommitteeHandoffIndex::new(committee_handoffs_kv_store),
-            statements: StatementIndex::new(statements_kv_store),
+            recovery_commitments: RecoveryCommitmentIndex::new(
+                recovery_commitments_kv_store,
+                recoveries_kv_store,
+            ),
+            recovery_records,
+            votes: VoteIndex::new(votes_kv_store),
             latest_messages_index: latest_messages_db,
             dag_generation: Arc::new(AtomicU64::new(0)),
             ft_lower_bound: Arc::new(AtomicU32::new(0.0f32.to_bits())),
@@ -1943,7 +1984,9 @@ impl BlockDagKeyValueStorage {
             lifecycle: Arc::new(PlRwLock::new(DeployLifecycleTables::in_memory())),
             carrier_index: Arc::new(PlRwLock::new(CarrierIndex::in_memory())),
             committee_handoffs: CommitteeHandoffIndex::in_memory(),
-            statements: StatementIndex::in_memory(),
+            recovery_commitments: RecoveryCommitmentIndex::in_memory(),
+            recovery_records: RecoveryRecords::in_memory(),
+            votes: VoteIndex::in_memory(),
             dag_generation,
             ft_lower_bound: Arc::new(AtomicU32::new(0.0f32.to_bits())),
             genesis_hash_index: KeyValueTypedStoreImpl::new(Arc::new(
@@ -2111,7 +2154,9 @@ impl BlockDagKeyValueStorage {
             lifecycle: self.lifecycle.clone(),
             carrier_index: self.carrier_index.clone(),
             committee_handoffs: self.committee_handoffs.clone(),
-            statements: self.statements.clone(),
+            recovery_commitments: self.recovery_commitments.clone(),
+            recovery_records: self.recovery_records.clone(),
+            votes: self.votes.clone(),
         })
     }
 
@@ -2190,7 +2235,7 @@ impl BlockDagKeyValueStorage {
             block,
             held,
             |hash| self.block_metadata_index.read().get(hash),
-            &self.statements,
+            &self.recovery_commitments,
         )
     }
 
@@ -2199,7 +2244,7 @@ impl BlockDagKeyValueStorage {
             block,
             slot,
             |hash| self.block_metadata_index.read().get(hash),
-            &self.statements,
+            &self.recovery_commitments,
         )
     }
 
@@ -2535,14 +2580,29 @@ impl BlockDagKeyValueStorage {
             // must read what its senders' chains promised and voted below its
             // anchor.
             if self.persistence.is_some() {
+                let IndexRows {
+                    statements,
+                    recoveries,
+                } = self.recovery_commitments.rows(block)?;
                 staged_rows.extend(
-                    self.statements
+                    statements
+                        .into_iter()
+                        .map(|(key, value)| (RECOVERY_COMMITMENTS, key, value)),
+                );
+                staged_rows.extend(
+                    recoveries
+                        .into_iter()
+                        .map(|(key, value)| (RECOVERIES, key, value)),
+                );
+                staged_rows.extend(
+                    self.votes
                         .rows(block)?
                         .into_iter()
-                        .map(|(key, value)| (STATEMENTS, key, value)),
+                        .map(|(key, value)| (VOTES, key, value)),
                 );
             } else {
-                self.statements.record(block)?;
+                self.recovery_commitments.record(block)?;
+                self.votes.record(block)?;
             }
             if self.persistence.is_none() {
                 drop(lifecycle_tables.take());
@@ -2901,7 +2961,7 @@ mod tests {
 
     use super::*;
 
-    const DAG_STORES: [&str; 19] = [
+    const DAG_STORES: [&str; 23] = [
         "block-metadata",
         "latest-messages",
         "dag-equivocations-v1",
@@ -2913,7 +2973,11 @@ mod tests {
         "carrier-index-seeds",
         "carrier-index-meta",
         "committee-handoffs-v1",
-        "statements-v1",
+        "recovery-commitments-v1",
+        "recoveries-v1",
+        "recovery-intents-v1",
+        "recovery-lies-v1",
+        "votes-v1",
         "genesis-hash",
         "dag-membership-v1",
         "dag-height-v1",

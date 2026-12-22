@@ -680,6 +680,7 @@ fn lock_site_metrics_count_each_call_site_separately() {
         ("roots_repository", "record_root", 1),
         ("roots_repository", "contains_root", 1),
         ("roots_repository", "reset", 1),
+        ("roots_repository", "history_reader", 2),
         ("current_history", "checkpoint", 1),
         ("current_history", "reset", 1),
         ("current_history", "history_reader", 2),
@@ -691,7 +692,7 @@ fn lock_site_metrics_count_each_call_site_separately() {
         assert!(counter(&format!("{prefix}.hold_ns")).is_some(), "{prefix}");
     }
     assert_eq!(counter("history.repository.roots_repository.checkpoint.calls"), None);
-    assert_eq!(counter("history.repository.roots_repository.lock_calls"), Some(3));
+    assert_eq!(counter("history.repository.roots_repository.lock_calls"), Some(5));
     assert_eq!(counter("history.repository.current_history.lock_calls"), Some(5));
 }
 
