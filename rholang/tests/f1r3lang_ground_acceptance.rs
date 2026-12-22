@@ -35,6 +35,7 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 };
 use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::matcher::r#match::Matcher;
+use prost::Message as _ProstMessage;
 use rholang::rust::interpreter::rho_runtime::{
     create_replay_rho_runtime, create_rho_runtime, RhoRuntime, RhoRuntimeImpl,
 };
@@ -51,19 +52,31 @@ const GENEROUS: ReflectionAllowance = ReflectionAllowance { work: 1_000_000, byt
 // Reflect the stored Par of `lit(<elem>)`, where the theory's `Lit` takes an
 // argument of sort `sort`. `types` is the extra Types-section text (empty for a
 // predeclared ground sort; `noadmit N = <carrier>;` for a named alias).
-fn reflect_at(types: &str, sort: &str, elem: &str) -> Result<Par, String> {
-    let src = format!(
-        "Theory T() {{\n  Types {{ Val; {types} }}\n  Exports {{ Val; }}\n  \
-         Terms {{\n    Lit . n:{sort} |- \"lit\" \"(\" n \")\" : Val;\n  }}\n}}\n"
+// Deploy path (R's written_scalar_spec): install a theory whose C production
+// holds `sort`, send `c(<elem>)` on a typed channel, and return the term the
+// node stored — so the value is stored exactly as the node makes it. The ground
+// sort is named undeclared (`Int`, `List(F1r3langTerm)`, …); `noadmit N = …;`
+// for a named alias.
+async fn reflect_at(types: &str, sort: &str, elem: &str) -> Result<Par, String> {
+    let theory = format!(
+        "Theory T() {{ Types {{ {types} E; }} Exports {{ E; }} \
+         Terms {{ C . x:{sort} |- \"c(\" x \")\" : E; }} }}"
     );
-    let theory = install_theory(&elaborate_theory(&src).map_err(|e| format!("elaborate: {e:?}"))?)
-        .map_err(|e| format!("install: {e:?}"))?;
-    let cat = category(&theory, "Val").ok_or("no Val category")?;
-    let pieces = [RuntimeTemplatePiece::Text(format!("lit({elem})"))];
-    let parse = parse_template(&theory, cat, &pieces, &[]).map_err(|e| format!("parse: {e:?}"))?;
-    let (term, _) = template_term(&theory, &parse, &BTreeMap::new(), GENEROUS)
-        .map_err(|e| format!("ground: {e:?}"))?;
-    Ok(reflect_stored_value(&theory, &term))
+    let p = GuardPair::new().await;
+    let ins = run_src(&p.play, &install_deploy("T", &theory), 1).await;
+    if !ins.is_empty() {
+        return Err(format!("install: {ins:?}"));
+    }
+    let before = stored_pars(&p.play).await;
+    let errs = run_src(&p.play, &format!("new s : T in {{ s!(T:E`c({elem})`) }}"), 2).await;
+    if !errs.is_empty() {
+        return Err(format!("send: {errs:?}"));
+    }
+    let after = stored_pars(&p.play).await;
+    match after.difference(&before).next() {
+        Some(bytes) => Ok(Par::decode(bytes.as_slice()).expect("stored term decodes")),
+        None => Err("no new term stored".to_string()),
+    }
 }
 
 fn gints(par: &Par) -> Vec<i64> {
@@ -89,11 +102,12 @@ fn has(par: &Par, f: &dyn Fn(&ExprInstance) -> bool) -> bool {
 // stored expr matches `pat`.
 macro_rules! stores {
     ($name:ident, $types:expr, $sort:expr, $elem:expr, $pat:pat, $gate:literal) => {
-        #[test]
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         #[ignore = $gate]
-        fn $name() {
+        async fn $name() {
             let par = reflect_at($types, $sort, $elem)
-                .unwrap_or_else(|e| panic!("`lit({})` at {}: {e}", $elem, $sort));
+                .await
+                .unwrap_or_else(|e| panic!("`c({})` at {}: {e}", $elem, $sort));
             assert!(
                 has(&par, &|i| matches!(i, $pat)),
                 "expected {} in stored {par:?}",
@@ -111,10 +125,10 @@ macro_rules! stores {
 // built; the owner tightens the positive text when it lands.
 macro_rules! refused {
     ($name:ident, $types:expr, $sort:expr, $elem:expr, $gate:literal) => {
-        #[test]
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         #[ignore = $gate]
-        fn $name() {
-            let e = reflect_at($types, $sort, $elem).expect_err("expected a refusal, got a stored value");
+        async fn $name() {
+            let e = reflect_at($types, $sort, $elem).await.expect_err("expected a refusal, got a stored value");
             assert!(
                 !e.contains("undeclared-category"),
                 "refused for the wrong reason (ground sort not yet a declared category): {e}"
@@ -167,24 +181,30 @@ stores!(a_float32, "noadmit N = f32;", "N", "1.5f32", ExprInstance::GFloat32(_),
 
 // The alias and the ground sort store the SAME bytes: "ab" at Scalar(=String)
 // equals "ab" at String.
-#[test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "B: lexer + conversion for the 15 scalars"]
-fn a_scalar_string_match() {
-    let alias = reflect_at("Scalar = String;", "Scalar", "\"ab\"").expect("alias stores");
-    let ground = reflect_at("", "String", "\"ab\"").expect("ground stores");
-    assert_eq!(alias, ground, "a Scalar(=String) value must store as a String value");
+async fn a_scalar_string_match() {
+    let alias = reflect_at("Scalar = String;", "Scalar", "\"ab\"").await.expect("alias stores");
+    let ground = reflect_at("", "String", "\"ab\"").await.expect("ground stores");
+    // Stored terms carry their theory's hash in the tag, so the two whole terms
+    // differ; compare the VALUE child — both store the String "ab".
+    let is_ab = |i: &ExprInstance| matches!(i, ExprInstance::GString(s) if s == "ab");
+    assert!(has(&alias, &is_ab), "Scalar(=String) alias stores the String \"ab\": {alias:?}");
+    assert!(has(&ground, &is_ab), "String stores the String \"ab\": {ground:?}");
 }
 
 // ---- Step 3: the six collections, route A inline ---------------------------
-stores!(c16_list, "", "List", "[1, 2, 3]", ExprInstance::EListBody(_), "B: collection literal lexing + conversion");
-stores!(c17_tuple, "", "Tuple", "(1, \"a\")", ExprInstance::ETupleBody(_), "B: collection literal lexing + conversion");
-stores!(c18_set, "", "Set", "Set(1, 2)", ExprInstance::ESetBody(_), "B: collection literal lexing + conversion");
-stores!(c19_map, "", "Map", "{\"k\": [true, false]}", ExprInstance::EMapBody(_), "B: collection literal lexing + conversion");
+// A collection sort is parameterised at its element sort (List(F1r3langTerm),
+// Map(F1r3langTerm, F1r3langTerm), …) — a bare `List` is not a sort (R, 22 Dec).
+stores!(c16_list, "", "List(F1r3langTerm)", "[1, 2]", ExprInstance::EListBody(_), "B: collection literal lexing + conversion");
+stores!(c17_tuple, "", "Tuple(F1r3langTerm, F1r3langTerm)", "(1, 2)", ExprInstance::ETupleBody(_), "B: collection literal lexing + conversion");
+stores!(c18_set, "", "Set(F1r3langTerm)", "Set(2, 1)", ExprInstance::ESetBody(_), "B: collection literal lexing + conversion");
+stores!(c19_map, "", "Map(F1r3langTerm, F1r3langTerm)", "{\"a\": 1}", ExprInstance::EMapBody(_), "B: collection literal lexing + conversion");
 // PathMap stores a path-map value; assert it parses+stores (expr tightened on landing).
-#[test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "B: collection literal lexing + conversion"]
-fn c20_pathmap() {
-    let par = reflect_at("", "PathMap", "{| [1], [2] |}").expect("pathmap stores");
+async fn c20_pathmap() {
+    let par = reflect_at("", "PathMap(F1r3langTerm, F1r3langTerm)", "{| [1], [2] |}").await.expect("pathmap stores");
     assert!(!par.exprs.is_empty() || !par.unforgeables.is_empty(), "pathmap stored something: {par:?}");
 }
 // Zipper has no inline form (opaque carrier, no production); it enters by a hole.
@@ -249,10 +269,10 @@ fn e_reserved_name_int64_refused() {
 // that NAMES the expected and found kinds (TD-43/44, gate Q). A bool literal
 // at an Int position: the refusal must name both Int and Bool, and must not be
 // the sort-unavailable or lexer error.
-#[test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "Q: wrong-typed value in a ground-sorted hole names expected and found kinds"]
-fn e_wrong_type_in_int_hole_names_kinds() {
-    let e = reflect_at("", "Int", "true").expect_err("a wrong-typed value must be refused");
+async fn e_wrong_type_in_int_hole_names_kinds() {
+    let e = reflect_at("", "Int", "true").await.expect_err("a wrong-typed value must be refused");
     assert!(!e.contains("undeclared-category") && !e.contains("Parse(Lex"), "wrong reason: {e}");
     assert!(e.contains("Int") && e.contains("Bool"), "the refusal must name expected Int and found Bool; got {e}");
 }
@@ -1127,3 +1147,28 @@ fn ordering_on_uri_refused() {
         }
     }
 }
+
+async fn run_src(runtime: &RhoRuntimeImpl, source: &str, seed: u8) -> Vec<String> {
+    runtime
+        .evaluate(
+            source,
+            Cost::create(i64::MAX, "run".to_string()),
+            HashMap::new(),
+            Blake2b512Random::create_from_bytes(&[seed; 32]),
+        )
+        .await
+        .map(|r| r.errors.iter().map(|e| format!("{e:?}")).collect())
+        .unwrap_or_else(|e| vec![format!("{e:?}")])
+}
+
+async fn stored_pars(runtime: &RhoRuntimeImpl) -> std::collections::BTreeSet<Vec<u8>> {
+    runtime
+        .get_hot_changes()
+        .await
+        .into_values()
+        .flat_map(|row| row.data)
+        .flat_map(|datum| datum.a.pars)
+        .map(|par| par.encode_to_vec())
+        .collect()
+}
+
