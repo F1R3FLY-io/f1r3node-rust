@@ -143,3 +143,41 @@ value of the kind Int".
   the driver, and `f1r3lang_parse_limits` (7 tests) is about limits that
   then no longer exist and has to be rewritten, not re-pinned.
 - *Session B's element-position rule against the fork.* Not checked.
+
+## After the orders of 17:15
+
+**`f1r3lang_parse_limits.rs` is rewritten against the driver** (7 tests
+before, 5 now). What each old test pinned, and what stands in its place:
+
+| Before | Now |
+|---|---|
+| the 31-constant juxtaposition term stops at the item limit ("more than 7936 parse items") | a grammar that is not LALR(1) has no table; any term of it, `k` included, is refused with the admission text, "grammar-not-admitted: the grammar is not LALR(1), with 5 conflicts: ..." |
+| the 201-constant term is refused for its length | the same refusal as above: the table is asked for before the length is looked at when there is none; with a table, the length comes first (next row) |
+| a body of 257 bytes is refused before parsing, 256 is parsed | kept, same text; a 256-byte body that is not a term now reads "the term's body does not parse; it stops at byte 0 of the body, ..." |
+| the worst 256-byte regex terms parse, with their parse counts | the same three terms are read; there is one reading and no count |
+| more than 64 parses is an error whichever count stops it | seven unsorted holes in a row are refused with "parse limit: the term has more than 64 readings of its holes; write the sorts of its holes" |
+| each parser limit (items, nodes, returned parses) returns an error | gone: the driver has none of the three |
+| through a deploy, both System F terms are deploy errors naming the limit | through a deploy, four refusals are deploy errors naming the term, each charged: the two System F terms (no table), a 257-byte body, and a body that does not parse |
+
+`parse_for_limit_tests` is removed from `f1r3lang_ddl.rs`; nothing else
+used it.
+
+**The old parser's other functions stay for now.** Eight test files still
+call `parse_term_template`, `parse_term_template_readings` or
+`template_ground_term` as helpers. Mine, to move next:
+`f1r3lang_hole_forks`, `f1r3lang_holes`, `f1r3lang_where_e2e`,
+`theory_check_spec`. Other sessions', by the tranche that added each
+file, left to their owners: `f1r3lang_ddl_stored_value` (T-3d-0),
+`f1r3lang_theory_install` (T-3c), `f1r3lang_ground_leaves` (Session R),
+`f1r3lang_oslf` (O-5; I am not certain this one is not mine). The
+functions, the three old limits and the "more than 64 parses" rule go
+when the last caller does.
+
+**Waiting on the pin.** Trunk `4e9e8055` has the `grouping` mark; the
+driver there does not yet drop the grouping reduction, and no trunk head
+with Session B's driver change has been reported. Until it is: the
+`Group` production in the `SystemF` test theory stays unmarked; the
+allowance test is not re-measured (the depth depends on whether the
+grouping leaves a node); `NodeSchedule::comparison`, the
+`Sorted::Compare` arm and the lock-file edge are not added; B's new
+choice at an element position is not checked against the fork.

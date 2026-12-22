@@ -768,24 +768,6 @@ pub fn parse_term_template(
     }
 }
 
-/// For tests only. The caller chooses the limits and no cap on the body
-/// applies, so it must never be called from a deploy path.
-pub fn parse_for_limit_tests(
-    theory: &InstalledTheory,
-    category: CategoryId,
-    pieces: &[RuntimeTemplatePiece],
-    holes: &[RuntimeTemplateHole],
-    (items, nodes, returned): (u32, u32, u32),
-) -> Result<Vec<WeightedParse>, String> {
-    let policy = RuntimePolicy {
-        max_parse_items: items,
-        max_forest_nodes: nodes,
-        max_semantic_results: returned,
-        ..RuntimePolicy::default()
-    };
-    parse_within(theory, category, pieces, holes, template_bytes(pieces), policy)
-}
-
 // The parser backend can return one parse more than once: the same
 // constructors, spans, holes and weight. Such parses count as one. The
 // signature below is what two parses must share to be the same parse; a
