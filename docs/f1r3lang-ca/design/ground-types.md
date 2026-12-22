@@ -31,16 +31,21 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
   parenthesised element, a block and the unit value are refused; a
   collection may end with its separator, as rholang's may.
 
-- **TD-47, a comparison has one kind on both sides** (ruled 14:39; a
-  FixedPoint's scale is part of its kind, 14:48). Awaiting word on
-  whether it stands under the 16:42 ruling (section 11a).
+- **TD-47, a comparison has one kind on both sides.** No casting in this
+  phase. A FixedPoint's scale is part of its kind. A compile refusal on
+  the expression-guard route (Session S). Stands under the 16:42 ruling.
 - **TD-48, rewritten at 16:42.** A ScalarFormula is the existing rholang
   expression guard; mixing it with a term test stays refused. The
   no-arithmetic rule is withdrawn.
-- **TD-49, ordering** (ruled 14:39). An ordering comparator on a kind
-  rholang does not order is refused by name. Awaiting word, as TD-47.
-- **TD-51, a comparison that errors at run time** (ruled 14:48). The guard
-  does not hold. Awaiting word, as TD-47.
+- **TD-49, ordering.** An ordering comparator on a kind rholang does not
+  order is refused by name, at compile, on the expression-guard route
+  (Session S). Stands.
+- **TD-51, a comparison that errors at run time.** The guard does not
+  hold. This is what the expression guard already does. Stands.
+- **CA-32, the guard's evaluator.** A guard is evaluated by
+  `rho-pure-eval`, which orders only Int, Bool and String. Ruled by the
+  manager: the guard's evaluator uses the reducer's comparison through its
+  meter trait (Session Q builds it).
 
 ## 1. The rulings this note is written to
 
@@ -492,17 +497,28 @@ replaces what this section said earlier the same day (rulings of 14:39 and
 - **The no-arithmetic rule is withdrawn.** What the expression may hold is
   what rholang's expression guard may hold.
 
-**What I was not told, and so do not state as settled:** whether TD-47
-(one kind on both sides, a FixedPoint's scale part of its kind), TD-49
-(an ordering comparator refused on a kind rholang does not order) and
-TD-51 (a guard whose comparison errors does not hold) stand as ruled, or
-are now whatever rholang's own guard does. They are kept in the debt list
-above as ruled at 14:39 and 14:48, marked as awaiting this.
+- **Kinds** (TD-47). Both sides have one kind; nothing is cast. A
+  FixedPoint's scale is part of its kind: two literals of different
+  scales are refused at compile by name, as mixed kinds are. Session S
+  owns the refusals and their texts.
+- **Ordering** (TD-49). `<`, `<=`, `>`, `>=` on a kind rholang does not
+  order are refused at compile by name. Equality is `==` and not-equal is
+  `!=`.
+- **An error at run time** (TD-51). The guard does not hold: the COMM does
+  not fire, the datum stays, the deploy does not fail, and play and replay
+  agree. A bound FixedPoint of another scale arriving is the case.
+- **The evaluator** (CA-32). A guard is evaluated by `rho-pure-eval`,
+  which today orders only Int, Bool and String. The guard's evaluator is
+  to use the reducer's comparison through its meter trait, so every kind
+  the reducer orders is ordered in a guard, at the reducer's charge.
+  Session Q builds it.
 
 **What it leaves over in mettail.** The checker has a comparison of its
 own (`Condition::Compare`, Session B's L-5, on trunk). Under this ruling
-the node does not need it for a ScalarFormula. Whether it stays is not
-decided; nothing in the node calls it.
+the node does not need it for a ScalarFormula. It stays on trunk. The
+node gives its price (`NodeSchedule::comparison`, Session S) and an arm
+for it that is not reached; mettail gives the trait method no default
+body.
 
 This does not change section 11: a structural test still compares two
 float leaves by their stored bits.
