@@ -507,15 +507,14 @@ message AnchorProofProto {
   // Rebuilds the genesis hash; its bonds root commits `genesisBonds`.
   BlockCommitmentProto genesis              = 1;
   repeated BondProto genesisBonds           = 2;
-  reserved 3;
-  repeated WitnessPathProto witnesses       = 4;
+  repeated WitnessPathProto witnesses       = 3;
   // Members of the anchor's committee that no witness had heard from, one
   // proof per witness in the same order.
-  repeated UnheardProto unheard             = 5;
+  repeated UnheardProto unheard             = 4;
   // The epoch of the latest handoff record at or below the anchor's floor
   // epoch, 0 when there is none; the joiner fetches the records up to it with
   // HandoffRecordsRequestProto.
-  int64 lastRecordEpoch                     = 6;
+  int64 lastRecordEpoch                     = 5;
 }
 
 // Asks for the handoff records of epochs above `afterEpoch`, up to `upToEpoch`.
