@@ -30,9 +30,10 @@ use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, elaborate_theory, install_theory, parse_term_template, reflect_stored_value,
-    template_ground_term, theory_install_outcome, ReflectionAllowance, RuntimeTemplatePiece,
+    category, elaborate_theory, install_theory, reflect_stored_value, theory_install_outcome,
+    ReflectionAllowance, RuntimeTemplatePiece,
 };
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::matcher::r#match::Matcher;
 use rholang::rust::interpreter::rho_runtime::{
     create_replay_rho_runtime, create_rho_runtime, RhoRuntime, RhoRuntimeImpl,
@@ -59,8 +60,8 @@ fn reflect_at(types: &str, sort: &str, elem: &str) -> Result<Par, String> {
         .map_err(|e| format!("install: {e:?}"))?;
     let cat = category(&theory, "Val").ok_or("no Val category")?;
     let pieces = [RuntimeTemplatePiece::Text(format!("lit({elem})"))];
-    let parse = parse_term_template(&theory, cat, &pieces, &[]).map_err(|e| format!("parse: {e:?}"))?;
-    let (term, _) = template_ground_term(&theory, &parse, &BTreeMap::new(), GENEROUS)
+    let parse = parse_template(&theory, cat, &pieces, &[]).map_err(|e| format!("parse: {e:?}"))?;
+    let (term, _) = template_term(&theory, &parse, &BTreeMap::new(), GENEROUS)
         .map_err(|e| format!("ground: {e:?}"))?;
     Ok(reflect_stored_value(&theory, &term))
 }
@@ -322,8 +323,8 @@ fn s_scalar_under_binder() {
         .expect("installs");
     let cat = category(&theory, "Val").expect("Val");
     let pieces = [RuntimeTemplatePiece::Text("lam x . 7".to_string())];
-    let parse = parse_term_template(&theory, cat, &pieces, &[]).expect("lam x . 7 parses");
-    let (term, _) = template_ground_term(&theory, &parse, &BTreeMap::new(), GENEROUS).expect("grounds");
+    let parse = parse_template(&theory, cat, &pieces, &[]).expect("lam x . 7 parses");
+    let (term, _) = template_term(&theory, &parse, &BTreeMap::new(), GENEROUS).expect("grounds");
     let par = reflect_stored_value(&theory, &term);
     assert!(has(&par, &|i| matches!(i, ExprInstance::GInt(_))), "the number under the binder survives: {par:?}");
 }
@@ -443,8 +444,8 @@ fn reflect_in(theory_src: &str, text: &str) -> Result<Par, String> {
         .map_err(|e| format!("install: {e:?}"))?;
     let cat = category(&theory, "E").ok_or("no E category")?;
     let pieces = [RuntimeTemplatePiece::Text(text.to_string())];
-    let parse = parse_term_template(&theory, cat, &pieces, &[]).map_err(|e| format!("parse: {e:?}"))?;
-    let (term, _) = template_ground_term(&theory, &parse, &BTreeMap::new(), GENEROUS)
+    let parse = parse_template(&theory, cat, &pieces, &[]).map_err(|e| format!("parse: {e:?}"))?;
+    let (term, _) = template_term(&theory, &parse, &BTreeMap::new(), GENEROUS)
         .map_err(|e| format!("ground: {e:?}"))?;
     Ok(reflect_stored_value(&theory, &term))
 }
