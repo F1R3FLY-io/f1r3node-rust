@@ -487,7 +487,13 @@ async fn a_second_restore_while_recovering_keeps_the_recovery() {
         .expect("record"),
     );
 
-    restore_as_validator(&bootstrap, &joiner, block_on_genesis(&bootstrap), record.clone()).await;
+    restore_as_validator(
+        &bootstrap,
+        &joiner,
+        block_on_genesis(&bootstrap),
+        record.clone(),
+    )
+    .await;
     let first = joiner
         .block_store
         .get_recovery_state()
