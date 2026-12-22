@@ -103,9 +103,9 @@ const DRIFT: i64 = 15000; // 15 seconds
 pub struct Validate;
 
 /// Whether a block's justifications cite one of its parents. A parent is cited
-/// when it is no older than the block the block justifies for its sender, or,
-/// for a sender the block does not justify, than a block of that sender one of
-/// its justified blocks cites.
+/// when it is the block the block justifies for its sender, or, for a sender
+/// the block does not justify, the block one of its justified blocks cites for
+/// that sender. A placeholder for a sender that never proposed cites nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ParentCitation {
     Cited,
@@ -924,7 +924,16 @@ impl Validate {
 
         tracing::debug!(target: "f1r3fly.casper", "before-repeat-deploy-duplicate-block-log");
         let maybe_error = maybe_duplicated_block_hash.map(|duplicated_block_hash| {
-      let duplicated_block = block_store.get_unsafe(&duplicated_block_hash);
+      let duplicated_block = match block_store.get(&duplicated_block_hash) {
+        Ok(Some(duplicated_block)) => duplicated_block,
+        Ok(None) => {
+          return BlockError::Undecidable(
+            duplicated_block_hash.clone(),
+            MissingBlockContext::new("repeat_deploy: duplicate carrier"),
+          )
+        }
+        Err(error) => return BlockError::from(error),
+      };
       let current_block_hash_string = PrettyPrinter::build_string_bytes(&block.block_hash);
       let block_hash_string = PrettyPrinter::build_string_bytes(&duplicated_block.block_hash);
 
@@ -1141,14 +1150,21 @@ impl Validate {
             None => false,
         };
 
-        let latest_parent_timestamp =
-            proto_util::parent_hashes(b)
-                .iter()
-                .fold(0i64, |latest_timestamp, parent_hash| {
-                    let parent = block_store.get_unsafe(parent_hash);
-                    let timestamp = parent.header.timestamp;
-                    latest_timestamp.max(timestamp)
-                });
+        let mut latest_parent_timestamp = 0i64;
+        for parent_hash in &b.header.parents_hash_list {
+            match block_store.get(parent_hash) {
+                Ok(Some(parent)) => {
+                    latest_parent_timestamp = latest_parent_timestamp.max(parent.header.timestamp)
+                }
+                Ok(None) => {
+                    return Either::Left(BlockError::Undecidable(
+                        parent_hash.clone(),
+                        MissingBlockContext::new("timestamp: parent"),
+                    ))
+                }
+                Err(error) => return Either::Left(BlockError::from(error)),
+            }
+        }
         let after_latest_parent = timestamp >= latest_parent_timestamp;
 
         if before_future && after_latest_parent {
@@ -1464,64 +1480,37 @@ impl Validate {
         };
 
         if let Some(own) = justifications.iter().find(|j| j.validator == *sender) {
-            let Some(justified) = dag.lookup(&own.latest_block_hash)? else {
-                return Ok(ParentCitation::Unknown(
-                    own.latest_block_hash.clone(),
-                    "justification of a parent's sender",
-                ));
-            };
-            if justified.sender != *sender {
-                return Ok(ParentCitation::Uncited(format!(
-                    "{} is from a validator the block justifies as never having proposed",
-                    describe()
-                )));
-            }
-            if parent_meta.sequence_number < justified.sequence_number {
-                return Ok(ParentCitation::Uncited(format!(
-                    "{} is older than that sender's block at sequence {} the block justifies",
+            return Ok(if own.latest_block_hash == *parent {
+                ParentCitation::Cited
+            } else {
+                ParentCitation::Uncited(format!(
+                    "{} is not {}, the block the block justifies for that sender",
                     describe(),
-                    justified.sequence_number
-                )));
-            }
-            return Ok(ParentCitation::Cited);
+                    PrettyPrinter::build_string_bytes(&own.latest_block_hash)
+                ))
+            });
         }
 
         let mut unknown = None;
         for justification in justifications {
             let Some(justified) = dag.lookup(&justification.latest_block_hash)? else {
-                unknown.get_or_insert((
-                    justification.latest_block_hash.clone(),
-                    "justified block citing a parent's sender",
-                ));
+                unknown.get_or_insert(justification.latest_block_hash.clone());
                 continue;
             };
-            for inner in justified
+            if justified
                 .justifications
                 .iter()
-                .filter(|inner| inner.validator == *sender)
+                .any(|inner| inner.validator == *sender && inner.latest_block_hash == *parent)
             {
-                match dag.lookup(&inner.latest_block_hash)? {
-                    Some(cited)
-                        if cited.sender != *sender
-                            || parent_meta.sequence_number >= cited.sequence_number =>
-                    {
-                        return Ok(ParentCitation::Cited);
-                    }
-                    Some(_) => {}
-                    None => {
-                        unknown.get_or_insert((
-                            inner.latest_block_hash.clone(),
-                            "block a justified block cites for a parent's sender",
-                        ));
-                    }
-                }
+                return Ok(ParentCitation::Cited);
             }
         }
         Ok(match unknown {
-            Some((hash, accessor)) => ParentCitation::Unknown(hash, accessor),
+            Some(hash) => {
+                ParentCitation::Unknown(hash, "justified block that may cite a parent's sender")
+            }
             None => ParentCitation::Uncited(format!(
-                "{} is cited neither by the block nor by any block it justifies at or below \
-                 that sequence",
+                "{} is cited neither by the block nor by any block it justifies",
                 describe()
             )),
         })
@@ -1859,7 +1848,16 @@ impl Validate {
             None => return Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents)),
         };
 
-        let main_parent = block_store.get_unsafe(main_parent_hash);
+        let main_parent = match block_store.get(main_parent_hash) {
+            Ok(Some(main_parent)) => main_parent,
+            Ok(None) => {
+                return Either::Left(BlockError::Undecidable(
+                    main_parent_hash.clone(),
+                    MissingBlockContext::new("justification_follows: main parent"),
+                ))
+            }
+            Err(error) => return Either::Left(BlockError::from(error)),
+        };
         let bonded_validators: HashSet<Bytes> = proto_util::bonds(&main_parent)
             .iter()
             .map(|bond| bond.validator.clone())
@@ -2392,6 +2390,8 @@ mod parent_citation_tests {
         d: Validator,
         a1: BlockMessage,
         a2: BlockMessage,
+        a2_twin: BlockMessage,
+        a3: BlockMessage,
         b1: BlockMessage,
         c1: BlockMessage,
         d1: BlockMessage,
@@ -2421,15 +2421,22 @@ mod parent_citation_tests {
         );
         let a1 = block(&a, 1, 1, &genesis, Vec::new());
         let a2 = block(&a, 2, 2, &a1, vec![cite(&a, &a1)]);
+        let a2_twin = block(&a, 2, 2, &a1, vec![cite(&a, &a1)]);
+        let a3 = block(&a, 3, 3, &a2, vec![cite(&a, &a2)]);
         let b1 = block(&b, 1, 3, &a2, vec![cite(&a, &a2)]);
         let c1 = block(&c, 1, 1, &genesis, Vec::new());
         let d1 = block(&d, 1, 1, &genesis, vec![cite(&a, &genesis)]);
         storage
             .insert(&genesis, InsertMode::Approved)
             .expect("insert genesis");
-        for held in [&a1, &a2, &b1, &c1, &d1] {
+        for held in [&a1, &a2, &a3, &b1, &c1, &d1] {
             storage.insert(held, InsertMode::Normal).expect("insert");
         }
+        storage
+            .insert(&a2_twin, InsertMode::Equivocation {
+                sibling: a2.block_hash.clone(),
+            })
+            .expect("insert twin");
         Fixture {
             dag: storage.get_representation().expect("dag"),
             genesis,
@@ -2439,6 +2446,8 @@ mod parent_citation_tests {
             d,
             a1,
             a2,
+            a2_twin,
+            a3,
             b1,
             c1,
             d1,
@@ -2509,13 +2518,33 @@ mod parent_citation_tests {
     }
 
     #[tokio::test]
-    async fn a_parent_whose_sender_a_justified_block_holds_as_never_having_proposed_is_cited() {
+    async fn a_parent_whose_sender_a_justified_block_holds_as_never_having_proposed_is_uncited() {
         let f = fixture().await;
         let justifications = [cite(&f.d, &f.d1)];
-        assert_eq!(
+        assert!(matches!(
             citation(&f, &f.a1.block_hash, &justifications),
-            ParentCitation::Cited
-        );
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_twin_of_the_block_justified_for_its_sender_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.a, &f.a2), cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a2_twin.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_newer_than_what_a_justified_block_cites_for_its_sender_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a3.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
     }
 
     #[tokio::test]

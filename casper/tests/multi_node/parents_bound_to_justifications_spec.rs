@@ -167,3 +167,144 @@ async fn a_block_whose_parent_is_older_than_what_it_cites_is_invalid_on_every_no
         "the pruning node keeps accepting the archive validator's blocks: {verdict:?}"
     );
 }
+
+#[tokio::test]
+async fn a_block_on_a_twin_of_the_block_it_justifies_is_invalid_on_every_node() {
+    use models::rust::casper::protocol::casper_message::Justification;
+
+    const TWINNER: usize = 2;
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
+        ))
+        .await
+        .expect("genesis");
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 4, ShardOverrides {
+        synchrony_constraint_threshold: Some(0.0),
+        finalization_rate: Some(0),
+        max_parent_depth: Some(MAX_PARENT_DEPTH),
+        deploy_lifespan: Some(DEPLOY_LIFESPAN),
+        mergeable_channels_gc_depth_buffer: Some(GC_DEPTH_BUFFER),
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .expect("network");
+    for node in nodes.iter_mut() {
+        node.allow_empty_blocks = true;
+    }
+    for _ in 0..2 {
+        for proposer in 0..4 {
+            propose_to_all(&mut nodes, proposer).await;
+        }
+    }
+    let before = nodes[TWINNER]
+        .casper
+        .get_snapshot()
+        .await
+        .expect("the twinner's snapshot");
+    let latest = nodes[TWINNER]
+        .create_block_unsafe(&[])
+        .await
+        .expect("the twinner's last block");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let identity = nodes[TWINNER].casper.get_validator().expect("validator");
+    let twin_created = block_creator::create(
+        &before,
+        &identity,
+        None,
+        nodes[TWINNER].deploy_storage.clone(),
+        nodes[TWINNER].rejected_deploy_buffer.clone(),
+        &nodes[TWINNER].runtime_manager.clone(),
+        &mut nodes[TWINNER].block_store.clone(),
+        DeploySelection::StandardAllowEmpty,
+    )
+    .await
+    .expect("twin creation");
+    let BlockCreatorResult::Created(twin, ..) = twin_created else {
+        panic!("the twin was not created: {twin_created:?}");
+    };
+    for node in nodes.iter_mut() {
+        node.add_block(latest.clone())
+            .await
+            .expect("process latest");
+    }
+    assert_ne!(twin.block_hash, latest.block_hash);
+    assert_eq!(twin.seq_num, latest.seq_num);
+    for node in nodes.iter_mut() {
+        let _ = node.add_block(twin.clone()).await;
+    }
+
+    for _ in 0..15 {
+        for proposer in [0usize, 1, 3] {
+            let block = nodes[proposer]
+                .create_block_unsafe(&[])
+                .await
+                .expect("block creation");
+            for node in nodes.iter_mut() {
+                node.add_block(block.clone()).await.expect("process");
+                node.casper.finalize().await.expect("finalize");
+            }
+        }
+    }
+
+    let mut snapshot = nodes[ATTACKER]
+        .casper
+        .get_snapshot()
+        .await
+        .expect("snapshot");
+    snapshot.parents = vec![twin.clone()];
+    snapshot.max_block_num = twin.body.state.block_number;
+    let twinner = identity.public_key.bytes.clone();
+    snapshot.justifications.retain(|j| j.validator != twinner);
+    snapshot.justifications.insert(Justification {
+        validator: twinner.clone(),
+        latest_block_hash: latest.block_hash.clone(),
+    });
+    let validator = nodes[ATTACKER].casper.get_validator().expect("validator");
+    let created = block_creator::create(
+        &snapshot,
+        &validator,
+        None,
+        nodes[ATTACKER].deploy_storage.clone(),
+        nodes[ATTACKER].rejected_deploy_buffer.clone(),
+        &nodes[ATTACKER].runtime_manager.clone(),
+        &mut nodes[ATTACKER].block_store.clone(),
+        DeploySelection::StandardAllowEmpty,
+    )
+    .await
+    .expect("block creation");
+    let BlockCreatorResult::Created(dishonest, ..) = created else {
+        panic!("the attacker's block was not created: {created:?}");
+    };
+
+    let mut conf = nodes[PRUNING].casper.casper_shard_conf().clone();
+    conf.enable_block_store_gc = true;
+    let mut sweep = GcSweep::default();
+    for _ in 0..200 {
+        collect_garbage(
+            &mut sweep,
+            &nodes[PRUNING].block_dag_storage,
+            &nodes[PRUNING].block_store,
+            &nodes[PRUNING].casper.runtime_manager,
+            &conf,
+            &nodes[PRUNING].casper.effective_anchor,
+        )
+        .await
+        .expect("block-store GC");
+    }
+
+    for node in [ARCHIVE, PRUNING] {
+        let verdict = nodes[node]
+            .add_block(dishonest.clone())
+            .await
+            .expect("process");
+        assert!(
+            matches!(
+                verdict,
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents))
+            ),
+            "node {node} judged a block on a twin of the block it justifies as {verdict:?}"
+        );
+    }
+}
