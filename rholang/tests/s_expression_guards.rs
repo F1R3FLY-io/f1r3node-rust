@@ -537,3 +537,89 @@ async fn c4f_neqtwo() {
     )
     .await
 }
+
+async fn ordered(sort: &str, carrier: &str, low: &str, high: &str) {
+    let theory = format!(
+        r#"Theory K() {{ Types {{ noadmit {sort} = {carrier}; E; }} Exports {{ E; }}
+           Terms {{ C . x:{sort} |- "c(" x ")" : E; }} }}"#
+    );
+    let mut line = format!("KIND {sort}:");
+    for (name, guard) in [
+        ("low < high", format!("a < {high}")),
+        ("low > high", format!("a > {high}")),
+        ("not (low < high)", format!("not (a < {high})")),
+        ("low <= high", format!("a <= {high}")),
+        ("low == low", format!("a == {low}")),
+    ] {
+        let mut pair = Pair::new().await;
+        pair.checkpoints = true;
+        let install = format!(
+            r#"new install(`rho:f1r3lang:theory:install`), ack in {{
+                 install!("K", "{}".hexToBytes(), *ack) | for (@_ <- ack) {{ Nil }}
+               }}"#,
+            hex(theory.as_bytes())
+        );
+        pair.step(&install, INSTALL_SEED, &[]).await;
+        let source = format!(
+            "new s : K in {{ for (@K:E`c(${{a:{sort}}})` <- s where {guard}) {{ @\"{FIRED}\"!(true) }} | \
+             match {low} {{ v => s!(K:E`c(${{v}})`) }} }}"
+        );
+        let played = pair.attempt(&source, 2, &[]).await;
+        line += &format!(
+            " [{name}: fired {} charge {:?} errors {}]",
+            pair.fired().await,
+            played
+                .charges
+                .iter()
+                .map(|charge| charge.phlo)
+                .collect::<Vec<_>>(),
+            played.errors.len()
+        );
+    }
+    println!("{line}");
+}
+
+#[tokio::test]
+async fn k_int() {
+    ordered("Int", "i64", "3", "5").await
+}
+#[tokio::test]
+async fn k_fixed() {
+    ordered("FixedPoint", "Fixed", "1.25p2", "1.50p2").await
+}
+#[tokio::test]
+async fn k_bigint() {
+    ordered("BigInt", "BigInt", "3n", "5n").await
+}
+#[tokio::test]
+async fn k_bigrat() {
+    ordered("BigRat", "BigRat", "3r", "5r").await
+}
+#[tokio::test]
+async fn k_float64() {
+    ordered("Float64", "f64", "1.5f64", "2.5f64").await
+}
+#[tokio::test]
+async fn k_float32() {
+    ordered("Float32", "f32", "1.5f32", "2.5f32").await
+}
+#[tokio::test]
+async fn k_int32() {
+    ordered("Int32", "i32", "3i32", "5i32").await
+}
+#[tokio::test]
+async fn k_uint8() {
+    ordered("UInt8", "u8", "3u8", "5u8").await
+}
+#[tokio::test]
+async fn k_uint64() {
+    ordered("UInt64", "u64", "3u64", "5u64").await
+}
+#[tokio::test]
+async fn k_string() {
+    ordered("String", "String", "\"ab\"", "\"cd\"").await
+}
+#[tokio::test]
+async fn k_bool() {
+    ordered("Bool", "bool", "false", "true").await
+}
