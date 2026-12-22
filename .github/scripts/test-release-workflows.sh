@@ -65,10 +65,10 @@ fail_if(promote["environment"] != "release-credentials", "promote job must use t
 fail_if(rc["needs"] != "gates" || rc["if"] != "needs.gates.outputs.rc != '' && github.ref == 'refs/heads/master'", "RC publication needs a verified master plan")
 fail_if(rc["environment"] != "release-credentials" || rc["permissions"] != {"contents" => "write"}, "RC publication must use protected release credentials")
 rc_plan = gates.fetch("steps").find { |s| s["id"] == "rc" }
-fail_if(!rc_plan["if"].include?("workflow_run.path == '.github/workflows/merge-recovery-soak.yml'") || !rc_plan["if"].include?("steps.candidate.outputs.candidate_tag != ''"), "RC publication requires an exact candidate soak")
+fail_if(rc_plan["if"] != "steps.candidate.outputs.candidate_tag != ''", "every candidate resume must plan RC publication")
 fail_if(promote["needs"] != ["gates", "publish_rc"], "promotion must wait for RC publication")
-expected_gate = "!cancelled() && needs.gates.result == 'success' && needs.gates.outputs.promotable == 'true' && (needs.gates.outputs.rc == '' || needs.publish_rc.result == 'success')"
-fail_if(promote["if"].to_s.strip != expected_gate, "stable promotion requires all gates and any scheduled RC publication")
+expected_gate = "!cancelled() && needs.gates.result == 'success' && needs.gates.outputs.promotable == 'true' && needs.publish_rc.result == 'success'"
+fail_if(promote["if"].to_s.strip != expected_gate, "stable promotion requires all gates and successful RC publication")
 fail_if(promote.dig("permissions", "contents") != "write", "promote job needs contents: write at the job level")
 fail_if(promote.dig("permissions", "pull-requests") != "write", "promote job needs pull-requests: write for the next-version pull request")
 fail_if(promote.dig("permissions", "actions"), "promote job must not read Actions; the gates job supplies the evaluation")

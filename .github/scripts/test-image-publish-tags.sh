@@ -17,7 +17,7 @@ ruby -ryaml - "$ROOT/.github/workflows/ci.yml" "$TMP" <<'RUBY'
   condition = publisher.fetch("if")
   abort "only CA tags may publish CA images" if condition.include?("refs/heads/ca-") || !condition.include?("refs/tags/ca-v")
   steps = publisher.fetch("steps")
-  gate = steps.index { |step| step["run"].to_s.include?("tag-ca-release.sh --verify") }
+  gate = steps.index { |step| step["id"] != "publish_gate" && step["run"].to_s.include?("tag-ca-release.sh --verify") }
   login = steps.index { |step| step["uses"].to_s.start_with?("docker/login-action@") }
   abort "verify the CA soak before login" unless gate && login && gate < login
   File.write(File.join(ARGV[1], "tip.sh"), steps.first.fetch("run"))
@@ -41,6 +41,8 @@ if [[ "$1 $2" == "manifest push" ]]; then
 	else
 		printf 'sha256:%064d\n' 1
 	fi
+elif [[ "$1 $2 $3" == "buildx imagetools inspect" ]]; then
+	printf '"sha256:%064d"\n' "${CHANNEL_DIGEST:-1}"
 fi
 FAKE
 chmod +x "$TMP/bin/docker"
@@ -68,7 +70,7 @@ publish() {
 			VERSION="$version" BRANCH="$branch" GH_TOKEN=test \
 			bash -eu -o pipefail "$TMP/$step.sh" >/dev/null 2>&1 || fail "$label: the $step step failed"
 	done
-	sed -n 's/^manifest push //p' "$TMP/docker.log" >"$TMP/pushed"
+	sed -n -e 's/^manifest push //p' -e 's/^buildx imagetools create --tag \([^ ]*\) .*/\1/p' "$TMP/docker.log" >"$TMP/pushed"
 }
 
 expect_pushed() {
@@ -101,16 +103,25 @@ expect_pushed version-tag "$OCIR:latest"
 
 publish ca-tag refs/tags/ca-v0.5.0-rc.1 ca-v0.5.0-rc.1
 expect_pushed ca-tag "$HUB:ca-v0.5.0-rc.1"
-expect_pushed ca-tag "$HUB:ca-latest"
-expect_pushed ca-tag "$HUB:ca-release"
 expect_pushed ca-tag "$OCIR:ca-v0.5.0-rc.1"
-expect_pushed ca-tag "$OCIR:ca-latest"
-expect_pushed ca-tag "$OCIR:ca-release"
+for image in "$HUB" "$OCIR"; do
+	for channel in ca-latest ca-release; do
+		grep -Fxq "buildx imagetools create --tag $image:$channel $image@$(printf 'sha256:%064d' 1)" "$TMP/docker.log" ||
+			fail "$channel must copy the verified index by digest"
+		grep -Fq "buildx imagetools inspect $image:$channel --format" "$TMP/docker.log" || fail "Missing $channel verification"
+	done
+done
+if grep -Eq '^manifest (create|push) .*:ca-(release|latest)' "$TMP/docker.log"; then
+	fail 'CA channels must never use mutable architecture tags to assemble the index'
+fi
 expect_not_pushed ca-tag ':(latest|dev)$'
+if (export CHANNEL_DIGEST=2; publish mismatch refs/tags/ca-v0.5.0-rc.1 ca-v0.5.0-rc.1) 2>/dev/null; then
+	fail 'A channel read-back mismatch must fail publication'
+fi
 if (export DIFFERENT_OCIR=yes; publish conflict refs/tags/ca-v0.5.0-rc.1 ca-v0.5.0-rc.1) 2>/dev/null; then
 	fail 'A different OCIR digest must block CA channel publication'
 fi
-if grep -Eq '(push .*:ca-(release|latest))' "$TMP/docker.log"; then
+if grep -Eq '(push|create --tag) .*:ca-(release|latest)' "$TMP/docker.log"; then
 	fail 'A CA channel moved before both version digests matched'
 fi
 
@@ -134,6 +145,18 @@ GITHUB_REF=refs/heads/master bash -eu "$TMP/version.sh"
 grep -Fxq 'VERSION=v0.4.45' "$TMP/output" || fail 'Master must exclude CA and RC tags on shared commits'
 HEAD_SHA="$GITHUB_SHA" bash -eu "$TMP/tip.sh"
 grep -Fxq 'publish=true' "$TMP/output" || fail 'The soaked head must qualify'
+(
+	cd "$TMP"
+	mkdir -p .github/scripts
+	printf 'exit 1\n' >.github/scripts/tag-ca-release.sh
+	export HEAD_SHA="$GITHUB_SHA"
+	if bash -eu -c 'source ./branch-tip-guard.sh && publish_mutable touch stale-write' || [[ -e stale-write ]]; then
+		fail 'A superseded soak must block mutable writes'
+	fi
+	printf 'exit 0\n' >.github/scripts/tag-ca-release.sh
+	bash -eu -c 'source ./branch-tip-guard.sh && publish_mutable touch current-write'
+	[[ -e current-write ]] || fail 'The current soak must allow mutable writes'
+)
 HEAD_SHA=2222222222222222222222222222222222222222 bash -eu "$TMP/tip.sh"
 grep -Fxq 'publish=false' "$TMP/output" || fail 'A stale tag must not move the CA channels'
 

@@ -28,10 +28,10 @@ emit() {
 }
 case "$2" in
 	*/actions/runs/50)
-		jq -n --arg branch "${CONTROL_BRANCH:-master}" --arg state "${CONCLUSION:-success}" '{
+		jq -n --arg branch "${CONTROL_BRANCH:-master}" --arg state "${CONCLUSION:-success}" --argjson number "${RUN_NUMBER:-506}" '{
 			head_repository:{full_name:"example/repo"},head_branch:$branch,event:"workflow_dispatch",
 			path:".github/workflows/merge-recovery-soak.yml",display_title:"Merge Recovery Soak [ca-release]",
-			run_attempt:1,status:"completed",conclusion:$state,run_number:506}' ;;
+			run_attempt:1,status:"completed",conclusion:$state,run_number:$number}' ;;
 	*/contents/node/Cargo.toml\?ref="$FAKE_SHA")
 		printf '[package]\nversion = "%s"\n[dependencies]\nversion = "ignored"\n' "${NODE_VERSION:-0.4.46}" ;;
 	*/git/ref/heads/ca-release)
@@ -118,9 +118,18 @@ FAKE_TAG_EXISTS=1 run --auto
 if [[ "$status" != 0 ]] || grep -q '/git/refs' "$TMP/gh.log"; then fail 'A repeated automatic run must be a no-op'; fi
 run --auto
 if [[ "$status" != 0 ]] || ! grep -q 'ref=refs/tags/ca-v0.4.46-rc.506 ' "$TMP/gh.log"; then fail "Automatic tag failed: $out"; fi
-GITHUB_SHA="$SHA" run --verify
+export GITHUB_REF=refs/tags/ca-v0.4.46-rc.506 GITHUB_SHA="$SHA"
+run --verify
 if [[ "$status" != 0 ]] || grep -q '/git/refs' "$TMP/gh.log"; then fail 'Publication needs a read-only gate check'; fi
 GITHUB_SHA="$TAG_OBJECT" run --verify
 [[ "$status" != 0 ]] || fail 'Stale tag accepted for publication'
+RUN_NUMBER=507 run --verify
+[[ "$status" != 0 ]] || fail 'A superseded RC on the same head was accepted'
+for ref in refs/tags/ca-v0.4.45-rc.506 refs/tags/ca-v0.4.46-rc.0506 refs/heads/ca-v0.4.46-rc.506; do
+	GITHUB_REF="$ref" run --verify
+	[[ "$status" != 0 ]] || fail "Unexpected publication for $ref"
+done
+GITHUB_REF=refs/tags/ca-v0.5.0 run --verify
+[[ "$status" == 0 ]] || fail 'Manual version tag rejected'
 
 printf 'PASS: just ca-tag accepts only MAJOR.MINOR.PATCH[-rc.N], tags the ca-release head as an annotated ca-v<version> tag only after a successful Soak Gate (60h) status, and never moves an existing tag.\n'

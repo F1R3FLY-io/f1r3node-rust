@@ -224,15 +224,12 @@ jobs:
 
       - name: Verify the candidate from the completed master soak
         id: rc
-        if: >-
-          steps.candidate.outputs.candidate_tag != '' &&
-          github.event.workflow_run.path == '.github/workflows/merge-recovery-soak.yml' &&
-          github.event.workflow_run.head_branch == 'master' &&
-          github.event.workflow_run.head_repository.full_name == github.repository
+        if: steps.candidate.outputs.candidate_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          SOAK_RUN_ID: ${{ github.event.workflow_run.id }}
-          SOAK_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          TRIGGER_PATH: ${{ github.event.workflow_run.path }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+          TRIGGER_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         shell: bash -euo pipefail {0}
         run: |
           gates="$RUNNER_TEMP/gates"
@@ -240,13 +237,16 @@ jobs:
             - [.gates[] | select(.status == "pass") | .id]) == [] and .failed == false' \
             "$RUNNER_TEMP/gate-report.json" >/dev/null || exit 0
           evidence="$gates/release-evidence.json"
-          jq -e --slurpfile e "$evidence" '.verdict == "pass" and .candidate_tag == $e[0].candidate_tag' \
-            "$gates/verdict.json" >/dev/null || exit 0
-          number="$(jq -er --arg id "$SOAK_RUN_ID" --arg attempt "$SOAK_ATTEMPT" '
-            select((.id|tostring) == $id and (.run_attempt|tostring) == $attempt and .head_branch == "master")
+          jq -e --slurpfile e "$evidence" '.candidate_tag == $e[0].candidate_tag' "$gates/verdict.json" >/dev/null
+          run_id="$(jq -er '.id' "$gates/soak-run.json")"
+          number="$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg path "$TRIGGER_PATH" \
+            --arg id "$TRIGGER_RUN_ID" --arg attempt "$TRIGGER_ATTEMPT" '
+            select(.head_branch == "master" and .head_repository.full_name == $repo)
+            | select($path != ".github/workflows/merge-recovery-soak.yml" or
+                ((.id|tostring) == $id and (.run_attempt|tostring) == $attempt))
             | .run_number' "$gates/soak-run.json")"
           [[ "$number" =~ ^[1-9][0-9]*$ ]]
-          env -u GITHUB_TOKEN gh run download "$SOAK_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+          env -u GITHUB_TOKEN gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
             --name candidate-evidence --dir "$RUNNER_TEMP/soaked"
           cmp "$RUNNER_TEMP/soaked/release-evidence.json" "$evidence"
           jq -er --arg number "$number" --arg hub "docker.io/$DOCKER_IMAGE_NAME" '
@@ -343,7 +343,7 @@ jobs:
     if: >-
       !cancelled() && needs.gates.result == 'success' &&
       needs.gates.outputs.promotable == 'true' &&
-      (needs.gates.outputs.rc == '' || needs.publish_rc.result == 'success')
+      needs.publish_rc.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

@@ -35,7 +35,7 @@ run_doc() {
 		--arg event "$event" --arg branch "$branch" --arg conclusion "$conclusion" --arg repo "$REPOSITORY" '{
 		id: $id, run_number: ($id % 1000), run_attempt: $attempt, path: $path, event: $event,
 		head_branch: $branch, status: "completed", conclusion: $conclusion, head_sha: $sha,
-		repository: {full_name: $repo}, updated_at: "2026-08-16T00:00:00Z"}'
+		repository: {full_name: $repo}, head_repository: {full_name: $repo}, updated_at: "2026-08-16T00:00:00Z"}'
 }
 run_doc .github/workflows/ci.yml 123456789 2 "$SOURCE_SHA" >"$TMP/ci-run.json"
 "$EVIDENCE_TOOL" required-jobs | jq '[to_entries[] | {
@@ -223,7 +223,7 @@ expect_exit 1 'evidence-only candidate' "$TOOL" evaluate "$NOIMG" "$REPOSITORY" 
 	extract_step rc plan
 	extract_step publish_index publish
 	export PATH="$PWD/bin:$PATH" RUNNER_TEMP="$PWD" GITHUB_OUTPUT="$PWD/output" GITHUB_REPOSITORY="$REPOSITORY"
-	export SOAK_RUN_ID=888 SOAK_ATTEMPT=1 OCIR_BASE=oracle.example/test/image
+	export TRIGGER_PATH=.github/workflows/merge-recovery-soak.yml TRIGGER_RUN_ID=888 TRIGGER_ATTEMPT=1 OCIR_BASE=oracle.example/test/image
 	export TEST_HUB=docker.io/f1r3flyindustries/f1r3fly-rust
 	export DOCKER_IMAGE_NAME="${TEST_HUB#docker.io/}"
 	export INDEX="$INDEX_DIGEST" SHA="$SOURCE_SHA" TAG=v0.4.46-rc.888
@@ -273,13 +273,26 @@ FAKE
 		mv edited "$1"
 	}
 
-	SOAK_RUN_ID=889 expect_exit 4 'wrong run' bash -euo pipefail plan.sh
-	SOAK_ATTEMPT=2 expect_exit 4 'wrong attempt' bash -euo pipefail plan.sh
+	TRIGGER_RUN_ID=889 expect_exit 4 'wrong run' bash -euo pipefail plan.sh
+	TRIGGER_ATTEMPT=2 expect_exit 4 'wrong attempt' bash -euo pipefail plan.sh
+	edit_json gates/soak-run.json '.head_repository.full_name="other/repo"'
+	TRIGGER_PATH='' expect_exit 4 'manual resume with foreign soak' bash -euo pipefail plan.sh
+	cp "$GATES/soak-run.json" gates/
+	edit_json gates/soak-run.json '.head_branch="dev"'
+	TRIGGER_PATH='' expect_exit 4 'manual resume with non-master soak' bash -euo pipefail plan.sh
+	cp "$GATES/soak-run.json" gates/
 	edit_json gates/release-evidence.json '.source_sha="replaced"'
 	expect_exit 1 'changed candidate' bash -euo pipefail plan.sh
 	cp "$GATES/release-evidence.json" gates/
 	edit_json gates/verdict.json '.verdict="regress"'
+	cp "$TMP/regress-report.json" gate-report.json
 	bash -euo pipefail plan.sh
+	[[ ! -s output ]]
+	cp "$TMP/regress-ok.json" gate-report.json
+	bash -euo pipefail plan.sh
+	grep -q '^plan=' output
+	: >output
+	cp "$REPORT" gate-report.json
 	cp "$GATES/verdict.json" gates/
 	edit_json gate-report.json '(.gates[] | select(.id=="stability_soak").status)="hold"'
 	bash -euo pipefail plan.sh
@@ -304,9 +317,16 @@ FAKE
 	[[ ! -s writes ]]
 	BREAK_TAG="$OCIR_BASE:$TAG" expect_exit 1 'partial publication' bash -euo pipefail publish.sh
 	! grep -q ':rc$' writes || exit 1
+	cp "$REPORT" gate-report.json
+	: >output
+	TRIGGER_PATH=.github/workflows/oci-validation.yml TRIGGER_RUN_ID=777 TRIGGER_ATTEMPT=3 bash -euo pipefail plan.sh
+	[[ "$(cat output)" == "plan=$RC_PLAN" ]]
 	: >writes
 	bash -euo pipefail publish.sh
 	printf '%s\n' "$OCIR_BASE:$TAG" "$TEST_HUB:rc" "$OCIR_BASE:rc" | cmp - writes
+	: >output
+	TRIGGER_PATH='' TRIGGER_RUN_ID='' TRIGGER_ATTEMPT='' bash -euo pipefail plan.sh
+	[[ "$(cat output)" == "plan=$RC_PLAN" ]]
 	: >writes
 	bash -euo pipefail publish.sh
 	[[ ! -s writes ]]

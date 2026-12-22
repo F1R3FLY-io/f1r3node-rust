@@ -828,7 +828,9 @@ A run never replaces the status of a newer run. After a successful item soak, th
 
 The workflow reads the version from [node/Cargo.toml](../node/Cargo.toml) at the soaked commit. For version `0.4.46` and soak run number 506, it creates the annotated Git tag `ca-v0.4.46-rc.506`. The promotion app uses the `release-credentials` environment to create the tag and start CI.
 
-Tag CI builds the amd64 and arm64 images from the tagged source because the CA soak tests a local build. It checks the soak again before registry login. The versioned image indexes in Docker Hub and OCIR must have the same digest before CI updates either CA channel.
+Tag CI builds the amd64 and arm64 images from the tagged source because the CA soak tests a local build. Before registry login and each channel update, CI checks the current head and the successful soak that owns the gate. For an RC tag, the version must match the tagged source and the suffix must match the current soak run number. A newer successful soak supersedes the older RC even on the same commit. Manual tags of the form `ca-v<version>` have no run suffix.
+
+The versioned image indexes in Docker Hub and OCIR must have the same digest. CI copies that index by digest to `:ca-release` and `:ca-latest` in each registry. It reads back each channel and fails publication if the digest differs.
 
 Retry the failed **Tag soaked ca-release** run to reuse the same soak number. If the tag already exists at the verified commit, retry the failed tag CI job. For a missed event, a maintainer can run `just ca-tag 0.4.46-rc.506` with the corresponding version and soak number. The same publication checks apply.
 
@@ -838,7 +840,9 @@ Deploy the workflow through [CI parity](#ci-parity). Promote `dev` to `master`, 
 
 After the branches converge, dispatch Merge Recovery Soak from `master` with the canary tag in `candidate_tag` and the `weekend-60h` profile. The scheduled source soak monitors `master` and cannot create an RC. The [60h stability soak](Glossary.md#60h-stability-soak) uses the recorded OCIR image digest.
 
-[Release Promotion](../.github/workflows/release.yml) checks the run, attempt, source and [release evidence](Glossary.md#release-evidence) from the soak. With a passing verdict and successful CI, preflight and soak checks, it can publish an RC while other stable checks are pending. The protected `release-credentials` job checks the amd64 and arm64 manifests in both registries. It creates the Git tag `v<version>-rc.<soak run number>` and copies the recorded index by digest to the matching image tag. It verifies both copies before it updates `:rc`. Rerun the same Release Promotion run to recover from a partial publication. A retry cannot replace a conflicting version or roll back `:rc` to an earlier run number.
+[Release Promotion](../.github/workflows/release.yml) checks the run, attempt, source and [release evidence](Glossary.md#release-evidence) from the soak. After CI, preflight, the soak and the regression verdict gate pass, it can publish an RC while other stable checks are pending. The protected `release-credentials` job checks the amd64 and arm64 manifests in both registries. It creates the Git tag `v<version>-rc.<soak run number>` and copies the recorded index by digest to the matching image tag. It verifies both copies before it updates `:rc`.
+
+Every promotion attempt uses the candidate's recorded soak, including manual dispatches and resumes from other gates. Stable promotion requires successful RC publication in both registries. If publication stops partway through, rerun Release Promotion with the same candidate. It checks the existing copies and completes missing writes. A retry cannot replace a conflicting version or roll back `:rc` to an earlier run number.
 
 The RC job leaves `:latest` and stable tags unchanged. CI excludes the master RC tags from tag builds and excludes both RC and CA tags from branch version selection. Existing `master` push publication continues. [Stable artifact promotion](release-process.md#11-stable-promotion) still requires all release gates.
 

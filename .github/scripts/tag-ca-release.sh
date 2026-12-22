@@ -61,13 +61,18 @@ if [[ "$mode" == --auto || "$mode" == --verify ]]; then
 	[[ "$number" =~ ^[1-9][0-9]*$ ]] || exit 1
 	if [[ "$mode" == --verify ]]; then
 		[[ "$GITHUB_SHA" == "$sha" ]] || exit 1
-		exit 0
+		if [[ "$GITHUB_REF" =~ ^refs/tags/ca-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then exit 0; fi
+	else
+		[[ "$run" == "$SOAK_RUN_ID" && "$attempt" == "$SOAK_ATTEMPT" && -n "$CA_TAG_WRITE_TOKEN" ]] || exit 1
 	fi
-	[[ "$run" == "$SOAK_RUN_ID" && "$attempt" == "$SOAK_ATTEMPT" && -n "$CA_TAG_WRITE_TOKEN" ]] || exit 1
 	version="$(api "contents/node/Cargo.toml?ref=$sha" -H 'Accept: application/vnd.github.raw+json' |
 		awk -F '"' '/^\[/ { package = ($0 == "[package]") } package && /^version[[:space:]]*=/ {print $2}')"
 	[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 	tag="ca-v$version-rc.$number"
+	if [[ "$mode" == --verify ]]; then
+		[[ "$GITHUB_REF" == "refs/tags/$tag" ]] || { echo "The current soak requires $tag." >&2; exit 1; }
+		exit 0
+	fi
 else
 	tag="ca-v$mode"
 fi

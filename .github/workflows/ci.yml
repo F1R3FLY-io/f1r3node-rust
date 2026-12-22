@@ -1656,6 +1656,11 @@ jobs:
 
           publish_mutable() {
             local status
+            if [[ "$GITHUB_REF" == refs/tags/ca-v* ]]; then
+              CA_TAG_REPOSITORY="$GITHUB_REPOSITORY" bash .github/scripts/tag-ca-release.sh --verify || return 1
+              "$@"
+              return
+            fi
             status="$(branch_tip_status)" || return 1
             if [[ "$status" == stale ]]; then
               echo "Skip mutable publication because $GITHUB_SHA is not the tip of $GITHUB_REF."
@@ -1869,8 +1874,17 @@ jobs:
             docker tag "$SOURCE_ARM64" "$channel-arm64"
             publish_mutable docker push "$channel-amd64"
             publish_mutable docker push "$channel-arm64"
-            docker manifest create "$channel" --amend "$channel-amd64" "$channel-arm64"
-            publish_mutable docker manifest push "$channel"
+            if [[ "$BRANCH" == ca-release ]]; then
+              publish_mutable docker buildx imagetools create --tag "$channel" "${channel%:*}@$digest"
+              docker buildx imagetools inspect "$channel" --format '{{json .Manifest.Digest}}' |
+                jq -e --arg digest "$digest" '. == $digest' >/dev/null || {
+                  echo "::error::CA channel does not match the verified version digest."
+                  exit 1
+                }
+            else
+              docker manifest create "$channel" --amend "$channel-amd64" "$channel-arm64"
+              publish_mutable docker manifest push "$channel"
+            fi
           done
 
       - name: Report image publication result
