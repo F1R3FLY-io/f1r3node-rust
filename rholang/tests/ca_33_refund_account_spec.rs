@@ -112,6 +112,7 @@ fn without_search(costs: &[Cost]) -> Vec<(String, i64)> {
 struct Pair {
     play: RhoRuntimeImpl,
     replay: RhoRuntimeImpl,
+    left_in_space: bool,
 }
 
 struct Step {
@@ -151,7 +152,11 @@ impl Pair {
         replay.set_seal_records(true);
         let root = play.create_checkpoint().await.root;
         replay.reset(&root).await.unwrap();
-        Pair { play, replay }
+        Pair {
+            play,
+            replay,
+            left_in_space: false,
+        }
     }
 
     async fn step(&mut self, source: &str, seed: u8) -> Step {
@@ -160,6 +165,9 @@ impl Pair {
                 errors.iter().map(ToString::to_string).collect()
             };
         prepare(&self.play, seed, MembraneMeter::play(limit())).await;
+        if self.left_in_space {
+            self.play.cost.charge_storage_left_in_space();
+        }
         self.play.cost.clear_log();
         let result = self
             .play
@@ -175,6 +183,9 @@ impl Pair {
         );
 
         prepare(&self.replay, seed, MembraneMeter::replay(limit())).await;
+        if self.left_in_space {
+            self.replay.cost.charge_storage_left_in_space();
+        }
         self.replay.cost.clear_log();
         let result = replay_charged(
             &mut self.replay,
@@ -228,8 +239,11 @@ fn held(gap: usize, the_call: bool) -> String {
     )
 }
 
-async fn one_deploy(source: &str) -> Step {
+async fn one_deploy(source: &str) -> Step { one_deploy_under(source, false).await }
+
+async fn one_deploy_under(source: &str, left_in_space: bool) -> Step {
     let mut pair = Pair::new().await;
+    pair.left_in_space = left_in_space;
     let step = pair.step(source, 2).await;
     assert!(step.play.errors.is_empty(), "{:?}", step.play.errors);
     assert_eq!(step.replay_data, Ok(()), "replay uses every recorded event");
@@ -292,4 +306,22 @@ async fn the_same_holds_inside_a_continuation_that_another_deploy_fires() {
     let receive_second = fired(3, false).await;
     let answer_second = fired(3, true).await;
     the_refund_moves(&receive_second, &answer_second);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn under_the_left_in_space_rule_of_the_v6_executor_the_order_changes_nothing() {
+    for gap in [3, 6] {
+        let receive_second = one_deploy_under(&held(gap, false), true).await;
+        let answer_second = one_deploy_under(&held(gap, true), true).await;
+        for (receive, answer) in [
+            (&receive_second.play, &answer_second.play),
+            (&receive_second.replay, &answer_second.replay),
+        ] {
+            assert_eq!(receive.counter, answer.counter, "the deploy counter");
+            assert_eq!(receive.booked, answer.booked, "the work of each seal and of no seal");
+        }
+        for step in [&receive_second, &answer_second] {
+            assert_eq!(step.replay.phlo_in_all, step.play.phlo_in_all, "phlo in all");
+        }
+    }
 }

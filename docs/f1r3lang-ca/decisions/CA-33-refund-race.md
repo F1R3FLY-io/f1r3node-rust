@@ -31,9 +31,11 @@ See "On the v6 executor" below.
   the order.** The installer's seal work, its settlement debit, its wallet,
   the firing deploy's recorded cost and the work of no seal are the same in
   both orders. This is a test too.
-- **Why the two differ was not found.** On the v6 executor the refund of the
-  stored answer reached the installer's seal. In the harness it reached no
-  seal. Both run the same refund rule.
+- **Why the two differ is found.** The v6 executor turns on the storage
+  rule "left in space". With that rule the space remembers, for each datum,
+  the seal that was current when it was sent, and refunds to that seal. The
+  stored `seal` field of the datum is not used. The harness does not turn
+  the rule on. See "Where the seal is attached on the v6 path".
 - **Play and replay were not seen to take different orders on the v6
   executor.**
 - The `seal: None` line is the same on `ca-canary` at `59257ee1a`.
@@ -77,8 +79,9 @@ deploy. `--test-threads=1` makes it rare and does not remove it.
 
 ## The deterministic reproduction, in the harness
 
-`rholang/tests/ca_33_refund_account_spec.rs`, 2 tests, no feature needed.
-Both pass. They pin today's behaviour.
+`rholang/tests/ca_33_refund_account_spec.rs`, 3 tests, no feature needed.
+All pass. They pin today's behaviour. The third is described under "Where
+the seal is attached on the v6 path".
 
 Two programs of one shape. Each puts the call and the receive under one
 continuation each. A chain of local COMMs holds one of the two:
@@ -160,13 +163,53 @@ programs of the first version, and the two lists were compared.
   evaluation of 11. 42 + 11 = 53. Both come from which body was under the
   chain. The first version's programs were not of one shape.
 
-### What was not found
+### Where the seal is attached on the v6 path
 
-Why the stored answer has a payer on the v6 executor and none in the
-harness. The harness calls `evaluate` on a runtime with seal records on and
-a meter that gates every seal. The executor runs an envelope with its own
-funding. The refund rule is the same code. This is the first thing to look
-at.
+It is not attached to the datum. The executor gives the cost manager a
+second way to refund.
+
+- `EnvelopeExecutor` calls `cost.charge_storage_left_in_space()` for play
+  (`casper/src/rust/v6/executor.rs`, line 267) and for replay (line 340).
+- With that set, `ChargingRSpace::produce` and `consume` take another
+  branch (`storage/charging_rspace.rs`, `if
+  self.cost.storage_left_in_space().is_some()`). At each send it tells the
+  rule the datum's id and `seal::current()`
+  (`accounting/storage_rule.rs`, `LeftInSpace`).
+- At a COMM, `left_in_space_match` refunds a removed datum to
+  `rule.removed_datum(id)`: the seal that was current at the send. The same
+  for a removed continuation. It does not read the datum's stored `seal`
+  for the refund.
+- So the answer of a system process, sent with `seal: None`, still has a
+  payer: the seal under which the system process sent it.
+- Without the rule, `handle_comm` runs. It reads the stored `seal`, which
+  is none for such an answer. That is the harness, and any runtime that does
+  not set the rule.
+
+The rule keeps its table for one run. A datum left in the space by an
+earlier run is not in the table, and `removed_datum` gives no payer: there
+is then no refund, in either order.
+
+**Run:** the third test of `ca_33_refund_account_spec.rs` sets the rule in
+the harness. The two orders then give the same deploy counter and the same
+work for each seal and for no seal.
+
+**So CA-33 is a property of a run that does not set the left-in-space
+rule.** In this repository that is the `rholang` harness and the classic
+path. On the classic path no meter is set, so no seal is gated and both
+accounts are the deploy counter.
+
+### Two things seen with the rule on, not followed further
+
+- In the harness with the rule on, play and replay split the two refunds of
+  the COMM on `ack` differently. Play: −101 to the receive, −102 to the
+  answer. Replay: −165 and −38. The sums are the same, −203. The 64 is the
+  storage of the stored side's event.
+- If the receive and the answer had different payers, that split would move
+  64 between two seals. **It was run on the v6 executor and did not
+  happen:** one party installs the receive, another party's deploy calls the
+  system process, four rounds in two shapes. Play and replay gave the same
+  work for each seal, the same settlement and the same root. This run is not
+  in a committed test.
 
 ### The race itself on the v6 executor
 
@@ -189,8 +232,13 @@ meter gates every seal. It could not be run to the end.
 
 The post-state root and the recorded cost under the gate were not reached.
 The node calls `compute_state_gated` with no user deploys. These runs are
-not in a committed test and were not repeated with the programs of one
-shape.
+not in a committed test.
+
+**It was not repeated with the programs of one shape, because it cannot be
+made to run to the end from a test.** On the v6 genesis the user deploy
+stops before the term runs. On the other genesis the seal's wallet does not
+exist, and `charge_recorded_work` charges that wallet. A genesis that has
+both would be needed.
 
 ## What a deterministic replay refusal would need
 
@@ -227,7 +275,7 @@ On this branch, debug build.
 | --- | --- |
 | `casper --test mod ca_33`, feature on | 1 passed |
 | `casper --test mod ca_33`, feature off | 1 passed |
-| `rholang --test ca_33_refund_account_spec` | 2 passed |
+| `rholang --test ca_33_refund_account_spec` | 3 passed |
 | `rholang --test ca_30_seal_search_accounts_spec` | 1 passed, 2 failed, by design |
 
 Not run for this record: the other `casper` and `rholang` tests, the node.
