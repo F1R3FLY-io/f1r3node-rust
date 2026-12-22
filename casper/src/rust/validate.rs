@@ -104,8 +104,9 @@ pub struct Validate;
 
 /// Whether a block's justifications cite one of its parents. A parent is cited
 /// when it is the block the block justifies for its sender, or, for a sender
-/// the block does not justify, the block one of its justified blocks cites for
-/// that sender. A placeholder for a sender that never proposed cites nothing.
+/// the block does not justify, when its sender's chain leads back to the block
+/// one of its justified blocks cites for that sender. A placeholder for a
+/// sender that never proposed cites nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ParentCitation {
     Cited,
@@ -1497,23 +1498,66 @@ impl Validate {
                 unknown.get_or_insert(justification.latest_block_hash.clone());
                 continue;
             };
-            if justified
+            for inner in justified
                 .justifications
                 .iter()
-                .any(|inner| inner.validator == *sender && inner.latest_block_hash == *parent)
+                .filter(|inner| inner.validator == *sender)
             {
-                return Ok(ParentCitation::Cited);
+                match Self::sender_chain_reaches(dag, &parent_meta, &inner.latest_block_hash)? {
+                    Ok(true) => return Ok(ParentCitation::Cited),
+                    Ok(false) => {}
+                    Err(missing) => {
+                        unknown.get_or_insert(missing);
+                    }
+                }
             }
         }
         Ok(match unknown {
-            Some(hash) => {
-                ParentCitation::Unknown(hash, "justified block that may cite a parent's sender")
-            }
+            Some(hash) => ParentCitation::Unknown(hash, "block on a parent's citation path"),
             None => ParentCitation::Uncited(format!(
                 "{} is cited neither by the block nor by any block it justifies",
                 describe()
             )),
         })
+    }
+
+    /// Whether `cited` is `from` or lies on the chain `from`'s sender built to
+    /// it, following each block's justification of its sender. A placeholder
+    /// or a twin of the cited block is not on that chain. `Err` names a block
+    /// on the path this node holds no metadata for.
+    fn sender_chain_reaches(
+        dag: &KeyValueDagRepresentation,
+        from: &BlockMetadata,
+        cited: &BlockHash,
+    ) -> Result<Result<bool, BlockHash>, KvStoreError> {
+        let Some(cited_meta) = dag.lookup(cited)? else {
+            return Ok(Err(cited.clone()));
+        };
+        if cited_meta.sender != from.sender {
+            return Ok(Ok(false));
+        }
+        let mut current = from.clone();
+        loop {
+            if current.block_hash == *cited {
+                return Ok(Ok(true));
+            }
+            if current.sequence_number <= cited_meta.sequence_number {
+                return Ok(Ok(false));
+            }
+            let Some(previous) = current
+                .justifications
+                .iter()
+                .find(|j| j.validator == from.sender)
+                .map(|j| j.latest_block_hash.clone())
+            else {
+                return Ok(Ok(false));
+            };
+            match dag.lookup(&previous)? {
+                Some(meta) if meta.sender == from.sender => current = meta,
+                Some(_) => return Ok(Ok(false)),
+                None => return Ok(Err(previous)),
+            }
+        }
     }
 
     /// The main parent of `b` must be cited by its justifications
@@ -2538,11 +2582,21 @@ mod parent_citation_tests {
     }
 
     #[tokio::test]
-    async fn a_parent_newer_than_what_a_justified_block_cites_for_its_sender_is_uncited() {
+    async fn a_parent_whose_chain_reaches_what_a_justified_block_cites_for_its_sender_is_cited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.b, &f.b1)];
+        assert_eq!(
+            citation(&f, &f.a3.block_hash, &justifications),
+            ParentCitation::Cited
+        );
+    }
+
+    #[tokio::test]
+    async fn a_twin_of_what_a_justified_block_cites_for_its_sender_is_uncited() {
         let f = fixture().await;
         let justifications = [cite(&f.b, &f.b1)];
         assert!(matches!(
-            citation(&f, &f.a3.block_hash, &justifications),
+            citation(&f, &f.a2_twin.block_hash, &justifications),
             ParentCitation::Uncited(_)
         ));
     }
