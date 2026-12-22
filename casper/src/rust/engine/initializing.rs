@@ -1645,11 +1645,16 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 "LFS block download did not store the approved anchor".to_string(),
             )
         })?;
-        // Record a fresh recovery before the restored chain is visible, so a
-        // restart keeps it and no proposal goes out without it.
+        // Record the recovery before the restored chain is visible, so a
+        // restart keeps it and no proposal goes out without it. A restore
+        // while recovering keeps the recovery id its peers commit to.
         if restore_needs_recovery(block, self.signing_record.as_deref()) {
+            let recovery_id = match self.block_store.get_recovery_state()? {
+                Some(recorded) => recorded.recovery_id,
+                None => rand::random::<[u8; 32]>().to_vec().into(),
+            };
             let state = models::rust::casper::protocol::casper_message::RecoveryState {
-                recovery_id: rand::random::<[u8; 32]>().to_vec().into(),
+                recovery_id,
                 anchor_hash: block.block_hash.clone(),
             };
             self.block_store.put_recovery_state(&state)?;

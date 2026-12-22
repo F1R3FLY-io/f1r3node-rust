@@ -470,3 +470,42 @@ async fn a_validator_restoring_past_genesis_with_no_record_of_the_chain_starts_a
     }
     assert_ne!(ids[0], ids[1], "each restore starts its own recovery");
 }
+
+/// A validator that restores past genesis again before its recovery forms
+/// keeps that recovery: peers' commitments name its id, and a peer makes no
+/// new commitment to a validator while it restates a live one.
+#[tokio::test]
+async fn a_second_restore_while_recovering_keeps_the_recovery() {
+    let bootstrap = TestFixture::new().await;
+    let joiner = TestFixture::new().await;
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = Arc::new(
+        SigningRecord::open(
+            &directory.path().join("record"),
+            &joiner.validator_id.public_key.bytes,
+        )
+        .expect("record"),
+    );
+
+    restore_as_validator(&bootstrap, &joiner, block_on_genesis(&bootstrap), record.clone()).await;
+    let first = joiner
+        .block_store
+        .get_recovery_state()
+        .expect("store")
+        .expect("the first restore starts a recovery");
+
+    joiner.transport_layer.reset();
+    bootstrap.transport_layer.reset();
+    *joiner.last_approved_block.lock().unwrap() = None;
+    restore_as_validator(&bootstrap, &joiner, block_on_genesis(&bootstrap), record).await;
+    let second = joiner
+        .block_store
+        .get_recovery_state()
+        .expect("store")
+        .expect("the second restore leaves a recovery");
+
+    assert_eq!(
+        second.recovery_id, first.recovery_id,
+        "a restore while recovering keeps the recovery its peers commit to"
+    );
+}
