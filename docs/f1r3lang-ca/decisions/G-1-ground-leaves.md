@@ -553,3 +553,77 @@ what a guard does: the reducer orders thirteen kinds, a guard orders
 three. Run for `FixedPoint`; read, not run, for the other nine.
 
 The STE Check and the reference checker were not run on this section.
+
+## Collections in the stored form (step 3, 2026-12-21)
+
+Built with hand-made terms, as ruled: the pin does not carry the
+predeclared productions. On this pin a theory can declare a `List` and a
+`Set` field and the parse reaches the writer; a `Map` or `PathMap` field
+with a separator does not install.
+
+**What mettail writes, by running.** A list field is
+`[tag(^dynamic-list), elements..]` with no marker. A set field is already
+a rho set, in mettail's order, and the node above it is marked `^nog`.
+
+**A ground child.** `is_ground_child` now accepts a rho list, tuple, set,
+map or path map whose elements are all ground. An element is ground when
+it is a ground child, or a bare process: anything that is not a list, not
+a variable, has no free variable and no connective.
+
+**The final pass** (`collections_final`). It runs last: after the leaf
+rewrite in `reflect_stored_value`, after the hole rewrite when a term is
+built, after the level shift of a receive pattern, and after the leaf
+pass in the checker's three writers. It knows a collection by its label
+or constructor and reads no grammar.
+
+| In the term | Stored |
+| --- | --- |
+| `^dynamic-list(e..)` | the rho list |
+| `F1r3langTuple(first, ^dynamic-list(rest..))` | one rho tuple, `first` then `rest` |
+| `^dynamic-set(e..)`, or the rho set mettail made | the rho set from `ParSet`, rholang's order, one of each |
+| `^dynamic-map(^kv(k, v)..)`, or a rho map | the rho map from `ParMap`; a repeated key keeps the first value |
+| `^dynamic-pathmap(e..)`, `F1r3langPathMap(^dynamic-list(e..))` | the rho path map |
+| `F1r3lang<Kind>(v)` with `v` a value of that kind | `v` bare |
+| a process wrapper as an element | the process bare |
+
+A cast over a value of another kind is left as it is. A marked node that
+mettail marked `^nog` is marked `^gnd` when all its children are now
+ground children; no marker is ever lowered. The pass changes nothing in a
+term that holds no collection.
+
+**The reader.** At a child position a rho collection reads as the term
+above. Each scalar element reads under its cast, `F1r3lang` and the sort
+name, all fifteen, also when it came through a hole. An element that is
+neither a scalar, a collection nor a stored term reads as a bare
+`^process` leaf and is kept in the table. A zipper does not read.
+
+**Tests** (`f1r3lang_collections_final`, 8). Byte for byte against the
+value rholang stores for the same expression: Session B's tuple rows
+`(1,)`, `(1, 2)`, `(1, 2, 3)`, `(1, 2,)`; lists, nested; sets and maps in
+another written order, with a repeated element and a repeated key; a map
+of sets in a list. A tuple whose first element is a hole. The cast of
+each of the fifteen kinds, and a cast of the wrong kind. The path map by
+both forms. The reader's term for eight values, written back to the same
+bytes, with the price of a substitution equal to the stored length; each
+matched by the engine against itself and failing against the other
+seven; a variable binding the whole collection.
+
+**Where the node differs from the reference matcher** (Session B's cases
+at `ea570b9f`):
+
+- A set a pattern spells in another order, or with a repeated element,
+  matches: both sides are made canonical before the match.
+- A variable at an element position binds the bare value, read as the
+  literal `1`, not as `F1r3langInt(1)`. The capture is read without its
+  position. Writing it back gives the same bytes either way.
+
+**Not done.**
+
+- A hole inside a set or a map of a term that is built: the node above is
+  marked `^nog`, because the hole rewrite walks lists only. A hole in a
+  list or a tuple is walked.
+- A free variable inside the rho set mettail makes is not shifted by the
+  level shift of a receive pattern, for the same reason. Not run.
+- A zipper has no term.
+
+The STE Check and the reference checker were not run on this section.
