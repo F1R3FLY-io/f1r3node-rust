@@ -622,7 +622,10 @@ pub fn stored_value(
         ground: ground_marker(&parsed.theory, true),
         not_ground: ground_marker(&parsed.theory, false),
     };
-    Ok(rewrite.node(&reflected.pattern).0)
+    Ok(crate::rust::interpreter::f1r3lang_ground::collections_final(
+        parsed.theory.label(),
+        rewrite.node(&reflected.pattern).0,
+    ))
 }
 
 enum Standing {
@@ -876,6 +879,10 @@ pub fn receive_pattern(
         };
         rewrite.node(&reflected.pattern).0
     };
+    let pattern = crate::rust::interpreter::f1r3lang_ground::collections_final(
+        parsed.theory.label(),
+        pattern,
+    );
     Ok((pattern, variables))
 }
 
