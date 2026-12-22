@@ -155,6 +155,37 @@ pub fn term_scalar(term: &Term) -> Option<Par> {
     Some(scalar_par(instance))
 }
 
+pub fn written_terms(
+    written: &[WrittenScalar],
+) -> Result<std::collections::BTreeMap<String, Term>, String> {
+    written
+        .iter()
+        .map(|scalar| {
+            let value = written_value(&scalar.kind, &scalar.written)?;
+            let term = scalar_term(&value)
+                .ok_or_else(|| format!("`{}` is not a {}", scalar.written, scalar.kind))?;
+            Ok((scalar.slot.clone(), term))
+        })
+        .collect()
+}
+
+pub fn with_written(term: Term, written: &std::collections::BTreeMap<String, Term>) -> Term {
+    stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || match term {
+        Term::Variable(name) => match written.get(&name) {
+            Some(value) => value.clone(),
+            None => Term::Variable(name),
+        },
+        Term::Apply(label, arguments) => Term::Apply(
+            label,
+            arguments
+                .into_iter()
+                .map(|argument| with_written(argument, written))
+                .collect(),
+        ),
+        other => other,
+    })
+}
+
 #[derive(Default)]
 pub struct Processes {
     kept: std::sync::Mutex<std::collections::BTreeMap<String, Par>>,
