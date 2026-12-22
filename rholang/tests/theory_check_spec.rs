@@ -1042,23 +1042,22 @@ fn a_program_sealed_by_its_hash_holds_no_term_in_either_compile() {
 }
 
 fn conversion_used(source: &str, ty: &str, body: &str) -> ReflectionAllowance {
-    use rholang::rust::interpreter::f1r3lang_ddl::{
-        category, parse_term_template, template_ground_term, RuntimeTemplatePiece,
-    };
+    use rholang::rust::interpreter::f1r3lang_ddl::{category, RuntimeTemplatePiece};
+    use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
     let ample = ReflectionAllowance {
         work: 1 << 40,
         bytes: 1 << 40,
     };
     let language = elaborate_theory(source).expect("the theory elaborates");
     let theory = install_theory(&language).expect("the theory installs");
-    let parse = parse_term_template(
+    let parse = parse_template(
         &theory,
         category(&theory, ty).expect("the type"),
         &[RuntimeTemplatePiece::Text(body.to_string())],
         &[],
     )
     .unwrap_or_else(|error| panic!("{body}: {error}"));
-    let used = template_ground_term(&theory, &parse, &Default::default(), ample)
+    let used = template_term(&theory, &parse, &Default::default(), ample)
         .expect("the conversion")
         .1;
     ReflectionAllowance {

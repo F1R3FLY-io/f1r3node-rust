@@ -8,10 +8,11 @@ use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use rholang::rust::interpreter::external_services::ExternalServices;
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, language_content_commitment, language_tag_label,
-    parse_term_template, recorded_install_agrees, reflect_stored_value, theory_install_outcome,
-    template_ground_term, InstalledTheory, ParserImageCache, ReflectionAllowance,
+    recorded_install_agrees, reflect_stored_value, theory_install_outcome,
+    InstalledTheory, ParserImageCache, ReflectionAllowance,
     RuntimeTemplatePiece, REFUSED_ELABORATION, UNSUPPORTED_INTRINSIC_PREMISE, UNSUPPORTED_OPTIONS,
     UNSUPPORTED_TOKEN_REGEX, REFUSED_NAME_BOUND, REFUSED_NAME_INVALID, REFUSED_NAME_MISMATCH,
     REFUSED_SOURCE_NOT_UTF8, REFUSED_SOURCE_TOO_LARGE, THEORY_SOURCE_MAX_BYTES,
@@ -167,9 +168,9 @@ fn stored(runtime: &RhoRuntimeImpl, name: &str) -> Option<StoredTheory> {
 fn reflected(theory: &InstalledTheory, text: &str) -> Par {
     let elem = category(theory, "Elem").expect("Elem is a category");
     let parse =
-        parse_term_template(theory, elem, &[RuntimeTemplatePiece::Text(text.to_string())], &[])
+        parse_template(theory, elem, &[RuntimeTemplatePiece::Text(text.to_string())], &[])
             .expect("the text parses");
-    let (term, _) = template_ground_term(theory, &parse, &BTreeMap::new(), ReflectionAllowance {
+    let (term, _) = template_term(theory, &parse, &BTreeMap::new(), ReflectionAllowance {
         work: 1_000_000,
         bytes: 1_000_000,
     })

@@ -1084,10 +1084,80 @@ impl Rewrite<'_> {
                     }
                 }
             }
+            Some(
+                ExprInstance::ESetBody(_)
+                | ExprInstance::ETupleBody(_)
+                | ExprInstance::EMapBody(_)
+                | ExprInstance::EPathmapBody(_),
+            ) => self.collection(par),
             _ => (
                 par.clone(),
                 Ground::Known(crate::rust::interpreter::f1r3lang_ground::is_scalar(par)),
             ),
+        }
+    }
+
+    fn collection(&self, par: &Par) -> (Par, Ground) {
+        use models::rhoapi::expr::ExprInstance;
+        use models::rust::utils::union;
+
+        let mut built = par.clone();
+        let mut all_ground = Ground::Known(true);
+        let mut free = Vec::new();
+        let mut rewrite = |child: &mut Par| {
+            let (rewritten, ground) = self.node(child);
+            all_ground = match (std::mem::replace(&mut all_ground, Ground::Known(true)), ground) {
+                (Ground::Known(false), _) | (_, Ground::Known(false)) => Ground::Known(false),
+                (Ground::Known(true), other) | (other, Ground::Known(true)) => other,
+                (Ground::When(mut left), Ground::When(right)) => {
+                    left.extend(right);
+                    Ground::When(left)
+                }
+            };
+            free = union(std::mem::take(&mut free), rewritten.locally_free.clone());
+            *child = rewritten;
+        };
+        let in_use = matches!(self.fill, Fill::Variables { .. });
+        match built.exprs[0].expr_instance.as_mut() {
+            Some(ExprInstance::ESetBody(set)) => {
+                set.ps.iter_mut().for_each(&mut rewrite);
+                if in_use {
+                    set.locally_free = free.clone();
+                    set.connective_used = false;
+                }
+            }
+            Some(ExprInstance::ETupleBody(tuple)) => {
+                tuple.ps.iter_mut().for_each(&mut rewrite);
+                if in_use {
+                    tuple.locally_free = free.clone();
+                    tuple.connective_used = false;
+                }
+            }
+            Some(ExprInstance::EPathmapBody(map)) => {
+                map.ps.iter_mut().for_each(&mut rewrite);
+                if in_use {
+                    map.locally_free = free.clone();
+                    map.connective_used = false;
+                }
+            }
+            Some(ExprInstance::EMapBody(map)) => {
+                for pair in &mut map.kvs {
+                    pair.key.iter_mut().for_each(&mut rewrite);
+                    pair.value.iter_mut().for_each(&mut rewrite);
+                }
+                if in_use {
+                    map.locally_free = free.clone();
+                    map.connective_used = false;
+                }
+            }
+            _ => {}
+        }
+        if in_use {
+            built.locally_free = free;
+            built.connective_used = false;
+            (built, all_ground)
+        } else {
+            (built, Ground::Known(false))
         }
     }
 

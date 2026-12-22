@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 
-use mettail_grammar_core::{CategoryId, GrammarCoreV1, SourceSpan, TokenPattern};
+use mettail_grammar_core::{CategoryId, DynamicValue, GrammarCoreV1, SourceSpan, TokenPattern};
 use mettail_lalr::{Lookahead, Table};
 use mettail_lalr_driver::{DriverError, Lexer, Parse, Stopped};
 use mettail_rholang_codegen::GroundTerm;
 
 use super::f1r3lang_ddl::{
-    value_ground_term, InstalledTheory, ReflectionAllowance, RuntimeTemplateHole,
-    RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT, TERM_BODY_BYTES,
+    value_ground_term, value_ground_term_used, InstalledTheory, ReflectionAllowance,
+    ReflectionUse, RuntimeTemplateHole, RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT,
+    TERM_BODY_BYTES,
 };
 use super::f1r3lang_ground::WrittenScalar;
 use super::f1r3lang_holes::{choose_reading, HoleChoice, SortOrder};
@@ -60,6 +61,8 @@ pub fn fork_template(
 
 struct Reading {
     term: GroundTerm,
+    value: DynamicValue,
+    slots: BTreeMap<u32, String>,
     written: Vec<WrittenScalar>,
     literals: Vec<(SourceSpan, CategoryId)>,
 }
@@ -114,6 +117,69 @@ fn reached(error: &DriverError) -> u32 {
         | DriverError::HoleSort { at, .. } => at.start,
         _ => 0,
     }
+}
+
+pub struct TemplateParse {
+    value: DynamicValue,
+    slots: BTreeMap<u32, String>,
+}
+
+pub fn parse_template_readings(
+    theory: &InstalledTheory,
+    root: CategoryId,
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+) -> Result<Vec<TemplateParse>, String> {
+    let names: BTreeMap<u32, String> = holes
+        .iter()
+        .map(|hole| (hole.id, format!("h{}", hole.id)))
+        .collect();
+    let ample = ReflectionAllowance {
+        work: u64::MAX,
+        bytes: usize::MAX,
+    };
+    let (readings, _) = fork_readings(
+        theory,
+        theory.term_table()?,
+        root,
+        pieces,
+        holes,
+        &names,
+        0,
+        ample,
+        true,
+    )?;
+    Ok(readings
+        .into_iter()
+        .map(|reading| TemplateParse {
+            value: reading.value,
+            slots: reading.slots,
+        })
+        .collect())
+}
+
+pub fn parse_template(
+    theory: &InstalledTheory,
+    root: CategoryId,
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+) -> Result<TemplateParse, String> {
+    let mut readings = parse_template_readings(theory, root, pieces, holes)?;
+    match readings.len() {
+        1 => Ok(readings.remove(0)),
+        count => Err(format!("expected one parse, found {count}")),
+    }
+}
+
+pub fn template_term(
+    theory: &InstalledTheory,
+    parse: &TemplateParse,
+    names: &BTreeMap<u32, String>,
+    allowance: ReflectionAllowance,
+) -> Result<(GroundTerm, ReflectionUse), String> {
+    let mut named = names.clone();
+    named.extend(parse.slots.clone());
+    value_ground_term_used(theory, &parse.value, &named, allowance)
 }
 
 pub const SLOT: &str = "^scalar";
@@ -213,6 +279,7 @@ fn fork_readings(
                 counts.shifts += parse.shifts();
                 counts.reductions += parse.reductions();
                 let mut named = names.clone();
+                let mut slots = BTreeMap::new();
                 let mut written = Vec::new();
                 for literal in &parsed.literals {
                     let slot = if text_names {
@@ -221,6 +288,7 @@ fn fork_readings(
                         format!("{SLOT}{}", literal.slot)
                     };
                     named.insert(literal.slot, slot.clone());
+                    slots.insert(literal.slot, slot.clone());
                     written.push(WrittenScalar {
                         slot,
                         kind: literal.kind.sort_name().to_string(),
@@ -229,6 +297,8 @@ fn fork_readings(
                 }
                 terms.push(Reading {
                     term: value_ground_term(theory, &parsed.term, &named, allowance)?,
+                    value: parsed.term.clone(),
+                    slots,
                     written,
                     literals,
                 });

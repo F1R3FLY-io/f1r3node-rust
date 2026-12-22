@@ -822,18 +822,38 @@ pub fn value_ground_term(
     hole_names: &BTreeMap<u32, String>,
     allowance: ReflectionAllowance,
 ) -> Result<GroundTerm, String> {
+    value_ground_term_used(theory, value, hole_names, allowance).map(|(term, _)| term)
+}
+
+pub fn value_ground_term_used(
+    theory: &InstalledTheory,
+    value: &DynamicValue,
+    hole_names: &BTreeMap<u32, String>,
+    allowance: ReflectionAllowance,
+) -> Result<(GroundTerm, ReflectionUse), String> {
     let mut work = 0;
     let mut cancelled = || false;
     let mut budget =
         ReflectedCodecBudget::new(&mut work, allowance.work, allowance.bytes, &mut cancelled);
-    dynamic_syntax_to_ground_term_with_binders(
+    let term = dynamic_syntax_to_ground_term_with_binders(
         value,
         &theory.grammar,
         hole_names,
         &theory.binders,
         &mut budget,
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    let unused_bytes = budget.finish();
+    if super::f1r3lang_ground::holds_a_bag(&term) {
+        return Err(super::f1r3lang_ground::REFUSED_BAG.to_string());
+    }
+    Ok((
+        term,
+        ReflectionUse {
+            work,
+            bytes: allowance.bytes - unused_bytes,
+        },
+    ))
 }
 
 pub fn template_ground_term(

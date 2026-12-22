@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, parse_term_template_readings, template_bytes, template_ground_term,
-    theory_install_outcome, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
+    category, template_bytes, theory_install_outcome, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
     RuntimeTemplateHole, RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT,
 };
 use rholang::rust::interpreter::f1r3lang_forks::{
@@ -481,30 +480,10 @@ impl Theory {
             Stopped::Choice { .. } => Driver::Choice,
         }
     }
-
-    fn readings_of_today(&self, root: &str, text: &str) -> Vec<String> {
-        let pieces = [RuntimeTemplatePiece::Text(text.to_string())];
-        let root = category(&self.parser, root).expect("a sort");
-        let parses = parse_term_template_readings(&self.parser, root, &pieces, &[]);
-        if let Err(why) = &parses {
-            println!("TODAY refuses `{text}`: {why}");
-        }
-        let mut readings: Vec<String> = parses
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|parse| {
-                template_ground_term(&self.parser, parse, &BTreeMap::new(), ALLOWANCE).ok()
-            })
-            .map(|(term, _)| show(&term))
-            .collect();
-        readings.sort();
-        readings.dedup();
-        readings
-    }
 }
 
 #[test]
-fn every_theory_gives_one_parse_for_each_closed_term_and_differs_from_today_in_two() {
+fn every_theory_gives_one_parse_for_each_closed_term() {
     assert!(
         theory_install_outcome("SystemF", JUXTAPOSITION.as_bytes()).is_err(),
         "the undeclared juxtaposition is not admitted, so it has no table"
@@ -604,58 +583,32 @@ fn every_theory_gives_one_parse_for_each_closed_term_and_differs_from_today_in_t
         ),
     ];
     let mut installed: BTreeMap<&str, Theory> = BTreeMap::new();
-    let (mut terms, mut read, mut refused, mut several_today) = (0, 0, 0, 0);
-    let mut differences: Vec<String> = Vec::new();
+    let (mut terms, mut read, mut refused) = (0, 0, 0);
+    let mut once_refused: Vec<String> = Vec::new();
     for (name, source, root, texts) in &corpus {
         let theory = installed
             .entry(name)
             .or_insert_with(|| theory(name, source));
         for text in texts {
             terms += 1;
-            let today = theory.readings_of_today(root, text);
             match theory.driver(root, text) {
                 Driver::Choice => panic!("{name}:{root} `{text}` stops at a choice"),
                 Driver::One(term) => {
                     read += 1;
-                    if !today.contains(&term) {
-                        differences.push(format!(
-                            "{name}:{root} `{text}` reads {term}; today reads {today:?}"
-                        ));
-                    }
-                    if today.len() > 1 {
-                        several_today += 1;
-                        println!(
-                            "ONE-PARSE {name}:{root} `{text}`: one parse, {term}; today has {} \
-                             readings: {today:?}",
-                            today.len()
-                        );
+                    if matches!(*text, ".*?" | ".**") {
+                        once_refused.push(format!("{name}:{root} `{text}` reads {term}"));
                     }
                 }
-                Driver::Refused => {
-                    refused += 1;
-                    if !today.is_empty() {
-                        differences.push(format!(
-                            "{name}:{root} `{text}` is refused; today reads {today:?}"
-                        ));
-                    }
-                }
+                Driver::Refused => refused += 1,
             }
         }
     }
-    println!(
-        "ONE-PARSE {terms} closed terms over {} theories: {read} read with one parse, {refused} \
-         refused by both, {several_today} where today has more than one reading",
-        installed.len()
-    );
-    assert_eq!(terms, read + refused);
-    for difference in &differences {
-        println!("DIFFERS {difference}");
-    }
+    assert_eq!((installed.len(), terms, read, refused), (6, 60, 52, 8));
     assert_eq!(
-        differences,
+        once_refused,
         [
-            "RegexNullable:Pattern `.*?` reads (POptional (PStar (PAny))); today reads []",
-            "RegexNullable:Pattern `.**` reads (PStar (PStar (PAny))); today reads []",
+            "RegexNullable:Pattern `.*?` reads (POptional (PStar (PAny)))",
+            "RegexNullable:Pattern `.**` reads (PStar (PStar (PAny)))",
         ]
     );
 }

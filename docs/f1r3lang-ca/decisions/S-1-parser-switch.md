@@ -226,3 +226,60 @@ guards that compile.
 
 Not covered: arithmetic. `a + 1 < 5i32` has no known kind on its left
 and compiles.
+
+## After the orders of 22 December, 01:30
+
+**The test files are off the old parser's helpers.** Three functions in
+`f1r3lang_forks.rs` take their place and read through the driver:
+`parse_template_readings`, `parse_template` (one reading, or "expected
+one parse, found N") and `template_term` (the ground term and what the
+conversion used). They do not apply the 256-byte cap, as the old test
+helpers did not. `value_ground_term_used` in `f1r3lang_ddl.rs` is the
+conversion with its use reported; `value_ground_term`, which the fork
+calls, now goes through it, and so refuses a bag as the old conversion
+did. That refusal was missing from the switch until now.
+
+Moved: `f1r3lang_ddl_stored_value`, `f1r3lang_hole_forks`,
+`f1r3lang_holes`, `f1r3lang_oslf`, `f1r3lang_theory_install`,
+`f1r3lang_where_e2e`, `theory_check_spec`. Left: `f1r3lang_ground_leaves`
+(Session R's). The old functions stay in `f1r3lang_ddl.rs` until that
+file moves.
+
+Pins that moved with the helpers, all in `f1r3lang_ddl_stored_value.rs`:
+
+| Test | Pin | Before | Now |
+|---|---|---|---|
+| `the_smallest_allowance_on_a_theory_with_binders_and_on_nested_terms` | binders, 129 marks (work, bytes) | 4,005, 20,866 | 1,306, 4,150 |
+| same | nested chain of 129 | 4,006, 20,867 | 1,307, 4,151 |
+| same | nested spine of 130 | 4,424, 21,029 | 1,317, 4,183 |
+| `parses_that_differ_are_still_an_ambiguity` | the refusal's text | "expected one parse, found 2" | "grammar-not-admitted: the grammar is not LALR(1), with 2 conflicts: reduce-reduce conflict in state 1 on `)`, between A and B; no declaration resolves it; reduce-reduce conflict in state 1 on the end of the term, between A and B; no declaration resolves it" |
+
+The first three are the smallest conversion allowance that converts a
+term of about 130 nodes. Converting the driver's term takes about a third
+of the work and a fifth of the bytes that converting the old parser's
+parse took. The allowance constants are not changed; they are now that
+much more generous, which is also why
+`the_conversion_allowance_is_proportional_to_the_body` no longer
+exhausts at depth 40.
+
+In `f1r3lang_hole_forks.rs` the test that compared the driver with the
+old parser over 60 closed terms of 6 theories can no longer ask the old
+parser. It is renamed `every_theory_gives_one_parse_for_each_closed_term`
+and pins the driver's side alone: 52 read with one parse, 8 refused, and
+the two terms the old parser refused, `.*?` and `.**`, read as before.
+The comparison itself is recorded in `A-hole-forks.md`.
+
+**The hole rewrite walks rho collections** (from Session R).
+`Rewrite::node` in `theory_check.rs` walked stored nodes, which are
+lists. It now also walks a rho set, tuple, map (keys and values) and
+path map: each element is rewritten as a list's children are, a
+collection in a term in use is ground when all its elements are, and its
+free-variable marks are recomputed; in a second pattern of a receive the
+free variables inside are level-shifted. **Not run against a collection**:
+this branch has no theory with a collection sort that it can install and
+no test with one. Session R's `f1r3lang_collections_final` is the test.
+
+**"tag a a".** The refusal's list of what is expected is the driver's
+own list, sorted. At this branch's pin the driver still includes the end
+of the term; with Session B's correction the text follows at the pin
+move, and the pinned text in `f1r3lang_hole_forks.rs` changes then.
