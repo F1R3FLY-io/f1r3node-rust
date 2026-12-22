@@ -698,11 +698,20 @@ theory, are stored as rholang stores them, a repeated key keeping the
 first value. On trunk `1b456382` a written scalar inside a set or a map
 is refused with the same "ArityMismatch".
 
-**Open.** The reader gives a rho list as `^dynamic-list` whether it was
-a list field of the theory or a `F1r3langList` at the element sort: the
-store holds the same bytes for both and the reader reads no grammar. The
-same holds for a set and a map. A condition's template that spells a
-collection is refused by the lowering as "not a first-order term", so no
-pattern reaches the checker to disagree with it today.
+**Closed by TD-54** (ruled 2026-12-22). The reader gives a rho list as
+`^dynamic-list` whether it was a list field of the theory or a
+`F1r3langList` at the element sort: the store holds the same bytes for
+both and the reader reads no grammar. The same holds for a set and a
+map. The reader stays as built.
+
+This is safe because a where-condition whose pattern looks inside a
+collection is refused: on a typed channel, `c matches (box([X, Y]))` is
+refused at compile as not a first-order term, so no pattern that spells
+a collection reaches the checker to disagree with what the reader gave.
+Two forms are accepted: the same shape in the receive pattern, and a
+condition that names the collection as a whole, `c matches (box(XS))`.
+The refusal is debt accepted for this tranche. It is retired, with
+TD-37, when the node passes each position's sort to the reader. Session
+S pins the refusal and the two accepted forms with tests.
 
 The STE Check and the reference checker were not run on this section.
