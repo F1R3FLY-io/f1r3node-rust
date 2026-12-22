@@ -18,11 +18,12 @@ use prost::Message;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::env::Env;
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, elaborate_theory, install_theory, parse_term_template, reflect_receive_pattern,
-    reflect_stored_value, template_ground_term, FltHole, GroundTerm, InstalledTheory,
+    category, elaborate_theory, install_theory, reflect_receive_pattern, reflect_stored_value,
+    FltHole, GroundTerm, InstalledTheory,
     ReflectionAllowance, RuntimeTemplatePiece,
 };
 use rholang::rust::interpreter::f1r3lang_ddl::reflect_receive_pattern_with;
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::f1r3lang_ground::{
     element_checked, is_ground_child, is_scalar, node, scalar_par, scalar_term, term_scalar,
     formula_kind, written, written_value, FormulaKind, WrittenScalar,
@@ -259,8 +260,8 @@ fn theory(source: &str) -> InstalledTheory {
 fn parsed(theory: &InstalledTheory, sort: &str, source: &str) -> GroundTerm {
     let sort = category(theory, sort).expect("the sort is a category");
     let pieces = [RuntimeTemplatePiece::Text(source.to_string())];
-    let parse = parse_term_template(theory, sort, &pieces, &[]).expect("the term parses");
-    template_ground_term(theory, &parse, &BTreeMap::new(), GENEROUS)
+    let parse = parse_template(theory, sort, &pieces, &[]).expect("the term parses");
+    template_term(theory, &parse, &BTreeMap::new(), GENEROUS)
         .expect("the term converts")
         .0
 }
@@ -318,18 +319,16 @@ fn label_of(native: DynamicNativeRef<'_>) -> String {
 }
 
 #[test]
-fn a_literal_leaf_from_a_parse_is_written_as_the_rho_value() {
+fn a_native_label_leaf_is_no_longer_read_as_a_value() {
     let lits = theory(LITS);
     let label = lits.label();
-    let cases = [
-        (label_of(DynamicNativeRef::Boolean(true)), scalar_par(ExprInstance::GBool(true))),
-        (label_of(DynamicNativeRef::Boolean(false)), scalar_par(ExprInstance::GBool(false))),
-        (
-            label_of(DynamicNativeRef::Text("ab")),
-            scalar_par(ExprInstance::GString("ab".to_string())),
-        ),
+    let leaves = [
+        label_of(DynamicNativeRef::Boolean(true)),
+        label_of(DynamicNativeRef::Boolean(false)),
+        label_of(DynamicNativeRef::Text("ab")),
+        label_of(DynamicNativeRef::Integer(7)),
     ];
-    for (leaf, value) in cases {
+    for leaf in leaves {
         let term = GroundTerm::new(
             "Both",
             vec![
@@ -337,6 +336,32 @@ fn a_literal_leaf_from_a_parse_is_written_as_the_rho_value() {
                 GroundTerm::nullary("Off"),
             ],
         );
+        let as_mettail_writes_it = reflect_ground_term_par(&term, label);
+        assert_eq!(reflect_stored_value(&lits, &term), as_mettail_writes_it, "{leaf}");
+        assert_eq!(
+            reflect_receive_pattern(&lits, &term, &[]).expect("the pattern reflects").pattern,
+            as_mettail_writes_it,
+            "{leaf}"
+        );
+    }
+}
+
+#[test]
+fn a_literal_written_in_a_term_is_a_slot_and_is_stored_as_the_rho_value() {
+    let lits = theory(LITS);
+    let label = lits.label();
+    let sort = category(&lits, "E").expect("the sort is a category");
+    for (written, value) in [
+        ("true", scalar_par(ExprInstance::GBool(true))),
+        ("false", scalar_par(ExprInstance::GBool(false))),
+    ] {
+        let pieces = [RuntimeTemplatePiece::Text(format!("(flag({written}),off)"))];
+        let parse = parse_template(&lits, sort, &pieces, &[]).expect("the term parses");
+        assert_eq!(parse.written.len(), 1, "{written}");
+        assert_eq!(parse.written[0].kind, "Bool", "{written}");
+        assert_eq!(parse.written[0].written, written);
+        let (term, _) =
+            template_term(&lits, &parse, &BTreeMap::new(), GENEROUS).expect("the term converts");
         let expected = node(
             label,
             "Both",
@@ -345,43 +370,17 @@ fn a_literal_leaf_from_a_parse_is_written_as_the_rho_value() {
                 node(label, "Off", Vec::new()),
             ],
         );
-        assert_eq!(reflect_stored_value(&lits, &term), expected, "{leaf}");
-        assert_eq!(
-            reflect_receive_pattern(&lits, &term, &[]).expect("the pattern reflects").pattern,
-            expected,
-            "{leaf}"
-        );
-        let alone = GroundTerm::nullary(leaf.clone());
-        assert_eq!(
-            reflect_stored_value(&lits, &alone),
-            reflect_ground_term_par(&alone, label),
-            "{leaf} alone keeps its present form"
-        );
+        let stored = reflect_receive_pattern_with(&lits, &term, &[], &parse.written)
+            .expect("the slots are filled");
+        assert!(stored.hole_bindings.is_empty(), "{written}");
+        assert_eq!(stored.pattern, expected, "{written}");
 
-        let with_hole = GroundTerm::new(
-            "Both",
-            vec![
-                GroundTerm::new("Flag", vec![GroundTerm::nullary(leaf.clone())]),
-                hole("h"),
-            ],
-        );
-        let pattern = reflect_receive_pattern(&lits, &with_hole, &[FltHole::new("h")])
-            .expect("the pattern with a hole reflects")
-            .pattern;
-        let Some(ExprInstance::EListBody(list)) = pattern.exprs[0].expr_instance.as_ref() else {
-            panic!("the pattern is a list");
-        };
-        assert_eq!(list.ps[2], node(label, "Flag", vec![value]), "{leaf} beside a hole");
+        let mut wrong = parse.written.clone();
+        wrong[0].kind = "Int".to_string();
+        let refusal = reflect_receive_pattern_with(&lits, &term, &[], &wrong)
+            .expect_err("a value of another kind is refused");
+        assert!(refusal.contains(written) && refusal.contains("Int"), "{refusal}");
     }
-    let integer = GroundTerm::new(
-        "Flag",
-        vec![GroundTerm::nullary(label_of(DynamicNativeRef::Integer(7)))],
-    );
-    assert_eq!(
-        reflect_stored_value(&lits, &integer),
-        reflect_ground_term_par(&integer, label),
-        "an integer label carries no width and keeps its present form"
-    );
 }
 
 async fn run(runtime: &RhoRuntimeImpl, source: &str, seed: u8) -> Vec<String> {
@@ -1104,8 +1103,8 @@ fn a_term_that_holds_a_bag_is_refused_by_name() {
     let sort = category(&bags, "E").expect("the sort is a category");
     let convert = |source: &str| {
         let pieces = [RuntimeTemplatePiece::Text(source.to_string())];
-        let parse = parse_term_template(&bags, sort, &pieces, &[]).expect("the term parses");
-        template_ground_term(&bags, &parse, &BTreeMap::new(), GENEROUS).map(|(term, _)| term)
+        let parse = parse_template(&bags, sort, &pieces, &[])?;
+        template_term(&bags, &parse, &BTreeMap::new(), GENEROUS).map(|(term, _)| term)
     };
     assert!(convert("u").is_ok());
     let rows = convert("[u,u]").expect("a list converts");

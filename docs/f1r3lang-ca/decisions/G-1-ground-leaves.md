@@ -616,14 +616,102 @@ at `ea570b9f`):
 - A variable at an element position binds the bare value, read as the
   literal `1`, not as `F1r3langInt(1)`. The capture is read without its
   position. Writing it back gives the same bytes either way.
+  Accepted as built on 2026-12-22. A set pattern matching in any order
+  is ruled correct. A zipper is not read by the checker (TD-53).
 
-**Not done.**
+**A hole inside a set** (run on 2026-12-22,
+`f1r3lang_hole_in_a_set_spec`, for Session S). What was written here
+before, by reading, was that the hole rewrite walks lists only, so a node
+above such a set would be marked `^nog` and a free variable in it would
+not be shifted. Neither is reached. A hole inside a set is refused at
+compile, in a term that is built and in a receive pattern, also at the
+top level: "the term has no stored form with its holes: ArityMismatch {
+hole: \"x\" }". The refusal comes from mettail's reflection of a
+pattern, before the hole rewrite. Three tests state what should happen
+and fail on that refusal. A fourth, a control, passes through a real
+parse: a hole inside a list, under another receive, matched and then
+built with the hole twice, stored as the rho list and marked ground.
 
-- A hole inside a set or a map of a term that is built: the node above is
-  marked `^nog`, because the hole rewrite walks lists only. A hole in a
-  list or a tuple is walked.
-- A free variable inside the rho set mettail makes is not shifted by the
-  level shift of a receive pattern, for the same reason. Not run.
-- A zipper has no term.
+The STE Check and the reference checker were not run on this section.
+
+## The wiring on the driver (2026-12-22)
+
+On Session S's parser switch (`f1r3lang-ca/S-1-parser-switch` at
+`722467b37`, merged in), pins at mettail trunk `1b456382`.
+
+**What S had wired.** `read_template` gives the term and the driver's
+table as `WrittenScalar { slot, kind, written }`, and the theory check
+passes the table to `reflect_receive_pattern_with`. A scalar written in a
+receive pattern, or in a term with a hole, was already filled.
+
+**What this branch added.**
+
+- The term is made by `dynamic_syntax_to_ground_term_with_slots`
+  (`value_ground_term_with_slots` in `f1r3lang_ddl.rs`; the two callers
+  in Session S's `f1r3lang_forks.rs` pass the slot numbers). A scalar
+  under a binder was refused, "hole 0 is under a binder"; it is now
+  stored.
+- A term with no hole and a written scalar was written without the fill
+  and stored the wrong bytes. `built` in `theory_check.rs` now fills it.
+- The five label rules are gone. The store's writers no longer turn a
+  native label leaf into a value; only a slot becomes a value. The
+  checker's writer still writes the checker's own three literals,
+  `Bool`, `Int` and `String`, as values, since its terms hold them.
+- A scalar written in a condition's template is filled with its checker
+  term, a literal or `^scalar/<Kind>` over the hex, in place of the
+  refusal "is not built yet" (`f1r3lang_oslf.rs`).
+- The slot fill walks into a set, a map, a tuple and a path map.
+- The final pass stores `F1r3langList`, `F1r3langSet` and `F1r3langMap`
+  as the rho value, as it does the tuple and the path map. The names
+  come from `mettail_grammar_core`.
+- `f1r3lang_ground_leaves` reads terms with `parse_template` and
+  `template_term` of `f1r3lang_forks.rs`. Its test of the label rules is
+  replaced by two: a native label leaf is no longer read as a value, and
+  a literal written in a term is a slot and is stored as the value.
+  `TemplateParse` now carries the written scalars.
+
+**Tests, through real parses and deploys.**
+
+- `f1r3lang_written_scalar_spec`: for each of the fourteen kinds with a
+  written form, a closed term is stored byte for byte as the node over
+  the value rholang stores for the same text; a pattern that spells the
+  value matches it; a value of another kind is refused at the parse; the
+  value under a binder is stored.
+- `where_guard_spelled_leaf_spec`, played and replayed, the test owed
+  since TD-51: a guard `t matches (G:E`c(v)`)` fires on the equal value
+  and not on a neighbour nor on another constructor, for the fourteen
+  kinds; `0.0f64` against `-0.0f64` and `1.50p2` against `1.5p1` are
+  among the neighbours.
+- `f1r3lang_collections_parsed_spec`: Session B's four tuple rows,
+  lists, nested mixes and scalars at the element sort are stored as
+  rholang stores the same value; a list and a set field of the theory;
+  a term of the theory is not written at the element sort.
+
+**On mettail `L-6-hole-in-a-set` at `fd638a8c`** (the last commit, the
+seven pins moved): the three tests of a hole inside a set pass, with the
+match on a set pattern, the level shift under another receive, and the
+ground marker on the built term. Added there: a hole as a map key in a
+pattern binds the key, a map is built with holes as key and value and is
+marked ground, and a map of another value does not match; a set and a
+map with written scalars, at the element sort and as a field of the
+theory, are stored as rholang stores them, a repeated key keeping the
+first value. On trunk `1b456382` a written scalar inside a set or a map
+is refused with the same "ArityMismatch".
+
+**Closed by TD-54** (ruled 2026-12-22). The reader gives a rho list as
+`^dynamic-list` whether it was a list field of the theory or a
+`F1r3langList` at the element sort: the store holds the same bytes for
+both and the reader reads no grammar. The same holds for a set and a
+map. The reader stays as built.
+
+This is safe because a where-condition whose pattern looks inside a
+collection is refused: on a typed channel, `c matches (box([X, Y]))` is
+refused at compile as not a first-order term, so no pattern that spells
+a collection reaches the checker to disagree with what the reader gave.
+Two forms are accepted: the same shape in the receive pattern, and a
+condition that names the collection as a whole, `c matches (box(XS))`.
+The refusal is debt accepted for this tranche. It is retired, with
+TD-37, when the node passes each position's sort to the reader. Session
+S pins the refusal and the two accepted forms with tests.
 
 The STE Check and the reference checker were not run on this section.

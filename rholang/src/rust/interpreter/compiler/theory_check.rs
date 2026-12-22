@@ -25,7 +25,7 @@ use super::sort_check::hole_parts;
 use crate::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ddl::{
-    category, ground_marker, reflect_receive_pattern, reflect_stored_value, FltHole,
+    category, ground_marker, reflect_receive_pattern_with, reflect_stored_value, FltHole,
     FltPatternReflection, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
     RuleTable, RuntimeTemplateHole, RuntimeTemplatePiece, PARSE_LIMIT,
 };
@@ -398,6 +398,7 @@ struct Parsed {
     term: GroundTerm,
     holes: Vec<String>,
     sorts: BTreeMap<String, String>,
+    written: Vec<crate::rust::interpreter::f1r3lang_ground::WrittenScalar>,
 }
 
 /// The body as template pieces: the text between holes, and each hole by
@@ -562,6 +563,7 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         term: reading.term,
         holes,
         sorts,
+        written: reading.written,
     })
 }
 
@@ -582,8 +584,14 @@ pub fn stored_value(
         return Ok(placeholder());
     }
     let parsed = parsed(term, span)?;
-    if parsed.holes.is_empty() {
+    if parsed.holes.is_empty() && parsed.written.is_empty() {
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
+    }
+    if parsed.holes.is_empty() {
+        return Ok(crate::rust::interpreter::f1r3lang_ground::collections_final(
+            parsed.theory.label(),
+            reflected_pattern(term, span, &parsed)?.pattern,
+        ));
     }
     top_is_a_constructor(term, &parsed, 2, span)?;
     let term_bound = holes_name_what_their_sorts_allow(term, &parsed)?;
@@ -653,6 +661,18 @@ fn hole_test(theory: &InstalledTheory, sort: &str) -> Option<HoleTest> {
     }
 }
 
+pub(super) fn scalar_kind_of(theory: &str, sort: &str) -> Option<&'static str> {
+    if in_skeleton() {
+        return None;
+    }
+    let context = CONTEXT.with(|cell| cell.borrow().clone())?;
+    let installed = context.lookup.theory(theory).ok().flatten()?;
+    match standing(&installed, sort) {
+        Standing::Scalar(kind) => Some(kind),
+        _ => None,
+    }
+}
+
 fn top_is_a_constructor(
     term: &ForeignTerm<'_>,
     parsed: &Parsed,
@@ -677,7 +697,7 @@ fn top_is_a_constructor(
 }
 
 fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
-    use mettail_grammar_core::{BuiltinCarrier, Carrier, CollectionKind};
+    use mettail_grammar_core::{Carrier, CollectionKind};
 
     use crate::rust::interpreter::f1r3lang_ground::{ELEMENT_SORT, PROCESS_SORT, SCALAR_SORTS};
     if let Some(name) = SCALAR_SORTS.iter().find(|name| **name == sort) {
@@ -695,25 +715,25 @@ fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
     {
         return Standing::Collection(kind);
     }
-    let carrier = theory
+    let category = theory
         .grammar()
         .categories
         .iter()
-        .find(|category| category.name == sort)
-        .map(|category| &category.carrier);
-    match carrier {
-        Some(Carrier::Builtin(BuiltinCarrier::Boolean)) => Standing::Scalar("Bool"),
-        Some(Carrier::Builtin(BuiltinCarrier::String)) => Standing::Scalar("String"),
-        Some(Carrier::Builtin(BuiltinCarrier::Bytes)) => Standing::Scalar("ByteArray"),
-        Some(Carrier::Collection(collection)) => match collection.kind {
-            CollectionKind::List => Standing::Collection("List"),
-            CollectionKind::Set => Standing::Collection("Set"),
-            CollectionKind::Map => Standing::Collection("Map"),
-            CollectionKind::PathMap => Standing::Collection("PathMap"),
-            CollectionKind::Bag => Standing::OtherGround,
+        .find(|category| category.name == sort);
+    match category {
+        Some(category) => match (category.scalar, &category.carrier) {
+            (Some(kind), _) => Standing::Scalar(kind.sort_name()),
+            (None, Carrier::Collection(collection)) => match collection.kind {
+                CollectionKind::List => Standing::Collection("List"),
+                CollectionKind::Set => Standing::Collection("Set"),
+                CollectionKind::Map => Standing::Collection("Map"),
+                CollectionKind::PathMap => Standing::Collection("PathMap"),
+                CollectionKind::Bag => Standing::OtherGround,
+            },
+            (None, Carrier::Builtin(_)) => Standing::OtherGround,
+            _ => Standing::OfTheTheory,
         },
-        Some(Carrier::Builtin(_)) => Standing::OtherGround,
-        _ => Standing::OfTheTheory,
+        None => Standing::OfTheTheory,
     }
 }
 
@@ -896,7 +916,8 @@ fn reflected_pattern(
 ) -> Result<FltPatternReflection, InterpreterError> {
     let holes: Vec<FltHole> = parsed.holes.iter().map(FltHole::new).collect();
     let reflected =
-        reflect_receive_pattern(&parsed.theory, &parsed.term, &holes).map_err(|why| {
+        reflect_receive_pattern_with(&parsed.theory, &parsed.term, &holes, &parsed.written)
+            .map_err(|why| {
             error(
                 term.selector.name,
                 term.ty.path,
@@ -1076,10 +1097,80 @@ impl Rewrite<'_> {
                     }
                 }
             }
+            Some(
+                ExprInstance::ESetBody(_)
+                | ExprInstance::ETupleBody(_)
+                | ExprInstance::EMapBody(_)
+                | ExprInstance::EPathmapBody(_),
+            ) => self.collection(par),
             _ => (
                 par.clone(),
                 Ground::Known(crate::rust::interpreter::f1r3lang_ground::is_scalar(par)),
             ),
+        }
+    }
+
+    fn collection(&self, par: &Par) -> (Par, Ground) {
+        use models::rhoapi::expr::ExprInstance;
+        use models::rust::utils::union;
+
+        let mut built = par.clone();
+        let mut all_ground = Ground::Known(true);
+        let mut free = Vec::new();
+        let mut rewrite = |child: &mut Par| {
+            let (rewritten, ground) = self.node(child);
+            all_ground = match (std::mem::replace(&mut all_ground, Ground::Known(true)), ground) {
+                (Ground::Known(false), _) | (_, Ground::Known(false)) => Ground::Known(false),
+                (Ground::Known(true), other) | (other, Ground::Known(true)) => other,
+                (Ground::When(mut left), Ground::When(right)) => {
+                    left.extend(right);
+                    Ground::When(left)
+                }
+            };
+            free = union(std::mem::take(&mut free), rewritten.locally_free.clone());
+            *child = rewritten;
+        };
+        let in_use = matches!(self.fill, Fill::Variables { .. });
+        match built.exprs[0].expr_instance.as_mut() {
+            Some(ExprInstance::ESetBody(set)) => {
+                set.ps.iter_mut().for_each(&mut rewrite);
+                if in_use {
+                    set.locally_free = free.clone();
+                    set.connective_used = false;
+                }
+            }
+            Some(ExprInstance::ETupleBody(tuple)) => {
+                tuple.ps.iter_mut().for_each(&mut rewrite);
+                if in_use {
+                    tuple.locally_free = free.clone();
+                    tuple.connective_used = false;
+                }
+            }
+            Some(ExprInstance::EPathmapBody(map)) => {
+                map.ps.iter_mut().for_each(&mut rewrite);
+                if in_use {
+                    map.locally_free = free.clone();
+                    map.connective_used = false;
+                }
+            }
+            Some(ExprInstance::EMapBody(map)) => {
+                for pair in &mut map.kvs {
+                    pair.key.iter_mut().for_each(&mut rewrite);
+                    pair.value.iter_mut().for_each(&mut rewrite);
+                }
+                if in_use {
+                    map.locally_free = free.clone();
+                    map.connective_used = false;
+                }
+            }
+            _ => {}
+        }
+        if in_use {
+            built.locally_free = free;
+            built.connective_used = false;
+            (built, all_ground)
+        } else {
+            (built, Ground::Known(false))
         }
     }
 

@@ -52,7 +52,8 @@ use mettail_prattail::runtime_backend::{
 };
 use mettail_prattail::wpda_owned::backend::SharedWpdaRuntimeFactory;
 use mettail_rholang_codegen::{
-    dynamic_syntax_to_ground_term_with_binders, reflect_flt_pattern, reflect_ground_term_par,
+    dynamic_syntax_to_ground_term_with_binders, dynamic_syntax_to_ground_term_with_slots,
+    reflect_flt_pattern, reflect_ground_term_par,
     BinderScope, BinderTable, ReflectedCodecBudget,
 };
 use models::rhoapi::Par;
@@ -88,9 +89,17 @@ pub struct InstalledTheory {
     grammar: GrammarCoreV1,
     binders: BinderTable,
     label: String,
+    term_table: std::sync::OnceLock<Result<mettail_lalr::Table, String>>,
 }
 
 impl InstalledTheory {
+    pub fn term_table(&self) -> Result<&mettail_lalr::Table, String> {
+        self.term_table
+            .get_or_init(|| grammar_table(&self.grammar))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -187,6 +196,7 @@ fn install_grammar(
         grammar,
         binders,
         label,
+        term_table: std::sync::OnceLock::new(),
     })
 }
 
@@ -360,8 +370,12 @@ pub fn ground_sorts_respected(theory: &RhoValue, grammar: &GrammarCoreV1) -> Res
 }
 
 pub fn grammar_admission(grammar: &GrammarCoreV1) -> Result<(), String> {
+    grammar_table(grammar).map(|_| ())
+}
+
+fn grammar_table(grammar: &GrammarCoreV1) -> Result<mettail_lalr::Table, String> {
     match mettail_lalr::build(grammar) {
-        Ok(_) => Ok(()),
+        Ok(built) => Ok(built.table),
         Err(mettail_lalr::Refusal::Conflicts(conflicts)) => {
             let shown: Vec<String> = conflicts
                 .iter()
@@ -755,24 +769,6 @@ pub fn parse_term_template(
     }
 }
 
-/// For tests only. The caller chooses the limits and no cap on the body
-/// applies, so it must never be called from a deploy path.
-pub fn parse_for_limit_tests(
-    theory: &InstalledTheory,
-    category: CategoryId,
-    pieces: &[RuntimeTemplatePiece],
-    holes: &[RuntimeTemplateHole],
-    (items, nodes, returned): (u32, u32, u32),
-) -> Result<Vec<WeightedParse>, String> {
-    let policy = RuntimePolicy {
-        max_parse_items: items,
-        max_forest_nodes: nodes,
-        max_semantic_results: returned,
-        ..RuntimePolicy::default()
-    };
-    parse_within(theory, category, pieces, holes, template_bytes(pieces), policy)
-}
-
 // The parser backend can return one parse more than once: the same
 // constructors, spans, holes and weight. Such parses count as one. The
 // signature below is what two parses must share to be the same parse; a
@@ -821,6 +817,57 @@ fn parse_signature(parse: &WeightedParse) -> Option<Vec<String>> {
     }
 }
 
+pub fn value_ground_term(
+    theory: &InstalledTheory,
+    value: &DynamicValue,
+    hole_names: &BTreeMap<u32, String>,
+    allowance: ReflectionAllowance,
+) -> Result<GroundTerm, String> {
+    value_ground_term_used(theory, value, hole_names, allowance).map(|(term, _)| term)
+}
+
+pub fn value_ground_term_used(
+    theory: &InstalledTheory,
+    value: &DynamicValue,
+    hole_names: &BTreeMap<u32, String>,
+    allowance: ReflectionAllowance,
+) -> Result<(GroundTerm, ReflectionUse), String> {
+    value_ground_term_with_slots(theory, value, hole_names, &BTreeSet::new(), allowance)
+}
+
+pub fn value_ground_term_with_slots(
+    theory: &InstalledTheory,
+    value: &DynamicValue,
+    hole_names: &BTreeMap<u32, String>,
+    slots: &BTreeSet<u32>,
+    allowance: ReflectionAllowance,
+) -> Result<(GroundTerm, ReflectionUse), String> {
+    let mut work = 0;
+    let mut cancelled = || false;
+    let mut budget =
+        ReflectedCodecBudget::new(&mut work, allowance.work, allowance.bytes, &mut cancelled);
+    let term = dynamic_syntax_to_ground_term_with_slots(
+        value,
+        &theory.grammar,
+        hole_names,
+        &theory.binders,
+        slots,
+        &mut budget,
+    )
+    .map_err(|error| error.to_string())?;
+    let unused_bytes = budget.finish();
+    if super::f1r3lang_ground::holds_a_bag(&term) {
+        return Err(super::f1r3lang_ground::REFUSED_BAG.to_string());
+    }
+    Ok((
+        term,
+        ReflectionUse {
+            work,
+            bytes: allowance.bytes - unused_bytes,
+        },
+    ))
+}
+
 pub fn template_ground_term(
     theory: &InstalledTheory,
     parse: &WeightedParse,
@@ -862,10 +909,7 @@ pub fn ground_marker(theory: &InstalledTheory, is_ground: bool) -> Par {
 pub fn reflect_stored_value(theory: &InstalledTheory, term: &GroundTerm) -> Par {
     super::f1r3lang_ground::collections_final(
         &theory.label,
-        super::f1r3lang_ground::scalar_leaves(
-            &theory.label,
-            reflect_ground_term_par(term, &theory.label),
-        ),
+        reflect_ground_term_par(term, &theory.label),
     )
 }
 
@@ -885,9 +929,8 @@ pub fn reflect_receive_pattern_with(
 ) -> Result<FltPatternReflection, String> {
     let mut all: Vec<FltHole> = holes.to_vec();
     all.extend(written.iter().map(|scalar| FltHole::new(scalar.slot.clone())));
-    let mut reflected =
+    let reflected =
         reflect_flt_pattern(term, &all, &theory.label).map_err(|error| format!("{error:?}"))?;
-    reflected.pattern = super::f1r3lang_ground::scalar_leaves(&theory.label, reflected.pattern);
     super::f1r3lang_ground::fill_written(&theory.label, reflected, written)
 }
 
