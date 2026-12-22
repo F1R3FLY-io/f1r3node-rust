@@ -6,7 +6,7 @@ use mettail_lalr_driver::{DriverError, Lexer, Parse, Stopped};
 use mettail_rholang_codegen::GroundTerm;
 
 use super::f1r3lang_ddl::{
-    value_ground_term, value_ground_term_used, InstalledTheory, ReflectionAllowance,
+    value_ground_term_with_slots, InstalledTheory, ReflectionAllowance,
     ReflectionUse, RuntimeTemplateHole, RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT,
     TERM_BODY_BYTES,
 };
@@ -122,6 +122,7 @@ fn reached(error: &DriverError) -> u32 {
 pub struct TemplateParse {
     value: DynamicValue,
     slots: BTreeMap<u32, String>,
+    pub written: Vec<WrittenScalar>,
 }
 
 pub fn parse_template_readings(
@@ -154,6 +155,7 @@ pub fn parse_template_readings(
         .map(|reading| TemplateParse {
             value: reading.value,
             slots: reading.slots,
+            written: reading.written,
         })
         .collect())
 }
@@ -179,7 +181,13 @@ pub fn template_term(
 ) -> Result<(GroundTerm, ReflectionUse), String> {
     let mut named = names.clone();
     named.extend(parse.slots.clone());
-    value_ground_term_used(theory, &parse.value, &named, allowance)
+    value_ground_term_with_slots(
+        theory,
+        &parse.value,
+        &named,
+        &parse.slots.keys().copied().collect(),
+        allowance,
+    )
 }
 
 pub const SLOT: &str = "^scalar";
@@ -296,7 +304,14 @@ fn fork_readings(
                     });
                 }
                 terms.push(Reading {
-                    term: value_ground_term(theory, &parsed.term, &named, allowance)?,
+                    term: value_ground_term_with_slots(
+                        theory,
+                        &parsed.term,
+                        &named,
+                        &slots.keys().copied().collect(),
+                        allowance,
+                    )?
+                    .0,
                     value: parsed.term.clone(),
                     slots,
                     written,

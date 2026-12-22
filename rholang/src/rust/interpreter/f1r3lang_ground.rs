@@ -9,7 +9,7 @@ use models::rhoapi::var::VarInstance;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{
-    EList, EMethod, EPathMap, ETuple, Expr, GBigRational, GFixedPoint, KeyValuePair, Par,
+    EList, EMethod, EPathMap, ETuple, Expr, KeyValuePair, Par,
 };
 use models::rust::par_map::ParMap;
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
@@ -155,6 +155,37 @@ pub fn term_scalar(term: &Term) -> Option<Par> {
     Some(scalar_par(instance))
 }
 
+pub fn written_terms(
+    written: &[WrittenScalar],
+) -> Result<std::collections::BTreeMap<String, Term>, String> {
+    written
+        .iter()
+        .map(|scalar| {
+            let value = written_value(&scalar.kind, &scalar.written)?;
+            let term = scalar_term(&value)
+                .ok_or_else(|| format!("`{}` is not a {}", scalar.written, scalar.kind))?;
+            Ok((scalar.slot.clone(), term))
+        })
+        .collect()
+}
+
+pub fn with_written(term: Term, written: &std::collections::BTreeMap<String, Term>) -> Term {
+    stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || match term {
+        Term::Variable(name) => match written.get(&name) {
+            Some(value) => value.clone(),
+            None => Term::Variable(name),
+        },
+        Term::Apply(label, arguments) => Term::Apply(
+            label,
+            arguments
+                .into_iter()
+                .map(|argument| with_written(argument, written))
+                .collect(),
+        ),
+        other => other,
+    })
+}
+
 #[derive(Default)]
 pub struct Processes {
     kept: std::sync::Mutex<std::collections::BTreeMap<String, Par>>,
@@ -261,8 +292,9 @@ pub const SET_LABEL: &str = "^dynamic-set";
 pub const MAP_LABEL: &str = "^dynamic-map";
 pub const MAP_ENTRY_LABEL: &str = "^kv";
 pub const PATH_MAP_LABEL: &str = "^dynamic-pathmap";
-pub const TUPLE_CONSTRUCTOR: &str = "F1r3langTuple";
-pub const PATH_MAP_CONSTRUCTOR: &str = "F1r3langPathMap";
+pub use mettail_grammar_core::{
+    LIST_CONSTRUCTOR, MAP_CONSTRUCTOR, PATH_MAP_CONSTRUCTOR, SET_CONSTRUCTOR, TUPLE_CONSTRUCTOR,
+};
 pub const CAST_PREFIX: &str = "F1r3lang";
 
 pub fn cast_constructor(sort: &str) -> String {
@@ -564,6 +596,31 @@ fn final_node(label: &str, par: &Par, list: &EList, constructor: &str) -> Option
                 }
             }
         }
+        LIST_CONSTRUCTOR => {
+            if let [only] = children.as_slice() {
+                if list_elements(only).is_some() {
+                    return Some(only.clone());
+                }
+            }
+        }
+        SET_CONSTRUCTOR => {
+            if let [only] = children.as_slice() {
+                match rho_collection(only) {
+                    Some(RhoCollection::Set(_)) => return Some(only.clone()),
+                    Some(RhoCollection::List(elements)) => {
+                        return Some(set_par(par, elements.to_vec(), None))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        MAP_CONSTRUCTOR => {
+            if let [only] = children.as_slice() {
+                if matches!(rho_collection(only), Some(RhoCollection::Map(_))) {
+                    return Some(only.clone());
+                }
+            }
+        }
         _ => {
             if let (Some(sort), [value]) = (cast_sort(constructor), children.as_slice()) {
                 if scalar(value).and_then(sort_of) == Some(sort) {
@@ -700,7 +757,7 @@ fn tag_of(par: &Par) -> Option<String> {
     }
 }
 
-fn leaf_scalar(label: &str, par: &Par) -> Option<Par> {
+fn checker_literal(label: &str, par: &Par) -> Option<Par> {
     let ExprInstance::EListBody(list) = only_expr(par)? else {
         return None;
     };
@@ -722,83 +779,24 @@ fn leaf_scalar(label: &str, par: &Par) -> Option<Par> {
     let instance = match &value {
         DynamicValue::Boolean(value) => ExprInstance::GBool(*value),
         DynamicValue::Text(text) => ExprInstance::GString(text.clone()),
-        DynamicValue::BigInt(bytes) => ExprInstance::GBigInt(bytes.clone()),
-        DynamicValue::BigRat {
-            numerator,
-            denominator,
-        } => ExprInstance::GBigRat(GBigRational {
-            numerator: numerator.clone(),
-            denominator: denominator.clone(),
-        }),
-        DynamicValue::FixedPoint { unscaled, scale } => ExprInstance::GFixedPoint(GFixedPoint {
-            unscaled: unscaled.clone(),
-            scale: *scale,
-        }),
+        DynamicValue::Integer(value) => ExprInstance::GInt(i64::try_from(*value).ok()?),
         _ => return None,
     };
     Some(scalar_par(instance))
 }
 
-fn with_scalar_leaves(label: &str, par: &Par) -> Option<Par> {
-    stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || {
-        let ExprInstance::EListBody(list) = only_expr(par)? else {
-            return None;
-        };
-        let mut changed: Option<Vec<Par>> = None;
-        for (index, element) in list.ps.iter().enumerate() {
-            let replaced =
-                leaf_scalar(label, element).or_else(|| with_scalar_leaves(label, element));
-            if let Some(replaced) = replaced {
-                changed.get_or_insert_with(|| list.ps.clone())[index] = replaced;
-            }
-        }
-        let elements = changed?;
-        let mut rewritten = par.clone();
-        if let Some(ExprInstance::EListBody(list)) = rewritten.exprs[0].expr_instance.as_mut() {
-            list.ps = elements;
-        }
-        Some(rewritten)
-    })
-}
-
 fn leaf_text(label: &str, par: &Par) -> Option<String> {
     match only_expr(par)? {
         ExprInstance::GString(text) => Some(text.clone()),
-        _ => match only_expr(&leaf_scalar(label, par)?)? {
+        _ => match only_expr(&checker_literal(label, par)?)? {
             ExprInstance::GString(text) => Some(text.clone()),
             _ => None,
         },
     }
 }
 
-fn leaf_integer(label: &str, par: &Par) -> Option<Par> {
-    let ExprInstance::EListBody(list) = only_expr(par)? else {
-        return None;
-    };
-    let [head] = list.ps.as_slice() else {
-        return None;
-    };
-    if list.remainder.is_some() {
-        return None;
-    }
-    let tag = tag_of(head)?;
-    let (theory, constructor) = parse_reflected_tag(&tag)?;
-    if theory != label {
-        return None;
-    }
-    let mut work = 0;
-    let mut cancelled = || false;
-    let mut budget = ReflectedCodecBudget::new(&mut work, LEAF_WORK, LEAF_BYTES, &mut cancelled);
-    match decode_dynamic_native_label(constructor, &mut budget).ok()?? {
-        DynamicValue::Integer(value) => {
-            Some(scalar_par(ExprInstance::GInt(i64::try_from(value).ok()?)))
-        }
-        _ => None,
-    }
-}
-
 fn leaf_value(label: &str, par: &Par, processes: Option<&Processes>) -> Option<Par> {
-    if let Some(value) = leaf_scalar(label, par).or_else(|| leaf_integer(label, par)) {
+    if let Some(value) = checker_literal(label, par) {
         return Some(value);
     }
     let ExprInstance::EListBody(list) = only_expr(par)? else {
@@ -848,9 +846,6 @@ pub fn value_leaves(label: &str, par: Par, processes: Option<&Processes>) -> Par
     with_value_leaves(label, &par, processes).unwrap_or(par)
 }
 
-pub fn scalar_leaves(label: &str, par: Par) -> Par {
-    with_scalar_leaves(label, &par).unwrap_or(par)
-}
 
 pub fn sort_of(instance: &ExprInstance) -> Option<&'static str> {
     Some(match instance {
@@ -1046,7 +1041,55 @@ impl SlotFill<'_> {
                     ground,
                 }
             }
+            Some(ExprInstance::ESetBody(set)) => {
+                let (elements, has_hole, ground) = self.walk_all(set.ps.iter());
+                self.collection(set_par(par, elements, set.remainder.clone()), has_hole, ground)
+            }
+            Some(ExprInstance::ETupleBody(tuple)) => {
+                let (elements, has_hole, ground) = self.walk_all(tuple.ps.iter());
+                self.collection(tuple_par(par, elements), has_hole, ground)
+            }
+            Some(ExprInstance::EPathmapBody(path_map)) if path_map.remainder.is_none() => {
+                let (elements, has_hole, ground) = self.walk_all(path_map.ps.iter());
+                self.collection(path_map_par(par, elements), has_hole, ground)
+            }
+            Some(ExprInstance::EMapBody(map))
+                if map.kvs.iter().all(|entry| entry.key.is_some() && entry.value.is_some()) =>
+            {
+                let (elements, has_hole, ground) = self.walk_all(
+                    map.kvs
+                        .iter()
+                        .flat_map(|entry| entry.key.iter().chain(entry.value.iter())),
+                );
+                let mut elements = elements.into_iter();
+                let mut entries = Vec::with_capacity(map.kvs.len());
+                while let (Some(key), Some(value)) = (elements.next(), elements.next()) {
+                    entries.push((key, value));
+                }
+                self.collection(map_par(par, entries, map.remainder.clone()), has_hole, ground)
+            }
             _ => unchanged(is_scalar(par)),
+        }
+    }
+
+    fn walk_all<'p>(&self, elements: impl Iterator<Item = &'p Par>) -> (Vec<Par>, bool, bool) {
+        let mut walked = Vec::new();
+        let mut has_hole = false;
+        let mut ground = true;
+        for element in elements {
+            let element = self.walk(element);
+            has_hole |= element.has_hole;
+            ground &= element.ground;
+            walked.push(element.par);
+        }
+        (walked, has_hole, ground)
+    }
+
+    fn collection(&self, par: Par, has_hole: bool, ground: bool) -> Filled {
+        Filled {
+            par,
+            has_hole,
+            ground: ground && !has_hole,
         }
     }
 }
