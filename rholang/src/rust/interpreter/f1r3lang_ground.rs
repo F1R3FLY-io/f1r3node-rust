@@ -9,7 +9,7 @@ use models::rhoapi::var::VarInstance;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{
-    EList, EMethod, EPathMap, ETuple, Expr, GBigRational, GFixedPoint, KeyValuePair, Par,
+    EList, EMethod, EPathMap, ETuple, Expr, KeyValuePair, Par,
 };
 use models::rust::par_map::ParMap;
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
@@ -700,7 +700,7 @@ fn tag_of(par: &Par) -> Option<String> {
     }
 }
 
-fn leaf_scalar(label: &str, par: &Par) -> Option<Par> {
+fn checker_literal(label: &str, par: &Par) -> Option<Par> {
     let ExprInstance::EListBody(list) = only_expr(par)? else {
         return None;
     };
@@ -722,83 +722,24 @@ fn leaf_scalar(label: &str, par: &Par) -> Option<Par> {
     let instance = match &value {
         DynamicValue::Boolean(value) => ExprInstance::GBool(*value),
         DynamicValue::Text(text) => ExprInstance::GString(text.clone()),
-        DynamicValue::BigInt(bytes) => ExprInstance::GBigInt(bytes.clone()),
-        DynamicValue::BigRat {
-            numerator,
-            denominator,
-        } => ExprInstance::GBigRat(GBigRational {
-            numerator: numerator.clone(),
-            denominator: denominator.clone(),
-        }),
-        DynamicValue::FixedPoint { unscaled, scale } => ExprInstance::GFixedPoint(GFixedPoint {
-            unscaled: unscaled.clone(),
-            scale: *scale,
-        }),
+        DynamicValue::Integer(value) => ExprInstance::GInt(i64::try_from(*value).ok()?),
         _ => return None,
     };
     Some(scalar_par(instance))
 }
 
-fn with_scalar_leaves(label: &str, par: &Par) -> Option<Par> {
-    stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || {
-        let ExprInstance::EListBody(list) = only_expr(par)? else {
-            return None;
-        };
-        let mut changed: Option<Vec<Par>> = None;
-        for (index, element) in list.ps.iter().enumerate() {
-            let replaced =
-                leaf_scalar(label, element).or_else(|| with_scalar_leaves(label, element));
-            if let Some(replaced) = replaced {
-                changed.get_or_insert_with(|| list.ps.clone())[index] = replaced;
-            }
-        }
-        let elements = changed?;
-        let mut rewritten = par.clone();
-        if let Some(ExprInstance::EListBody(list)) = rewritten.exprs[0].expr_instance.as_mut() {
-            list.ps = elements;
-        }
-        Some(rewritten)
-    })
-}
-
 fn leaf_text(label: &str, par: &Par) -> Option<String> {
     match only_expr(par)? {
         ExprInstance::GString(text) => Some(text.clone()),
-        _ => match only_expr(&leaf_scalar(label, par)?)? {
+        _ => match only_expr(&checker_literal(label, par)?)? {
             ExprInstance::GString(text) => Some(text.clone()),
             _ => None,
         },
     }
 }
 
-fn leaf_integer(label: &str, par: &Par) -> Option<Par> {
-    let ExprInstance::EListBody(list) = only_expr(par)? else {
-        return None;
-    };
-    let [head] = list.ps.as_slice() else {
-        return None;
-    };
-    if list.remainder.is_some() {
-        return None;
-    }
-    let tag = tag_of(head)?;
-    let (theory, constructor) = parse_reflected_tag(&tag)?;
-    if theory != label {
-        return None;
-    }
-    let mut work = 0;
-    let mut cancelled = || false;
-    let mut budget = ReflectedCodecBudget::new(&mut work, LEAF_WORK, LEAF_BYTES, &mut cancelled);
-    match decode_dynamic_native_label(constructor, &mut budget).ok()?? {
-        DynamicValue::Integer(value) => {
-            Some(scalar_par(ExprInstance::GInt(i64::try_from(value).ok()?)))
-        }
-        _ => None,
-    }
-}
-
 fn leaf_value(label: &str, par: &Par, processes: Option<&Processes>) -> Option<Par> {
-    if let Some(value) = leaf_scalar(label, par).or_else(|| leaf_integer(label, par)) {
+    if let Some(value) = checker_literal(label, par) {
         return Some(value);
     }
     let ExprInstance::EListBody(list) = only_expr(par)? else {
@@ -848,9 +789,6 @@ pub fn value_leaves(label: &str, par: Par, processes: Option<&Processes>) -> Par
     with_value_leaves(label, &par, processes).unwrap_or(par)
 }
 
-pub fn scalar_leaves(label: &str, par: Par) -> Par {
-    with_scalar_leaves(label, &par).unwrap_or(par)
-}
 
 pub fn sort_of(instance: &ExprInstance) -> Option<&'static str> {
     Some(match instance {

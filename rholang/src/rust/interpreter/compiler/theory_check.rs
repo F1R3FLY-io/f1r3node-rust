@@ -584,8 +584,14 @@ pub fn stored_value(
         return Ok(placeholder());
     }
     let parsed = parsed(term, span)?;
-    if parsed.holes.is_empty() {
+    if parsed.holes.is_empty() && parsed.written.is_empty() {
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
+    }
+    if parsed.holes.is_empty() {
+        return Ok(crate::rust::interpreter::f1r3lang_ground::collections_final(
+            parsed.theory.label(),
+            reflected_pattern(term, span, &parsed)?.pattern,
+        ));
     }
     top_is_a_constructor(term, &parsed, 2, span)?;
     let term_bound = holes_name_what_their_sorts_allow(term, &parsed)?;
