@@ -330,22 +330,12 @@ refused!(td41_signed_with_space_not_literal, "", "Int", "- 7", "B: the sign rule
 // ---- a scalar under a binder (gate B, R) -----------------------------------
 // A number inside a binder's body survives: a small lambda theory with an Int
 // position stores the GInt that is written under the binder.
-#[test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "B,R: a scalar under a binder stores the same bytes as through a hole"]
-fn s_scalar_under_binder() {
-    let types = "";
-    let src = format!(
-        "Theory T() {{\n  Types {{ Val; }}\n  Exports {{ Val; }}\n  Terms {{\n    \
-         Lam . ^x.b:[Int -> Val] |- \"lam\" x \".\" b : Val;\n  }}\n}}\n"
-    );
-    let _ = types;
-    let theory = install_theory(&elaborate_theory(&src).expect("lambda-with-Int elaborates"))
-        .expect("installs");
-    let cat = category(&theory, "Val").expect("Val");
-    let pieces = [RuntimeTemplatePiece::Text("lam x . 7".to_string())];
-    let parse = parse_template(&theory, cat, &pieces, &[]).expect("lam x . 7 parses");
-    let (term, _) = template_term(&theory, &parse, &BTreeMap::new(), GENEROUS).expect("grounds");
-    let par = reflect_stored_value(&theory, &term);
+async fn s_scalar_under_binder() {
+    let src = "Theory T() { Types { E; } Exports { E; } \
+               Terms { Lam . ^x.b:[Int -> E] |- \"lam\" x \".\" b : E; } }";
+    let par = reflect_in_deploy(src, "lam x . 7").await.expect("lam x . 7 stores");
     assert!(has(&par, &|i| matches!(i, ExprInstance::GInt(_))), "the number under the binder survives: {par:?}");
 }
 
@@ -470,43 +460,72 @@ fn reflect_in(theory_src: &str, text: &str) -> Result<Par, String> {
     Ok(reflect_stored_value(&theory, &term))
 }
 
-fn ints_in(theory_src: &str, text: &str) -> Vec<i64> {
-    gints(&reflect_in(theory_src, text).unwrap_or_else(|e| panic!("`{text}`: {e}")))
+fn theory_name(src: &str) -> String {
+    src.split("Theory ")
+        .nth(1)
+        .and_then(|s| s.split(['(', ' ', '\n', '\t']).next())
+        .unwrap_or("T")
+        .to_string()
+}
+
+// Deploy path for a whole theory term: install the theory, send the term on a
+// typed channel, return the stored term (value as the node makes it).
+async fn reflect_in_deploy(theory_src: &str, text: &str) -> Result<Par, String> {
+    let name = theory_name(theory_src);
+    let p = GuardPair::new().await;
+    let ins = run_src(&p.play, &install_deploy(&name, theory_src), 1).await;
+    if !ins.is_empty() {
+        return Err(format!("install: {ins:?}"));
+    }
+    let before = stored_pars(&p.play).await;
+    let errs = run_src(&p.play, &format!("new s : {name} in {{ s!({name}:E`{text}`) }}"), 2).await;
+    if !errs.is_empty() {
+        return Err(format!("send: {errs:?}"));
+    }
+    let after = stored_pars(&p.play).await;
+    match after.difference(&before).next() {
+        Some(bytes) => Ok(Par::decode(bytes.as_slice()).expect("stored term decodes")),
+        None => Err("no new term stored".to_string()),
+    }
+}
+
+async fn ints_in(theory_src: &str, text: &str) -> Vec<i64> {
+    gints(&reflect_in_deploy(theory_src, text).await.unwrap_or_else(|e| panic!("`{text}`: {e}")))
 }
 
 // Infix minus: `7-1`, `7 -1`, `7 - 1` all subtract — the operand `1` is a
 // positive literal, the `-` is Sub.
-#[test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "B: the sign rule (TD-41), infix subtract"]
-fn td41_infix_subtracts() {
+async fn td41_infix_subtracts() {
     for text in ["7-1", "7 -1", "7 - 1"] {
-        let ints = ints_in(LITS, text);
+        let ints = ints_in(LITS, text).await;
         assert!(ints.contains(&7) && ints.contains(&1) && !ints.contains(&-1), "`{text}` -> {ints:?}");
     }
 }
 
 // Infix minus with grouping: `7 (-1)` gives the literal -1.
-#[test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "B: the sign rule (TD-41), grouped negative literal"]
-fn td41_infix_grouped_negative_literal() {
-    assert!(ints_in(LITS, "7 (-1)").contains(&-1));
+async fn td41_infix_grouped_negative_literal() {
+    assert!(ints_in(LITS, "7 (-1)").await.contains(&-1));
 }
 
 // `int(-7)` is the literal -7 (the token carries the sign).
-#[test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "B: the sign rule (TD-41), int(-7) is the literal"]
-fn td41_int_literal_negative() {
-    assert!(ints_in(LITS, "int(-7)").contains(&-7));
+async fn td41_int_literal_negative() {
+    assert!(ints_in(LITS, "int(-7)").await.contains(&-7));
 }
 
 // Prefix minus: `-7` and `(-7)` are the operator applied to 7 (operand
 // positive); `int(-7)` is the literal.
-#[test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "B: the sign rule (TD-41), prefix operator vs literal"]
-fn td41_prefix_operator_vs_literal() {
-    assert!(ints_in(NEG, "-7").contains(&7) && !ints_in(NEG, "-7").contains(&-7), "-7");
-    assert!(ints_in(NEG, "(-7)").contains(&7) && !ints_in(NEG, "(-7)").contains(&-7), "(-7)");
-    assert!(ints_in(NEG, "int(-7)").contains(&-7), "int(-7)");
+async fn td41_prefix_operator_vs_literal() {
+    assert!(ints_in(NEG, "-7").await.contains(&7) && !ints_in(NEG, "-7").await.contains(&-7), "-7");
+    assert!(ints_in(NEG, "(-7)").await.contains(&7) && !ints_in(NEG, "(-7)").await.contains(&-7), "(-7)");
+    assert!(ints_in(NEG, "int(-7)").await.contains(&-7), "int(-7)");
 }
 
 // A theory declares its own grouping parentheses (Meredith, 21 Dec 16:06). A
