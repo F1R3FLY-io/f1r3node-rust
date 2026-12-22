@@ -292,8 +292,9 @@ pub const SET_LABEL: &str = "^dynamic-set";
 pub const MAP_LABEL: &str = "^dynamic-map";
 pub const MAP_ENTRY_LABEL: &str = "^kv";
 pub const PATH_MAP_LABEL: &str = "^dynamic-pathmap";
-pub const TUPLE_CONSTRUCTOR: &str = "F1r3langTuple";
-pub const PATH_MAP_CONSTRUCTOR: &str = "F1r3langPathMap";
+pub use mettail_grammar_core::{
+    LIST_CONSTRUCTOR, MAP_CONSTRUCTOR, PATH_MAP_CONSTRUCTOR, SET_CONSTRUCTOR, TUPLE_CONSTRUCTOR,
+};
 pub const CAST_PREFIX: &str = "F1r3lang";
 
 pub fn cast_constructor(sort: &str) -> String {
@@ -592,6 +593,31 @@ fn final_node(label: &str, par: &Par, list: &EList, constructor: &str) -> Option
             if let [only] = children.as_slice() {
                 if let Some(elements) = list_elements(only) {
                     return Some(path_map_par(par, elements.to_vec()));
+                }
+            }
+        }
+        LIST_CONSTRUCTOR => {
+            if let [only] = children.as_slice() {
+                if list_elements(only).is_some() {
+                    return Some(only.clone());
+                }
+            }
+        }
+        SET_CONSTRUCTOR => {
+            if let [only] = children.as_slice() {
+                match rho_collection(only) {
+                    Some(RhoCollection::Set(_)) => return Some(only.clone()),
+                    Some(RhoCollection::List(elements)) => {
+                        return Some(set_par(par, elements.to_vec(), None))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        MAP_CONSTRUCTOR => {
+            if let [only] = children.as_slice() {
+                if matches!(rho_collection(only), Some(RhoCollection::Map(_))) {
+                    return Some(only.clone());
                 }
             }
         }
