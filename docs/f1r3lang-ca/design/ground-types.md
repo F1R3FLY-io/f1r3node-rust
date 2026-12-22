@@ -106,13 +106,21 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
     evaluation), not from the order.
   - Nothing is fixed. A failure by exactly 88 at that assertion in the
     harness is noted and not chased.
-- **TD-52, what a guard evaluates.** Arithmetic in an expression guard is
-  Int only; on another kind the guard does not hold. `++` never holds.
-  No method call evaluates. Each of these is at charge 0 and with no
-  error: the guard simply does not hold. It is inherited, the same on
-  integration at `1bd3114c9`. What to do about it is with Meredith.
-  (Session Q's log, `CA-32-guard-comparison.md`, and the manager's
-  message of 22 December; run by Q, not by me.)
+- **TD-52, what a guard evaluates** (ruled by Meredith, 22 December,
+  06:51; it replaces TD-52 as it stood). In this tranche the guard gets
+  the reducer's binary operators, arithmetic on every numeric kind and
+  `++` on lists and strings, through the evaluator's meter at the
+  reducer's charge (Session Q, `f1r3lang-ca/G-6-guard-operators`). A
+  guard holding an operation the evaluator still cannot perform, a
+  method call, is refused at compile by name (Session S). Method calls
+  in a guard remain as debt. The acceptance test is Meredith's example:
+
+      for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { P }
+
+  What it replaces, for the record: before this, arithmetic in a guard
+  was Int only, `++` never held and no method call evaluated, each at
+  charge 0 with no error; inherited, the same on integration at
+  `1bd3114c9`.
 - **TD-53, the zipper.** The checker does not read a zipper. It has no
   sort and no constructor among the predeclared ones and no term in the
   stored form; it reaches a term only through a hole at the element
