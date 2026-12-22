@@ -184,3 +184,30 @@ async fn operands_of_two_scales_or_two_kinds_and_a_zero_divisor_give_no_value() 
     })
     .await;
 }
+
+const SAME_COLLECTION: [(&str, &str); 7] = [
+    (r#"{"a": 1, "a": 2}"#, r#"{"a": 1}"#),
+    (r#"{"a": 2, "a": 1}"#, r#"{"a": 2}"#),
+    (r#"{"a": 1}.union({"a": 2})"#, r#"{"a": 2}"#),
+    (r#"{"b": 1, "a": 2}"#, r#"{"a": 2, "b": 1}"#),
+    ("Set(2, 1, 2)", "Set(1, 2)"),
+    ("Set(2, 1)", "Set(1, 2)"),
+    ("Set(1).union(Set(2, 1))", "Set(1, 2)"),
+];
+
+#[tokio::test]
+async fn a_written_map_keeps_the_first_value_of_a_repeated_key_and_a_set_one_of_each_element() {
+    with_runtime("ground-collections-", |runtime| async move {
+        let mut seed = 5000u16;
+        for (left, right) in SAME_COLLECTION {
+            seed += 2;
+            let left_bytes = stored(&runtime, left, seed).await.expect(left);
+            let right_bytes = stored(&runtime, right, seed + 1).await.expect(right);
+            assert_eq!(left_bytes, right_bytes, "{left} and {right}");
+        }
+        let one = stored(&runtime, r#"{"a": 1}"#, 6000).await.unwrap();
+        let two = stored(&runtime, r#"{"a": 2}"#, 6001).await.unwrap();
+        assert_ne!(one, two);
+    })
+    .await
+}

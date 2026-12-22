@@ -25,9 +25,15 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 use rholang::rust::interpreter::f1r3lang_ddl::reflect_receive_pattern_with;
 use rholang::rust::interpreter::f1r3lang_ground::{
     element_checked, is_ground_child, is_scalar, node, scalar_par, scalar_term, term_scalar,
-    written, written_value, WrittenScalar, ELEMENT_GROUND_METHOD,
+    formula_kind, written, written_value, FormulaKind, WrittenScalar,
 };
-use rholang::rust::interpreter::f1r3lang_oslf::stored_term;
+use mettail_oslf_image::{CostSchedule, Engine, Literal, Matching};
+use rholang::rust::interpreter::f1r3lang_ground::{
+    holds_a_bag, leaf_term, process_wrapper, scalar, sort_of, written_with, Processes, PROCESS_LABEL, REFUSED_BAG,
+};
+use rholang::rust::interpreter::f1r3lang_oslf::{
+    reflect_term, stored_term, stored_term_with, NodeEngine, NodeSchedule,
+};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::RhoString;
 use rholang::rust::interpreter::test_utils::resources::with_runtime;
@@ -232,7 +238,7 @@ fn the_element_check_is_a_call_around_the_holes_variable_with_its_free_variables
     let Some(ExprInstance::EMethodBody(call)) = expr.expr_instance.as_ref() else {
         panic!("a method call");
     };
-    assert_eq!(call.method_name, ELEMENT_GROUND_METHOD);
+    assert_eq!(call.method_name, rholang::rust::interpreter::element_ground::METHOD);
     assert_eq!(call.method_name, "^elementGround");
     assert_eq!(call.target.as_ref(), Some(&variable));
     assert!(call.arguments.is_empty());
@@ -877,4 +883,234 @@ async fn stored_under(runtime: &RhoRuntimeImpl, label: &str) -> Vec<Par> {
         .flat_map(|datum| datum.a.pars)
         .filter(|par| theory_label_in(par).as_deref() == Some(label))
         .collect()
+}
+
+#[test]
+fn the_kind_of_a_value_in_a_formula_is_its_sort_and_for_a_fixed_point_its_scale() {
+    let kind = |text: &str, sort: &str| formula_kind(&written_value(sort, text).unwrap());
+    let plain = |sort| Some(FormulaKind { sort, scale: None });
+    let scaled = |scale| Some(FormulaKind { sort: "FixedPoint", scale: Some(scale) });
+    assert_eq!(kind("42", "Int"), plain("Int"));
+    assert_eq!(kind("42i32", "Int32"), plain("Int32"));
+    assert_eq!(kind("1.5f64", "Float64"), plain("Float64"));
+    assert_eq!(kind("1.5p1", "FixedPoint"), scaled(1));
+    assert_eq!(kind("1.50p2", "FixedPoint"), scaled(2));
+    assert_eq!(kind("-7.5p1", "FixedPoint"), scaled(1));
+    assert_ne!(kind("1.5p1", "FixedPoint"), kind("1.50p2", "FixedPoint"));
+    assert_ne!(kind("42", "Int"), kind("42i32", "Int32"));
+    assert_eq!(scaled(2).unwrap().to_string(), "FixedPoint of scale 2");
+    assert_eq!(plain("Int").unwrap().to_string(), "Int");
+    assert_eq!(formula_kind(&Par::default()), None);
+}
+
+fn apply(label: &str, arguments: Vec<Term>) -> Term {
+    Term::Apply(label.to_string(), arguments)
+}
+
+fn text(value: &str) -> Term {
+    Term::Literal(Literal::String(value.to_string()))
+}
+
+#[test]
+fn each_of_the_twelve_kinds_reads_as_its_label_over_the_hex_of_its_stored_bytes() {
+    let mut labels = Vec::new();
+    for (name, value) in scalars() {
+        let term = scalar_term(&value).unwrap_or_else(|| panic!("{name} reads"));
+        match scalar(&value).unwrap() {
+            ExprInstance::GBool(_) | ExprInstance::GInt(_) | ExprInstance::GString(_) => {
+                assert!(matches!(term, Term::Literal(_)), "{name}");
+            }
+            instance => {
+                let kind = sort_of(instance).unwrap();
+                assert_eq!(
+                    term,
+                    apply(&format!("^scalar/{kind}"), vec![text(&hex(&value))]),
+                    "{name}"
+                );
+                labels.push(kind);
+            }
+        }
+        assert_eq!(term_scalar(&term), Some(value), "{name}");
+    }
+    labels.sort_unstable();
+    labels.dedup();
+    assert_eq!(
+        labels,
+        [
+            "BigInt", "BigRat", "ByteArray", "FixedPoint", "Float32", "Float64", "Int32",
+            "UInt16", "UInt32", "UInt64", "UInt8", "Uri"
+        ]
+    );
+
+    let read = |instance: ExprInstance| scalar_term(&scalar_par(instance)).unwrap();
+    assert_eq!(
+        read(ExprInstance::GInt32(42)),
+        apply("^scalar/Int32", vec![text("2a03c0022a")])
+    );
+    assert_ne!(read(ExprInstance::GInt(42)), read(ExprInstance::GInt32(42)));
+    assert_ne!(read(ExprInstance::GUint8(42)), read(ExprInstance::GUint16(42)));
+    assert_ne!(
+        read(ExprInstance::GDouble(0.0f64.to_bits())),
+        read(ExprInstance::GDouble((-0.0f64).to_bits()))
+    );
+    assert_eq!(
+        read(ExprInstance::GDouble((-0.0f64).to_bits())),
+        apply("^scalar/Float64", vec![text("2a0a91020000000000000080")])
+    );
+
+    let refused = [
+        apply("^scalar/UInt8", vec![text("2a03c0022a")]),
+        apply("^scalar/Int32", vec![text("2A03C0022A")]),
+        apply("^scalar/Int32", vec![text("2a03c0022a00")]),
+        apply("^scalar/Int32", vec![text("zz")]),
+        apply("^scalar/Int32", vec![]),
+        apply("^scalar/Int32", vec![text("2a03c0022a"), text("2a03c0022a")]),
+        apply("^scalar/Bool", vec![text(&hex(&scalar_par(ExprInstance::GBool(true))))]),
+        apply("^scalar/Int", vec![text(&hex(&scalar_par(ExprInstance::GInt(42))))]),
+        apply("^scalar/Nothing", vec![text("2a03c0022a")]),
+    ];
+    for term in refused {
+        assert_eq!(term_scalar(&term), None, "{term}");
+        assert_eq!(written(LABEL, &apply("Lit", vec![term.clone()])), None, "{term}");
+    }
+}
+
+#[test]
+fn the_engine_matches_a_leaf_of_each_kind_on_the_equal_value_and_on_no_other() {
+    let processes = Processes::default();
+    let engine = NodeEngine { label: LABEL, processes: &processes };
+    let schedule = NodeSchedule { label: LABEL, processes: &processes };
+    let mut values = scalars();
+    values.push(("zero", scalar_par(ExprInstance::GDouble(0.0f64.to_bits()))));
+    values.push(("minus zero", scalar_par(ExprInstance::GDouble((-0.0f64).to_bits()))));
+    values.push(("42", scalar_par(ExprInstance::GInt(42))));
+    values.push(("42i32", scalar_par(ExprInstance::GInt32(42))));
+    values.push(("42u8", scalar_par(ExprInstance::GUint8(42))));
+    let stored: Vec<Par> = values
+        .iter()
+        .map(|(_, value)| node(LABEL, "Lit", vec![value.clone()]))
+        .collect();
+    let (mut matched, mut failed) = (0, 0);
+    for (index, (name, value)) in values.iter().enumerate() {
+        let leaf = scalar_term(value).unwrap();
+        let pattern = apply("Lit", vec![leaf.clone()]);
+        for (other, (other_name, _)) in values.iter().enumerate() {
+            let subject = stored_term(LABEL, &stored[other]).unwrap();
+            let mut bindings = Vec::new();
+            let (answer, _) = engine.match_term(&pattern, &subject, &mut bindings, 1 << 20);
+            if other == index {
+                assert_eq!(answer, Matching::Matched, "{name}");
+                matched += 1;
+            } else {
+                assert_eq!(answer, Matching::Failed, "{name} against {other_name}");
+                failed += 1;
+            }
+        }
+
+        let subject = stored_term(LABEL, &stored[index]).unwrap();
+        assert_eq!(reflect_term(LABEL, &subject), Some(stored[index].clone()), "{name}");
+        let mut bindings = Vec::new();
+        let open = apply("Lit", vec![Term::Variable("x".to_string())]);
+        let (answer, _) = engine.match_term(&open, &subject, &mut bindings, 1 << 20);
+        assert_eq!(answer, Matching::Matched, "{name}");
+        assert_eq!(bindings, vec![("x".to_string(), leaf.clone())], "{name}");
+
+        let reduct = engine
+            .substitute(&apply("Row", vec![Term::Variable("x".to_string()), open.clone()]), &bindings)
+            .unwrap_or_else(|| panic!("{name} is substituted"));
+        assert_eq!(reduct, apply("Row", vec![leaf.clone(), subject.clone()]), "{name}");
+        let row = node(LABEL, "Row", vec![value.clone(), stored[index].clone()]);
+        assert_eq!(schedule.substitution(&reduct), row.encoded_len() as u64, "{name}");
+        assert_eq!(
+            engine.substitute(&Term::Variable("x".to_string()), &bindings),
+            Some(leaf),
+            "{name}"
+        );
+    }
+    assert_eq!((matched, failed), (values.len(), values.len() * (values.len() - 1)));
+}
+
+#[test]
+fn a_process_leaf_reads_as_the_hash_of_its_bytes_and_is_written_back_from_the_table() {
+    let process = |text: &str| {
+        Par::default().with_sends(vec![models::rhoapi::Send {
+            chan: Some(scalar_par(ExprInstance::GString(text.to_string()))),
+            data: vec![scalar_par(ExprInstance::GInt(7))],
+            ..Default::default()
+        }])
+    };
+    let one = process("one");
+    let stored = node(LABEL, "Run", vec![process_wrapper(LABEL, one.clone())]);
+    assert_eq!(elements_of(&stored)[1], ground_marker_tag_par(LABEL, true));
+
+    let processes = Processes::default();
+    let read = stored_term_with(LABEL, &stored, &processes).expect("the term reads");
+    let hash = blake3::hash(&one.encode_to_vec()).to_hex().to_string();
+    assert_eq!(hash.len(), 64);
+    assert_eq!(read, apply("Run", vec![apply(PROCESS_LABEL, vec![text(&hash)])]));
+    assert_eq!(processes.len(), 1);
+    assert_eq!(processes.kept(&hash), Some(one.clone()));
+    assert_eq!(
+        leaf_term(LABEL, &process_wrapper(LABEL, one.clone()), &processes),
+        Some(apply(PROCESS_LABEL, vec![text(&hash)]))
+    );
+    assert_eq!(processes.len(), 1);
+
+    assert_eq!(written_with(LABEL, &read, Some(&processes)), Some(stored.clone()));
+    assert_eq!(written(LABEL, &read), None);
+    assert_eq!(written_with(LABEL, &read, Some(&Processes::default())), None);
+    assert_eq!(stored_term(LABEL, &stored), Some(read.clone()));
+
+    let engine = NodeEngine { label: LABEL, processes: &processes };
+    let schedule = NodeSchedule { label: LABEL, processes: &processes };
+    let mut bindings = Vec::new();
+    assert_eq!(engine.match_term(&read, &read, &mut bindings, 1 << 20).0, Matching::Matched);
+    let other = node(LABEL, "Run", vec![process_wrapper(LABEL, process("other"))]);
+    let other = stored_term_with(LABEL, &other, &processes).expect("the other term reads");
+    assert_eq!(processes.len(), 2);
+    assert_eq!(engine.match_term(&read, &other, &mut bindings, 1 << 20).0, Matching::Failed);
+
+    let open = apply("Run", vec![Term::Variable("p".to_string())]);
+    assert_eq!(engine.match_term(&open, &read, &mut bindings, 1 << 20).0, Matching::Matched);
+    assert_eq!(bindings, vec![("p".to_string(), apply(PROCESS_LABEL, vec![text(&hash)]))]);
+    let reduct = engine.substitute(&open, &bindings).expect("the process is substituted");
+    assert_eq!(reduct, read);
+    assert_eq!(schedule.substitution(&reduct), stored.encoded_len() as u64);
+
+    let unknown = Processes::default();
+    let blind = NodeEngine { label: LABEL, processes: &unknown };
+    assert_eq!(blind.match_term(&read, &read, &mut Vec::new(), 1 << 20).0, Matching::Matched);
+    assert_eq!(blind.match_term(&read, &other, &mut Vec::new(), 1 << 20).0, Matching::Failed);
+}
+
+const BAGS: &str = r#"
+Theory Bags() {
+  Types { E; }
+  Exports { E; }
+  Terms {
+    Unit . |- "u" : E;
+    Many . es:HashBag(E) |- "{" es.*sep(",") "}" : E;
+    Rows . es:List(E) |- "[" es.*sep(",") "]" : E;
+  }
+}
+"#;
+
+#[test]
+fn a_term_that_holds_a_bag_is_refused_by_name() {
+    let bags = match elaborate_theory(BAGS).and_then(|language| install_theory(&language)) {
+        Ok(theory) => theory,
+        Err(refusal) => panic!("the theory installs: {refusal}"),
+    };
+    let sort = category(&bags, "E").expect("the sort is a category");
+    let convert = |source: &str| {
+        let pieces = [RuntimeTemplatePiece::Text(source.to_string())];
+        let parse = parse_term_template(&bags, sort, &pieces, &[]).expect("the term parses");
+        template_ground_term(&bags, &parse, &BTreeMap::new(), GENEROUS).map(|(term, _)| term)
+    };
+    assert!(convert("u").is_ok());
+    let rows = convert("[u,u]").expect("a list converts");
+    assert!(!holds_a_bag(&rows));
+    assert_eq!(convert("{u,u}"), Err(REFUSED_BAG.to_string()));
+    assert_eq!(convert("[u,{u}]"), Err(REFUSED_BAG.to_string()));
+    assert_eq!(convert("{}"), Err(REFUSED_BAG.to_string()));
 }
