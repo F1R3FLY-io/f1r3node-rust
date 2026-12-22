@@ -50,7 +50,7 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
 - **CA-33, the refund of a system process's answer depends on which
   side arrives second, in the test harness.** (Session Q's corrected
   record, `CA-33-refund-race.md` on `f1r3lang-ca/F-ca-33-refund-race` at
-  `66edeef6`; read by me, run by Q. It replaces Q's first version, which
+  `8e580257`; read by me, run by Q. It replaces Q's first version, which
   this note followed for a few hours.)
   - **The mechanism.** A system process sends its answer with no seal.
     Its storage is charged to the seal that is current, and the stored
@@ -70,13 +70,21 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
     the install process's answer: play and replay took different orders
     inside the install deploy. It is not tests disturbing each other, as
     I first guessed.
-  - **On the v6 executor no order-dependence was found.** With two
-    programs of one shape, the installer's work, settlement debit and
-    wallet, the firing deploy's recorded cost and the work of no seal
-    are the same in both orders. The 53 phlo of Q's first version came
-    from comparing two programs of different shape (42 of substitution
-    and 11 of one variable evaluation), not from the order. Why the
-    harness and the v6 executor differ was not found.
+  - **On the v6 executor there is no order-dependence, and the reason
+    is found** (Q's record at `8e580257`). The v6 executor sets the
+    storage rule "left in space" on play and on replay. With it the
+    space remembers, for each datum, the seal that was current when it
+    was sent, and refunds a removed datum to that seal; it does not read
+    the datum's stored seal. So the installer's work, settlement debit
+    and wallet, the firing deploy's recorded cost and the work of no
+    seal are the same in both orders. The harness and the classic path
+    do not set the rule. With the rule set in the harness, both orders
+    agree. So CA-33 is a property of a run that does not set the rule:
+    the `rholang` harness, and the classic path, where no seal is gated
+    and both accounts are the deploy counter.
+  - The 53 phlo of Q's first version came from comparing two programs of
+    different shape (42 of substitution and 11 of one variable
+    evaluation), not from the order.
   - Nothing is fixed. A failure by exactly 88 at that assertion in the
     harness is noted and not chased.
 - **TD-52, what a guard evaluates.** Arithmetic in an expression guard is
