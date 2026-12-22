@@ -31,16 +31,16 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
   parenthesised element, a block and the unit value are refused; a
   collection may end with its separator, as rholang's may.
 
-- **TD-47, a comparison has one kind on both sides.** No casting in this
-  phase; the obvious castings come in the next. For a formula a
-  FixedPoint's scale is part of its kind (section 11a).
-- **TD-48, a comparison's operands.** A literal or a variable bound to a
-  scalar, and the variable is a capture of the receive only. No
-  arithmetic.
-- **TD-49, ordering.** An ordering comparator on a kind rholang does not
-  order is refused by name.
-- **TD-51, a comparison that errors at run time.** The guard does not
-  hold (section 11a).
+- **TD-47, a comparison has one kind on both sides** (ruled 14:39; a
+  FixedPoint's scale is part of its kind, 14:48). Awaiting word on
+  whether it stands under the 16:42 ruling (section 11a).
+- **TD-48, rewritten at 16:42.** A ScalarFormula is the existing rholang
+  expression guard; mixing it with a term test stays refused. The
+  no-arithmetic rule is withdrawn.
+- **TD-49, ordering** (ruled 14:39). An ordering comparator on a kind
+  rholang does not order is refused by name. Awaiting word, as TD-47.
+- **TD-51, a comparison that errors at run time** (ruled 14:48). The guard
+  does not hold. Awaiting word, as TD-47.
 
 ## 1. The rulings this note is written to
 
@@ -480,27 +480,29 @@ with a minus over that sort.
 
 ## 11a. A scalar comparison in a where-condition
 
-Ruled by Meredith on 21 December (14:39 and 14:48), as relayed by the
-manager. I have not seen the manager's text of the ScalarFormula reading;
-this is the relayed summary, and it is no longer provisional.
+Ruled by Meredith on 21 December, 16:42, as relayed by the manager. It
+replaces what this section said earlier the same day (rulings of 14:39 and
+14:48).
 
-- **Operands.** Each side is a literal or a variable bound to a scalar.
-  The variable is a capture of the receive, nothing else. There is no
-  arithmetic (TD-48).
-- **Kinds.** Both sides have the same kind. Nothing is cast (TD-47).
-  A FixedPoint's scale is part of its kind here: two literals of
-  different scales are refused at compile by name, as mixed kinds are.
-  Session S owns that refusal and its text.
-- **Meaning.** Rholang's meaning for the kind, evaluated by the node.
-- **Ordering.** An ordering comparator on a kind rholang does not order
-  is refused by name (TD-49).
-- **Charge.** By rholang's schedule, by the seal, by arrival.
-- **An error at run time** (TD-51). A guard whose comparison errors does
-  not hold: the COMM does not fire, the datum stays, the deploy does not
-  fail. Play and replay must agree, as for an undecided guard. The case
-  that reaches this today is a bound FixedPoint of another scale
-  arriving. The checker keeps a distinct cause for it, so a trace can
-  tell it from false; Session B proposes that text.
+- **A ScalarFormula is the existing rholang expression guard.** It is not
+  a new kind of condition. Rholang's evaluator gives it its meaning and
+  its charge.
+- **It is not mixed with a term test.** A where-condition that has both
+  stays refused (TD-48, rewritten).
+- **The no-arithmetic rule is withdrawn.** What the expression may hold is
+  what rholang's expression guard may hold.
+
+**What I was not told, and so do not state as settled:** whether TD-47
+(one kind on both sides, a FixedPoint's scale part of its kind), TD-49
+(an ordering comparator refused on a kind rholang does not order) and
+TD-51 (a guard whose comparison errors does not hold) stand as ruled, or
+are now whatever rholang's own guard does. They are kept in the debt list
+above as ruled at 14:39 and 14:48, marked as awaiting this.
+
+**What it leaves over in mettail.** The checker has a comparison of its
+own (`Condition::Compare`, Session B's L-5, on trunk). Under this ruling
+the node does not need it for a ScalarFormula. Whether it stays is not
+decided; nothing in the node calls it.
 
 This does not change section 11: a structural test still compares two
 float leaves by their stored bits.
@@ -540,11 +542,13 @@ Additional, from the rulings of 21 December and from S's log:
    terms were written with such parentheses now needs a production for
    them, for example `Group . t:Term |- "(" t ")" : Term;`.
 
-   **Open with Meredith.** As ruled, that production is a constructor
-   like any other: `(t)` and `t` are different stored terms unless the
-   theory adds an equation, where the old parser made them one term. The
-   manager's recommendation is a marked grouping production that leaves
-   no node. Not ruled.
+   **Ruled at 16:42:** the production is marked as grouping and leaves
+   no node, so `(t)` stores as `t`, as the old parser had it. The mark is
+   the word `grouping` after the result sort (proposed form):
+   `Group . t:Term |- "(" t ")" : Term grouping;`. The stored theory holds
+   `"grouping": true` on that production. Built on mettail
+   `f1r3lang-ca/G-8-grouping`; the driver's dropping of the node is
+   Session B's.
 
 ## 12. What was run and what was read
 
