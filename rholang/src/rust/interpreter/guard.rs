@@ -4,7 +4,9 @@ use models::rhoapi::{
     ListParWithRandom, Par, TaggedContinuation,
 };
 use prost::Message;
-use rho_pure_eval::{Collections, Env as PureEnv, EvalError, Meter, Stopped, Work};
+use rho_pure_eval::{
+    Collections, Env as PureEnv, EvalError, Meter, Order, Ordered, Stopped, Work,
+};
 use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardVerdict, GuardWork};
 
 use super::accounting::costs::{
@@ -15,6 +17,8 @@ use super::accounting::costs::{
 use super::accounting::membrane::MembraneMeter;
 use super::accounting::rev_stack::seal::{SealKind, SealRecord};
 use super::accounting::_cost;
+use super::comparison::{self, Comparator};
+use super::errors::InterpreterError;
 use super::storage::charging_rspace::is_reissue;
 use super::accounting::rev_stack::region::signature_owner_among;
 use super::accounting::rev_stack::seal;
@@ -207,6 +211,63 @@ impl Meter for Schedule {
     }
 
     fn collections(&self) -> Collections { self.collections }
+
+    fn ordered(
+        &mut self,
+        order: Order,
+        left: &ExprInstance,
+        right: &ExprInstance,
+    ) -> Result<Ordered, Stopped> {
+        if self.collections == Collections::PassThrough {
+            return Ok(Ordered::NotProvided);
+        }
+        let mut stopped = false;
+        let compared = comparison::ordered(comparator_of(order), left, right, |cost| {
+            let next = self.spent.saturating_add(cost.value);
+            if next > self.budget {
+                stopped = true;
+                return Err(InterpreterError::OutOfPhlogistonsError);
+            }
+            self.spent = next;
+            Ok(())
+        });
+        match compared {
+            _ if stopped => Err(Stopped),
+            Ok(holds) => Ok(Ordered::Holds(holds)),
+            Err(_) => Ok(Ordered::NotDefined),
+        }
+    }
+}
+
+pub struct CaseGuard;
+
+impl Meter for CaseGuard {
+    fn work(&mut self, _work: Work<'_>) -> Result<(), Stopped> { Ok(()) }
+
+    fn collections(&self) -> Collections { Collections::Evaluate }
+
+    fn ordered(
+        &mut self,
+        order: Order,
+        left: &ExprInstance,
+        right: &ExprInstance,
+    ) -> Result<Ordered, Stopped> {
+        Ok(
+            match comparison::ordered(comparator_of(order), left, right, |_| Ok(())) {
+                Ok(holds) => Ordered::Holds(holds),
+                Err(_) => Ordered::NotDefined,
+            },
+        )
+    }
+}
+
+fn comparator_of(order: Order) -> Comparator {
+    match order {
+        Order::Lt => Comparator::Lt,
+        Order::Lte => Comparator::Lte,
+        Order::Gt => Comparator::Gt,
+        Order::Gte => Comparator::Gte,
+    }
 }
 
 impl Decide for Expressions {

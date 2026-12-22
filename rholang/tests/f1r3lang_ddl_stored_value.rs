@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use models::rhoapi::Par;
 use models::rust::rholang::implicits::GPrivateBuilder;
 use models::rust::utils::{new_elist_par, new_freevar_par, new_wildcard_par};
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, language_content_commitment, language_tag_label,
-    parse_term_template, reflect_receive_pattern, reflect_stored_value, template_ground_term,
-    FltHole, GroundTerm, InstalledTheory, ReflectionAllowance, ReflectionUse,
+    reflect_receive_pattern, reflect_stored_value, FltHole, GroundTerm, InstalledTheory, ReflectionAllowance, ReflectionUse,
     RuntimeTemplateHole, RuntimeTemplatePiece,
 };
 
@@ -89,8 +89,8 @@ fn ground_term_with(
         .then(|| (0, HOLE.to_string()))
         .into_iter()
         .collect();
-    let parse = parse_term_template(theory, elem, pieces, &holes)?;
-    template_ground_term(theory, &parse, &hole_names, allowance)
+    let parse = parse_template(theory, elem, pieces, &holes)?;
+    template_term(theory, &parse, &hole_names, allowance)
 }
 
 fn ground_term(theory: &InstalledTheory, pieces: &[RuntimeTemplatePiece]) -> GroundTerm {
@@ -365,9 +365,9 @@ fn smallest_allowance(
     source: &str,
 ) -> Result<(u64, usize, ReflectionUse), String> {
     let wanted = category(theory, category_name).expect("the category exists");
-    let parse = parse_term_template(theory, wanted, &[text(source)], &[])?;
+    let parse = parse_template(theory, wanted, &[text(source)], &[])?;
     let convert = |allowance: ReflectionAllowance| {
-        template_ground_term(theory, &parse, &BTreeMap::new(), allowance)
+        template_term(theory, &parse, &BTreeMap::new(), allowance)
     };
     let (_, used) = convert(GENEROUS)?;
     let work = smallest_passing(GENEROUS.work as u128, |work| {
@@ -432,7 +432,7 @@ fn the_smallest_allowance_on_a_theory_with_binders_and_on_nested_terms() {
     print_rows("Binders, body is the outermost variable: lam x0 . .. x0", &binders, "Proc",
         sizes.iter().filter(|&&n| n > 1).map(|&n| (n / 2 + 1, lams_using(n))).collect());
 
-    assert_eq!(smallest_allowance(&binders, "Proc", &marks(129)).map(|r| (r.0, r.1)), Ok((4005, 20866)));
+    assert_eq!(smallest_allowance(&binders, "Proc", &marks(129)).map(|r| (r.0, r.1)), Ok((1306, 4150)));
 
     let nested = install_theory(&elaborate_theory(NESTED).expect("Nested elaborates"))
         .expect("Nested installs");
@@ -445,8 +445,8 @@ fn the_smallest_allowance_on_a_theory_with_binders_and_on_nested_terms() {
     };
     print_rows("Nested, ternary spine: [z,z,[z,z,..z..]]", &nested, "Tree",
         [1_usize, 4, 7, 10, 19, 34, 64, 130].iter().map(|&n| (n, spine(n))).collect());
-    assert_eq!(smallest_allowance(&nested, "Tree", &chain(129)).map(|r| (r.0, r.1)), Ok((4006, 20867)));
-    assert_eq!(smallest_allowance(&nested, "Tree", &spine(130)).map(|r| (r.0, r.1)), Ok((4424, 21029)));
+    assert_eq!(smallest_allowance(&nested, "Tree", &chain(129)).map(|r| (r.0, r.1)), Ok((1307, 4151)));
+    assert_eq!(smallest_allowance(&nested, "Tree", &spine(130)).map(|r| (r.0, r.1)), Ok((1317, 4183)));
 }
 
 fn stored_par(theory: &InstalledTheory, category_name: &str, pieces: &[RuntimeTemplatePiece]) -> Result<Par, String> {
@@ -459,8 +459,8 @@ fn stored_par(theory: &InstalledTheory, category_name: &str, pieces: &[RuntimeTe
         })
         .collect();
     let names: BTreeMap<u32, String> = holes.iter().map(|hole| (hole.id, format!("h{}", hole.id))).collect();
-    let parse = parse_term_template(theory, wanted, pieces, &holes)?;
-    let (term, _) = template_ground_term(theory, &parse, &names, GENEROUS)?;
+    let parse = parse_template(theory, wanted, pieces, &holes)?;
+    let (term, _) = template_term(theory, &parse, &names, GENEROUS)?;
     Ok(reflect_stored_value(theory, &term))
 }
 
@@ -530,15 +530,15 @@ Theory Frames() {
   Types {
     noadmit Pattern;
     noadmit NFrames;
-    noadmit Bool = bool;
+    noadmit Flag;
   }
   Terms {
     PEpsilon . |- "()" : Pattern;
     PAny . |- "." : Pattern;
-    BFalse . |- "no" : Bool;
+    BFalse . |- "no" : Flag;
     NNil . |- "nNil" : NFrames;
     NAltLeft . p:Pattern, k:NFrames |- "nAltLeft(" p "," k ")" : NFrames;
-    NAltRight . b:Bool, k:NFrames |- "nAltRight(" b "," k ")" : NFrames;
+    NAltRight . b:Flag, k:NFrames |- "nAltRight(" b "," k ")" : NFrames;
     PAlt . p:Pattern, q:Pattern |- p "|" q : Pattern left prefix(10);
     PConcat . p:Pattern, q:Pattern |- p q : Pattern left prefix(20);
     PStar . p:Pattern |- p "*" : Pattern nonassoc prefix(30);
@@ -600,16 +600,16 @@ fn parses_that_are_the_same_in_every_part_count_as_one() {
 
     let theory = install_theory(&language).expect("Frames installs");
     let wanted = category(&theory, "NFrames").expect("NFrames is a category");
-    let parse = parse_term_template(&theory, wanted, &pieces, &holes)
+    let parse = parse_template(&theory, wanted, &pieces, &holes)
         .expect("two parses that are the same count as one");
     let names = BTreeMap::from([(0, "h".to_string())]);
-    let (term, _) = template_ground_term(&theory, &parse, &names, GENEROUS).expect("converts");
+    let (term, _) = template_term(&theory, &parse, &names, GENEROUS).expect("converts");
     assert_eq!(term.constructor, "NAltLeft");
     assert_eq!(term.children[0].constructor, "PEpsilon");
 
     let other = [text("nAltLeft(.,"), RuntimeTemplatePiece::Hole(0), text(")")];
-    parse_term_template(&theory, wanted, &other, &holes).expect("the same holds for another pattern");
-    parse_term_template(&theory, wanted, &[text("nAltLeft((),nNil)")], &[])
+    parse_template(&theory, wanted, &other, &holes).expect("the same holds for another pattern");
+    parse_template(&theory, wanted, &[text("nAltLeft((),nNil)")], &[])
         .expect("a term with one parse parses as before");
 }
 
@@ -620,8 +620,14 @@ fn parses_that_differ_are_still_an_ambiguity() {
     let wanted = category(&theory, "T").expect("T is a category");
     for source in ["a", "w(a)"] {
         assert_eq!(
-            parse_term_template(&theory, wanted, &[text(source)], &[]).err(),
-            Some("expected one parse, found 2".to_string()),
+            parse_template(&theory, wanted, &[text(source)], &[]).err(),
+            Some(
+                "grammar-not-admitted: the grammar is not LALR(1), with 2 conflicts: \
+                 reduce-reduce conflict in state 1 on `)`, between A and B; no declaration \
+                 resolves it; reduce-reduce conflict in state 1 on the end of the term, between \
+                 A and B; no declaration resolves it"
+                    .to_string()
+            ),
             "{source}: two constructors for one text is refused"
         );
     }

@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template_readings, parse_template};
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, parse_term_template, parse_term_template_readings, template_bytes,
+    category, template_bytes,
     theory_install_outcome, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
     RuntimeTemplateHole, RuntimeTemplatePiece,
 };
@@ -104,7 +105,7 @@ impl Theory {
     fn readings(&self, root: &str, parts: &[Piece]) -> usize {
         let template = self.template(parts);
         let root = category(&self.parser, root).expect("a sort");
-        parse_term_template_readings(&self.parser, root, &template.pieces, &template.holes)
+        parse_template_readings(&self.parser, root, &template.pieces, &template.holes)
             .expect("the template parses")
             .len()
     }
@@ -112,7 +113,7 @@ impl Theory {
     fn one_parse(&self, root: &str, parts: &[Piece]) -> Result<(), String> {
         let template = self.template(parts);
         let root = category(&self.parser, root).expect("a sort");
-        parse_term_template(&self.parser, root, &template.pieces, &template.holes).map(|_| ())
+        parse_template(&self.parser, root, &template.pieces, &template.holes).map(|_| ())
     }
 }
 
@@ -144,7 +145,7 @@ fn the_order_is_the_injections_with_no_syntax_of_their_own() {
     assert!(regex.order.is_below("Scalar", "Pattern"));
     assert!(regex.order.is_below("Pattern", "Pattern"));
     assert!(!regex.order.is_below("Pattern", "Scalar"));
-    assert!(!regex.order.is_below("Bool", "Pattern"));
+    assert!(!regex.order.is_below("Flag", "Pattern"));
     assert!(theory("Overloaded", OVERLOADED)
         .order
         .injections()
@@ -231,7 +232,7 @@ fn every_hole_is_resolved_on_its_own() {
         ),
         Ok((
             "(NReturn b k)".to_string(),
-            sorts(&[("b", "Bool"), ("k", "NFrames")])
+            sorts(&[("b", "Flag"), ("k", "NFrames")])
         ))
     );
     assert_eq!(

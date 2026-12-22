@@ -17,9 +17,10 @@ use rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord;
 use rholang::rust::interpreter::accounting::rev_stack::{HotStoreCells, RevAmount, WalletOwner};
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, parse_term_template, reflect_stored_value, template_ground_term, InstalledTheory,
-    ParserImageCache, ReflectionAllowance, RuntimeTemplatePiece,
+    category, reflect_stored_value, InstalledTheory, ParserImageCache, ReflectionAllowance,
+    RuntimeTemplatePiece,
 };
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::f1r3lang_oslf::{
     lower_where, BoundVariable, Formulae, LogicImages, Span, SurfaceCondition, SurfaceMatches,
     SurfacePiece, SurfaceTemplate, TheoryLogic, Unresolved, WhereCause, WhereGuard, WhereTheory,
@@ -210,6 +211,7 @@ impl Pair {
         self.play
             .prepare(seed, MembraneMeter::play(limit(funds)))
             .await;
+        self.play.runtime.cost.charge_storage_left_in_space();
         let result = self
             .play
             .runtime
@@ -245,6 +247,7 @@ impl Pair {
         self.replay
             .prepare(seed, MembraneMeter::replay(limit(funds)))
             .await;
+        self.replay.runtime.cost.charge_storage_left_in_space();
         let result = replay_charged(
             &mut self.replay.runtime,
             log,
@@ -308,14 +311,14 @@ struct Theory {
 impl Theory {
     fn term(&self, sort: &str, text: &str) -> Par {
         let sort = category(&self.parser, sort).expect("a category of the theory");
-        let parse = parse_term_template(
+        let parse = parse_template(
             &self.parser,
             sort,
             &[RuntimeTemplatePiece::Text(text.to_string())],
             &[],
         )
         .unwrap_or_else(|error| panic!("`{text}` parses: {error}"));
-        let (term, _) = template_ground_term(
+        let (term, _) = template_term(
             &self.parser,
             &parse,
             &BTreeMap::new(),
@@ -1076,4 +1079,89 @@ fn an_expression_guard_needs_no_store_in_scope() {
         rholang::rust::interpreter::f1r3lang_oslf::decide(&continuation, &[], &guard::unlimited())
             .expect("the continuation has a guard");
     assert_eq!(decision.verdict, Verdict::Holds);
+}
+
+const BOXES: &str = r#"Theory Boxes() { Types { E; } Exports { E; } Terms {
+  Z . |- "z" : E;
+  Y . |- "y" : E;
+  Box . xs:List(E) |- "box" "(" "[" xs.*sep(",") "]" ")" : E;
+  Wrap . inner:E |- "wrap" "(" inner ")" : E;
+} }"#;
+
+async fn boxes() -> Pair {
+    let mut pair = Pair::new().await;
+    let install = format!(
+        r#"new install(`rho:f1r3lang:theory:install`), ack in {{
+             install!("Boxes", "{}".hexToBytes(), *ack) | for (@_ <- ack) {{ Nil }}
+           }}"#,
+        hex(BOXES.as_bytes())
+    );
+    pair.step(&install, INSTALL_SEED, &[]).await;
+    pair
+}
+
+#[tokio::test]
+async fn a_condition_whose_pattern_looks_inside_a_collection_is_refused() {
+    let mut pair = boxes().await;
+    for inside in [
+        "box([${_},${_}])",
+        "box([z,y])",
+        "box([])",
+        "wrap(box([${_}]))",
+    ] {
+        let played = pair
+            .attempt(
+                &format!(
+                    "new s : Boxes in {{ for (@Boxes:E`${{c}}` <- s where c matches \
+                     (Boxes:E`{inside}`)) {{ Nil }} }}"
+                ),
+                2,
+                &[],
+            )
+            .await;
+        assert_eq!(played.errors.len(), 1, "{inside}: {:?}", played.errors);
+        assert!(
+            played.errors[0].starts_with(
+                "Theory error: where-condition: the template is not a first-order term (theory \
+                 Boxes, type E, at "
+            ),
+            "{inside}: {:?}",
+            played.errors
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_receive_pattern_may_look_inside_a_collection() {
+    let mut pair = boxes().await;
+    let played = pair
+        .attempt(
+            &format!(
+                "new s : Boxes in {{ for (@Boxes:E`box([${{x}},${{y}}])` <- s) {{ @\"{FIRED}\"!(true) }} | \
+                 s!(Boxes:E`box([z,y])`) }}"
+            ),
+            2,
+            &[],
+        )
+        .await;
+    assert!(played.errors.is_empty(), "{:?}", played.errors);
+    assert_eq!(pair.fired().await, 1);
+}
+
+#[tokio::test]
+async fn a_condition_may_name_what_holds_a_collection_as_a_whole() {
+    let mut pair = boxes().await;
+    let played = pair
+        .attempt(
+            &format!(
+                "new s : Boxes in {{ for (@Boxes:E`${{c}}` <- s where c matches \
+                 (Boxes:E`wrap(${{_}})`)) {{ @\"{FIRED}\"!(true) }} | \
+                 s!(Boxes:E`wrap(box([z,y]))`) }}"
+            ),
+            2,
+            &[],
+        )
+        .await;
+    assert!(played.errors.is_empty(), "{:?}", played.errors);
+    assert_eq!(pair.fired().await, 1);
 }

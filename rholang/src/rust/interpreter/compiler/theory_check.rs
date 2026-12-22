@@ -25,7 +25,7 @@ use super::sort_check::hole_parts;
 use crate::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ddl::{
-    category, ground_marker, reflect_receive_pattern, reflect_stored_value, FltHole,
+    category, ground_marker, reflect_receive_pattern_with, reflect_stored_value, FltHole,
     FltPatternReflection, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
     RuleTable, RuntimeTemplateHole, RuntimeTemplatePiece, PARSE_LIMIT,
 };
@@ -398,6 +398,7 @@ struct Parsed {
     term: GroundTerm,
     holes: Vec<String>,
     sorts: BTreeMap<String, String>,
+    written: Vec<crate::rust::interpreter::f1r3lang_ground::WrittenScalar>,
 }
 
 /// The body as template pieces: the text between holes, and each hole by
@@ -562,6 +563,7 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         term: reading.term,
         holes,
         sorts,
+        written: reading.written,
     })
 }
 
@@ -582,12 +584,33 @@ pub fn stored_value(
         return Ok(placeholder());
     }
     let parsed = parsed(term, span)?;
-    if parsed.holes.is_empty() {
+    if parsed.holes.is_empty() && parsed.written.is_empty() {
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
     }
+    if parsed.holes.is_empty() {
+        return Ok(crate::rust::interpreter::f1r3lang_ground::collections_final(
+            parsed.theory.label(),
+            reflected_pattern(term, span, &parsed)?.pattern,
+        ));
+    }
+    top_is_a_constructor(term, &parsed, 2, span)?;
+    let term_bound = holes_name_what_their_sorts_allow(term, &parsed)?;
     let reflected = reflected_pattern(term, span, &parsed)?;
     let mut indices = Vec::new();
+    let mut scalars = Vec::new();
+    let mut tests = Vec::new();
     for (name, _) in &reflected.hole_bindings {
+        let sort = parsed.sorts.get(name);
+        let test = sort.and_then(|sort| hole_test(&parsed.theory, sort)).filter(|test| {
+            !matches!(test, HoleTest::Scalar(_)) || !term_bound.contains(name)
+        });
+        scalars.push(
+            matches!(test, Some(HoleTest::Element | HoleTest::Collection(_)))
+                || sort.is_some_and(|sort| {
+                    crate::rust::interpreter::f1r3lang_ddl::is_ground_sort(&parsed.theory, sort)
+                }),
+        );
+        tests.push(test);
         indices.push(variable(name).ok_or_else(|| {
             error(
                 term.selector.name,
@@ -600,12 +623,192 @@ pub fn stored_value(
     let rewrite = Rewrite {
         fill: Fill::Variables {
             indices: &indices,
+            scalars: &scalars,
+            tests: &tests,
             depth,
         },
         ground: ground_marker(&parsed.theory, true),
         not_ground: ground_marker(&parsed.theory, false),
     };
-    Ok(rewrite.node(&reflected.pattern).0)
+    Ok(crate::rust::interpreter::f1r3lang_ground::collections_final(
+        parsed.theory.label(),
+        rewrite.node(&reflected.pattern).0,
+    ))
+}
+
+enum Standing {
+    Scalar(&'static str),
+    Process,
+    Element,
+    Collection(&'static str),
+    OtherGround,
+    OfTheTheory,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoleTest {
+    Scalar(&'static str),
+    Element,
+    Collection(&'static str),
+}
+
+fn hole_test(theory: &InstalledTheory, sort: &str) -> Option<HoleTest> {
+    match standing(theory, sort) {
+        Standing::Scalar(name) => Some(HoleTest::Scalar(name)),
+        Standing::Element => Some(HoleTest::Element),
+        Standing::Collection(kind) => Some(HoleTest::Collection(kind)),
+        _ => None,
+    }
+}
+
+pub(super) fn scalar_kind_of(theory: &str, sort: &str) -> Option<&'static str> {
+    if in_skeleton() {
+        return None;
+    }
+    let context = CONTEXT.with(|cell| cell.borrow().clone())?;
+    let installed = context.lookup.theory(theory).ok().flatten()?;
+    match standing(&installed, sort) {
+        Standing::Scalar(kind) => Some(kind),
+        _ => None,
+    }
+}
+
+fn top_is_a_constructor(
+    term: &ForeignTerm<'_>,
+    parsed: &Parsed,
+    rule: u8,
+    span: SourceSpan,
+) -> Result<(), InterpreterError> {
+    let theory = term.selector.name;
+    let sort = term.ty.path;
+    match standing(&parsed.theory, sort) {
+        Standing::OfTheTheory => Ok(()),
+        _ => Err(super::sort_check::violation(
+            rule,
+            super::sort_check::NO_CHANNEL,
+            theory,
+            format!(
+                "{theory}:{sort} names the ground sort {sort}; the top of a term on a typed \
+                 channel must be a constructor of {theory}"
+            ),
+            span,
+        )),
+    }
+}
+
+fn standing(theory: &InstalledTheory, sort: &str) -> Standing {
+    use mettail_grammar_core::{Carrier, CollectionKind};
+
+    use crate::rust::interpreter::f1r3lang_ground::{ELEMENT_SORT, PROCESS_SORT, SCALAR_SORTS};
+    if let Some(name) = SCALAR_SORTS.iter().find(|name| **name == sort) {
+        return Standing::Scalar(name);
+    }
+    if sort == PROCESS_SORT {
+        return Standing::Process;
+    }
+    if sort == ELEMENT_SORT {
+        return Standing::Element;
+    }
+    if let Some(kind) = crate::rust::interpreter::collection_kind::COLLECTION_KINDS
+        .iter()
+        .find(|kind| **kind == sort)
+    {
+        return Standing::Collection(kind);
+    }
+    let category = theory
+        .grammar()
+        .categories
+        .iter()
+        .find(|category| category.name == sort);
+    match category {
+        Some(category) => match (category.scalar, &category.carrier) {
+            (Some(kind), _) => Standing::Scalar(kind.sort_name()),
+            (None, Carrier::Collection(collection)) => match collection.kind {
+                CollectionKind::List => Standing::Collection("List"),
+                CollectionKind::Set => Standing::Collection("Set"),
+                CollectionKind::Map => Standing::Collection("Map"),
+                CollectionKind::PathMap => Standing::Collection("PathMap"),
+                CollectionKind::Bag => Standing::OtherGround,
+            },
+            (None, Carrier::Builtin(_)) => Standing::OtherGround,
+            _ => Standing::OfTheTheory,
+        },
+        None => Standing::OfTheTheory,
+    }
+}
+
+pub const RHO_VALUE_IN_A_HOLE_NOT_BUILT: &str =
+    "filling a hole at this ground sort from a rho value is not built yet";
+
+pub fn tested_fill(variable: Par, test: HoleTest, depth: i32) -> Par {
+    use models::rhoapi::expr::ExprInstance;
+    use models::rhoapi::Expr;
+
+    use crate::rust::interpreter::f1r3lang_ground::element_checked;
+    use crate::rust::interpreter::util::prepend_expr;
+    use crate::rust::interpreter::{collection_kind, scalar_kind};
+
+    let method = |call| {
+        prepend_expr(
+            Par::default(),
+            Expr {
+                expr_instance: Some(ExprInstance::EMethodBody(call)),
+            },
+            depth,
+        )
+    };
+    match test {
+        HoleTest::Scalar(kind) => method(scalar_kind::call(variable, kind)),
+        HoleTest::Element => element_checked(variable),
+        HoleTest::Collection(kind) => element_checked(method(collection_kind::call(variable, kind))),
+    }
+}
+
+fn holes_name_what_their_sorts_allow(
+    term: &ForeignTerm<'_>,
+    parsed: &Parsed,
+) -> Result<std::collections::BTreeSet<String>, InterpreterError> {
+    let theory = term.selector.name;
+    let mut term_bound = std::collections::BTreeSet::new();
+    for hole in &term.holes {
+        let (name, _) = hole_parts(hole.name);
+        if super::sort_check::names_a_term_variable(hole.span, name) {
+            term_bound.insert(name.to_string());
+            continue;
+        }
+        let sort = parsed.sorts.get(name).map(String::as_str);
+        let standing = sort.map(|sort| standing(&parsed.theory, sort));
+        match (sort, standing) {
+            (Some(_), Some(Standing::Scalar(_) | Standing::Element | Standing::Collection(_))) => {}
+            (Some(sort), Some(Standing::OtherGround | Standing::Process)) => {
+                return Err(error(
+                    theory,
+                    term.ty.path,
+                    format!(
+                        "hole `{name}` names a rho variable at the ground sort {sort}; \
+                         {RHO_VALUE_IN_A_HOLE_NOT_BUILT}"
+                    ),
+                    hole.span,
+                ))
+            }
+            (sort, _) => {
+                return Err(super::sort_check::violation(
+                    4,
+                    super::sort_check::NO_CHANNEL,
+                    theory,
+                    format!(
+                        "hole `{name}` of a {theory}:{} term stands at the sort {}, which is \
+                         not a ground sort, and names a variable that is not bound to a term \
+                         of theory {theory}",
+                        term.ty.path,
+                        sort.unwrap_or("it was read at")
+                    ),
+                    hole.span,
+                ))
+            }
+        }
+    }
+    Ok(term_bound)
 }
 
 /// One variable a term pattern binds, in the order of the pattern's
@@ -639,6 +842,26 @@ pub fn receive_pattern(
         return Ok((pattern, variables));
     }
     let parsed = parsed(term, span)?;
+    top_is_a_constructor(term, &parsed, 4, span)?;
+    for hole in &term.holes {
+        let (name, _) = hole_parts(hole.name);
+        let standing = parsed
+            .sorts
+            .get(name)
+            .map(|sort| standing(&parsed.theory, sort));
+        super::sort_check::settle_rho_uses(hole.span, |used| match (&standing, &used.channel) {
+            (Some(Standing::Scalar(_) | Standing::Process), _) => Ok(()),
+            (
+                Some(Standing::OtherGround | Standing::Element | Standing::Collection(_)),
+                None,
+            ) => Ok(()),
+            (
+                Some(Standing::OtherGround | Standing::Element | Standing::Collection(_)),
+                Some(channel),
+            ) => Err(used.refused_under_rule_5(channel)),
+            _ => Err(used.refused_under_rule_4()),
+        })?;
+    }
     let reflected = reflected_pattern(term, span, &parsed)?;
     for name in &parsed.holes {
         term_variable(TermVariable {
@@ -676,6 +899,10 @@ pub fn receive_pattern(
         };
         rewrite.node(&reflected.pattern).0
     };
+    let pattern = crate::rust::interpreter::f1r3lang_ground::collections_final(
+        parsed.theory.label(),
+        pattern,
+    );
     Ok((pattern, variables))
 }
 
@@ -689,7 +916,8 @@ fn reflected_pattern(
 ) -> Result<FltPatternReflection, InterpreterError> {
     let holes: Vec<FltHole> = parsed.holes.iter().map(FltHole::new).collect();
     let reflected =
-        reflect_receive_pattern(&parsed.theory, &parsed.term, &holes).map_err(|why| {
+        reflect_receive_pattern_with(&parsed.theory, &parsed.term, &holes, &parsed.written)
+            .map_err(|why| {
             error(
                 term.selector.name,
                 term.ty.path,
@@ -722,7 +950,12 @@ enum Fill<'f> {
     Shift(i32),
     /// Bound variables, by level: a term in use. `depth` is the depth of the
     /// scope the term stands in.
-    Variables { indices: &'f [i32], depth: i32 },
+    Variables {
+        indices: &'f [i32],
+        scalars: &'f [bool],
+        tests: &'f [Option<HoleTest>],
+        depth: i32,
+    },
 }
 
 /// Whether a node carries the ground marker, as its parent needs to know it.
@@ -767,15 +1000,28 @@ impl Rewrite<'_> {
                         new_freevar_par(level + by, Vec::new()),
                         Ground::Known(false),
                     ),
-                    Fill::Variables { indices, .. } => {
+                    Fill::Variables {
+                        indices,
+                        scalars,
+                        tests,
+                        depth,
+                    } => {
                         let index = indices[level as usize];
+                        let variable = new_boundvar_par(
+                            index,
+                            models::create_bit_vector(&[index as usize]),
+                            false,
+                        );
                         (
-                            new_boundvar_par(
-                                index,
-                                models::create_bit_vector(&[index as usize]),
-                                false,
-                            ),
-                            Ground::When(vec![index]),
+                            match &tests[level as usize] {
+                                Some(test) => tested_fill(variable, *test, *depth),
+                                None => variable,
+                            },
+                            if scalars[level as usize] {
+                                Ground::Known(true)
+                            } else {
+                                Ground::When(vec![index])
+                            },
                         )
                     }
                 }
@@ -851,7 +1097,80 @@ impl Rewrite<'_> {
                     }
                 }
             }
-            _ => (par.clone(), Ground::Known(false)),
+            Some(
+                ExprInstance::ESetBody(_)
+                | ExprInstance::ETupleBody(_)
+                | ExprInstance::EMapBody(_)
+                | ExprInstance::EPathmapBody(_),
+            ) => self.collection(par),
+            _ => (
+                par.clone(),
+                Ground::Known(crate::rust::interpreter::f1r3lang_ground::is_scalar(par)),
+            ),
+        }
+    }
+
+    fn collection(&self, par: &Par) -> (Par, Ground) {
+        use models::rhoapi::expr::ExprInstance;
+        use models::rust::utils::union;
+
+        let mut built = par.clone();
+        let mut all_ground = Ground::Known(true);
+        let mut free = Vec::new();
+        let mut rewrite = |child: &mut Par| {
+            let (rewritten, ground) = self.node(child);
+            all_ground = match (std::mem::replace(&mut all_ground, Ground::Known(true)), ground) {
+                (Ground::Known(false), _) | (_, Ground::Known(false)) => Ground::Known(false),
+                (Ground::Known(true), other) | (other, Ground::Known(true)) => other,
+                (Ground::When(mut left), Ground::When(right)) => {
+                    left.extend(right);
+                    Ground::When(left)
+                }
+            };
+            free = union(std::mem::take(&mut free), rewritten.locally_free.clone());
+            *child = rewritten;
+        };
+        let in_use = matches!(self.fill, Fill::Variables { .. });
+        match built.exprs[0].expr_instance.as_mut() {
+            Some(ExprInstance::ESetBody(set)) => {
+                set.ps.iter_mut().for_each(&mut rewrite);
+                if in_use {
+                    set.locally_free = free.clone();
+                    set.connective_used = false;
+                }
+            }
+            Some(ExprInstance::ETupleBody(tuple)) => {
+                tuple.ps.iter_mut().for_each(&mut rewrite);
+                if in_use {
+                    tuple.locally_free = free.clone();
+                    tuple.connective_used = false;
+                }
+            }
+            Some(ExprInstance::EPathmapBody(map)) => {
+                map.ps.iter_mut().for_each(&mut rewrite);
+                if in_use {
+                    map.locally_free = free.clone();
+                    map.connective_used = false;
+                }
+            }
+            Some(ExprInstance::EMapBody(map)) => {
+                for pair in &mut map.kvs {
+                    pair.key.iter_mut().for_each(&mut rewrite);
+                    pair.value.iter_mut().for_each(&mut rewrite);
+                }
+                if in_use {
+                    map.locally_free = free.clone();
+                    map.connective_used = false;
+                }
+            }
+            _ => {}
+        }
+        if in_use {
+            built.locally_free = free;
+            built.connective_used = false;
+            (built, all_ground)
+        } else {
+            (built, Ground::Known(false))
         }
     }
 

@@ -18,9 +18,11 @@ use rholang::rust::interpreter::accounting::costs::{
 use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::external_services::ExternalServices;
+use rholang::rust::interpreter::f1r3lang_ground::Processes;
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, parse_term_template, reflect_receive_pattern, reflect_stored_value,
-    template_ground_term, FltHole, GroundTerm, InstalledTheory, ParserImageCache,
+    category, reflect_receive_pattern, reflect_stored_value,
+    FltHole, GroundTerm, InstalledTheory, ParserImageCache,
     ReflectionAllowance, RuntimeTemplatePiece,
 };
 use rholang::rust::interpreter::f1r3lang_oslf::{
@@ -222,14 +224,14 @@ impl Installed {
 
     fn stored(&self, sort: &str, text: &str) -> Par {
         let sort = category(&self.parser, sort).expect("a category of the theory");
-        let parse = parse_term_template(
+        let parse = parse_template(
             &self.parser,
             sort,
             &[RuntimeTemplatePiece::Text(text.to_string())],
             &[],
         )
         .unwrap_or_else(|error| panic!("`{text}` parses: {error}"));
-        let (term, _) = template_ground_term(&self.parser, &parse, &BTreeMap::new(), GENEROUS)
+        let (term, _) = template_term(&self.parser, &parse, &BTreeMap::new(), GENEROUS)
             .expect("the parse is a ground term");
         reflect_stored_value(&self.parser, &term)
     }
@@ -313,6 +315,7 @@ impl Installed {
             .expect("the guard resolves");
         let schedule = NodeSchedule {
             label: self.label(),
+            processes: &resolved.processes,
         };
         let checker = Checker {
             schedule: &schedule,
@@ -852,7 +855,7 @@ fn bound() -> Vec<BoundVariable> {
         ("p", "Pattern"),
         ("k", "NFrames"),
         ("c", "Computation"),
-        ("flag", "Bool"),
+        ("flag", "Flag"),
     ]
     .iter()
     .enumerate()
@@ -967,7 +970,7 @@ async fn a_parsed_condition_lowers_to_the_guard_written_by_hand() {
         "Computation",
         vec![
             text("nullableCore(nReturn("),
-            local("b", "Bool"),
+            local("b", "Flag"),
             text(",nNil))"),
         ],
     );
@@ -1241,8 +1244,9 @@ async fn one_procedure_sends_each_guard_to_its_own() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_reduct_the_node_engine_returns_has_a_price_below_the_maximum() {
     let i = installed().await;
-    let engine = NodeEngine { label: i.label() };
-    let schedule = NodeSchedule { label: i.label() };
+    let processes = Processes::default();
+    let engine = NodeEngine { label: i.label(), processes: &processes };
+    let schedule = NodeSchedule { label: i.label(), processes: &processes };
     let filler = t("(PAny)");
     let mut priced = 0;
     for rule in &i.logic.image.rules {
