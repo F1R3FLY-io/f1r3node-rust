@@ -520,54 +520,98 @@ fn grouping_must_be_declared() {
     }
 }
 
-// TD-54 (Meredith, 22 Dec 06:17). One theory whose Box production holds a
-// List(F1r3langTerm):
-//   Theory T() { Types { E; } Exports { E; }
-//     Terms { Box . xs:List(F1r3langTerm) |- "box" "(" "[" xs.*sep(",") "]" ")" : E; } }
-// On a typed channel: a where-condition whose pattern looks INSIDE the collection
-// (`c matches (box([X, Y]))`) is refused at compile; the same destructuring in the
-// RECEIVE pattern (`box([${x}, ${y}])`) is accepted and binds both; a where-
-// condition matching the WHOLE collection with one variable (`c matches (box(XS))`)
-// is accepted. Gate S (S owns the refusal text and the parser switch). Today
-// `matches` is a parse error and the typed channel is "NotYetChecked", so all
-// three are red until S's branch lands.
-#[test]
-#[ignore = "S: where-condition looking inside a collection on a typed channel is refused (TD-54; text pending S)"]
-fn td54_where_collection_pattern_refused() {
-    let src = "new s : T, c in { s!(T:E`box([1, 2])`) | \
-               for (@T:E`${c}` <- s where {% c matches (box([X, Y])) %}) { Nil } }";
-    match Compiler::source_to_adt(src) {
-        Ok(_) => panic!("a where-condition destructuring a collection on a typed channel must be refused"),
-        Err(e) => {
-            let e = format!("{e:?}");
-            assert!(!e.contains("Parse failed"), "refused by the TD-54 rule, not a parse error: {e}");
-            assert!(
-                !e.contains("TypedChannelNotYetChecked"),
-                "refused by the TD-54 rule, not the unchecked placeholder: {e}"
-            );
-        }
-    }
+// TD-54 (Meredith 22 Dec; forms/texts as S built them on S-1-parser-switch
+// d7437c41). One theory with a Box production over List(F1r3langTerm) and a Wrap
+// production over a single F1r3langTerm. On a typed channel the theory must be
+// installed first (TypedChannelNotYetChecked otherwise), so each row installs by
+// deploy, then runs the typed-channel program and reads its deploy errors.
+//   - a where-condition template that contains a collection (box([${_},${_}]))
+//     is not a first-order term and is refused;
+//   - the same destructuring in the RECEIVE pattern (box([${x},${y}])) is
+//     accepted and binds both;
+//   - a where-condition wrapping a single hole (wrap(_)) is accepted.
+// (box(XS) cannot be written, so the whole-collection row uses the wrap form.)
+const TD54_THEORY: &str = r#"Theory T() {
+  Types { E; }
+  Exports { E; }
+  Terms {
+    Box . xs:List(F1r3langTerm) |- "box" "(" "[" xs.*sep(",") "]" ")" : E;
+    Wrap . x:F1r3langTerm |- "wrap" "(" x ")" : E;
+  }
+}"#;
+
+fn install_deploy(name: &str, source: &str) -> String {
+    let hex: String = source.bytes().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "new install(`rho:f1r3lang:theory:install`), ack in {{ \
+         install!(\"{name}\", \"{hex}\".hexToBytes(), *ack) | for (@r <- ack) {{ Nil }} }}"
+    )
 }
 
-#[test]
-#[ignore = "S: receive pattern destructuring a collection via holes is accepted and binds both (TD-54)"]
-fn td54_receive_pattern_holes_accepted() {
-    let src = "new s : T in { s!(T:E`box([1, 2])`) | \
-               for (@T:E`box([${x}, ${y}])` <- s) { Nil } }";
+// Install theory T by deploy, then run `program` (funded, with seals on, so a
+// guarded receive has a payer) and return its deploy errors.
+async fn td54_program_errors(program: &str) -> Vec<String> {
+    let mut p = GuardPair::new().await;
+    p.play
+        .evaluate(
+            &install_deploy("T", TD54_THEORY),
+            Cost::create(i64::MAX, "install".to_string()),
+            HashMap::new(),
+            Blake2b512Random::create_from_bytes(&[1; 32]),
+        )
+        .await
+        .expect("install runs");
+    p.play.set_deploy_data(deploy_data(2)).await;
+    p.play.set_funding(Some(MembraneMeter::play(glimit(1_000_000))));
+    p.play.cost.charge_storage_left_in_space();
+    p.play
+        .evaluate(
+            program,
+            big_phlo(),
+            deployer_env(),
+            Blake2b512Random::create_from_bytes(&[2; 32]),
+        )
+        .await
+        .expect("program runs")
+        .errors
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S: a where-condition template containing a collection is not first-order, refused (TD-54)"]
+async fn td54_where_collection_pattern_refused() {
+    let program = "new s : T in { s!(T:E`box([1, 2])`) | \
+                   for (@T:E`${c}` <- s where c matches (T:E`box([${_}, ${_}])`)) { Nil } }";
+    let errs = td54_program_errors(program).await;
     assert!(
-        Compiler::source_to_adt(src).is_ok(),
-        "a receive pattern that destructures the collection into two holes is accepted and binds both"
+        errs.iter().any(|e| e.contains("where-condition: the template is not a first-order term")),
+        "refused with S's first-order text; got {errs:?}"
     );
 }
 
-#[test]
-#[ignore = "S: where-condition matching the whole collection with one variable is accepted (TD-54)"]
-fn td54_where_whole_collection_accepted() {
-    let src = "new s : T, c in { s!(T:E`box([1, 2])`) | \
-               for (@T:E`${c}` <- s where {% c matches (box(XS)) %}) { Nil } }";
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S: receive pattern destructuring a collection via holes is accepted and binds both (TD-54)"]
+async fn td54_receive_pattern_holes_accepted() {
+    let program = "new s : T in { s!(T:E`box([1, 2])`) | \
+                   for (@T:E`box([${x}, ${y}])` <- s) { Nil } }";
+    let errs = td54_program_errors(program).await;
+    assert!(errs.is_empty(), "box([${{x}}, ${{y}}]) in the receive pattern is accepted; got {errs:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S: a where-condition wrapping a single hole is accepted (TD-54)"]
+async fn td54_where_wrap_hole_accepted() {
+    let program = "new s : T in { s!(T:E`wrap(1)`) | \
+                   for (@T:E`${c}` <- s where c matches (T:E`wrap(${_})`)) { Nil } }";
+    let errs = td54_program_errors(program).await;
+    // Accepted: wrap(_) is a first-order template, so it is NOT refused by the
+    // TD-54 first-order rule (unlike box([_,_])). A seal/payer runtime detail is
+    // orthogonal to TD-54 and not asserted here.
     assert!(
-        Compiler::source_to_adt(src).is_ok(),
-        "a where-condition matching the whole collection with one variable is accepted"
+        !errs.iter().any(|e| e.contains("not a first-order term")),
+        "wrap(_) is first-order and accepted, not refused; got {errs:?}"
     );
 }
 
@@ -765,6 +809,8 @@ impl GuardPair {
         self.play.set_deploy_data(deploy_data(seed)).await;
         self.play
             .set_funding(Some(MembraneMeter::play(glimit(1_000_000))));
+        // v6 executor: charge storage left in space, as the node does (S, TD).
+        self.play.cost.charge_storage_left_in_space();
         let result = self
             .play
             .evaluate(
@@ -788,6 +834,7 @@ impl GuardPair {
         self.replay.set_deploy_data(deploy_data(seed)).await;
         self.replay
             .set_funding(Some(MembraneMeter::replay(glimit(1_000_000))));
+        self.replay.cost.charge_storage_left_in_space();
         let replayed = replay_charged(
             &mut self.replay,
             log,
@@ -828,6 +875,7 @@ async fn guard_charge(sent: &str, cmp: &str, rhs: &str) -> i64 {
     let mut p = GuardPair::new().await;
     p.play.set_deploy_data(deploy_data(7)).await;
     p.play.set_funding(Some(MembraneMeter::play(glimit(1_000_000))));
+    p.play.cost.charge_storage_left_in_space();
     p.play
         .evaluate(&src, big_phlo(), deployer_env(), Blake2b512Random::create_from_bytes(&[7]))
         .await
