@@ -570,9 +570,12 @@ The workflow uses the promotion app token from `release-credentials`, as the Pro
 
 Mergify merges every pull request into `dev`, `master`, `ca-canary`, and `ca-release`. Every merge is a merge commit. Each queue checks one pull request at a time. Mergify first merges the current base into the pull request, and then it waits for the checks on the pull request head.
 
-The rulesets require a branch to be up to date before a merge. Mergify then accepts only in-place checks on the pull request head, not checks on a temporary draft pull request. A draft pull request has no `ci-heavy` label, so it would get no Integration Gate result. `.mergify.yml` therefore sets these values:
+The rulesets require a branch to be up to date before a merge. Mergify then accepts only in-place checks on the pull request head, not checks on a temporary draft pull request. A draft pull request has no `ci-heavy` label, so it would get no Integration Gate result.
 
-- `merge_queue.mode: serial` and `merge_queue.max_parallel_checks: 1`
+The repository uses Mergify's [default serial mode](https://docs.mergify.com/merge-queue/queue-modes/) without a scope source.
+The following settings in [`.mergify.yml`](../.mergify.yml) keep the checks on the pull request head.
+
+- `merge_queue.max_parallel_checks: 1`
 - `merge_queue.queue_controls_comment: true` and `merge_queue.status_comments: all`
 - `batch_size: 1` and `max_checks_retries: 0` in each queue
 - `merge_conditions` identical to `queue_conditions` in each queue
