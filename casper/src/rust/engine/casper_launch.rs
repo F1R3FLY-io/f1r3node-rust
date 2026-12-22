@@ -46,7 +46,7 @@ pub fn deploy_heartbeat_wake_for_node(
 }
 
 #[async_trait]
-pub trait CasperLaunch {
+pub trait CasperLaunch: Send + Sync {
     async fn launch(&self) -> Result<(), CasperError>;
 }
 
@@ -608,6 +608,20 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
         Ok(())
     }
 
+    async fn adopt_chain_parameters(
+        &self,
+        casper_shard_conf: &mut CasperShardConf,
+    ) -> Result<(), CasperError> {
+        let consensus_state =
+            crate::rust::casper::consensus_state_hash(&self.block_dag_storage, &self.block_store)?;
+        crate::rust::casper::adopt_on_chain_consensus_parameters(
+            &self.runtime_manager,
+            &consensus_state,
+            casper_shard_conf,
+        )
+        .await
+    }
+
     /// The unified has-data / no-data launch path. `stored_approved_block`
     /// carries the on-disk approved block (if any) into Initializing's
     /// startup horizon probe: within window, Initializing short-circuits
@@ -639,10 +653,31 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
         });
 
+        // A node that holds state measures every window with the chain's
+        // consensus parameters, as casper does once it runs. One that cannot
+        // read them cannot show it is within peers' window, so it syncs the
+        // finalized state instead of resuming.
+        let mut casper_shard_conf = self.casper_shard_conf.clone();
+        let stored_approved_block = match stored_approved_block {
+            Some(stored) => match self.adopt_chain_parameters(&mut casper_shard_conf).await {
+                Ok(()) => Some(stored),
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "The chain's consensus parameters cannot be read from this node's \
+                         state; syncing the finalized state instead of resuming"
+                    );
+                    casper_shard_conf = self.casper_shard_conf.clone();
+                    None
+                }
+            },
+            None => None,
+        };
+
         // Scala equivalent: Engine.transitionToInitializing(...)
         transition_to_initializing(
             &self.ingest,
-            &self.casper_shard_conf,
+            &casper_shard_conf,
             &validator_id,
             init,
             trim_state,
