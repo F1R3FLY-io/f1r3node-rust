@@ -53,3 +53,29 @@ The failures:
 ## Evidence limits
 
 - The tests measure the number of cells, not the size of the cold store of a running shard.
+
+## Review of 2026-12-21
+
+The review on `e52267fb0` asked for two changes.
+
+1. A missing cold-store leaf must not select separate credits. A new checked read (`HistoryReaderBase::get_data_checked`, `HotStore::get_data_checked`, `CellStore::get_data_checked`) fails when the trie refers to a missing leaf, in each configuration. `read_single` and the rules installer use it. `transfer_keeping` reads the credit rules before it debits the payer.
+2. The credit rules deploy shared the name seed of the amount rules deploy and the first wallet batch. The native genesis deploys now get consecutive timestamps.
+
+### Mutation checks
+
+| Mutation | Result |
+| --- | --- |
+| `read_single` reads with `get_data` | Detected by both new tests in `rev_stack/tests.rs` |
+| `transfer_keeping` reads the rules after the debit | Detected by `a_lost_credit_rules_leaf_stops_a_credit_before_a_wallet_changes` |
+| The credit rules deploy uses the timestamp of the amount rules deploy | Detected by `every_genesis_deploy_has_its_own_name_seed` (18 seeds for 19 deploys) |
+
+### Commands and results
+
+| Command | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy -p rspace_plus_plus -p rholang -p casper --all-targets -- -D warnings` | Clean |
+| All tests of `casper/tests/mod.rs`, in parallel parts | 1492 passed, 1 failed, 25 ignored |
+| All other test binaries of `rspace_plus_plus`, `rholang`, `casper`, and `node` | All passed, except 17 tests of `node/tests/soak_observer.rs` |
+
+The failures are the same as in the first change: `validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_consensus_path`, and `soak_observer.rs`, which refuses a debug test binary larger than 512 MB. The first parallel run stopped at its time limit before 238 tests of `casper/tests/mod.rs` ended. Two genesis contract tests failed under load. The second run includes these tests, and all passed.

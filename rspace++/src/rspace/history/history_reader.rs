@@ -78,6 +78,10 @@ pub trait HistoryReaderBase<C: Clone, P: Clone, A: Clone, K: Clone>: Sync + Send
      */
     fn get_data(&self, key: &C) -> Vec<Datum<A>> { self.get_data_proj(key) }
 
+    fn get_data_checked(&self, key: &C) -> Result<Vec<Datum<A>>, HistoryError> {
+        Ok(self.get_data_proj(key))
+    }
+
     fn get_continuations(&self, key: &Vec<C>) -> Vec<WaitingContinuation<P, K>> {
         self.get_continuations_proj(key)
     }

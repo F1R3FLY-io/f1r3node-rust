@@ -365,3 +365,32 @@ fn only_pos_v6_binds_the_bond_admin_name_and_only_the_rev_genesis_deploys_bind_t
 
     assert!(binding("rho:internal:registry_lookup").is_empty());
 }
+
+#[test]
+fn every_genesis_deploy_has_its_own_name_seed() {
+    let vaults: Vec<Vault> = (0..250).map(|_| fresh_vault(1)).collect();
+    let genesis = parameters(PROTOCOL_V7, vaults);
+    let policy = policy();
+    let deploys = Genesis::default_blessed_terms_with_policy(
+        &genesis.proof_of_stake,
+        &genesis.vaults,
+        genesis.supply.clone(),
+        &genesis.shard_id,
+        &genesis.native_token_name,
+        &genesis.native_token_symbol,
+        genesis.native_token_decimals,
+        &genesis.fs_bundle,
+        genesis.consensus_fs_snapshot_cadence,
+        Some(&policy),
+    );
+    let mints = deploys
+        .iter()
+        .filter(|d| d.data.term.contains("revGenesis!(\"mint\""))
+        .count();
+    assert_eq!(mints, 3);
+    let seeds: std::collections::HashSet<_> = deploys
+        .iter()
+        .map(models::rust::deploy_seed::deploy_name_seed)
+        .collect();
+    assert_eq!(seeds.len(), deploys.len());
+}

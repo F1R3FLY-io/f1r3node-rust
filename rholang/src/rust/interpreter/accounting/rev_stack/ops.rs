@@ -13,6 +13,12 @@ use super::{RevAmount, RevStackError};
 
 pub trait CellStore: Send + Sync {
     fn get_data(&self, channel: &Par) -> Vec<Datum<ListParWithRandom>>;
+    fn get_data_checked(
+        &self,
+        channel: &Par,
+    ) -> Result<Vec<Datum<ListParWithRandom>>, RevStackError> {
+        Ok(self.get_data(channel))
+    }
     fn put_datum(&self, channel: &Par, datum: Datum<ListParWithRandom>);
     fn remove_datum(&self, channel: &Par, index: i32) -> Result<(), RevStackError>;
 }
@@ -23,6 +29,15 @@ pub struct HotStoreCells(
 
 impl CellStore for HotStoreCells {
     fn get_data(&self, channel: &Par) -> Vec<Datum<ListParWithRandom>> { self.0.get_data(channel) }
+
+    fn get_data_checked(
+        &self,
+        channel: &Par,
+    ) -> Result<Vec<Datum<ListParWithRandom>>, RevStackError> {
+        self.0
+            .get_data_checked(channel)
+            .map_err(|e| RevStackError::Store(format!("the state read failed: {e}")))
+    }
 
     fn put_datum(&self, channel: &Par, datum: Datum<ListParWithRandom>) {
         self.0.put_datum(channel, datum)
@@ -74,8 +89,17 @@ impl RevStacks {
         if amount.is_zero() {
             return Ok(());
         }
-        let (channel, id) = self.locate(owner);
         let rules = CreditRules::at(self.store.as_ref())?;
+        self.deposit_under(rules, owner, amount)
+    }
+
+    fn deposit_under(
+        &self,
+        rules: CreditRules,
+        owner: &WalletOwner,
+        amount: RevAmount,
+    ) -> Result<(), RevStackError> {
+        let (channel, id) = self.locate(owner);
         let _guard = self.lock(&id);
         if rules == CreditRules::Combined {
             let (count, total) = self.read_cells(&channel)?;
@@ -150,8 +174,9 @@ impl RevStacks {
         if amount.is_zero() {
             return Err(RevStackError::InvalidAmount(amount));
         }
+        let rules = CreditRules::at(self.store.as_ref())?;
         let remaining = self.spend_keeping(from, amount, keep)?;
-        self.deposit(to, amount)?;
+        self.deposit_under(rules, to, amount)?;
         Ok(remaining)
     }
 

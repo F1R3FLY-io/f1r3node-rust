@@ -192,6 +192,9 @@ pub trait HotStore<C: Clone + Hash + Eq, P: Clone, A: Clone, K: Clone>: Sync + S
 
     fn get_data(&self, channel: &C) -> Vec<Datum<A>>;
     fn get_data_arc(&self, channel: &C) -> Vec<Arc<Datum<A>>>;
+    fn get_data_checked(&self, channel: &C) -> Result<Vec<Datum<A>>, RSpaceError> {
+        Ok(self.get_data(channel))
+    }
     /// Reads `channel` as it was in `state`, a snapshot of this store. A
     /// channel absent from the snapshot was unchanged since history, so the
     /// history reader answers. It fills only the base-history cache and
@@ -586,6 +589,15 @@ where
     // Data
 
     fn get_data(&self, channel: &C) -> Vec<Datum<A>> { owned(&self.get_data_arc(channel)) }
+
+    fn get_data_checked(&self, channel: &C) -> Result<Vec<Datum<A>>, RSpaceError> {
+        if let Some(data) = self.data.get(channel) {
+            return Ok(owned(&data));
+        }
+        let data = shared(self.history_reader_base.get_data_checked(channel)?);
+        self.data.insert(channel.clone(), data.clone());
+        Ok(owned(&data))
+    }
 
     fn get_data_arc(&self, channel: &C) -> Vec<Arc<Datum<A>>> {
         metrics::counter!(HOT_STORE_GET_DATA_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)

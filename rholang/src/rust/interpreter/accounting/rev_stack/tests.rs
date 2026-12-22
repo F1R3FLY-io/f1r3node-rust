@@ -557,6 +557,133 @@ fn every_boundary_amount_literal_compiles_to_the_same_canonical_amount() {
     }
 }
 
+struct LeafLost {
+    cells: MemCells,
+    channel: Par,
+    lost: std::sync::atomic::AtomicBool,
+}
+
+impl LeafLost {
+    fn is_lost(&self, channel: &Par) -> bool {
+        *channel == self.channel && self.lost.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl CellStore for LeafLost {
+    fn get_data(&self, channel: &Par) -> Vec<Datum<ListParWithRandom>> {
+        if self.is_lost(channel) {
+            return Vec::new();
+        }
+        self.cells.get_data(channel)
+    }
+
+    fn get_data_checked(
+        &self,
+        channel: &Par,
+    ) -> Result<Vec<Datum<ListParWithRandom>>, RevStackError> {
+        if self.is_lost(channel) {
+            return Err(RevStackError::Store(
+                "the cold store is missing a leaf".into(),
+            ));
+        }
+        Ok(self.cells.get_data(channel))
+    }
+
+    fn put_datum(&self, channel: &Par, datum: Datum<ListParWithRandom>) {
+        self.cells.put_datum(channel, datum)
+    }
+
+    fn remove_datum(&self, channel: &Par, index: i32) -> Result<(), RevStackError> {
+        self.cells.remove_datum(channel, index)
+    }
+}
+
+#[test]
+fn a_lost_credit_rules_leaf_stops_a_credit_before_a_wallet_changes() {
+    let store = Arc::new(LeafLost {
+        cells: MemCells::default(),
+        channel: rules::credit_rules_channel(),
+        lost: Default::default(),
+    });
+    let stacks = RevStacks::new(store.clone());
+    let (_, alice) = key_owner();
+    let (_, bob) = key_owner();
+    stacks.deposit(&alice, rev(10)).unwrap();
+    stacks.deposit(&bob, rev(4)).unwrap();
+    assert_eq!(
+        CreditRules::at(store.as_ref()).unwrap(),
+        CreditRules::Separate
+    );
+
+    store.lost.store(true, std::sync::atomic::Ordering::SeqCst);
+    let wallets = [wallet_channel(&alice), wallet_channel(&bob)];
+    let before: Vec<_> = wallets.iter().map(|c| store.get_data(c)).collect();
+    assert!(matches!(
+        CreditRules::at(store.as_ref()),
+        Err(RevStackError::Store(_))
+    ));
+    assert!(matches!(
+        stacks.deposit(&alice, rev(5)),
+        Err(RevStackError::Store(_))
+    ));
+    assert!(matches!(
+        stacks.transfer(&alice, &bob, rev(3)),
+        Err(RevStackError::Store(_))
+    ));
+    let after: Vec<_> = wallets.iter().map(|c| store.get_data(c)).collect();
+    assert_eq!(after, before);
+    assert_eq!(stacks.balance(&alice).unwrap(), 10);
+    assert_eq!(stacks.balance(&bob).unwrap(), 4);
+}
+
+#[tokio::test]
+async fn a_credit_to_a_funded_wallet_needs_a_readable_rules_leaf_in_play_and_replay() {
+    let mut kvm = InMemoryStoreManager::new();
+    let stores = kvm.r_space_stores().await.unwrap();
+    let cold = stores.cold.clone();
+    let (space, replay) = RSpace::create_with_replay(stores, Arc::new(Box::new(Matcher))).unwrap();
+    let (_, alice) = key_owner();
+    let channel = wallet_channel(&alice);
+    rspace_stacks(&space).deposit(&alice, rev(10)).unwrap();
+    let funded = root(&space).await;
+    let leaves_before: std::collections::HashSet<_> = cold.to_map().unwrap().into_keys().collect();
+    rules::install_combined_credits(rspace_stacks(&space).cells()).unwrap();
+    let ruled = root(&space).await;
+    let rules_leaves: Vec<_> = cold
+        .to_map()
+        .unwrap()
+        .into_keys()
+        .filter(|k| !leaves_before.contains(k))
+        .collect();
+    assert_eq!(rules_leaves.len(), 1);
+
+    for (root, cells) in [(&funded, 2), (&ruled, 1)] {
+        space.reset(root).await.unwrap();
+        replay.reset(root).await.unwrap();
+        for hot in [space.get_store(), replay.get_store()] {
+            let stacks = RevStacks::over_hot_store(hot);
+            stacks.deposit(&alice, rev(5)).unwrap();
+            assert_eq!(stacks.cells().get_data(&channel).len(), cells);
+            assert_eq!(stacks.balance(&alice).unwrap(), 15);
+        }
+    }
+
+    cold.delete(rules_leaves).unwrap();
+    space.reset(&ruled).await.unwrap();
+    replay.reset(&ruled).await.unwrap();
+    for hot in [space.get_store(), replay.get_store()] {
+        let stacks = RevStacks::over_hot_store(hot);
+        let before = stacks.cells().get_data(&channel);
+        assert_eq!(before.len(), 1);
+        assert!(matches!(
+            stacks.deposit(&alice, rev(5)),
+            Err(RevStackError::Store(_))
+        ));
+        assert_eq!(stacks.cells().get_data(&channel), before);
+        assert_eq!(stacks.balance(&alice).unwrap(), 10);
+    }
+}
+
 proptest! {
     #[test]
     fn an_amount_literal_compiles_to_the_same_canonical_amount(amount in any_amount()) {

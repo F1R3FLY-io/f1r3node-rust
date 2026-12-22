@@ -95,12 +95,15 @@ fn install(
     value: Par,
     name: &str,
 ) -> Result<(), RevStackError> {
-    if !store.get_data(channel).is_empty() {
+    if !store.get_data_checked(channel)?.is_empty() {
         return Err(RevStackError::CorruptWallet(format!(
             "the {name} rules are already installed"
         )));
     }
-    if !store.get_data(&super::genesis::supply_channel()).is_empty() {
+    if !store
+        .get_data_checked(&super::genesis::supply_channel())?
+        .is_empty()
+    {
         return Err(RevStackError::CorruptWallet(format!(
             "the {name} rules come before the first genesis mint"
         )));
