@@ -523,7 +523,10 @@ impl<R: ExecutionRecord> LmdbRecordStore<R> {
         let next = Head {
             anchor: self.head.anchor.clone(),
             anchor_root: self.head.anchor_root.clone(),
-            len: last.position + 1,
+            len: last
+                .position
+                .checked_add(1)
+                .ok_or_else(|| corrupt("an import position is too large"))?,
             last: last.target.clone(),
             canonical_root: last.root.clone(),
         };
