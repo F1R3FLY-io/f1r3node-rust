@@ -301,9 +301,33 @@ const GROUND_SCALARS: [ScalarKind; 15] = [
     ScalarKind::Float32,
 ];
 
-pub fn ground_sorts_respected(grammar: &GrammarCoreV1) -> Result<(), String> {
+fn declared_sorts(theory: &RhoValue) -> Vec<&str> {
+    let RhoValue::Map(fields) = theory else {
+        return Vec::new();
+    };
+    let Some(RhoValue::List(types)) = fields.get("types") else {
+        return Vec::new();
+    };
+    types
+        .iter()
+        .filter_map(|declared| match declared {
+            RhoValue::String(name) => Some(name.as_str()),
+            RhoValue::Map(declaration) => match declaration.get("name") {
+                Some(RhoValue::String(name)) => Some(name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn ground_sorts_respected(theory: &RhoValue, grammar: &GrammarCoreV1) -> Result<(), String> {
+    let declared = declared_sorts(theory);
     for category in &grammar.categories {
         let name = category.name.as_str();
+        if !declared.contains(&name) {
+            continue;
+        }
         if RESERVED_SORTS.contains(&name) {
             return Err(format!(
                 "{REFUSED_GROUND_SORT}: sort {name} is reserved for a ground type"
@@ -382,7 +406,7 @@ fn stored(language: &ElaboratedLanguage) -> StoredTheory {
 
 fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
     let language = elaborated(name, source)?;
-    ground_sorts_respected(&language.grammar_core)?;
+    ground_sorts_respected(&language.canonical_value, &language.grammar_core)?;
     grammar_admission(&language.grammar_core)?;
     Ok(stored(&language))
 }
