@@ -10,6 +10,16 @@ path. It fixes nothing. No source file changes with it.
 This log cites no Glossary anchors. The STE Check and the reference checker
 were not run.
 
+## A second correction, 2026-12-22
+
+The version of this record at `8e580257` called the harness reproduction
+deterministic. **It was not.** Its two programs held one side with a chain
+of local COMMs, and that does not hold the order in the harness. When the
+tests were made to read the order from the event log, they failed in 12 of
+40 runs. They are replaced. The order is now held by two system processes
+that the test adds, each of which waits before it answers. The section
+"The reproduction in the harness" below is the new one.
+
 ## A correction first
 
 The first version of this record, on `G-5-guard-comparison` at `7b9f1312`,
@@ -23,10 +33,15 @@ See "On the v6 executor" below.
 ## Summary
 
 - **In the `rholang` harness the account of the refund depends on the
-  order.** This is now deterministic and is a test. When the receive arrives
-  second, the refund of the answer's storage goes to no seal and lowers the
-  deploy counter. When the answer arrives second, it goes to the seal that
-  is current.
+  order.** When the receive arrives second, the refund of the answer's
+  storage goes to no seal and lowers the deploy counter. When the answer
+  arrives second, it goes to the seal that is current. With play held to one
+  order and replay to the other, "phlo in all" differs by the refund in
+  most runs. It is a tally and not an asserting test, because the hold is
+  by time and does not hold every run.
+- **Replay does take another arrival order than play.** Seen directly: in a
+  racing deploy with the rule on, the side that triggered the COMM on `ack`
+  differed between play and replay in 3 of 60 rounds.
 - **On the v6 executor no value that consensus sees was found to depend on
   the order.** The installer's seal work, its settlement debit, its wallet,
   the firing deploy's recorded cost and the work of no seal are the same in
@@ -77,49 +92,66 @@ This is not test interference. No state is shared between tests. Each test
 has its own runtime with two worker threads, and the race is inside one
 deploy. `--test-threads=1` makes it rare and does not remove it.
 
-## The deterministic reproduction, in the harness
+## The reproduction in the harness
 
-`rholang/tests/ca_33_refund_account_spec.rs`, 3 tests, no feature needed.
-All pass. They pin today's behaviour. The third is described under "Where
-the seal is attached on the v6 path".
+`rholang/tests/ca_33_refund_account_spec.rs`, no feature needed.
 
-Two programs of one shape. Each puts the call and the receive under one
-continuation each. A chain of local COMMs holds one of the two:
+The test adds two system processes to each runtime, `test:ca-33:answer` and
+`test:ca-33:release`. Each sends `Nil` on its argument after a wait. One
+program is used for every case:
 
 ```
-new so(`rho:io:stdoutAck`), ack, u, t0, …, tN in {
-  u!(Nil) | for (_ <- u) { FIRST } | chain | for (_ <- tN) { LAST }
+new answer(`test:ca-33:answer`), release(`test:ca-33:release`), ack, go in {
+  answer!(*ack) | release!(*go) | for (_ <- go) { for (@_ <- ack) { Nil } }
 }
 ```
 
-- **Receive second:** FIRST is `so!("CA-33", *ack)`, LAST is
-  `for (@_ <- ack) { Nil }`.
-- **Answer second:** the two are exchanged.
+- **Receive second:** `answer` does not wait, `release` waits 400 ms.
+- **Answer second:** `answer` waits 400 ms, `release` does not wait.
 
-The meter gates every seal, as in the harness where the failure was found.
-The storage of the answer of `rho:io:stdoutAck` is 38.
+The play runtime and the replay runtime each get their own pair, so the two
+can be held to different orders. The order on play is read from the event
+log and asserted. The meter gates every seal. The storage of the answer
+is 38.
 
-| Chain of 3 | Receive second | Answer second | Difference |
-| --- | --- | --- | --- |
-| Deploy counter, play | 335 | 373 | −38 |
-| Work of no seal | 1,220 | 1,258 | −38 |
-| Work of the deploy's seal, play | 3,130 | 3,092 | +38 |
-| Phlo in all | 4,685 | 4,723 | −38 |
+### One asserting test: the rule on
 
-The same three differences hold for a chain of 6, on replay, and when the
-body is inside a continuation that another deploy fires (the second test).
+`under_the_left_in_space_rule_of_the_v6_executor_the_order_changes_nothing`.
+The four cases (receive second on both; answer second on both; one on play
+and the other on replay, both ways) give the same deploy counter and the
+same work for each seal on play, the same on replay, and the same "phlo in
+all" on play and replay. It passed in 20 runs of 20.
 
-For each program alone, play and replay agree: the same charges, the same
-"phlo in all", the same root. The tests assert that. They do not make play
-and replay take different orders.
+### One tally, not run by default: the rule off
 
-The order is forced by the chain and was not read from the event log in
-these tests.
+`tally_of_the_totals_with_no_left_in_space_rule`, marked `#[ignore]`. Twelve
+rounds of the four cases. One run of it gave:
+
+| Play | Replay | Rounds | Play, phlo in all | Replay, phlo in all |
+| --- | --- | --- | --- | --- |
+| Receive second | Receive second | 12 | 2,906 | 2,906 |
+| Answer second | Answer second | 10 | 2,944 | 2,944 |
+| Answer second | Answer second | 2 | 2,906 | 2,906 or 2,944 |
+| Answer second | Receive second | 11 | 2,944 | 2,906 |
+| Answer second | Receive second | 1 | 2,906 | 2,906 |
+| Receive second | Answer second | 9 | 2,906 | 2,944 |
+| Receive second | Answer second | 3 | 2,906 | 2,906 |
+
+- 2,944 − 2,906 is 38, the refund.
+- When play and replay are held to different orders, they differ by the
+  refund in 20 of 24 rounds. This is the 88 of `f1r3lang_where_e2e`, made
+  on purpose.
+- It is not an asserting test because 6 of 48 rounds do not give the
+  figures of the order that was held. In two of them play has the event log
+  of "answer second" and the counter of "receive second". **Why was not
+  found.** One thing to look at: whether a system process's answer that
+  comes late is still sent under the deploy's seal.
 
 ## On the v6 executor
 
-`casper/tests/v6/ca_33_refund_race_spec.rs`, 1 test, which passes with the
-feature on and off. It passes unchanged on integration at `1bd3114c9`.
+`casper/tests/v6/ca_33_refund_race_spec.rs`, 2 tests, which pass. The
+first is described here and the second under "Why play and replay split
+the two refunds differently". It passes unchanged on integration at `1bd3114c9`.
 
 One party, the installer, installs a continuation whose body is one of the
 two programs above. Another party fires it. So the body runs under the
@@ -189,27 +221,54 @@ The rule keeps its table for one run. A datum left in the space by an
 earlier run is not in the table, and `removed_datum` gives no payer: there
 is then no refund, in either order.
 
-**Run:** the third test of `ca_33_refund_account_spec.rs` sets the rule in
-the harness. The two orders then give the same deploy counter and the same
+**Run:** the asserting test of `ca_33_refund_account_spec.rs` sets the rule
+in the harness. Every order then gives the same deploy counter and the same
 work for each seal and for no seal.
+
+**The table lasts one run, and that is deliberate.** A datum that an
+earlier run left in the space is not in the rule's table. When a later run
+removes it, `removed_datum` gives no payer and nobody gets a refund. The
+test `a_run_gets_no_refund_for_what_an_earlier_run_left` in
+`rholang/tests/storage_left_in_space_spec.rs` pins exactly this: the later
+run's storage is 0, and no "comm event storage cost" is charged. No comment
+in `storage_rule.rs` says it. So for the team: the storage of a datum that
+outlives its run is paid for good, by the seal that sent it.
 
 **So CA-33 is a property of a run that does not set the left-in-space
 rule.** In this repository that is the `rholang` harness and the classic
 path. On the classic path no meter is set, so no seal is gated and both
 accounts are the deploy counter.
 
-### Two things seen with the rule on, not followed further
+### Why play and replay split the two refunds differently
 
-- In the harness with the rule on, play and replay split the two refunds of
-  the COMM on `ack` differently. Play: −101 to the receive, −102 to the
-  answer. Replay: −165 and −38. The sums are the same, −203. The 64 is the
-  storage of the stored side's event.
-- If the receive and the answer had different payers, that split would move
-  64 between two seals. **It was run on the v6 executor and did not
-  happen:** one party installs the receive, another party's deploy calls the
-  system process, four rounds in two shapes. Play and replay gave the same
-  work for each seal, the same settlement and the same root. This run is not
-  in a committed test.
+In the harness with the rule on, one run gave −101 and −102 on play and
+−165 and −38 on replay, for the COMM on `ack`.
+
+- **Both sides remove the same datum and the same continuation.** The
+  datum is the answer. Its id is the id of the call that the system process
+  answered. It has no stored seal, and the rule has its payer: the seal
+  under which the call was made.
+- **The two sides took different arrival orders.** `left_in_space_match`
+  gets the side that triggered the COMM.
+  - Triggered by the receive: the receive's storage, 101, goes back to the
+    current seal. The stored answer gets its storage and the storage of its
+    event, 38 + 64 = 102, back to its recorded payer.
+  - Triggered by the answer: the stored receive gets 101 + 64 = 165 back to
+    its recorded payer. The answer gets 38 back to the current seal.
+- **The 64 is not lost and does not move between seals.** The side that was
+  stored paid 64 for its event when it was stored, and gets it back when it
+  is removed. The net for each seal is the same in both orders.
+
+Run: a racing deploy with two seals (one deploy installs the receive,
+another calls the system process), the rule on and searches free, 60
+rounds. The trigger on `ack` differed between play and replay in 3 rounds.
+The work of each seal was the same on play and replay in all 60.
+
+On the v6 executor the same case is a committed test:
+`a_receive_of_one_party_and_an_answer_called_by_another_replay_to_the_same_accounts`.
+One party installs the receive. Another party's deploy calls the system
+process, in two shapes. Play and replay give the same work for each seal,
+the same settlement, the same root and the same recorded cost.
 
 ### The race itself on the v6 executor
 
@@ -234,8 +293,8 @@ The post-state root and the recorded cost under the gate were not reached.
 The node calls `compute_state_gated` with no user deploys. These runs are
 not in a committed test.
 
-**It was not repeated with the programs of one shape, because it cannot be
-made to run to the end from a test.** On the v6 genesis the user deploy
+**Not run with the programs of one shape. It cannot be made to run to the
+end from a test.** On the v6 genesis the user deploy
 stops before the term runs. On the other genesis the seal's wallet does not
 exist, and `charge_recorded_work` charges that wallet. A genesis that has
 both would be needed.
@@ -273,9 +332,8 @@ On this branch, debug build.
 
 | Tests | Result |
 | --- | --- |
-| `casper --test mod ca_33`, feature on | 1 passed |
-| `casper --test mod ca_33`, feature off | 1 passed |
-| `rholang --test ca_33_refund_account_spec` | 3 passed |
+| `casper --test mod ca_33`, feature on | 2 passed |
+| `rholang --test ca_33_refund_account_spec` | 1 passed, 1 ignored (the tally); 20 runs of 20 |
 | `rholang --test ca_30_seal_search_accounts_spec` | 1 passed, 2 failed, by design |
 
 Not run for this record: the other `casper` and `rholang` tests, the node.

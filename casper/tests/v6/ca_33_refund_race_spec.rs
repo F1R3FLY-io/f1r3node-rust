@@ -239,3 +239,64 @@ async fn on_the_v6_executor_the_order_does_not_change_what_the_installer_pays() 
         assert_eq!(receive.installer_balance, answer.installer_balance, "gap {gap}");
     }
 }
+
+const RECEIVE_OF_ONE_PARTY: &str = r#"for (_ <- @"ca-33-go") { for (@_ <- @"ca-33-ack") { Nil } }"#;
+
+const CALL_FIRST: &str = r#"new so(`rho:io:stdoutAck`), t0, t1, t2, t3 in {
+  so!("CA-33", "ca-33-ack") | t0!(Nil) | for (_ <- t0) { t1!(Nil) } | for (_ <- t1) { t2!(Nil) } |
+  for (_ <- t2) { t3!(Nil) } | for (_ <- t3) { @"ca-33-go"!(Nil) }
+}"#;
+
+const TOGETHER: &str =
+    r#"@"ca-33-go"!(Nil) | new so(`rho:io:stdoutAck`) in { so!("CA-33", "ca-33-ack") }"#;
+
+#[tokio::test]
+async fn a_receive_of_one_party_and_an_answer_called_by_another_replay_to_the_same_accounts() {
+    for firing in [TOGETHER, CALL_FIRST] {
+        let (alice, bob, proposer) = (party(), party(), party());
+        let (rm, pre) = shard(&[(&alice, 10_000_000), (&bob, 10_000_000)]).await;
+        let executor = EnvelopeExecutor::new(rm.clone(), 1);
+        let installed = executor
+            .execute(
+                &pre,
+                vec![envelope(RECEIVE_OF_ONE_PARTY, 1, &alice, 100_000, 1)],
+                block_data(&proposer),
+            )
+            .await
+            .expect("the installing block executes");
+        assert!(!installed.runs[0].failed);
+        let root = installed.settled_root.clone();
+        let play = executor
+            .execute(
+                &root,
+                vec![envelope(firing, 2, &bob, 100_000, 1)],
+                block_data(&proposer),
+            )
+            .await
+            .expect("the firing block executes");
+        assert!(!play.runs[0].failed);
+        let of = |owner: &WalletOwner| {
+            play.work[0]
+                .iter()
+                .filter(|(surface, _)| {
+                    surface
+                        .as_ref()
+                        .is_some_and(|surface| surface.owner == owner.canonical_bytes())
+                })
+                .map(|(_, phlo)| *phlo)
+                .sum::<u64>()
+        };
+        assert!(of(&alice.owner) > 0, "the receive's party has work in the firing block");
+        assert!(of(&bob.owner) > 0, "the calling party has work in the firing block");
+
+        let replayed = replay(&executor, &root, &play, block_data(&proposer)).await;
+        assert_eq!(replayed.work, play.work, "the work of each seal");
+        assert_eq!(replayed.settlement, play.settlement, "settlement");
+        assert_eq!(replayed.settled_root, play.settled_root, "post-state root");
+        assert_eq!(
+            replayed.processed[0].cost.cost,
+            play.processed[0].cost.cost,
+            "recorded cost"
+        );
+    }
+}
