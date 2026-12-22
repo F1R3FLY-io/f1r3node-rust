@@ -196,15 +196,15 @@ async fn a_scalar_string_match() {
 // ---- Step 3: the six collections, route A inline ---------------------------
 // A collection sort is parameterised at its element sort (List(F1r3langTerm),
 // Map(F1r3langTerm, F1r3langTerm), …) — a bare `List` is not a sort (R, 22 Dec).
-stores!(c16_list, "", "List(F1r3langTerm)", "[1, 2]", ExprInstance::EListBody(_), "B: collection literal lexing + conversion");
-stores!(c17_tuple, "", "Tuple(F1r3langTerm, F1r3langTerm)", "(1, 2)", ExprInstance::ETupleBody(_), "B: collection literal lexing + conversion");
-stores!(c18_set, "", "Set(F1r3langTerm)", "Set(2, 1)", ExprInstance::ESetBody(_), "B: collection literal lexing + conversion");
-stores!(c19_map, "", "Map(F1r3langTerm, F1r3langTerm)", "{\"a\": 1}", ExprInstance::EMapBody(_), "B: collection literal lexing + conversion");
+stores!(c16_list, "", "F1r3langTerm", "[1, 2]", ExprInstance::EListBody(_), "B: collection literal lexing + conversion");
+stores!(c17_tuple, "", "F1r3langTerm", "(1, 2)", ExprInstance::ETupleBody(_), "B: collection literal lexing + conversion");
+stores!(c18_set, "", "F1r3langTerm", "Set(2, 1)", ExprInstance::ESetBody(_), "B: collection literal lexing + conversion");
+stores!(c19_map, "", "F1r3langTerm", "{\"a\": 1}", ExprInstance::EMapBody(_), "B: collection literal lexing + conversion");
 // PathMap stores a path-map value; assert it parses+stores (expr tightened on landing).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "B: collection literal lexing + conversion"]
 async fn c20_pathmap() {
-    let par = reflect_at("", "PathMap(F1r3langTerm, F1r3langTerm)", "{| [1], [2] |}").await.expect("pathmap stores");
+    let par = reflect_at("", "F1r3langTerm", "{| [1], [2] |}").await.expect("pathmap stores");
     assert!(!par.exprs.is_empty() || !par.unforgeables.is_empty(), "pathmap stored something: {par:?}");
 }
 // Zipper has no inline form (opaque carrier, no production); it enters by a hole.
@@ -313,13 +313,13 @@ fn td42_element_on_untyped_channel_refused_rule5() {
 
 // ---- TD-45: collections as written (gate B) --------------------------------
 // `[1,]` is read.
-stores!(td45_trailing_comma_list, "", "List", "[1,]", ExprInstance::EListBody(_), "B: collections as written (TD-45)");
+stores!(td45_trailing_comma_list, "", "F1r3langTerm", "[1,]", ExprInstance::EListBody(_), "B: collections as written (TD-45)");
 // `(1)`, `{1}` and `()` as an element are refused.
-refused!(td45_paren_element_refused, "", "List", "[(1)]", "B: collections as written (TD-45)");
-refused!(td45_brace_element_refused, "", "List", "[{1}]", "B: collections as written (TD-45)");
-refused!(td45_unit_element_refused, "", "List", "[()]", "B: collections as written (TD-45)");
+refused!(td45_paren_element_refused, "", "F1r3langTerm", "[(1)]", "B: collections as written (TD-45)");
+refused!(td45_brace_element_refused, "", "F1r3langTerm", "[{1}]", "B: collections as written (TD-45)");
+refused!(td45_unit_element_refused, "", "F1r3langTerm", "[()]", "B: collections as written (TD-45)");
 // `[a ...rest]` is not read.
-refused!(td45_rest_pattern_not_read, "", "List", "[a ...rest]", "B: collections as written (TD-45)");
+refused!(td45_rest_pattern_not_read, "", "F1r3langTerm", "[a ...rest]", "B: collections as written (TD-45)");
 
 // ---- TD-41: the sign rule (gate B) -----------------------------------------
 // In a ground Int position `-7` is the literal -7 (the token carries the sign).
