@@ -509,30 +509,42 @@ float leaves by their stored bits.
 
 Session S switches the reading of a theory's terms from the old parser to
 the driver over the LALR(1) table (`f1r3lang-ca/S-1-parser-switch`). The
-table reads what the theory's productions say and nothing else. These are
-the differences in the language that follow. The manager's own list of
-four has not reached me as a list; the first four below are the ones I
-know from the rulings and from S's log, and the fifth is today's ruling.
+table reads what the theory's productions say and nothing else. Nine
+differences in the language follow.
 
-1. **The sign** (TD-41, section 10). A signed literal is read only where
+Ruled on 20 December (as given to me by the manager on 21 December; I
+have not run any of the four):
+
+1. **A keyword cannot be a binder name.**
+2. **Keywords need a separator** from what follows them.
+3. **Stacked postfix operators follow yacc**: `.*?` and `.**` parse.
+4. **The conversion on the Term path is cheaper**, and there is no
+   matching charge.
+
+Additional, from the rulings of 21 December and from S's log:
+
+5. **The sign** (TD-41, section 10). A signed literal is read only where
    the table takes the ground sort and no operator of the theory; a
    theory's own minus, prefix or infix, wins.
-2. **An element has no grouping of its own** (TD-45, part 3, section 4).
+6. **An element has no grouping of its own** (TD-45, part 3, section 4).
    A parenthesised element, a block and the unit value are refused; a
    collection may end with its separator.
-3. **ByteArray is a sort the driver reads.** The old parser did not.
+7. **ByteArray is a sort the driver reads.** The old parser did not.
    (S's log, `S-1-parser-switch.md`; read, not run by me.)
-4. **A grammar that is not LALR(1) is refused at install**, where the old
-   parser took it and stopped at a parse limit on a term. (S's log; the
-   admission refusal itself is L-2.)
-5. **Grouping parentheses** (ruled by Meredith, 21 December, 16:06). A
+8. **A grammar that is not LALR(1) is refused at install with the
+   admission text**, where the old parser took it and stopped at a parse
+   limit on a term.
+9. **Grouping parentheses** (ruled by Meredith, 21 December, 16:06). A
    theory declares its own grouping parentheses; the table builder adds
    none. The old parser read `( t )` as `t` in any theory. A theory whose
    terms were written with such parentheses now needs a production for
-   them, for example `Group . t:Term |- "(" t ")" : Term;`, and that
-   production is a constructor of the theory like any other: it is in the
-   stored term and in the logic's signature. If adding it to a theory
-   gives a conflict, Session S reports it and I judge the grammar.
+   them, for example `Group . t:Term |- "(" t ")" : Term;`.
+
+   **Open with Meredith.** As ruled, that production is a constructor
+   like any other: `(t)` and `t` are different stored terms unless the
+   theory adds an equation, where the old parser made them one term. The
+   manager's recommendation is a marked grouping production that leaves
+   no node. Not ruled.
 
 ## 12. What was run and what was read
 
