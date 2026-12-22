@@ -840,6 +840,9 @@ pub fn template_ground_term(
     )
     .map_err(|error| error.to_string())?;
     let unused_bytes = budget.finish();
+    if super::f1r3lang_ground::holds_a_bag(&term) {
+        return Err(super::f1r3lang_ground::REFUSED_BAG.to_string());
+    }
     Ok((
         term,
         ReflectionUse {

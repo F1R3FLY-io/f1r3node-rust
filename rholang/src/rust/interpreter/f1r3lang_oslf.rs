@@ -34,6 +34,7 @@ use super::f1r3lang_ddl::{
     category, theory_tag_label, InstalledTheory, ReflectionAllowance, RuntimeTemplateHole,
     RuntimeTemplatePiece,
 };
+use super::f1r3lang_ground::{leaf_term, term_scalar, value_leaves, written_with, Processes};
 use super::f1r3lang_holes::{hole_choice, read_template, SortOrder};
 use super::f1r3lang_theory_store::{stored_theory, StoredTheory};
 use super::guard::{self, Decide, Decision, Expressions, Verdict};
@@ -184,7 +185,26 @@ pub fn ground_term(term: &Term) -> Option<GroundTerm> {
 }
 
 pub fn reflect_term(label: &str, term: &Term) -> Option<Par> {
-    ground_term(term).map(|ground| reflect_ground_term_par(&ground, label))
+    reflect_term_with(label, term, None)
+}
+
+pub fn reflect_term_with(label: &str, term: &Term, processes: Option<&Processes>) -> Option<Par> {
+    ground_term(term)
+        .map(|ground| value_leaves(label, reflect_ground_term_par(&ground, label), processes))
+}
+
+fn reflect_value(label: &str, term: &Term, processes: &Processes) -> Option<Par> {
+    match term {
+        Term::Literal(_) => term_scalar(term),
+        Term::Apply(constructor, _) if constructor.starts_with('^') => {
+            written_with(label, term, Some(processes))
+        }
+        _ => reflect_term_with(label, term, Some(processes)),
+    }
+}
+
+fn read_value(label: &str, par: &Par, processes: &Processes) -> Option<Term> {
+    leaf_term(label, par, processes).or_else(|| stored_term_with(label, par, processes))
 }
 
 fn only_expr(par: &Par) -> Option<&ExprInstance> {
@@ -218,6 +238,10 @@ fn tag_of(par: &Par) -> Option<String> {
 }
 
 pub fn stored_term(label: &str, par: &Par) -> Option<Term> {
+    stored_term_with(label, par, &Processes::default())
+}
+
+pub fn stored_term_with(label: &str, par: &Par, processes: &Processes) -> Option<Term> {
     let ExprInstance::EListBody(list) = only_expr(par)? else {
         return None;
     };
@@ -247,15 +271,14 @@ pub fn stored_term(label: &str, par: &Par) -> Option<Term> {
     }
     children
         .iter()
-        .map(|child| {
-            super::f1r3lang_ground::scalar_term(child).or_else(|| stored_term(label, child))
-        })
+        .map(|child| read_value(label, child, processes))
         .collect::<Option<Vec<_>>>()
         .map(|children| Term::Apply(constructor.to_string(), children))
 }
 
 pub struct NodeSchedule<'a> {
     pub label: &'a str,
+    pub processes: &'a Processes,
 }
 
 fn price(cost: Cost) -> u64 {
@@ -279,7 +302,7 @@ impl CostSchedule for NodeSchedule<'_> {
     }
 
     fn substitution(&self, reduct: &Term) -> u64 {
-        match reflect_term(self.label, reduct) {
+        match reflect_term_with(self.label, reduct, Some(self.processes)) {
             Some(stored) => stored.encoded_len() as u64,
             None => u64::MAX,
         }
@@ -288,6 +311,7 @@ impl CostSchedule for NodeSchedule<'_> {
 
 pub struct NodeEngine<'a> {
     pub label: &'a str,
+    pub processes: &'a Processes,
 }
 
 fn wildcard_hole(index: usize) -> String {
@@ -348,14 +372,16 @@ impl Engine for NodeEngine<'_> {
         let mut names = Vec::new();
         variables_of(&pattern, &mut names);
         let holes: Vec<FltHole> = names.iter().map(|name| FltHole::new(*name)).collect();
-        let (Some(pattern), Some(subject)) =
-            (ground_term(&pattern), reflect_term(self.label, subject))
-        else {
+        let (Some(pattern), Some(subject)) = (
+            ground_term(&pattern),
+            reflect_term_with(self.label, subject, Some(self.processes)),
+        ) else {
             return (Matching::Unserved, 0);
         };
-        let Ok(reflected) = reflect_flt_pattern(&pattern, &holes, self.label) else {
+        let Ok(mut reflected) = reflect_flt_pattern(&pattern, &holes, self.label) else {
             return (Matching::Unserved, 0);
         };
+        reflected.pattern = value_leaves(self.label, reflected.pattern, Some(self.processes));
         if !reflected.linearity_guards.is_empty() {
             return (Matching::Unserved, 0);
         }
@@ -378,7 +404,7 @@ impl Engine for NodeEngine<'_> {
             }
             let term = captured
                 .get(level)
-                .and_then(|par| stored_term(self.label, par));
+                .and_then(|par| read_value(self.label, par, self.processes));
             let Some(term) = term else {
                 return (Matching::Unserved, steps);
             };
@@ -401,15 +427,18 @@ impl Engine for NodeEngine<'_> {
                 (*name).to_string(),
                 new_boundvar_par(bound, Vec::new(), false),
             );
-            env = env.put(reflect_term(self.label, value)?);
+            env = env.put(reflect_value(self.label, value, self.processes)?);
         }
-        let template =
-            reflect_flt_construction(&ground_term(template)?, &fills, self.label).ok()?;
+        let template = value_leaves(
+            self.label,
+            reflect_flt_construction(&ground_term(template)?, &fills, self.label).ok()?,
+            Some(self.processes),
+        );
         let substitute = Substitute {
             cost: CostAccounting::empty_cost(),
         };
         let reduct = substitute.substitute(template, 0, &env).ok()?;
-        stored_term(self.label, &reduct)
+        read_value(self.label, &reduct, self.processes)
     }
 }
 
@@ -581,6 +610,7 @@ pub struct Resolved {
     pub condition: Arc<SortedCondition>,
     pub subject: Term,
     pub captures: Vec<(String, Term)>,
+    pub processes: Processes,
 }
 
 impl Formulae<'_> {
@@ -603,10 +633,11 @@ impl Formulae<'_> {
             return Err(Unresolved::Engine);
         }
         let label = theory_tag_label(&guard.theory);
+        let processes = Processes::default();
         let term = |index: usize| {
             candidate
                 .get(index)
-                .and_then(|par| stored_term(&label, par))
+                .and_then(|par| stored_term_with(&label, par, &processes))
                 .ok_or(Unresolved::Candidate)
         };
         let subject = term(guard.subject)?;
@@ -621,6 +652,7 @@ impl Formulae<'_> {
             condition,
             subject,
             captures,
+            processes,
         })
     }
 
@@ -636,9 +668,11 @@ impl Formulae<'_> {
         };
         let schedule = NodeSchedule {
             label: &resolved.label,
+            processes: &resolved.processes,
         };
         let engine = NodeEngine {
             label: &resolved.label,
+            processes: &resolved.processes,
         };
         let checker = Checker {
             schedule: &schedule,

@@ -33,6 +33,7 @@ mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/
 mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
 mettail-oslf-image = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
 mettail-lalr = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
+blake3 = { version = "1", optional = true }
 crypto = { path = "../crypto" }
 models = { path = "../models" }
 rho-pure-eval = { path = "../rho-pure-eval" }
@@ -113,6 +114,7 @@ f1r3lang-ddl = [
 	"dep:mettail-rholang-codegen",
 	"dep:mettail-oslf-image",
 	"dep:mettail-lalr",
+	"dep:blake3",
 ]
 scaling-probes = ["shared/scaling-probes"]
 chromadb = [
