@@ -19,20 +19,17 @@ Exploratory reads configure origin retention for the selected block's protocol.
 The existing seal checks, query limits, selected root, and write isolation remain
 in force. No funded key is required for a public read.
 
-Protocol 7 restoration skips the legacy mergeable-channel replay. A fresh
-executor starts at actual genesis and recovers the canonical prefix with the
-existing linearizer, record replay, and duplicate-deploy rules. It checks the
+Protocol 7 restoration skips the legacy mergeable-channel replay. A joining node
+imports the executor checkpoint from its bootstrap and checks it against the
 approved block's earlier execution attestation before startup. It does not move
-the approved LFB or the order floor. A restart uses the persistent executor and
+the approved LFB. It moves the order floor up to the approved block, and never down. A restart uses the persistent executor and
 conservation indices, including when the genesis body has since been pruned.
 
-The existing state-transfer protocol does not carry the executor metadata needed
-for a bounded checkpoint restore. This repair requests retained block history
-from genesis and reconstructs the metadata. It can replay genesis locally when
-its state is absent. A peer that has pruned required blocks cannot supply this
-restore; initialization can wait for those missing blocks. Operators need a peer
-with the required block history. This is not support for checkpoint transfer
-from a pruning-only peer, and recovery cost grows with retained chain history.
+An earlier revision requested block history from genesis and executed it again.
+Peers that had deleted old block bodies could not serve it, so three testbed
+suites failed: `peer-join`, `validator-rejoin`, and `synchrony-behavior`. The
+[design](../designs/protocol-7-execution-repairs.md#3-restore-execution-without-moving-the-lfb)
+describes the checkpoint import that replaces it, its trust boundary, and its limits.
 
 Reports select the canonical target record and use `BlockExecutor::replay_after`
 with `ReportingRspace` capture. The replay checks outcomes, settlement, and roots.
@@ -70,8 +67,7 @@ channel, and it omitted movements by wallet operations other than `transfer`.
 The canary integration gives reporting runtimes the explicit replay root required
 by the updated runtime API. Genesis replay starts from the empty root. It retains
 the upstream checks that complete both state and block downloads before the
-approved anchor becomes visible. The protocol-7 required-history check runs
-before that anchor is published. Exploratory calls retain the upstream separate
+approved anchor becomes visible. Exploratory calls retain the upstream separate
 cost and gross-charge values, with protocol-specific origin retention.
 
 Protocol-7 validation can receive an attestation before this node has its state
@@ -244,3 +240,66 @@ The [strict discharge result](runs/protocol7-execution-repairs-20261214/discharg
 covers every file that the branch changes relative to merged canary `5f7b930c1`.
 It exits with code 0: one mandatory file is discharged, and three are waived.
 A waiver records a rationale. It is not a discharge or maintainer acceptance.
+
+## Checkpoint import verification (December 22)
+
+These results apply to the working tree of the checkpoint import commit on top of
+merge `c4cb42fed`, which integrates merged canary `f490fbbe9`.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | No warnings |
+| `cargo nextest run -p casper` (debug) | 2626 passed, 29 skipped |
+| `cargo nextest run -p node -p models -p block-storage -p rspace_plus_plus` (debug) | 1826 passed, 17 failed, 9 skipped |
+| `cargo test --workspace --release --doc` | 3 passed, 1 ignored |
+| TLC, `Protocol7` and `CheckpointImport` | No error; 144 and 50505 distinct states |
+| TLC, 13 negative controls | Each exits 12 on its configured invariant |
+| `scripts/ci/test-check-tla-invariants.sh` | 126 controls classify exactly |
+| Rocq `Protocol7.MainTheorem` | Builds; `coqchk` accepts it; 20 theorems closed under the global context |
+| Strict CbC discharge against `ca-canary` | Exit 0; one file discharged, three waived |
+| lychee, changed Markdown files (offline) | No broken local links or anchors |
+
+The 17 failures are the `soak_observer` tests. The observer refuses an
+executable larger than 512 MiB, and the debug test binary is larger. No file under
+`node/` changes.
+
+The racing-block test of `casper/tests/multi_node/v6_order_then_execute.rs`
+failed in 3 of 4 runs at `7952c6dbc`, before this change. With the new wait, it
+passed in 3 of 3 runs of a scratch copy at a load of 6 to 11, in 3 concurrent runs
+at a load of 14, and in both full runs.
+
+### Testbed
+
+The testbed suites ran at `asi-chain-testbed`
+`11fc4397250dc5fb4daad0658b25e98d8a357d76` on a local single-node kind cluster
+with the `mid` resource profile and the node defaults, including mergeable-channel
+GC and block-store GC. The runner ran outside the cluster.
+
+The node executable is a release build of the working tree, with SHA-256
+`ed3f4fa018a852df03dbce3a3e762b0b109123b1d7ac706ef92372992a941140`. It was built
+with `RUSTFLAGS='-C target-feature=+aes,+sse2'`. A local test image added the
+executable and its eleven host libraries to the container base
+`sha256:9c99b0e76300a1e85e6c7f2f8323c4a713a7d0eab2f4641a8d526f19376959fb`.
+The base entrypoint runs a wrapper that starts the executable through the host
+dynamic loader.
+
+Merged canary limits the genesis supply to `2^63 - 1`. The runner funds each test
+wallet with `9 * 10^18`, which needs the uint256 change of #1355. A scratch copy of
+the runner therefore funds each wallet with `10^17`. That is the only change.
+
+| Suite | Result | Restore evidence |
+| --- | --- | --- |
+| `peer-join` | Passed, 7 of 7 checks, 36 min 55 s | The fourth joiner started at height 550 with `min_height 215`. Its peers had already deleted the bodies of heights 0 to about 199. It imported 633 executor positions with a gap, turned off its conservation audits with one warning, synced in 60 s, bonded, and proposed. The finalized state agreed on every node at height 809. |
+| `validator-rejoin`, `crash` | Passed: synced, network continued, proposal resumed | `validator1` stopped at height 245 for 20 minutes. At its start, the stored state was below the peers' GC horizon, so it ran the state sync with `min_height 313` for the approved block at height 648. It imported 591 positions, closed a gap of 393 blocks in 75 s, and proposed. |
+| `validator-rejoin`, `network-partition` | Aborted by the environment | Closing the open connections of the isolated pod needs a runner image in the cluster. A runner outside the cluster has none. |
+| `synchrony-behavior`, `sy0.00` | Passed, 9 of 9 checks, 20 min 47 s | The restarted validators found their stored state within the window and resumed without a state sync. The run checks proposals and finalization, not the checkpoint import. |
+| `synchrony-behavior`, `sy0.33` | Passed, 9 of 9 checks, 20 min 58 s | As for `sy0.00`. |
+
+The joiners of `peer-join` logged 65 blocks as waiting for attested state. Each
+of the 65 blocks validated later on the same node. No node logged an invalid
+verdict. Each wait also logs `root not found in store: cannot reset` from the
+RSpace root repository at the error level.
+
+These are local results. They do not replace runs on the shared testbed hosts,
+and they do not include `ft-aggressive` with 20 validators.

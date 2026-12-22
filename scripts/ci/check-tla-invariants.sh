@@ -86,6 +86,7 @@ fi
 # <subdir under formal/tlaplus>/<config basename>.
 POST_FIX_CONFIGS=(
     protocol7/Protocol7
+    protocol7/CheckpointImport
     chain_quarantine/MC_ChainQuarantine
     slashing/MC_EquivocationDetector_liveness
     slashing/MC_EquivocationDetector_liveness_2v
@@ -130,6 +131,7 @@ TLC_WORKERS=auto
 if [[ "$SOAK_PR" == true ]]; then
     POST_FIX_CONFIGS=(
         protocol7/Protocol7
+        protocol7/CheckpointImport
         chain_quarantine/MC_ChainQuarantine
         replay_liveness/MC_ReplayHotLoop
         carrier_index/MC_CarrierIndex
@@ -201,6 +203,10 @@ NEGATIVE_CONTROLS=(
     protocol7/Protocol7_anchor_unsafe:GenesisAnchorExact
     protocol7/Protocol7_report_unsafe:ExecutionRootExact
     protocol7/Protocol7_rollback_unsafe:RollbackExact
+    protocol7/CheckpointImport_missing_block_unsafe:RepeatExact
+    protocol7/CheckpointImport_wrong_root_unsafe:ExactRoots
+    protocol7/CheckpointImport_short_window_unsafe:RepeatExact
+    protocol7/CheckpointImport_order_floor_unsafe:LinearizerNotHeld
     finalized_floor/MC_ParentStateCache_pre_fix:Inv_CacheMatchesFresh
     chain_quarantine/MC_ChainQuarantine_local_pre_fix:Inv_ChainResponse
     chain_quarantine/MC_ChainQuarantine_adoption_pre_fix:Inv_Adoption
@@ -399,6 +405,9 @@ for check in "${POST_FIX_CONFIGS[@]}" "${NEGATIVE_CONTROLS[@]}"; do
         tlc_args=(-seed 1)
     elif [[ "${entry%%/*}" == chain_quarantine ]]; then
         model=ChainQuarantine
+        workers=1
+    elif [[ "$entry" == protocol7/CheckpointImport* ]]; then
+        model=CheckpointImport
         workers=1
     elif [[ "${entry%%/*}" == protocol7 ]]; then
         model=Protocol7

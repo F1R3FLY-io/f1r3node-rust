@@ -95,4 +95,32 @@ the whole-block rollback report in
 the canonical API and restart test in
 [engine state tests](../../../casper/tests/multi_node/v6_engine_state.rs).
 The [repair evidence](../../../docs/cbc-evidence/protocol-7-execution-repairs.md)
-records test results and the retained-history limitation.
+records test results.
+
+## Checkpoint import decisions
+
+[CheckpointImport.tla](../../tlaplus/protocol7/CheckpointImport.tla) models a node
+that imports an executor checkpoint from a bounded block window and then follows
+the chain. The clean configuration must exit 0. Each control must exit 12:
+
+| Control | Fault | Invariant |
+| --- | --- | --- |
+| `missing_block_unsafe` | Accepts a window with a missing block | `RepeatExact` |
+| `wrong_root_unsafe` | Accepts a root that is not attested | `ExactRoots` |
+| `short_window_unsafe` | Accepts a window that is too short for the deploy statuses | `RepeatExact` |
+| `order_floor_unsafe` | Keeps the old order floor | `LinearizerNotHeld` |
+
+```bash
+for config in CheckpointImport*.cfg; do
+    java -jar "$TLA_TOOLS_JAR" -workers 1 -config "$config" CheckpointImport.tla
+done
+```
+
+`imported_checkpoint_exact` proves that an import yields only the attested root.
+`covered_reach_holds_every_earlier_run` proves that an accepted window holds each
+height at which a pending deploy could already have run.
+`uncovered_reach_misses_a_possible_run` proves that the bound is not stricter than
+necessary. The proofs trust the entries that the bootstrap sends and the block
+store. The [import tests](../../../casper/tests/v6/conservation_spec.rs) and the
+[network tests](../../../casper/tests/engine/state_sync_v7_checkpoint_spec.rs)
+bind these decisions to the Rust code.

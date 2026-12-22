@@ -10,7 +10,7 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, ProcessedDeploy,
+    BlockMessage, Body, Bond, DeployData, ExecutionEntry, F1r3flyState, Header, ProcessedDeploy,
 };
 use prost::bytes::Bytes;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
@@ -83,6 +83,62 @@ impl Drop for CatchUp<'_> {
     fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
 }
 
+pub(crate) struct CanonicalStore {
+    pub(crate) store: LmdbRecordStore<BlockRecord>,
+    pub(crate) opened: Opened,
+    pub(crate) genesis: Option<BlockMessage>,
+    pub(crate) genesis_hash: BlockHash,
+}
+
+pub(crate) fn open_canonical_store(
+    approved: &BlockMessage,
+    block_store: &KeyValueBlockStore,
+    dag_storage: &BlockDagKeyValueStorage,
+) -> Result<CanonicalStore, CasperError> {
+    let missing = |detail: &str| CasperError::RuntimeError(format!("v6 restore: {detail}"));
+    let genesis_hash = dag_storage
+        .genesis_hash()?
+        .or_else(|| {
+            (approved.body.state.block_number == 0 && approved.header.parents_hash_list.is_empty())
+                .then(|| approved.block_hash.clone())
+        })
+        .ok_or_else(|| missing("the chain's genesis identity is unavailable"))?;
+    let genesis = if approved.block_hash == genesis_hash {
+        Some(approved.clone())
+    } else {
+        block_store.get(&genesis_hash)?
+    };
+    if genesis.as_ref().is_some_and(|block| {
+        block.body.state.block_number != 0 || !block.header.parents_hash_list.is_empty()
+    }) {
+        return Err(missing("the genesis identity names a non-genesis block"));
+    }
+    let db = dag_storage.v6_executor_state();
+    let stored_anchor = LmdbRecordStore::<BlockRecord>::stored_anchor(db.as_ref())?;
+    let genesis_root = genesis.as_ref().map(|block| block.body.state.post_state_hash.clone())
+        .or_else(|| stored_anchor.filter(|(hash, _)| hash == &genesis_hash).map(|(_, root)| root))
+        .ok_or_else(|| missing("canonical recovery requires the genesis body or an existing executor anchored at genesis"))?;
+    let source: Arc<dyn RecordSource<BlockRecord>> = Arc::new(block_store.clone());
+    let (store, opened) =
+        LmdbRecordStore::<BlockRecord>::open(db, source, genesis_hash.clone(), genesis_root)?;
+    Ok(CanonicalStore {
+        store,
+        opened,
+        genesis,
+        genesis_hash,
+    })
+}
+
+pub(crate) fn unreadable_envelopes(block: &BlockMessage) -> Vec<Bytes> {
+    block
+        .body
+        .deploys
+        .iter()
+        .filter(|d| GateInput::from_deploy(&d.deploy, Vec::new()).is_err())
+        .map(|d| d.deploy.sig.clone())
+        .collect()
+}
+
 impl V6Engine<BlockRecord> {
     pub fn report_context(
         &self,
@@ -115,37 +171,13 @@ impl V6Engine<BlockRecord> {
         conservation_audit_interval: u64,
         deploy_lifespan: i64,
     ) -> Result<Arc<Self>, CasperError> {
-        let missing = |detail: &str| CasperError::RuntimeError(format!("v6 restore: {detail}"));
-        let genesis_hash = dag_storage
-            .genesis_hash()?
-            .or_else(|| {
-                (approved.body.state.block_number == 0
-                    && approved.header.parents_hash_list.is_empty())
-                .then(|| approved.block_hash.clone())
-            })
-            .ok_or_else(|| missing("the chain's genesis identity is unavailable"))?;
-        let genesis = if approved.block_hash == genesis_hash {
-            Some(approved.clone())
-        } else {
-            block_store.get(&genesis_hash)?
-        };
-        if genesis.as_ref().is_some_and(|block| {
-            block.body.state.block_number != 0 || !block.header.parents_hash_list.is_empty()
-        }) {
-            return Err(missing("the genesis identity names a non-genesis block"));
-        }
+        let CanonicalStore {
+            store,
+            opened,
+            genesis,
+            genesis_hash,
+        } = open_canonical_store(approved, &block_store, &dag_storage)?;
         let db = dag_storage.v6_executor_state();
-        let stored_anchor = LmdbRecordStore::<BlockRecord>::stored_anchor(db.as_ref())?;
-        let genesis_root = genesis.as_ref().map(|block| block.body.state.post_state_hash.clone())
-            .or_else(|| stored_anchor.filter(|(hash, _)| hash == &genesis_hash).map(|(_, root)| root))
-            .ok_or_else(|| missing("canonical recovery requires the genesis body or an existing executor anchored at genesis"))?;
-        let source: Arc<dyn RecordSource<BlockRecord>> = Arc::new(block_store.clone());
-        let (store, opened) = LmdbRecordStore::<BlockRecord>::open(
-            db.clone(),
-            source,
-            genesis_hash.clone(),
-            genesis_root,
-        )?;
         match opened {
             Opened::Resumed => tracing::info!(
                 target: "f1r3fly.v6",
@@ -219,6 +251,10 @@ impl V6Engine<BlockRecord> {
             body.attestation
                 .ok_or_else(|| invalid("the approved block has no attestation"))?
         };
+        if approved.body.state.block_number > 0 {
+            self.dag_storage
+                .commit_order(approved.block_hash.clone(), |_, _| Ok(()))?;
+        }
         if self.executed(&checkpoint.block_hash).is_none() {
             let anchor = self.core.lock().attestation();
             if !runtime_manager.has_root(&rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash::from_bytes_prost(&anchor.root))? {
@@ -238,8 +274,14 @@ impl V6Engine<BlockRecord> {
                     return Err(invalid("genesis replay disagrees with the chain's genesis root"));
                 }
             }
+            let _catch_up = self.catch_up();
             while self.executed(&checkpoint.block_hash).is_none() {
-                if !self.tick().await? {
+                let progressed = self.tick().await.map_err(|error| {
+                    invalid(&format!(
+                        "the approved checkpoint cannot be recovered from the retained blocks: {error}"
+                    ))
+                })?;
+                if !progressed {
                     return Err(invalid("retained blocks and execution records do not reach the approved checkpoint; restore from a peer with the required history"));
                 }
             }
@@ -396,6 +438,10 @@ impl<R: ExecutionRecord> V6Engine<R> {
             block_number,
             reason: reason.to_string(),
         })?)
+    }
+
+    pub fn execution_entry(&self, block: &BlockHash) -> ExecutionEntry {
+        self.core.lock().execution_entry(block)
     }
 
     pub fn canonical_len(&self) -> usize { self.core.lock().canonical_len() }
@@ -738,13 +784,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                         hash: hash.clone(),
                         sender: block.sender.clone(),
                         block_number: block.body.state.block_number,
-                        unreadable: block
-                            .body
-                            .deploys
-                            .iter()
-                            .filter(|d| GateInput::from_deploy(&d.deploy, Vec::new()).is_err())
-                            .map(|d| d.deploy.sig.clone())
-                            .collect(),
+                        unreadable: unreadable_envelopes(&block),
                         envelope_ids: block
                             .body
                             .deploys

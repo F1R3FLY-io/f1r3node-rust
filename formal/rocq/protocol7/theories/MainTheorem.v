@@ -173,3 +173,39 @@ Theorem historical_prior_exact : forall target number bound position,
 Proof.
   intros. unfold historical_prior. rewrite Bool.andb_true_iff, !Z.ltb_lt. reflexivity.
 Qed.
+
+Definition earliest_run (valid_after height lifespan : Z) : Z :=
+  Z.max valid_after (height - lifespan) + 1.
+
+Definition reach_covered (covered valid_after height lifespan : Z) : bool :=
+  covered <=? Z.max 1 (earliest_run valid_after height lifespan).
+
+Theorem covered_reach_holds_every_earlier_run :
+  forall covered valid_after height lifespan run,
+  reach_covered covered valid_after height lifespan = true ->
+  1 <= run -> valid_after < run -> height - lifespan < run ->
+  covered <= run.
+Proof. intros. unfold reach_covered, earliest_run in *. rewrite Z.leb_le in *. lia. Qed.
+
+Theorem uncovered_reach_misses_a_possible_run :
+  forall covered valid_after height lifespan,
+  reach_covered covered valid_after height lifespan = false ->
+  exists run,
+    1 <= run /\ valid_after < run /\ height - lifespan < run /\ run < covered.
+Proof.
+  intros covered valid_after height lifespan H.
+  unfold reach_covered, earliest_run in H. apply Z.leb_gt in H.
+  exists (Z.max 1 (Z.max valid_after (height - lifespan) + 1)). lia.
+Qed.
+
+Definition import_checkpoint (attested : Z) (answered : option Z) (covered : bool) : option Z :=
+  if covered then checked_root attested answered else None.
+
+Theorem imported_checkpoint_exact : forall attested answered covered root,
+  import_checkpoint attested answered covered = Some root <->
+  covered = true /\ answered = Some root /\ root = attested.
+Proof.
+  intros attested answered [|] root; unfold import_checkpoint.
+  - rewrite accepted_root_exact. intuition.
+  - split; [discriminate | intros [H _]; discriminate].
+Qed.

@@ -19,4 +19,5 @@ pub mod snapshot_sync_spec;
 mod state_sync_pruned_root_spec;
 mod state_sync_pruning_retries_spec;
 mod state_sync_retention_spec;
+mod state_sync_v7_checkpoint_spec;
 pub mod wal_payload_sync_spec;

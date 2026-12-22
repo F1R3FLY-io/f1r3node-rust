@@ -647,6 +647,14 @@ pub struct FloorCacheEntry {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct ExecutionEntry {
+    pub block_hash: ByteString,
+    pub position: u64,
+    pub root: ByteString,
+    pub citer_hash: ByteString,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct FloorCacheResponse {
     pub entries: Vec<FloorCacheEntry>,
     /// The shard's genesis block hash; empty when the responder does not
@@ -655,6 +663,7 @@ pub struct FloorCacheResponse {
     /// The genesis block itself; absent when the responder does not hold
     /// it. Verified against `genesis_hash` by the receiver before storing.
     pub genesis_block: Option<BlockMessage>,
+    pub executions: Vec<ExecutionEntry>,
 }
 
 impl FloorCacheResponse {
@@ -673,6 +682,16 @@ impl FloorCacheResponse {
             genesis_block: proto
                 .genesis_block
                 .and_then(|block| BlockMessage::from_proto(block).ok()),
+            executions: proto
+                .executions
+                .into_iter()
+                .map(|entry| ExecutionEntry {
+                    block_hash: entry.block_hash,
+                    position: entry.position,
+                    root: entry.root,
+                    citer_hash: entry.citer_hash,
+                })
+                .collect(),
         }
     }
 
@@ -689,6 +708,16 @@ impl FloorCacheResponse {
                 .collect(),
             genesis_hash: self.genesis_hash,
             genesis_block: self.genesis_block.map(|block| block.to_proto()),
+            executions: self
+                .executions
+                .into_iter()
+                .map(|entry| ExecutionEntryProto {
+                    block_hash: entry.block_hash,
+                    position: entry.position,
+                    root: entry.root,
+                    citer_hash: entry.citer_hash,
+                })
+                .collect(),
         }
     }
 }
@@ -2256,6 +2285,12 @@ mod approved_block_tests {
             entries: vec![entry],
             genesis_hash: Bytes::from_static(b"the-genesis"),
             genesis_block: Some(crate::rust::block_implicits::get_random_block_default()),
+            executions: vec![ExecutionEntry {
+                block_hash: Bytes::from_static(b"window-block"),
+                position: 7,
+                root: Bytes::from_static(b"its-root"),
+                citer_hash: Bytes::from_static(b"its-citer"),
+            }],
         };
 
         assert_eq!(
@@ -2269,6 +2304,13 @@ mod approved_block_tests {
             "every entry must survive intact: the receiver writes these into the \
              same caches its own validation would have filled"
         );
+        let older_peer = FloorCacheResponseProto {
+            executions: vec![],
+            ..response.to_proto()
+        };
+        assert!(FloorCacheResponse::from_proto(older_peer)
+            .executions
+            .is_empty());
     }
 
     /// The seed rides on the ApprovedBlock, never inside its candidate: the

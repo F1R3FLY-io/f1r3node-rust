@@ -5,6 +5,8 @@ use casper::rust::genesis::genesis::Genesis;
 use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use casper::rust::v6::backend::ExecutionBackend;
+use casper::rust::v6::block_record::BlockRecord;
+use casper::rust::v6::body::{Attestation, V6Body, V6Records};
 use casper::rust::v6::conservation::{check_at, AuditSchedule, Conservation, WalletIndex};
 use casper::rust::v6::executor::BlockExecutor;
 use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
@@ -95,6 +97,23 @@ fn block(proposer: &Party, deploys: Vec<ProcessedDeploy>, number: i64) -> BlockM
         shard_id: "root".to_string(),
         extra_bytes: Bytes::new(),
     }
+}
+
+fn ordered(
+    block: &mut BlockMessage,
+    parent: &BlockMessage,
+    checkpoint: Attestation,
+    records: &[BlockRecord],
+) {
+    block.block_hash = Bytes::from(vec![block.body.state.block_number as u8; 32]);
+    block.header.version = PROTOCOL_V7;
+    block.header.parents_hash_list = vec![parent.block_hash.clone()];
+    block.seq_num = block.body.state.block_number as i32;
+    block.body.merge_base = parent.block_hash.clone();
+    block.body.state.bonds = parent.body.state.bonds.clone();
+    block.body.state.pre_state_hash = Bytes::new();
+    block.body.state.post_state_hash = checkpoint.root.clone();
+    block.body.v6 = Some(V6Body::with_records(checkpoint, records));
 }
 
 fn transfer(from: &Party, to: &Party, amount: u64) -> ProcessedDeploy {
@@ -313,28 +332,10 @@ async fn late_restore_recovers_canonical_execution_and_priors_without_moving_the
     };
     use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
     use block_storage::rust::key_value_block_store::KeyValueBlockStore;
-    use casper::rust::v6::body::{Attestation, V6Body, V6Records};
     use casper::rust::v6::genesis_wallets::read_wallet_balance;
     use casper::rust::v6::record::{ExecutionRecord, Prior, PriorStatus};
     use casper::rust::v6::V6Engine;
     use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
-
-    fn ordered(
-        block: &mut BlockMessage,
-        parent: &BlockMessage,
-        checkpoint: Attestation,
-        records: &[casper::rust::v6::block_record::BlockRecord],
-    ) {
-        block.block_hash = Bytes::from(vec![block.body.state.block_number as u8; 32]);
-        block.header.version = PROTOCOL_V7;
-        block.header.parents_hash_list = vec![parent.block_hash.clone()];
-        block.seq_num = block.body.state.block_number as i32;
-        block.body.merge_base = parent.block_hash.clone();
-        block.body.state.bonds = parent.body.state.bonds.clone();
-        block.body.state.pre_state_hash = Bytes::new();
-        block.body.state.post_state_hash = checkpoint.root.clone();
-        block.body.v6 = Some(V6Body::with_records(checkpoint, records));
-    }
 
     let (alice, bob, proposer) = (party(), party(), party());
     let (established, genesis) = shard(&[(&alice, 100_000)]).await;
@@ -423,7 +424,26 @@ async fn late_restore_recovers_canonical_execution_and_priors_without_moving_the
     assert_eq!(restored.attestation(), at_genesis);
     restored.restore_approved(&genesis, &joiner).await.unwrap();
     assert_eq!(restored.executed(&approved.block_hash), None);
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let samples = recorder.snapshotter();
+    let _recording = metrics::set_default_local_recorder(&recorder);
+    let advances = || {
+        samples
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter(|(key, ..)| {
+                key.key().name()
+                    == casper::rust::metrics_constants::V7_LINEARIZER_ADVANCE_TIME_METRIC
+            })
+            .count()
+    };
     restored.restore_approved(&approved, &joiner).await.unwrap();
+    assert_eq!(
+        advances(),
+        0,
+        "catch-up steps are not live linearizer samples"
+    );
     assert_eq!(
         restored.executed(&first.block_hash),
         Some(checkpoint.root.clone())
@@ -483,6 +503,7 @@ async fn late_restore_recovers_canonical_execution_and_priors_without_moving_the
         }
         assert!(resumed.tick().await.unwrap());
     }
+    assert_eq!(advances(), 1, "a live step is sampled");
     assert_eq!(
         resumed.executed(&approved.block_hash).as_ref(),
         Some(approved_record.post_root())
@@ -779,5 +800,357 @@ async fn audit_time_by_index_size() {
             started.elapsed()
         );
         assert!(rev(&audits).conserved());
+    }
+}
+
+mod checkpoint_import {
+    use std::collections::{BTreeMap, HashMap};
+
+    use block_storage::rust::dag::block_dag_key_value_storage::{
+        BlockDagKeyValueStorage, InsertMode,
+    };
+    use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
+    use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+    use casper::rust::v6::checkpoint::{import_checkpoint, Import, RestoredWindow};
+    use casper::rust::v6::genesis_wallets::read_wallet_balance;
+    use casper::rust::v6::record::{ExecutionRecord, Prior, PriorStatus};
+    use casper::rust::v6::V6Engine;
+    use models::rust::block_hash::BlockHash;
+    use models::rust::casper::protocol::casper_message::ExecutionEntry;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    use super::*;
+
+    struct Chain {
+        runtime: Arc<RuntimeManager>,
+        blocks: Vec<BlockMessage>,
+        records: Vec<BlockRecord>,
+        bob: Party,
+    }
+
+    struct Node {
+        blocks: KeyValueBlockStore,
+        dag: BlockDagKeyValueStorage,
+        deploys: Arc<KeyValueDeployStorage>,
+    }
+
+    async fn chain() -> Chain {
+        let (alice, bob, proposer) = (party(), party(), party());
+        let (runtime, genesis) = shard(&[(&alice, 100_000)]).await;
+        let executor = BlockExecutor::new(runtime.clone(), 2);
+        let initial = transfer(&alice, &bob, 600);
+        let contents = [
+            vec![initial.clone()],
+            vec![initial.clone(), transfer(&alice, &bob, 100)],
+            vec![transfer(&alice, &bob, 50)],
+            vec![],
+        ];
+        let mut checkpoint = Attestation {
+            block_hash: genesis.block_hash.clone(),
+            root: genesis.body.state.post_state_hash.clone(),
+        };
+        let mut blocks = vec![genesis];
+        let mut records: Vec<BlockRecord> = Vec::new();
+        let mut prior = Prior::new();
+        for (deploys, number) in contents.into_iter().zip(1..) {
+            let mut next = block(&proposer, deploys, number);
+            let cited = records.last().map(std::slice::from_ref).unwrap_or(&[]);
+            ordered(&mut next, blocks.last().unwrap(), checkpoint.clone(), cited);
+            let root = records
+                .last()
+                .map_or(checkpoint.root.clone(), |record| record.post_root().clone());
+            let record = executor.execute_after(&root, &next, &prior).await.unwrap();
+            prior.insert(initial.deploy.sig.clone(), PriorStatus::Included);
+            checkpoint = Attestation {
+                block_hash: next.block_hash.clone(),
+                root: record.post_root().clone(),
+            };
+            blocks.push(next);
+            records.push(record);
+        }
+        Chain {
+            runtime,
+            blocks,
+            records,
+            bob,
+        }
+    }
+
+    impl Chain {
+        async fn node(&self, held: usize) -> Node {
+            let mut manager = InMemoryStoreManager::new();
+            let node = Node {
+                dag: BlockDagKeyValueStorage::new(&mut manager).await.unwrap(),
+                blocks: KeyValueBlockStore::create_from_kvm(&mut manager)
+                    .await
+                    .unwrap(),
+                deploys: Arc::new(KeyValueDeployStorage::new(&mut manager).await.unwrap()),
+            };
+            for (index, block) in self.blocks[..held].iter().enumerate() {
+                node.blocks.put(block.block_hash.clone(), block).unwrap();
+                let mode = if index == 0 {
+                    InsertMode::Approved
+                } else {
+                    InsertMode::Normal
+                };
+                node.dag.insert(block, mode).unwrap();
+            }
+            node.dag
+                .record_directly_finalized(
+                    self.blocks[held - 1].block_hash.clone(),
+                    1.0,
+                    |_| async { Ok(()) },
+                )
+                .await
+                .unwrap();
+            node
+        }
+
+        fn entries(&self, approved: usize) -> HashMap<BlockHash, ExecutionEntry> {
+            (0..=approved)
+                .map(|index| {
+                    let executed = index > 0 && index < approved;
+                    let entry = ExecutionEntry {
+                        block_hash: self.blocks[index].block_hash.clone(),
+                        position: if executed { index as u64 } else { 0 },
+                        root: if executed {
+                            self.records[index - 1].post_root().clone()
+                        } else {
+                            Bytes::new()
+                        },
+                        citer_hash: if executed {
+                            self.blocks[index + 1].block_hash.clone()
+                        } else {
+                            Bytes::new()
+                        },
+                    };
+                    (entry.block_hash.clone(), entry)
+                })
+                .collect()
+        }
+
+        fn import(
+            &self,
+            node: &Node,
+            approved: usize,
+            entries: &HashMap<BlockHash, ExecutionEntry>,
+            lowest_height: i64,
+            covered_from: i64,
+        ) -> Result<Import, String> {
+            import_checkpoint(
+                &self.blocks[approved],
+                entries,
+                &RestoredWindow {
+                    lowest_height,
+                    covered_from,
+                    deploy_lifespan: 50,
+                },
+                &node.blocks,
+                &node.dag,
+            )
+            .map_err(|error| error.to_string())
+        }
+
+        fn open(&self, node: &Node, approved: usize) -> Arc<V6Engine> {
+            V6Engine::new(
+                &self.blocks[approved],
+                self.runtime.clone(),
+                node.blocks.clone(),
+                node.dag.clone(),
+                node.deploys.clone(),
+                32,
+                8,
+                ShardResourcePolicy::default(),
+                1,
+                1,
+                50,
+            )
+            .unwrap()
+        }
+    }
+
+    fn rows(node: &Node) -> BTreeMap<String, Vec<u8>> {
+        node.dag
+            .v6_executor_state()
+            .to_map()
+            .unwrap()
+            .into_iter()
+            .map(|(key, value)| (String::from_utf8_lossy(&key).into_owned(), value))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_imported_node_stores_what_an_executing_node_stores_and_continues() {
+        let chain = chain().await;
+        let executing = chain.node(4).await;
+        let engine = chain.open(&executing, 3);
+        engine
+            .restore_approved(&chain.blocks[3], &chain.runtime)
+            .await
+            .unwrap();
+
+        let joiner = chain.node(4).await;
+        assert_eq!(
+            chain.import(&joiner, 3, &chain.entries(3), 0, 0),
+            Ok(Import::Imported {
+                positions: 2,
+                contiguous: true
+            })
+        );
+        drop(chain.open(&joiner, 3));
+        assert_eq!(rows(&joiner), rows(&executing));
+        assert_eq!(
+            chain.import(&joiner, 3, &chain.entries(3), 0, 0),
+            Ok(Import::AlreadyExecuted)
+        );
+
+        for _restart in 0..2 {
+            let restored = chain.open(&joiner, 3);
+            restored
+                .restore_approved(&chain.blocks[3], &chain.runtime)
+                .await
+                .unwrap();
+            assert_eq!(restored.canonical_len(), 3);
+            assert_eq!(restored.executed(&chain.blocks[3].block_hash), None);
+        }
+
+        let restored = chain.open(&joiner, 3);
+        let next = &chain.blocks[4];
+        joiner.blocks.put(next.block_hash.clone(), next).unwrap();
+        joiner.dag.insert(next, InsertMode::Normal).unwrap();
+        joiner
+            .dag
+            .commit_order(next.block_hash.clone(), |_, _| Ok(()))
+            .unwrap();
+        for _ in 0..16 {
+            if restored.executed(&chain.blocks[3].block_hash).is_some() {
+                break;
+            }
+            assert!(restored.tick().await.unwrap());
+        }
+        let root = restored.executed(&chain.blocks[3].block_hash).unwrap();
+        assert_eq!(&root, chain.records[2].post_root());
+        assert_eq!(
+            read_wallet_balance(&chain.runtime, &root, &owner(&chain.bob))
+                .await
+                .unwrap(),
+            750
+        );
+        assert!(restored.evidence().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_imported_status_excludes_a_deploy_that_already_ran() {
+        let chain = chain().await;
+        let joiner = chain.node(3).await;
+        chain.import(&joiner, 2, &chain.entries(2), 0, 0).unwrap();
+        let restored = chain.open(&joiner, 2);
+        let next = &chain.blocks[3];
+        joiner.blocks.put(next.block_hash.clone(), next).unwrap();
+        joiner.dag.insert(next, InsertMode::Normal).unwrap();
+        joiner
+            .dag
+            .commit_order(next.block_hash.clone(), |_, _| Ok(()))
+            .unwrap();
+        for _ in 0..16 {
+            if restored.executed(&chain.blocks[2].block_hash).is_some() {
+                break;
+            }
+            assert!(restored.tick().await.unwrap());
+        }
+        let root = restored.executed(&chain.blocks[2].block_hash).unwrap();
+        assert_eq!(
+            read_wallet_balance(&chain.runtime, &root, &owner(&chain.bob))
+                .await
+                .unwrap(),
+            700
+        );
+    }
+
+    #[tokio::test]
+    async fn each_failed_check_refuses_the_import_and_writes_nothing() {
+        let chain = chain().await;
+        let node = chain.node(4).await;
+        let hash = |index: usize| chain.blocks[index].block_hash.clone();
+        let refusal = |entries: &HashMap<BlockHash, ExecutionEntry>, lowest, covered| {
+            chain
+                .import(&node, 3, entries, lowest, covered)
+                .unwrap_err()
+        };
+        drop(chain.open(&node, 3));
+        let before = rows(&node);
+
+        let mut entries = chain.entries(3);
+        entries.remove(&hash(2));
+        assert!(refusal(&entries, 0, 0).contains("sent no execution of the attested block"));
+
+        let mut entries = chain.entries(3);
+        entries.get_mut(&hash(2)).unwrap().root = chain.records[0].post_root().clone();
+        assert!(refusal(&entries, 0, 0).contains("is not the attested root"));
+
+        let mut entries = chain.entries(3);
+        entries.get_mut(&hash(1)).unwrap().position = 2;
+        assert!(refusal(&entries, 0, 0).contains("have the same position"));
+
+        let mut entries = chain.entries(3);
+        entries.remove(&hash(1));
+        assert!(refusal(&entries, 0, 0).contains("an ancestor of an executed block"));
+
+        let mut entries = chain.entries(3);
+        entries.remove(&hash(3));
+        assert!(refusal(&entries, 0, 0).contains("did not answer for"));
+
+        let mut entries = chain.entries(3);
+        entries.get_mut(&hash(1)).unwrap().citer_hash = hash(3);
+        assert!(refusal(&entries, 0, 0).contains("carries no record"));
+
+        let mut entries = chain.entries(3);
+        entries.get_mut(&hash(1)).unwrap().root = chain.records[1].post_root().clone();
+        assert!(refusal(&entries, 0, 0).contains("carries no record"));
+
+        assert!(refusal(&chain.entries(3), 3, 3).contains("is below the restored blocks"));
+        assert!(refusal(&chain.entries(3), 2, 2).contains("may have run from height 1"));
+        assert_eq!(rows(&node), before);
+
+        let resumed = chain.node(3).await;
+        chain.import(&resumed, 2, &chain.entries(2), 0, 0).unwrap();
+        let third = &chain.blocks[3];
+        resumed.blocks.put(third.block_hash.clone(), third).unwrap();
+        resumed.dag.insert(third, InsertMode::Normal).unwrap();
+        let mut entries = chain.entries(3);
+        entries.get_mut(&hash(1)).unwrap().root = chain.records[1].post_root().clone();
+        assert!(chain
+            .import(&resumed, 3, &entries, 0, 0)
+            .unwrap_err()
+            .contains("stored execution disagrees"));
+    }
+
+    #[tokio::test]
+    async fn an_import_with_a_gap_turns_the_audits_off() {
+        let chain = chain().await;
+        let node = chain.node(4).await;
+        let mut entries = chain.entries(3);
+        entries
+            .get_mut(&chain.blocks[1].block_hash)
+            .unwrap()
+            .position = 5;
+        entries
+            .get_mut(&chain.blocks[2].block_hash)
+            .unwrap()
+            .position = 6;
+        assert_eq!(
+            chain.import(&node, 3, &entries, 0, 0),
+            Ok(Import::Imported {
+                positions: 2,
+                contiguous: false
+            })
+        );
+        let engine = chain.open(&node, 3);
+        engine
+            .restore_approved(&chain.blocks[3], &chain.runtime)
+            .await
+            .unwrap();
+        assert_eq!(engine.canonical_len(), 7);
+        assert!(engine.conservation().unwrap().last().is_none());
     }
 }

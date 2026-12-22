@@ -20,7 +20,7 @@ to recover the state required by protocol 7. The five groups are:
 | --- | --- | --- |
 | 1. Protocol-aware exploratory reads | A public query of stored code loses the origin information required by the seal checks. | The query preserves stored origins and leaves the selected state unchanged. |
 | 2. Canonical reports and native transfer summaries | Reports refuse protocol 7, while the old summary decoder expects the legacy vault interface. | Reports replay the canonical execution record; summaries list the record's settled REV movements and the refused native transfer calls. |
-| 3. Late-validator restore | Startup treats the approved block as genesis and tries legacy replay against ordered execution. | Startup reconstructs executor metadata from the actual genesis and checks the approved execution attestation. |
+| 3. Late-validator restore | Startup treats the approved block as genesis and tries legacy replay against ordered execution. | Startup imports the executor checkpoint from the bootstrap, checks it against the approved attestation, and needs only the retained block window. |
 | 4. Missing-state classification | A temporarily absent attested root becomes an invalid-transaction verdict. | A checked, consistent attestation can use the existing bounded state-fetch and retry path. |
 | 5. Bootstrap response routing | The genesis ceremony discards the response channel needed by runtime state recovery. | The running bootstrap forwards responses to the existing requester. |
 
@@ -299,24 +299,60 @@ leave the executor anchored to the wrong block.
 
 ### Correction and rationale
 
-[Initialization](../../casper/src/rust/engine/initializing.rs) requests retained
-block history from height zero for protocol 7 and skips its legacy
-mergeable-channel replay. It still waits for both block and state downloads.
-An explicit response that skips required pruned blocks fails before the approved
-anchor is published.
+An earlier revision of this repair rebuilt the executor metadata from genesis.
+Peers delete old block bodies by default, so a joining node asked for blocks
+that no peer held. A new validator then repeated its requests without end, and a
+validator that was down for some minutes could not return. The current repair
+imports the executor checkpoint instead.
 
-[Executor startup](../../casper/src/rust/v6/engine.rs) locates the chain's actual
-genesis identity and root. A fresh executor reconstructs its canonical metadata
-with the existing linearizer and record replay. If the genesis state is absent,
-it replays genesis and checks the resulting root. It then advances until the
-approved block's attested execution checkpoint is available and verifies that
-checkpoint's block identity and root. Normal engine processing starts only after
-that check, through the existing [Casper startup](../../casper/src/rust/casper.rs).
+[Initialization](../../casper/src/rust/engine/initializing.rs) requests the same
+bounded block window for protocol 7 as for protocol 1. The window starts at the
+sum of the maximum parent depth, the depth buffer, and the deploy lifespan below
+the approved block. With the default values, that is 325 blocks. Peers keep at
+least this window.
 
-A restart uses the persisted executor anchor and conservation index. This also
-permits restart after the genesis body has been pruned, when the required
-persistent metadata already exists. A fresh database without that metadata must
-not pretend it has enough evidence.
+The approved block attests to an earlier executed block, the **checkpoint**. The
+node already downloads the checkpoint's state root. The bootstrap also sends one
+**execution entry** for each held block, in the `executions` field of the
+existing `FloorCacheResponse` message. An entry holds the block's canonical
+position, its state root, and the hash of its **citer**, which is the ordered
+block that carries its execution record. An entry with an empty citer states that
+the bootstrap holds the block but has no cited execution for it.
+
+[The import](../../casper/src/rust/v6/checkpoint.rs) reads each record from the
+citer's body in the local block store. It uses only blocks in the history of the
+approved block, up to the position of the checkpoint. It refuses the import
+unless all of these conditions hold:
+
+1. The bootstrap answered for each block, and no two executed blocks share a position.
+2. The root of the checkpoint equals the root that the approved block attests.
+3. The citer carries a record for the block with the stated output root.
+4. When two positions are adjacent, the output root of the first is the input root of the second.
+5. Each held ancestor of an executed block is also executed.
+6. No entry disagrees with an execution that this node already stores.
+7. The held blocks reach each height at which a deploy that is not yet executed could already have run.
+
+Condition 7 protects the rule that a deploy runs one time. For a deploy in a
+block of height `n`, the earliest such height is
+`max(valid_after_block_number, n - deploy_lifespan) + 1`.
+
+One atomic write stores the positions, roots, citers, and recent deploy statuses.
+A node that already stores the checkpoint does not import. A refusal gives a
+specific error, and the existing restore retry requests a new approved block.
+
+[Executor startup](../../casper/src/rust/v6/engine.rs) then compares the stored
+root of the checkpoint with the attestation, as before. Normal engine processing
+starts only after that check, through the existing
+[Casper startup](../../casper/src/rust/casper.rs).
+
+Startup also moves the order floor up to the approved block. A node that returns
+after an outage keeps its old order floor. Without this step, its linearizer
+starts from a block that is no longer connected to the held blocks, and execution
+stops. The step never moves the floor down, so a normal restart is unchanged.
+
+The earlier reconstruction remains as a fallback for a bootstrap that sends no
+execution entries. It can succeed only when the window reaches genesis or the
+node's own stored prefix. Its steps do not enter the live linearizer timer.
 
 ### MVE
 
@@ -329,8 +365,9 @@ the established node and the joining node. Bob starts at zero.
 | First | Transfer 600 to Bob | Genesis state | 600 |
 | Approved | Repeat the exact first deploy, then transfer another 100 | First block's execution root | 700, because the repeated deploy is excluded |
 
-At restore time, the approved block is the LFB, but its attestation names the
-first block's execution root. The correct restored balance is therefore **600**.
+This regression covers the fallback, which executes the blocks again. At restore
+time, the approved block is the LFB, but its attestation names the first block's
+execution root. The correct restored balance is therefore **600**.
 The executor must not mark the approved block executed at that earlier root.
 After a later block supplies the next execution record, the balance becomes
 **700**, not 1300. This checks both the checkpoint distinction and duplicate
@@ -358,18 +395,30 @@ unchanged LFB and order floor, restart, historical report priors, refusal of a
 wrong attested root, restart with a pruned genesis body and existing metadata,
 and refusal of a fresh restore with missing genesis evidence.
 
-### Required history and remaining limit
+### Checkpoint import tests
 
-The current state-transfer protocol does not transfer the executor metadata
-needed for a bounded checkpoint restore. This repair reconstructs that metadata
-from retained block history. A joining node needs a peer with the required
-history from genesis; a peer that has pruned required blocks cannot supply it.
-Missing history can leave initialization waiting, or cause an explicit
-insufficient-history error. Recovery work grows with chain history.
+The [import tests](../../casper/tests/v6/conservation_spec.rs) use the same kind
+of chain. An importing node and an executing node must store identical executor
+rows. An import must exclude a deploy that already ran. Each failed condition
+must refuse the import and write nothing.
 
-This limit is material for operators. The repair is not an implementation of
-executor checkpoint transfer. It preserves the approved LFB rather than
-lowering it to make reconstruction easier.
+The [network tests](../../casper/tests/engine/state_sync_v7_checkpoint_spec.rs)
+use three validators that delete their early block bodies. A new node must join.
+A node with an old prefix must return, validate new blocks, and propose a block
+that the network accepts. Without the order floor step, the second test stops
+with an order floor at height 18 and an LFB at height 49.
+
+```bash
+run_regression casper mod checkpoint_import
+run_regression casper mod state_sync_v7_checkpoint_spec
+```
+
+### Trust and remaining limits
+
+- **Trust in the bootstrap.** The node accepts the positions, the checkpoint root, and the recent deploy statuses from its bootstrap, subject to the checks above. It does not derive them again from genesis. Protocol 1 trusts its bootstrap in the same way.
+- **Conservation audit.** A checkpoint does not carry the full wallet index. A node that imports with a gap below the window writes a marker, turns off its periodic conservation audits, and logs one warning. The audits feed only a metric and a log. Nodes with a full index continue to audit.
+- **Bootstrap version.** A bootstrap without the `executions` field cannot serve a joining node after the chain passes the window. The restore ends with an explicit error. Upgrade the bootstrap first.
+- **Distance to the checkpoint.** Condition 7 can refuse a valid bootstrap when two facts are true. The checkpoint is more than about 26 blocks below the approved block, and a deploy that is not yet executed was signed almost one deploy lifespan before its inclusion. In the three-validator test the distance was 13 to 15 blocks. The refusal protects against a repeated execution. A later approved block can remove it.
 
 ## 4. Retry a checked attestation whose state is temporarily absent
 
@@ -499,7 +548,7 @@ tests, and formal evidence. They are not five individual lines or commits:
 | `5888d8547` | Execution-boundary tests and formal evidence |
 | `90b817ff1` | Native compact transfer summaries |
 | `dd07e58a7` | Integration with merged canary, including explicit replay roots and the updated fixture budget |
-| `19ba663f3` | Required-history limitation |
+| `19ba663f3` | Required-history limitation, removed by the checkpoint import |
 | `875fd627a` | Missing attested-state classification |
 | `724a3fad9` | Bootstrap response-channel routing |
 | `10706663e`, `28df02645`, `406b79e55` | This document and the first strict gate record |
@@ -507,6 +556,21 @@ tests, and formal evidence. They are not five individual lines or commits:
 | `18ee02e20` | Clippy fix in the conservation test |
 | `13c38fc41` | Transfer summaries from the execution record and the live report retry |
 | `d065e4225` | Removal of the unused report refusal path |
+| `7952c6dbc` | Merge of `ca-canary` `59257ee1a` |
+| `c4cb42fed` | Merge of `ca-canary` `f490fbbe9`: deploy admission refuses a phlo limit below the parsing cost. No file of this branch changes |
+| Next commit | Checkpoint import, the order floor step on return, the timer correction, and the wait of the racing-block test |
+
+The racing-block test
+(`validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_consensus_path`)
+failed on a loaded host before this branch changed it, also at `7952c6dbc`. The
+cause is in the test. A block becomes canonical only when a later block cites its
+record, and a proposer cites a record only after it executes the block. The test
+proposed 24 blocks and then only waited. On a loaded host, the proposals ended
+before the executors reached the proposers' own blocks. The executors then ran
+all ordered blocks and stopped at three canonical blocks, with no block left to
+cite a record. The test now proposes an empty block between waits, as the other
+waits of the file do. With this wait, it passed in 3 of 3 runs at a load of 6 to
+11; without it, it failed in 3 of 4 runs.
 
 At implementation commit `724a3fad9`, the default-feature workspace run selected
 8213 tests: 8199 passed and 14 failed in the host environment. Thirteen require
@@ -518,7 +582,13 @@ ignored one example. Optional Chroma and PyTorch features were not enabled.
 The [verification record](../cbc-evidence/protocol-7-execution-repairs.md)
 holds the targeted results of the later review changes.
 
-The formal extension checks decisions about origins, genesis identity, execution
+The [checkpoint model](../../formal/tlaplus/protocol7/CheckpointImport.tla) covers
+the import and the order floor. TLC found no error in 50505 distinct states. Its
+four negative controls accept a missing block, a wrong root, or a short window,
+or keep the old order floor. Each control violates its intended invariant. Three
+Rocq theorems cover the root check and condition 7.
+
+The first formal extension checks decisions about origins, genesis identity, execution
 roots, rollback, and historical priors. TLC explored 144 states in the clean
 model; all eight negative controls failed on their intended invariant. Rocq
 checked the six added theorems and the proof kernel accepted the package. These

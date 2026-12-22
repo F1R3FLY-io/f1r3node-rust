@@ -118,10 +118,14 @@ async fn validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_c
         blocks.push(block.block_hash.clone());
     }
 
-    assert!(
-        wait_canonical(&nodes, 4).await,
-        "the executors did not fix canonical records"
-    );
+    let fixed = |node: &TestNode| engine(node).canonical_len() >= 4;
+    let mut round = 0;
+    while !wake_until(&nodes, 5, fixed).await {
+        assert!(round < 120, "the executors did not fix canonical records");
+        round += 1;
+        let block = propose_and_broadcast(&mut nodes, round % 3, &[]).await;
+        blocks.push(block.block_hash.clone());
+    }
     assert!(
         engine(&nodes[0]).executed(&first.block_hash).is_some(),
         "the racing block has no canonical root"
@@ -134,14 +138,6 @@ async fn validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_c
             .any(|record| record.target() == &first.block_hash)
     });
     assert!(cited, "no block carried a record of the racing block");
-}
-
-async fn wait_canonical(nodes: &[TestNode], target: usize) -> bool {
-    wait_until(nodes, |node| engine(node).canonical_len() >= target).await
-}
-
-async fn wait_until<F: Fn(&TestNode) -> bool>(nodes: &[TestNode], done: F) -> bool {
-    wake_until(nodes, 600, done).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

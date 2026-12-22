@@ -884,6 +884,22 @@ mod tests {
             1,
             "a within-cap request is answered even when no entry is cached"
         );
+        let (_, protocol) = fixture.transport_layer.get_request(0).unwrap();
+        let packet = casper::rust::protocol::extract_packet_from_protocol(&protocol).unwrap();
+        let answer = casper::rust::protocol::casper_message_from_proto(
+            casper::rust::protocol::to_casper_message_proto(&packet)
+                .get()
+                .unwrap(),
+        )
+        .unwrap();
+        let CasperMessage::FloorCacheResponse(response) = answer else {
+            panic!("the node answered with another message");
+        };
+        assert!(response.entries.is_empty());
+        assert!(
+            response.executions.is_empty(),
+            "a node without an ordered executor reports no execution"
+        );
     }
 
     #[tokio::test]
