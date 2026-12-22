@@ -96,32 +96,46 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
       seal.
     - The rule's table lasting one run is deliberate and is pinned by
       `storage_left_in_space_spec`.
-    - One residue with the rule off: 6 of 48 rounds do not give the
-      figures of the order that was held.
+    - The residue with the rule off is resolved (Q's record at
+      `e19f61dd`, as relayed): the six odd rounds of 48 were the same
+      race on a second pair in Q's own test. Four asserting tests now
+      hold play and replay to each combination of orders. With the rule
+      off they differ by the 38-phlo refund; with it on all four agree.
   - The 53 phlo of Q's first version came from comparing two programs of
     different shape (42 of substitution and 11 of one variable
     evaluation), not from the order.
   - Nothing is fixed. A failure by exactly 88 at that assertion in the
     harness is noted and not chased.
 - **TD-52, what a guard evaluates.** Arithmetic in an expression guard is
-  Int only; on another kind the guard does not hold. A method call in a
-  guard is not evaluated; the guard does not hold. (Session Q's log,
-  `CA-32-guard-comparison.md`; run by Q, not by me.)
+  Int only; on another kind the guard does not hold. `++` never holds.
+  No method call evaluates. Each of these is at charge 0 and with no
+  error: the guard simply does not hold. It is inherited, the same on
+  integration at `1bd3114c9`. What to do about it is with Meredith.
+  (Session Q's log, `CA-32-guard-comparison.md`, and the manager's
+  message of 22 December; run by Q, not by me.)
 - **TD-53, the zipper.** The checker does not read a zipper. It has no
   sort and no constructor among the predeclared ones and no term in the
   stored form; it reaches a term only through a hole at the element
   sort.
 
-- **TD-54, a where-condition whose pattern looks inside a collection is
+- **TD-37, tests on a sort that holds a collection** (Meredith, 21
+  December). Behavioral tests on a sort that holds a collection are
+  refused by name in this tranche; structural tests are allowed. The
+  generated logic has no collection forms, as it has none for binders.
+  The node enforces it in `lower_where`; mettail's checker is left as it
+  is. Retired by collection forms in the checker's Term.
+- **TD-54, a where-condition whose template has a collection in it is
   refused** (ruled by Meredith, 22 December, 06:17; accepted as debt for
-  this tranche). On a typed channel, `c matches (box([X, Y]))` is
-  refused at compile as not a first-order term. Two forms on the same
-  theory are accepted: the same shape in the receive pattern, and a
-  condition that names the collection as a whole,
-  `c matches (box(XS))`. Session S pins the refusal with its text and
-  the two accepted forms; Session R's reader stays as built. It is
-  retired, with TD-37, when the node passes each position's sort to the
-  reader. (TD-37 is not otherwise in this note; I do not have its text.)
+  this tranche; corrected by the manager at 06:50). The refusal text is
+  `where-condition: the template is not a first-order term`. It covers
+  any template with a collection in it, closed or not. Two forms are
+  accepted: the same shape in the receive pattern, and a condition that
+  names the term holding the collection with a wildcard,
+  `c matches (wrap(${_}))`. A condition naming the collection by one
+  variable, `c matches (box(XS))`, cannot be written: a list position is
+  spelled with its separator. Session S pins the refusal and the
+  accepted forms; Session R's reader stays as built. Retired, with
+  TD-37, when the node passes each position's sort to the reader.
 
 ## 1. The rulings this note is written to
 
