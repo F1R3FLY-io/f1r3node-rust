@@ -44,7 +44,7 @@ Theory SystemF() {
     Y    . |- "y" : Term;
     Lam  . ^x.body:[Term -> Term] |- "(" "lam" x "." body ")" : Term;
     App  . fun:Term, arg:Term |- fun arg : Term left prefix(20);
-    Group . inner:Term |- "(" inner ")" : Term;
+    Group . inner:Term |- "(" inner ")" : Term grouping;
     Unit . |- "unit" : Type;
   }
 }
@@ -384,7 +384,7 @@ fn the_conversion_allowance_is_proportional_to_the_body() {
     }
     // And it is a bound: with too little for each byte the conversion stops
     // and the deploy is refused.
-    let nested = (0..40).fold("y".to_string(), |inner, _| format!("(k {inner})"));
+    let nested = vec!["k"; 127].join(" ");
     let long = format!("let t = SystemF:Term`{nested}` in {{ Nil }}");
     let source = long.as_str();
     assert!(compile_with(CONVERSION_ALLOWANCE_PER_BYTE, source).is_ok());
@@ -1256,7 +1256,7 @@ fn the_test_theory_with_its_grouping_builds_with_no_conflict() {
 
 #[test]
 fn a_parenthesis_the_theory_does_not_declare_is_refused() {
-    let ungrouped = SYSTEM_F.replace("    Group . inner:Term |- \"(\" inner \")\" : Term;\n", "");
+    let ungrouped = SYSTEM_F.replace("    Group . inner:Term |- \"(\" inner \")\" : Term grouping;\n", "");
     assert_ne!(ungrouped, SYSTEM_F);
     let language = elaborate_theory(&ungrouped).expect("the theory elaborates");
     let installed = Arc::new(install_theory(&language).expect("the theory installs"));

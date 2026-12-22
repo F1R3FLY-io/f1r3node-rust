@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, template_bytes, theory_install_outcome, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
-    RuntimeTemplateHole, RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT,
+    category, template_bytes, theory_install_outcome, GroundTerm, InstalledTheory,
+    ParserImageCache, ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
+    DISTINCT_PARSES, PARSE_LIMIT,
 };
 use rholang::rust::interpreter::f1r3lang_forks::{
     fork_template, read_template_forked, too_many_branches, ForkCounts,
@@ -41,7 +42,7 @@ fn theory(name: &str, source: &str) -> Theory {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Piece<'a> {
     Text(&'a str),
     Hole(&'a str, Option<&'a str>),
@@ -701,6 +702,60 @@ fn a_body_no_branch_reads_is_refused_where_the_furthest_branch_stops() {
     assert_eq!(
         refused,
         "the term's body does not parse; it stops at byte 6 of the body, where one of these is \
-         expected: a hole of sort Int, a literal of sort Int, the end of the term"
+         expected: a hole of sort Int, a literal of sort Int"
+    );
+}
+
+const LISTED: &str = r#"Theory Listed() { Types { E; } Exports { E; } Terms {
+  Z . |- "z" : E;
+  L . xs:List(E) |- "[" xs.*sep(",") "]" : E;
+  Any . xs:List(F1r3langTerm) |- "any" "[" xs.*sep(",") "]" : E;
+  Both . x:E, xs:List(F1r3langTerm) |- "both" x "[" xs.*sep(",") "]" : E;
+} }"#;
+
+#[test]
+fn an_unsorted_hole_at_an_element_of_a_collection_is_forked_like_any_other() {
+    let listed = theory("Listed", LISTED);
+    let mut seen = Vec::new();
+    for parts in [
+        vec![Text("["), Hole("h", None), Text(",z]")],
+        vec![Text("any["), Hole("h", None), Text("]")],
+        vec![
+            Text("both "),
+            Hole("g", None),
+            Text("["),
+            Hole("h", None),
+            Text("]"),
+        ],
+    ] {
+        let template = listed.template(&parts);
+        let root = category(&listed.parser, "E").expect("a sort");
+        let forked = fork_template(
+            &listed.parser,
+            &listed.table,
+            root,
+            &template.pieces,
+            &template.holes,
+            &template.names,
+            template_bytes(&template.pieces),
+            ALLOWANCE,
+        )
+        .map(|(terms, counts)| {
+            let mut shown: Vec<String> = terms.iter().map(show).collect();
+            shown.sort();
+            (shown, counts.branches, counts.finished, counts.refused)
+        });
+        let chose = listed
+            .forked(MostGeneral, "E", &parts)
+            .map(|reading| reading.1);
+        seen.push(format!("{forked:?} chose {chose:?}"));
+    }
+    assert_eq!(
+        seen,
+        [
+            r#"Ok((["(L (^dynamic-list h (Z)))"], 1, 1, 0)) chose Ok({"h": "E"})"#,
+            r#"Ok((["(Any (^dynamic-list h))"], 1, 1, 0)) chose Ok({"h": "F1r3langTerm"})"#,
+            r#"Ok((["(Both g (^dynamic-list h))"], 1, 1, 0)) chose Ok({"g": "E", "h": "F1r3langTerm"})"#,
+        ]
     );
 }

@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use mettail_elab::canonical::RhoValue;
 use mettail_grammar_core::{CategoryId, DynamicValue, GrammarCoreV1, SyntaxItem};
 use mettail_oslf_image::{
+    Comparator,
     generate, Cause, Checker, Condition, CostSchedule, Engine, Label, Literal, LogicDeclaration,
     LogicImage, Matching, ResolvedLabel, Sort, Sorted, SortedCondition, Term, TypedVariable,
     Verdict as Checked, Written,
@@ -27,14 +28,17 @@ use rspace_plus_plus::rspace::guard_pass::{GuardVerdict, GuardWork};
 use rspace_plus_plus::rspace::hot_store::HotStore;
 
 use super::accounting::cost_accounting::CostAccounting;
-use super::accounting::costs::{boolean_and_cost, boolean_or_cost, match_steps_cost, Cost};
+use super::accounting::costs::{boolean_and_cost, boolean_or_cost, comparison_cost, match_steps_cost, Cost};
 use super::accounting::rev_stack::{CellStore, HotStoreCells};
 use super::env::Env;
 use super::f1r3lang_ddl::{
     category, theory_tag_label, InstalledTheory, ReflectionAllowance, RuntimeTemplateHole,
     RuntimeTemplatePiece,
 };
-use super::f1r3lang_ground::{leaf_term, term_scalar, value_leaves, written_with, Processes};
+use super::f1r3lang_ground::{
+    collection_term, collections_final, leaf_term, term_scalar, value_leaves, written_with, Processes,
+    PROCESS_LABEL, SCALAR_LABEL,
+};
 use super::f1r3lang_holes::{hole_choice, read_template, SortOrder};
 use super::f1r3lang_theory_store::{stored_theory, StoredTheory};
 use super::guard::{self, Decide, Decision, Expressions, Verdict};
@@ -189,14 +193,20 @@ pub fn reflect_term(label: &str, term: &Term) -> Option<Par> {
 }
 
 pub fn reflect_term_with(label: &str, term: &Term, processes: Option<&Processes>) -> Option<Par> {
-    ground_term(term)
-        .map(|ground| value_leaves(label, reflect_ground_term_par(&ground, label), processes))
+    ground_term(term).map(|ground| {
+        collections_final(
+            label,
+            value_leaves(label, reflect_ground_term_par(&ground, label), processes),
+        )
+    })
 }
 
 fn reflect_value(label: &str, term: &Term, processes: &Processes) -> Option<Par> {
     match term {
         Term::Literal(_) => term_scalar(term),
-        Term::Apply(constructor, _) if constructor.starts_with('^') => {
+        Term::Apply(constructor, _)
+            if constructor.starts_with(SCALAR_LABEL) || constructor == PROCESS_LABEL =>
+        {
             written_with(label, term, Some(processes))
         }
         _ => reflect_term_with(label, term, Some(processes)),
@@ -204,7 +214,14 @@ fn reflect_value(label: &str, term: &Term, processes: &Processes) -> Option<Par>
 }
 
 fn read_value(label: &str, par: &Par, processes: &Processes) -> Option<Term> {
-    leaf_term(label, par, processes).or_else(|| stored_term_with(label, par, processes))
+    if let Some(leaf) = leaf_term(label, par, processes) {
+        return Some(leaf);
+    }
+    let stored = |element: &Par| stored_term_with(label, element, processes);
+    match collection_term(label, par, processes, &stored) {
+        Some(read) => read,
+        None => stored(par),
+    }
 }
 
 fn only_expr(par: &Par) -> Option<&ExprInstance> {
@@ -301,6 +318,10 @@ impl CostSchedule for NodeSchedule<'_> {
         }
     }
 
+    fn comparison(&self, _comparator: Comparator, _left: &Term, _right: &Term) -> u64 {
+        price(comparison_cost())
+    }
+
     fn substitution(&self, reduct: &Term) -> u64 {
         match reflect_term_with(self.label, reduct, Some(self.processes)) {
             Some(stored) => stored.encoded_len() as u64,
@@ -381,7 +402,10 @@ impl Engine for NodeEngine<'_> {
         let Ok(mut reflected) = reflect_flt_pattern(&pattern, &holes, self.label) else {
             return (Matching::Unserved, 0);
         };
-        reflected.pattern = value_leaves(self.label, reflected.pattern, Some(self.processes));
+        reflected.pattern = collections_final(
+            self.label,
+            value_leaves(self.label, reflected.pattern, Some(self.processes)),
+        );
         if !reflected.linearity_guards.is_empty() {
             return (Matching::Unserved, 0);
         }
@@ -429,10 +453,13 @@ impl Engine for NodeEngine<'_> {
             );
             env = env.put(reflect_value(self.label, value, self.processes)?);
         }
-        let template = value_leaves(
+        let template = collections_final(
             self.label,
-            reflect_flt_construction(&ground_term(template)?, &fills, self.label).ok()?,
-            Some(self.processes),
+            value_leaves(
+                self.label,
+                reflect_flt_construction(&ground_term(template)?, &fills, self.label).ok()?,
+                Some(self.processes),
+            ),
         );
         let substitute = Substitute {
             cost: CostAccounting::empty_cost(),
@@ -441,6 +468,11 @@ impl Engine for NodeEngine<'_> {
         read_value(self.label, &reduct, self.processes)
     }
 }
+
+pub const MIXED_GUARD: &str =
+    "mixed guard: a guard is either one where-condition, `x matches (cond)`, or an expression; \
+     a where-condition with connectives is written with parentheses, `x matches (a and b)`, \
+     and is not combined with an expression";
 
 pub fn unserved(image: &LogicImage, condition: &SortedCondition) -> Option<String> {
     fn pattern(term: &Term, what: &str) -> Option<String> {
@@ -454,6 +486,7 @@ pub fn unserved(image: &LogicImage, condition: &SortedCondition) -> Option<Strin
     fn walk(image: &LogicImage, condition: &Sorted) -> Option<String> {
         match condition {
             Sorted::True => None,
+            Sorted::Compare { .. } => Some(MIXED_GUARD.to_string()),
             Sorted::Not(body) => walk(image, body),
             Sorted::And(left, right) | Sorted::Or(left, right) | Sorted::Implies(left, right) => {
                 walk(image, left).or_else(|| walk(image, right))

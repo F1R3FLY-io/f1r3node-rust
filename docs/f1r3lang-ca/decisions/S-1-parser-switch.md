@@ -283,3 +283,115 @@ no test with one. Session R's `f1r3lang_collections_final` is the test.
 own list, sorted. At this branch's pin the driver still includes the end
 of the term; with Session B's correction the text follows at the pin
 move, and the pinned text in `f1r3lang_hole_forks.rs` changes then.
+
+## On mettail trunk `1b456382` (22 December, 03:14)
+
+`ground-integration-2` at `cf4b32d8` is merged (Session R's collections,
+Session Q's guard comparison); no conflict. All seven pins are at trunk
+`1b456382`.
+
+- **The lock-file edge**: `mettail-oslf-image` depends on
+  `mettail-grammar-core`; `Cargo.lock` has it.
+- **`NodeSchedule::comparison`** is rholang's `comparison_cost()`, 3. No
+  comparison reaches the node's checker: a scalar formula is rholang's
+  expression guard (ruled 21 December), so this price is never charged.
+  It is rholang's base price for a comparison and not the per-kind prices
+  of Session Q's `comparison.rs`, which price two rho values; the
+  checker's sides are its own terms.
+- **`Sorted::Compare`** in `unserved` answers with the mixed-guard text,
+  which is now one constant, `MIXED_GUARD`, used there and in
+  `where_check.rs`.
+- **Grouping.** The `SystemF` test theory's production is
+  `Group . inner:Term |- "(" inner ")" : Term grouping;`. It leaves no
+  node. The counts are unchanged, 19 states, 24 kernel items, 370 set
+  unions, and it builds with no conflict. All of the file's tests but the
+  allowance test passed with no assertion changed.
+- **The allowance test, a ruled re-measurement.** Assertions unchanged.
+  The input was a nest 40 deep, `(k (k ... y))`, 164 bytes. It is now 127
+  constants applied in a row, `k k ... k`, 253 bytes. Depth alone cannot
+  do it any more: a body is at most 256 bytes, a nest costs 4 bytes a
+  level, and by the pins in `f1r3lang_ddl_stored_value.rs` a term of
+  about 130 nodes needs about 4,150 bytes of conversion, under the 4,096
+  of the base plus 1 a byte. The row of constants has about twice the
+  nodes in the same bytes and exhausts both the work and the bytes
+  allowance when either is cut to 1 a byte. I did not search for the
+  smallest row that does.
+- **"tag a a"**: the driver's list no longer has the end of the term; the
+  pinned text is "... where one of these is expected: a hole of sort Int,
+  a literal of sort Int".
+- **Session R's `f1r3lang_collections_final`**: 8 pass on this tree.
+- **A hole at an element of a collection, against the fork.** Test
+  `an_unsorted_hole_at_an_element_of_a_collection_is_forked_like_any_other`,
+  with `List(E)` and `List(F1r3langTerm)` positions. In each case the
+  driver offers no choice here: one branch, one reading. What the fork
+  got wrong was after the parse: the hole rule did not see into a
+  collection, so the reading gave no sort for a hole that is an element,
+  and the theory check would then have treated the hole as standing
+  nowhere. `hole_sorts` in `f1r3lang_holes.rs` now gives an element of a
+  list, set or bag the collection's element sort, and an entry of a map
+  its key and value sorts. The three cases read `h` at `E`, at
+  `F1r3langTerm`, and `g` at `E` with `h` at `F1r3langTerm`. The map case
+  is written from the shape I expect of an entry (a node of two children)
+  and is not run: I have no theory with a map position that installs
+  here.
+
+### For Session R: what the fill needs
+
+In `rholang::rust::interpreter`:
+
+```rust
+// f1r3lang_ddl.rs: the LALR(1) table of an installed theory, built on
+// first use and kept in the theory's image.
+impl InstalledTheory {
+    pub fn term_table(&self) -> Result<&mettail_lalr::Table, String>;
+}
+
+// f1r3lang_forks.rs: the reading the hole rule chose.
+pub struct ForkedReading {
+    pub term: GroundTerm,
+    pub sorts: BTreeMap<String, String>,   // hole name -> sort
+    pub written: Vec<WrittenScalar>,       // one for each written scalar
+    pub counts: ForkCounts,
+}
+pub fn read_template_forked(
+    theory: &InstalledTheory,
+    table: &mettail_lalr::Table,
+    order: &SortOrder,
+    choice: HoleChoice,
+    root: (CategoryId, &str),
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+    names: &BTreeMap<u32, String>,
+    body: usize,
+    allowance: ReflectionAllowance,
+) -> Result<ForkedReading, String>;
+
+// f1r3lang_holes.rs: the same through the theory's own table; this is
+// what the theory check and lower_where call.
+pub struct TemplateReading {
+    pub term: GroundTerm,
+    pub sorts: BTreeMap<String, String>,
+    pub written: Vec<WrittenScalar>,
+}
+pub fn read_template(
+    theory: &InstalledTheory,
+    order: &SortOrder,
+    choice: HoleChoice,
+    root: (CategoryId, &str),
+    pieces: &[RuntimeTemplatePiece],
+    holes: &[RuntimeTemplateHole],
+    names: &BTreeMap<u32, String>,
+    body: usize,
+    allowance: ReflectionAllowance,
+) -> Result<TemplateReading, String>;
+```
+
+The driver's own `Parsed` (its term as a `DynamicValue` and its
+`GroundLiteral` list) does not leave the fork: the fork turns each
+`GroundLiteral` into a `WrittenScalar { slot, kind, written }`, with
+`slot` the name `^scalar<n>` that stands for it in `term`, `kind` the
+literal's `ScalarKind::sort_name()`, and `written` its text. In the
+theory check the list is `Parsed.written`, already handed to
+`reflect_receive_pattern_with`. If the fill needs the `GroundLiteral`
+itself (its span or its `ScalarKind`), say so and `Reading` will carry
+it.

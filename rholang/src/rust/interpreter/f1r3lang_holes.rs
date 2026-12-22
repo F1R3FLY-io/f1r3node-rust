@@ -5,8 +5,7 @@ use mettail_grammar_core::CategoryId;
 use mettail_rholang_codegen::{GroundTerm, FREE_VAR_REFLECT_LABEL};
 
 use super::f1r3lang_ddl::{
-    InstalledTheory, ReflectionAllowance,
-    RuntimeTemplateHole, RuntimeTemplatePiece,
+    InstalledTheory, ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
 use super::f1r3lang_theory_store::StoredTheory;
 
@@ -155,6 +154,8 @@ pub struct Reading {
     pub sorts: BTreeMap<String, String>,
 }
 
+const DYNAMIC_COLLECTION: &str = "^dynamic-";
+
 fn hole_sorts(
     order: &SortOrder,
     term: &GroundTerm,
@@ -165,6 +166,37 @@ fn hole_sorts(
         if let ([name], Some(sort)) = (term.children.as_slice(), expected) {
             out.entry(name.constructor.clone())
                 .or_insert_with(|| sort.to_string());
+        }
+        return;
+    }
+    if term.constructor.starts_with(DYNAMIC_COLLECTION) {
+        let parts: Vec<&str> = expected
+            .map(str::split_whitespace)
+            .into_iter()
+            .flatten()
+            .collect();
+        match parts.as_slice() {
+            [_, element] => {
+                for child in &term.children {
+                    hole_sorts(order, child, Some(element), out);
+                }
+            }
+            [_, key, value] => {
+                for entry in &term.children {
+                    match entry.children.as_slice() {
+                        [left, right] if entry.constructor != FREE_VAR_REFLECT_LABEL => {
+                            hole_sorts(order, left, Some(key), out);
+                            hole_sorts(order, right, Some(value), out);
+                        }
+                        _ => hole_sorts(order, entry, None, out),
+                    }
+                }
+            }
+            _ => {
+                for child in &term.children {
+                    hole_sorts(order, child, None, out);
+                }
+            }
         }
         return;
     }

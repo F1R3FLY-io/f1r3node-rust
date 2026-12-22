@@ -9,7 +9,7 @@ use super::theory_check::{self, TermVariable};
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ground::FormulaKind;
 use crate::rust::interpreter::f1r3lang_oslf::{
-    lower_where, BoundVariable, Span, SurfaceCondition, SurfaceMatches, SurfacePiece,
+    lower_where, BoundVariable, Span, MIXED_GUARD, SurfaceCondition, SurfaceMatches, SurfacePiece,
     SurfaceTemplate, WhereTheory,
 };
 
@@ -351,10 +351,7 @@ pub fn where_guard<'a>(
         return refused(
             &in_question,
             NO_TYPE,
-            "mixed guard: a guard is either one where-condition, `x matches (cond)`, or an \
-             expression; a where-condition with connectives is written with parentheses, \
-             `x matches (a and b)`, and is not combined with an expression"
-                .to_string(),
+            MIXED_GUARD.to_string(),
             guard.span,
         );
     }
