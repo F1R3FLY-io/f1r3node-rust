@@ -68,7 +68,10 @@ async fn reflect_at(types: &str, sort: &str, elem: &str) -> Result<Par, String> 
         return Err(format!("install: {ins:?}"));
     }
     let before = stored_pars(&p.play).await;
-    let errs = run_src(&p.play, &format!("new s : T in {{ s!(T:E`c({elem})`) }}"), 2).await;
+    // A body containing a backtick (a Uri literal) needs triple-backtick
+    // delimiters on the term template (R's written-scalar convention).
+    let tick = if elem.contains('`') { "```" } else { "`" };
+    let errs = run_src(&p.play, &format!("new s : T in {{ s!(T:E{tick}c({elem}){tick}) }}"), 2).await;
     if !errs.is_empty() {
         return Err(format!("send: {errs:?}"));
     }
@@ -167,7 +170,9 @@ stores!(n15_float32, "", "Float32", "1.5f32", ExprInstance::GFloat32(_), "B: lex
 stores!(a_bool, "noadmit N = bool;", "N", "true", ExprInstance::GBool(_), "B: lexer + conversion for the 15 scalars");
 stores!(a_int, "noadmit N = i64;", "N", "7", ExprInstance::GInt(_), "B: lexer + conversion for the 15 scalars");
 stores!(a_string, "Scalar = String;", "Scalar", "\"ab\"", ExprInstance::GString(_), "B: lexer + conversion for the 15 scalars");
-stores!(a_bytearray, "noadmit N = Bytes;", "N", "\"ab\"", ExprInstance::GByteArray(_), "B: ByteArray has no literal; hole only");
+// ByteArray has no inline literal (carrier Bytes; value only via hexToBytes at
+// runtime), so an inline string at a Bytes-carrier alias is refused — hole only.
+refused!(a_bytearray, "noadmit N = Bytes;", "N", "\"ab\"", "B: ByteArray has no inline literal; hole only");
 stores!(a_int32, "noadmit N = i32;", "N", "7i32", ExprInstance::GInt32(_), "B: lexer + conversion for the 15 scalars");
 stores!(a_uint8, "noadmit N = u8;", "N", "7u8", ExprInstance::GUint8(_), "B: lexer + conversion for the 15 scalars");
 stores!(a_uint16, "noadmit N = u16;", "N", "7u16", ExprInstance::GUint16(_), "B: lexer + conversion for the 15 scalars");
@@ -334,7 +339,7 @@ refused!(td41_signed_with_space_not_literal, "", "Int", "- 7", "B: the sign rule
 #[ignore = "B,R: a scalar under a binder stores the same bytes as through a hole"]
 async fn s_scalar_under_binder() {
     let src = "Theory T() { Types { E; } Exports { E; } \
-               Terms { Lam . ^x.b:[Int -> E] |- \"lam\" x \".\" b : E; } }";
+               Terms { Num . v:Int |- v : E; Lam . ^x.b:[E -> E] |- \"lam\" x \".\" b : E; } }";
     let par = reflect_in_deploy(src, "lam x . 7").await.expect("lam x . 7 stores");
     assert!(has(&par, &|i| matches!(i, ExprInstance::GInt(_))), "the number under the binder survives: {par:?}");
 }
