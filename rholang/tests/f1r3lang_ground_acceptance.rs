@@ -933,22 +933,26 @@ async fn guard_arithmetic_fires() {
 }
 
 // TD-47: a FixedPoint's scale is part of its kind. Two LITERALS of different
-// scales are refused at compile, by name, like mixed kinds. S owns the exact
-// text; until it lands this pins only the shape — refused at compile, and not
-// for a lex (B pending) or elaboration reason. Tighten to S's text on merge.
+// scales are refused at compile, by name, like mixed kinds. S's text follows
+// S's form with R's scale display (gate S); red until S's branch lands.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S: two-scale FixedPoint literals refused at compile by name (exact text pending S)"]
+#[ignore = "S: two-scale FixedPoint literals refused at compile with S's text"]
 async fn fixedpoint_two_scale_literals_refused() {
-    let src = "new t1 in { @\"gch\"!(5.000p3) | \
-               for (@x <- @\"gch\" where {% 5.000p3 == 5.00p2 %}[t1]) { @\"gfired\"!(1) } }";
+    let src = "new t1 in { @\"gch\"!(5.0p1) | \
+               for (@x <- @\"gch\" where {% 5.0p1 == 5.00p2 %}[t1]) { @\"gfired\"!(1) } }";
     match Compiler::source_to_adt(src) {
         Ok(_) => panic!("two different-scale FixedPoint literals must be refused at compile"),
         Err(e) => {
             let e = format!("{e:?}");
-            assert!(!e.contains("Parse(Lex"), "refused for the scale rule, not a lex error: {e}");
             assert!(
-                !e.contains("undeclared-category"),
-                "refused for the scale rule, not elaboration: {e}"
+                e.contains(
+                    "the kind FixedPoint of scale 1 on one side and the kind FixedPoint of scale 2 on the other"
+                ),
+                "names both scales: {e}"
+            );
+            assert!(
+                e.contains("both sides of a comparison are of the same kind"),
+                "names the same-kind rule: {e}"
             );
         }
     }

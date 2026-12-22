@@ -261,11 +261,12 @@ assert fire/does-not-fire, so they need no refusal text.
 - **NaN** (Float64/Float32): a comparison with NaN on either side is false for
   every ordering comparator. Each NaN row carries a positive control
   (`lo < hi` fires) so it is not vacuously green while floats do not compare.
-- **FixedPoint scale is part of the kind** (TD-47): two **literals** of different
-  scales are refused at compile, by name, like mixed kinds
-  (`fixedpoint_two_scale_literals_refused`). **S owns the exact text (PENDING)**;
-  the row pins only the shape today — refused, not for a lex or elaboration
-  reason — to be tightened to S's text on merge.
+- **FixedPoint scale is part of the kind** (TD-47, gate S): two **literals** of
+  different scales are refused at compile with S's text, in S's form with R's
+  scale display (`fixedpoint_two_scale_literals_refused`): *"a comparison has the
+  kind FixedPoint of scale 1 on one side and the kind FixedPoint of scale 2 on
+  the other; both sides of a comparison are of the same kind"*. Red until S's
+  branch lands.
 - **Run-time compare error → does not hold** (TD-51): a guard whose comparison
   errors at run time does not hold — no COMM, the datum stays, the deploy does
   not fail, play and replay agree. Instance: a bound FixedPoint of **another
@@ -289,12 +290,10 @@ assert fire/does-not-fire, so they need no refusal text.
   Measured as the summed `GuardCharge.phlo` on the play log. `charge_bool` and
   `charge_int` already match on opt-T; the rest are red until D merges G-5.
 
-**Held** (text/form still pending):
-- the **FixedPoint two-scale literal** compile-refusal text
-  (`fixedpoint_two_scale_literals_refused`) — S gave the Int/Int32 and Uri texts,
-  not the FixedPoint-scale one; the row still pins the shape only;
-- **D's grouping-mark** landing and B's `(`-lexing for
-  `marked_grouping_leaves_no_node`.
+**Held** (form still pending): **D's grouping-mark** landing and B's `(`-lexing
+for `marked_grouping_leaves_no_node`. The three compile-refusal rows above
+(mixed-kind, Uri ordering, FixedPoint two-scale) assert S's texts and go green
+when S's branch merges.
 
 B keeps the distinct error answer on the trait as its own cause (with the other
 consensus texts), so a trace can tell does-not-hold-from-error apart from false.
