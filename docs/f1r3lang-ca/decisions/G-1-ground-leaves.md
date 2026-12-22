@@ -528,3 +528,28 @@ it. `sort_check.rs` keeps a copy of its own, because it is compiled
 without the feature and `f1r3lang_ground.rs` is not.
 
 The STE Check and the reference checker were not run on these sections.
+
+## An expression guard over a bound fixed point (TD-51, 2026-12-21)
+
+Ruled: a scalar formula is the existing rholang expression guard, and the
+engine's `compare` is not built. `expression_guard_fixed_point_spec`
+turns Session S's probe cases into asserting tests, played and replayed,
+with the harness copied from S's `s_expression_guards.rs` at `703d2413`:
+
+- `a == 1.25p2` on `1.25p2`, and `a != 1.5p1` on `1.50p2`, fire;
+- an ordering comparison with a fixed point of another scale does not
+  hold, and neither does its negation: no COMM, no deploy error, one
+  guard charge, not starved;
+- **an ordering comparison of two fixed points of one scale does not hold
+  either, nor does its negation.** `a < 1.50p2` on `1.25p2` does not
+  fire.
+
+The last is not about the scale. By reading: a guard is not evaluated by
+the reducer but by the crate `rho-pure-eval`, and its ordering comparison
+(`cmp_binop` in `eval.rs`) accepts `Int`, `String` and `Bool` only. Every
+other pair of values is an error, which a guard reads as "does not hold".
+So the table in `ground_ordering_spec`, which runs the reducer, is not
+what a guard does: the reducer orders thirteen kinds, a guard orders
+three. Run for `FixedPoint`; read, not run, for the other nine.
+
+The STE Check and the reference checker were not run on this section.
