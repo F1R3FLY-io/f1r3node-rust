@@ -1041,7 +1041,55 @@ impl SlotFill<'_> {
                     ground,
                 }
             }
+            Some(ExprInstance::ESetBody(set)) => {
+                let (elements, has_hole, ground) = self.walk_all(set.ps.iter());
+                self.collection(set_par(par, elements, set.remainder.clone()), has_hole, ground)
+            }
+            Some(ExprInstance::ETupleBody(tuple)) => {
+                let (elements, has_hole, ground) = self.walk_all(tuple.ps.iter());
+                self.collection(tuple_par(par, elements), has_hole, ground)
+            }
+            Some(ExprInstance::EPathmapBody(path_map)) if path_map.remainder.is_none() => {
+                let (elements, has_hole, ground) = self.walk_all(path_map.ps.iter());
+                self.collection(path_map_par(par, elements), has_hole, ground)
+            }
+            Some(ExprInstance::EMapBody(map))
+                if map.kvs.iter().all(|entry| entry.key.is_some() && entry.value.is_some()) =>
+            {
+                let (elements, has_hole, ground) = self.walk_all(
+                    map.kvs
+                        .iter()
+                        .flat_map(|entry| entry.key.iter().chain(entry.value.iter())),
+                );
+                let mut elements = elements.into_iter();
+                let mut entries = Vec::with_capacity(map.kvs.len());
+                while let (Some(key), Some(value)) = (elements.next(), elements.next()) {
+                    entries.push((key, value));
+                }
+                self.collection(map_par(par, entries, map.remainder.clone()), has_hole, ground)
+            }
             _ => unchanged(is_scalar(par)),
+        }
+    }
+
+    fn walk_all<'p>(&self, elements: impl Iterator<Item = &'p Par>) -> (Vec<Par>, bool, bool) {
+        let mut walked = Vec::new();
+        let mut has_hole = false;
+        let mut ground = true;
+        for element in elements {
+            let element = self.walk(element);
+            has_hole |= element.has_hole;
+            ground &= element.ground;
+            walked.push(element.par);
+        }
+        (walked, has_hole, ground)
+    }
+
+    fn collection(&self, par: Par, has_hole: bool, ground: bool) -> Filled {
+        Filled {
+            par,
+            has_hole,
+            ground: ground && !has_hole,
         }
     }
 }
