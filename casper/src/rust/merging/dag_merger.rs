@@ -1008,10 +1008,14 @@ pub fn merge(
         // formation-time duplicate flag. The record is consensus content —
         // it travels to the block body as-is.
         Vec<RejectedDeploy>,
-        // User sigs whose chains this merge APPLIED from scope: their
-        // effects are in the returned state, so none of them may also be
-        // executed fresh on top of it. The merge is the only place this
-        // set is known.
+        // `applied_from_scope` contains only the signatures of successful
+        // user deploys that this merge applies. The proposer skips these
+        // deploys when it builds on the merged state.
+        // A failed deploy can still change a vault or incur a fee. Its
+        // signature remains in `deploys_in_scope`. `Validate::repeat_deploy`
+        // checks all ancestor deploys in the validity window, including
+        // failed attempts. A retry requires the latest kept rejection
+        // record to settle within the finalized floor's closure.
         HashSet<Bytes>,
     ),
     CasperError,
