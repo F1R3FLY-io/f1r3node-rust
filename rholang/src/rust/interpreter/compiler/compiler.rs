@@ -128,7 +128,11 @@ impl Compiler {
                     } else {
                         proc
                     };
-                    super::sort_check::with_notes(notes, || {
+                    #[cfg(feature = "f1r3lang-ddl")]
+                    let unsettled_refuse = !super::theory_check::in_skeleton();
+                    #[cfg(not(feature = "f1r3lang-ddl"))]
+                    let unsettled_refuse = true;
+                    super::sort_check::with_notes(notes, unsettled_refuse, || {
                         #[cfg(feature = "f1r3lang-ddl")]
                         let normalized =
                             super::theory_check::with_source(&preprocessed_source, || {

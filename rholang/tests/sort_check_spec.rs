@@ -1075,6 +1075,18 @@ fn a_variable_bound_by_a_pattern_hole_at_the_element_sort_is_marked() {
         ));
         assert_eq!((number, channel.as_str()), (5, "c"), "{sort}");
     }
+    for sort in ["List", "Tuple", "Set", "Map", "PathMap", "Zipper"] {
+        passes(&format!(
+            "new s : T, c in {{ for(@T:X`h(${{e:{sort}}})` <- s) {{ s!(T:X`h(${{e:{sort}}})`) }} }}"
+        ));
+        passes(&format!(
+            "new s : T, c in {{ for(@T:X`h(${{e:{sort}}})` <- s) {{ match e {{ _ => Nil }} }} }}"
+        ));
+        let (number, channel, _) = rejected(&format!(
+            "new s : T, c in {{ for(@T:X`h(${{e:{sort}}})` <- s) {{ c!([e]) }} }}"
+        ));
+        assert_eq!((number, channel.as_str()), (5, "c"), "{sort}");
+    }
 }
 
 #[test]
@@ -1105,4 +1117,20 @@ fn a_tuple_as_the_whole_term_is_refused_by_its_sort_name() {
         }
     }
     passes("new s : T in { s!(T:X`pair((a, b))`) }");
+}
+
+#[cfg(feature = "f1r3lang-ddl")]
+#[test]
+fn a_skeleton_leaves_a_hole_bound_variable_used_as_a_rho_value_to_the_real_compile() {
+    let source = "new s : T, c in { for(@T:X`f(${a})` <- s) { c!(a + 1) } }";
+    Compiler::source_to_skeleton_with_normalizer_env(source, std::collections::HashMap::new())
+        .unwrap_or_else(|error| panic!("the skeleton of `{source}` should be made: {error}"));
+    assert_eq!(rule(source), 4);
+    match Compiler::source_to_skeleton_with_normalizer_env(
+        "new s : T, c in { for(@T:X`f(${a})` <- s) { a!(1) } }",
+        std::collections::HashMap::new(),
+    ) {
+        Err(InterpreterError::SortError { .. }) => {}
+        other => panic!("a use that is not noted is refused in the skeleton too, got {other:?}"),
+    }
 }

@@ -117,7 +117,7 @@ async fn terms(runtime: &RhoRuntimeImpl) -> Vec<Par> {
         .collect()
 }
 
-const NOT_READ_BY_TODAYS_PARSER: [&str; 1] = ["ByteArray"];
+const NOT_READ_BY_TODAYS_PARSER: [&str; 0] = [];
 
 #[tokio::test]
 async fn a_value_through_a_hole_is_tested_and_stored_as_the_written_value() {
@@ -294,6 +294,110 @@ async fn a_scalar_beside_an_unforgeable_name_is_refused_as_a_process() {
             "{errors:?}"
         );
         assert_eq!(terms(&runtime).await, before);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_numeric_alias_is_the_scalar_of_its_carrier() {
+    with_runtime("ground-fill-", |runtime| async move {
+        let installed = run(
+            &runtime,
+            &install_deploy("GroundsSmall", &grounds("Small", "i32")),
+            1,
+        )
+        .await;
+        assert!(installed.is_empty(), "{installed:?}");
+        let errors = run(
+            &runtime,
+            "new s : GroundsSmall in { \
+             for (@GroundsSmall:E`c(${a})` <- s) { @\"small\"!(a + 1i32) } | \
+             match 7i32 { v => s!(GroundsSmall:E`c(${v})`) } }",
+            2,
+        )
+        .await;
+        assert!(errors.is_empty(), "{errors:?}");
+        let written = run(&runtime, "@\"eight\"!(8i32)", 3).await;
+        assert!(written.is_empty(), "{written:?}");
+        let sums = sent_on(&runtime, "small").await;
+        assert_eq!(sums.len(), 1);
+        assert_eq!(sums, sent_on(&runtime, "eight").await);
+        let wrong = run(
+            &runtime,
+            "new s : GroundsSmall in { match 7 { v => s!(GroundsSmall:E`c(${v})`) } }",
+            4,
+        )
+        .await;
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        assert!(
+            wrong[0].contains("a hole of the scalar kind Int32 was given a value of the kind Int"),
+            "{wrong:?}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_comparison_in_a_guard_is_refused_at_compile_for_its_kinds() {
+    with_runtime("ground-fill-", |runtime| async move {
+        for (seed, sort, carrier) in [(1u8, "Int", "i64"), (2, "ByteArray", "Bytes")] {
+            let installed = run(
+                &runtime,
+                &install_deploy(&format!("Grounds{sort}"), &grounds(sort, carrier)),
+                seed,
+            )
+            .await;
+            assert!(installed.is_empty(), "{installed:?}");
+        }
+        let guarded = |theory: &str, guard: &str| {
+            format!(
+                "new s : {theory} in {{ for (@{theory}:E`c(${{a}})` <- s where {guard}) {{ Nil }} }}"
+            )
+        };
+        for (theory, guard, problem) in [
+            (
+                "GroundsInt",
+                "a == 5i32",
+                "a comparison has the kind Int on one side and the kind Int32 on the other; both \
+                 sides of a comparison are of the same kind",
+            ),
+            (
+                "GroundsInt",
+                "a < 5 and not (a != 7u8)",
+                "a comparison has the kind Int on one side and the kind UInt8 on the other; both \
+                 sides of a comparison are of the same kind",
+            ),
+            (
+                "GroundsInt",
+                "a < 5 or 1.5p1 < 1.25p2",
+                "a comparison has the kind FixedPoint of scale 1 on one side and the kind \
+                 FixedPoint of scale 2 on the other; both sides of a comparison are of the same \
+                 kind",
+            ),
+            (
+                "GroundsInt",
+                "a < 5 and `rho:a` <= `rho:b`",
+                "`<=` does not order values of the kind Uri; only == and != compare them",
+            ),
+            (
+                "GroundsByteArray",
+                "a > a",
+                "`>` does not order values of the kind ByteArray; only == and != compare them",
+            ),
+        ] {
+            let errors = run(&runtime, &guarded(theory, guard), 9).await;
+            assert_eq!(errors.len(), 1, "{guard}: {errors:?}");
+            assert!(errors[0].contains(problem), "{guard}: {errors:?}");
+        }
+        for (theory, guard) in [
+            ("GroundsInt", "a < 5"),
+            ("GroundsInt", "a + 1 < 5 and a != 7"),
+            ("GroundsInt", "1.5p2 < 1.25p2 or `rho:a` == `rho:b`"),
+            ("GroundsByteArray", "a == a"),
+        ] {
+            let errors = run(&runtime, &guarded(theory, guard), 9).await;
+            assert!(errors.is_empty(), "{guard}: {errors:?}");
+        }
     })
     .await;
 }

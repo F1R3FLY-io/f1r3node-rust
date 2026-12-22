@@ -6,6 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use mettail_elab::canonical::RhoValue;
 use mettail_grammar_core::{CategoryId, DynamicValue, GrammarCoreV1, SyntaxItem};
 use mettail_oslf_image::{
+    Comparator,
     generate, Cause, Checker, Condition, CostSchedule, Engine, Label, Literal, LogicDeclaration,
     LogicImage, Matching, ResolvedLabel, Sort, Sorted, SortedCondition, Term, TypedVariable,
     Verdict as Checked, Written,
@@ -27,7 +28,7 @@ use rspace_plus_plus::rspace::guard_pass::{GuardVerdict, GuardWork};
 use rspace_plus_plus::rspace::hot_store::HotStore;
 
 use super::accounting::cost_accounting::CostAccounting;
-use super::accounting::costs::{boolean_and_cost, boolean_or_cost, match_steps_cost, Cost};
+use super::accounting::costs::{boolean_and_cost, boolean_or_cost, comparison_cost, match_steps_cost, Cost};
 use super::accounting::rev_stack::{CellStore, HotStoreCells};
 use super::env::Env;
 use super::f1r3lang_ddl::{
@@ -317,6 +318,10 @@ impl CostSchedule for NodeSchedule<'_> {
         }
     }
 
+    fn comparison(&self, _comparator: Comparator, _left: &Term, _right: &Term) -> u64 {
+        price(comparison_cost())
+    }
+
     fn substitution(&self, reduct: &Term) -> u64 {
         match reflect_term_with(self.label, reduct, Some(self.processes)) {
             Some(stored) => stored.encoded_len() as u64,
@@ -464,6 +469,11 @@ impl Engine for NodeEngine<'_> {
     }
 }
 
+pub const MIXED_GUARD: &str =
+    "mixed guard: a guard is either one where-condition, `x matches (cond)`, or an expression; \
+     a where-condition with connectives is written with parentheses, `x matches (a and b)`, \
+     and is not combined with an expression";
+
 pub fn unserved(image: &LogicImage, condition: &SortedCondition) -> Option<String> {
     fn pattern(term: &Term, what: &str) -> Option<String> {
         if let Some(name) = term.repeated_variable() {
@@ -476,6 +486,7 @@ pub fn unserved(image: &LogicImage, condition: &SortedCondition) -> Option<Strin
     fn walk(image: &LogicImage, condition: &Sorted) -> Option<String> {
         match condition {
             Sorted::True => None,
+            Sorted::Compare { .. } => Some(MIXED_GUARD.to_string()),
             Sorted::Not(body) => walk(image, body),
             Sorted::And(left, right) | Sorted::Or(left, right) | Sorted::Implies(left, right) => {
                 walk(image, left).or_else(|| walk(image, right))
@@ -1072,6 +1083,12 @@ impl<'a> Lowering<'a> {
             TEMPLATE_ALLOWANCE,
         )
         .map_err(|error| refuse(format!("the template does not parse: {error}")))?;
+        if let Some(scalar) = reading.written.first() {
+            return Err(refuse(format!(
+                "a scalar written in a condition's template ({}) is not built yet",
+                scalar.written
+            )));
+        }
         let term = ground_to_term(&reading.term)
             .ok_or_else(|| refuse("the template is not a first-order term".to_string()))?;
         Ok(ReadTemplate { term, conditions })
