@@ -859,9 +859,10 @@ recovery, and from deploy recovery (the rejected deploy buffer).
 ### Recovery commitment
 
 A recovery commitment is a block statement in which a peer promises a
-recovering validator the last block of it that the peer cites, restated while
-it is live. A commitment that the committer's own blocks prove false is
-slashable.
+recovering validator the block of it that the peer's block depends on: the one
+it cites or, uncited, its highest parent of that validator. The peer restates it
+while it is live and not kept by the validator's recovery, on that line or
+another. A commitment that the committer's own blocks prove false is slashable.
 
 **Preferred usage.** Use for the `RecoveryCommitment` statement.
 *Distinguish from* the recovering validator's `RecoveryIntent`, which asks for
