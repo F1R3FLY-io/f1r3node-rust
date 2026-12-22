@@ -1111,6 +1111,55 @@ async fn guard_arithmetic_fires() {
     assert!(!GuardPair::new().await.fires(fails, 8).await, "x + 1 < 5 with x=5 does not fire");
 }
 
+// 06:51 drop. The guard gets the reducer's arithmetic on the extended numerics
+// too: x + 1 < 5 fires when true for Int32, BigInt and Float64. Gate Q.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Q (CA): arithmetic in a guard fires on Int32, BigInt, Float64"]
+async fn guard_arithmetic_extended_kinds() {
+    for (three, one, five) in [("3i32", "1i32", "5i32"), ("3n", "1n", "5n"), ("3.0f64", "1.0f64", "5.0f64")] {
+        let src = format!(
+            "new t1 in {{ @\"gch\"!({three}) | \
+             for (@x <- @\"gch\" where {{% x + {one} < {five} %}}[t1]) {{ @\"gfired\"!(1) }} }}"
+        );
+        assert!(GuardPair::new().await.fires(&src, 7).await, "x + {one} < {five} with x={three} fires");
+    }
+}
+
+// 06:51 drop. The guard gets the reducer's ++, Meredith's example verbatim:
+// for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { P } —
+// fires when the equality is true, stays when false; lists and strings; played
+// and replayed. Gate Q.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Q (CA): guard gets ++, Meredith's example, lists and strings, played and replayed"]
+async fn guard_concat_fires() {
+    let prog = |sent: &str, target: &str| {
+        format!(
+            "new t1 in {{ @\"gch\"!({sent}) | \
+             for (@((a, b), coll) <- @\"gch\" where {{% (a ++ b ++ coll) == {target} %}}[t1]) \
+             {{ @\"gfired\"!(1) }} }}"
+        )
+    };
+    // strings
+    assert!(GuardPair::new().await.fires(&prog("((\"x\", \"y\"), \"z\")", "\"xyz\""), 7).await, "strings: concat equals fires");
+    assert!(!GuardPair::new().await.fires(&prog("((\"x\", \"y\"), \"z\")", "\"zzz\""), 8).await, "strings: non-matching stays");
+    // lists
+    assert!(GuardPair::new().await.fires(&prog("(([\"x\"], [\"y\"]), [\"z\"])", "[\"x\", \"y\", \"z\"]"), 9).await, "lists: concat equals fires");
+    assert!(!GuardPair::new().await.fires(&prog("(([\"x\"], [\"y\"]), [\"z\"])", "[\"z\"]"), 10).await, "lists: non-matching stays");
+}
+
+// 06:51 drop. A guard with a method call on a collection is refused at compile
+// by name. Gate S, text pending: assert refused (not a parse/other wrong reason).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S: a guard with a method call on a collection is refused at compile (text pending S)"]
+async fn guard_method_call_on_collection_refused() {
+    let errs = typed_where_errors("F1r3langTerm", "[1, 2]", "x.nth(0) == 1").await;
+    assert!(!errs.is_empty(), "a method call in a guard must be refused; got {errs:?}");
+    assert!(
+        !errs.iter().any(|e| e.contains("Parse failed") || e.contains("undeclared-category")),
+        "refused by the method-call rule, not a parse/elaboration error: {errs:?}"
+    );
+}
+
 // TD-47: a FixedPoint's scale is part of its kind. Two LITERALS of different
 // scales are refused at compile, by name, like mixed kinds. S's text follows
 // S's form with R's scale display (gate S); red until S's branch lands.
