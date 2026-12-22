@@ -517,15 +517,116 @@ async fn history_gc_keeps_the_state_the_protocol_7_executor_runs_on() {
     assert_roots_agree(&nodes, &blocks);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_gc_stops_when_a_root_of_the_executor_suffix_cannot_be_read() {
+    use casper::rust::v6::genesis_policy::read_genesis_policy;
+
+    let genesis = genesis().await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        v6: Some(V6TestConfig {
+            start_engine: false,
+            ..V6TestConfig::default()
+        }),
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let mut blocks = Vec::new();
+    let mut round = 0;
+    while engine(&nodes[0]).canonical_len() < 6 {
+        assert!(round < 60, "the engine never fixed enough blocks");
+        let extra = vec![deploys.deploy(&format!(r#"@"lost"!({})"#, round), round % 2)];
+        let block = propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        blocks.push(block);
+        for node in &nodes {
+            tick_until_idle(node, 1_000).await;
+        }
+        round += 1;
+    }
+
+    let node = &nodes[0];
+    let lfb = node.block_dag_storage.last_finalized_block().unwrap();
+    let lfb_number = node
+        .block_store
+        .get(&lfb)
+        .unwrap()
+        .unwrap()
+        .body
+        .state
+        .block_number;
+    let db = node.block_dag_storage.v6_executor_state();
+    let (lost, root, row) = blocks
+        .iter()
+        .rev()
+        .filter(|block| block.body.state.block_number > lfb_number)
+        .find_map(|block| {
+            let root = engine(node).executed(&block.block_hash)?;
+            let row = db.to_map().unwrap().into_iter().find(|(key, value)| {
+                key.ends_with(&block.block_hash) && value.as_slice() == root.as_ref()
+            })?;
+            db.delete(vec![row.0.clone()]).unwrap();
+            if engine(node).executed(&block.block_hash).is_some() {
+                db.put(vec![row]).unwrap();
+                return None;
+            }
+            Some((block.block_hash.clone(), root, row))
+        })
+        .expect("a fixed block between the LFB and the last canonical block");
+    assert!(engine(node).executed(&lost).is_none());
+
+    let dag = node.block_dag_storage.get_representation().unwrap();
+    let runtime_manager = Arc::new(node.runtime_manager.clone());
+    let mut conf = node.casper.casper_shard_conf().clone();
+    conf.enable_history_pruning = true;
+    conf.max_parent_depth = 0;
+    conf.mergeable_channels_gc_depth_buffer = 0;
+    for _ in 0..3 {
+        let error = prune_history_once(&dag, &node.block_store, &runtime_manager, &conf)
+            .expect_err("the pass stops when a live root is unknown");
+        assert!(error.to_string().contains("live executor roots"), "{error}");
+    }
+    assert!(
+        read_genesis_policy(&runtime_manager, &root).await.is_ok(),
+        "the root of the lost row is still readable"
+    );
+
+    db.put(vec![row]).unwrap();
+    for _ in 0..3 {
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &conf)
+            .expect("a history GC pass");
+    }
+    assert!(read_genesis_policy(&runtime_manager, &root).await.is_ok());
+}
+
 #[tokio::test]
 async fn a_protocol_7_node_restarts_after_history_gc_swept_its_stored_approved_state() {
     use casper::rust::casper::hash_set_casper;
     use casper::rust::estimator::Estimator;
     use casper::rust::heartbeat_signal::new_heartbeat_signal_ref;
     use casper::rust::v6::genesis_policy::read_genesis_policy;
+    use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
     use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
 
-    let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;
+    let custom = ShardResourcePolicy {
+        demand_cap: 2_000_000,
+        max_envelopes: 7,
+        ..ShardResourcePolicy::default()
+    };
+    custom.check().unwrap();
+    let mut parameters =
+        crate::util::genesis_builder::GenesisBuilder::build_genesis_parameters_with_defaults(
+            None,
+            Some(3),
+        );
+    parameters.2.version = PROTOCOL_V7;
+    let genesis = crate::util::genesis_builder::GenesisBuilder::new()
+        .with_policy(custom)
+        .build_genesis_in_own_scope(parameters)
+        .await
+        .expect("a protocol-7 genesis with a custom policy");
     let approved = genesis.genesis_block.clone();
     let mut deploys = Deploys::new(&genesis);
     let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
@@ -583,6 +684,9 @@ async fn a_protocol_7_node_restarts_after_history_gc_swept_its_stored_approved_s
         "the GC swept the approved state"
     );
 
+    let mut restart_conf = shard_conf.clone();
+    restart_conf.max_phlo_limit = 50_000_000;
+    restart_conf.max_user_deploys_per_block = 500;
     let ingest = node.ingest.lock().await.handle();
     let restarted = hash_set_casper(
         ingest,
@@ -594,16 +698,21 @@ async fn a_protocol_7_node_restarts_after_history_gc_swept_its_stored_approved_s
         (*node.deploy_storage).clone(),
         node.rejected_deploy_buffer.clone(),
         None,
-        shard_conf.clone(),
+        restart_conf,
         approved,
         new_heartbeat_signal_ref(),
     )
     .await
     .expect("the node restarts from its stored approved block");
-    assert!(policy.is_some(), "the genesis holds a resource policy");
+    assert_eq!(policy, Some(custom), "the genesis holds the custom policy");
+    assert!(custom.demand_cap < ShardResourcePolicy::default().demand_cap);
     assert_eq!(
         restarted.casper_shard_conf().max_phlo_limit,
-        shard_conf.max_phlo_limit
+        custom.demand_cap
+    );
+    assert_eq!(
+        restarted.casper_shard_conf().max_user_deploys_per_block,
+        custom.max_envelopes as u32
     );
     let resumed = restarted.v6.expect("the protocol 7 executor runs");
     assert_eq!(resumed.canonical_len(), engine(node).canonical_len());

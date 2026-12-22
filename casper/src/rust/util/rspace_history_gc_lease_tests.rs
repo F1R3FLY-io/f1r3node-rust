@@ -45,7 +45,7 @@ async fn different_blocks_with_the_same_state_root_keep_separate_leases() {
         .unwrap());
 
     let mut retained = Vec::new();
-    leases.retain_roots(&mut retained);
+    leases.retain_roots(&mut retained).unwrap();
     assert_eq!(
         retained.into_iter().collect::<HashSet<_>>(),
         HashSet::from([shared_root.clone(), older_root, newer_root.clone()])
@@ -53,7 +53,7 @@ async fn different_blocks_with_the_same_state_root_keep_separate_leases() {
 
     tokio::time::advance(Duration::from_secs(2 * 60)).await;
     let mut retained = Vec::new();
-    leases.retain_roots(&mut retained);
+    leases.retain_roots(&mut retained).unwrap();
     assert_eq!(
         retained.into_iter().collect::<HashSet<_>>(),
         HashSet::from([shared_root, newer_root])
@@ -83,7 +83,7 @@ fn gc_can_start_during_root_checks_and_invalidates_the_result() {
         .unwrap();
     assert!(!approved);
     let mut retained = Vec::new();
-    leases.retain_roots(&mut retained);
+    leases.retain_roots(&mut retained).unwrap();
     assert!(retained.is_empty());
 
     assert!(leases
@@ -96,7 +96,7 @@ fn gc_can_start_during_root_checks_and_invalidates_the_result() {
             |_| Ok(true)
         )
         .unwrap());
-    leases.retain_roots(&mut retained);
+    leases.retain_roots(&mut retained).unwrap();
     assert_eq!(retained, vec![anchor]);
 }
 
@@ -133,7 +133,7 @@ fn overlapping_admissions_cannot_commit_against_the_same_budget_snapshot() {
     assert!(!approved);
 
     let mut retained = Vec::new();
-    leases.retain_roots(&mut retained);
+    leases.retain_roots(&mut retained).unwrap();
     assert_eq!(retained, vec![other]);
 }
 
@@ -190,7 +190,7 @@ fn lone_checkpoint_can_exceed_shared_root_budget() {
         .unwrap());
 
     let mut retained = vec![Blake2b256Hash::new(&0_usize.to_le_bytes())];
-    leases.retain_roots(&mut retained);
+    leases.retain_roots(&mut retained).unwrap();
     assert_eq!(retained.len(), roots.len());
     assert_eq!(retained.into_iter().collect::<HashSet<_>>(), roots);
 }
@@ -236,14 +236,14 @@ fn rejected_lease_leaves_existing_checkpoint_retained() {
         )
         .unwrap());
     let mut retained = Vec::new();
-    leases.retain_roots(&mut retained);
+    leases.retain_roots(&mut retained).unwrap();
     assert_eq!(retained.into_iter().collect::<HashSet<_>>(), roots);
 }
 
 struct FixedRoots(Vec<Blake2b256Hash>);
 
 impl LiveRoots for FixedRoots {
-    fn live_roots(&self) -> Vec<Blake2b256Hash> { self.0.clone() }
+    fn live_roots(&self) -> Result<Vec<Blake2b256Hash>, String> { Ok(self.0.clone()) }
 }
 
 #[test]
@@ -263,7 +263,7 @@ fn gc_retains_the_roots_of_a_live_reader_once_and_forgets_a_dropped_one() {
     drop(dropped);
 
     let mut roots = vec![dag_root.clone()];
-    leases.retain_roots(&mut roots);
+    leases.retain_roots(&mut roots).unwrap();
 
     assert_eq!(roots, vec![dag_root, executor_root]);
     assert!(!roots.contains(&dropped_root));

@@ -37,3 +37,36 @@ The mutant that reads the policy at the approved state fails this test with `Mis
 
 - The evidence is the binding tier only. The formal models do not include the state that supplies the policy.
 - The earlier evidence for the claim binds the earlier source and the earlier claim text. The record is therefore pending.
+
+## Review of 2026-12-21
+
+### P1: the GC pass stops when it cannot read an executor root
+
+`live_roots` skipped a canonical position when a read gave no value. The LMDB store changed a read error into no value. An incomplete set of live roots let the GC pass sweep a state that the executor still needs.
+
+- `RecordStore` has two new read methods, `canonical_at_checked` and `executed_checked`. They return the read error. The LMDB store implements both methods.
+- `live_roots` returns an error when a position or its root in the canonical suffix is missing or unreadable.
+- `LiveRoots::live_roots` and `retain_roots` return this error. `prune_history_once` stops before it moves the cold store retention or sweeps the history.
+
+Tests:
+
+- `v6::core::tests::live_roots_fail_when_a_canonical_root_in_the_suffix_cannot_be_read` removes or breaks the root of one fixed block. `live_roots` must fail while that block is in the suffix and must succeed after the LFB passes it.
+- `multi_node::v6_order_then_execute::history_gc_stops_when_a_root_of_the_executor_suffix_cannot_be_read` deletes the root row of a block above the LFB on a running node. Three GC passes must fail. The approved state must stay readable. After the row returns, three passes must succeed.
+
+### P2: the restart test uses a policy that is not the default
+
+`GenesisBuilder::with_policy` installs a given resource policy. The restart test installs a policy with a demand cap of 2,000,000 and an envelope limit of 7. The node restarts with a configuration that permits more: a phlo limit of 50,000,000 and 500 deploys for each block. The test checks that the policy at the LFB is the given policy, and that the restarted node uses its two limits.
+
+### Mutants
+
+| Mutant | Result |
+| --- | --- |
+| `live_roots` skips a missing position or root | The unit test and the multi-node GC test fail. |
+| `prune_history_once` ignores the error of `live_roots` | The multi-node GC test fails. |
+| Startup uses the default policy in place of the stored policy | The restart test fails. |
+
+### Checks
+
+- `cargo fmt --all -- --check` and `cargo clippy -p casper -p node --all-targets -- -D warnings` pass.
+- `casper` library tests: 1058 passed.
+- `casper` `mod` tests: all pass, except `validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_consensus_path`. That test also fails on the base commit in a local debug build and passes in CI.

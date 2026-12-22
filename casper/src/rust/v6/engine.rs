@@ -163,18 +163,14 @@ impl V6Engine<BlockRecord> {
 }
 
 impl<R: ExecutionRecord> LiveRoots for V6Engine<R> {
-    fn live_roots(&self) -> Vec<Blake2b256Hash> {
+    fn live_roots(&self) -> Result<Vec<Blake2b256Hash>, String> {
         let lfb = self
             .dag_storage
             .get_representation()
             .ok()
             .map(|dag| dag.last_finalized_block());
-        self.core
-            .lock()
-            .live_roots(lfb.as_ref())
-            .iter()
-            .map(Blake2b256Hash::from_bytes_prost)
-            .collect()
+        let roots = self.core.lock().live_roots(lfb.as_ref())?;
+        Ok(roots.iter().map(Blake2b256Hash::from_bytes_prost).collect())
     }
 }
 

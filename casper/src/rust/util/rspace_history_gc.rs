@@ -122,7 +122,7 @@ pub(crate) struct StateExportLeases {
 }
 
 pub(crate) trait LiveRoots: Send + Sync {
-    fn live_roots(&self) -> Vec<Blake2b256Hash>;
+    fn live_roots(&self) -> Result<Vec<Blake2b256Hash>, String>;
 }
 
 impl StateExportLeases {
@@ -244,7 +244,7 @@ impl StateExportLeases {
         live.push(source);
     }
 
-    fn retain_roots(&self, roots: &mut Vec<Blake2b256Hash>) {
+    fn retain_roots(&self, roots: &mut Vec<Blake2b256Hash>) -> Result<(), CasperError> {
         let sources: Vec<Arc<dyn LiveRoots>> = {
             let mut live = self.live.lock();
             live.retain(|held| held.strong_count() > 0);
@@ -252,7 +252,12 @@ impl StateExportLeases {
         };
         let mut seen: HashSet<Blake2b256Hash> = roots.iter().cloned().collect();
         for source in sources {
-            for root in source.live_roots() {
+            let live = source.live_roots().map_err(|reason| {
+                CasperError::Other(format!(
+                    "history GC: the live executor roots are incomplete: {reason}"
+                ))
+            })?;
+            for root in live {
                 if seen.insert(root.clone()) {
                     roots.push(root);
                 }
@@ -266,6 +271,7 @@ impl StateExportLeases {
                 roots.push(root.clone());
             }
         }
+        Ok(())
     }
 }
 
@@ -368,7 +374,7 @@ pub fn prune_history_once(
     }
 
     let export_gc = runtime.state_export_leases.begin_prune(state_floor);
-    runtime.state_export_leases.retain_roots(&mut roots);
+    runtime.state_export_leases.retain_roots(&mut roots)?;
 
     // Phase 1.4: open the GC pass and capture the pin view that drives it.
     //

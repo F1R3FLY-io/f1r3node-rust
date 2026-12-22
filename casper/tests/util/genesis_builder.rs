@@ -80,13 +80,22 @@ static CACHE_MISSES: AtomicU64 = AtomicU64::new(0);
 #[derive(Default)]
 pub struct GenesisBuilder {
     vaults: Option<Vec<Vault>>,
+    policy: Option<casper::rust::v6::resource_policy::ShardResourcePolicy>,
 }
 
 impl GenesisBuilder {
-    pub fn new() -> Self { Self { vaults: None } }
+    pub fn new() -> Self { Self::default() }
 
     pub fn with_vaults(mut self, vaults: Vec<Vault>) -> Self {
         self.vaults = Some(vaults);
+        self
+    }
+
+    pub fn with_policy(
+        mut self,
+        policy: casper::rust::v6::resource_policy::ShardResourcePolicy,
+    ) -> Self {
+        self.policy = Some(policy);
         self
     }
 
@@ -341,7 +350,7 @@ impl GenesisBuilder {
 
             let policy = (genesis_parameters.version
                 == casper::rust::v6::resource_policy::PROTOCOL_V7)
-                .then(casper::rust::v6::resource_policy::ShardResourcePolicy::default);
+                .then(|| self.policy.unwrap_or_default());
             let genesis = Genesis::create_genesis_block_with_policy(
                 &runtime_manager,
                 &genesis_parameters,
