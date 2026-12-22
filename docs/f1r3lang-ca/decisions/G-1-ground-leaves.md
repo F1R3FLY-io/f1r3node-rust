@@ -616,14 +616,20 @@ at `ea570b9f`):
 - A variable at an element position binds the bare value, read as the
   literal `1`, not as `F1r3langInt(1)`. The capture is read without its
   position. Writing it back gives the same bytes either way.
+  Accepted as built on 2026-12-22. A set pattern matching in any order
+  is ruled correct. A zipper is not read by the checker (TD-53).
 
-**Not done.**
-
-- A hole inside a set or a map of a term that is built: the node above is
-  marked `^nog`, because the hole rewrite walks lists only. A hole in a
-  list or a tuple is walked.
-- A free variable inside the rho set mettail makes is not shifted by the
-  level shift of a receive pattern, for the same reason. Not run.
-- A zipper has no term.
+**A hole inside a set** (run on 2026-12-22,
+`f1r3lang_hole_in_a_set_spec`, for Session S). What was written here
+before, by reading, was that the hole rewrite walks lists only, so a node
+above such a set would be marked `^nog` and a free variable in it would
+not be shifted. Neither is reached. A hole inside a set is refused at
+compile, in a term that is built and in a receive pattern, also at the
+top level: "the term has no stored form with its holes: ArityMismatch {
+hole: \"x\" }". The refusal comes from mettail's reflection of a
+pattern, before the hole rewrite. Three tests state what should happen
+and fail on that refusal. A fourth, a control, passes through a real
+parse: a hole inside a list, under another receive, matched and then
+built with the hole twice, stored as the rho list and marked ground.
 
 The STE Check and the reference checker were not run on this section.
