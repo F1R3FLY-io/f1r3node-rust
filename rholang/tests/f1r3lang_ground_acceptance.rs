@@ -594,6 +594,38 @@ fn install_deploy(name: &str, source: &str) -> String {
 
 // Install theory T by deploy, then run `program` (funded, with seals on, so a
 // guarded receive has a payer) and return its deploy errors.
+// Install a one-production theory `C . x:<sort>`, send `c(<value>)` and run a
+// typed receive that binds x from the term pattern with a where-condition; the
+// compile refusal (if any) is in the returned deploy errors. No seal: the
+// kind/ordering refusal is at compile, before the payer check.
+async fn typed_where_errors(sort: &str, value: &str, cond: &str) -> Vec<String> {
+    let theory = format!(
+        "Theory T() {{ Types {{ E; }} Exports {{ E; }} \
+         Terms {{ C . x:{sort} |- \"c(\" x \")\" : E; }} }}"
+    );
+    let mut p = GuardPair::new().await;
+    let ins = run_src(&p.play, &install_deploy("T", &theory), 1).await;
+    if !ins.is_empty() {
+        return vec![format!("install: {ins:?}")];
+    }
+    p.play.set_deploy_data(deploy_data(2)).await;
+    p.play.set_funding(Some(MembraneMeter::play(glimit(1_000_000))));
+    p.play.cost.charge_storage_left_in_space();
+    let tick = if value.contains('`') { "```" } else { "`" };
+    let program = format!(
+        "new s : T in {{ s!(T:E{tick}c({value}){tick}) | \
+         for (@T:E`c(${{x}})` <- s where {cond}) {{ Nil }} }}"
+    );
+    p.play
+        .evaluate(&program, big_phlo(), deployer_env(), Blake2b512Random::create_from_bytes(&[3; 32]))
+        .await
+        .expect("program runs")
+        .errors
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .collect()
+}
+
 async fn td54_program_errors(program: &str) -> Vec<String> {
     let mut p = GuardPair::new().await;
     p.play
@@ -1085,24 +1117,20 @@ async fn guard_arithmetic_fires() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "S: two-scale FixedPoint literals refused at compile with S's text"]
 async fn fixedpoint_two_scale_literals_refused() {
-    let src = "new t1 in { @\"gch\"!(5.0p1) | \
-               for (@x <- @\"gch\" where {% 5.0p1 == 5.00p2 %}[t1]) { @\"gfired\"!(1) } }";
-    match Compiler::source_to_adt(src) {
-        Ok(_) => panic!("two different-scale FixedPoint literals must be refused at compile"),
-        Err(e) => {
-            let e = format!("{e:?}");
-            assert!(
-                e.contains(
-                    "the kind FixedPoint of scale 1 on one side and the kind FixedPoint of scale 2 on the other"
-                ),
-                "names both scales: {e}"
-            );
-            assert!(
-                e.contains("both sides of a comparison are of the same kind"),
-                "names the same-kind rule: {e}"
-            );
-        }
-    }
+    // Two FixedPoint LITERALS of different scales, both known at compile, are
+    // refused with S's text. (A bound variable of another scale is instead a
+    // run-time does-not-hold, TD-51 — see fixedpoint_other_scale_bound_variable.)
+    let errs = typed_where_errors("Int", "1", "5.0p1 == 5.00p2").await;
+    assert!(
+        errs.iter().any(|e| e.contains(
+            "the kind FixedPoint of scale 1 on one side and the kind FixedPoint of scale 2 on the other"
+        )),
+        "names both scales: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("both sides of a comparison are of the same kind")),
+        "names the same-kind rule: {errs:?}"
+    );
 }
 
 // TD-51: a guard whose comparison errors at run time does not hold — the COMM
@@ -1129,47 +1157,36 @@ async fn fixedpoint_other_scale_bound_variable_no_comm() {
     );
 }
 
-// Mixed kinds known at compile are refused, with S's text (gate S, 21 Dec).
-// A comparison of an Int literal and an Int32 literal names both kinds.
-#[test]
-#[ignore = "S: mixed-kind comparison known at compile is refused with S's text"]
-fn mixed_kind_comparison_refused() {
-    let src = "new t1 in { @\"gch\"!(7) | \
-               for (@x <- @\"gch\" where {% 7 == 7i32 %}[t1]) { @\"gfired\"!(1) } }";
-    match Compiler::source_to_adt(src) {
-        Ok(_) => panic!("a comparison of Int and Int32 literals must be refused at compile"),
-        Err(e) => {
-            let e = format!("{e:?}");
-            assert!(
-                e.contains("both sides of a comparison are of the same kind"),
-                "names the same-kind rule: {e}"
-            );
-            assert!(e.contains("Int") && e.contains("Int32"), "names both kinds: {e}");
-        }
-    }
+// Mixed kinds are refused on a typed receive binding a variable from a term
+// pattern (S's refusal, gate S): x (Int, from c(7)) compared to an Int32 literal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S: mixed-kind comparison on a typed receive is refused with S's text"]
+async fn mixed_kind_comparison_refused() {
+    let errs = typed_where_errors("Int", "7", "x == 7i32").await;
+    assert!(
+        errs.iter().any(|e| e.contains("both sides of a comparison are of the same kind")),
+        "names the same-kind rule: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("Int32")),
+        "names the Int32 kind: {errs:?}"
+    );
 }
 
 // An ordering comparator on a kind rholang does not order (Uri) is refused by
-// name, with S's text (TD-49, gate S, 21 Dec). Uri compares only by == / != .
-#[test]
+// name (TD-49, gate S), on a typed receive binding a Uri variable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "S: an ordering comparator on Uri is refused by name with S's text (TD-49)"]
-fn ordering_on_uri_refused() {
-    let src = "new t1 in { @\"gch\"!(`rho:a`) | \
-               for (@x <- @\"gch\" where {% `rho:a` <= `rho:b` %}[t1]) { @\"gfired\"!(1) } }";
-    match Compiler::source_to_adt(src) {
-        Ok(_) => panic!("`<=` on Uri must be refused by name"),
-        Err(e) => {
-            let e = format!("{e:?}");
-            assert!(
-                e.contains("does not order values of the kind Uri"),
-                "names the Uri ordering rule: {e}"
-            );
-            assert!(
-                e.contains("only == and != compare them"),
-                "says only == and != compare Uri: {e}"
-            );
-        }
-    }
+async fn ordering_on_uri_refused() {
+    let errs = typed_where_errors("Uri", "`rho:a`", "x <= `rho:b`").await;
+    assert!(
+        errs.iter().any(|e| e.contains("does not order values of the kind Uri")),
+        "names the Uri ordering rule: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("only == and != compare them")),
+        "says only == and != compare Uri: {errs:?}"
+    );
 }
 
 async fn run_src(runtime: &RhoRuntimeImpl, source: &str, seed: u8) -> Vec<String> {
