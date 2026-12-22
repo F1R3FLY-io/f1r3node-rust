@@ -96,6 +96,11 @@ pub struct ST<Key: Hash + Eq + Clone> {
     pub pruned_reports: HashMap<Key, PrunedReport>,
     pub skipped: HashMap<Key, i64>,
     pub lines: HashMap<Key, LineStep<Key>>,
+    /// Each sender's received blocks whose previous block is not received:
+    /// each begins a chain of its own.
+    starts: HashMap<Validator, HashSet<Key>>,
+    /// The starts waiting on each previous block not yet received.
+    awaiting: HashMap<Key, Vec<Key>>,
 }
 
 impl<Key: Hash + Eq + Clone> ST<Key> {
@@ -123,6 +128,8 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
             pruned_reports: HashMap::new(),
             skipped: HashMap::new(),
             lines: HashMap::new(),
+            starts: HashMap::new(),
+            awaiting: HashMap::new(),
         }
     }
 
@@ -271,21 +278,27 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
             return;
         }
         let sender = step.sender.clone();
+        for child in self.awaiting.remove(&k).into_iter().flatten() {
+            let child_sender = &self.lines[&child].sender;
+            self.starts
+                .get_mut(child_sender)
+                .expect("a start awaiting its previous block is among its sender's starts")
+                .remove(&child);
+        }
+        let sender_starts = self.starts.entry(sender.clone()).or_default();
+        if let Some(parent) = step
+            .self_parent
+            .as_ref()
+            .filter(|parent| !self.lines.contains_key(*parent))
+        {
+            sender_starts.insert(k.clone());
+            self.awaiting
+                .entry(parent.clone())
+                .or_default()
+                .push(k.clone());
+        }
         self.lines.insert(k, step);
-        // A received block whose previous block is not received begins a
-        // chain of its own.
-        let starts: Vec<&Key> = self
-            .lines
-            .iter()
-            .filter(|(_, held)| {
-                held.sender == sender
-                    && held
-                        .self_parent
-                        .as_ref()
-                        .is_some_and(|parent| !self.lines.contains_key(parent))
-            })
-            .map(|(key, _)| key)
-            .collect();
+        let starts: Vec<&Key> = self.starts[&sender].iter().collect();
         let mut gaps = HashSet::new();
         for (index, first) in starts.iter().enumerate() {
             for second in &starts[index + 1..] {
@@ -1558,6 +1571,32 @@ mod window_tests {
             HashSet::from([hash(8), hash(7), hash(6)]),
             "s6 names p5: the chains are one, and nothing below p5 is asked for"
         );
+    }
+
+    /// A sender's chain received from its top down, or from its bottom up, is
+    /// one chain: it keeps a single start, so recording a block costs the same
+    /// however long the chain has grown.
+    #[test]
+    fn a_chain_received_in_either_order_keeps_one_start() {
+        let sender = Validator::from(vec![1; 65]);
+        let step = |seq_num: u8| LineStep {
+            sender: sender.clone(),
+            seq_num: seq_num.into(),
+            self_parent: Some(hash(seq_num - 1)),
+        };
+        let mut top_down = ST::new(HashSet::new(), None, Some(10));
+        let mut bottom_up = ST::new(HashSet::new(), None, Some(10));
+        for seq_num in (2..=200).rev() {
+            top_down.record_line(hash(seq_num), step(seq_num));
+            assert_eq!(top_down.starts[&sender], HashSet::from([hash(seq_num)]));
+        }
+        for seq_num in 2..=200 {
+            bottom_up.record_line(hash(seq_num), step(seq_num));
+            assert_eq!(bottom_up.starts[&sender], HashSet::from([hash(2)]));
+        }
+        assert!(top_down.d.is_empty() && bottom_up.d.is_empty());
+        assert_eq!(top_down.awaiting.len(), 1);
+        assert_eq!(bottom_up.awaiting.len(), 1);
     }
 
     #[test]
