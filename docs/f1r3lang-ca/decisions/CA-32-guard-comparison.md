@@ -38,22 +38,36 @@ length.
 - **Equality.** `==` and `!=` in a guard keep the evaluator's own
   `eq_binop` and its price. That price holds the substitution with the
   equality check in one charge, which the reducer charges as two. Moving it
-  to `comparison::equal` would move every pinned equality charge. It was not
-  asked.
+  to `comparison::equal` would move every pinned equality charge. Accepted
+  by the manager on 2026-12-22. The verdicts are shown to be the reducer's
+  in "Equality against the reducer".
 - **A legacy guard.** A continuation stored without `guard_collections`
   keeps the old reading: its meter gives `NotProvided`, so it orders Int,
   Bool and String only. A stored guard's verdict must not change under
-  replay of an old block. **This is a choice of this session. Say if a
-  legacy guard must order every kind too.**
-- **The guard of a `match` case.** The reducer evaluates it with the
-  evaluator's own `Evaluating` meter or with no meter. Those are in
-  `rho-pure-eval` and give `NotProvided`. A case guard still orders three
-  kinds. The ruling names expression guards of a receive; this was left.
+  replay of an old block. Accepted by the manager on 2026-12-22.
 - **Arithmetic and methods.** See "Run, not fixed".
+
+## The guard of a `match` case
+
+Added 2026-12-22. The reducer evaluates the guard of a `match` case with
+the evaluator too. With seal records on it used the evaluator's own
+`Evaluating` meter, which orders three kinds.
+
+- It now uses `guard::CaseGuard`, a meter in `rholang`. Its `ordered` calls
+  `comparison::ordered`, the same function.
+- **It charges nothing, as before.** The guard of a `match` case made no
+  charge for any work before this change, and it makes none now. The meter
+  takes the comparison's charge and drops it. **This is a choice of this
+  session.** "The same meter" could also mean the receive guard's meter,
+  which charges. That would put a charge on every guarded `match` case that
+  has none today, and move every pinned cost of such a program. Say if the
+  case guard must be charged.
+- With seal records off the reducer still calls `rho_pure_eval::eval`, with
+  no meter: three kinds, as before.
 
 ## Tests
 
-`rholang/tests/guard_comparison_spec.rs`, 15 tests. The harness is Session
+`rholang/tests/guard_comparison_spec.rs`, 22 tests. The harness is Session
 S's, from `s_expression_guards.rs` at `3d7a5f39`. Each case is one receive
 on a typed channel with a `where` guard, played and replayed, with the
 errors, the phlo of the seals, the phlo in all and the post-state root
@@ -79,6 +93,41 @@ Uri and ByteArray are not ordered by the reducer. A Uri has no carrier
 spelling and a ByteArray has no literal, so no hole of those kinds was
 tested here. The function refuses them, with no charge, in
 `comparison_spec.rs`.
+
+4. **The guard of a `match` case, thirteen kinds.** The same table as 1:
+   all six comparators on three pairs and the negation of each, 36 deploys a
+   kind. The guarded case is taken exactly when the comparison holds; when
+   it is not, the next case is taken.
+5. **The guard of a `match` case, two scales and two kinds.** Seven pairs,
+   the four order comparators and their negations. The guarded case is not
+   taken.
+
+### Equality against the reducer
+
+Three tests. Each pair of values is sent on a plain channel to
+`for (@a, @b <- ch where a == b)`, and again with `a != b`. The same deploy
+pair also sends `L == R` and `L != R` to the reducer. The test asserts the
+guard holds exactly when the reducer gives true. The values are made by the
+reducer, so a byte array, a Uri and a float that is not a number can be
+operands.
+
+6. **The fifteen kinds** of Session R's `ground_ordering_spec`: low and low,
+   low and high, high and low. Uri and ByteArray are in.
+7. **Two scales, two kinds, signed zero, not a number.** 14 pairs. Minus
+   zero and zero are not equal, in a guard and in the reducer. A float that
+   is not a number is equal to nothing, itself included, and `!=` holds. Two
+   scales of a fixed point are not equal, alone and inside a list.
+8. **The 55 pairs of R's `ground_value_encoding_spec`** (at `0a2f7777c`): a
+   value made at run time and the same value written. `==` holds and `!=`
+   does not, in a guard and in the reducer.
+
+No pair gave a verdict in a guard that the reducer does not give.
+
+### Today's behaviour, pinned (TD-52)
+
+Two tests, named `td_52_today_…`. They pin the table of "Run, not fixed"
+below. When arithmetic on the other kinds or a method call is made to work
+in a guard, these tests must change.
 
 ### The charges, pinned
 
@@ -151,7 +200,7 @@ had an error.
 - **So a float that is not a number cannot be made in a guard today.**
   `0.0f64 / 0.0f64` is arithmetic on a float.
 
-These were run from a scratch test that is not committed.
+These are now pinned by the two `td_52_today_…` tests.
 
 ## Checks
 
@@ -161,7 +210,7 @@ Debug build, feature `f1r3lang-ddl` on.
 | --- | --- |
 | `rho-pure-eval` | 41 passed |
 | `rholang` library tests | 1,575 passed, 3 ignored |
-| `guard_comparison_spec` | 15 passed |
+| `guard_comparison_spec` | 22 passed |
 | `expression_guard_fixed_point_spec` | 3 passed |
 | `comparison_spec` | 5 passed |
 | `guard_replay_spec` | 16 passed |
@@ -173,6 +222,9 @@ Debug build, feature `f1r3lang-ddl` on.
 | `where_examples_compile` | 5 passed |
 | `f1r3lang_where_binders` | 5 passed |
 | `f1r3lang_where_e2e` | 18 passed, one run |
+| `reduce_spec` | 119 passed |
+| `interpreter_spec` | 7 passed |
+| `cost_syntax_spec` | 4 passed |
 
 `cargo check -p rholang` with the feature off builds. Not run: the other
 `rholang` integration tests, any `casper` test, the node.

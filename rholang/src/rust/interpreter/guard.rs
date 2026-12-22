@@ -221,14 +221,8 @@ impl Meter for Schedule {
         if self.collections == Collections::PassThrough {
             return Ok(Ordered::NotProvided);
         }
-        let comparator = match order {
-            Order::Lt => Comparator::Lt,
-            Order::Lte => Comparator::Lte,
-            Order::Gt => Comparator::Gt,
-            Order::Gte => Comparator::Gte,
-        };
         let mut stopped = false;
-        let compared = comparison::ordered(comparator, left, right, |cost| {
+        let compared = comparison::ordered(comparator_of(order), left, right, |cost| {
             let next = self.spent.saturating_add(cost.value);
             if next > self.budget {
                 stopped = true;
@@ -242,6 +236,37 @@ impl Meter for Schedule {
             Ok(holds) => Ok(Ordered::Holds(holds)),
             Err(_) => Ok(Ordered::NotDefined),
         }
+    }
+}
+
+pub struct CaseGuard;
+
+impl Meter for CaseGuard {
+    fn work(&mut self, _work: Work<'_>) -> Result<(), Stopped> { Ok(()) }
+
+    fn collections(&self) -> Collections { Collections::Evaluate }
+
+    fn ordered(
+        &mut self,
+        order: Order,
+        left: &ExprInstance,
+        right: &ExprInstance,
+    ) -> Result<Ordered, Stopped> {
+        Ok(
+            match comparison::ordered(comparator_of(order), left, right, |_| Ok(())) {
+                Ok(holds) => Ordered::Holds(holds),
+                Err(_) => Ordered::NotDefined,
+            },
+        )
+    }
+}
+
+fn comparator_of(order: Order) -> Comparator {
+    match order {
+        Order::Lt => Comparator::Lt,
+        Order::Lte => Comparator::Lte,
+        Order::Gt => Comparator::Gt,
+        Order::Gte => Comparator::Gte,
     }
 }
 

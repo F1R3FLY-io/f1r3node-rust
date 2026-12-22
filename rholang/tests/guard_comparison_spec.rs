@@ -481,3 +481,323 @@ async fn two_kinds_are_not_ordered_and_no_comparison_is_charged() {
         }
     }
 }
+
+const NOT_TAKEN: &str = "case-not-taken";
+
+struct Decided {
+    taken: usize,
+    not_taken: usize,
+    errors: Vec<String>,
+}
+
+async fn decided(pair: &mut Pair, source: &str) -> Decided {
+    let played = pair.attempt(source, 2, &[]).await;
+    let count = |name: &str| {
+        let channel = RhoString::create_par(name.to_string());
+        let runtime = &pair.play.runtime;
+        async move { runtime.get_data(&channel).await.len() }
+    };
+    Decided {
+        taken: count(FIRED).await,
+        not_taken: count(NOT_TAKEN).await,
+        errors: played.errors,
+    }
+}
+
+async fn in_a_case(value: &str, guard: &str) -> Decided {
+    let mut pair = Pair::new().await;
+    let source = format!(
+        "match {value} {{ a where {guard} => {{ @\"{FIRED}\"!(true) }} _ => {{ @\"{NOT_TAKEN}\"!(true) }} }}"
+    );
+    decided(&mut pair, &source).await
+}
+
+async fn a_case_orders(sort: &str, low: &str, high: &str) {
+    for (comparator, expected) in COMPARATORS {
+        for ((bound, other), holds) in [(low, high), (low, low), (high, low)].into_iter().zip(expected) {
+            for (guard, holds) in [
+                (format!("a {comparator} {other}"), holds),
+                (format!("not (a {comparator} {other})"), !holds),
+            ] {
+                let case = format!("{sort}: match {bound}, {guard}");
+                let decided = in_a_case(bound, &guard).await;
+                assert!(decided.errors.is_empty(), "{case}: {:?}", decided.errors);
+                assert_eq!(
+                    (decided.taken, decided.not_taken),
+                    (usize::from(holds), usize::from(!holds)),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_guard_of_a_match_case_orders_the_thirteen_kinds() {
+    for (sort, low, high) in [
+        ("Int", "3", "5"),
+        ("Bool", "false", "true"),
+        ("String", "\"ab\"", "\"cd\""),
+        ("Int32", "3i32", "5i32"),
+        ("UInt8", "3u8", "5u8"),
+        ("UInt16", "3u16", "5u16"),
+        ("UInt32", "3u32", "5u32"),
+        ("UInt64", "3u64", "5u64"),
+        ("BigInt", "3n", "5n"),
+        ("BigRat", "3r", "5r"),
+        ("FixedPoint", "1.25p2", "1.50p2"),
+        ("Float64", "1.5f64", "2.5f64"),
+        ("Float32", "1.5f32", "2.5f32"),
+    ] {
+        a_case_orders(sort, low, high).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_guard_of_a_match_case_does_not_order_two_scales_or_two_kinds() {
+    for (value, other) in [
+        ("1.25p2", "1.5p1"),
+        ("3", "5i32"),
+        ("3i32", "5"),
+        ("3u8", "5u16"),
+        ("1.5f64", "2.5f32"),
+        ("3n", "5"),
+        ("\"ab\"", "5"),
+    ] {
+        for comparator in ["<", "<=", ">", ">="] {
+            for guard in [format!("a {comparator} {other}"), format!("not (a {comparator} {other})")] {
+                let decided = in_a_case(value, &guard).await;
+                assert!(decided.errors.is_empty(), "{value}, {guard}: {:?}", decided.errors);
+                assert_eq!((decided.taken, decided.not_taken), (0, 1), "{value}, {guard}");
+            }
+        }
+    }
+}
+
+async fn reduced(pair: &mut Pair, expression: &str, seed: u8) -> Option<bool> {
+    let channel = format!("reduced-{seed}");
+    let played = pair
+        .attempt(&format!("@\"{channel}\"!({expression})"), seed, &[])
+        .await;
+    if !played.errors.is_empty() {
+        return None;
+    }
+    let data = pair
+        .play
+        .runtime
+        .get_data(&RhoString::create_par(channel))
+        .await;
+    match data
+        .first()
+        .and_then(|datum| datum.a.pars.first())
+        .and_then(|par| par.exprs.first())
+        .and_then(|expr| expr.expr_instance.as_ref())
+    {
+        Some(models::rhoapi::expr::ExprInstance::GBool(holds)) => Some(*holds),
+        _ => None,
+    }
+}
+
+async fn in_a_receive(pair: &mut Pair, left: &str, right: &str, guard: &str, seed: u8) -> bool {
+    let before = pair.fired().await;
+    let source = format!(
+        "new ch in {{ for (@a, @b <- ch where {guard}) {{ @\"{FIRED}\"!(true) }} | ch!({left}, {right}) }}"
+    );
+    let played = pair.attempt(&source, seed, &[]).await;
+    assert!(played.errors.is_empty(), "{left}, {right}, {guard}: {:?}", played.errors);
+    pair.fired().await == before + 1
+}
+
+async fn equality_agrees(pairs: &[(&str, &str)]) -> Vec<(String, bool)> {
+    let mut verdicts = Vec::new();
+    for (left, right) in pairs {
+        let mut pair = Pair::new().await;
+        for (seed, (comparator, name)) in [("==", "a == b"), ("!=", "a != b")].into_iter().enumerate() {
+            let seed = 2 + 2 * seed as u8;
+            let reducer = reduced(&mut pair, &format!("{left} {comparator} {right}"), seed).await;
+            let guard = in_a_receive(&mut pair, left, right, name, seed + 1).await;
+            assert_eq!(
+                Some(guard),
+                reducer,
+                "{left} {comparator} {right}: the guard gives {guard}, the reducer {reducer:?}"
+            );
+            verdicts.push((format!("{left} {comparator} {right}"), guard));
+        }
+    }
+    verdicts
+}
+
+const KINDS: [(&str, &str); 15] = [
+    ("false", "true"),
+    ("-7", "42"),
+    (r#""ab""#, r#""b""#),
+    ("`rho:a`", "`rho:b`"),
+    (r#""00".hexToBytes()"#, r#""ff".hexToBytes()"#),
+    ("-7i32", "42i32"),
+    ("7u8", "200u8"),
+    ("7u16", "60000u16"),
+    ("7u32", "4000000000u32"),
+    ("7u64", "18000000000000000000u64"),
+    ("-18446744073709551616n", "18446744073709551616n"),
+    ("1r / 3r", "1r / 2r"),
+    ("-1.5p1", "1.6p1"),
+    ("-1.5f64", "1.6f64"),
+    ("-1.5f32", "1.6f32"),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn equality_in_a_guard_gives_the_reducers_verdict_for_each_of_the_fifteen_kinds() {
+    for (low, high) in KINDS {
+        let verdicts = equality_agrees(&[(low, low), (low, high), (high, low)]).await;
+        let holds: Vec<bool> = verdicts.iter().map(|(_, holds)| *holds).collect();
+        assert_eq!(holds, vec![true, false, false, true, false, true], "{low}, {high}");
+    }
+}
+
+const NAN64: &str = "(0.0f64 / 0.0f64)";
+const NAN32: &str = "(0.0f32 / 0.0f32)";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn equality_in_a_guard_gives_the_reducers_verdict_for_two_scales_two_kinds_signed_zero_and_not_a_number(
+) {
+    let cases = [
+        ("1.5p1", "1.50p2", false),
+        ("1.5p1", "1.5p1", true),
+        ("42", "42i32", false),
+        ("7u8", "7u16", false),
+        ("7n", "7", false),
+        ("1.5f64", "1.5f32", false),
+        ("-0.0f64", "0.0f64", false),
+        ("0.0f64", "0.0f64", true),
+        ("-0.0f32", "0.0f32", false),
+        (NAN64, NAN64, false),
+        (NAN64, "1.0f64", false),
+        (NAN32, NAN32, false),
+        ("[1, 2]", "[1, 2]", true),
+        ("[1.5p1]", "[1.50p2]", false),
+    ];
+    for (left, right, equal) in cases {
+        let verdicts = equality_agrees(&[(left, right)]).await;
+        assert_eq!(verdicts[0].1, equal, "{}", verdicts[0].0);
+        assert_eq!(verdicts[1].1, !equal, "{}", verdicts[1].0);
+    }
+}
+
+const SAME: [(&str, &str); 55] = [
+    ("1n + 2n", "3n"),
+    ("1n - 1n", "0n"),
+    ("127n + 1n", "128n"),
+    ("255n + 1n", "256n"),
+    ("0n - 128n", "-128n"),
+    ("-128n - 1n", "-129n"),
+    ("0n - 1n", "-1n"),
+    ("18446744073709551616n - 18446744073709551615n", "1n"),
+    ("18446744073709551616n - 18446744073709551617n", "-1n"),
+    ("4294967296n * 4294967296n", "18446744073709551616n"),
+    ("-4294967296n * 4294967296n", "-18446744073709551616n"),
+    ("18446744073709551616n / 4294967296n", "4294967296n"),
+    ("300n % 256n", "44n"),
+    ("-(5n)", "-5n"),
+    ("7.toBigInt()", "7n"),
+    ("(-129).toBigInt()", "-129n"),
+    ("0.toBigInt()", "0n"),
+    ("7n.toBigInt()", "7n"),
+    ("6r / 3r", "2r"),
+    ("2r / 2r", "1r"),
+    ("0r / 5r", "0r"),
+    ("1r - 1r", "0r"),
+    ("1r / 3r + 2r / 3r", "1r"),
+    ("2r / 4r", "1r / 2r"),
+    ("1r / -3r", "-1r / 3r"),
+    ("-1r / -3r", "1r / 3r"),
+    ("(1r / 3r) * 3r", "1r"),
+    ("(1r / 6r) + (1r / 3r)", "1r / 2r"),
+    ("3r / 6r", "2r / 4r"),
+    ("1.5p1 + 1.5p1", "3.0p1"),
+    ("1.50p2 - 1.50p2", "0.00p2"),
+    ("1.5p1 * 2.0p1", "3.0p1"),
+    ("1.25p2 * 2.00p2", "2.50p2"),
+    ("-(1.5p1)", "-1.5p1"),
+    ("0.0p1 - 1.5p1", "-1.5p1"),
+    ("12.8p1 - 0.1p1", "12.7p1"),
+    ("3.0p1 / 2.0p1", "1.5p1"),
+    ("1.0p1 / 3.0p1", "0.3p1"),
+    ("-1.0p1 / 3.0p1", "-0.3p1"),
+    ("7.5p1 % 2.0p1", "1.5p1"),
+    ("7 + 1", "8"),
+    ("7i32 + 1i32", "8i32"),
+    ("255u8 - 1u8", "254u8"),
+    ("65535u16 - 1u16", "65534u16"),
+    ("7u32 + 1u32", "8u32"),
+    ("7u64 + 1u64", "8u64"),
+    ("1.5f64 + 1.5f64", "3.0f64"),
+    ("1.5f32 + 1.5f32", "3.0f32"),
+    ("0.0f64 - 0.0f64", "0.0f64"),
+    ("0.0f64 * -1.0f64", "-0.0f64"),
+    (r#""ab".toUtf8Bytes()"#, r#""6162".hexToBytes()"#),
+    (r#""00FF".hexToBytes()"#, r#""00ff".hexToBytes()"#),
+    (r#""00ff".hexToBytes().bytesToHex()"#, r#""00ff""#),
+    (r#""ab".toUtf8Bytes().decodeUtf8()"#, r#""ab""#),
+    ("true and true", "true"),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_value_made_at_run_time_is_equal_in_a_guard_to_the_same_value_written() {
+    for chunk in SAME.chunks(11) {
+        for (verdict, holds) in equality_agrees(chunk).await {
+            assert_eq!(holds, verdict.contains("=="), "{verdict}");
+        }
+    }
+}
+
+struct Today {
+    fired: bool,
+    charges: Vec<(i64, bool)>,
+}
+
+async fn today(sort: &str, carrier: &str, value: &str, guard: &str) -> Today {
+    let tried = tried(sort, carrier, value, guard).await;
+    assert!(tried.errors.is_empty(), "{guard}: {:?}", tried.errors);
+    Today {
+        fired: tried.fired == 1,
+        charges: tried.charges,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn td_52_today_arithmetic_in_a_guard_is_done_on_int_only() {
+    for guard in ["a + 1 > 3", "a - 1 < 3"] {
+        let int = today("Int", "i64", "3", guard).await;
+        assert!(int.fired, "{guard}");
+        assert_eq!(int.charges, vec![(17, false)], "{guard}");
+    }
+    for (sort, carrier, value, guard) in [
+        ("Int32", "i32", "3i32", "a + 1i32 > 3i32"),
+        ("Int32", "i32", "3i32", "a * 2i32 > 3i32"),
+        ("Int32", "i32", "3i32", "a + 1i32 == 4i32"),
+        ("BigInt", "BigInt", "3n", "a + 1n > 3n"),
+        ("BigInt", "BigInt", "3n", "a * 2n > 3n"),
+        ("Float64", "f64", "1.5f64", "a + 1.0f64 > 2.0f64"),
+        ("Float64", "f64", "1.5f64", "a / 2.0f64 < 1.0f64"),
+    ] {
+        let other = today(sort, carrier, value, guard).await;
+        assert!(!other.fired, "{sort}, {guard}: true in the reducer, does not hold in a guard today");
+        assert_eq!(other.charges, vec![(11, false)], "{sort}, {guard}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn td_52_today_a_method_call_in_a_guard_does_not_evaluate() {
+    let alone = today("Int", "i64", "3", "\"ab\".hexToBytes() == \"ab\".hexToBytes()").await;
+    assert!(!alone.fired, "true in the reducer, does not hold in a guard today");
+    assert_eq!(alone.charges, vec![(0, false)]);
+    let after = today(
+        "Int",
+        "i64",
+        "3",
+        "a == 3 and \"ab\".hexToBytes() == \"ab\".hexToBytes()",
+    )
+    .await;
+    assert!(!after.fired);
+    assert_eq!(after.charges, vec![(23, false)]);
+}
