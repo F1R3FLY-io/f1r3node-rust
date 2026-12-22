@@ -47,16 +47,29 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
   manager: the guard's evaluator uses the reducer's comparison through its
   meter trait (Session Q builds it).
 
-- **CA-33, a difference of 88 phlo between play and replay.** A test
-  that installs a theory with a deploy that waits for its answer can
-  fail on "phlo in all on replay, deploy 1": the played total and the
-  replayed total differ by 88. I saw it in `f1r3lang_where_e2e` (4 of 19
-  parallel runs, 0 of 5 run one test at a time); Session R's
-  `expression_guard_fixed_point_spec` installs the same way and can fail
-  the same way. The manager records it as understood (a racing pair in
-  the install; Session Q's account, which I have not read). Not fixed in
-  this tranche. A failure by exactly 88 at that assertion is noted and
-  not chased.
+- **CA-33, the refund of a system process's answer depends on which
+  side arrives second.** (Session Q's record, `CA-33-refund-race.md`;
+  read by me, run by Q.) A system process sends its answer with no seal.
+  Its storage is charged to the seal that is current, and the stored
+  datum does not record that seal. At the COMM that removes the answer,
+  the refund goes to the current seal when the answer arrives second,
+  and to the stored datum's seal, which is none, when the receive
+  arrives second. Play and replay each run that race.
+  - What I saw: `f1r3lang_where_e2e` failing now and then on "phlo in
+    all on replay, deploy 1" by 88, the storage of the install process's
+    answer. Deploy 1 is the theory install, which waits for its answer.
+    Session R's `expression_guard_fixed_point_spec` installs the same
+    way.
+  - It is not tests disturbing each other, as I first guessed: each test
+    has its own runtime and the race is inside one deploy. Running one
+    test at a time makes it rare and does not remove it.
+  - On the v6 executor, with the order forced, the order changes a
+    wallet: the party whose continuation calls the system process pays
+    53 phlo more when the receive arrives second. Play and replay were
+    never seen to take different orders there.
+  - The same line is on `ca-canary` and on integration; it is not of
+    this tranche. Nothing is fixed. A failure by exactly 88 at that
+    assertion is noted and not chased.
 - **TD-52, what a guard evaluates.** Arithmetic in an expression guard is
   Int only; on another kind the guard does not hold. A method call in a
   guard is not evaluated; the guard does not hold. (Session Q's log,
@@ -556,7 +569,10 @@ have not run any of the four):
 2. **Keywords need a separator** from what follows them.
 3. **Stacked postfix operators follow yacc**: `.*?` and `.**` parse.
 4. **The conversion on the Term path is cheaper**, and there is no
-   matching charge.
+   matching charge. The conversion allowance constants are unchanged:
+   they bound work, and conversion under the driver is about a third of
+   the work and a fifth of the bytes it was. (The manager's figures; not
+   measured by me.)
 
 Additional, from the rulings of 21 December and from S's log:
 
