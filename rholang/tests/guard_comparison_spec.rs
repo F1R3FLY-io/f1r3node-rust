@@ -825,3 +825,163 @@ async fn td_52_today_a_method_call_in_a_guard_does_not_evaluate() {
     assert!(!after.fired);
     assert_eq!(after.charges, vec![(23, false)]);
 }
+
+async fn alone(source: &str) -> Today {
+    let mut pair = Pair::new().await;
+    let played = pair.step(source, 2, &[]).await;
+    Today {
+        fired: pair.fired().await == 1,
+        charges: played
+            .charges
+            .iter()
+            .map(|charge| (charge.phlo, charge.starved))
+            .collect(),
+    }
+}
+
+fn the_example(guard: &str, a: &str, b: &str, coll: &str, target: &str) -> String {
+    format!(
+        "match {target} {{ targetColl => new chan in {{ \
+         for (@((a, b), coll) <- chan where {guard}) {{ @\"{FIRED}\"!(true) }} | \
+         chan!((({a}, {b}), {coll})) }} }}"
+    )
+}
+
+const THE_EXAMPLE_ON_LISTS_TRUE: &str = r#"
+match [1, 2, 3, 4] { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+    chan!((([1], [2]), [3, 4]))
+  }
+}"#;
+
+const THE_EXAMPLE_ON_LISTS_FALSE: &str = r#"
+match [1, 2, 3, 5] { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+    chan!((([1], [2]), [3, 4]))
+  }
+}"#;
+
+const THE_EXAMPLE_ON_STRINGS_TRUE: &str = r#"
+match "abcdef" { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+    chan!((("ab", "cd"), "ef"))
+  }
+}"#;
+
+const THE_EXAMPLE_ON_STRINGS_FALSE: &str = r#"
+match "abcdeX" { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+    chan!((("ab", "cd"), "ef"))
+  }
+}"#;
+
+const THE_EXAMPLE_IN_THE_BODY_ON_LISTS_TRUE: &str = r#"
+match [1, 2, 3, 4] { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan) { if ((a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } } |
+    chan!((([1], [2]), [3, 4]))
+  }
+}"#;
+
+const THE_EXAMPLE_IN_THE_BODY_ON_STRINGS_TRUE: &str = r#"
+match "abcdef" { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan) { if ((a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } } |
+    chan!((("ab", "cd"), "ef"))
+  }
+}"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn today_the_example_with_concatenation_in_the_guard_does_not_fire() {
+    for source in [
+        THE_EXAMPLE_ON_LISTS_TRUE,
+        THE_EXAMPLE_ON_LISTS_FALSE,
+        THE_EXAMPLE_ON_STRINGS_TRUE,
+        THE_EXAMPLE_ON_STRINGS_FALSE,
+    ] {
+        let example = alone(source).await;
+        assert!(!example.fired, "{source}");
+        assert_eq!(example.charges, vec![(0, false)], "{source}");
+    }
+    for source in [
+        THE_EXAMPLE_IN_THE_BODY_ON_LISTS_TRUE,
+        THE_EXAMPLE_IN_THE_BODY_ON_STRINGS_TRUE,
+    ] {
+        assert!(alone(source).await.fired, "the reducer: {source}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn today_the_parts_of_the_example_hold_without_concatenation_and_not_with_it() {
+    for (guard, a, b, coll, target, fires, charge) in [
+        ("a == targetColl", "[1]", "[2]", "[3]", "[1]", true, 64),
+        ("a == targetColl", "[1]", "[2]", "[3]", "[9]", false, 64),
+        ("coll == [3]", "[1]", "[2]", "[3]", "0", true, 64),
+        ("(a ++ b ++ coll) == [1, 2, 3]", "[1]", "[2]", "[3]", "0", false, 0),
+        ("(a ++ b) == [1, 2]", "[1]", "[2]", "[3]", "0", false, 0),
+        ("(a ++ b ++ coll) == \"abc\"", "\"a\"", "\"b\"", "\"c\"", "0", false, 0),
+    ] {
+        let part = alone(&the_example(guard, a, b, coll, target)).await;
+        assert_eq!(part.fired, fires, "{guard}, target {target}");
+        assert_eq!(part.charges, vec![(charge, false)], "{guard}, target {target}");
+    }
+}
+
+fn two_received(left: &str, right: &str, guard: &str) -> String {
+    format!(
+        "new ch in {{ for (@a, @b <- ch where {guard}) {{ @\"{FIRED}\"!(true) }} | ch!({left}, {right}) }}"
+    )
+}
+
+fn one_received(value: &str, guard: &str) -> String {
+    format!("new ch in {{ for (@a <- ch where {guard}) {{ @\"{FIRED}\"!(true) }} | ch!({value}) }}")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn today_two_collections_of_one_kind_are_equal_or_not_in_a_guard() {
+    for (kind, value, same, other, two_bound, against_written) in [
+        ("lists", "[1, 2]", "[1, 2]", "[2, 1]", 113, 102),
+        ("sets", "Set(1, 2)", "Set(2, 1)", "Set(1, 3)", 113, 102),
+        ("maps", "{\"k\": 1, \"j\": 2}", "{\"j\": 2, \"k\": 1}", "{\"k\": 1, \"j\": 3}", 209, 197),
+        ("tuples", "(1, 2)", "(1, 2)", "(2, 1)", 113, 102),
+    ] {
+        for (source, fires, charge) in [
+            (two_received(value, same, "a == b"), true, two_bound),
+            (two_received(value, other, "a == b"), false, two_bound),
+            (two_received(value, other, "a != b"), true, two_bound),
+            (two_received(value, same, "a != b"), false, two_bound),
+            (one_received(value, &format!("a == {same}")), true, against_written),
+            (one_received(value, &format!("a == {other}")), false, against_written),
+        ] {
+            let equality = alone(&source).await;
+            assert_eq!(equality.fired, fires, "{kind}: {source}");
+            assert_eq!(equality.charges, vec![(charge, false)], "{kind}: {source}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn today_a_method_call_on_a_collection_in_a_guard_does_not_evaluate() {
+    for (value, guard) in [
+        ("[1, 2]", "a.length() == 2"),
+        ("[1, 2]", "a.nth(0) == 1"),
+        ("[1, 2, 3]", "a.slice(0, 2) == [1, 2]"),
+        ("Set(1, 2)", "a.contains(1)"),
+        ("Set(1, 2)", "a.size() == 2"),
+        ("Set(1, 2)", "a.union(Set(3)) == Set(1, 2, 3)"),
+        ("{\"k\": 1}", "a.get(\"k\") == 1"),
+        ("{\"k\": 1}", "a.contains(\"k\")"),
+        ("{\"k\": 1}", "a.size() == 1"),
+        ("(1, 2)", "a.nth(0) == 1"),
+        ("\"abc\"", "a.length() == 3"),
+        ("[1, 2]", "(a ++ [3]).length() == 3"),
+    ] {
+        let called = alone(&one_received(value, guard)).await;
+        assert!(!called.fired, "{guard}: true in the reducer, does not hold in a guard today");
+        assert_eq!(called.charges, vec![(0, false)], "{guard}");
+    }
+}
