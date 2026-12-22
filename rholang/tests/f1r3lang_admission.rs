@@ -133,6 +133,30 @@ fn a_grammar_past_the_cap_is_refused_by_name() {
     println!("refused in {:?}", start.elapsed());
 }
 
+#[test]
+fn a_grammar_past_the_cap_on_set_unions_is_refused_by_name() {
+    let operators = |count: usize| {
+        let lines: String = (0..count)
+            .map(|index| {
+                format!(
+                    "    Op{index} . x:E, y:E |- x \"o{index}\" y : E left prefix({});\n",
+                    10 + index
+                )
+            })
+            .collect();
+        format!(
+            "Theory Ops() {{ Types {{ E; }} Exports {{ E; }} Terms {{\n    V . |- \"v\" : E;\n{lines} }} }}"
+        )
+    };
+    assert!(theory_install_outcome("Ops", operators(30).as_bytes()).is_ok());
+    let start = std::time::Instant::now();
+    assert_eq!(
+        refusal("Ops", &operators(178)),
+        format!("{REFUSED_GRAMMAR}: the grammar's automaton has more than 1048576 set unions")
+    );
+    println!("refused in {:?}", start.elapsed());
+}
+
 fn record(name: &str, source: &str) -> Vec<Par> {
     match theory_install_outcome(name, source.as_bytes()) {
         Ok(theory) => vec![

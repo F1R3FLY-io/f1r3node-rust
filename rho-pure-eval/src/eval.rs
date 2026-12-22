@@ -13,7 +13,7 @@ use models::rust::sorted_par_map::SortedParMap;
 
 use crate::env::Env;
 use crate::error::EvalError;
-use crate::meter::{Collections, Meter, Unmetered, Work};
+use crate::meter::{Collections, Meter, Order, Ordered, Unmetered, Work};
 
 /// Evaluates the `exprs` slot of a Par against the given environment.
 ///
@@ -233,16 +233,16 @@ fn eval_expr_to_par(
         ExprInstance::ENeqBody(ENeq { p1, p2 }) => eq_binop(p1.as_ref(), p2.as_ref(), env, meter, false),
 
         ExprInstance::ELtBody(ELt { p1, p2 }) => {
-            cmp_binop("<", p1.as_ref(), p2.as_ref(), env, meter, |c| c == -1)
+            cmp_binop("<", Order::Lt, p1.as_ref(), p2.as_ref(), env, meter, |c| c == -1)
         }
         ExprInstance::ELteBody(ELte { p1, p2 }) => {
-            cmp_binop("<=", p1.as_ref(), p2.as_ref(), env, meter, |c| c <= 0)
+            cmp_binop("<=", Order::Lte, p1.as_ref(), p2.as_ref(), env, meter, |c| c <= 0)
         }
         ExprInstance::EGtBody(EGt { p1, p2 }) => {
-            cmp_binop(">", p1.as_ref(), p2.as_ref(), env, meter, |c| c == 1)
+            cmp_binop(">", Order::Gt, p1.as_ref(), p2.as_ref(), env, meter, |c| c == 1)
         }
         ExprInstance::EGteBody(EGte { p1, p2 }) => {
-            cmp_binop(">=", p1.as_ref(), p2.as_ref(), env, meter, |c| c >= 0)
+            cmp_binop(">=", Order::Gte, p1.as_ref(), p2.as_ref(), env, meter, |c| c >= 0)
         }
 
         ExprInstance::EPlusBody(EPlus { p1, p2 }) => {
@@ -502,6 +502,7 @@ fn par_contains_nan_double(par: &Par) -> bool {
 
 fn cmp_binop<F>(
     op: &'static str,
+    order: Order,
     p1: Option<&Par>,
     p2: Option<&Par>,
     env: &Env<Par>,
@@ -513,6 +514,11 @@ where
 {
     let v1 = single_expr_instance(&eval_metered(require_par(p1)?, env, meter)?)?;
     let v2 = single_expr_instance(&eval_metered(require_par(p2)?, env, meter)?)?;
+    match meter.ordered(order, &v1, &v2)? {
+        Ordered::Holds(holds) => return Ok(par_with_bool(holds)),
+        Ordered::NotDefined => return Err(operator_mismatch_binary(op, &v1, &v2)),
+        Ordered::NotProvided => {}
+    }
     let order: i64 = match (&v1, &v2) {
         (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => {
             meter.work(Work::Comparison)?;

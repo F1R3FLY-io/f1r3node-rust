@@ -144,7 +144,7 @@ fn the_order_is_the_injections_with_no_syntax_of_their_own() {
     assert!(regex.order.is_below("Scalar", "Pattern"));
     assert!(regex.order.is_below("Pattern", "Pattern"));
     assert!(!regex.order.is_below("Pattern", "Scalar"));
-    assert!(!regex.order.is_below("Bool", "Pattern"));
+    assert!(!regex.order.is_below("Flag", "Pattern"));
     assert!(theory("Overloaded", OVERLOADED)
         .order
         .injections()
@@ -231,7 +231,7 @@ fn every_hole_is_resolved_on_its_own() {
         ),
         Ok((
             "(NReturn b k)".to_string(),
-            sorts(&[("b", "Bool"), ("k", "NFrames")])
+            sorts(&[("b", "Flag"), ("k", "NFrames")])
         ))
     );
     assert_eq!(
