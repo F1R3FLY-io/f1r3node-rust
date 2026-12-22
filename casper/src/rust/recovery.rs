@@ -269,11 +269,13 @@ pub struct Committer {
 
 /// The committers to `own`'s recovery `recovery_id` among `justifications`,
 /// in their order: the cited blocks of other validators that carry a
-/// commitment to `own` with that id.
+/// commitment to `own` with that id, live in `epoch`, the recovery's. A
+/// committer whose commitment lapsed is no longer bound by it.
 pub fn committers(
     own: &[u8],
     recovery_id: &ByteString,
     justifications: &[models::rust::casper::protocol::casper_message::Justification],
+    epoch: i64,
     genesis: &BlockHash,
     dag: &KeyValueDagRepresentation,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
@@ -294,8 +296,11 @@ pub fn committers(
                     recovery_id: id,
                     latest_hash,
                     latest_seq,
-                    ..
-                } if target.as_ref() == own && id == *recovery_id => {
+                    since_epoch,
+                } if target.as_ref() == own
+                    && id == *recovery_id
+                    && live_in(since_epoch, epoch) =>
+                {
                     Some((latest_hash, latest_seq))
                 }
                 _ => None,
@@ -324,7 +329,7 @@ pub fn committers(
 
 /// Why `block`'s recovery is invalid, if it carries one. Its committers are
 /// the senders of the blocks it cites that carry a commitment to its sender
-/// with its recovery id. Those among its bonds, the sender left out, must
+/// with its recovery id, live in its epoch. Those among its bonds, the sender left out, must
 /// hold a quorum of them, weighed as finality weighs stake. It continues
 /// above the highest block any committer committed to, which every other
 /// committed block is at or below in the sender's chain, and no two name
@@ -356,10 +361,15 @@ pub fn recovery_fault(
         return Ok(Some(RecoveryFault::TwoRecoveries));
     }
 
+    let epoch = crate::rust::committee_handoff::FloorCommittees::epoch_of(
+        block.body.state.block_number,
+        epoch_length,
+    )?;
     let found = committers(
         &block.sender,
         recovery_id,
         &block.justifications,
+        epoch,
         &genesis.hash,
         dag,
         block_store,
@@ -441,10 +451,6 @@ pub fn recovery_fault(
         }
     }
 
-    let epoch = crate::rust::committee_handoff::FloorCommittees::epoch_of(
-        block.body.state.block_number,
-        epoch_length,
-    )?;
     if recovered_to.is_empty() {
         return Ok(None);
     }
@@ -577,14 +583,17 @@ fn kept_by(
     }
 }
 
-/// The recovery `own` may sign as its next block, citing `justifications`:
-/// the committers among them that are members of `committee` hold a quorum
-/// of it with the proofs it needs, and it continues above the highest block
-/// any committer committed to. `None` while they do not.
+/// The recovery `own` may sign as its next block, in `epoch`, citing
+/// `justifications`: the committers among them that are members of
+/// `committee` hold a quorum of it with the proofs it needs, and it continues
+/// above the highest block any committer committed to. `None` while they do
+/// not.
+#[allow(clippy::too_many_arguments)]
 pub fn recovery_statement(
     own: &[u8],
     recovery_id: &ByteString,
     justifications: &[models::rust::casper::protocol::casper_message::Justification],
+    epoch: i64,
     committee: &[models::rust::casper::protocol::casper_message::Bond],
     dag: &KeyValueDagRepresentation,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
@@ -595,6 +604,7 @@ pub fn recovery_statement(
         own,
         recovery_id,
         justifications,
+        epoch,
         committee,
         dag,
         block_store,
@@ -633,6 +643,7 @@ fn assess(
     own: &[u8],
     recovery_id: &ByteString,
     justifications: &[models::rust::casper::protocol::casper_message::Justification],
+    epoch: i64,
     committee: &[models::rust::casper::protocol::casper_message::Bond],
     dag: &KeyValueDagRepresentation,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
@@ -643,6 +654,7 @@ fn assess(
         own,
         recovery_id,
         justifications,
+        epoch,
         &genesis.hash,
         dag,
         block_store,
@@ -678,13 +690,15 @@ pub struct RecoveryProgress {
     pub quorum: bool,
 }
 
-/// The progress of `own`'s recovery `recovery_id` over `justifications` and
-/// `committee`, weighed as [`recovery_statement`] weighs it.
+/// The progress of `own`'s recovery `recovery_id` in `epoch` over
+/// `justifications` and `committee`, weighed as [`recovery_statement`] weighs
+/// it.
 #[allow(clippy::too_many_arguments)]
 pub fn recovery_progress(
     own: &[u8],
     recovery_id: &ByteString,
     justifications: &[models::rust::casper::protocol::casper_message::Justification],
+    epoch: i64,
     committee: &[models::rust::casper::protocol::casper_message::Bond],
     dag: &KeyValueDagRepresentation,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
@@ -695,6 +709,7 @@ pub fn recovery_progress(
         own,
         recovery_id,
         justifications,
+        epoch,
         committee,
         dag,
         block_store,
@@ -747,6 +762,7 @@ pub async fn snapshot_progress(
         own,
         recovery_id,
         &justifications,
+        next_block_epoch(snapshot)?,
         &committee,
         &snapshot.dag,
         block_store,
@@ -757,6 +773,22 @@ pub async fn snapshot_progress(
                 .shard_conf
                 .fault_tolerance_threshold_ppm,
         ),
+    )
+}
+
+/// The epoch of the block this node builds on `snapshot`.
+pub fn next_block_epoch(
+    snapshot: &crate::rust::casper::CasperSnapshot,
+) -> Result<i64, CasperError> {
+    let next_block_num = snapshot.max_block_num.checked_add(1).ok_or_else(|| {
+        CasperError::RuntimeError(format!(
+            "block number {} has no successor",
+            snapshot.max_block_num
+        ))
+    })?;
+    crate::rust::committee_handoff::FloorCommittees::epoch_of(
+        next_block_num,
+        snapshot.on_chain_state.shard_conf.epoch_length,
     )
 }
 

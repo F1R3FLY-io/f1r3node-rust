@@ -600,7 +600,9 @@ validators alike.
    kept, the peer's blocks depend on no block of the target above the
    committed one.
 3. **Recovery.** Once the committers hold a quorum of the committee without the
-   recovering validator, weighed as finality weighs stake, the validator's next
+   recovering validator, weighed as finality weighs stake, by commitments live
+   in the recovery block's epoch (a lapsed one binds its committer no longer,
+   so it counts for nothing), the validator's next
    block carries a `Recovery` and continues above the highest block they
    committed to (`recovery::recovery_statement`). Committers that name two
    blocks at one sequence number of it admit no recovery. The node then clears

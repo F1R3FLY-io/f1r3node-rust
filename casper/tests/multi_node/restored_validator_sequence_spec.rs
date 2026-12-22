@@ -1181,6 +1181,7 @@ async fn a_committer_outside_the_committee_adds_no_stake_but_bounds_the_recovery
             &lost.sender,
             &vec![7; 32].into(),
             &justifications,
+            0,
             &committee,
             &dag,
             &held.block_store,
@@ -1295,6 +1296,68 @@ async fn committers_naming_two_blocks_at_one_sequence_number_admit_no_recovery()
         ),
         "{refused:?}"
     );
+}
+
+/// Commitments made in epoch 0 count toward a recovery in epochs 0 and 1 and
+/// toward none after: a committer whose commitment lapsed may cite, and help
+/// finalize, the validator's blocks above the one it committed to.
+#[tokio::test]
+async fn a_lapsed_commitment_counts_toward_no_recovery() {
+    use casper::rust::committee_handoff::{FloorCommittees, Genesis};
+    use casper::rust::recovery::{recovery_fault, RecoveryFault};
+    use casper::rust::safety::clique_oracle::FtThreshold;
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (nodes, mut held, lost) = restored_after_losing_the_latest_block(&record).await;
+    admit(&mut held, &lost).await;
+
+    let recovering = identity(&nodes[VALIDATOR]);
+    let justifications = committed_justifications(&nodes, &held, None, [None, None, None]);
+    let mut recovery = models::rust::block_implicits::get_random_block_default();
+    recovery.header.chain_id = held.genesis.block_hash.clone();
+    recovery.header.parents_hash_list = vec![held.genesis.block_hash.clone()];
+    recovery.body.state.block_number = held.genesis.body.state.block_number + 2;
+    recovery.body.state.bonds = held.genesis.body.state.bonds.clone();
+    recovery.justifications = justifications;
+    recovery.body.statements = vec![Statement::Recovery {
+        recovery_id: vec![7; 32].into(),
+        recovered_to: Bytes::new(),
+        unheard: Vec::new(),
+    }];
+    let recovery = recovering.sign_block(&recovery);
+    let dag = held.block_dag_storage.get_representation().expect("dag");
+    let judge = |epoch_length: i32| {
+        recovery_fault(
+            &recovery,
+            &dag,
+            &held.block_store,
+            &Genesis::of(&held.genesis),
+            FtThreshold::from_ppm(100_000),
+            epoch_length,
+        )
+        .expect("judged")
+    };
+
+    for (epoch_length, expected) in [
+        (1000, None),
+        (2, None),
+        (
+            1,
+            Some(RecoveryFault::NoQuorum {
+                members_committed: 0,
+            }),
+        ),
+    ] {
+        let epoch = FloorCommittees::epoch_of(recovery.body.state.block_number, epoch_length)
+            .expect("epoch");
+        assert_eq!(
+            judge(epoch_length),
+            expected,
+            "commitments made in epoch 0, recovery in epoch {epoch}"
+        );
+    }
 }
 
 /// A key no peer has seen sign recovers to nothing: its recovery is its

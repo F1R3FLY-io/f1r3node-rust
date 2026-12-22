@@ -3149,6 +3149,10 @@ pub async fn create_with_progress(
                 &own,
                 &state.recovery_id,
                 &cited,
+                crate::rust::committee_handoff::FloorCommittees::epoch_of(
+                    next_block_num,
+                    casper_snapshot.on_chain_state.shard_conf.epoch_length,
+                )?,
                 &committee,
                 &casper_snapshot.dag,
                 block_store,
