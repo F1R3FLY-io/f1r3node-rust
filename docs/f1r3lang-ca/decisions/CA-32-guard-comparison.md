@@ -86,8 +86,8 @@ tests do not have the racing pair of the 88-phlo difference.
 2. **Two scales of a fixed point.** The four order comparators and their
    negations do not hold. The comparison is charged: 14 phlo. `==` does not
    hold and `!=` holds.
-3. **Two kinds.** Six pairs. The comparison and its negation do not hold.
-   No comparison is charged: 11 phlo, the variable only.
+3. **Two kinds.** Six pairs, the two values bound from a plain channel so that neither kind is known when the guard is compiled. The comparison and its negation do not hold.
+   No comparison is charged: 22 phlo, the two variables only. One kind on both sides is 25.
 
 Uri and ByteArray are not ordered by the reducer. A Uri has no carrier
 spelling and a ByteArray has no literal, so no hole of those kinds was

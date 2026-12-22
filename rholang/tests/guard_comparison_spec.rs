@@ -463,24 +463,46 @@ async fn two_scales_of_a_fixed_point_are_not_ordered_and_the_comparison_is_charg
     assert_eq!(not_equal.fired, 1);
 }
 
+async fn two_bound(left: &str, right: &str, guard: &str) -> Tried {
+    let mut pair = Pair::new().await;
+    let source = format!(
+        "new ch in {{ for (@a, @b <- ch where {guard}) {{ @\"{FIRED}\"!(true) }} | ch!({left}, {right}) }}"
+    );
+    let played = pair.attempt(&source, 2, &[]).await;
+    Tried {
+        fired: pair.fired().await,
+        charges: played
+            .charges
+            .iter()
+            .map(|charge| (charge.phlo, charge.starved))
+            .collect(),
+        errors: played.errors,
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_kinds_are_not_ordered_and_no_comparison_is_charged() {
-    for (sort, carrier, value, other) in [
-        ("Int", "i64", "3", "5i32"),
-        ("Int32", "i32", "3i32", "5"),
-        ("UInt8", "u8", "3u8", "5u16"),
-        ("Float64", "f64", "1.5f64", "2.5f32"),
-        ("BigInt", "BigInt", "3n", "5"),
-        ("String", "String", "\"ab\"", "5"),
+    let one_kind = two_bound("3", "5", "a < b").await;
+    assert_eq!(one_kind.fired, 1);
+    assert_eq!(one_kind.charges, vec![(TWO_VARIABLES + 3, false)]);
+    for (left, right) in [
+        ("3", "5i32"),
+        ("3i32", "5"),
+        ("3u8", "5u16"),
+        ("1.5f64", "2.5f32"),
+        ("3n", "5"),
+        ("\"ab\"", "5"),
     ] {
-        for guard in [format!("a < {other}"), format!("not (a < {other})")] {
-            let tried = tried(sort, carrier, value, &guard).await;
-            assert!(tried.errors.is_empty(), "{sort}, {guard}: {:?}", tried.errors);
-            assert_eq!(tried.fired, 0, "{sort}, {guard}");
-            assert_eq!(tried.charges, vec![(11, false)], "{sort}, {guard}");
+        for guard in ["a < b", "not (a < b)"] {
+            let tried = two_bound(left, right, guard).await;
+            assert!(tried.errors.is_empty(), "{left}, {right}, {guard}: {:?}", tried.errors);
+            assert_eq!(tried.fired, 0, "{left}, {right}, {guard}");
+            assert_eq!(tried.charges, vec![(TWO_VARIABLES, false)], "{left}, {right}, {guard}");
         }
     }
 }
+
+const TWO_VARIABLES: i64 = 22;
 
 const NOT_TAKEN: &str = "case-not-taken";
 
