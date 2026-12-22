@@ -50,8 +50,8 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
 - **CA-33, the refund of a system process's answer depends on which
   side arrives second, in the test harness.** (Session Q's corrected
   record, `CA-33-refund-race.md` on `f1r3lang-ca/F-ca-33-refund-race` at
-  `8e580257`; read by me, run by Q. It replaces Q's first version, which
-  this note followed for a few hours.)
+  `8e580257`, read by me, and at `a1bb877a`, as relayed; run by Q. It
+  replaces Q's first version, which this note followed for a few hours.)
   - **The mechanism.** A system process sends its answer with no seal.
     Its storage is charged to the seal that is current, and the stored
     datum does not record that seal. At the COMM that removes the
@@ -84,10 +84,20 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
     agree. So CA-33 is a property of a run that does not set the rule:
     the `rholang` harness, and the classic path, where no seal is gated
     and both accounts are the deploy counter.
-  - **Two residues with the rule on in the harness**, seen by Q and not
-    followed further: play and replay split the two refunds of one COMM
-    between accounts differently, with the same sum; and the table the
-    rule keeps lasts one run.
+  - **Final form, from Q's record at `a1bb877a`** (as given to me by the
+    manager; I have not read that version):
+    - Under the left-in-space rule each seal's net work is the same in
+      either order.
+    - A committed two-payer test on the v6 executor shows play and
+      replay agreeing on the work of each seal, the settlement, the root
+      and the recorded cost.
+    - In the harness with the rule on, replay took a different arrival
+      order than play in 3 of 60 rounds, with identical work for each
+      seal.
+    - The rule's table lasting one run is deliberate and is pinned by
+      `storage_left_in_space_spec`.
+    - One residue with the rule off: 6 of 48 rounds do not give the
+      figures of the order that was held.
   - The 53 phlo of Q's first version came from comparing two programs of
     different shape (42 of substitution and 11 of one variable
     evaluation), not from the order.
