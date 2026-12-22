@@ -26,6 +26,7 @@ on:
       - ca-release
     tags:
       - "**"
+      - "!v*-rc.*"
   # No `labeled` type: a labeled run replaces the checks of the head with
   # pending checks, and the queued label of the merge queue then failed the
   # merge (pull request #826). ci-heavy-label.yml reruns this workflow for the
@@ -309,7 +310,11 @@ jobs:
           git fetch origin --tags --force
 
           # Version from latest matching tag (falls back to short SHA if no tag yet)
-          VERSION="$(git describe --tags --always --exclude '*/*')"
+          VERSION="$(git describe --tags --always --exclude '*/*' --exclude 'ca-v*' --exclude 'v*-rc.*')"
+          if [[ "$GITHUB_REF" == refs/tags/ca-v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+            [[ "$VERSION" =~ ^ca-v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || exit 1
+          fi
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
 
           # Derive BRANCH for image tag suffix logic downstream
@@ -1588,11 +1593,13 @@ jobs:
           done
 
   # Publish Docker image to Docker Hub + OCIR.
-  # Runs on release tag pushes (v* and ca-v*) and on push to dev, master, and
-  # ca-release (with suffix). ca-canary does not publish.
   release_docker_image:
     name: Release Docker Image
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      statuses: read
     concurrency:
       group: ci-image-publish-${{ github.ref }}
       cancel-in-progress: false
@@ -1607,12 +1614,11 @@ jobs:
       - test
       - pipeline
     if: >-
-      github.event_name == 'push' && (
+      github.event_name == 'push' && !github.event.deleted && (
         startsWith(github.ref, 'refs/tags/v') ||
         startsWith(github.ref, 'refs/tags/ca-v') ||
         github.ref == 'refs/heads/master' ||
-        github.ref == 'refs/heads/dev' ||
-        github.ref == 'refs/heads/ca-release'
+        github.ref == 'refs/heads/dev'
       )
     runs-on: ubuntu-latest
     environment: ${{ (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') && 'protected-branch-image-publish' || 'ephemeral-launch' }}
@@ -1625,15 +1631,14 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/branch-tip-guard.sh" <<'GUARD'
           branch_tip_status() {
-            if [[ "$GITHUB_REF" != refs/heads/* ]]; then
-              echo current
-              return 0
-            fi
-
             local branch tip attempt
-            branch="${GITHUB_REF#refs/heads/}"
+            case "$GITHUB_REF" in
+              refs/tags/ca-v*) branch=ca-release ;;
+              refs/heads/*) branch="${GITHUB_REF#refs/heads/}" ;;
+              *) echo current; return 0 ;;
+            esac
             for attempt in 1 2 3; do
-              if tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${branch}" --jq '.object.sha')"; then
+              if tip="$(env -u GITHUB_TOKEN gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${branch}" --jq '.object.sha')"; then
                 if [[ "$tip" == "$GITHUB_SHA" ]]; then
                   echo current
                 else
@@ -1674,8 +1679,19 @@ jobs:
         if: steps.publish_gate.outputs.publish == 'true'
         uses: actions/checkout@v5.1.0
         with:
+          ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify the release soak before registry login
+        if: steps.publish_gate.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash -euo pipefail {0}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/ca-v* ]]; then
+            CA_TAG_REPOSITORY="$GITHUB_REPOSITORY" bash .github/scripts/tag-ca-release.sh --verify
+          fi
 
       - name: Load AMD64 Docker Image
         if: steps.publish_gate.outputs.publish == 'true'
@@ -1733,9 +1749,6 @@ jobs:
           #   trying  → separate image stream `${IMAGE}-trying`, per-CI-run tags
           #   dev     → version tag prefixed `dev-${VERSION}`, channel pointer :dev
           #   staging → version tag prefixed `staging-${VERSION}`, channel pointer :staging
-          #   master  → plain :${VERSION}, channel pointer :latest only on tag push
-          #   ca-release → version tag prefixed `ca-release-${VERSION}`, channel pointer :ca-release
-          #   ca-v* tag  → plain :${VERSION}, channel pointer :ca-latest, never :latest
           if [[ "$BRANCH" == "trying" ]]; then
             SUFFIX="-trying"
             CI_RUN="-ci-${GITHUB_RUN_NUMBER}"
@@ -1743,8 +1756,6 @@ jobs:
             TAG_PREFIX="dev-"
           elif [[ "$BRANCH" == "staging" ]]; then
             TAG_PREFIX="staging-"
-          elif [[ "$BRANCH" == "ca-release" && "$IS_TAG_PUSH" == "false" ]]; then
-            TAG_PREFIX="ca-release-"
           fi
 
           IMAGE_NAME="${DOCKER_IMAGE_NAME}${SUFFIX}"
@@ -1756,10 +1767,6 @@ jobs:
             IMG_LATEST="${IMAGE_NAME}:dev"
           elif [[ "$BRANCH" == "staging" ]]; then
             IMG_LATEST="${IMAGE_NAME}:staging"
-          elif [[ "$BRANCH" == "ca-release" && "$IS_TAG_PUSH" == "false" ]]; then
-            IMG_LATEST="${IMAGE_NAME}:ca-release"
-          elif [[ "$BRANCH" == "ca-release" ]]; then
-            IMG_LATEST="${IMAGE_NAME}:ca-latest"
           else
             IMG_LATEST="${IMAGE_NAME}:latest"
           fi
@@ -1772,6 +1779,11 @@ jobs:
 
           # Multi-arch version manifest
           docker manifest create "${IMG_VERSION}" --amend "${IMG_VERSION}-amd64" "${IMG_VERSION}-arm64"
+          if [[ "$BRANCH" == ca-release ]]; then
+            docker manifest push "$IMG_VERSION" | tail -1 >"$RUNNER_TEMP/ca-hub-digest"
+            grep -Eq '^sha256:[0-9a-f]{64}$' "$RUNNER_TEMP/ca-hub-digest"
+            exit 0
+          fi
           docker manifest push "${IMG_VERSION}"
 
           # Mutable channel pointers
@@ -1796,7 +1808,7 @@ jobs:
           VERSION: ${{ needs.build_base.outputs.VERSION }}
           BRANCH: ${{ needs.build_base.outputs.BRANCH }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash -exu -o pipefail {0}
+        shell: bash -eu -o pipefail {0}
         run: |
           source "$RUNNER_TEMP/branch-tip-guard.sh"
           OCIR_BASE="${{ secrets.OCIR_REGISTRY }}/${{ secrets.OCIR_NAMESPACE }}/${{ secrets.OCIR_REPO }}"
@@ -1819,8 +1831,6 @@ jobs:
             TAG_PREFIX="dev-"
           elif [[ "$BRANCH" == "staging" ]]; then
             TAG_PREFIX="staging-"
-          elif [[ "$BRANCH" == "ca-release" && "$IS_TAG_PUSH" == "false" ]]; then
-            TAG_PREFIX="ca-release-"
           fi
 
           OCIR_IMAGE="${OCIR_BASE}${SUFFIX}"
@@ -1831,8 +1841,6 @@ jobs:
             IMG_LATEST="${OCIR_IMAGE}:dev"
           elif [[ "$BRANCH" == "staging" ]]; then
             IMG_LATEST="${OCIR_IMAGE}:staging"
-          elif [[ "$BRANCH" == "ca-release" && "$IS_TAG_PUSH" == "false" ]]; then
-            IMG_LATEST="${OCIR_IMAGE}:ca-release"
           elif [[ "$BRANCH" == "ca-release" ]]; then
             IMG_LATEST="${OCIR_IMAGE}:ca-latest"
           else
@@ -1845,14 +1853,25 @@ jobs:
           docker push "${IMG_VERSION}-arm64"
 
           docker manifest create "${IMG_VERSION}" --amend "${IMG_VERSION}-amd64" "${IMG_VERSION}-arm64"
-          docker manifest push "${IMG_VERSION}"
-
-          docker tag "$SOURCE_AMD64" "${IMG_LATEST}-amd64"
-          docker tag "$SOURCE_ARM64" "${IMG_LATEST}-arm64"
-          publish_mutable docker push "${IMG_LATEST}-amd64"
-          publish_mutable docker push "${IMG_LATEST}-arm64"
-          docker manifest create "${IMG_LATEST}" --amend "${IMG_LATEST}-amd64" "${IMG_LATEST}-arm64"
-          publish_mutable docker manifest push "${IMG_LATEST}"
+          channels=("$IMG_LATEST")
+          if [[ "$BRANCH" == ca-release ]]; then
+            digest="$(docker manifest push "$IMG_VERSION" | tail -1)"
+            [[ "$digest" == "$(cat "$RUNNER_TEMP/ca-hub-digest")" ]] || {
+              echo "::error::CA image indexes differ between Docker Hub and OCIR."
+              exit 1
+            }
+            channels+=("$OCIR_IMAGE:ca-release" "$DOCKER_IMAGE_NAME:ca-latest" "$DOCKER_IMAGE_NAME:ca-release")
+          else
+            docker manifest push "$IMG_VERSION"
+          fi
+          for channel in "${channels[@]}"; do
+            docker tag "$SOURCE_AMD64" "$channel-amd64"
+            docker tag "$SOURCE_ARM64" "$channel-arm64"
+            publish_mutable docker push "$channel-amd64"
+            publish_mutable docker push "$channel-arm64"
+            docker manifest create "$channel" --amend "$channel-amd64" "$channel-arm64"
+            publish_mutable docker manifest push "$channel"
+          done
 
       - name: Report image publication result
         if: always()
