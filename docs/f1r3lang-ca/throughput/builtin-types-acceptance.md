@@ -273,16 +273,28 @@ assert fire/does-not-fire, so they need no refusal text.
   is not known at compile, so the reducer's compare errors and is mapped to
   does-not-hold. A same-scale **ordering** control keeps it non-vacuous.
 - **Mixed kinds at run time** (kinds not known at compile) give rholang's answer
-  — `==` false, `!=` true. Where the kinds ARE known at compile, S's compile
-  refusal applies (text pending S; held).
+  — `==` false, `!=` true. Where the kinds ARE known at compile, the comparison
+  is refused at compile with S's text (`mixed_kind_comparison_refused`, gate S):
+  *"a comparison has the kind Int on one side and the kind Int32 on the other;
+  both sides of a comparison are of the same kind"*.
+- **Ordering comparator on a kind rholang does not order** (TD-49, gate S): `<=`
+  on `Uri` is refused by name (`ordering_on_uri_refused`) with S's text: *"`<=`
+  does not order values of the kind Uri; only == and != compare them"*.
+- **Guard-comparison charges** (Q, `G-5-guard-comparison` 59317acd; gate Q). The
+  phlo for `x <cmp> literal`, pinned per kind (`charge_<kind>`):
+  - **ordering** (`<` `<=` `>` `>=`): **14** for every kind, except **String 16**;
+  - **== / !=**: Int, Bool **23**; String **29**; Int32 and the unsigned widths
+    **26**; BigInt **29**; BigRat **44**; FixedPoint **41 or 42**; Float64 **47**;
+    Float32 **35**.
+  Measured as the summed `GuardCharge.phlo` on the play log. `charge_bool` and
+  `charge_int` already match on opt-T; the rest are red until D merges G-5.
 
-**Held** until the texts and figures land (not yet executable):
-- the **mixed-kind compile refusal** where the kinds are known at compile
-  (TD-47) — awaits S's text;
-- the **ordering-comparator-refused-by-name** on a kind rholang does not order,
-  i.e. on `Uri` and `ByteArray` (TD-49) — awaits S's text;
-- the **charge rows** — the guard is charged by rholang's schedule, by the seal,
-  by arrival — await Q's or R's schedule figures.
+**Held** (text/form still pending):
+- the **FixedPoint two-scale literal** compile-refusal text
+  (`fixedpoint_two_scale_literals_refused`) — S gave the Int/Int32 and Uri texts,
+  not the FixedPoint-scale one; the row still pins the shape only;
+- **D's grouping-mark** landing and B's `(`-lexing for
+  `marked_grouping_leaves_no_node`.
 
 B keeps the distinct error answer on the trait as its own cause (with the other
 consensus texts), so a trace can tell does-not-hold-from-error apart from false.
@@ -294,5 +306,5 @@ distinct), 6 collections (`List`, `Tuple`, `Set`, `Map`, `PathMap`, `Zipper`),
 and `F1r3langProc`. `Bag` and a standalone `CT`/`f1r3lang-term` are not ground
 types. The refusal/error rulings above are behaviours, not additional types, and
 so are the ScalarFormula comparator guards. The executable suite in
-`f1r3lang_ground_acceptance.rs` now holds **85** rows, **5** passing under
+`f1r3lang_ground_acceptance.rs` now holds **100** rows, **7** passing under
 `--ignored`.

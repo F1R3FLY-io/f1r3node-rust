@@ -41,6 +41,7 @@ use rholang::rust::interpreter::rho_type::RhoString;
 use rholang::rust::interpreter::system_processes::DeployData;
 use rholang::rust::interpreter::test_utils::resources::{create_runtimes, replay_charged};
 use rspace_plus_plus::rspace::rspace::RSpace;
+use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 
@@ -764,6 +765,32 @@ async fn guard_fires(sent: &str, cmp: &str, rhs: &str) -> bool {
     GuardPair::new().await.fires(&source, 7).await
 }
 
+// The phlo charged for one guard comparison `x <cmp> <rhs>`: the sum of the
+// GuardCharge.phlo recorded on the play log's produce/consume events (as in
+// f1r3lang_where_e2e). The comparison is evaluated when the datum arrives, so
+// the datum is sent even when the guard will not hold.
+async fn guard_charge(sent: &str, cmp: &str, rhs: &str) -> i64 {
+    let src = format!(
+        "new t1 in {{ @\"gch\"!({sent}) | for (@x <- @\"gch\" where {{% x {cmp} {rhs} %}}[t1]) {{ @\"gfired\"!(1) }} }}",
+    );
+    let mut p = GuardPair::new().await;
+    p.play.set_deploy_data(deploy_data(7)).await;
+    p.play.set_funding(Some(MembraneMeter::play(glimit(1_000_000))));
+    p.play
+        .evaluate(&src, big_phlo(), deployer_env(), Blake2b512Random::create_from_bytes(&[7]))
+        .await
+        .expect("play runs");
+    let log = p.play.take_event_log().await;
+    log.iter()
+        .flat_map(|e| match e {
+            Event::IoEvent(IOEvent::Produce(pr)) => pr.guard_charges.clone(),
+            Event::IoEvent(IOEvent::Consume(co)) => co.guard_charges.clone(),
+            _ => vec![],
+        })
+        .map(|g| g.phlo)
+        .sum()
+}
+
 // All six comparators on an ordered kind, lo < hi: each fires when true and
 // not when false. The sent value and the rhs are chosen per comparator so the
 // true case holds and the false case does not.
@@ -829,6 +856,43 @@ ordered_row!(cmp_fixedpoint, "3.0p2", "5.0p2", "Q (CA-32): guard evaluator order
 
 eq_only_row!(cmp_uri, "`rho:a`", "`rho:b`", "CA-32: Uri == / != via the guard evaluator (passes on opt-T)");
 eq_only_row!(cmp_bytearray, "\"ab\".hexToBytes()", "\"cd\".hexToBytes()", "Q: ByteArray == through hexToBytes(), under test by Q");
+
+// ---- guard-comparison charges (Q, G-5-guard-comparison 59317acd) -----------
+// The phlo for `x <cmp> <literal>`: ordering (< <= > >=) is 14 for every kind
+// but String (16); == / != vary by kind (Q's figures below). Measured as the
+// summed GuardCharge.phlo on the play log; gated on Q, red until D merges G-5.
+macro_rules! charge_row {
+    ($name:ident, $lo:expr, $hi:expr, $ord:expr, $eq:expr) => {
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        #[ignore = "Q (G-5): guard charge for x OP literal (G-5-guard-comparison 59317acd)"]
+        async fn $name() {
+            assert_eq!(guard_charge($lo, "<", $hi).await, $ord, "ordering charge for `{}`", $lo);
+            assert_eq!(guard_charge($lo, "==", $lo).await, $eq, "equality charge for `{}`", $lo);
+        }
+    };
+}
+
+charge_row!(charge_bool, "false", "true", 14, 23);
+charge_row!(charge_int, "3", "5", 14, 23);
+charge_row!(charge_string, "\"a\"", "\"b\"", 16, 29);
+charge_row!(charge_int32, "3i32", "5i32", 14, 26);
+charge_row!(charge_uint8, "3u8", "5u8", 14, 26);
+charge_row!(charge_uint16, "3u16", "5u16", 14, 26);
+charge_row!(charge_uint32, "3u32", "5u32", 14, 26);
+charge_row!(charge_uint64, "3u64", "5u64", 14, 26);
+charge_row!(charge_bigint, "3n", "5n", 14, 29);
+charge_row!(charge_bigrat, "3r", "5r", 14, 44);
+charge_row!(charge_float64, "3.0f64", "5.0f64", 14, 47);
+charge_row!(charge_float32, "3.0f32", "5.0f32", 14, 35);
+
+// FixedPoint equality is 41 or 42; ordering is 14 like the others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Q (G-5): guard charge for FixedPoint x OP literal (G-5-guard-comparison 59317acd)"]
+async fn charge_fixedpoint() {
+    assert_eq!(guard_charge("3.0p2", "<", "5.0p2").await, 14, "FixedPoint ordering charge");
+    let eq = guard_charge("3.0p2", "==", "3.0p2").await;
+    assert!(eq == 41 || eq == 42, "FixedPoint equality charge is 41 or 42, got {eq}");
+}
 
 // A comparison with NaN on either side is false for every ordering comparator.
 // The positive control (lo < hi fires) is included so this is not vacuously
@@ -912,4 +976,47 @@ async fn fixedpoint_other_scale_bound_variable_no_comm() {
         !guard_fires("5.000p3", "==", "5.00p2").await,
         "scale-3 x == scale-2 literal does not hold"
     );
+}
+
+// Mixed kinds known at compile are refused, with S's text (gate S, 21 Dec).
+// A comparison of an Int literal and an Int32 literal names both kinds.
+#[test]
+#[ignore = "S: mixed-kind comparison known at compile is refused with S's text"]
+fn mixed_kind_comparison_refused() {
+    let src = "new t1 in { @\"gch\"!(7) | \
+               for (@x <- @\"gch\" where {% 7 == 7i32 %}[t1]) { @\"gfired\"!(1) } }";
+    match Compiler::source_to_adt(src) {
+        Ok(_) => panic!("a comparison of Int and Int32 literals must be refused at compile"),
+        Err(e) => {
+            let e = format!("{e:?}");
+            assert!(
+                e.contains("both sides of a comparison are of the same kind"),
+                "names the same-kind rule: {e}"
+            );
+            assert!(e.contains("Int") && e.contains("Int32"), "names both kinds: {e}");
+        }
+    }
+}
+
+// An ordering comparator on a kind rholang does not order (Uri) is refused by
+// name, with S's text (TD-49, gate S, 21 Dec). Uri compares only by == / != .
+#[test]
+#[ignore = "S: an ordering comparator on Uri is refused by name with S's text (TD-49)"]
+fn ordering_on_uri_refused() {
+    let src = "new t1 in { @\"gch\"!(`rho:a`) | \
+               for (@x <- @\"gch\" where {% `rho:a` <= `rho:b` %}[t1]) { @\"gfired\"!(1) } }";
+    match Compiler::source_to_adt(src) {
+        Ok(_) => panic!("`<=` on Uri must be refused by name"),
+        Err(e) => {
+            let e = format!("{e:?}");
+            assert!(
+                e.contains("does not order values of the kind Uri"),
+                "names the Uri ordering rule: {e}"
+            );
+            assert!(
+                e.contains("only == and != compare them"),
+                "says only == and != compare Uri: {e}"
+            );
+        }
+    }
 }
