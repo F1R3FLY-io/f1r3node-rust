@@ -183,6 +183,7 @@ impl Pair {
         self.play
             .prepare(seed, MembraneMeter::play(limit(funds)))
             .await;
+        self.play.runtime.cost.charge_storage_left_in_space();
         let result = self
             .play
             .runtime
@@ -218,6 +219,7 @@ impl Pair {
         self.replay
             .prepare(seed, MembraneMeter::replay(limit(funds)))
             .await;
+        self.replay.runtime.cost.charge_storage_left_in_space();
         let result = replay_charged(
             &mut self.replay.runtime,
             log,
