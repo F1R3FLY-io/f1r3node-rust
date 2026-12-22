@@ -88,9 +88,17 @@ pub struct InstalledTheory {
     grammar: GrammarCoreV1,
     binders: BinderTable,
     label: String,
+    term_table: std::sync::OnceLock<Result<mettail_lalr::Table, String>>,
 }
 
 impl InstalledTheory {
+    pub fn term_table(&self) -> Result<&mettail_lalr::Table, String> {
+        self.term_table
+            .get_or_init(|| grammar_table(&self.grammar))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     pub fn label(&self) -> &str {
         &self.label
     }
@@ -187,6 +195,7 @@ fn install_grammar(
         grammar,
         binders,
         label,
+        term_table: std::sync::OnceLock::new(),
     })
 }
 
@@ -301,9 +310,33 @@ const GROUND_SCALARS: [ScalarKind; 15] = [
     ScalarKind::Float32,
 ];
 
-pub fn ground_sorts_respected(grammar: &GrammarCoreV1) -> Result<(), String> {
+fn declared_sorts(theory: &RhoValue) -> Vec<&str> {
+    let RhoValue::Map(fields) = theory else {
+        return Vec::new();
+    };
+    let Some(RhoValue::List(types)) = fields.get("types") else {
+        return Vec::new();
+    };
+    types
+        .iter()
+        .filter_map(|declared| match declared {
+            RhoValue::String(name) => Some(name.as_str()),
+            RhoValue::Map(declaration) => match declaration.get("name") {
+                Some(RhoValue::String(name)) => Some(name.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn ground_sorts_respected(theory: &RhoValue, grammar: &GrammarCoreV1) -> Result<(), String> {
+    let declared = declared_sorts(theory);
     for category in &grammar.categories {
         let name = category.name.as_str();
+        if !declared.contains(&name) {
+            continue;
+        }
         if RESERVED_SORTS.contains(&name) {
             return Err(format!(
                 "{REFUSED_GROUND_SORT}: sort {name} is reserved for a ground type"
@@ -336,8 +369,12 @@ pub fn ground_sorts_respected(grammar: &GrammarCoreV1) -> Result<(), String> {
 }
 
 pub fn grammar_admission(grammar: &GrammarCoreV1) -> Result<(), String> {
+    grammar_table(grammar).map(|_| ())
+}
+
+fn grammar_table(grammar: &GrammarCoreV1) -> Result<mettail_lalr::Table, String> {
     match mettail_lalr::build(grammar) {
-        Ok(_) => Ok(()),
+        Ok(built) => Ok(built.table),
         Err(mettail_lalr::Refusal::Conflicts(conflicts)) => {
             let shown: Vec<String> = conflicts
                 .iter()
@@ -382,7 +419,7 @@ fn stored(language: &ElaboratedLanguage) -> StoredTheory {
 
 fn elaborate_for_install(name: &str, source: &str) -> Result<StoredTheory, String> {
     let language = elaborated(name, source)?;
-    ground_sorts_respected(&language.grammar_core)?;
+    ground_sorts_respected(&language.canonical_value, &language.grammar_core)?;
     grammar_admission(&language.grammar_core)?;
     Ok(stored(&language))
 }
@@ -731,24 +768,6 @@ pub fn parse_term_template(
     }
 }
 
-/// For tests only. The caller chooses the limits and no cap on the body
-/// applies, so it must never be called from a deploy path.
-pub fn parse_for_limit_tests(
-    theory: &InstalledTheory,
-    category: CategoryId,
-    pieces: &[RuntimeTemplatePiece],
-    holes: &[RuntimeTemplateHole],
-    (items, nodes, returned): (u32, u32, u32),
-) -> Result<Vec<WeightedParse>, String> {
-    let policy = RuntimePolicy {
-        max_parse_items: items,
-        max_forest_nodes: nodes,
-        max_semantic_results: returned,
-        ..RuntimePolicy::default()
-    };
-    parse_within(theory, category, pieces, holes, template_bytes(pieces), policy)
-}
-
 // The parser backend can return one parse more than once: the same
 // constructors, spans, holes and weight. Such parses count as one. The
 // signature below is what two parses must share to be the same parse; a
@@ -795,6 +814,46 @@ fn parse_signature(parse: &WeightedParse) -> Option<Vec<String>> {
             Err(_) => return None,
         }
     }
+}
+
+pub fn value_ground_term(
+    theory: &InstalledTheory,
+    value: &DynamicValue,
+    hole_names: &BTreeMap<u32, String>,
+    allowance: ReflectionAllowance,
+) -> Result<GroundTerm, String> {
+    value_ground_term_used(theory, value, hole_names, allowance).map(|(term, _)| term)
+}
+
+pub fn value_ground_term_used(
+    theory: &InstalledTheory,
+    value: &DynamicValue,
+    hole_names: &BTreeMap<u32, String>,
+    allowance: ReflectionAllowance,
+) -> Result<(GroundTerm, ReflectionUse), String> {
+    let mut work = 0;
+    let mut cancelled = || false;
+    let mut budget =
+        ReflectedCodecBudget::new(&mut work, allowance.work, allowance.bytes, &mut cancelled);
+    let term = dynamic_syntax_to_ground_term_with_binders(
+        value,
+        &theory.grammar,
+        hole_names,
+        &theory.binders,
+        &mut budget,
+    )
+    .map_err(|error| error.to_string())?;
+    let unused_bytes = budget.finish();
+    if super::f1r3lang_ground::holds_a_bag(&term) {
+        return Err(super::f1r3lang_ground::REFUSED_BAG.to_string());
+    }
+    Ok((
+        term,
+        ReflectionUse {
+            work,
+            bytes: allowance.bytes - unused_bytes,
+        },
+    ))
 }
 
 pub fn template_ground_term(

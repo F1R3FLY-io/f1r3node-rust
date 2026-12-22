@@ -44,6 +44,7 @@ Theory SystemF() {
     Y    . |- "y" : Term;
     Lam  . ^x.body:[Term -> Term] |- "(" "lam" x "." body ")" : Term;
     App  . fun:Term, arg:Term |- fun arg : Term left prefix(20);
+    Group . inner:Term |- "(" inner ")" : Term grouping;
     Unit . |- "unit" : Type;
   }
 }
@@ -383,7 +384,7 @@ fn the_conversion_allowance_is_proportional_to_the_body() {
     }
     // And it is a bound: with too little for each byte the conversion stops
     // and the deploy is refused.
-    let nested = (0..40).fold("y".to_string(), |inner, _| format!("(k {inner})"));
+    let nested = vec!["k"; 127].join(" ");
     let long = format!("let t = SystemF:Term`{nested}` in {{ Nil }}");
     let source = long.as_str();
     assert!(compile_with(CONVERSION_ALLOWANCE_PER_BYTE, source).is_ok());
@@ -1041,23 +1042,22 @@ fn a_program_sealed_by_its_hash_holds_no_term_in_either_compile() {
 }
 
 fn conversion_used(source: &str, ty: &str, body: &str) -> ReflectionAllowance {
-    use rholang::rust::interpreter::f1r3lang_ddl::{
-        category, parse_term_template, template_ground_term, RuntimeTemplatePiece,
-    };
+    use rholang::rust::interpreter::f1r3lang_ddl::{category, RuntimeTemplatePiece};
+    use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
     let ample = ReflectionAllowance {
         work: 1 << 40,
         bytes: 1 << 40,
     };
     let language = elaborate_theory(source).expect("the theory elaborates");
     let theory = install_theory(&language).expect("the theory installs");
-    let parse = parse_term_template(
+    let parse = parse_template(
         &theory,
         category(&theory, ty).expect("the type"),
         &[RuntimeTemplatePiece::Text(body.to_string())],
         &[],
     )
     .unwrap_or_else(|error| panic!("{body}: {error}"));
-    let used = template_ground_term(&theory, &parse, &Default::default(), ample)
+    let used = template_term(&theory, &parse, &Default::default(), ample)
         .expect("the conversion")
         .1;
     ReflectionAllowance {
@@ -1237,4 +1237,55 @@ async fn an_overloaded_position_is_a_deploy_error_naming_the_hole() {
         for (@Overloaded:Box`box(${x:Right})` <- s) { Nil } }"#;
     let (result, _) = run_installed(&[("Overloaded", OVERLOADED)], written, &[]).await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
+}
+
+#[test]
+fn the_test_theory_with_its_grouping_builds_with_no_conflict() {
+    let language = elaborate_theory(SYSTEM_F).expect("SystemF elaborates");
+    let installed = install_theory(&language).expect("SystemF installs");
+    let built = mettail_lalr::build(installed.grammar()).expect("no conflict");
+    assert_eq!(
+        (
+            built.counts.states,
+            built.counts.kernel_items,
+            built.counts.set_unions
+        ),
+        (19, 24, 370)
+    );
+}
+
+#[test]
+fn a_parenthesis_the_theory_does_not_declare_is_refused() {
+    let ungrouped = SYSTEM_F.replace("    Group . inner:Term |- \"(\" inner \")\" : Term grouping;\n", "");
+    assert_ne!(ungrouped, SYSTEM_F);
+    let language = elaborate_theory(&ungrouped).expect("the theory elaborates");
+    let installed = Arc::new(install_theory(&language).expect("the theory installs"));
+    let refused = theory_check::within(
+        Some(TheoryContext {
+            lookup: Arc::new(Only(installed)),
+            charge: Arc::new(|_| Ok(())),
+            allowance_per_byte: CONVERSION_ALLOWANCE_PER_BYTE,
+        }),
+        || Compiler::source_to_adt("let t = SystemF:Term`(k y) k` in { Nil }"),
+    );
+    match refused {
+        Err(InterpreterError::TheoryError { problem, .. }) => assert_eq!(
+            problem,
+            "the term does not parse as a SystemF:Term: the term's body does not parse; it \
+             stops at byte 1 of the body, where one of these is expected: `lam`"
+        ),
+        other => panic!("an undeclared parenthesis should be refused, got {other:?}"),
+    }
+    theory_check::within(
+        Some(TheoryContext {
+            lookup: Arc::new(Only(Arc::new(
+                install_theory(&elaborate_theory(SYSTEM_F).expect("SystemF elaborates"))
+                    .expect("SystemF installs"),
+            ))),
+            charge: Arc::new(|_| Ok(())),
+            allowance_per_byte: CONVERSION_ALLOWANCE_PER_BYTE,
+        }),
+        || Compiler::source_to_adt("let t = SystemF:Term`(k y) k` in { Nil }"),
+    )
+    .expect("with the grouping declared the same term is read");
 }

@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mettail_elab::canonical::RhoValue;
-use mettail_grammar_core::{CategoryId, WeightedParse};
+use mettail_grammar_core::CategoryId;
 use mettail_rholang_codegen::{GroundTerm, FREE_VAR_REFLECT_LABEL};
 
 use super::f1r3lang_ddl::{
-    parse_term_template_readings_of, template_ground_term, InstalledTheory, ReflectionAllowance,
-    RuntimeTemplateHole, RuntimeTemplatePiece,
+    InstalledTheory, ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
 use super::f1r3lang_theory_store::StoredTheory;
 
@@ -155,6 +154,8 @@ pub struct Reading {
     pub sorts: BTreeMap<String, String>,
 }
 
+const DYNAMIC_COLLECTION: &str = "^dynamic-";
+
 fn hole_sorts(
     order: &SortOrder,
     term: &GroundTerm,
@@ -165,6 +166,37 @@ fn hole_sorts(
         if let ([name], Some(sort)) = (term.children.as_slice(), expected) {
             out.entry(name.constructor.clone())
                 .or_insert_with(|| sort.to_string());
+        }
+        return;
+    }
+    if term.constructor.starts_with(DYNAMIC_COLLECTION) {
+        let parts: Vec<&str> = expected
+            .map(str::split_whitespace)
+            .into_iter()
+            .flatten()
+            .collect();
+        match parts.as_slice() {
+            [_, element] => {
+                for child in &term.children {
+                    hole_sorts(order, child, Some(element), out);
+                }
+            }
+            [_, key, value] => {
+                for entry in &term.children {
+                    match entry.children.as_slice() {
+                        [left, right] if entry.constructor != FREE_VAR_REFLECT_LABEL => {
+                            hole_sorts(order, left, Some(key), out);
+                            hole_sorts(order, right, Some(value), out);
+                        }
+                        _ => hole_sorts(order, entry, None, out),
+                    }
+                }
+            }
+            _ => {
+                for child in &term.children {
+                    hole_sorts(order, child, None, out);
+                }
+            }
         }
         return;
     }
@@ -253,9 +285,9 @@ pub fn choose_reading(
 }
 
 pub struct TemplateReading {
-    pub parse: WeightedParse,
     pub term: GroundTerm,
     pub sorts: BTreeMap<String, String>,
+    pub written: Vec<super::f1r3lang_ground::WrittenScalar>,
 }
 
 pub fn read_template(
@@ -269,21 +301,13 @@ pub fn read_template(
     body: usize,
     allowance: ReflectionAllowance,
 ) -> Result<TemplateReading, String> {
-    let mut parses = parse_term_template_readings_of(theory, root.0, pieces, holes, body)?;
-    let terms = parses
-        .iter()
-        .map(|parse| template_ground_term(theory, parse, names, allowance).map(|(term, _)| term))
-        .collect::<Result<Vec<_>, String>>()?;
-    let unsorted: Vec<String> = holes
-        .iter()
-        .filter(|hole| hole.category.is_none())
-        .filter_map(|hole| names.get(&hole.id).cloned())
-        .collect();
-    let reading = choose_reading(order, choice, root.1, &terms, &unsorted)
-        .map_err(|error| error.to_string())?;
+    let table = theory.term_table()?;
+    let reading = super::f1r3lang_forks::read_template_forked(
+        theory, table, order, choice, root, pieces, holes, names, body, allowance,
+    )?;
     Ok(TemplateReading {
-        parse: parses.swap_remove(reading.index),
-        term: terms[reading.index].clone(),
+        term: reading.term,
         sorts: reading.sorts,
+        written: reading.written,
     })
 }

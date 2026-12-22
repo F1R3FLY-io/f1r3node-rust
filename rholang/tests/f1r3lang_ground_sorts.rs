@@ -158,3 +158,31 @@ fn int64_is_reserved_whatever_its_carrier() {
         );
     }
 }
+
+#[test]
+fn a_ground_sort_a_theory_mentions_and_does_not_declare_installs() {
+    for terms in [
+        "    I . n:Int |- \"i\" \"(\" n \")\" : E;\n",
+        "    U . u:Uri |- \"u\" \"(\" u \")\" : E;\n",
+        "    P . p:F1r3langProc |- \"p\" \"(\" p \")\" : E;\n",
+        "    X . x:F1r3langTerm |- \"x\" \"(\" x \")\" : E;\n",
+    ] {
+        assert!(installs(&theory("", terms)), "{terms}");
+    }
+}
+
+#[test]
+fn a_theory_may_not_construct_a_ground_sort_it_does_not_declare() {
+    assert_eq!(
+        refusal(&theory("", "    Mine . |- \"mine\" : Int;\n")),
+        "elaboration-failed: 3:5: [undeclared-category] term `Mine` produces category `Int`, which no `Types` or `Exports` block declares"
+    );
+}
+
+#[test]
+fn a_constructor_with_a_reserved_name_is_refused() {
+    assert_eq!(
+        refusal(&theory("", "    F1r3langTuple . |- \"t\" : E;\n")),
+        "elaboration-failed: 3:5: [repeat-label] constructor `F1r3langTuple` has a reserved name"
+    );
+}

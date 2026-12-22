@@ -534,3 +534,35 @@ the ruling; nothing in the check changed. One test added,
 `a_tuple_as_the_whole_term_is_refused_by_its_sort_name`: a written tuple,
 one with a hole, a receive pattern and a match pattern, with the text
 asserted whole; a tuple under a constructor of the theory passes.
+
+## After the manager's block of 12:24
+
+- **A whole collection bound at a collection sort is a marked variable**
+  (TD-42, ruled). Kept as built. `sort_check_spec.rs` now also shows, for
+  each of the six names, that the variable may fill a hole of a term sent
+  on the typed channel and may be used in code, and that inside a list
+  sent on an untyped channel it is rule 5.
+- **A numeric alias** (`Small = i32`) is treated as marked, and a rho
+  value cannot fill a hole at it, only until the pin moves: with
+  `Category::scalar` it becomes a scalar of its kind. The test
+  `a_numeric_alias_is_marked_and_not_filled_until_the_grammar_gives_its_kind`
+  in `f1r3lang_ground_fill.rs` pins today's three answers and is the one
+  to change then.
+- **The alias refusal comes after the term is charged and parsed.**
+  Accepted by the manager. The by-name refusal is made by the sort check
+  before any parse; the alias one cannot be, because only the theory
+  knows the carrier.
+- **The skeleton: corrected, not pinned as reported.** I reported that a
+  pattern normalized only as a skeleton refuses because its notes are
+  never settled. Looking at where the skeleton is used, that was a fault
+  of mine: the skeleton is the gate's reading of every deploy, the sort
+  check defers there (a skeleton counts as an active theory check), and
+  nothing settles the notes, so the skeleton of a valid program, one that
+  uses a variable bound at a ground sort as a rho value, was refused
+  under rule 4. `with_notes` now refuses unsettled notes only outside the
+  skeleton. The skeleton is never run, and the real compile settles or
+  refuses every note. Test
+  `a_skeleton_leaves_a_hole_bound_variable_used_as_a_rho_value_to_the_real_compile`:
+  the skeleton is made; the same program with no theory is rule 4 from
+  the sort check; a use that is not noted (the variable as the subject of
+  a send) is refused in the skeleton too.

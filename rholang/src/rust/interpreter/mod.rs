@@ -9,6 +9,7 @@ pub mod chromadb_service;
 pub mod compiler;
 #[cfg(feature = "f1r3lang-ddl")]
 pub mod collection_kind;
+pub mod comparison;
 pub mod contract_call;
 pub mod deploy_parameters;
 pub mod dispatch;
@@ -19,6 +20,8 @@ pub mod element_ground;
 pub mod external_services;
 #[cfg(feature = "f1r3lang-ddl")]
 pub mod f1r3lang_ddl;
+#[cfg(feature = "f1r3lang-ddl")]
+pub mod f1r3lang_forks;
 #[cfg(feature = "f1r3lang-ddl")]
 pub mod f1r3lang_ground;
 #[cfg(feature = "f1r3lang-ddl")]
