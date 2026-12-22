@@ -36,9 +36,8 @@ See "On the v6 executor" below.
   order.** When the receive arrives second, the refund of the answer's
   storage goes to no seal and lowers the deploy counter. When the answer
   arrives second, it goes to the seal that is current. With play held to one
-  order and replay to the other, "phlo in all" differs by the refund in
-  most runs. It is a tally and not an asserting test, because the hold is
-  by time and does not hold every run.
+  order and replay to the other, "phlo in all" differs by the refund, every
+  run. These are asserting tests.
 - **Replay does take another arrival order than play.** Seen directly: in a
   racing deploy with the rule on, the side that triggered the COMM on `ack`
   differed between play and replay in 3 of 60 rounds.
@@ -114,38 +113,59 @@ can be held to different orders. The order on play is read from the event
 log and asserted. The meter gates every seal. The storage of the answer
 is 38.
 
+Both processes wait: the one that is to arrive first waits 100 ms and the
+other 500 ms.
+
+### Three asserting tests: the rule off
+
+| Play | Replay | Play, phlo in all | Replay, phlo in all |
+| --- | --- | --- | --- |
+| Receive second | Receive second | 2,906 | 2,906 |
+| Answer second | Answer second | 2,944 | 2,944 |
+| Answer second | Receive second | 2,944 | 2,906 |
+| Receive second | Answer second | 2,906 | 2,944 |
+
+- `the_refund_of_an_answer_goes_to_no_seal_when_the_receive_arrives_second`:
+  the first two rows. The deploy counter and the work of no seal are 38
+  lower, and the work of the seals 38 higher, when the receive arrives
+  second.
+- `play_with_the_answer_second_and_replay_with_the_receive_second_differ_by_the_refund`:
+  the third row.
+- `play_with_the_receive_second_and_replay_with_the_answer_second_differ_by_the_refund`:
+  the fourth row.
+
+The last two are the 88 of `f1r3lang_where_e2e`, made on purpose: one
+program, play and replay held to different orders, and the two totals differ
+by the refund. In all four rows the post-state roots are equal and replay
+uses every recorded event.
+
 ### One asserting test: the rule on
 
 `under_the_left_in_space_rule_of_the_v6_executor_the_order_changes_nothing`.
-The four cases (receive second on both; answer second on both; one on play
-and the other on replay, both ways) give the same deploy counter and the
-same work for each seal on play, the same on replay, and the same "phlo in
-all" on play and replay. It passed in 20 runs of 20.
+The same four rows give the same deploy counter and the same work for each
+seal on play, the same on replay, and the same "phlo in all" on play and
+replay.
 
-### One tally, not run by default: the rule off
+The file passed in 30 runs of 30, and in 5 runs of 5 with eight test
+threads.
 
-`tally_of_the_totals_with_no_left_in_space_rule`, marked `#[ignore]`. Twelve
-rounds of the four cases. One run of it gave:
+### The six odd rounds of the first tally
 
-| Play | Replay | Rounds | Play, phlo in all | Replay, phlo in all |
-| --- | --- | --- | --- | --- |
-| Receive second | Receive second | 12 | 2,906 | 2,906 |
-| Answer second | Answer second | 10 | 2,944 | 2,944 |
-| Answer second | Answer second | 2 | 2,906 | 2,906 or 2,944 |
-| Answer second | Receive second | 11 | 2,944 | 2,906 |
-| Answer second | Receive second | 1 | 2,906 | 2,906 |
-| Receive second | Answer second | 9 | 2,906 | 2,944 |
-| Receive second | Answer second | 3 | 2,906 | 2,906 |
+A first tally, with the process that is to arrive first not waiting at all,
+gave figures of the other order in 6 of 48 rounds. In two of them play had
+the event log of "answer second" and the counter of "receive second".
 
-- 2,944 − 2,906 is 38, the refund.
-- When play and replay are held to different orders, they differ by the
-  refund in 20 of 24 rounds. This is the 88 of `f1r3lang_where_e2e`, made
-  on purpose.
-- It is not an asserting test because 6 of 48 rounds do not give the
-  figures of the order that was held. In two of them play has the event log
-  of "answer second" and the counter of "receive second". **Why was not
-  found.** One thing to look at: whether a system process's answer that
-  comes late is still sent under the deploy's seal.
+- The counter is not read at another moment, and there is no second COMM on
+  `ack`.
+- **The program has two answers of a system process**, each with a storage
+  of 38: the one on `ack` and the one on `go`. A scratch print of the payer
+  of each refund showed which one moved.
+- With no wait, the answer on `go` races the receive on `go`. In the odd
+  rounds the answer on `go` was stored before its receive arrived, so its
+  refund went to no seal. The order on `ack` was the one held.
+- So the odd rounds were CA-33 on the test's own second pair. With a wait
+  of 100 ms on the first process, the tally gave 12 rounds of 12 for each
+  of the four rows.
 
 ## On the v6 executor
 
@@ -333,7 +353,7 @@ On this branch, debug build.
 | Tests | Result |
 | --- | --- |
 | `casper --test mod ca_33`, feature on | 2 passed |
-| `rholang --test ca_33_refund_account_spec` | 1 passed, 1 ignored (the tally); 20 runs of 20 |
+| `rholang --test ca_33_refund_account_spec` | 4 passed; 30 runs of 30 |
 | `rholang --test ca_30_seal_search_accounts_spec` | 1 passed, 2 failed, by design |
 
 Not run for this record: the other `casper` and `rholang` tests, the node.

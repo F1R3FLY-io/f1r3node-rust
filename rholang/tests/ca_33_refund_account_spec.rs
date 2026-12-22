@@ -232,7 +232,8 @@ enum Order {
     AnswerSecond,
 }
 
-const HELD: Duration = Duration::from_millis(400);
+const SHORT: Duration = Duration::from_millis(100);
+const HELD: Duration = Duration::from_millis(500);
 
 fn answers_after(urn: &str, channel: u8, wait: Duration) -> Definition {
     Definition {
@@ -265,8 +266,8 @@ fn answers_after(urn: &str, channel: u8, wait: Duration) -> Definition {
 
 fn held(order: Order) -> Vec<Definition> {
     let (answer, receive) = match order {
-        Order::ReceiveSecond => (Duration::ZERO, HELD),
-        Order::AnswerSecond => (HELD, Duration::ZERO),
+        Order::ReceiveSecond => (SHORT, HELD),
+        Order::AnswerSecond => (HELD, SHORT),
     };
     vec![
         answers_after("test:ca-33:answer", 201, answer),
@@ -315,26 +316,56 @@ async fn under_the_left_in_space_rule_of_the_v6_executor_the_order_changes_nothi
     assert!(seen.iter().all(|figures| *figures == seen[0]), "{seen:?}");
 }
 
+const ANSWER: i64 = 38;
+
+fn of_no_seal(figures: &Figures) -> u64 { figures.booked.get(&Vec::new()).copied().unwrap_or(0) }
+
+fn of_the_seals(figures: &Figures) -> u64 {
+    figures
+        .booked
+        .iter()
+        .filter(|(envelope, _)| !envelope.is_empty())
+        .map(|(_, phlo)| *phlo)
+        .sum()
+}
+
+fn the_refund_is_with_no_seal(receive_second: &Figures, answer_second: &Figures) {
+    assert_eq!(
+        of_no_seal(receive_second) + ANSWER as u64,
+        of_no_seal(answer_second),
+        "the work of no seal"
+    );
+    assert_eq!(
+        receive_second.phlo_in_all + ANSWER as u64,
+        answer_second.phlo_in_all,
+        "phlo in all"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "a tally, not an assertion: without the rule the account follows the order, and the order is not held every time"]
-async fn tally_of_the_totals_with_no_left_in_space_rule() {
-    let mut seen = BTreeMap::new();
-    for _ in 0..12 {
-        for (play, replay) in [
-            (Order::ReceiveSecond, Order::ReceiveSecond),
-            (Order::AnswerSecond, Order::AnswerSecond),
-            (Order::AnswerSecond, Order::ReceiveSecond),
-            (Order::ReceiveSecond, Order::AnswerSecond),
-        ] {
-            let step = one_deploy(play, replay, false).await;
-            let line = format!(
-                "play {play:?}, replay {replay:?}: play counter {} phlo in all {}; replay counter {} phlo in all {}",
-                step.play.counter, step.play.phlo_in_all, step.replay.counter, step.replay.phlo_in_all
-            );
-            *seen.entry(line).or_insert(0usize) += 1;
-        }
+async fn the_refund_of_an_answer_goes_to_no_seal_when_the_receive_arrives_second() {
+    let receive_second = one_deploy(Order::ReceiveSecond, Order::ReceiveSecond, false).await;
+    let answer_second = one_deploy(Order::AnswerSecond, Order::AnswerSecond, false).await;
+    the_refund_is_with_no_seal(&receive_second.play, &answer_second.play);
+    the_refund_is_with_no_seal(&receive_second.replay, &answer_second.replay);
+    assert_eq!(receive_second.play.counter + ANSWER, answer_second.play.counter);
+    assert_eq!(
+        of_the_seals(&receive_second.play),
+        of_the_seals(&answer_second.play) + ANSWER as u64
+    );
+    for step in [&receive_second, &answer_second] {
+        assert_eq!(step.replay.phlo_in_all, step.play.phlo_in_all, "phlo in all");
     }
-    for (line, count) in seen {
-        println!("CA-33 {count} of 12: {line}");
-    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn play_with_the_answer_second_and_replay_with_the_receive_second_differ_by_the_refund() {
+    let step = one_deploy(Order::AnswerSecond, Order::ReceiveSecond, false).await;
+    the_refund_is_with_no_seal(&step.replay, &step.play);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn play_with_the_receive_second_and_replay_with_the_answer_second_differ_by_the_refund() {
+    let step = one_deploy(Order::ReceiveSecond, Order::AnswerSecond, false).await;
+    the_refund_is_with_no_seal(&step.play, &step.replay);
 }
