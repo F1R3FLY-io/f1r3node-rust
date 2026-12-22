@@ -332,6 +332,19 @@ when the value was first sent.
 collection (Session C); the driver's lexer for the new tokens
 (Session B).
 
+### What a variable at an element binds
+
+Each scalar element stands under its cast (`F1r3langInt` over the leaf,
+and so for all fifteen kinds). A variable at an element position binds
+the bare value, not its cast: matched against `[1, 2]`, the `x` of
+`[x, 2]` is the literal `1`, not `F1r3langInt(1)`. The capture is read
+without its position. Writing it back gives the same bytes either way,
+since the cast is dropped in the stored form. This is where the node
+differs from the reference matcher, which binds the cast. (Session R's
+log, `G-1-ground-leaves.md`; run by R, not by me.)
+
+A zipper is not read by the checker (TD-53).
+
 ## 8. Work this implies, in order
 
 1. The scalars, `ground-types.md` parts 1 and 2.

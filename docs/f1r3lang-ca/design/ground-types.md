@@ -47,6 +47,25 @@ Session S's `f1r3lang-ca/G-2-rule-4` at `1bfbfc99e`. Section 12 says what was ru
   manager: the guard's evaluator uses the reducer's comparison through its
   meter trait (Session Q builds it).
 
+- **CA-33, a difference of 88 phlo between play and replay.** A test
+  that installs a theory with a deploy that waits for its answer can
+  fail on "phlo in all on replay, deploy 1": the played total and the
+  replayed total differ by 88. I saw it in `f1r3lang_where_e2e` (4 of 19
+  parallel runs, 0 of 5 run one test at a time); Session R's
+  `expression_guard_fixed_point_spec` installs the same way and can fail
+  the same way. The manager records it as understood (a racing pair in
+  the install; Session Q's account, which I have not read). Not fixed in
+  this tranche. A failure by exactly 88 at that assertion is noted and
+  not chased.
+- **TD-52, what a guard evaluates.** Arithmetic in an expression guard is
+  Int only; on another kind the guard does not hold. A method call in a
+  guard is not evaluated; the guard does not hold. (Session Q's log,
+  `CA-32-guard-comparison.md`; run by Q, not by me.)
+- **TD-53, the zipper.** The checker does not read a zipper. It has no
+  sort and no constructor among the predeclared ones and no term in the
+  stored form; it reaches a term only through a hole at the element
+  sort.
+
 ## 1. The rulings this note is written to
 
 All of 21 December 2026.
