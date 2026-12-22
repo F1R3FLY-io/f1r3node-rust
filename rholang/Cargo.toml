@@ -27,13 +27,13 @@ path = "src/bin/scaling_report.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8b49f09be42a0e29e6a23638a28eec5d5c25eaf6", optional = true }
-mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8b49f09be42a0e29e6a23638a28eec5d5c25eaf6", optional = true }
-mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8b49f09be42a0e29e6a23638a28eec5d5c25eaf6", optional = true }
-mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8b49f09be42a0e29e6a23638a28eec5d5c25eaf6", optional = true }
-mettail-oslf-image = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8b49f09be42a0e29e6a23638a28eec5d5c25eaf6", optional = true }
-mettail-lalr = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8b49f09be42a0e29e6a23638a28eec5d5c25eaf6", optional = true }
-mettail-lalr-driver = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8b49f09be42a0e29e6a23638a28eec5d5c25eaf6", optional = true }
+mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
+mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
+mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
+mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
+mettail-oslf-image = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
+mettail-lalr = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
+mettail-lalr-driver = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "a4927571fdda746599282709fbf7409f21625086", optional = true }
 crypto = { path = "../crypto" }
 models = { path = "../models" }
 rho-pure-eval = { path = "../rho-pure-eval" }
