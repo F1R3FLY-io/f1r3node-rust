@@ -277,6 +277,7 @@ The [API regressions](../../../../casper/tests/api/blocks_response_api_test.rs) 
 | Two validators propose siblings with equal weight | Both insertion orders give the smaller hash. |
 | The other sibling gains a child from a third validator | All three nodes return the child followed by its main parent at depth two. |
 | A shorter branch carries more weight | All three queries select the shorter branch. |
+| Two siblings share the fork-choice floor as their parent | All three depth-one queries select the same sibling with full history or with the floor's parent or grandparent missing. |
 | Competing blocks publish data on the same name | Both listening queries report the same block as `show_main_chain(1)`. Each query reads one body. |
 | The head is available but its parent body is missing | Depth one returns the head. Depth two returns the existing empty error response. |
 | The selected body disappears after a read | `show_main_chain` returns an empty response. The data query reports an error instead of reading a competing branch. |

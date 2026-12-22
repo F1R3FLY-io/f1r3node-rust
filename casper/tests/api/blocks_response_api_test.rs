@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use block_storage::rust::dag::block_dag_key_value_storage::InsertMode;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use block_storage::rust::test::indexed_block_dag_storage::IndexedBlockDagStorage;
 use casper::rust::api::block_api::BlockAPI;
@@ -214,6 +215,76 @@ async fn show_main_chain_prefers_the_heavier_branch_even_when_it_is_shorter() {
     )
     .await
     .is_err());
+}
+
+#[tokio::test]
+async fn show_main_chain_and_listening_queries_agree_across_the_restore_horizon() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 4, ShardOverrides {
+        finalization_rate: Some(0),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    nodes[0].allow_empty_blocks = true;
+    let grandparent = nodes[0].add_block_from_deploys(&[]).await.unwrap();
+    let parent = nodes[0].add_block_from_deploys(&[]).await.unwrap();
+    let floor = nodes[0].add_block_from_deploys(&[]).await.unwrap();
+    for block in [&grandparent, &parent, &floor] {
+        accept_block(&mut nodes[1], block).await;
+    }
+    let light = publish_at_name(&mut nodes[0], 1).await;
+    let heavy = publish_at_name(&mut nodes[1], 2).await;
+    for tip in [&light, &heavy] {
+        assert_eq!(
+            tip.header.parents_hash_list.first(),
+            Some(&floor.block_hash)
+        );
+    }
+    accept_block(&mut nodes[0], &heavy).await;
+
+    for (node, history) in [
+        (&nodes[2], vec![&parent, &floor]),
+        (&nodes[3], vec![&floor]),
+    ] {
+        for block in history {
+            node.block_dag_storage
+                .insert(block, InsertMode::SettledHistory)
+                .unwrap();
+        }
+        for tip in [&light, &heavy] {
+            node.block_store.put(tip.block_hash.clone(), tip).unwrap();
+            node.block_dag_storage
+                .insert(tip, InsertMode::Normal)
+                .unwrap();
+        }
+    }
+
+    for (node, holds_parent, holds_grandparent) in [
+        (&nodes[0], true, true),
+        (&nodes[2], true, false),
+        (&nodes[3], false, false),
+    ] {
+        let dag = node.block_dag_storage.get_representation().unwrap();
+        assert_eq!(
+            dag.lookup(&parent.block_hash).unwrap().is_some(),
+            holds_parent
+        );
+        assert_eq!(
+            dag.lookup(&grandparent.block_hash).unwrap().is_some(),
+            holds_grandparent
+        );
+        for tip in [&light, &heavy] {
+            dag.put_cached_floor(tip.block_hash.clone(), floor.block_hash.clone())
+                .unwrap();
+        }
+        assert!(node.casper.main_chain_tips.lock().await.is_none());
+        assert_main_chain_head(node, &heavy).await;
+        assert_listening_head(node, &heavy).await;
+    }
 }
 
 #[tokio::test]
