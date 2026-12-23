@@ -1,5 +1,5 @@
 name: Promote and Back-merge
-run-name: ${{ inputs.operation == 'backmerge' && 'Back-merge master into dev' || inputs.operation == 'ca-promote' && 'Promote ca-canary to ca-release' || inputs.operation == 'ca-sync' && 'Sync dev into ca-canary' || 'Promote dev to master' }}
+run-name: ${{ github.event_name == 'workflow_run' && 'Tag soaked ca-release' || inputs.operation == 'backmerge' && 'Back-merge master into dev' || inputs.operation == 'ca-promote' && 'Promote ca-canary to ca-release' || inputs.operation == 'ca-sync' && 'Sync dev into ca-canary' || 'Promote dev to master' }}
 
 # The Run workflow button on the Actions tab opens one of four pull requests.
 # The operation input selects it:
@@ -47,6 +47,10 @@ run-name: ${{ inputs.operation == 'backmerge' && 'Back-merge master into dev' ||
 # GitHub shows the button only for a workflow on the default branch (master).
 
 on:
+  workflow_run:
+    workflows: [Merge Recovery Soak]
+    branches: [master]
+    types: [completed]
   workflow_dispatch:
     inputs:
       operation:
@@ -65,14 +69,23 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  statuses: read
 
 concurrency:
-  group: promote-and-backmerge
+  group: ${{ github.event_name == 'workflow_run' && format('tag-ca-release-{0}', github.event.workflow_run.id) || 'promote-and-backmerge' }}
   cancel-in-progress: false
 
 jobs:
   open:
-    name: Open Promotion or Back-merge Pull Request
+    name: ${{ github.event_name == 'workflow_run' && 'Tag Soaked CA Release' || 'Open Promotion or Back-merge Pull Request' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'workflow_dispatch' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.path == '.github/workflows/merge-recovery-soak.yml' &&
+       github.event.workflow_run.display_title == 'Merge Recovery Soak [ca-release]' &&
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: release-credentials
@@ -102,9 +115,20 @@ jobs:
           app-id: ${{ vars.PROMOTION_APP_ID }}
           private-key: ${{ secrets.PROMOTION_APP_PRIVATE_KEY }}
           permission-contents: write
-          permission-pull-requests: write
+          permission-pull-requests: ${{ github.event_name == 'workflow_dispatch' && 'write' || 'read' }}
+
+      - name: Tag the current head after a passing 60-hour soak
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CA_TAG_WRITE_TOKEN: ${{ steps.promotion-token.outputs.token }}
+          CA_TAG_REPOSITORY: ${{ github.repository }}
+          SOAK_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOAK_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: bash .github/scripts/tag-ca-release.sh --auto
 
       - name: Open the pull request
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ steps.promotion-token.outputs.token }}
           OPERATION: ${{ inputs.operation }}

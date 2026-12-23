@@ -56,8 +56,67 @@ pub struct KeyValueBlockStore {
     store_approved_block: Arc<dyn KeyValueStore>,
     approved_block_key: [u8; 1],
     pending: Arc<PendingBlocks>,
+    claimed: Arc<Mutex<HashMap<BlockHash, usize>>>,
     #[cfg(feature = "test-internals")]
     test_body_reads: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Bodies on disk that their holder reads until it drops these claims.
+/// `discard_stored` keeps a claimed body.
+pub struct BodyClaims {
+    store: KeyValueBlockStore,
+    held: Mutex<HashSet<BlockHash>>,
+}
+
+impl BodyClaims {
+    /// Claims `block_hash` and reports whether its body is on disk. A body
+    /// that is not on disk is left unclaimed.
+    pub fn claim_stored(&self, block_hash: &BlockHash) -> Result<bool, KvStoreError> {
+        let newly = self.hold(block_hash);
+        let stored = self.store.disk_contains(block_hash);
+        if !matches!(stored, Ok(true)) && newly {
+            self.release(block_hash);
+        }
+        stored
+    }
+
+    /// Claims `block_hash`, then writes its body.
+    pub fn put(&self, block_hash: BlockHash, block: &BlockMessage) -> Result<(), KvStoreError> {
+        self.hold(&block_hash);
+        self.store.put(block_hash, block)
+    }
+
+    fn hold(&self, block_hash: &BlockHash) -> bool {
+        let mut held = self.held.lock().expect("body claims lock poisoned");
+        if !held.insert(block_hash.clone()) {
+            return false;
+        }
+        *self
+            .store
+            .claimed
+            .lock()
+            .expect("block store claims lock poisoned")
+            .entry(block_hash.clone())
+            .or_insert(0) += 1;
+        true
+    }
+
+    fn release(&self, block_hash: &BlockHash) {
+        self.held
+            .lock()
+            .expect("body claims lock poisoned")
+            .remove(block_hash);
+        self.store.unclaim(block_hash);
+    }
+}
+
+impl Drop for BodyClaims {
+    fn drop(&mut self) {
+        let held = std::mem::take(&mut *self.held.lock().expect("body claims lock poisoned"));
+        for block_hash in held {
+            self.store.unclaim(&block_hash);
+        }
+    }
 }
 
 thread_local! {
@@ -89,8 +148,29 @@ impl KeyValueBlockStore {
             store_approved_block,
             approved_block_key: [42],
             pending: Arc::new(PendingBlocks::new(pending_limits)),
+            claimed: Arc::default(),
             #[cfg(feature = "test-internals")]
             test_body_reads: Arc::default(),
+        }
+    }
+
+    pub fn claims(&self) -> BodyClaims {
+        BodyClaims {
+            store: self.clone(),
+            held: Mutex::default(),
+        }
+    }
+
+    fn unclaim(&self, block_hash: &BlockHash) {
+        let mut claimed = self
+            .claimed
+            .lock()
+            .expect("block store claims lock poisoned");
+        if let Some(count) = claimed.get_mut(block_hash) {
+            *count -= 1;
+            if *count == 0 {
+                claimed.remove(block_hash);
+            }
         }
     }
 
@@ -410,10 +490,17 @@ impl KeyValueBlockStore {
         self.store.delete_if_value(&key, &bytes)
     }
 
-    /// Delete the body stored on disk for `block_hash`, if there is one. The
-    /// delete compares against the bytes just read, so a body rewritten in
-    /// between stays.
+    /// Delete the body stored on disk for `block_hash`, if there is one and no
+    /// `BodyClaims` holds it. The delete compares against the bytes just read,
+    /// so a body rewritten in between stays.
     pub fn discard_stored(&self, block_hash: &BlockHash) -> Result<bool, KvStoreError> {
+        let claimed = self
+            .claimed
+            .lock()
+            .expect("block store claims lock poisoned");
+        if claimed.contains_key(block_hash) {
+            return Ok(false);
+        }
         let key = block_hash.to_vec();
         let Some(bytes) = self.store.get_one(&key)? else {
             return Ok(false);
@@ -2028,6 +2115,62 @@ mod tests {
             .unwrap();
         assert!(bs.discard_copy(&pending).unwrap());
         assert!(!bs.is_pending(&pending.block_hash));
+    }
+
+    #[test]
+    fn a_claimed_body_stays_on_disk_until_its_claims_are_dropped() {
+        let (bs, _disk) = in_mem_store();
+        let stored = models::rust::block_implicits::get_random_block_default();
+        bs.put_block_message(&stored).unwrap();
+
+        let claims = bs.claims();
+        assert!(claims.claim_stored(&stored.block_hash).unwrap());
+        assert!(!bs.discard_stored(&stored.block_hash).unwrap());
+        assert_eq!(bs.get(&stored.block_hash).unwrap(), Some(stored.clone()));
+
+        drop(claims);
+        assert!(bs.discard_stored(&stored.block_hash).unwrap());
+        assert_eq!(bs.get(&stored.block_hash).unwrap(), None);
+    }
+
+    #[test]
+    fn a_body_written_through_claims_is_claimed() {
+        let (bs, _disk) = in_mem_store();
+        let block = models::rust::block_implicits::get_random_block_default();
+        let claims = bs.claims();
+        claims.put(block.block_hash.clone(), &block).unwrap();
+        assert!(!bs.discard_stored(&block.block_hash).unwrap());
+        drop(claims);
+        assert!(bs.discard_stored(&block.block_hash).unwrap());
+    }
+
+    #[test]
+    fn a_body_held_only_in_the_pending_area_is_not_claimed() {
+        let (bs, _disk) = in_mem_store();
+        let pending = models::rust::block_implicits::get_random_block_default();
+        bs.put_pending(&pending, encoded(&pending), PendingClass::Unsolicited)
+            .unwrap();
+        let claims = bs.claims();
+        assert!(!claims.claim_stored(&pending.block_hash).unwrap());
+
+        bs.put_block_message(&pending).unwrap();
+        assert!(bs.discard_stored(&pending.block_hash).unwrap());
+    }
+
+    #[test]
+    fn a_body_stays_claimed_while_any_holder_claims_it() {
+        let (bs, _disk) = in_mem_store();
+        let stored = models::rust::block_implicits::get_random_block_default();
+        bs.put_block_message(&stored).unwrap();
+        let first = bs.claims();
+        let second = bs.claims();
+        assert!(first.claim_stored(&stored.block_hash).unwrap());
+        assert!(second.claim_stored(&stored.block_hash).unwrap());
+
+        drop(first);
+        assert!(!bs.discard_stored(&stored.block_hash).unwrap());
+        drop(second);
+        assert!(bs.discard_stored(&stored.block_hash).unwrap());
     }
 }
 
