@@ -6,11 +6,15 @@ use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use crypto::rust::public_key::PublicKey;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GDeployerId, GUnforgeable, Par};
-use rholang::rust::interpreter::accounting::costs::{searches_cost, Cost};
+use rholang::rust::interpreter::accounting::costs::{parsing_cost, searches_cost, Cost};
 use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::accounting::membrane::{Funding, MembraneMeter};
 use rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord;
 use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
+use rholang::rust::interpreter::compiler::compiler::Compiler;
+use rholang::rust::interpreter::errors::InterpreterError;
+use rholang::rust::interpreter::interpreter::EvaluateResult;
+use rholang::rust::interpreter::reduce::is_elaborated_deployment;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::system_processes::DeployData;
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
@@ -146,6 +150,7 @@ struct Config {
     cell: Option<Cell>,
     csv: bool,
     counts: bool,
+    stages: bool,
 }
 
 fn usage() -> ! {
@@ -156,7 +161,7 @@ fn usage() -> ! {
          [--form one|two-same|two-foreign|compound] [--searches charged|free] \
          [--guard none|true|structural|behavioral|scalar] \
          [--payload number|builtin-term|monoid3|wide31|regex] [--shape distinct|shared] \
-         [--csv] [--counts] [--header]\n\
+         [--csv] [--counts] [--header] [--stages]\n\
          A form other than `one` seals its own terms: it takes --workload a1 and a meter \
          other than legacy.\n\
          --searches free runs as the block executor does, which does not charge for \
@@ -168,7 +173,11 @@ fn usage() -> ! {
          --workload, and --depth is not read.\n\
          --csv prints two rows for each repetition, play and replay. --counts runs the cell \
          once and prints its counters and no time. --header prints the header of the rows \
-         and stops. A cell that does not fire is a row with its refusal and no time."
+         and stops. A cell that does not fire is a row with its refusal and no time.\n\
+         --stages runs the evaluation as its stages, each timed apart: setup (replay: rig and \
+         soft checkpoint), compile (parse and normalize), reduce, after (replay: the search \
+         work). The stage columns of --csv are filled only under --stages. The lock columns \
+         are filled only in a build with the feature scaling-probes."
     );
     std::process::exit(2)
 }
@@ -190,6 +199,7 @@ fn parse() -> Config {
         cell: None,
         csv: false,
         counts: false,
+        stages: false,
     };
     let mut header = false;
     let mut args = std::env::args().skip(1);
@@ -205,6 +215,10 @@ fn parse() -> Config {
             }
             "--header" => {
                 header = true;
+                continue;
+            }
+            "--stages" => {
+                config.stages = true;
                 continue;
             }
             _ => {}
@@ -272,7 +286,9 @@ fn parse() -> Config {
     if header {
         println!(
             "{}",
-            if config.counts {
+            if config.counts && lock_probe::enabled() {
+                COUNTS_LOCKS_HEADER
+            } else if config.counts {
                 COUNTS_HEADER
             } else {
                 CSV_HEADER
@@ -297,7 +313,133 @@ const FIRST_CELL: Cell = Cell {
 };
 
 const CSV_HEADER: &str = "guard,payload,shape,threads,mode,comms,wall_s,comm_per_s,\
-                          comm_per_s_per_thread,decisions,phlo_per_comm,repetition,commit,note";
+                          comm_per_s_per_thread,decisions,phlo_per_comm,repetition,commit,note,\
+                          setup_wall_s,setup_cpu_s,compile_wall_s,compile_cpu_s,reduce_wall_s,\
+                          reduce_cpu_s,after_wall_s,after_cpu_s,cost_state_acq,\
+                          cost_state_contended,cost_state_wait_s,cost_log_acq,cost_log_contended,\
+                          cost_log_wait_s,comm_ledger_acq,comm_ledger_contended,\
+                          comm_ledger_wait_s,event_log_acq,event_log_contended,event_log_wait_s,\
+                          replay_data_acq,replay_data_contended,replay_data_wait_s";
+
+const COUNTS_LOCKS_HEADER: &str = "guard,payload,shape,threads,width,mode,site,acquisitions,\
+                                   contended,acquisitions_per_comm";
+
+#[derive(Clone, Copy, Default)]
+struct Span {
+    wall_ns: u128,
+    cpu_ns: u128,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Stages {
+    setup: Span,
+    compile: Span,
+    reduce: Span,
+    after: Span,
+}
+
+struct Mark {
+    started: Instant,
+    cpu_ns: u128,
+}
+
+impl Mark {
+    fn now() -> Self {
+        Mark {
+            cpu_ns: usage_now().cpu_ns,
+            started: Instant::now(),
+        }
+    }
+
+    fn span(&self) -> Span {
+        Span {
+            wall_ns: self.started.elapsed().as_nanos(),
+            cpu_ns: usage_now().cpu_ns - self.cpu_ns,
+        }
+    }
+}
+
+type Locks = Vec<(&'static str, lock_probe::SiteCounts)>;
+
+fn locks_since(before: &HashMap<&'static str, lock_probe::SiteCounts>) -> Locks {
+    lock_probe::snapshot()
+        .into_iter()
+        .map(|(name, counts)| {
+            let base = before.get(name).copied().unwrap_or_default();
+            (name, lock_probe::SiteCounts {
+                acquisitions: counts.acquisitions - base.acquisitions,
+                contended: counts.contended - base.contended,
+                wait_ns: counts.wait_ns - base.wait_ns,
+            })
+        })
+        .collect()
+}
+
+async fn staged(
+    runtime: &RhoRuntimeImpl,
+    source: &str,
+    env: HashMap<String, Par>,
+    rand: Blake2b512Random,
+    stages: &mut Stages,
+) -> Result<EvaluateResult, InterpreterError> {
+    let initial = Cost::unsafe_max();
+    let mark = Mark::now();
+    let elaboration = if runtime.reducer.take_elaboration() {
+        runtime.reducer.elaboration_origin().await
+    } else {
+        None
+    };
+    runtime.cost.set(initial.clone());
+    runtime.cost.charge(parsing_cost(source))?;
+    let compile = || match elaboration.clone() {
+        Some(origin) => Compiler::source_to_adt_elaborated(source, env, origin),
+        None => Compiler::source_to_adt_with_normalizer_env(source, env),
+    };
+    #[cfg(feature = "f1r3lang-ddl")]
+    let compiled = {
+        use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
+        use rholang::rust::interpreter::compiler::theory_check::{
+            self, InstalledTheories, TheoryContext, TheoryLookup,
+        };
+        let context = runtime.reducer.space.hot_store().map(|store| {
+            let cost = runtime.cost.clone();
+            let lookup: Arc<dyn TheoryLookup> = Arc::new(InstalledTheories(HotStoreCells(store)));
+            TheoryContext {
+                lookup,
+                charge: Arc::new(move |body: &str| cost.charge(parsing_cost(body))),
+                allowance_per_byte: theory_check::CONVERSION_ALLOWANCE_PER_BYTE,
+            }
+        });
+        theory_check::within(context, compile)
+    };
+    #[cfg(not(feature = "f1r3lang-ddl"))]
+    let compiled = compile();
+    stages.compile = mark.span();
+    let parsed = compiled?;
+    if let Some(origin) = &elaboration {
+        if !is_elaborated_deployment(&parsed, origin) {
+            return Err(InterpreterError::ReduceError(
+                "a user deployment reaches the reducer only in its elaborated form".to_string(),
+            ));
+        }
+    }
+    let mark = Mark::now();
+    let reduced = runtime.reducer.inj(parsed, rand).await;
+    stages.reduce = mark.span();
+    reduced?;
+    let mark = Mark::now();
+    let charged = initial - runtime.cost.get();
+    let cost = Cost::create(
+        charged.value.saturating_sub(runtime.cost.credits()),
+        charged.operation,
+    );
+    stages.after = mark.span();
+    Ok(EvaluateResult {
+        cost,
+        errors: Vec::new(),
+        mergeable: HashMap::new(),
+    })
+}
 
 const COUNTS_HEADER: &str = "guard,payload,shape,threads,width,measurable,comms,decisions,events,\
                              phlo,phlo_per_comm,cells,surfaces,work_phlo,note";
@@ -332,8 +474,35 @@ fn csv_rows(config: &Config, cell: &Cell, repetition: usize, run: Result<&Measur
                 };
                 let seconds = wall_ns as f64 / 1e9;
                 let rate = measured.comms as f64 / seconds;
+                let (stages, locks) = if mode == "play" {
+                    (&measured.play_stages, &measured.play_locks)
+                } else {
+                    (&measured.replay_stages, &measured.replay_locks)
+                };
+                let spans = [stages.setup, stages.compile, stages.reduce, stages.after]
+                    .iter()
+                    .map(|span| {
+                        if config.stages {
+                            format!(",{},{}", span.wall_ns as f64 / 1e9, span.cpu_ns as f64 / 1e9)
+                        } else {
+                            ",,".to_string()
+                        }
+                    })
+                    .collect::<String>();
+                let sites = lock_probe::SITES
+                    .iter()
+                    .map(|(_, name)| match locks.iter().find(|(site, _)| site == name) {
+                        Some((_, counts)) => format!(
+                            ",{},{},{}",
+                            counts.acquisitions,
+                            counts.contended,
+                            counts.wait_ns as f64 / 1e9
+                        ),
+                        None => ",,,".to_string(),
+                    })
+                    .collect::<String>();
                 println!(
-                    "{lead},{},{seconds},{rate},{},{},{},{repetition},{commit},",
+                    "{lead},{},{seconds},{rate},{},{},{},{repetition},{commit},{spans}{sites}",
                     measured.comms,
                     rate / config.threads as f64,
                     measured.decisions,
@@ -341,6 +510,27 @@ fn csv_rows(config: &Config, cell: &Cell, repetition: usize, run: Result<&Measur
                 );
             }
             Err(note) => println!("{lead},,,,,,,,{commit},{}", quoted(note)),
+        }
+    }
+}
+
+fn counts_locks(config: &Config, cell: &Cell, measured: &Measured) {
+    for (mode, locks) in [
+        ("play", &measured.play_locks),
+        ("replay", &measured.replay_locks),
+    ] {
+        for (site, counts) in locks {
+            println!(
+                "{},{},{},{},{},{mode},{site},{},{},{}",
+                cell.guard.id(),
+                cell.payload.id(),
+                cell.shape.id(),
+                config.threads,
+                config.width,
+                counts.acquisitions,
+                counts.contended,
+                counts.acquisitions as f64 / measured.comms.max(1) as f64,
+            );
         }
     }
 }
@@ -497,6 +687,10 @@ struct Measured {
     decisions: u64,
     play_wall_ns: u128,
     replay_wall_ns: u128,
+    play_stages: Stages,
+    replay_stages: Stages,
+    play_locks: Locks,
+    replay_locks: Locks,
     events: usize,
     phlo: i64,
     tally: Tally,
@@ -533,11 +727,18 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
     let before_locks = probes();
     let before = usage_now();
     let started = Instant::now();
-    let played = play
-        .evaluate(source, Cost::unsafe_max(), env.clone(), rand.clone())
-        .await;
+    let mut play_stages = Stages::default();
+    let mut replay_stages = Stages::default();
+    let played = if config.stages {
+        staged(&play, source, env.clone(), rand.clone(), &mut play_stages).await
+    } else {
+        play.evaluate(source, Cost::unsafe_max(), env.clone(), rand.clone())
+            .await
+    };
     let mut wall_ns = started.elapsed().as_nanos();
     let play_wall_ns = wall_ns;
+    let play_locks = locks_since(&before_locks);
+    let mut replay_locks = Locks::new();
     let mut replay_wall_ns = 0u128;
     let mut after = usage_now();
     let mut after_locks = probes();
@@ -612,13 +813,20 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
         let replay_before = usage_now();
         let replay_started = Instant::now();
         let term_log = 0..log.len();
+        let setup = Mark::now();
         if let Err(error) = replay.rig(log).await {
             invalid = Some(format!("rig failed: {error:?}"));
         } else {
             let pre_state = replay.create_soft_checkpoint().await;
+            replay_stages.setup = setup.span();
             let eval_started = Instant::now();
-            let mut replayed = replay.evaluate(source, Cost::unsafe_max(), env, rand).await;
+            let mut replayed = if config.stages {
+                staged(&replay, source, env, rand, &mut replay_stages).await
+            } else {
+                replay.evaluate(source, Cost::unsafe_max(), env, rand).await
+            };
             replay_eval_ns = eval_started.elapsed().as_nanos();
+            let search = Mark::now();
             if let Ok(result) = &mut replayed {
                 if result.pays_for_search() && !config.free_searches {
                     match replay.search_work(&pre_state, term_log).await {
@@ -631,8 +839,12 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
                     }
                 }
             }
+            let search = search.span();
+            replay_stages.after.wall_ns += search.wall_ns;
+            replay_stages.after.cpu_ns += search.cpu_ns;
             let replay_wall = replay_started.elapsed().as_nanos();
             replay_wall_ns = replay_wall;
+            replay_locks = locks_since(&replay_before_locks);
             let replay_after = usage_now();
             let replay_after_locks = probes();
             match &replayed {
@@ -698,6 +910,10 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
         decisions,
         play_wall_ns,
         replay_wall_ns,
+        play_stages,
+        replay_stages,
+        play_locks,
+        replay_locks,
         events,
         phlo,
         tally,
@@ -766,7 +982,11 @@ fn main() {
             .expect("a repetition");
             if let Some(cell) = &config.cell {
                 if config.counts {
-                    counts_row(&config, cell, Ok(&measured));
+                    if lock_probe::enabled() && measured.invalid.is_none() {
+                        counts_locks(&config, cell, &measured);
+                    } else {
+                        counts_row(&config, cell, Ok(&measured));
+                    }
                     continue;
                 }
                 if config.csv {
@@ -851,5 +1071,6 @@ fn config_copy(config: &Config) -> Config {
         cell: config.cell,
         csv: config.csv,
         counts: config.counts,
+        stages: config.stages,
     }
 }
