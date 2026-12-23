@@ -329,7 +329,11 @@ const CSV_HEADER: &str = "guard,payload,shape,threads,mode,comms,wall_s,comm_per
                           cost_state_contended,cost_state_wait_s,cost_log_acq,cost_log_contended,\
                           cost_log_wait_s,comm_ledger_acq,comm_ledger_contended,\
                           comm_ledger_wait_s,event_log_acq,event_log_contended,event_log_wait_s,\
-                          replay_data_acq,replay_data_contended,replay_data_wait_s";
+                          replay_data_acq,replay_data_contended,replay_data_wait_s,\
+                          parse_wall_s,parse_cpu_s,sort_check_wall_s,sort_check_cpu_s,\
+                          elaborate_wall_s,elaborate_cpu_s,normalize_wall_s,normalize_cpu_s,\
+                          par_sort_wall_s,par_sort_cpu_s,theory_lookup_wall_s,theory_lookups,\
+                          typed_terms,typed_term_bytes,parser_table_builds";
 
 const COUNTS_LOCKS_HEADER: &str = "guard,payload,shape,threads,width,mode,site,acquisitions,\
                                    contended,acquisitions_per_comm";
@@ -346,6 +350,22 @@ struct Stages {
     compile: Span,
     reduce: Span,
     after: Span,
+    detail: CompileDetail,
+}
+
+#[derive(Clone, Copy, Default)]
+struct CompileDetail {
+    parse: Span,
+    sort_check: Span,
+    elaborate: Span,
+    normalize: Span,
+    par_sort: Span,
+    lookup_wall_ns: u128,
+    lookups: u64,
+    typed_terms: u64,
+    typed_term_bytes: u64,
+    table_builds: u64,
+    split: bool,
 }
 
 struct Mark {
@@ -385,10 +405,206 @@ fn locks_since(before: &HashMap<&'static str, lock_probe::SiteCounts>) -> Locks 
         .collect()
 }
 
+#[cfg(feature = "f1r3lang-ddl")]
+mod split {
+    use std::collections::{HashMap, HashSet};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::Instant;
+
+    use models::rhoapi::{Par, SealOrigin};
+    use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
+    use models::rust::rholang::sorter::sortable::Sortable;
+    use rholang::rust::interpreter::accounting::_cost;
+    use rholang::rust::interpreter::accounting::costs::parsing_cost;
+    use rholang::rust::interpreter::compiler::compiler::elaboration_of;
+    use rholang::rust::interpreter::compiler::exports::ProcVisitInputs;
+    use rholang::rust::interpreter::compiler::normalize::normalize_ann_proc;
+    use rholang::rust::interpreter::compiler::normalizer::cost_accounting::elaborate;
+    use rholang::rust::interpreter::compiler::theory_check::{
+        self, InstalledTheories, TheoryContext, TheoryLookup, WhereParts,
+    };
+    use rholang::rust::interpreter::compiler::sort_check;
+    use rholang::rust::interpreter::errors::InterpreterError;
+    use rholang::rust::interpreter::f1r3lang_ddl::InstalledTheory;
+    use rholang::rust::interpreter::f1r3lang_holes::SortOrder;
+
+    use super::{CompileDetail, Mark};
+
+    #[derive(Default)]
+    struct Seen {
+        wall_ns: u128,
+        lookups: u64,
+        terms: u64,
+        bytes: u64,
+        builds: u64,
+    }
+
+    fn images() -> &'static Mutex<HashSet<usize>> {
+        static IMAGES: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+        IMAGES.get_or_init(Default::default)
+    }
+
+    struct Probed {
+        inner: InstalledTheories,
+        seen: Arc<Mutex<Seen>>,
+    }
+
+    impl Probed {
+        fn note(&self, started: Instant, image: Option<&Arc<InstalledTheory>>) {
+            let wall_ns = started.elapsed().as_nanos();
+            let built = image.is_some_and(|image| {
+                images()
+                    .lock()
+                    .expect("the images seen")
+                    .insert(Arc::as_ptr(image) as usize)
+            });
+            let mut seen = self.seen.lock().expect("the lookups seen");
+            seen.wall_ns += wall_ns;
+            seen.lookups += 1;
+            seen.builds += built as u64;
+        }
+    }
+
+    impl TheoryLookup for Probed {
+        fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
+            let started = Instant::now();
+            let found = self.inner.theory(name);
+            self.note(started, found.as_ref().ok().and_then(Option::as_ref));
+            found
+        }
+
+        fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String> {
+            let started = Instant::now();
+            let found = self.inner.sort_order(name);
+            self.note(started, None);
+            found
+        }
+
+        fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
+            let started = Instant::now();
+            let found = self.inner.where_parts(name);
+            self.note(
+                started,
+                found
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .map(|parts| &parts.parser),
+            );
+            found
+        }
+    }
+
+    pub fn compile(
+        lookup: Option<InstalledTheories>,
+        cost: _cost,
+        source: &str,
+        env: HashMap<String, Par>,
+        origin: Option<SealOrigin>,
+        detail: &mut CompileDetail,
+    ) -> Result<Par, InterpreterError> {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let context = lookup.map(|inner| {
+            let lookup: Arc<dyn TheoryLookup> = Arc::new(Probed {
+                inner,
+                seen: seen.clone(),
+            });
+            let counted = seen.clone();
+            TheoryContext {
+                lookup,
+                charge: Arc::new(move |body: &str| {
+                    let mut seen = counted.lock().expect("the terms seen");
+                    seen.terms += 1;
+                    seen.bytes += body.len() as u64;
+                    drop(seen);
+                    cost.charge(parsing_cost(body))
+                }),
+                allowance_per_byte: theory_check::CONVERSION_ALLOWANCE_PER_BYTE,
+            }
+        });
+        let elaboration = match origin {
+            Some(origin) => {
+                let deployer = env.get("rho:system:deployerId").cloned().ok_or_else(|| {
+                    InterpreterError::NormalizerError(
+                        "elaboration needs the deployer's identity in the normalizer environment"
+                            .to_string(),
+                    )
+                })?;
+                Some(elaboration_of(origin, deployer, true))
+            }
+            None => None,
+        };
+        let compiled = theory_check::within(context, || {
+            elaborate::within(elaboration, || {
+                let mark = Mark::now();
+                let parser = rholang_parser::RholangParser::new();
+                let parsed = parser.parse(source);
+                detail.parse = mark.span();
+                let procs = match parsed {
+                    validated::Validated::Good(procs) => procs,
+                    validated::Validated::Fail(failures) => {
+                        return Err(InterpreterError::ParserError(format!(
+                            "Parse failed: {} failures",
+                            failures.len()
+                        )))
+                    }
+                };
+                if procs.len() != 1 {
+                    return Err(InterpreterError::ParserError(format!(
+                        "Expected single process, got {}",
+                        procs.len()
+                    )));
+                }
+                let proc = procs.into_iter().next().expect("one process");
+                let mark = Mark::now();
+                let notes = sort_check::check_noting(&proc);
+                detail.sort_check = mark.span();
+                let notes = notes?;
+                let mark = Mark::now();
+                let proc = if elaborate::current().is_some_and(|e| e.pass) {
+                    elaborate::elaborate(proc, &parser)?
+                } else {
+                    proc
+                };
+                detail.elaborate = mark.span();
+                sort_check::with_notes(notes, true, || {
+                    theory_check::with_source(source, || {
+                        let mark = Mark::now();
+                        let normalized =
+                            normalize_ann_proc(&proc, ProcVisitInputs::new(), &env, &parser);
+                        detail.normalize = mark.span();
+                        let normalized = normalized?;
+                        if normalized.free_map.count() > 0 {
+                            return Err(InterpreterError::NormalizerError(
+                                "the term has free variables, wildcards or connectives at the \
+                                 top level"
+                                    .to_string(),
+                            ));
+                        }
+                        let mark = Mark::now();
+                        let sorted = ParSortMatcher::sort_match(&normalized.par).term;
+                        detail.par_sort = mark.span();
+                        Ok(sorted)
+                    })
+                })
+            })
+        });
+        let seen = seen.lock().expect("the lookups seen");
+        detail.lookup_wall_ns = seen.wall_ns;
+        detail.lookups = seen.lookups;
+        detail.typed_terms = seen.terms;
+        detail.typed_term_bytes = seen.bytes;
+        detail.table_builds = seen.builds;
+        detail.split = true;
+        compiled
+    }
+}
+
 async fn compiled(
     runtime: &RhoRuntimeImpl,
     source: &str,
     env: HashMap<String, Par>,
+    detail: Option<&mut CompileDetail>,
 ) -> Result<Par, InterpreterError> {
     let elaboration = if runtime.reducer.take_elaboration() {
         runtime.reducer.elaboration_origin().await
@@ -397,6 +613,35 @@ async fn compiled(
     };
     runtime.cost.set(Cost::unsafe_max());
     runtime.cost.charge(parsing_cost(source))?;
+    #[cfg(feature = "f1r3lang-ddl")]
+    if let Some(detail) = detail {
+        use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
+        use rholang::rust::interpreter::compiler::theory_check::InstalledTheories;
+        let lookup = runtime
+            .reducer
+            .space
+            .hot_store()
+            .map(|store| InstalledTheories(HotStoreCells(store)));
+        let parsed = split::compile(
+            lookup,
+            runtime.cost.clone(),
+            source,
+            env,
+            elaboration.clone(),
+            detail,
+        )?;
+        if let Some(origin) = &elaboration {
+            if !is_elaborated_deployment(&parsed, origin) {
+                return Err(InterpreterError::ReduceError(
+                    "a user deployment reaches the reducer only in its elaborated form"
+                        .to_string(),
+                ));
+            }
+        }
+        return Ok(parsed);
+    }
+    #[cfg(not(feature = "f1r3lang-ddl"))]
+    let _ = detail;
     let compile = || match elaboration.clone() {
         Some(origin) => Compiler::source_to_adt_elaborated(source, env, origin),
         None => Compiler::source_to_adt_with_normalizer_env(source, env),
@@ -431,6 +676,54 @@ async fn compiled(
     Ok(parsed)
 }
 
+#[cfg(feature = "f1r3lang-ddl")]
+async fn same_compile(
+    runtime: &RhoRuntimeImpl,
+    source: &str,
+    env: HashMap<String, Par>,
+) -> Result<(), String> {
+    use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
+    use rholang::rust::interpreter::compiler::theory_check::{
+        self, InstalledTheories, TheoryContext, TheoryLookup,
+    };
+    let origin = runtime.reducer.elaboration_origin().await;
+    let lookup = || {
+        runtime
+            .reducer
+            .space
+            .hot_store()
+            .map(|store| InstalledTheories(HotStoreCells(store)))
+    };
+    let by_stages = split::compile(
+        lookup(),
+        runtime.cost.clone(),
+        source,
+        env.clone(),
+        origin.clone(),
+        &mut CompileDetail::default(),
+    )
+    .map_err(|error| format!("the split compile failed: {error}"))?;
+    let context = lookup().map(|inner| {
+        let cost = runtime.cost.clone();
+        let lookup: Arc<dyn TheoryLookup> = Arc::new(inner);
+        TheoryContext {
+            lookup,
+            charge: Arc::new(move |body: &str| cost.charge(parsing_cost(body))),
+            allowance_per_byte: theory_check::CONVERSION_ALLOWANCE_PER_BYTE,
+        }
+    });
+    let whole = theory_check::within(context, || match origin {
+        Some(origin) => Compiler::source_to_adt_elaborated(source, env, origin),
+        None => Compiler::source_to_adt_with_normalizer_env(source, env),
+    })
+    .map_err(|error| format!("the compiler failed: {error}"))?;
+    if by_stages == whole {
+        Ok(())
+    } else {
+        Err("the split compile and the compiler give different terms".to_string())
+    }
+}
+
 async fn staged(
     runtime: &RhoRuntimeImpl,
     source: &str,
@@ -440,7 +733,7 @@ async fn staged(
 ) -> Result<EvaluateResult, InterpreterError> {
     let initial = Cost::unsafe_max();
     let mark = Mark::now();
-    let compiled = compiled(runtime, source, env).await;
+    let compiled = compiled(runtime, source, env, Some(&mut stages.detail)).await;
     stages.compile = mark.span();
     let parsed = compiled?;
     let mark = Mark::now();
@@ -516,7 +809,7 @@ async fn reduce_loop(
                 term.clone()
             }
             None => {
-                let term = compiled(&play, source, env.clone())
+                let term = compiled(&play, source, env.clone(), None)
                     .await
                     .map_err(|error| format!("compile failed: {error}"))?;
                 parsed = Some(term.clone());
@@ -604,8 +897,34 @@ fn csv_rows(config: &Config, cell: &Cell, repetition: usize, run: Result<&Measur
                         None => ",,,".to_string(),
                     })
                     .collect::<String>();
+                let detail = &stages.detail;
+                let detail = if config.stages && detail.split {
+                    let spans = [
+                        detail.parse,
+                        detail.sort_check,
+                        detail.elaborate,
+                        detail.normalize,
+                        detail.par_sort,
+                    ]
+                    .iter()
+                    .map(|span| {
+                        format!(",{},{}", span.wall_ns as f64 / 1e9, span.cpu_ns as f64 / 1e9)
+                    })
+                    .collect::<String>();
+                    format!(
+                        "{spans},{},{},{},{},{}",
+                        detail.lookup_wall_ns as f64 / 1e9,
+                        detail.lookups,
+                        detail.typed_terms,
+                        detail.typed_term_bytes,
+                        detail.table_builds
+                    )
+                } else {
+                    ",".repeat(15)
+                };
                 println!(
-                    "{lead},{},{seconds},{rate},{},{},{},{repetition},{commit},{spans}{sites}",
+                    "{lead},{},{seconds},{rate},{},{},{},{repetition},{commit},\
+                     {spans}{sites}{detail}",
                     measured.comms,
                     rate / config.threads as f64,
                     measured.decisions,
@@ -924,9 +1243,9 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
             replay_stages.setup = setup.span();
             let eval_started = Instant::now();
             let mut replayed = if config.stages {
-                staged(&replay, source, env, rand, &mut replay_stages).await
+                staged(&replay, source, env.clone(), rand, &mut replay_stages).await
             } else {
-                replay.evaluate(source, Cost::unsafe_max(), env, rand).await
+                replay.evaluate(source, Cost::unsafe_max(), env.clone(), rand).await
             };
             replay_eval_ns = eval_started.elapsed().as_nanos();
             let search = Mark::now();
@@ -1003,6 +1322,11 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
             )
         })
         .collect();
+
+    #[cfg(feature = "f1r3lang-ddl")]
+    if config.stages && invalid.is_none() {
+        invalid = same_compile(&play, source, env).await.err();
+    }
 
     Measured {
         wall_ns,
