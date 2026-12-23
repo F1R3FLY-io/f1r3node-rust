@@ -55,14 +55,20 @@ resume_from = release_trigger.dig("workflow_run", "workflows").to_a.sort
 fail_if(resume_from != ["Full OCI Validation", "Merge Recovery Soak", "Slashing test suite"], "release promotion must resume from exactly the three gate workflows")
 fail_if(release_trigger.dig("workflow_dispatch", "inputs", "candidate_tag", "required") != true, "release promotion dispatch must require candidate_tag")
 fail_if(release["permissions"] != {}, "release promotion must default to no permissions")
-fail_if(release.fetch("jobs").keys != ["gates", "promote"], "release promotion must contain the gates and promote jobs only")
+fail_if(release.fetch("jobs").keys != ["gates", "publish_rc", "promote"], "unexpected promotion jobs")
 gates = release.dig("jobs", "gates")
+rc = release.dig("jobs", "publish_rc")
 promote = release.dig("jobs", "promote")
 fail_if(gates["permissions"] != {"actions" => "read", "contents" => "read"}, "gates job must be read-only")
 fail_if(gates.key?("environment"), "gates job cannot use a protected environment")
 fail_if(promote["environment"] != "release-credentials", "promote job must use the release-credentials environment")
-fail_if(promote["needs"] != "gates", "promote job must depend on the gates job")
-fail_if(promote["if"].to_s != "needs.gates.outputs.promotable == 'true'", "promote job must run only on a promotable verdict")
+fail_if(rc["needs"] != "gates" || rc["if"] != "needs.gates.outputs.rc != '' && github.ref == 'refs/heads/master'", "RC publication needs a verified master plan")
+fail_if(rc["environment"] != "release-credentials" || rc["permissions"] != {"contents" => "write"}, "RC publication must use protected release credentials")
+rc_plan = gates.fetch("steps").find { |s| s["id"] == "rc" }
+fail_if(rc_plan["if"] != "steps.candidate.outputs.candidate_tag != ''", "every candidate resume must plan RC publication")
+fail_if(promote["needs"] != ["gates", "publish_rc"], "promotion must wait for RC publication")
+expected_gate = "!cancelled() && needs.gates.result == 'success' && needs.gates.outputs.promotable == 'true' && needs.publish_rc.result == 'success'"
+fail_if(promote["if"].to_s.strip != expected_gate, "stable promotion requires all gates and successful RC publication")
 fail_if(promote.dig("permissions", "contents") != "write", "promote job needs contents: write at the job level")
 fail_if(promote.dig("permissions", "pull-requests") != "write", "promote job needs pull-requests: write for the next-version pull request")
 fail_if(promote.dig("permissions", "actions"), "promote job must not read Actions; the gates job supplies the evaluation")
@@ -83,7 +89,7 @@ fail_if(release_text.include?("--prerelease"), "release promotion must create a 
 fail_if(!release_text.include?("release-gates.sh evaluate"), "release promotion must evaluate gates with release-gates.sh")
 fail_if(!release_text.include?("promote-release.sh plan"), "release promotion must execute a promote-release.sh plan")
 fail_if(!release_text.include?("promote-release.sh verify-binaries"), "release promotion must verify candidate binaries before publishing")
-gates_text = release_text[/  gates:.*?\n  promote:/m].to_s
+gates_text = release_text[/  gates:.*?\n  publish_rc:/m].to_s
 fail_if(gates_text.match?(/secrets\.(?!GITHUB_TOKEN)/), "gates job may use only the GITHUB_TOKEN")
 fail_if(gates_text.match?(/docker login|gh release create|git push|refs\/tags.*-f sha/), "gates job must not publish")
 generate = evidence.dig("jobs", "generate")
@@ -207,7 +213,13 @@ promote_flow = YAML.load_file("#{File.dirname(ci_path)}/promote-and-backmerge.ym
           "#{workflow.fetch("name")} must show the master branch instruction on its first input (#{field})")
 end
 fail_if(trigger(promote_flow).dig("workflow_dispatch", "inputs", "operation", "options") != %w[promote backmerge ca-promote ca-sync], "Promote and Back-merge must offer promote, backmerge, ca-promote, and ca-sync")
+fail_if(trigger(promote_flow)["workflow_run"] != {"branches"=>["master"], "workflows"=>["Merge Recovery Soak"], "types"=>["completed"]}, "CA tags must follow master soak completions")
+guard = promote_flow.dig("jobs", "open", "if")
+fail_if(!guard.include?("Merge Recovery Soak [ca-release]") || !guard.include?("conclusion == 'success'") || !guard.include?("head_repository.full_name == github.repository"), "CA tags require a passing CA soak from this repository")
+tag = promote_flow.dig("jobs", "open", "steps").find { |s| s["run"].to_s.include?("tag-ca-release.sh --auto") }
+fail_if(tag["if"] != "github.event_name == 'workflow_run'" || tag.dig("env", "CA_TAG_WRITE_TOKEN") != '${{ steps.promotion-token.outputs.token }}', "CA tag CI requires the promotion app after the soak")
 open_step = promote_flow.dig("jobs", "open", "steps").to_a.find { |step| step["name"] == "Open the pull request" }
+fail_if(open_step["if"] != "github.event_name == 'workflow_dispatch'", "a completed soak must never open a promotion pull request")
 fail_if(open_step.nil? || open_step["run"].to_s !~ /ca-sync\)\s*\n\s*BACKMERGE_SOURCE=dev BACKMERGE_TARGET=ca-canary \\\n.*open-backmerge-pr\.sh/m, "The ca-sync operation must open a dev -> ca-canary sync with open-backmerge-pr.sh")
 fail_if(ci_trigger.dig("workflow_dispatch", "inputs", "target_sha", "default") != "", "CI dispatch must accept an optional exact target SHA")
 fail_if(ci_trigger.dig("workflow_dispatch", "inputs", "top_pull_request", "default") != "", "CI dispatch must accept an optional top pull request")
