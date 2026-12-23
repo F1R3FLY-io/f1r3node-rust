@@ -413,7 +413,7 @@
       ] },
     { slug: "ca-overhead", title: "Cost accounting overhead", glossary: "cost-accounting-overhead",
       unit: "µs for each envelope · mean of each monitor snapshot",
-      fmt: v => v.toFixed(1),
+      fmt: v => v.toFixed(1), legendUnit: "µs",
       series: [
         { name: "envelope p95", path: ["passive", "tracked_metrics", "ca_envelope_mean_us", "p95"], c: 0 },
         { name: "seal attribution p95", path: ["passive", "tracked_metrics", "ca_seal_attribution_mean_us", "p95"], c: 1 },
@@ -462,12 +462,10 @@
 
   function applySeriesFromLocation() {
     const tab = document.getElementById("tab-" + selectedSeriesFromLocation());
-    if (tab) {
-      tab.checked = true;
-    } else {
-      document.getElementById("tab-weekend").checked = true;
+    if (!tab) {
       history.replaceState(null, "", seriesURL("weekend", location.hash.replace(/^#chart-ca-release-/, "#chart-weekend-")));
     }
+    (tab ?? document.getElementById("tab-weekend")).checked = true;
   }
 
   applySeriesFromLocation();
@@ -647,7 +645,9 @@
     fig.appendChild(caption);
   }
 
-  function appendChartImage(fig, src, theme, alt, keepReadings) {
+  function appendChartImage(fig, def, seriesKey, theme) {
+    const src = `data/chart-${def.slug}-${seriesKey}-${theme}.svg`;
+    const alt = `${def.title} chart`;
     const link = element("a", `chart-image-link chart-${theme}-link`);
     link.href = src;
     link.target = "_blank";
@@ -657,7 +657,7 @@
     image.alt = alt;
     image.src = src;
     image.addEventListener("error", () => {
-      if (keepReadings) link.remove();
+      if (def.slug.startsWith("ca-")) link.remove();
       else fig.style.display = "none";
     });
     link.appendChild(image);
@@ -761,27 +761,24 @@
       const wrap = element("div", "table-wrap");
       const table = element("table");
       table.setAttribute("aria-label", "COMM events by logical CPU during " + phase);
-      const head = table.createTHead().insertRow();
-      head.append(element("th", "", "Logical CPU"), ...nodes.map(n => element("th", "num", n)));
-      const body = table.createTBody();
-      const peak = Math.max(1, ...data.map(d => Math.max(...Object.values(d.per_cpu))));
-      for (const cpu of cpus) {
-        const row = body.insertRow();
-        row.append(element("th", "", cpu));
+      table.createTHead().insertRow().append(element("th", "", "Logical CPU"), ...nodes.map(n => element("th", "num", n)));
+      const addRow = (section, label, read, peak) => {
+        const row = section.insertRow();
+        row.append(element("th", "", label));
         for (const d of data) {
-          const count = d.per_cpu[cpu] ?? 0;
-          const cell = element("td", "num", count.toLocaleString());
-          cell.style.setProperty("--intensity", (42 * count / peak) + "%");
+          const value = read(d);
+          const cell = element("td", "num", value?.toLocaleString() ?? "—");
+          if (peak) cell.style.setProperty("--intensity", (42 * value / peak) + "%");
           row.append(cell);
         }
-      }
+      };
+      const body = table.createTBody();
+      const peak = Math.max(1, ...data.map(d => Math.max(...Object.values(d.per_cpu))));
+      for (const cpu of cpus) addRow(body, cpu, d => d.per_cpu[cpu] ?? 0, peak);
       const foot = table.createTFoot();
-      for (const [label, key] of [["Events", "events"], ["Events/s", "events_per_second"],
-                                 ["Events/node CPU-s", "events_per_cpu_second"]]) {
-        const row = foot.insertRow();
-        row.append(element("th", "", label));
-        for (const d of data) row.append(element("td", "num", d[key]?.toLocaleString() ?? "—"));
-      }
+      addRow(foot, "Events", d => d.events);
+      addRow(foot, "Events/s", d => d.events_per_second);
+      addRow(foot, "Events/node CPU-s", d => d.events_per_cpu_second);
       wrap.append(table);
       fig.append(wrap);
       container.append(fig);
@@ -838,15 +835,15 @@
         scale.append(element("i", "swatch swatch-cell heat-cpu-ramp"), "0% → hot");
         legend.append(scale,
           element("span", "unit", "cell = one core · labelled ≥ 100% (a full core)"));
-      } else if (seriesData.length > 1 || def.slug === "ca-overhead") {
+      } else if (seriesData.length > 1 || def.legendUnit) {
         for (const series of seriesData) {
           const item = element("span");
           const swatch = element("i", "swatch");
           swatch.style.background = S[series.c];
           item.append(swatch, series.name);
-          if (def.slug === "ca-overhead") {
+          if (def.legendUnit) {
             const value = series.values.findLast(v => v !== null);
-            item.append(" · latest " + def.fmt(value) + " µs");
+            item.append(` · latest ${def.fmt(value)} ${def.legendUnit}`);
           }
           legend.appendChild(item);
         }
@@ -855,16 +852,11 @@
       // the caption, so the current state reads at a glance. Multi-series
       // charts leave it to the legend and the table — one number per caption
       // would misattribute; one per series is clutter.
-      const latest = seriesData.length === 1 && def.slug !== "ca-overhead"
-        ? seriesData[0].values.reduce((acc, v) => v !== null ? v : acc, null)
-        : null;
+      const latest = seriesData.length === 1 && !def.legendUnit ? all.at(-1) : null;
       renderCaption(fig, seriesKey, def.slug, def.title, unit,
         latest !== null ? def.fmt(latest) : "", def.glossary);
       if (legend.childElementCount > 0) fig.appendChild(legend);
-      const alt = `${def.title} chart`;
-      const keepReadings = def.slug.startsWith("ca-");
-      appendChartImage(fig, `data/chart-${def.slug}-${seriesKey}-light.svg`, "light", alt, keepReadings);
-      appendChartImage(fig, `data/chart-${def.slug}-${seriesKey}-dark.svg`, "dark", alt, keepReadings);
+      for (const theme of ["light", "dark"]) appendChartImage(fig, def, seriesKey, theme);
       container.appendChild(fig);
     }
     renderComm(container, seriesKey, history.at(-1));
@@ -938,9 +930,8 @@
     ]);
     const history = Array.isArray(historyRaw) ? historyRaw : null;
     if (def.key === "weekend" && history?.some(masterRecordsAccounting)) {
-      document.querySelector('label[for="tab-ca-release"]').remove();
-      document.getElementById("tab-ca-release").remove();
-      document.getElementById("panel-ca-release").remove();
+      document.querySelectorAll('#tab-ca-release, label[for="tab-ca-release"], #panel-ca-release')
+        .forEach(el => el.remove());
       applySeriesFromLocation();
     }
 

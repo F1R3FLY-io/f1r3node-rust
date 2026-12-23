@@ -120,34 +120,25 @@ impl Run {
     }
 
     fn to_json(&self) -> String {
-        let accounting = if self.target_ref == "ca-release" {
-            format!(
-                concat!(
-                    r#", "ca_envelope_mean_us": {{"p50": {}, "p95": {}, "max": {}}}, "#,
-                    r#""ca_seal_attribution_mean_us": {{"p50": {}, "p95": {}, "max": {}}}, "#,
-                    r#""ca_conservation_audit_failures": {{"max": 0}}, "#,
-                    r#""ca_conservation_audit_runs": {{"max": {}}}"#
-                ),
-                r(self.ca_envelope_us * 0.7, 1),
+        let (accounting, comm) = if self.target_ref == "ca-release" {
+            let accounting = format!(
+                r#", "ca_envelope_mean_us": {{"p95": {}}},
+                    "ca_seal_attribution_mean_us": {{"p95": {}}},
+                    "ca_conservation_audit_failures": {{"max": 0}},
+                    "ca_conservation_audit_runs": {{"max": {}}}"#,
                 r(self.ca_envelope_us, 1),
-                r(self.ca_envelope_us * 1.6, 1),
-                r(self.ca_seal_us * 0.7, 1),
                 r(self.ca_seal_us, 1),
-                r(self.ca_seal_us * 1.6, 1),
                 self.ca_audit_runs,
-            )
-        } else {
-            String::new()
-        };
-        let comm = if self.target_ref == "ca-release" {
-            r#"{"validator1":{"wall_s":10,"cpu_s":5,
+            );
+            let comm = r#"{"validator1":{"wall_s":10,"cpu_s":5,
                 "execution":{"per_cpu":{"0":120,"2":60},"events":180,"events_per_second":18,"events_per_cpu_second":36},
                 "replay":{"per_cpu":{"2":20},"events":20,"events_per_second":2,"events_per_cpu_second":4}},
                 "validator2":{"wall_s":10,"cpu_s":8,
                 "execution":{"per_cpu":{"0":40,"2":120},"events":160,"events_per_second":16,"events_per_cpu_second":20},
-                "replay":{"per_cpu":{"0":24},"events":24,"events_per_second":2.4,"events_per_cpu_second":3}}}"#
+                "replay":{"per_cpu":{"0":24},"events":24,"events_per_second":2.4,"events_per_cpu_second":3}}}"#;
+            (accounting, comm)
         } else {
-            "null"
+            (String::new(), "null")
         };
         let active = if self.active {
             format!(
