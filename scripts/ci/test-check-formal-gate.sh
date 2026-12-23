@@ -13,6 +13,11 @@ printf 'project fixture\n' > "$WORK/repo/formal/rocq/cold_store_compression/_Coq
 printf 'fixture\n' > "$WORK/repo/Cargo.toml"
 mkdir -p "$WORK/repo/formal/rocq/chain_quarantine/theories"
 printf 'proof fixture\n' > "$WORK/repo/formal/rocq/chain_quarantine/theories/MainTheorem.v"
+MANIFEST=docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256
+export MANIFEST
+grep -Fq "check_source_digests $MANIFEST" "$ROOT/scripts/ci/check-formal-invariants.sh"
+mkdir -p "$WORK/repo/$(dirname "$MANIFEST")"
+printf 'digest fixture\n' > "$WORK/repo/$MANIFEST"
 cp "$WORK/repo/.github/workflows/slashing-tests.yml" "$WORK/workflow.yml"
 cat > "$WORK/bin/git" <<'SH'
 #!/usr/bin/env bash
@@ -34,6 +39,8 @@ case "$1" in
                 for path in "$@"; do
                     if [[ "$path" == formal/rocq/chain_quarantine ]]; then
                         printf '%s\n' formal/rocq/chain_quarantine/theories/MainTheorem.v
+                    elif [[ "$path" == "$MANIFEST" ]]; then
+                        printf '%s\n' "$MANIFEST"
                     fi
                 done ;;
         esac ;;
@@ -69,7 +76,7 @@ for job in tla-model-check rocq-build; do
     bash "$GATE" complete "$job" "receipts/$job"
 done
 bash "$GATE" verify receipts
-for file in formal/rocq/cold_store_compression/_CoqProject formal/rocq/cold_store_compression/theories/MainTheorem.v; do
+for file in formal/rocq/cold_store_compression/_CoqProject formal/rocq/cold_store_compression/theories/MainTheorem.v "$MANIFEST"; do
     jq -e --arg path "$file" 'any(.sources[]; .path == $path)' receipts/rocq-build/receipt.json >/dev/null
     cp "$file" "$WORK/original-proof"
     record="drift-$(basename "$file")"
