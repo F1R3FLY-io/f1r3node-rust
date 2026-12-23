@@ -70,3 +70,34 @@ Tests:
 - `cargo fmt --all -- --check` and `cargo clippy -p casper -p node --all-targets -- -D warnings` pass.
 - `casper` library tests: 1058 passed.
 - `casper` `mod` tests: all pass, except `validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_consensus_path`. That test also fails on the base commit in a local debug build and passes in CI.
+
+## Review of 2026-12-23 on #1485
+
+### P2: a malformed executor root stops the GC pass
+
+`LiveRoots::live_roots` in `v6/engine.rs` returns an error when a live root does not have 32 bytes. Before, the engine wrapped the bytes as a hash without a length check, and the mark walk skipped the unknown trie entry. `prune_history_once` stops before it moves the cold store retention or sweeps the history.
+
+`history_gc_stops_when_a_root_of_the_executor_suffix_cannot_be_read` now also writes the root row of the lost block with one byte less. Three GC passes must fail, and the original state must stay readable.
+
+### P3: the genesis cache key includes the resource policy
+
+The key of the shared genesis cache is the genesis parameters and the effective policy: the given policy, or the default policy for a protocol 7 genesis. A genesis with a custom policy and a genesis with the default policy no longer share a cache entry.
+
+`the_genesis_cache_keeps_a_custom_policy_apart_from_the_default_one` builds both genesis blocks with the same parameters through the cache, starts a node on each one, and reads the policy at the genesis state.
+
+### P2: evidence digest
+
+The evidence binding uses the SHA-256 of this work log after this section. The claim stays pending until the maintainer accepts it.
+
+### Mutants
+
+| Mutant | Result |
+| --- | --- |
+| The engine accepts a root of any nonzero length | `history_gc_stops_when_a_root_of_the_executor_suffix_cannot_be_read` fails |
+| The cache key leaves out the policy | `the_genesis_cache_keeps_a_custom_policy_apart_from_the_default_one` fails |
+
+### Checks
+
+- `cargo fmt` and `cargo clippy -p casper --all-targets -- -D warnings` pass.
+- `v6::core::tests::live_roots_*` pass.
+- `history_gc_*`, `the_genesis_cache_*` and `a_protocol_7_node_restarts_*` in `multi_node::v6_order_then_execute` pass.

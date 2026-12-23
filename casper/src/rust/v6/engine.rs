@@ -7,6 +7,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
 use block_storage::rust::deploy::offer_rejection::OfferRejection;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use crypto::rust::hash::blake2b256::HASH_LENGTH;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
@@ -170,6 +171,12 @@ impl<R: ExecutionRecord> LiveRoots for V6Engine<R> {
             .ok()
             .map(|dag| dag.last_finalized_block());
         let roots = self.core.lock().live_roots(lfb.as_ref())?;
+        if let Some(root) = roots.iter().find(|root| root.len() != HASH_LENGTH) {
+            return Err(format!(
+                "an executor state root has {} bytes, not {HASH_LENGTH}",
+                root.len()
+            ));
+        }
         Ok(roots.iter().map(Blake2b256Hash::from_bytes_prost).collect())
     }
 }

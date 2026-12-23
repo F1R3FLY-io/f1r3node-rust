@@ -593,6 +593,22 @@ async fn history_gc_stops_when_a_root_of_the_executor_suffix_cannot_be_read() {
         "the root of the lost row is still readable"
     );
 
+    let truncated = (row.0.clone(), row.1[..row.1.len() - 1].to_vec());
+    db.put(vec![truncated]).unwrap();
+    assert_eq!(
+        engine(node).executed(&lost).map(|root| root.len()),
+        Some(31)
+    );
+    for _ in 0..3 {
+        let error = prune_history_once(&dag, &node.block_store, &runtime_manager, &conf)
+            .expect_err("the pass stops when a live root is malformed");
+        assert!(error.to_string().contains("live executor roots"), "{error}");
+    }
+    assert!(
+        read_genesis_policy(&runtime_manager, &root).await.is_ok(),
+        "the root of the truncated row is still readable"
+    );
+
     db.put(vec![row]).unwrap();
     for _ in 0..3 {
         prune_history_once(&dag, &node.block_store, &runtime_manager, &conf)
@@ -716,4 +732,52 @@ async fn a_protocol_7_node_restarts_after_history_gc_swept_its_stored_approved_s
     );
     let resumed = restarted.v6.expect("the protocol 7 executor runs");
     assert_eq!(resumed.canonical_len(), engine(node).canonical_len());
+}
+
+#[tokio::test]
+async fn the_genesis_cache_keeps_a_custom_policy_apart_from_the_default_one() {
+    use casper::rust::v6::genesis_policy::read_genesis_policy;
+    use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
+
+    use crate::util::genesis_builder::GenesisBuilder;
+
+    let custom = ShardResourcePolicy {
+        demand_cap: 3_000_000,
+        max_envelopes: 9,
+        ..ShardResourcePolicy::default()
+    };
+    custom.check().unwrap();
+    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(2));
+    parameters.2.version = PROTOCOL_V7;
+    let default = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters.clone()))
+        .await
+        .expect("a protocol-7 genesis with the default policy");
+    let customized = GenesisBuilder::new()
+        .with_policy(custom)
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("a protocol-7 genesis with a custom policy");
+
+    for (genesis, expected) in [
+        (default, ShardResourcePolicy::default()),
+        (customized, custom),
+    ] {
+        let state = genesis.genesis_block.body.state.post_state_hash.clone();
+        let nodes = TestNode::create_network_with_overrides(genesis, 1, ShardOverrides {
+            v6: Some(V6TestConfig {
+                start_engine: false,
+                ..V6TestConfig::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            read_genesis_policy(&nodes[0].runtime_manager, &state)
+                .await
+                .expect("the genesis state answers"),
+            Some(expected)
+        );
+    }
 }

@@ -70,7 +70,7 @@
     }
   },
   "evidence_files": {
-    "docs/work-logs/task-1406-restart-after-history-gc-2026-12-21.md": "9ec622816eb97e4448c17ec2fb15f48bbd162fe19f441805ce5f90acf9fa59ee"
+    "docs/work-logs/task-1406-restart-after-history-gc-2026-12-21.md": "c0ffe7c2a74180660981b5d2eef2c9c95aff934159ef0fd0e1995425928bec3c"
   }
 }
 ```

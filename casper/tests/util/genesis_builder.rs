@@ -69,7 +69,10 @@ lazy_static! {
   ];
 
   // STATIC CACHE: Shared across all GenesisBuilder instances
-  static ref GENESIS_CACHE: DashMap<GenesisParameters, GenesisContext> = DashMap::new();
+  static ref GENESIS_CACHE: DashMap<
+      (GenesisParameters, Option<casper::rust::v6::resource_policy::ShardResourcePolicy>),
+      GenesisContext,
+  > = DashMap::new();
 }
 
 // Static cache counters for diagnostics
@@ -282,11 +285,12 @@ impl GenesisBuilder {
             parameters.unwrap_or(Self::build_genesis_parameters_with_defaults(None, None));
         CACHE_ACCESSES.fetch_add(1, Ordering::SeqCst);
 
-        if GENESIS_CACHE.contains_key(&parameters) {
-            Ok(GENESIS_CACHE.get(&parameters).unwrap().value().clone())
+        let key = (parameters.clone(), self.effective_policy(&parameters));
+        if GENESIS_CACHE.contains_key(&key) {
+            Ok(GENESIS_CACHE.get(&key).unwrap().value().clone())
         } else {
             let context = self.do_build_genesis(&parameters).await?;
-            GENESIS_CACHE.insert(parameters, context.clone());
+            GENESIS_CACHE.insert(key, context.clone());
             Ok(context)
         }
     }
@@ -298,6 +302,14 @@ impl GenesisBuilder {
         parameters: GenesisParameters,
     ) -> Result<GenesisContext, CasperError> {
         self.do_build_genesis(&parameters).await
+    }
+
+    fn effective_policy(
+        &self,
+        parameters: &GenesisParameters,
+    ) -> Option<casper::rust::v6::resource_policy::ShardResourcePolicy> {
+        (parameters.2.version == casper::rust::v6::resource_policy::PROTOCOL_V7)
+            .then(|| self.policy.unwrap_or_default())
     }
 
     async fn do_build_genesis(
@@ -348,9 +360,7 @@ impl GenesisBuilder {
                 rholang::rust::interpreter::external_services::ExternalServices::noop(),
             );
 
-            let policy = (genesis_parameters.version
-                == casper::rust::v6::resource_policy::PROTOCOL_V7)
-                .then(|| self.policy.unwrap_or_default());
+            let policy = self.effective_policy(parameters);
             let genesis = Genesis::create_genesis_block_with_policy(
                 &runtime_manager,
                 &genesis_parameters,
