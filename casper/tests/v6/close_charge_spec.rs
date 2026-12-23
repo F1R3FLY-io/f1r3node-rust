@@ -256,6 +256,52 @@ async fn a_record_with_another_close_cost_does_not_replay() {
 }
 
 #[tokio::test]
+async fn a_record_whose_close_events_are_reordered_replays_with_the_same_close_cost() {
+    use models::rust::casper::protocol::casper_message::ProcessedSystemDeploy;
+    let (alice, proposer) = (party(), party());
+    let (rm, genesis) = shard(&[&alice, &proposer]).await;
+    let executor = charging(&rm, &genesis);
+    let b = block(
+        1,
+        vec![envelope("new x in { x!(1) }", 1, &alice)],
+        &proposer,
+    );
+    let record = run_record(&executor, &genesis, &b).await;
+    let [ProcessedSystemDeploy::Succeeded {
+        event_list,
+        system_deploy,
+    }] = record.system_deploys()
+    else {
+        panic!("a record carries its close");
+    };
+    assert!(event_list.len() > 1, "the close logs more than one event");
+    let mut reordered_list = event_list.clone();
+    reordered_list.reverse();
+    assert_ne!(&reordered_list, event_list);
+    let reordered = BlockRecord::new(
+        record.target().clone(),
+        record.pre_root().clone(),
+        record.mid_root().clone(),
+        record.post_root().clone(),
+        record.entries().to_vec(),
+        vec![ProcessedSystemDeploy::Succeeded {
+            event_list: reordered_list,
+            system_deploy: system_deploy.clone(),
+        }],
+    )
+    .unwrap()
+    .with_gate(record.gate().to_vec())
+    .unwrap()
+    .with_settlement(record.settlement().cloned().unwrap())
+    .with_close_phlo(record.close_phlo());
+    assert_ne!(reordered.digest(), record.digest());
+    assert_eq!(
+        executor.replay(&reordered, &b).await.unwrap(),
+        *record.post_root()
+    );
+}
+
+#[tokio::test]
 async fn a_continuation_fired_in_the_close_charges_its_installer() {
     let (alice, proposer) = (party(), party());
     let (rm, genesis) = shard(&[&alice, &proposer]).await;

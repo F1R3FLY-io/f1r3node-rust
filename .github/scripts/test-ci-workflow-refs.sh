@@ -99,6 +99,14 @@ heartbeat_launcher = heartbeat.dig("jobs", "launch_ephemeral_runners", "env", "S
 abort "heartbeat credentials must retain the control pin" unless heartbeat_launcher == "${{ needs.await_approval.outputs.launcher_sha }}"
 
 soak = load_workflow.("merge-recovery-soak.yml")
+preview = events.(soak).dig("workflow_dispatch", "inputs", "test_dev_workflow")
+abort "the dev workflow must require explicit opt-in" unless preview && preview["type"] == "boolean" && preview["default"] == false
+%w[schedule_gate campaign_plan].each do |job|
+  abort "#{job} must verify the workflow branch first" unless Array(soak.dig("jobs", job, "needs")).include?("workflow_ref")
+end
+ref_check = soak.dig("jobs", "workflow_ref", "steps", 0)
+abort "the branch check must run without credentials" unless soak.dig("jobs", "workflow_ref", "permissions") == {}
+File.write(File.join(temporary, "soak-ref.sh"), ref_check.fetch("run"))
 soak_steps = soak.dig("jobs", "soak", "steps")
 soak_pin = soak_steps.find { |step| step["id"] == "pin" }
 abort "soak tests must continue reading the target's pin" unless soak_pin["working-directory"] == "node-under-test" && soak_pin["run"].include?("env_file=.github/oci-validation.env")
@@ -145,6 +153,32 @@ abort "exact-merge release dispatch must retain trusted default-branch controls"
 dispatch = train.fetch("jobs").values.flat_map { |job| Array(job["steps"]) }.map { |step| step["run"].to_s }.join("\n")
 abort "exact-merge release dispatch must retain separate workflow and candidate revisions" unless dispatch.include?('gh workflow run ci.yml --ref "$DEFAULT_BRANCH"') && dispatch.include?('-f target_sha="$merge_sha"')
 RUBY
+
+check_soak_ref() {
+	local expected="$1" branch="$2" preview="$3" result=0
+	shift 3
+	env GITHUB_REF="$branch" GITHUB_EVENT_NAME=workflow_dispatch DEV_TEST="$preview" \
+		DURATION=daily-24h SLOT='' GATE='' CANDIDATE='' CAMPAIGN='' \
+		"$@" bash -euo pipefail "$TMP/soak-ref.sh" >"$TMP/soak-ref.log" || result=$?
+	if [ "$result" != "$expected" ]; then
+		printf 'Unexpected soak dispatch result %s for %s (preview=%s) %s\n' "$result" "$branch" "$preview" "$*" >&2
+		exit 1
+	fi
+	if [ "$expected" != 0 ]; then grep -q '::error::.*master' "$TMP/soak-ref.log"; fi
+}
+
+check_soak_ref 0 refs/heads/master false GATE=ca-release
+check_soak_ref 0 refs/heads/master false GITHUB_EVENT_NAME=schedule
+check_soak_ref 0 refs/heads/dev true
+check_soak_ref 1 refs/heads/dev false
+check_soak_ref 1 refs/heads/master true
+for ref in refs/heads/ca-canary refs/heads/ca-release refs/heads/dev-preview refs/tags/master refs/tags/dev; do
+	check_soak_ref 1 "$ref" false
+	check_soak_ref 1 "$ref" true
+done
+for mode in GITHUB_EVENT_NAME=schedule SLOT=123 GATE=ca-item GATE=ca-release CANDIDATE=v1.0.0-canary.1 CAMPAIGN='{}' DURATION=campaign-preflight; do
+	check_soak_ref 1 refs/heads/dev true "$mode"
+done
 
 for guard in "$TMP"/*.guard.sh; do
 	REF=refs/heads/master bash -euo pipefail "$guard"

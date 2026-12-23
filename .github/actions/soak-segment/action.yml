@@ -36,7 +36,7 @@ inputs:
     required: true
     description: Branch under test.
   trigger_source:
-    description: oci-resource-scheduler | cron-fallback | manual — how the run was triggered.
+    description: oci-resource-scheduler | cron-fallback | scheduled-retry | manual — how the run was triggered.
     default: manual
   slot_delay_seconds:
     description: Seconds between the intended slot and the actual trigger; 0 for manual runs.

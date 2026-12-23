@@ -25,7 +25,7 @@ use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::merger::merging_logic::{MergeType, NumberChannelsEndVal};
 use rspace_plus_plus::rspace::reporting_rspace::ReportPhase;
 
-use super::runtime::{RuntimeOps, SysEvalResult};
+use super::runtime::{system_deploy_kind, RuntimeOps, SysEvalResult};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     BLOCK_REPLAY_DEPLOY_CHECK_REPLAY_DATA_TIME_METRIC,
@@ -40,6 +40,10 @@ use crate::rust::metrics_constants::{
     BLOCK_REPLAY_SYSDEPLOY_CHECK_TIME_METRIC, BLOCK_REPLAY_SYSDEPLOY_EVAL_TIME_METRIC,
     BLOCK_REPLAY_SYSDEPLOY_RIG_TIME_METRIC, CASPER_METRICS_SOURCE,
 };
+use crate::rust::reporting_casper::{
+    CapturedReport, DeployReportResult, ReplayResult, ReportCapturePermit, RhoReportingRspace,
+    SystemDeployReportResult,
+};
 use crate::rust::util::event_converter;
 use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
 use crate::rust::util::rholang::costacc::pre_charge_deploy::PreChargeDeploy;
@@ -47,18 +51,98 @@ use crate::rust::util::rholang::costacc::refund_deploy::RefundDeploy;
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
 use crate::rust::util::rholang::replay_failure::ReplayFailure;
 use crate::rust::util::rholang::system_deploy::SystemDeployTrait;
+use crate::rust::util::rholang::system_deploy_user_error::SystemDeployPlatformFailure;
 use crate::rust::util::rholang::{interpreter_util, system_deploy_util};
 
 pub struct ReplayRuntimeOps {
     pub runtime_ops: RuntimeOps,
+    report_capture: Option<ReportCapture>,
+}
+
+struct ReportCapture {
+    space: RhoReportingRspace,
+    deploys: Vec<DeployReportResult>,
+    system_deploys: Vec<SystemDeployReportResult>,
+    permit: ReportCapturePermit,
 }
 
 impl ReplayRuntimeOps {
-    pub fn new(runtime_ops: RuntimeOps) -> Self { Self { runtime_ops } }
+    pub fn new(runtime_ops: RuntimeOps) -> Self {
+        Self {
+            runtime_ops,
+            report_capture: None,
+        }
+    }
 
     pub fn new_from_runtime(runtime: RhoRuntimeImpl) -> Self {
         Self {
             runtime_ops: RuntimeOps::new(runtime),
+            report_capture: None,
+        }
+    }
+
+    pub fn with_report_capture(
+        mut self,
+        space: RhoReportingRspace,
+        permit: ReportCapturePermit,
+    ) -> Self {
+        self.report_capture = Some(ReportCapture {
+            space,
+            deploys: Vec::new(),
+            system_deploys: Vec::new(),
+            permit,
+        });
+        self
+    }
+
+    pub fn take_captured_report(&mut self, post_state: &StateHash) -> Option<CapturedReport> {
+        self.report_capture.take().map(|capture| CapturedReport {
+            report: ReplayResult {
+                deploy_report_result: capture.deploys,
+                system_deploy_report_result: capture.system_deploys,
+                post_state_hash: post_state.to_vec(),
+            },
+            permit: capture.permit,
+        })
+    }
+
+    fn stop_report_capture(&mut self, error: RSpaceError) {
+        metrics::counter!("block_report.capture_skipped", "source" => "casper", "reason" => "trace_oversized")
+            .increment(1);
+        tracing::warn!(
+            target: "f1r3fly.casper.reporting",
+            error = %error,
+            "Report capture during validation stopped; the report will be replayed on demand"
+        );
+        self.report_capture = None;
+    }
+
+    fn capture_deploy_report(&mut self, term: &ProcessedDeploy) {
+        let Some(capture) = self.report_capture.as_mut() else {
+            return;
+        };
+        match capture.space.get_report() {
+            Ok(events) => capture.deploys.push(DeployReportResult {
+                processed_deploy: term.clone(),
+                events,
+            }),
+            Err(error) => self.stop_report_capture(error),
+        }
+    }
+
+    fn capture_system_deploy_report(&mut self, system_deploy: &ProcessedSystemDeploy) {
+        let Some(capture) = self.report_capture.as_mut() else {
+            return;
+        };
+        match capture.space.get_report() {
+            Ok(events) => capture.system_deploys.push(SystemDeployReportResult {
+                processed_system_deploy: match system_deploy {
+                    ProcessedSystemDeploy::Succeeded { system_deploy, .. } => system_deploy.clone(),
+                    ProcessedSystemDeploy::Failed { .. } => SystemDeployData::Empty,
+                },
+                events,
+            }),
+            Err(error) => self.stop_report_capture(error),
         }
     }
 
@@ -180,6 +264,7 @@ impl ReplayRuntimeOps {
         let mut deploy_results = Vec::new();
         for term in terms {
             let result = self.replay_deploy_e(with_cost_accounting, &term).await?;
+            self.capture_deploy_report(&term);
             // Hash the leaf while `term` is still hot and we have proved
             // replay succeeded for it.  A bad deploy would have errored
             // out above and the loop would have aborted — fail-fast.
@@ -199,6 +284,7 @@ impl ReplayRuntimeOps {
             let result = self
                 .replay_block_system_deploy(block_data, &system_deploy)
                 .await?;
+            self.capture_system_deploy_report(&system_deploy);
             block_hash_leaves.push(
                 crate::rust::util::proto_util::hash_processed_system_deploy_leaf(&system_deploy),
             );
@@ -727,9 +813,27 @@ impl ReplayRuntimeOps {
     ) -> Result<SysEvalResult<S>, CasperError> {
         // Time system deploy evaluation
         let eval_start = Instant::now();
-        let (result, eval_res) = self.runtime_ops.eval_system_deploy(system_deploy).await?;
+        let evaluated = self.runtime_ops.eval_system_deploy(system_deploy).await;
         metrics::histogram!(BLOCK_REPLAY_SYSDEPLOY_EVAL_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(eval_start.elapsed().as_secs_f64());
+        if let Err(CasperError::SystemRuntimeError(SystemDeployPlatformFailure::ConsumeFailed)) =
+            &evaluated
+        {
+            if let Err(error) = self.runtime_ops.runtime.check_replay_data().await {
+                let kind = system_deploy_kind(system_deploy);
+                tracing::error!(
+                    target: "f1r3fly.casper.replay_block",
+                    kind,
+                    "System deploy returned no result and replay data was left over: {}", error
+                );
+                return Err(CasperError::ReplayFailure(ReplayFailure::internal_error(
+                    format!(
+                        "System deploy {kind} returned no result and replay data was left over: {error}"
+                    ),
+                )));
+            }
+        }
+        let (result, eval_res) = evaluated?;
 
         // Compare evaluation from play and replay, successful or failed
         match (expected_failure_msg, &result) {

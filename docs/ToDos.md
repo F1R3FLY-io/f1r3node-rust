@@ -3907,6 +3907,17 @@ tasks:
     acceptance:
       - "soak-in.yml gains a release trigger: one enrollment per stable release tag"
       - "The deferred parameters (soak-in period length, Anchor criteria, test net composition) are set and ratified"
+  - id: TASK-013-8
+    title: "Tag and publish CA and master images after successful 60-hour soaks"
+    status: in_progress
+    branch: ca/ci-tag-and-publish-ca-release-after-60h-soak
+    claimed_by: codex-session-ca-release
+    claimed_at: 2026-12-22T12:32:19Z
+    acceptance:
+      - "A successful 60-hour soak of the current ca-release head produces an annotated tag from the node version and soak run number."
+      - "A failed, short or superseded run cannot authorize publication. A retry never moves a tag."
+      - "Tag CI publishes the approved CA images to Docker Hub and OCIR. A ca-release push cannot publish before the soak."
+      - "A passing [60h stability soak](Glossary.md#60h-stability-soak) of a master candidate publishes the recorded index to both registries under the RC tags. Stable promotion retains all gates."
 ---
 ```
 
@@ -4511,6 +4522,32 @@ tasks:
       - "The byte limit forces the exporter to omit a requested value. The requester uses the last path of that page to retrieve it."
       - "The test verifies all imported values and passes repeatedly in isolation and in the Casper test shard."
       - "The workflow test verifies that both link checks accept HTTP 502 and reject HTTP 404 and 500."
+  - id: TASK-012-40
+    title: "Recover an abandoned soak after the runner finishes cleanup"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/soak-abandoned-run-recovery
+    claimed_by: codex-session-soak-recovery
+    claimed_at: 2026-12-19T04:23:15Z
+    notes: "Run 49963938731 lost contact with the runner during iteration 224. Cleanup finished, but the workflow skipped recovery."
+    acceptance:
+      - "The routing tests cover one [automatic restart](soak-benchmarks.md#automatic) and diagnostic capture for an abandoned soak with an incomplete verdict."
+      - "The tests exclude cancellations, recorded failures, completed verdicts, and second retries."
+      - "The cleanup verification passes and the maintainer signs the updated evidence."
+  - id: TASK-012-41
+    title: "Recover completed soak reports after dashboard publication fails"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/soak-dashboard-publication-recovery
+    claimed_by: pi-soak-dashboard-recovery
+    claimed_at: 2026-12-19T20:27:23Z
+    finding: "Issue #1218. The [60h stability soak](Glossary.md#60h-stability-soak) in run 49222361212 completed, but the dashboard job failed. The repair script required an existing history entry."
+    acceptance:
+      - "A maintainer can restore a missing report once without deleting another run or replacing a newer checkpoint."
+      - "Tests reject incomplete reports and reports from a different series or attempt."
+      - "The dashboard distinguishes unavailable history from an empty list of published reports."
+      - "Soak and promotion inputs identify master as the workflow branch. Only an explicit manual soak test can use the dev workflow."
+      - "The workflow branch does not select the soak target. Tests on dev cannot publish a dashboard series or release evidence."
 ---
 ```
 
