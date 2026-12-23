@@ -223,6 +223,121 @@ async fn a_run_cannot_spend_the_rev_its_block_has_committed() {
     assert_eq!(played.settlement.transfers.len(), 1);
 }
 
+type PhaseSamples = Vec<(String, String, Vec<f64>)>;
+
+fn phase_histograms(snapshotter: &metrics_util::debugging::Snapshotter) -> PhaseSamples {
+    snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter_map(|(key, _, _, value)| {
+            let phase = key
+                .key()
+                .labels()
+                .find(|label| label.key() == "phase")?
+                .value()
+                .to_string();
+            match value {
+                metrics_util::debugging::DebugValue::Histogram(samples) => Some((
+                    key.key().name().to_string(),
+                    phase,
+                    samples.into_iter().map(|s| s.into_inner()).collect(),
+                )),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn phase_histogram(samples: &PhaseSamples, name: &str, phase: &str) -> Vec<f64> {
+    samples
+        .iter()
+        .filter(|(n, p, _)| n == name && p == phase)
+        .flat_map(|(_, _, values)| values.iter().copied())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_block_records_its_wall_clock_time_and_envelope_count_in_play_and_replay() {
+    use casper::rust::v6::backend::ExecutionBackend;
+    use casper::rust::v6::block_record::BlockRecord;
+    use casper::rust::v6::executor::BlockExecutor;
+    use casper::rust::v6::record::ExecutionRecord;
+    use models::rust::casper::protocol::casper_message::{
+        BlockMessage, Body, F1r3flyState, Header, ProcessedDeploy,
+    };
+    use prost::bytes::Bytes;
+
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    let (alice, bob, proposer) = (party(), party(), party());
+    let (rm, pre) = shard(&[(&alice, 100_000)]).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    let deploys = vec![
+        ProcessedDeploy::empty(envelope(TWO_COMMS, 1, &alice, 1_000, 3)),
+        ProcessedDeploy::empty(envelope(ONE_COMM, 2, &bob, 1_000, 1)),
+        ProcessedDeploy::empty(envelope(ONE_COMM, 3, &alice, 1_000, 2)),
+    ];
+    let b = BlockMessage {
+        block_hash: Bytes::from_static(b"v6-timed-block"),
+        header: Header {
+            parents_hash_list: vec![],
+            timestamp: 1,
+            version: 1,
+            extra_bytes: Bytes::new(),
+            chain_id: Bytes::new(),
+        },
+        body: Body {
+            state: F1r3flyState {
+                pre_state_hash: Bytes::new(),
+                post_state_hash: Bytes::new(),
+                bonds: vec![],
+                block_number: 1,
+            },
+            deploys,
+            rejected_deploys: vec![],
+            system_deploys: vec![],
+            extra_bytes: Bytes::new(),
+            applied_from_scope: vec![],
+            merge_base: Bytes::new(),
+            v6: None,
+        },
+        justifications: vec![],
+        sender: proposer.pk.bytes.clone(),
+        seq_num: 1,
+        sig: Bytes::new(),
+        sig_algorithm: String::new(),
+        shard_id: "root".to_string(),
+        extra_bytes: Bytes::new(),
+    };
+    let record = executor
+        .execute(&pre, &b)
+        .await
+        .expect("the block executes");
+    let decoded = BlockRecord::decode(&record.encode()).unwrap();
+    assert_eq!(
+        &executor.replay(&decoded, &b).await.unwrap(),
+        record.post_root()
+    );
+
+    let samples = phase_histograms(&snapshotter);
+    for phase in ["play", "replay"] {
+        let times = phase_histogram(&samples, "v7.block.execution.time", phase);
+        let envelope_times = phase_histogram(&samples, "v7.envelope.time", phase);
+        assert_eq!(times.len(), 1, "{phase}: one time for the block");
+        assert!(
+            envelope_times.iter().all(|t| *t <= times[0]),
+            "{phase}: each envelope time {envelope_times:?} is part of the block time {times:?}"
+        );
+        assert_eq!(
+            phase_histogram(&samples, "v7.block.envelopes", phase),
+            vec![3.0],
+            "{phase}: the envelope count of the block"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_block_record_carries_the_gate_and_replays_it() {
     use casper::rust::v6::backend::ExecutionBackend;
