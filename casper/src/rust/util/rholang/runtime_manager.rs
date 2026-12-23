@@ -50,6 +50,7 @@ use crate::rust::metrics_constants::{
     REPLAY_CACHE_RETAINED_BYTES_METRIC, RUNTIME_SPAWN_REPLAY_CALLS_METRIC,
     RUNTIME_SPAWN_REPLAY_TIME_METRIC, RUNTIME_SPAWN_TIME_METRIC,
 };
+use crate::rust::reporting_casper::{CapturedReport, ReportCaptureBuffer, RhoReportingRspace};
 use crate::rust::rholang::replay_runtime::ReplayRuntimeOps;
 use crate::rust::rholang::runtime::{ConsensusParameters, ExploratoryCost, RuntimeOps};
 use crate::rust::util::bounded_cache::BoundedCache;
@@ -375,6 +376,7 @@ pub struct RuntimeManager {
     /// single manager-owned registry fans out to every
     /// runtime's handle-table at spawn time.
     pub shared_lock_registry: rholang::rust::interpreter::io::lock::SharedLockRegistry,
+    report_capture: Arc<std::sync::RwLock<Option<ReportCaptureBuffer>>>,
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -651,6 +653,69 @@ impl RuntimeManager {
             .record(start.elapsed().as_secs_f64());
 
         Ok(runtime)
+    }
+
+    pub fn set_report_capture(&self, buffer: ReportCaptureBuffer) {
+        *self.report_capture.write().expect("report capture lock") = Some(buffer);
+    }
+
+    pub fn report_capture(&self) -> Option<ReportCaptureBuffer> {
+        self.report_capture
+            .read()
+            .expect("report capture lock")
+            .clone()
+    }
+
+    pub fn submit_captured_report(
+        &self,
+        buffer: &ReportCaptureBuffer,
+        block_hash: BlockHash,
+        captured: CapturedReport,
+    ) {
+        let buffer = buffer.clone();
+        tokio::task::spawn_blocking(move || {
+            let CapturedReport { report, permit } = captured;
+            let started = std::time::Instant::now();
+            let encoded = crate::rust::reporting_casper::encode_captured_report(&report);
+            drop(report);
+            metrics::histogram!("block_report.capture_encode_seconds", "source" => "casper")
+                .record(started.elapsed().as_secs_f64());
+            buffer.insert(block_hash, encoded);
+            drop(permit);
+        });
+    }
+
+    async fn spawn_reporting_replay_runtime(
+        &self,
+        root: &StateHash,
+        is_genesis: bool,
+        max_trace_bytes: usize,
+    ) -> Result<(RhoRuntimeImpl, RhoReportingRspace), CasperError> {
+        let start = std::time::Instant::now();
+        let spawn_root = if is_genesis {
+            RadixHistory::empty_root_node_hash()
+        } else {
+            Blake2b256Hash::from_bytes_prost(root)
+        };
+        let reporting_space =
+            RhoReportingRspace::spawn_from(&self.replay_space, &spawn_root, max_trace_bytes)
+                .map_err(InterpreterError::from)?;
+
+        let runtime = rho_runtime::create_replay_rho_runtime(
+            reporting_space.clone(),
+            self.mergeable_tags.clone(),
+            true,
+            &mut Vec::new(),
+            self.external_services.clone(),
+        )
+        .await?;
+        self.broadcast_fs_slots(&runtime).await;
+        metrics::counter!(RUNTIME_SPAWN_REPLAY_CALLS_METRIC, "source" => CASPER_METRICS_SOURCE)
+            .increment(1);
+        metrics::histogram!(RUNTIME_SPAWN_REPLAY_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
+            .record(start.elapsed().as_secs_f64());
+
+        Ok((runtime, reporting_space))
     }
 
     pub async fn spawn_replay_runtime(
@@ -1022,6 +1087,53 @@ impl RuntimeManager {
         invalid_blocks: Option<HashMap<BlockHash, Validator>>,
         is_genesis: bool, // FIXME have a better way of knowing this. Pass the replayDeploy function maybe? - OLD
     ) -> Result<StateHash, CasperError> {
+        self.replay_compute_state_inner(
+            start_hash,
+            terms,
+            system_deploys,
+            block_data,
+            invalid_blocks,
+            is_genesis,
+            None,
+        )
+        .await
+        .map(|(state_hash, _)| state_hash)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn replay_compute_state_capturing_report(
+        &self,
+        buffer: &ReportCaptureBuffer,
+        start_hash: &StateHash,
+        terms: Vec<ProcessedDeploy>,
+        system_deploys: Vec<ProcessedSystemDeploy>,
+        block_data: &BlockData,
+        invalid_blocks: Option<HashMap<BlockHash, Validator>>,
+        is_genesis: bool,
+    ) -> Result<(StateHash, Option<CapturedReport>), CasperError> {
+        self.replay_compute_state_inner(
+            start_hash,
+            terms,
+            system_deploys,
+            block_data,
+            invalid_blocks,
+            is_genesis,
+            Some(buffer),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn replay_compute_state_inner(
+        &self,
+        start_hash: &StateHash,
+        terms: Vec<ProcessedDeploy>,
+        system_deploys: Vec<ProcessedSystemDeploy>,
+        block_data: &BlockData,
+        invalid_blocks: Option<HashMap<BlockHash, Validator>>,
+        is_genesis: bool,
+        report_capture: Option<&ReportCaptureBuffer>,
+    ) -> Result<(StateHash, Option<CapturedReport>), CasperError> {
         let sender = block_data.sender.clone();
         let seq_num = block_data.seq_num;
         if !is_genesis {
@@ -1070,7 +1182,7 @@ impl RuntimeManager {
                         .collect();
                     replay_runtime.rig(rspace_events).await?;
 
-                    return Ok(entry.post_state);
+                    return Ok((entry.post_state, None));
                 }
 
                 tracing::warn!(
@@ -1088,9 +1200,21 @@ impl RuntimeManager {
         let _replay_permit = replay_permit
             .map_err(|error| CasperError::Other(format!("Replay semaphore closed: {}", error)))?;
         let invalid_blocks = invalid_blocks.unwrap_or_default();
-        let replay_runtime = self.spawn_replay_runtime(start_hash, is_genesis).await?;
-        let runtime_ops = RuntimeOps::new(replay_runtime);
-        let mut replay_runtime_ops = ReplayRuntimeOps::new(runtime_ops);
+        let reserved_capture = report_capture.and_then(|buffer| {
+            buffer
+                .try_reserve_capture()
+                .map(|permit| (permit, buffer.max_trace_bytes()))
+        });
+        let mut replay_runtime_ops = if let Some((permit, max_trace_bytes)) = reserved_capture {
+            let (replay_runtime, reporting_space) = self
+                .spawn_reporting_replay_runtime(start_hash, is_genesis, max_trace_bytes)
+                .await?;
+            ReplayRuntimeOps::new(RuntimeOps::new(replay_runtime))
+                .with_report_capture(reporting_space, permit)
+        } else {
+            let replay_runtime = self.spawn_replay_runtime(start_hash, is_genesis).await?;
+            ReplayRuntimeOps::new(RuntimeOps::new(replay_runtime))
+        };
 
         let execute_start = std::time::Instant::now();
         let replay_result = replay_runtime_ops
@@ -1139,7 +1263,8 @@ impl RuntimeManager {
             CasperError::RuntimeError(format!("Failed to save mergeable channels: {:?}", e))
         })?;
 
-        Ok(post_state)
+        let captured = replay_runtime_ops.take_captured_report(&post_state);
+        Ok((post_state, captured))
     }
 
     pub async fn capture_results(
@@ -1737,6 +1862,7 @@ impl RuntimeManager {
             root_registry:
                 rholang::rust::interpreter::io::path::identity::RootIdentityRegistry::new(),
             shared_lock_registry: rholang::rust::interpreter::io::lock::SharedLockRegistry::new(),
+            report_capture: Arc::new(std::sync::RwLock::new(None)),
         }
     }
 
