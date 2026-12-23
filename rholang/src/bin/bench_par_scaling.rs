@@ -14,10 +14,12 @@ use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::system_processes::DeployData;
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
-use rholang::rust::interpreter::test_utils::scaling_workloads::{Form, Workload};
+use rholang::rust::interpreter::test_utils::scaling_workloads::{
+    Cell, Form, Guard, Payload, Shape, Workload,
+};
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-use rspace_plus_plus::rspace::trace::event::Event;
+use rspace_plus_plus::rspace::trace::event::{Event, IOEvent};
 use serde_json::json;
 use shared::rust::lock_probe;
 
@@ -141,6 +143,9 @@ struct Config {
     warmup: usize,
     repetitions: usize,
     label: String,
+    cell: Option<Cell>,
+    csv: bool,
+    counts: bool,
 }
 
 fn usage() -> ! {
@@ -148,13 +153,22 @@ fn usage() -> ! {
         "usage: bench_par_scaling --workload a1|a2|a3 --width N --depth K --threads P \
          [--meter legacy|seals|v6] [--mode play|replay] [--warmup 3] [--repetitions 10] \
          [--blocking-threads 4] [--label TEXT] \
-         [--form one|two-same|two-foreign|compound] [--searches charged|free]\n\
+         [--form one|two-same|two-foreign|compound] [--searches charged|free] \
+         [--guard none|true|structural|behavioral|scalar] \
+         [--payload number|builtin-term|monoid3|wide31|regex] [--shape distinct|shared] \
+         [--csv] [--counts] [--header]\n\
          A form other than `one` seals its own terms: it takes --workload a1 and a meter \
          other than legacy.\n\
          --searches free runs as the block executor does, which does not charge for \
          searching. It is always in force for --form two-foreign under --meter v6: there \
          play charges a gated firing's searches to the installer, and the search charge \
-         that replay adds afterwards has no payer to split by."
+         that replay adds afterwards has no payer to split by.\n\
+         --guard, --payload or --shape selects a cell: --width guarded COMMs, each of one \
+         send and one receive, under --meter v6 and --form one. It takes the place of \
+         --workload, and --depth is not read.\n\
+         --csv prints two rows for each repetition, play and replay. --counts runs the cell \
+         once and prints its counters and no time. --header prints the header of the rows \
+         and stops. A cell that does not fire is a row with its refusal and no time."
     );
     std::process::exit(2)
 }
@@ -173,9 +187,28 @@ fn parse() -> Config {
         warmup: 3,
         repetitions: 10,
         label: String::new(),
+        cell: None,
+        csv: false,
+        counts: false,
     };
+    let mut header = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--csv" => {
+                config.csv = true;
+                continue;
+            }
+            "--counts" => {
+                config.counts = true;
+                continue;
+            }
+            "--header" => {
+                header = true;
+                continue;
+            }
+            _ => {}
+        }
         let value = args.next().unwrap_or_else(|| usage());
         let number = || value.parse::<usize>().unwrap_or_else(|_| usage());
         match flag.as_str() {
@@ -203,6 +236,18 @@ fn parse() -> Config {
                     _ => usage(),
                 }
             }
+            "--guard" => {
+                config.cell.get_or_insert(FIRST_CELL).guard =
+                    Guard::parse(&value).unwrap_or_else(|| usage())
+            }
+            "--payload" => {
+                config.cell.get_or_insert(FIRST_CELL).payload =
+                    Payload::parse(&value).unwrap_or_else(|| usage())
+            }
+            "--shape" => {
+                config.cell.get_or_insert(FIRST_CELL).shape =
+                    Shape::parse(&value).unwrap_or_else(|| usage())
+            }
             "--mode" => {
                 config.mode = match value.as_str() {
                     "play" => Mode::Play,
@@ -221,7 +266,114 @@ fn parse() -> Config {
     if config.form == Form::TwoForeign && config.meter == Meter::V6 {
         config.free_searches = true;
     }
+    if config.cell.is_some() && (config.form != Form::One || config.meter != Meter::V6) {
+        usage()
+    }
+    if header {
+        println!(
+            "{}",
+            if config.counts {
+                COUNTS_HEADER
+            } else {
+                CSV_HEADER
+            }
+        );
+        std::process::exit(0)
+    }
+    if (config.csv || config.counts) && config.cell.is_none() || config.csv && config.counts {
+        usage()
+    }
+    if config.counts {
+        config.warmup = 0;
+        config.repetitions = 1;
+    }
     config
+}
+
+const FIRST_CELL: Cell = Cell {
+    guard: Guard::None,
+    payload: Payload::Number,
+    shape: Shape::Distinct,
+};
+
+const CSV_HEADER: &str = "guard,payload,shape,threads,mode,comms,wall_s,comm_per_s,\
+                          comm_per_s_per_thread,decisions,phlo_per_comm,repetition,commit,note";
+
+const COUNTS_HEADER: &str = "guard,payload,shape,threads,width,measurable,comms,decisions,events,\
+                             phlo,phlo_per_comm,cells,surfaces,work_phlo,note";
+
+fn quoted(note: &str) -> String {
+    if note.is_empty() {
+        return String::new();
+    }
+    let flat: String = note
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+        .collect();
+    format!("\"{}\"", flat.replace('"', "\"\""))
+}
+
+fn csv_rows(config: &Config, cell: &Cell, repetition: usize, run: Result<&Measured, &str>) {
+    let commit = option_env!("SCALING_COMMIT").unwrap_or("");
+    for mode in ["play", "replay"] {
+        let lead = format!(
+            "{},{},{},{},{mode}",
+            cell.guard.id(),
+            cell.payload.id(),
+            cell.shape.id(),
+            config.threads
+        );
+        match run {
+            Ok(measured) => {
+                let wall_ns = if mode == "play" {
+                    measured.play_wall_ns
+                } else {
+                    measured.replay_wall_ns
+                };
+                let seconds = wall_ns as f64 / 1e9;
+                let rate = measured.comms as f64 / seconds;
+                println!(
+                    "{lead},{},{seconds},{rate},{},{},{},{repetition},{commit},",
+                    measured.comms,
+                    rate / config.threads as f64,
+                    measured.decisions,
+                    measured.phlo as f64 / measured.comms.max(1) as f64,
+                );
+            }
+            Err(note) => println!("{lead},,,,,,,,{commit},{}", quoted(note)),
+        }
+    }
+}
+
+fn counts_row(config: &Config, cell: &Cell, run: Result<&Measured, &str>) {
+    let lead = format!(
+        "{},{},{},{},{}",
+        cell.guard.id(),
+        cell.payload.id(),
+        cell.shape.id(),
+        config.threads,
+        config.width
+    );
+    match run {
+        Ok(measured) => println!(
+            "{lead},{},{},{},{},{},{},{},{},{},{}",
+            if measured.invalid.is_none() {
+                "yes"
+            } else {
+                "no"
+            },
+            measured.comms,
+            measured.decisions,
+            measured.events,
+            measured.phlo,
+            measured.phlo as f64 / measured.comms.max(1) as f64,
+            measured.tally.cells,
+            measured.tally.surfaces,
+            measured.tally.work_phlo,
+            quoted(measured.invalid.as_deref().unwrap_or("")),
+        ),
+        Err(note) => println!("{lead},no,,,,,,,,,{}", quoted(note)),
+    }
 }
 
 async fn arm(runtime: &RhoRuntimeImpl, meter: Meter, replay: bool, envelope: &Envelope) {
@@ -342,6 +494,9 @@ struct Measured {
     voluntary: i64,
     involuntary: i64,
     comms: u64,
+    decisions: u64,
+    play_wall_ns: u128,
+    replay_wall_ns: u128,
     events: usize,
     phlo: i64,
     tally: Tally,
@@ -382,11 +537,24 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
         .evaluate(source, Cost::unsafe_max(), env.clone(), rand.clone())
         .await;
     let mut wall_ns = started.elapsed().as_nanos();
+    let play_wall_ns = wall_ns;
+    let mut replay_wall_ns = 0u128;
     let mut after = usage_now();
     let mut after_locks = probes();
     let mut phlo = 0;
     match &played {
         Ok(result) if result.errors.is_empty() => phlo = result.cost.value,
+        Ok(result) if config.cell.is_some() => {
+            invalid = Some(format!(
+                "play errors: {}",
+                result
+                    .errors
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ))
+        }
         Ok(result) => invalid = Some(format!("play errors: {:?}", result.errors)),
         Err(error) => invalid = Some(format!("play failed: {error:?}")),
     }
@@ -396,18 +564,38 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
         .iter()
         .filter(|event| matches!(event, Event::Comm(_)))
         .count() as u64;
+    let decisions = log
+        .iter()
+        .map(|event| match event {
+            Event::IoEvent(IOEvent::Produce(produce)) => produce.guard_charges.len(),
+            Event::IoEvent(IOEvent::Consume(consume)) => consume.guard_charges.len(),
+            _ => 0,
+        })
+        .sum::<usize>() as u64;
     let tally = take_tally(&play);
-    let expected = match config.form {
-        Form::One => config.workload.expected_comms(config.width, config.depth),
-        form => form.expected_comms(config.width, config.depth),
+    let expected = match (&config.cell, config.form) {
+        (Some(cell), _) => cell.expected_comms(config.width),
+        (None, Form::One) => config.workload.expected_comms(config.width, config.depth),
+        (None, form) => form.expected_comms(config.width, config.depth),
     };
     if invalid.is_none() && comms != expected {
         invalid = Some(format!("{comms} COMMs, expected {expected}"));
     }
+    if let (None, Some(cell)) = (&invalid, &config.cell) {
+        let (least, most) = cell.expected_decisions(config.width);
+        if decisions < least || decisions > most {
+            invalid = Some(format!(
+                "the guard was decided {decisions} times, expected {least} to {most}"
+            ));
+        }
+    }
     // The ledger counts cells only where seals are recorded.
-    let expected_cells = match (config.meter, config.workload) {
-        (Meter::Legacy, _) => None,
-        (_, Workload::Antichain) => Some(config.form.expected_cells(config.width, config.depth)),
+    let expected_cells = match (config.meter, config.workload, &config.cell) {
+        (_, _, Some(cell)) => Some(cell.expected_comms(config.width)),
+        (Meter::Legacy, _, None) => None,
+        (_, Workload::Antichain, None) => {
+            Some(config.form.expected_cells(config.width, config.depth))
+        }
         _ => None,
     };
     if let (None, Some(cells)) = (&invalid, expected_cells) {
@@ -444,6 +632,7 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
                 }
             }
             let replay_wall = replay_started.elapsed().as_nanos();
+            replay_wall_ns = replay_wall;
             let replay_after = usage_now();
             let replay_after_locks = probes();
             match &replayed {
@@ -506,6 +695,9 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
         voluntary: after.voluntary - before.voluntary,
         involuntary: after.involuntary - before.involuntary,
         comms,
+        decisions,
+        play_wall_ns,
+        replay_wall_ns,
         events,
         phlo,
         tally,
@@ -526,9 +718,35 @@ fn main() {
     let affinity = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(0);
-    let (install_source, source) = match config.form {
-        Form::One => (None, config.workload.source(config.width, config.depth)),
-        form => {
+    if let Some(cell) = &config.cell {
+        if let Some(note) = cell.unwritable() {
+            if config.counts {
+                counts_row(&config, cell, Err(note));
+            } else if config.csv {
+                csv_rows(&config, cell, 0, Err(note));
+            } else {
+                println!(
+                    "{}",
+                    json!({
+                        "layer": "L1",
+                        "guard": cell.guard.id(),
+                        "payload": cell.payload.id(),
+                        "shape": cell.shape.id(),
+                        "valid": false,
+                        "invalid": note,
+                    })
+                );
+            }
+            return;
+        }
+    }
+    let (install_source, source) = match (&config.cell, config.form) {
+        (Some(cell), _) => {
+            let sources = cell.sources(config.width);
+            (sources.install, sources.run)
+        }
+        (None, Form::One) => (None, config.workload.source(config.width, config.depth)),
+        (None, form) => {
             let sources = form.sources(config.width, config.depth);
             (sources.install, sources.run)
         }
@@ -546,6 +764,22 @@ fn main() {
             })
             .await
             .expect("a repetition");
+            if let Some(cell) = &config.cell {
+                if config.counts {
+                    counts_row(&config, cell, Ok(&measured));
+                    continue;
+                }
+                if config.csv {
+                    if let Some(note) = &measured.invalid {
+                        csv_rows(&config, cell, 0, Err(note));
+                        break;
+                    }
+                    if repetition >= config.warmup {
+                        csv_rows(&config, cell, repetition - config.warmup, Ok(&measured));
+                    }
+                    continue;
+                }
+            }
             if repetition < config.warmup {
                 continue;
             }
@@ -559,6 +793,10 @@ fn main() {
                     "workload": config.workload.id(),
                     "form": config.form.id(),
                     "searches": if config.free_searches { "free" } else { "charged" },
+                    "guard": config.cell.map(|cell| cell.guard.id()),
+                    "payload": config.cell.map(|cell| cell.payload.id()),
+                    "shape": config.cell.map(|cell| cell.shape.id()),
+                    "decisions": measured.decisions,
                     "width": config.width,
                     "depth": config.depth,
                     "meter": match config.meter {
@@ -610,5 +848,8 @@ fn config_copy(config: &Config) -> Config {
         warmup: config.warmup,
         repetitions: config.repetitions,
         label: String::new(),
+        cell: config.cell,
+        csv: config.csv,
+        counts: config.counts,
     }
 }
