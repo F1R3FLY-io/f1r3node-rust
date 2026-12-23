@@ -333,8 +333,7 @@ async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
     // One past the window peers keep with body GC on: the chain's retention
     // window and the buffer, below which a stored latest block at genesis
     // falls.
-    let peer_floor =
-        chain.leaky_bucket.retention_window_blocks + i64::from(depth_buffer) + 1;
+    let peer_floor = chain.leaky_bucket.retention_window_blocks + i64::from(depth_buffer) + 1;
     let mut anchor = models::rust::block_implicits::get_random_block_default();
     anchor.header.parents_hash_list = vec![Bytes::from(vec![0xcd; 32])];
     anchor.header.chain_id = genesis.block_hash.clone();
