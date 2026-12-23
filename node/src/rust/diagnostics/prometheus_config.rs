@@ -92,6 +92,7 @@ impl PrometheusConfiguration {
             casper_metrics::FLOOR_FRONTIER_ADVANCE_METRIC,
             casper_metrics::PARENTS_POST_STATE_SETTLED_INDEX_BLOCKS_METRIC,
             casper_metrics::PARENTS_POST_STATE_SETTLED_FLOOR_INDEX_BLOCKS_METRIC,
+            casper_metrics::V7_BLOCK_ENVELOPES_METRIC,
             rspace_metrics::HISTORY_CHECKPOINT_ACTIONS_METRIC,
             rspace_metrics::REPLAY_WAITING_CONTINUATIONS_CHANNEL_DEPTH_METRIC,
             "propagate_ft.scan.blocks",
@@ -220,6 +221,9 @@ mod bucket_tests {
             (casper_metrics::PROPOSER_QUEUE_DEPTH_METRIC, &[0.0, 24.0]),
             (casper_metrics::MERGE_SCOPE_SIZE_METRIC, &[261.0]),
             (rspace_metrics::HISTORY_CHECKPOINT_ACTIONS_METRIC, &[128.0]),
+            (casper_metrics::V7_BLOCK_ENVELOPES_METRIC, &[
+                3.0, 16.0, 200.0,
+            ]),
         ]);
 
         for name in [
@@ -273,6 +277,17 @@ mod bucket_tests {
             sample(&output, "history_checkpoint_actions_bucket{le=\"128\"}"),
             1.0
         );
+        assert_eq!(sample(&output, "v7_block_envelopes_bucket{le=\"4\"}"), 1.0);
+        assert_eq!(sample(&output, "v7_block_envelopes_bucket{le=\"16\"}"), 2.0);
+        assert_eq!(
+            sample(&output, "v7_block_envelopes_bucket{le=\"128\"}"),
+            2.0
+        );
+        assert_eq!(
+            sample(&output, "v7_block_envelopes_bucket{le=\"256\"}"),
+            3.0
+        );
+        assert_eq!(sample(&output, "v7_block_envelopes_count"), 3.0);
     }
 
     #[test]

@@ -326,6 +326,7 @@ async fn a_block_records_its_wall_clock_time_and_envelope_count_in_play_and_repl
         let times = phase_histogram(&samples, "v7.block.execution.time", phase);
         let envelope_times = phase_histogram(&samples, "v7.envelope.time", phase);
         assert_eq!(times.len(), 1, "{phase}: one time for the block");
+        assert_eq!(envelope_times.len(), 2, "{phase}");
         assert!(
             envelope_times.iter().all(|t| *t <= times[0]),
             "{phase}: each envelope time {envelope_times:?} is part of the block time {times:?}"
