@@ -937,6 +937,7 @@ mod tests {
     use super::*;
     use crate::rust::v6::block_record::BlockRecord;
     use crate::rust::v6::propose::pack_records;
+    use crate::rust::v6::resource_policy::MIN_BLOCK_RECORDS;
     use crate::rust::v6::validity::Limits;
 
     fn h(s: &str) -> Bytes { Bytes::copy_from_slice(s.as_bytes()) }
@@ -1441,7 +1442,7 @@ mod tests {
 
     #[test]
     fn the_backlog_stays_bounded_when_validators_outnumber_block_records() {
-        for (block_records, validators) in [(8, 9), (8, 14), (3, 50)] {
+        for (block_records, validators) in [(8, 9), (8, 14), (MIN_BLOCK_RECORDS, 50)] {
             let d = drive(validators, 80, &records_a_block(block_records));
             assert!(
                 heights_behind(&d, validators, 40) <= ORDERING_HEIGHTS + 2,

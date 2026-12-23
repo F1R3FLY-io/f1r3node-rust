@@ -14,9 +14,10 @@ This document describes the state of `patch/P1-02`. That branch holds P1-01, the
   - Each envelope runs in its own runtime session from the block pre-state, on dev's meter.
   - The runs are merged in block order. A later envelope that conflicts with a kept one is not merged.
   - The run produces a block record (P1-04b). For each envelope, the record holds the outcome, the COMM phlo, the compute phlo and the user log. It also holds the pre-root, the mid-root, the post-root and the close-block system deploy.
-- A node cites the records of its own blocks in its next block. It also cites the record of any block that stays uncited for eight emitted blocks.
-  - Each node keeps its own citation history. A record usually becomes overdue before a citation from another node is ordered. So each node cites the record of each block one time.
-  - The backlog of records stays bounded only if `block-records` is not less than the number of blocks at one height. With fewer records for each block, the backlog grows by the difference at each height. The default of 64 records supports up to 64 validators that propose at each height.
+- A node cites the records of its own blocks in its next block. A node does not cite a record that already has an ordered citation with the same pre-root that is not dismissed.
+  - A record of another node that stays uncited for eight emitted blocks is overdue. One backup cites it. The backups are the proposers in the block window that cite records, without the owner. The rank of a backup is a deterministic mix of the block position and the proposer key.
+  - The number of backups doubles for each four heights that the record waits after its execution. A node that is not a backup cites an overdue record only when all backups must cite it.
+  - So the owner and one backup cite each record, and the backlog of records stays bounded for any number of validators. The shard policy refuses a `block-records` value less than 3 (`MIN_BLOCK_RECORDS`), because the two citations of each record need one more slot in a block.
 - The canonical record of a block is the first record, in canonical order of the finalized blocks that cite it, whose pre-root is the canonical root before the block and whose replay reaches its stated roots.
   - A node whose own run matches the canonical record adopts it without a replay.
   - Otherwise the node replays the canonical record. It keeps the later speculative runs if the own run has the same post-root and the same envelope statuses. If not, it discards them.
