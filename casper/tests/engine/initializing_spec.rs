@@ -1137,6 +1137,36 @@ async fn a_node_launched_with_its_shard_learns_genesis_from_its_genesis_inputs()
     );
 }
 
+/// A genesis whose contents the inputs build but whose hash is not theirs
+/// pins nothing, so the genesis that follows it is still pinned, with no
+/// restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_genesis_carrying_a_hash_not_its_own_pins_nothing() {
+    use casper::rust::engine::engine::Engine;
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let engine = engine_on_an_empty_dag(&fixture, Some(fixture.bap.inputs().clone())).await;
+    let valid = signed_approved_block(&fixture);
+    let mut forged = valid.clone();
+    forged.candidate.block.block_hash = Bytes::from(vec![0xab; 32]);
+
+    for (approved, expected) in [
+        (forged, None),
+        (valid, Some(fixture.genesis.block_hash.clone())),
+    ] {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            engine.handle(stranger(), CasperMessage::ApprovedBlock(approved)),
+        )
+        .await
+        .expect("learning genesis returns")
+        .expect("approved block handling");
+        assert_eq!(fixture.rp_conf_ask.chain_id.get().cloned(), expected);
+    }
+    InitializingSpec::after_each(&fixture);
+}
+
 async fn start_restore(
     fixture: &TestFixture,
     engine_cell: &Arc<EngineCell>,

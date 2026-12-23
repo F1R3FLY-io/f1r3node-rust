@@ -197,6 +197,87 @@ async fn block_approver_protocol_should_log_a_warning_for_invalid_approved_block
     assert!(queue.is_empty());
 }
 
+/// With an active-validator cap below the bond count, genesis publishes the
+/// committee PoS picks. The approver sets PoS up with every bond, as the
+/// ceremony master does, approves that genesis, and refuses one that
+/// publishes every bond instead.
+#[tokio::test]
+#[serial]
+async fn the_approver_approves_a_capped_genesis_and_only_with_its_committee() {
+    let mut params = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    params.2.proof_of_stake.number_of_active_validators = 2;
+    let genesis_params = params.2.clone();
+    let genesis_context = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(params))
+        .await
+        .expect("genesis");
+    let genesis = genesis_context.genesis_block.clone();
+    let bonds: HashMap<PublicKey, TokenAmount> = genesis_params
+        .proof_of_stake
+        .validators
+        .iter()
+        .map(|v| (v.pk.clone(), v.stake.clone()))
+        .collect();
+    assert_eq!(bonds.len(), 4);
+    assert_eq!(
+        genesis.body.state.bonds.len(),
+        2,
+        "genesis publishes its committee"
+    );
+    let mut nodes = TestNode::create_network(genesis_context, 1, None, None, None, None)
+        .await
+        .expect("network");
+    let node = nodes.remove(0);
+    let inputs = GenesisInputs::new(
+        genesis_params.vaults,
+        bonds.clone(),
+        genesis_params.proof_of_stake.minimum_bond,
+        genesis_params.proof_of_stake.maximum_bond,
+        genesis_params.proof_of_stake.epoch_length,
+        genesis_params.proof_of_stake.quarantine_length,
+        genesis_params.proof_of_stake.number_of_active_validators,
+        genesis_params.proof_of_stake.fault_tolerance_threshold_ppm,
+        genesis_params.proof_of_stake.max_parent_depth,
+        genesis_params.proof_of_stake.deploy_lifespan,
+        genesis_params.proof_of_stake.min_phlo_price,
+        genesis_params.proof_of_stake.max_phlo_limit,
+        (bonds.len() - 1) as i32,
+        genesis_params.proof_of_stake.pos_multi_sig_public_keys,
+        genesis_params.proof_of_stake.pos_multi_sig_quorum,
+        genesis_params.native_token_name.clone(),
+        genesis_params.native_token_symbol.clone(),
+        genesis_params.native_token_decimals,
+        Vec::new(),
+        None,
+    );
+    let candidate = |block: &BlockMessage| {
+        TestContext::create_unapproved((bonds.len() - 1) as i32, block).candidate
+    };
+
+    assert_eq!(
+        inputs
+            .check(&node.runtime_manager, &candidate(&genesis), SHARD_ID)
+            .await,
+        Ok(())
+    );
+    let mut every_bond = genesis.clone();
+    every_bond.body.state.bonds = bonds
+        .iter()
+        .map(
+            |(pk, stake)| models::rust::casper::protocol::casper_message::Bond {
+                validator: pk.bytes.clone(),
+                stake: stake.clone(),
+            },
+        )
+        .collect();
+    assert_eq!(
+        inputs
+            .check(&node.runtime_manager, &candidate(&every_bond), SHARD_ID)
+            .await,
+        Err("Block bonds are not the committee its state picks.".to_string())
+    );
+}
+
 #[tokio::test]
 #[serial]
 async fn block_approver_protocol_should_successfully_validate_correct_candidate() {
@@ -315,7 +396,10 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_bonds() 
     )
     .await;
 
-    assert_eq!(result, Err("Block bonds don't match expected.".to_string()));
+    assert_eq!(
+        result,
+        Err("Block bonds are not among the configured bonds.".to_string())
+    );
 }
 
 #[tokio::test]

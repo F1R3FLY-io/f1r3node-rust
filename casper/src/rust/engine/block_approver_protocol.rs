@@ -151,13 +151,23 @@ impl GenesisInputs {
     }
 
     /// Whether `block` is the genesis these inputs build, whatever signature
-    /// count the approved block that carried it names.
+    /// count the approved block that carried it names: its shard, its
+    /// contents, and the hash it carries, which a node pins as its chain.
     pub async fn builds(
         &self,
         runtime_manager: &RuntimeManager,
         block: &models::rust::casper::protocol::casper_message::BlockMessage,
         shard_id: &str,
     ) -> Result<(), String> {
+        if block.shard_id != shard_id {
+            return Err(format!(
+                "it belongs to shard {}, not {shard_id}",
+                block.shard_id
+            ));
+        }
+        if crate::rust::util::proto_util::hash_block(block) != block.block_hash {
+            return Err("the hash it carries is not the hash of its contents".to_string());
+        }
         let candidate = ApprovedBlockCandidate {
             block: block.clone(),
             required_sigs: self.required_sigs,
@@ -259,20 +269,19 @@ pub async fn validate_candidate(
         return Err("Candidate must not contain system deploys.".to_string());
     }
 
-    let block_bonds: HashMap<Bytes, TokenAmount> = block
-        .body
-        .state
-        .bonds
-        .iter()
-        .map(|b| (b.validator.clone(), b.stake.clone()))
-        .collect();
-
-    if &block_bonds != bonds {
-        return Err("Block bonds don't match expected.".to_string());
+    // PoS is set up with every configured bond, as the ceremony master set it
+    // up; the block's own bonds are the committee PoS picks from them.
+    if block.body.state.bonds.is_empty()
+        || !block
+            .body
+            .state
+            .bonds
+            .iter()
+            .all(|bond| bonds.get(&bond.validator) == Some(&bond.stake))
+    {
+        return Err("Block bonds are not among the configured bonds.".to_string());
     }
-
-    // Prepare PoS params
-    let validators: Vec<Validator> = block_bonds
+    let validators: Vec<Validator> = bonds
         .iter()
         .map(|(pk_bytes, stake)| Validator {
             pk: crypto::rust::public_key::PublicKey::new(pk_bytes.clone()),
@@ -402,6 +411,24 @@ pub async fn validate_candidate(
 
     if &tuplespace_bonds_map != bonds {
         return Err("Tuplespace bonds don't match expected ones.".to_string());
+    }
+
+    let committee: HashMap<Bytes, TokenAmount> = runtime_manager
+        .current_committee(&block.body.state.post_state_hash)
+        .await
+        .map_err(|e| format!("{:?}", e))?
+        .into_iter()
+        .map(|b| (b.validator, b.stake))
+        .collect();
+    let block_bonds: HashMap<Bytes, TokenAmount> = block
+        .body
+        .state
+        .bonds
+        .iter()
+        .map(|b| (b.validator.clone(), b.stake.clone()))
+        .collect();
+    if block_bonds != committee {
+        return Err("Block bonds are not the committee its state picks.".to_string());
     }
 
     Ok(())
