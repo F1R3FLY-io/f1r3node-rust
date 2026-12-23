@@ -312,7 +312,7 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
             }}"#
         );
         let funding = construct_deploy::source_deploy(
-            transfer,
+            transfer.clone(),
             2,
             Some(1_000_000),
             Some(1.into()),
@@ -518,7 +518,7 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
         let successful = super::support::index_block(
             &manager,
             base,
-            vec![funding, failed_charge],
+            vec![funding, failed_charge.clone()],
             &validators[1],
             block_hash(162),
             1,
@@ -533,6 +533,79 @@ async fn merge_keeps_a_funded_vault_callable_after_its_creation_precharge_failed
             assert!(resolved.applied.contains(&funding_sig));
             assert_eq!(resolved.state, successful.post_state);
         }
+
+        let other_funding = construct_deploy::source_deploy(
+            transfer,
+            5,
+            Some(1_000_000),
+            Some(1.into()),
+            Some(construct_deploy::DEFAULT_SEC.clone()),
+            None,
+            Some(genesis_block.shard_id.clone()),
+        )
+        .unwrap();
+        let other_sig = other_funding.sig.clone();
+        assert_ne!(other_sig, funding_sig);
+        let other_success = super::support::index_block(
+            &manager,
+            base,
+            vec![other_funding, failed_charge],
+            &validators[1],
+            block_hash(158),
+            1,
+        )
+        .await;
+        let merge_copies = |copies: [&IndexedBlock; 2], settled: Option<&Bytes>| {
+            let dag = dag_with_children(&genesis_hash, &copies);
+            dag_merger::merge(
+                &dag,
+                &genesis_hash,
+                &Blake2b256Hash::from_bytes_prost(base),
+                |hash| {
+                    Ok(copies
+                        .iter()
+                        .find(|b| b.hash == hash)
+                        .unwrap()
+                        .chains
+                        .clone())
+                },
+                &manager.get_history_repo(),
+                dag_merger::cost_optimal_rejection_alg(),
+                Some(copies.iter().map(|b| b.hash.clone()).collect()),
+                0,
+                50,
+                &|_| Ok(false),
+                &|sig| Ok(Some(sig) == settled),
+                &HashSet::new(),
+                &HashMap::new(),
+                &dag_merger::NameSeeds {
+                    of_scope_deploys: copies.iter().flat_map(|b| b.seeds.clone()).collect(),
+                    held_by_base: HashMap::new(),
+                },
+                &[],
+            )
+            .unwrap()
+        };
+        let copies = [&funded, &other_success];
+        let (ordinary, lost, kept) = merge_copies(copies, None);
+        assert_eq!(ordinary.to_bytes_prost(), other_success.post_state);
+        assert_eq!(kept, HashSet::from([other_sig.clone(), failed_sig]));
+        assert!(lost.iter().any(|r| r.sig == funding_sig && !r.duplicate));
+
+        let result = merge_copies(copies, Some(&funding_sig));
+        assert_eq!(
+            result,
+            merge_copies([&other_success, &funded], Some(&funding_sig))
+        );
+        let (state, rejected, applied) = result;
+        assert!(!rejected.iter().any(|r| r.sig == funding_sig));
+        assert_eq!(applied, HashSet::from([funding_sig]));
+        assert!(rejected.iter().any(|r| r.sig == other_sig && !r.duplicate));
+        assert_eq!(state.to_bytes_prost(), funded.post_state);
+        assert_eq!(
+            balance(&manager, &state.to_bytes_prost(), &payer_address).await,
+            expected
+        );
     })
     .await
     .unwrap();

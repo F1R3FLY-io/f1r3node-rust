@@ -97,11 +97,11 @@ Claim:
 
 ```json
 {
-  "schema": "cbc-claim/v1",
-  "claim_id": "FAILED-DEPLOY-ACCOUNTING",
   "artifact": {
     "path": "casper/src/rust/rholang/replay_runtime.rs",
-    "commit": "ba53cb11346f8ca6e152faa01a09141158a162e3"
+    "commit": "557be439ff9ccdb5a4dd0750c849c49547d029e6",
+    "commit_is_base": true,
+    "working_tree": true
   },
   "claim": "Cost-accounted replay rejects failed-deploy logs with inconsistent status, cost or user event boundaries before replaying the deploy.",
   "adapter": "rust-regression",
@@ -110,18 +110,20 @@ Claim:
     "kind": "rust-binding-tests",
     "ref": "docs/cbc-evidence/failed-deploy-merge-accounting.md"
   },
-  "verified_at": "2026-12-21T14:40:50.589894+00:00",
-  "verification_id": "c4cc8af0-db12-4779-b56e-c34a7655a497",
+  "verified_at": "2026-12-23T09:02:04Z",
+  "claim_id": "FAILED-DEPLOY-ACCOUNTING",
+  "schema": "cbc-claim/v1",
+  "verification_id": "7fb14862-8e84-45f6-93bd-f2b5d38e9c31",
   "inputs": {
     "artifact": "casper/src/rust/rholang/replay_runtime.rs",
-    "source_sha256": "8b9a0078c1880bdc5c41794c2dc7ac51aaeff01bd8d81a3b8bae5cd495ac4a36",
+    "source_sha256": "975a3f4206466ae6c69f3adf484c38089c6f25939a388ff2744c094708cca8b0",
     "claim": {
       "path": "docs/claims/failed-deploy-merge-accounting.md",
-      "sha256": "8793ab6f267562814065addfed79c783eaeb11151751682a28bc4e990dce5351"
+      "sha256": "661c9c4ecc63e7773da0cb22fa0f5b96ca1ae779c707665c8c4f73b3a52a486e"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/failed-deploy-merge-accounting.md": "f1045725376ea1b967a67fbdce08f352424494b3c89f0bbe77582e9a77df7b99"
+    "docs/cbc-evidence/failed-deploy-merge-accounting.md": "42dd5d2d3100885fbfe61fa0a26e86763e448a7308b86d208306d0327af9571e"
   }
 }
 ```

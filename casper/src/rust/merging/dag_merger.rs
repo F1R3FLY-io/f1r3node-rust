@@ -1123,6 +1123,35 @@ pub fn merge(
     // Memoized settled-in-base results, one probe per unique sig per merge.
     let mut settled_checked: HashSet<Bytes> = HashSet::new();
     let mut settled_sigs: HashSet<Bytes> = HashSet::new();
+    let mut settled_probe_cache: HashMap<Bytes, bool> = HashMap::new();
+    let mut sig_settled = |sig: &Bytes| -> Result<bool, CasperError> {
+        if let Some(cached) = settled_probe_cache.get(sig) {
+            return Ok(*cached);
+        }
+        let settled = sig_settled_in_floor(sig)?;
+        settled_probe_cache.insert(sig.clone(), settled);
+        Ok(settled)
+    };
+    let mut settled_carrier =
+        |chain: &DeployChainIndex, for_dedup: bool| -> Result<bool, CasperError> {
+            let mut sigs = chain.successful_user_sigs().peekable();
+            if sigs.peek().is_none() {
+                return Ok(false);
+            }
+            for sig in sigs {
+                if !sig_settled(sig)? {
+                    return Ok(false);
+                }
+            }
+            if for_dedup {
+                for sig in &chain.failed_deploys {
+                    if sig_settled(sig)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Ok(true)
+        };
 
     // Deploy de-duplication. When the same deploy ID appears in chains from
     // multiple blocks in scope — for example, because a previously-rejected
@@ -1170,17 +1199,29 @@ pub fn merge(
             } else {
                 HashSet::new()
             };
+        let mut settled_sources = HashMap::new();
         let mut collateral_sources = HashMap::new();
         for chain in &actual_set_vec {
             let failure_superseded =
                 |sig: &Bytes| successful_in_scope.contains(sig) || settled_sigs.contains(sig);
-            let candidates = if chain.failed_deploys.iter().any(failure_superseded) {
+            let superseded = chain.failed_deploys.iter().any(failure_superseded);
+            let protect = superseded
+                && !chain
+                    .deploys_with_cost
+                    .0
+                    .iter()
+                    .any(|d| settled_sigs.contains(&d.deploy_id))
+                && settled_carrier(chain, true)?;
+            let candidates = if protect {
+                &mut settled_sources
+            } else if superseded {
                 &mut collateral_sources
             } else {
                 &mut latest_for_deploy
             };
             for deploy in &chain.deploys_with_cost.0 {
-                if chain.failed_deploys.contains(&deploy.deploy_id)
+                if !protect
+                    && chain.failed_deploys.contains(&deploy.deploy_id)
                     && failure_superseded(&deploy.deploy_id)
                 {
                     continue;
@@ -1202,6 +1243,7 @@ pub fn merge(
             }
         }
 
+        latest_for_deploy.extend(settled_sources);
         for (sig, source) in collateral_sources {
             latest_for_deploy.entry(sig).or_insert(source);
         }
@@ -1377,26 +1419,9 @@ pub fn merge(
     // adjudication rather than wedging the merge.
     let mut settled_committed: Vec<DeployChainIndex> = Vec::new();
     {
-        let mut settled_probe_cache: HashMap<Bytes, bool> = HashMap::new();
-        let mut sig_settled = |sig: &Bytes| -> Result<bool, CasperError> {
-            if let Some(cached) = settled_probe_cache.get(sig) {
-                return Ok(*cached);
-            }
-            let settled = sig_settled_in_floor(sig)?;
-            settled_probe_cache.insert(sig.clone(), settled);
-            Ok(settled)
-        };
         let mut ordinary: Vec<DeployChainIndex> = Vec::new();
         for chain in actual_set_vec {
-            let mut user_sigs = chain.successful_user_sigs().peekable();
-            let mut settled = user_sigs.peek().is_some();
-            for sig in user_sigs {
-                if !sig_settled(sig)? {
-                    settled = false;
-                    break;
-                }
-            }
-            if settled {
+            if settled_carrier(&chain, false)? {
                 settled_committed.push(chain);
             } else {
                 ordinary.push(chain);
