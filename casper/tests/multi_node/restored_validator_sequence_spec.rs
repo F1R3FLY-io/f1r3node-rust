@@ -161,6 +161,115 @@ fn slash_evidence(block: &BlockMessage) -> Vec<SlashEvidence> {
         .collect()
 }
 
+/// A validator's data directory is rolled back to a backup still within its
+/// peers' window, missing the validator's last block, and its signing record
+/// is lost. Resuming that chain starts a recovery, so it does not propose
+/// before its peers say which sequence numbers it used; once they commit, it
+/// recovers above the block the backup lacked.
+#[tokio::test]
+async fn a_rolled_back_chain_with_no_signing_record_recovers_before_it_proposes() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (_, mut nodes, mut restored, lost) = restored_with(&record, equal(4), 4, 1).await;
+    let mut rolled_back = restored.remove(0);
+    let lost_record = directory.path().join("lost-record");
+    let empty = SigningRecord::open(&lost_record, &lost.sender).expect("record");
+    casper::rust::recovery::start_recovery_on_resume(
+        &rolled_back.block_store,
+        &rolled_back
+            .block_dag_storage
+            .get_representation()
+            .expect("dag"),
+        Some(&empty),
+        &rolled_back.genesis,
+    )
+    .expect("resume");
+    drop(empty);
+    let state = rolled_back
+        .block_store
+        .get_recovery_state()
+        .expect("store")
+        .expect("resuming a chain the record names nothing of starts a recovery");
+
+    assert_eq!(
+        propose(&rolled_back, &lost_record)
+            .await
+            .propose_result
+            .not_ready_reason(),
+        Some(NotReadyReason::Recovering),
+        "it does not sign before its peers commit"
+    );
+
+    let chain = rolled_back.genesis.block_hash.clone();
+    let intent = sign_intent(&identity(&nodes[VALIDATOR]), &state, &chain);
+    admit(&mut rolled_back, &lost).await;
+    for peer in [1, 2] {
+        commit(&mut nodes, peer, &intent, &mut [&mut rolled_back]).await;
+    }
+    let recovery = propose(&rolled_back, &lost_record)
+        .await
+        .block_message_opt
+        .expect("the recovery");
+    assert_eq!(recovery.seq_num, lost.seq_num + 1);
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
+}
+
+/// A crash after the signing record took the recovery and before the pending
+/// recovery was cleared leaves both. After the restart the validator proposes
+/// on its recovered line: the record shows the recovery signed, so it is no
+/// longer pending.
+#[tokio::test]
+async fn a_recovery_the_record_holds_is_not_pending_after_a_crash() {
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (genesis, mut nodes, mut restored, lost) = restored_with(&record, equal(4), 4, 1).await;
+    let mut restored = restored.remove(0);
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    let new_record = directory.path().join("record-of-a-new-volume");
+    for peer in [1, 2] {
+        commit(&mut nodes, peer, &intent, &mut [&mut restored]).await;
+    }
+    let recovery = propose(&restored, &new_record)
+        .await
+        .block_message_opt
+        .expect("the recovery");
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("the pending recovery a crash leaves");
+
+    let restored = restored.reopen(&genesis).await;
+    let next = propose(&restored, &new_record)
+        .await
+        .block_message_opt
+        .expect("the validator proposes on its recovered line");
+    assert_eq!(next.seq_num, recovery.seq_num + 1);
+    assert!(!next
+        .body
+        .statements
+        .iter()
+        .any(|statement| matches!(statement, Statement::Recovery { .. })));
+    assert_eq!(
+        restored.block_store.get_recovery_state().expect("store"),
+        None
+    );
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &next).await;
+    }
+}
+
 /// The restored validator's node restarts while it recovers, one peer having
 /// committed. It comes back still held, with the same recovery, and that
 /// peer's commitment still counts: with one more after the restart, the two

@@ -190,6 +190,9 @@ pub trait ProposeEffectHandler {
     /// The recovery the last restore of this node started, if any.
     fn recovery_state(&self) -> Result<Option<RecoveryState>, CasperError>;
 
+    /// Ends the pending recovery: this key signed it.
+    fn clear_recovery_state(&self) -> Result<(), CasperError>;
+
     /// Whether `own` can sign its recovery from `casper_snapshot`: a quorum
     /// of the committee of the floor its block would have has committed to it.
     async fn recovery_formable(
@@ -307,6 +310,28 @@ where
             return Ok((!formable).then_some(NotReadyReason::Recovering));
         };
         crate::rust::recovery::report_progress(None);
+        // The record holds the recovery this node signed; a crash before the
+        // recovery was cleared leaves it pending, and it is cleared here.
+        if let Some(state) = self.propose_effect_handler.recovery_state()? {
+            let signed_it = recorded.body.statements.iter().any(|statement| {
+                matches!(
+                    statement,
+                    models::rust::casper::protocol::casper_message::Statement::Recovery {
+                        recovery_id,
+                        ..
+                    } if *recovery_id == state.recovery_id
+                )
+            });
+            if signed_it {
+                tracing::info!(
+                    target: crate::rust::recovery::LOG_TARGET,
+                    recovery_id = %PrettyPrinter::build_string_bytes(&state.recovery_id),
+                    block = %PrettyPrinter::build_string_bytes(&recorded.block_hash),
+                    "The signing record holds this validator's recovery; it is no longer pending"
+                );
+                self.propose_effect_handler.clear_recovery_state()?;
+            }
+        }
         let own: prost::bytes::Bytes = self.validator.public_key.bytes.clone().into();
         // A block of this key on the line its recovery left behind is its own
         // stale history, not another signer's.
@@ -1155,6 +1180,10 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposeEffectHandler
 
     fn recovery_state(&self) -> Result<Option<RecoveryState>, CasperError> {
         Ok(self.block_store.get_recovery_state()?)
+    }
+
+    fn clear_recovery_state(&self) -> Result<(), CasperError> {
+        Ok(self.block_store.clear_recovery_state()?)
     }
 
     async fn recovery_formable(

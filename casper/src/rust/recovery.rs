@@ -220,6 +220,47 @@ pub fn pending_intent(
         .then(|| sign_intent(identity, &state, chain_id))
 }
 
+/// Starts a recovery when this node's validator resumes its stored chain,
+/// which has gone past genesis, while its signing record names nothing of
+/// that chain: the record may have been lost and the stored chain rolled back
+/// below the key's last blocks, so only its peers can say which sequence
+/// numbers it used. `approved` is the block the stored chain starts from. A
+/// pending recovery is kept.
+pub fn start_recovery_on_resume(
+    block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
+    dag: &KeyValueDagRepresentation,
+    record: Option<&crate::rust::signing_record::SigningRecord>,
+    approved: &BlockMessage,
+) -> Result<(), CasperError> {
+    let Some(record) = record else {
+        return Ok(());
+    };
+    let chain_id = if approved.header.parents_hash_list.is_empty() {
+        &approved.block_hash
+    } else {
+        &approved.header.chain_id
+    };
+    if record.last_signed_on(chain_id).is_some()
+        || dag.latest_block_number() <= 0
+        || block_store.get_recovery_state()?.is_some()
+    {
+        return Ok(());
+    }
+    let state = RecoveryState {
+        recovery_id: rand::random::<[u8; 32]>().to_vec().into(),
+        anchor_hash: approved.block_hash.clone(),
+    };
+    block_store.put_recovery_state(&state)?;
+    tracing::info!(
+        target: LOG_TARGET,
+        recovery_id = %short(&state.recovery_id),
+        anchor = %short(&state.anchor_hash),
+        "The stored chain goes past genesis and the signing record names no block of it; this \
+         validator recovers before it proposes"
+    );
+    Ok(())
+}
+
 /// Whether `intent` is signed by its validator for the chain `chain_id`.
 pub fn signed_for(intent: &RecoveryIntent, chain_id: &BlockHash) -> bool {
     Secp256k1.verify(
