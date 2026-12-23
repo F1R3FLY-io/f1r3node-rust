@@ -912,6 +912,23 @@ mod embedded_defaults_tests {
     }
 
     #[test]
+    fn comm_throughput_requires_explicit_opt_in() {
+        let load = |setting: &str| {
+            hocon::HoconLoader::new()
+                .load_str(EMBEDDED_DEFAULTS)
+                .unwrap()
+                .load_str(setting)
+                .unwrap()
+                .resolve::<NodeConf>()
+                .unwrap()
+                .metrics
+        };
+        assert!(!load("").comm_throughput);
+        let enabled = load("metrics.comm-throughput = true");
+        assert!(enabled.prometheus && enabled.comm_throughput);
+    }
+
+    #[test]
     fn deploy_pool_limits_default_and_allow_explicit_overrides() {
         use block_storage::rust::deploy::key_value_deploy_storage::DeployPoolLimits;
 

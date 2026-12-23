@@ -53,6 +53,24 @@ jq -n \
              | if ($durations | length) > 0
                then (($durations | add) / ($durations | length) | floor)
                else null end)};
+      def comm_throughput:
+        def phase($samples; $name; $wall; $cpu):
+          (reduce ($samples[] | .[$name] | to_entries[]) as $event
+            ({}; .[$event.key] += $event.value)) as $counts
+          | ([$counts[]] | add // 0) as $total
+          | {per_cpu: $counts, events: $total,
+             events_per_second: ($total / $wall),
+             events_per_cpu_second: (if $cpu > 0 then $total / $cpu else null end)};
+        [$all[] | .comm_samples[]?]
+        | group_by(.node)
+        | map(. as $samples
+              | (map(.wall_s) | add) as $wall
+              | (map(.cpu_s) | add) as $cpu
+              | {key: .[0].node, value: {
+                  wall_s: $wall, cpu_s: $cpu,
+                  execution: phase($samples; "execution"; $wall; $cpu),
+                  replay: phase($samples; "replay"; $wall; $cpu)}})
+        | if length > 0 then from_entries else null end;
       def rollup_tracked_metrics:
         ($registry[0].metrics // []) as $defs
         | [ $defs[] | . as $mdef
@@ -97,6 +115,7 @@ jq -n \
           iterations_per_hour: (if $elapsed > 0 then ($iterations * 3600 / $elapsed * 100 | floor / 100) else 0 end),
           rss_peak_mb: (numeric_values(.rss_peak_mb?) | max_or_null),
           cpu_peak_pct: (numeric_values(.cpu_peak_pct?) | max_or_null),
+          comm_throughput: comm_throughput,
           # The dashboard CPU grid: per-(node, core) peaks across the whole
           # run (cell-wise max over iterations). Real core rows come from
           # iterations whose harness emitted per-core telemetry
