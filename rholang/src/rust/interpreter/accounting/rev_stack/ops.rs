@@ -96,6 +96,33 @@ impl RevStacks {
         Ok(total)
     }
 
+    pub fn settle_net(
+        &self,
+        owner: &WalletOwner,
+        credit: RevAmount,
+        debit: RevAmount,
+    ) -> Result<RevAmount, RevStackError> {
+        let (channel, id) = self.locate(owner);
+        let _guard = self.lock(&id);
+        let (count, total) = self.read_cells(&channel)?;
+        let remaining = match credit.checked_sub(debit) {
+            Some(gain) => total.checked_add(gain).ok_or(RevStackError::Overflow)?,
+            None => {
+                let loss = debit.checked_sub(credit).ok_or(RevStackError::Overflow)?;
+                total
+                    .checked_sub(loss)
+                    .ok_or(RevStackError::InsufficientFunds {
+                        balance: total.checked_add(credit).unwrap_or(RevAmount::MAX),
+                        requested: debit,
+                    })?
+            }
+        };
+        if count > 1 || !credit.is_zero() || remaining != total {
+            self.rewrite(&channel, count, remaining)?;
+        }
+        Ok(remaining)
+    }
+
     pub fn spend(
         &self,
         owner: &WalletOwner,

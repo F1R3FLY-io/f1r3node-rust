@@ -57,6 +57,17 @@ fn party() -> Party {
 }
 
 async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
+    let funded: Vec<_> = funded
+        .iter()
+        .map(|(p, b)| (*p, num_bigint::BigInt::from(*b)))
+        .collect();
+    let (rm, root, _) = shard_of(&funded).await;
+    (rm, root)
+}
+
+async fn shard_of(
+    funded: &[(&Party, num_bigint::BigInt)],
+) -> (Arc<RuntimeManager>, StateHash, Vec<WalletOwner>) {
     let rm = mk_runtime_manager("v6-settlement", Some(Genesis::default_mergeable_tags_arc())).await;
     let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
     genesis.version = PROTOCOL_V7;
@@ -64,8 +75,7 @@ async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
         .iter()
         .map(|(p, balance)| Vault {
             vault_address: VaultAddress::from_public_key(&p.pk).unwrap(),
-            initial_balance: shared::rust::token_amount::TokenAmount::new((*balance).into())
-                .unwrap(),
+            initial_balance: shared::rust::token_amount::TokenAmount::new(balance.clone()).unwrap(),
         })
         .collect();
     let block = Genesis::create_genesis_block_with_policy(
@@ -75,7 +85,17 @@ async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
     )
     .await
     .unwrap();
-    (Arc::new(rm), block.body.state.post_state_hash.clone())
+    let bonds = genesis
+        .proof_of_stake
+        .validators
+        .iter()
+        .map(|v| bond_owner(&v.pk.bytes))
+        .collect();
+    (
+        Arc::new(rm),
+        block.body.state.post_state_hash.clone(),
+        bonds,
+    )
 }
 
 fn envelope(term: &str, ts: i64, who: &Party, limit: i64, price: i64) -> Signed<DeployData> {
@@ -854,6 +874,60 @@ async fn amounts_above_u64_survive_a_process_restart_and_replay_to_the_same_root
         .await
         .expect("the block replays after the restart");
     assert_eq!(&replayed, record.post_root());
+}
+
+#[tokio::test]
+async fn a_self_transfer_near_the_maximum_settles_conserves_and_replays() {
+    let (alice, proposer) = (party(), party());
+    let half: num_bigint::BigInt = num_bigint::BigInt::from(1u8) << 255;
+    let funded: num_bigint::BigInt = &half + 1_000_000u32;
+    let (rm, pre, bonds) =
+        shard_of(&[(&alice, funded.clone()), (&proposer, 1_000_000u32.into())]).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    let term = format!(
+        r#"new w(`rho:rev:wallet`), deployerId(`rho:system:deployerId`), sent in {{
+             w!("transfer", (*deployerId, "{}", {half}n), *sent)
+           }}"#,
+        alice.address
+    );
+    let b = message(
+        b"v6-self-transfer",
+        vec![envelope(&term, 1, &alice, 50_000, 1)],
+        &proposer,
+    );
+    let record = executor
+        .execute(&pre, &b)
+        .await
+        .expect("the block executes");
+    assert_eq!(record.executed()[0].outcome, EnvelopeOutcome::Completed);
+    let settlement = record.settlement().unwrap();
+    let half = RevAmount::try_from(&half).unwrap();
+    assert!(settlement
+        .transfers
+        .iter()
+        .any(|t| t.to == alice.owner && t.amount == half));
+    let funded = RevAmount::try_from(&funded).unwrap();
+    assert_eq!(
+        read_wallet_balance(&rm, record.post_root(), &alice.owner)
+            .await
+            .unwrap(),
+        funded.checked_sub(settlement.debited()).unwrap()
+    );
+    let mut wallets = vec![
+        alice.owner.clone(),
+        proposer.owner.clone(),
+        compute_wallet_owner(),
+    ];
+    wallets.extend(bonds);
+    for root in [record.pre_root(), record.post_root()] {
+        let audit = audit(Arc::new(cells_at(&rm, root).await.unwrap()), &wallets).unwrap();
+        assert!(audit.conserved(), "{audit:?}");
+    }
+    let decoded = BlockRecord::decode(&record.encode()).unwrap();
+    assert_eq!(
+        &executor.replay(&decoded, &b).await.unwrap(),
+        record.post_root()
+    );
 }
 
 #[tokio::test]

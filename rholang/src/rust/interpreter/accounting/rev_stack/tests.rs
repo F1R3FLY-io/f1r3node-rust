@@ -584,3 +584,109 @@ proptest! {
         prop_assert_eq!(left.saturating_add(right).to_biguint(), expected);
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn settling_the_net_flow_leaves_the_cells_of_deposits_then_spends(
+        held in prop::collection::vec(0u64..1_000, 0..4),
+        credits in prop::collection::vec(0u64..1_000, 0..5),
+        debits in prop::collection::vec(0u64..1_000, 1..5),
+    ) {
+        let owner = unforgeable(b"payer");
+        let (store_a, a) = mem_stacks();
+        let (store_b, b) = mem_stacks();
+        for x in &held {
+            a.deposit(&owner, rev(*x)).unwrap();
+            b.deposit(&owner, rev(*x)).unwrap();
+        }
+        let sequential = credits
+            .iter()
+            .try_for_each(|x| a.deposit(&owner, rev(*x)))
+            .and_then(|_| debits.iter().try_for_each(|x| a.spend(&owner, rev(*x)).map(|_| ())));
+        let credit = rev(credits.iter().sum());
+        let debit = rev(debits.iter().sum());
+        let net = b.settle_net(&owner, credit, debit);
+        prop_assert_eq!(sequential.is_ok(), net.is_ok());
+        if let Ok(remaining) = net {
+            prop_assert_eq!(a.balance(&owner).unwrap(), remaining);
+            prop_assert_eq!(
+                store_a.get_data(&wallet_channel(&owner)),
+                store_b.get_data(&wallet_channel(&owner))
+            );
+        }
+    }
+}
+
+#[test]
+fn settling_a_net_flow_near_the_maximum_does_not_pass_through_an_excess() {
+    let owner = unforgeable(b"payer");
+    let (store, stacks) = mem_stacks();
+    let half = RevAmount::from_be_bytes({
+        let mut bytes = [0u8; 32];
+        bytes[0] = 0x80;
+        bytes
+    });
+    let held = half.checked_add(rev(1_000_000)).unwrap();
+    stacks.deposit(&owner, held).unwrap();
+    assert_eq!(stacks.settle_net(&owner, half, half).unwrap(), held);
+    assert_eq!(store.get_data(&wallet_channel(&owner)).len(), 1);
+    assert_eq!(
+        stacks
+            .settle_net(&owner, half, half.checked_add(rev(7)).unwrap())
+            .unwrap(),
+        held.checked_sub(rev(7)).unwrap()
+    );
+    assert_eq!(
+        stacks.settle_net(&owner, RevAmount::ZERO, RevAmount::MAX),
+        Err(RevStackError::InsufficientFunds {
+            balance: held.checked_sub(rev(7)).unwrap(),
+            requested: RevAmount::MAX,
+        })
+    );
+    assert_eq!(
+        stacks.settle_net(&owner, RevAmount::MAX, half),
+        Err(RevStackError::Overflow)
+    );
+    assert_eq!(
+        stacks.balance(&owner).unwrap(),
+        held.checked_sub(rev(7)).unwrap()
+    );
+}
+
+#[test]
+fn recorded_work_above_u64_moves_the_exact_amount() {
+    use std::collections::BTreeMap;
+
+    use crate::rust::interpreter::accounting::comm_ledger::Surface;
+
+    let owner = unforgeable(b"installer");
+    let (store, stacks) = mem_stacks();
+    let funded = RevAmount::from(1u128 << 100);
+    stacks.deposit(&owner, funded).unwrap();
+    let surface = |envelope: &[u8], phlo_price: u64| Surface {
+        owner: owner.canonical_bytes(),
+        envelope: envelope.to_vec(),
+        phlo_price,
+    };
+    let work = BTreeMap::from([
+        (Some(surface(b"first", u64::MAX)), 80_000u64),
+        (Some(surface(b"second", 1 << 40)), 1 << 30),
+        (None, 5),
+    ]);
+    let owed = 80_000u128 * u64::MAX as u128 + (1u128 << 70);
+    assert!(owed > u64::MAX as u128);
+    let charged = super::compute::charge_recorded_work(store.clone(), &work).unwrap();
+    assert_eq!(charged, RevAmount::from(owed));
+    assert_eq!(
+        stacks.balance(&owner).unwrap(),
+        funded.checked_sub(RevAmount::from(owed)).unwrap()
+    );
+    assert_eq!(
+        stacks
+            .balance(&super::compute::compute_wallet_owner())
+            .unwrap(),
+        RevAmount::from(owed)
+    );
+}

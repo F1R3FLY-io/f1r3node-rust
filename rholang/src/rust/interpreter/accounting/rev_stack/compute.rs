@@ -55,11 +55,9 @@ pub fn charge_recorded_work(
         let Some(owner) = WalletOwner::from_canonical_bytes(&surface.owner) else {
             continue;
         };
-        let owed = phlo
-            .checked_mul(surface.phlo_price)
-            .ok_or(RevStackError::InvalidAmount(RevAmount::MAX))?;
+        let owed = RevAmount::from(u128::from(*phlo) * u128::from(surface.phlo_price));
         for payer in super::seal::purse_of(&owner) {
-            let drawn = RevAmount::from(owed);
+            let drawn = owed;
             if drawn.is_zero() {
                 continue;
             }

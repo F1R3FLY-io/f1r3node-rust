@@ -20,7 +20,8 @@ use models::rust::casper::protocol::casper_message::{
 };
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::accounting::rev_stack::compute::compute_wallet_owner;
-use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
+use rholang::rust::interpreter::accounting::rev_stack::journal::Source;
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use crate::util::genesis_builder::GenesisBuilder;
@@ -291,6 +292,105 @@ async fn a_continuation_fired_in_the_close_charges_its_installer() {
         loaded_left < light_left,
         "the installer pays more for the heavier continuation"
     );
+}
+
+async fn wide_shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
+    let rm = mk_runtime_manager(
+        "v6-close-charge-wide",
+        Some(Genesis::default_mergeable_tags_arc()),
+    )
+    .await;
+    let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
+    genesis.version = PROTOCOL_V7;
+    genesis.proof_of_stake.epoch_length = 1;
+    genesis.proof_of_stake.quarantine_length = 10;
+    genesis.vaults = funded
+        .iter()
+        .map(|(p, balance)| Vault {
+            vault_address: VaultAddress::from_public_key(&p.pk).unwrap(),
+            initial_balance: shared::rust::token_amount::TokenAmount::new((*balance).into())
+                .unwrap(),
+        })
+        .collect();
+    let block = Genesis::create_genesis_block_with_policy(
+        &rm,
+        &genesis,
+        Some(&ShardResourcePolicy::default()),
+    )
+    .await
+    .unwrap();
+    (Arc::new(rm), block.body.state.post_state_hash.clone())
+}
+
+async fn wide_balance(rm: &RuntimeManager, root: &StateHash, owner: &WalletOwner) -> RevAmount {
+    read_wallet_balance(rm, root, owner).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_close_charge_above_u64_moves_the_exact_amount_and_replays() {
+    let (alice, proposer) = (party(), party());
+    let (rm, genesis) = wide_shard(&[(&alice, 1 << 100), (&proposer, FUNDS as u128)]).await;
+    let executor = charging(&rm, &genesis);
+    let limit = 80_000i64;
+    let price = (u64::MAX / limit as u64) as i64;
+    let looping =
+        "new loop in { contract loop(@n) = { if (n > 0) { loop!(n - 1) } } | loop!(600) }";
+    let deploy = ProcessedDeploy::empty(
+        construct_deploy::source_deploy(
+            bond_term(looping),
+            1,
+            Some(limit),
+            Some(shared::rust::token_amount::TokenAmount::new(price.into()).unwrap()),
+            Some(alice.sk.clone()),
+            None,
+            Some("root".to_string()),
+        )
+        .unwrap(),
+    );
+    let b = block(1, vec![deploy], &proposer);
+    let record = executor.execute(&genesis, &b).await.unwrap();
+    assert_eq!(record.void_reason(), None, "{:?}", record.system_deploys());
+    assert_eq!(record.executed()[0].outcome, EnvelopeOutcome::Completed);
+    let settlement = record.settlement().unwrap();
+    let alice_id =
+        rholang::rust::interpreter::accounting::rev_stack::wallet_channel_id(&alice.owner);
+    let mut alice_settled = wide_balance(&rm, &genesis, &alice.owner)
+        .await
+        .checked_sub(
+            settlement
+                .debits
+                .get(&alice_id)
+                .copied()
+                .unwrap_or_default(),
+        )
+        .unwrap();
+    for t in &settlement.transfers {
+        if t.from == Source::Wallet(alice.owner.clone()) {
+            alice_settled = alice_settled.checked_sub(t.amount).unwrap();
+        }
+        if t.to == alice.owner {
+            alice_settled = alice_settled.checked_add(t.amount).unwrap();
+        }
+    }
+    let installer_paid = alice_settled
+        .checked_sub(wide_balance(&rm, record.post_root(), &alice.owner).await)
+        .unwrap();
+    let compute_settled = wide_balance(&rm, &genesis, &compute_wallet_owner())
+        .await
+        .checked_add(settlement.compute_credit)
+        .unwrap();
+    let compute_received = wide_balance(&rm, record.post_root(), &compute_wallet_owner())
+        .await
+        .checked_sub(compute_settled)
+        .unwrap();
+    assert_eq!(installer_paid, compute_received);
+    assert!(compute_received > RevAmount::from(u64::MAX));
+    for workers in [1, 2, 4] {
+        let replayed = BlockExecutor::new(rm.clone(), workers)
+            .replay(&BlockRecord::decode(&record.encode()).unwrap(), &b)
+            .await;
+        assert_eq!(&replayed.unwrap(), record.post_root(), "{workers} workers");
+    }
 }
 
 #[tokio::test]
