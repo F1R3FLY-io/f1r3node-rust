@@ -465,7 +465,11 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         self.index.insert(block.hash.clone(), citer_index);
         self.window.push_back(block.hash.clone());
         *self.proposers.entry(block.sender.clone()).or_default() += 1;
-        if !block.records.is_empty() {
+        if block
+            .records
+            .iter()
+            .any(|r| self.senders.get(r.target()) != Some(&block.sender))
+        {
             self.citing_blocks.insert(block.hash.clone());
             *self.citers.entry(block.sender.clone()).or_default() += 1;
         }
@@ -735,12 +739,18 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             return false;
         };
         let dismissed = self.dismissed.get(record.target());
+        let expected = self
+            .envelopes
+            .get(record.target())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         self.citations
             .get(record.target())
             .is_some_and(|candidates| {
                 candidates.iter().any(|c| {
                     c.citer_index > target_index
                         && c.record.pre_root() == record.pre_root()
+                        && c.record.envelope_ids() == expected
                         && !dismissed.is_some_and(|citers| citers.contains(&c.citer))
                 })
             })
@@ -1335,6 +1345,7 @@ mod tests {
         None,
         Silent(usize),
         OwnOnly(usize),
+        Mixed { silent: usize, own_only: usize },
     }
 
     fn drive(validators: usize, heights: usize, limits: &Limits) -> Drive {
@@ -1370,6 +1381,10 @@ mod tests {
                     match quiet {
                         Quiet::Silent(n) if v < n => to_cite.clear(),
                         Quiet::OwnOnly(n) if v < n => {
+                            to_cite.retain(|r| c.senders.get(r.target()) == Some(&sender))
+                        }
+                        Quiet::Mixed { silent, .. } if v < silent => to_cite.clear(),
+                        Quiet::Mixed { silent, own_only } if v < silent + own_only => {
                             to_cite.retain(|r| c.senders.get(r.target()) == Some(&sender))
                         }
                         _ => {}
@@ -1475,6 +1490,51 @@ mod tests {
                 d.backlog
             );
         }
+    }
+
+    #[test]
+    fn validators_that_cite_only_their_own_records_are_not_backups() {
+        let validators = 50;
+        let d = drive_with(
+            validators,
+            Quiet::Mixed {
+                silent: 8,
+                own_only: 8,
+            },
+            120,
+            &Limits::default(),
+        );
+        assert!(
+            heights_behind(&d, validators, 60) <= ORDERING_HEIGHTS + 2,
+            "{:?}",
+            d.backlog
+        );
+    }
+
+    #[test]
+    fn a_citation_with_other_envelopes_does_not_stop_the_owner_citing() {
+        let mut c = core();
+        c.emit(block("b1", "v1", vec![]));
+        c.emit(EmittedBlock {
+            hash: h("b2"),
+            sender: h("owner"),
+            block_number: 2,
+            envelope_ids: vec![h("sig")],
+            unreadable: vec![],
+            records: vec![],
+        });
+        c.apply_execute(rec("b1", "r0", "r1"));
+        c.apply_execute(ran("b2", "r1", "r2", &["sig"]));
+        let cites_b2 = |c: &ExecutorCore<BlockRecord>| {
+            c.records_to_cite(&h("owner"), 10)
+                .iter()
+                .any(|r| r.target() == &h("b2"))
+        };
+        assert!(cites_b2(&c));
+        c.emit(block("b3", "x", vec![rec("b2", "r1", "r2")]));
+        assert!(cites_b2(&c), "the citation of b3 names other envelopes");
+        c.emit(block("b4", "y", vec![ran("b2", "r1", "r2", &["sig"])]));
+        assert!(!cites_b2(&c), "b4 cites the record of b2");
     }
 
     #[test]
