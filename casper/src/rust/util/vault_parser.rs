@@ -38,6 +38,7 @@ impl VaultParser {
     /// Parser for wallets file used in genesis ceremony to set initial token accounts.
     ///
     /// TODO: Create async file operations. For now it's ok because it's used only once at genesis.
+    #[allow(clippy::mutable_key_type)]
     pub fn parse(vaults_path: &Path) -> Result<Vec<Vault>, VaultParserError> {
         tracing::info!("Parsing wallets file {:?}.", vaults_path);
 
