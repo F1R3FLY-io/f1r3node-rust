@@ -634,9 +634,11 @@ async fn multi_parent_casper_should_fail_when_deploying_with_insufficient_phlos(
 
     let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
 
+    let term = "new x in { x!(1) | for (_ <- x) { Nil } }".to_string();
+    let parsing_phlo = term.len() as i64;
     let deploy_data = construct_deploy::source_deploy_now_full(
-        "Nil".to_string(),
-        Some(1),
+        term,
+        Some(parsing_phlo),
         None,
         None,
         None,
