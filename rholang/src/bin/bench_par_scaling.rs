@@ -151,6 +151,7 @@ struct Config {
     csv: bool,
     counts: bool,
     stages: bool,
+    reduce_seconds: Option<u64>,
 }
 
 fn usage() -> ! {
@@ -161,7 +162,8 @@ fn usage() -> ! {
          [--form one|two-same|two-foreign|compound] [--searches charged|free] \
          [--guard none|true|structural|behavioral|scalar] \
          [--payload number|builtin-term|monoid3|wide31|regex] [--shape distinct|shared] \
-         [--csv] [--counts] [--header] [--stages]\n\
+         [--csv] [--counts] [--header] [--stages] \
+         [--reduce-seconds N]\n\
          A form other than `one` seals its own terms: it takes --workload a1 and a meter \
          other than legacy.\n\
          --searches free runs as the block executor does, which does not charge for \
@@ -177,7 +179,11 @@ fn usage() -> ! {
          --stages runs the evaluation as its stages, each timed apart: setup (replay: rig and \
          soft checkpoint), compile (parse and normalize), reduce, after (replay: the search \
          work). The stage columns of --csv are filled only under --stages. The lock columns \
-         are filled only in a build with the feature scaling-probes."
+         are filled only in a build with the feature scaling-probes.\n\
+         --reduce-seconds N compiles the source once and then, for N seconds, repeats the \
+         reduce stage of play on a fresh space each pass, for a sampler. It prints nothing \
+         but one line on stderr: the passes, each checked for its COMMs. Setup of a pass is \
+         under sampled_setup and its reduce under sampled_reduce."
     );
     std::process::exit(2)
 }
@@ -200,6 +206,7 @@ fn parse() -> Config {
         csv: false,
         counts: false,
         stages: false,
+        reduce_seconds: None,
     };
     let mut header = false;
     let mut args = std::env::args().skip(1);
@@ -261,6 +268,9 @@ fn parse() -> Config {
             "--shape" => {
                 config.cell.get_or_insert(FIRST_CELL).shape =
                     Shape::parse(&value).unwrap_or_else(|| usage())
+            }
+            "--reduce-seconds" => {
+                config.reduce_seconds = Some(value.parse().unwrap_or_else(|_| usage()))
             }
             "--mode" => {
                 config.mode = match value.as_str() {
@@ -375,21 +385,17 @@ fn locks_since(before: &HashMap<&'static str, lock_probe::SiteCounts>) -> Locks 
         .collect()
 }
 
-async fn staged(
+async fn compiled(
     runtime: &RhoRuntimeImpl,
     source: &str,
     env: HashMap<String, Par>,
-    rand: Blake2b512Random,
-    stages: &mut Stages,
-) -> Result<EvaluateResult, InterpreterError> {
-    let initial = Cost::unsafe_max();
-    let mark = Mark::now();
+) -> Result<Par, InterpreterError> {
     let elaboration = if runtime.reducer.take_elaboration() {
         runtime.reducer.elaboration_origin().await
     } else {
         None
     };
-    runtime.cost.set(initial.clone());
+    runtime.cost.set(Cost::unsafe_max());
     runtime.cost.charge(parsing_cost(source))?;
     let compile = || match elaboration.clone() {
         Some(origin) => Compiler::source_to_adt_elaborated(source, env, origin),
@@ -414,7 +420,6 @@ async fn staged(
     };
     #[cfg(not(feature = "f1r3lang-ddl"))]
     let compiled = compile();
-    stages.compile = mark.span();
     let parsed = compiled?;
     if let Some(origin) = &elaboration {
         if !is_elaborated_deployment(&parsed, origin) {
@@ -423,6 +428,21 @@ async fn staged(
             ));
         }
     }
+    Ok(parsed)
+}
+
+async fn staged(
+    runtime: &RhoRuntimeImpl,
+    source: &str,
+    env: HashMap<String, Par>,
+    rand: Blake2b512Random,
+    stages: &mut Stages,
+) -> Result<EvaluateResult, InterpreterError> {
+    let initial = Cost::unsafe_max();
+    let mark = Mark::now();
+    let compiled = compiled(runtime, source, env).await;
+    stages.compile = mark.span();
+    let parsed = compiled?;
     let mark = Mark::now();
     let reduced = runtime.reducer.inj(parsed, rand).await;
     stages.reduce = mark.span();
@@ -439,6 +459,89 @@ async fn staged(
         errors: Vec::new(),
         mergeable: HashMap::new(),
     })
+}
+
+#[inline(never)]
+async fn sampled_reduce(
+    runtime: &RhoRuntimeImpl,
+    parsed: Par,
+    rand: Blake2b512Random,
+) -> Result<(), InterpreterError> {
+    runtime.reducer.inj(parsed, rand).await
+}
+
+#[inline(never)]
+async fn sampled_setup(
+    config: &Config,
+    install_source: Option<&str>,
+    envelope: &Envelope,
+) -> Result<RhoRuntimeImpl, String> {
+    let mut kvm = InMemoryStoreManager::new();
+    let store = kvm.r_space_stores().await.expect("a store");
+    let (mut play, mut replay, _) = create_runtimes(store, false, &mut Vec::new()).await;
+    if let Some(install_source) = install_source {
+        install(&mut play, &mut replay, config.meter, install_source).await?;
+    }
+    arm(&play, config.meter, false, envelope).await;
+    play.cost.comm_ledger().reset();
+    Ok(play)
+}
+
+async fn reduce_loop(
+    config: &Config,
+    install_source: Option<&str>,
+    source: &str,
+    seconds: u64,
+) -> Result<u64, String> {
+    let rand = Blake2b512Random::create_from_bytes(&[11; 32]);
+    let envelope = Envelope::measured(config.form);
+    let env = match config.meter {
+        Meter::Legacy => HashMap::new(),
+        Meter::Seals | Meter::V6 => envelope.env(),
+    };
+    let expected = match (&config.cell, config.form) {
+        (Some(cell), _) => cell.expected_comms(config.width),
+        (None, Form::One) => config.workload.expected_comms(config.width, config.depth),
+        (None, form) => form.expected_comms(config.width, config.depth),
+    };
+    let mut parsed: Option<Par> = None;
+    let mut passes = 0u64;
+    let started = Instant::now();
+    loop {
+        let mut play = sampled_setup(config, install_source, &envelope).await?;
+        let term = match &parsed {
+            Some(term) => {
+                play.reducer.take_elaboration();
+                play.cost.set(Cost::unsafe_max());
+                term.clone()
+            }
+            None => {
+                let term = compiled(&play, source, env.clone())
+                    .await
+                    .map_err(|error| format!("compile failed: {error}"))?;
+                parsed = Some(term.clone());
+                term
+            }
+        };
+        sampled_reduce(&play, term, rand.clone())
+            .await
+            .map_err(|error| format!("reduce failed: {error}"))?;
+        let comms = play
+            .take_event_log()
+            .await
+            .iter()
+            .filter(|event| matches!(event, Event::Comm(_)))
+            .count() as u64;
+        if comms != expected {
+            return Err(format!(
+                "pass {passes}: {comms} COMMs, expected {expected}"
+            ));
+        }
+        passes += 1;
+        if started.elapsed().as_secs() >= seconds {
+            return Ok(passes);
+        }
+    }
 }
 
 const COUNTS_HEADER: &str = "guard,payload,shape,threads,width,measurable,comms,decisions,events,\
@@ -967,6 +1070,28 @@ fn main() {
             (sources.install, sources.run)
         }
     };
+    if let Some(seconds) = config.reduce_seconds {
+        let looped = runtime.block_on(async {
+            tokio::spawn({
+                let source = source.clone();
+                let install_source = install_source.clone();
+                let config = config_copy(&config);
+                async move {
+                    reduce_loop(&config, install_source.as_deref(), &source, seconds).await
+                }
+            })
+            .await
+            .expect("the reduce loop")
+        });
+        match looped {
+            Ok(passes) => eprintln!("reduce passes: {passes}, each valid"),
+            Err(note) => {
+                eprintln!("not measurable: {note}");
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
     runtime.block_on(async {
         for repetition in 0..config.warmup + config.repetitions {
             let measured = tokio::spawn({
@@ -1072,5 +1197,6 @@ fn config_copy(config: &Config) -> Config {
         csv: config.csv,
         counts: config.counts,
         stages: config.stages,
+        reduce_seconds: config.reduce_seconds,
     }
 }
