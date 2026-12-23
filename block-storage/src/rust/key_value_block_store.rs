@@ -4,10 +4,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use models::casper::{ApprovedBlockProto, BlockMessageProto};
+use models::casper::{ApprovedBlockProto, BlockMessageProto, RecoveryStateProto};
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage};
+use models::rust::casper::protocol::casper_message::{ApprovedBlock, BlockMessage, RecoveryState};
+
+const RECOVERY_STATE_KEY: [u8; 1] = [43];
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -239,53 +241,28 @@ impl KeyValueBlockStore {
         self.get(block_hash).expect(&err_msg).expect(&err_msg)
     }
 
-    /// Fast path used by deploy scans to avoid full BlockMessage conversion.
-    /// A block that is not stored reports `false` — callers that cannot treat
-    /// an unread block as an answer want `has_any_deploy_sig_strict`.
+    /// Whether the block carries any of `deploy_sigs`, without full
+    /// BlockMessage conversion. A block whose body is not stored is
+    /// `KeyNotFound`, never `false`: after an LFS restore the DAG knows blocks
+    /// whose bodies were never downloaded, and a `false` for one would admit
+    /// a repeat deploy.
     pub fn has_any_deploy_sig(
         &self,
         block_hash: &BlockHash,
         deploy_sigs: &HashSet<Vec<u8>>,
     ) -> Result<bool, KvStoreError> {
-        Ok(self
-            .has_any_deploy_sig_opt(block_hash, deploy_sigs)?
-            .unwrap_or(false))
-    }
-
-    /// As `has_any_deploy_sig`, but a block whose body is absent is a storage
-    /// gap rather than a negative answer. The duplicate scan in
-    /// `Validate::repeat_deploy` reads a `false` as "this ancestor does not
-    /// carry the sig", so conflating the two admits the repeat it exists to
-    /// reject — and after an LFS restore the DAG legitimately knows about
-    /// blocks whose bodies were never downloaded.
-    pub fn has_any_deploy_sig_strict(
-        &self,
-        block_hash: &BlockHash,
-        deploy_sigs: &HashSet<Vec<u8>>,
-    ) -> Result<bool, KvStoreError> {
-        self.has_any_deploy_sig_opt(block_hash, deploy_sigs)?
-            .ok_or_else(|| {
-                KvStoreError::KeyNotFound(format!(
-                    "BlockStore is missing hash: {}",
-                    PrettyPrinter::build_string_bytes(block_hash),
-                ))
-            })
-    }
-
-    /// `None` when the block is not in the store; `Some(has_any)` otherwise.
-    fn has_any_deploy_sig_opt(
-        &self,
-        block_hash: &BlockHash,
-        deploy_sigs: &HashSet<Vec<u8>>,
-    ) -> Result<Option<bool>, KvStoreError> {
         if deploy_sigs.is_empty() {
-            return Ok(Some(false));
+            return Ok(false);
         }
-        Ok(self.deploy_identities(block_hash)?.map(|identities| {
-            identities
-                .iter()
-                .any(|identity| deploy_sigs.contains(&identity.sig))
-        }))
+        let identities = self.deploy_identities(block_hash)?.ok_or_else(|| {
+            KvStoreError::KeyNotFound(format!(
+                "BlockStore is missing hash: {}",
+                PrettyPrinter::build_string_bytes(block_hash),
+            ))
+        })?;
+        Ok(identities
+            .iter()
+            .any(|identity| deploy_sigs.contains(&identity.sig)))
     }
 
     /// Fetch KEPT rejected deploy signatures for a block without decoding a
@@ -569,6 +546,37 @@ impl KeyValueBlockStore {
         let bytes = block_proto.encode_to_vec();
         self.store_approved_block
             .put_one(self.approved_block_key.to_vec(), bytes)
+    }
+
+    /// The recovery the last restore started, kept beside the approved block
+    /// so a restart keeps it.
+    pub fn get_recovery_state(&self) -> Result<Option<RecoveryState>, KvStoreError> {
+        self.store_approved_block
+            .get_one(&RECOVERY_STATE_KEY.to_vec())?
+            .map(|bytes| {
+                RecoveryStateProto::decode(&*bytes)
+                    .map(RecoveryState::from_proto)
+                    .map_err(|err| {
+                        KvStoreError::SerializationError(format!(
+                            "Recovery state decoding error. Cause: {err}"
+                        ))
+                    })
+            })
+            .transpose()
+    }
+
+    /// Ends the recovery: this node signed its recovery block.
+    pub fn clear_recovery_state(&self) -> Result<(), KvStoreError> {
+        self.store_approved_block
+            .delete(vec![RECOVERY_STATE_KEY.to_vec()])
+            .map(|_| ())
+    }
+
+    pub fn put_recovery_state(&self, state: &RecoveryState) -> Result<(), KvStoreError> {
+        self.store_approved_block.put_one(
+            RECOVERY_STATE_KEY.to_vec(),
+            state.to_proto().encode_to_vec(),
+        )
     }
 
     pub fn soak_capture_store(&self) -> &Arc<dyn KeyValueStore> { &self.store }
@@ -1132,7 +1140,7 @@ mod tests {
         ApprovedBlock {
             candidate,
             sigs: vec![],
-            floor_seed: None,
+            anchor_proof: None,
         }
     }
 
@@ -1430,13 +1438,10 @@ mod tests {
         let hash = BlockHash::from(vec![0xD2; 32]);
 
         assert!(!bs.has_any_deploy_sig(&hash, &HashSet::new()).unwrap());
-        assert!(!bs
-            .has_any_deploy_sig_strict(&hash, &HashSet::new())
-            .unwrap());
     }
 
     #[test]
-    fn a_missing_block_is_false_for_lenient_and_an_error_for_strict() {
+    fn a_missing_block_is_an_error() {
         let sigs = HashSet::from([vec![1u8; 64]]);
         let hash = BlockHash::from(vec![0xD3; 32]);
 
@@ -1444,14 +1449,8 @@ mod tests {
             Arc::new(MockKeyValueStore::new(None)),
             Arc::new(NotImplementedKV),
         );
-        assert!(!bs.has_any_deploy_sig(&hash, &sigs).unwrap());
-
-        let bs = KeyValueBlockStore::new(
-            Arc::new(MockKeyValueStore::new(None)),
-            Arc::new(NotImplementedKV),
-        );
         assert!(matches!(
-            bs.has_any_deploy_sig_strict(&hash, &sigs),
+            bs.has_any_deploy_sig(&hash, &sigs),
             Err(KvStoreError::KeyNotFound(_))
         ));
     }

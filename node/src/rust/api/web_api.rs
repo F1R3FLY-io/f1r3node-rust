@@ -10,6 +10,7 @@ use casper::rust::api::block_api::{
 };
 use casper::rust::api::block_report_api::BlockReportAPI;
 use casper::rust::engine::engine_cell::EngineCell;
+use casper::rust::state::instances::ProposerState;
 use casper::rust::ProposeFunction;
 use comm::rust::discovery::node_discovery::NodeDiscovery;
 use comm::rust::rp::connect::ConnectionsCell;
@@ -277,7 +278,6 @@ pub struct WebApiImpl {
     dev_mode: bool,
     network_id: String,
     shard_id: String,
-    min_phlo_price: TokenAmount,
     native_token_name: String,
     native_token_symbol: String,
     native_token_decimals: u32,
@@ -290,9 +290,8 @@ pub struct WebApiImpl {
     connections_cell: ConnectionsCell,
     node_discovery: Arc<dyn NodeDiscovery + Send + Sync>,
     trigger_propose_f: Option<Arc<ProposeFunction>>,
-    epoch_length: i32,
-    quarantine_length: i32,
     is_ready: Arc<AtomicBool>,
+    proposer_state_ref_opt: Option<Arc<tokio::sync::RwLock<ProposerState>>>,
 }
 
 impl WebApiImpl {
@@ -301,7 +300,6 @@ impl WebApiImpl {
         dev_mode: bool,
         network_id: String,
         shard_id: String,
-        min_phlo_price: TokenAmount,
         native_token_name: String,
         native_token_symbol: String,
         native_token_decimals: u32,
@@ -314,16 +312,14 @@ impl WebApiImpl {
         connections_cell: ConnectionsCell,
         node_discovery: Arc<dyn NodeDiscovery + Send + Sync>,
         trigger_propose_f: Option<Arc<ProposeFunction>>,
-        epoch_length: i32,
-        quarantine_length: i32,
         is_ready: Arc<AtomicBool>,
+        proposer_state_ref_opt: Option<Arc<tokio::sync::RwLock<ProposerState>>>,
     ) -> Self {
         Self {
             api_max_blocks_limit,
             dev_mode,
             network_id,
             shard_id,
-            min_phlo_price,
             native_token_name,
             native_token_symbol,
             native_token_decimals,
@@ -336,9 +332,8 @@ impl WebApiImpl {
             connections_cell,
             node_discovery,
             trigger_propose_f,
-            epoch_length,
-            quarantine_length,
             is_ready,
+            proposer_state_ref_opt,
         }
     }
     /// Resolve a block hash to query against. If provided, use it; otherwise use LFB.
@@ -487,21 +482,45 @@ impl WebApi for WebApiImpl {
 
         let is_ready = self.is_ready.load(Ordering::Relaxed);
 
-        // Advertise the floor admission and validity actually enforce — the
-        // chain-adopted value; local conf only until casper is up.
-        let (min_phlo_price, epoch_length) = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => (
-                casper.casper_shard_conf().min_phlo_price.clone(),
-                casper.casper_shard_conf().epoch_length,
-            ),
-            None => (self.min_phlo_price.clone(), self.epoch_length),
-        };
-        let current_epoch = if epoch_length > 0 && lfb_number >= 0 {
-            lfb_number / epoch_length as i64
-        } else {
-            0
-        };
+        let chain = self
+            .engine_cell
+            .get()
+            .await
+            .with_casper()
+            .map(|casper| casper.chain_parameters().clone());
         let pacing = DeployPacing::read(&self.engine_cell).await?;
+        let recovery = match self.engine_cell.get().await.with_casper() {
+            Some(casper) => match casper.recovery_progress().await {
+                Ok(progress) => progress.map(|(state, progress)| RecoveryStatus {
+                    recovery_id: hex::encode(&state.recovery_id),
+                    anchor_hash: hex::encode(&state.anchor_hash),
+                    committers: u32::try_from(progress.committers)
+                        .expect("fewer than 2^32 committers"),
+                    committed_stake: progress.committed_stake.to_string(),
+                    committee_stake: progress.committee_stake.to_string(),
+                    quorum: progress.quorum,
+                }),
+                Err(error) => {
+                    warn!("Could not read this validator's recovery progress: {error}");
+                    None
+                }
+            },
+            None => None,
+        };
+        let propose_readiness = match &self.proposer_state_ref_opt {
+            Some(state) => state
+                .read()
+                .await
+                .latest_propose_result
+                .as_ref()
+                .map(|(result, _)| {
+                    result
+                        .not_ready_reason()
+                        .map_or("ready", |reason| reason.as_str())
+                        .to_string()
+                }),
+            None => None,
+        };
 
         Ok(ApiStatus {
             version: VersionInfo {
@@ -511,9 +530,10 @@ impl WebApi for WebApiImpl {
             address,
             network_id: self.network_id.clone(),
             shard_id: self.shard_id.clone(),
+            chain_id: rp_conf.chain_id.get().map(hex::encode),
             peers,
             nodes,
-            min_phlo_price: min_phlo_price.to_string(),
+            min_phlo_price: chain.as_ref().map(|chain| chain.min_phlo_price.to_string()),
             peer_list,
             native_token_name: self.native_token_name.clone(),
             native_token_symbol: self.native_token_symbol.clone(),
@@ -522,13 +542,18 @@ impl WebApi for WebApiImpl {
             is_validator: self.has_validator_key,
             is_read_only: self.is_node_read_only,
             is_ready,
-            current_epoch,
-            epoch_length,
+            current_epoch: chain
+                .as_ref()
+                .filter(|_| lfb_number >= 0)
+                .map(|chain| lfb_number / i64::from(chain.epoch_length)),
+            epoch_length: chain.map(|chain| chain.epoch_length),
             latest_block_number: pacing.map(|p| p.latest_block_number),
             deploy_lifespan: pacing.map(|p| p.deploy_lifespan),
             max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
             max_parent_depth: pacing.map(|p| p.max_parent_depth),
             max_phlo_limit: pacing.map(|p| p.max_phlo_limit),
+            propose_readiness,
+            recovery,
         })
     }
 
@@ -1036,15 +1061,16 @@ impl WebApi for WebApiImpl {
     async fn get_epoch(&self, block_hash: Option<String>) -> Result<EpochResponse> {
         let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
 
-        let (epoch_length, quarantine_length) = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => {
-                let conf = casper.casper_shard_conf();
-                (conf.epoch_length, conf.quarantine_length)
-            }
-            None => (self.epoch_length, self.quarantine_length),
-        };
-        let epoch_length = i64::from(epoch_length);
-        let quarantine_length = i64::from(quarantine_length);
+        let chain = self
+            .engine_cell
+            .get()
+            .await
+            .with_casper()
+            .ok_or_else(|| eyre!("casper is not initialized"))?
+            .chain_parameters()
+            .clone();
+        let epoch_length = i64::from(chain.epoch_length);
+        let quarantine_length = i64::from(chain.quarantine_length);
 
         let current_epoch = if epoch_length > 0 {
             block_number / epoch_length
@@ -1517,10 +1543,15 @@ pub struct ApiStatus {
     pub network_id: String,
     #[serde(rename = "shardId")]
     pub shard_id: String,
+    /// The genesis block hash, in hex, of the chain this node follows; the
+    /// value `genesis-block-hash` pins. `null` until the node knows it.
+    #[serde(rename = "chainId")]
+    pub chain_id: Option<String>,
     pub peers: i32,
     pub nodes: i32,
+    /// The chain's minimum phlo price. `null` until casper is up.
     #[serde(rename = "minPhloPrice")]
-    pub min_phlo_price: String,
+    pub min_phlo_price: Option<String>,
     #[serde(rename = "peerList")]
     pub peer_list: Vec<PeerInfoData>,
     /// Full display name of the native token. Baked into genesis state via
@@ -1545,12 +1576,13 @@ pub struct ApiStatus {
     /// Whether the node has completed initialization and entered running state.
     #[serde(rename = "isReady")]
     pub is_ready: bool,
-    /// Current epoch number (lastFinalizedBlockNumber / epochLength).
+    /// Current epoch number (lastFinalizedBlockNumber / epochLength). `null`
+    /// until casper is up.
     #[serde(rename = "currentEpoch")]
-    pub current_epoch: i64,
-    /// Blocks per epoch, from genesis configuration.
+    pub current_epoch: Option<i64>,
+    /// Blocks per epoch, from the chain. `null` until casper is up.
     #[serde(rename = "epochLength")]
-    pub epoch_length: i32,
+    pub epoch_length: Option<i32>,
     /// Number of the next block: the highest block number in this node's DAG
     /// plus one. `null` until casper is up.
     #[serde(rename = "latestBlockNumber")]
@@ -1568,6 +1600,38 @@ pub struct ApiStatus {
     /// Largest phlo limit a deploy may declare. `null` until casper is up.
     #[serde(rename = "maxPhloLimit")]
     pub max_phlo_limit: Option<i64>,
+    /// Whether this node's last proposal attempt was free to sign: `ready`,
+    /// or why it was held: `history_incomplete`, `behind_network`,
+    /// `own_block_pending`, `recovering`, `foreign_signer`. `null` on a node
+    /// without a proposer and before its first attempt.
+    #[serde(rename = "proposeReadiness")]
+    pub propose_readiness: Option<String>,
+    /// The recovery of this node's validator, while a restore that lost its
+    /// signing record holds it; `null` otherwise.
+    pub recovery: Option<RecoveryStatus>,
+}
+
+/// A validator's recovery: which one, from which anchor, and how much of its
+/// committee has committed to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RecoveryStatus {
+    /// Hex.
+    #[serde(rename = "recoveryId")]
+    pub recovery_id: String,
+    /// The block the restore started from, hex.
+    #[serde(rename = "anchorHash")]
+    pub anchor_hash: String,
+    /// Peers whose latest block this node holds commits to the recovery.
+    pub committers: u32,
+    /// Their stake, and the committee's with this validator left out, as
+    /// decimal strings.
+    #[serde(rename = "committedStake")]
+    pub committed_stake: String,
+    #[serde(rename = "committeeStake")]
+    pub committee_stake: String,
+    /// Whether the committers hold the quorum the recovery needs; the
+    /// validator signs its recovery at its next proposal once they do.
+    pub quorum: bool,
 }
 
 /// The chain values a deploy client needs to pace and window its deploys,
@@ -1586,13 +1650,13 @@ impl DeployPacing {
         let Some(casper) = engine_cell.get().await.with_casper() else {
             return Ok(None);
         };
-        let shard_conf = casper.casper_shard_conf();
+        let chain = casper.chain_parameters();
         Ok(Some(Self {
             latest_block_number: casper.block_dag().await?.latest_block_number(),
-            deploy_lifespan: shard_conf.deploy_lifespan,
-            max_user_deploys_per_block: shard_conf.max_user_deploys_per_block,
-            max_parent_depth: shard_conf.max_parent_depth,
-            max_phlo_limit: shard_conf.max_phlo_limit,
+            deploy_lifespan: chain.deploy_lifespan,
+            max_user_deploys_per_block: casper.casper_shard_conf().max_user_deploys_per_block,
+            max_parent_depth: chain.max_parent_depth,
+            max_phlo_limit: chain.max_phlo_limit,
         }))
     }
 }
@@ -2461,7 +2525,6 @@ mod tests {
                 ("BondInfoJson", "stake"),
                 ("TransferInfoSerde", "amount"),
                 ("BalanceResponse", "balance"),
-                ("ApiStatus", "minPhloPrice"),
                 ("DeployInfoSerde", "phloPrice"),
                 ("PendingDeployJson", "phloPrice"),
             ] {
@@ -2484,6 +2547,12 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&serde_json::json!("string")));
+            let min_phlo_price = &schemas["ApiStatus"]["properties"]["minPhloPrice"];
+            assert_eq!(
+                min_phlo_price["type"],
+                serde_json::json!(["string", "null"])
+            );
+            assert!(min_phlo_price.get("format").is_none());
         }
     }
 

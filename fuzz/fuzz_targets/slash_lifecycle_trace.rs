@@ -77,9 +77,15 @@ fuzz_target!(|input: Input| {
         });
     }
     let snapshot = support::snapshot(&held, 8, bonds_list);
-    let candidates =
-        authorized_slash_candidates(&snapshot, &support::block_store(&held), &slashable)
-            .expect("every held block is stored");
+    let judge = support::judge(&snapshot);
+    let candidates = authorized_slash_candidates(
+        &snapshot,
+        &support::block_store(&held),
+        &slashable,
+        &casper::rust::economics::dishonest_vote::Accusations::new(),
+        &judge,
+    )
+    .expect("every held block is stored");
 
     let proposer = validator(input.proposer);
     let carrier =
@@ -92,7 +98,8 @@ fuzz_target!(|input: Input| {
             .collect(),
     );
     assert!(
-        validate_received_slash_deploys(&all, &slashable, support::SHARD, &support::CHAIN).is_ok(),
+        validate_received_slash_deploys(&all, &slashable, support::SHARD, &support::CHAIN, &judge)
+            .is_ok(),
         "the receiver accepts the proposer's own candidates"
     );
 
@@ -102,8 +109,14 @@ fuzz_target!(|input: Input| {
             support::slash_deploy(first.evidence.clone(), &proposer),
         ]);
         assert!(
-            validate_received_slash_deploys(&twice, &slashable, support::SHARD, &support::CHAIN)
-                .is_err(),
+            validate_received_slash_deploys(
+                &twice,
+                &slashable,
+                support::SHARD,
+                &support::CHAIN,
+                &judge
+            )
+            .is_err(),
             "a block slashing one offender twice is rejected"
         );
     }

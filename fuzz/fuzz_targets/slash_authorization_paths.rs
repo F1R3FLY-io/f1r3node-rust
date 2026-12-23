@@ -28,7 +28,7 @@ use casper::rust::slashing_authorization::{
 use casper::rust::util::proto_util;
 use libfuzzer_sys::fuzz_target;
 use models::rust::block_hash::BlockHash;
-use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::casper::protocol::casper_message::{BlockMessage, SlashEvidence};
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
 use prost::bytes::Bytes;
@@ -135,7 +135,11 @@ fn slash(
         && !input.tamper
         && first_hash < second_hash
         && bonded(bonds, &offender);
-    (support::slash_deploy(evidence, &issuer), accepted, offender)
+    (
+        support::slash_deploy(SlashEvidence::Equivocation(evidence), &issuer),
+        accepted,
+        offender,
+    )
 }
 
 fuzz_target!(|input: Input| {
@@ -202,12 +206,22 @@ fuzz_target!(|input: Input| {
         .into_iter()
         .map(|(offender, (invalid, sibling))| AuthorizedSlashCandidate {
             offender,
-            evidence: support::evidence(&blocks[&invalid], &blocks[&sibling]),
+            evidence: SlashEvidence::Equivocation(support::evidence(
+                &blocks[&invalid],
+                &blocks[&sibling],
+            )),
         })
         .collect::<Vec<_>>();
+    let judge = support::judge(&snapshot);
     assert_eq!(
-        authorized_slash_candidates(&snapshot, &store, &slashable)
-            .expect("every held block is stored"),
+        authorized_slash_candidates(
+            &snapshot,
+            &store,
+            &slashable,
+            &casper::rust::economics::dishonest_vote::Accusations::new(),
+            &judge,
+        )
+        .expect("every held block is stored"),
         expected_candidates
     );
 
@@ -229,8 +243,14 @@ fuzz_target!(|input: Input| {
     }
     let block = support::block_with_system_deploys(input.proposer, proposer, 5, deploys);
     assert_eq!(
-        validate_received_slash_deploys(&block, &slashable, support::SHARD, &support::CHAIN)
-            .is_ok(),
+        validate_received_slash_deploys(
+            &block,
+            &slashable,
+            support::SHARD,
+            &support::CHAIN,
+            &judge
+        )
+        .is_ok(),
         expected_ok
     );
 });

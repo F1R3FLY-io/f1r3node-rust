@@ -37,7 +37,7 @@ impl NodeDiscovery for StubNodeDiscovery {
     fn remove_peer(&self, _: &PeerNode) -> Result<(), comm::rust::errors::CommError> { Ok(()) }
 }
 
-async fn epoch_router(chain_quarantine: i32, local_quarantine: i32) -> (Router, String) {
+async fn epoch_router() -> (Router, String) {
     let engine_cell = EngineCell::init();
     let mut block = models::rust::block_implicits::get_random_block_default();
     block.block_hash = vec![0x11; 32].into();
@@ -68,8 +68,8 @@ async fn epoch_router(chain_quarantine: i32, local_quarantine: i32) -> (Router, 
         .unwrap();
     snapshot.last_finalized_block = block.block_hash.clone();
     snapshot.dag = dag.build();
-    snapshot.on_chain_state.shard_conf.epoch_length = 9;
-    snapshot.on_chain_state.shard_conf.quarantine_length = chain_quarantine;
+    snapshot.on_chain_state.chain.epoch_length = 9;
+    snapshot.on_chain_state.chain.quarantine_length = 123;
     let casper = Arc::new(TestCasperWithSnapshot::new(snapshot, block));
     engine_cell
         .set(Arc::new(EngineWithCasper::new(casper)))
@@ -109,7 +109,6 @@ async fn epoch_router(chain_quarantine: i32, local_quarantine: i32) -> (Router, 
         false,
         "testnet".into(),
         "root".into(),
-        1.into(),
         "F1R3".into(),
         "F1R3".into(),
         8,
@@ -122,9 +121,8 @@ async fn epoch_router(chain_quarantine: i32, local_quarantine: i32) -> (Router, 
         connections.clone(),
         discovery.clone(),
         None,
-        10000,
-        local_quarantine,
         Arc::new(AtomicBool::new(true)),
+        None,
     );
     let events = F1r3flyEvents::new();
     let state = AppState::new(
@@ -157,33 +155,17 @@ async fn epoch_response(router: Router, path: &str) -> Value {
 
 #[tokio::test]
 async fn epoch_reports_chain_parameters_for_finalized_and_explicit_blocks() {
-    let (router, hash) = epoch_router(23, 10).await;
+    let (router, hash) = epoch_router().await;
     for path in [
         "/api/epoch".to_string(),
         format!("/api/epoch?block_hash={hash}"),
     ] {
         let body = epoch_response(router.clone(), &path).await;
-        assert_eq!(body["quarantineLength"], 23);
+        assert_eq!(body["quarantineLength"], 123);
         assert_eq!(body["epochLength"], 9);
         assert_eq!(body["currentEpoch"], 3);
         assert_eq!(body["blocksUntilNextEpoch"], 2);
         assert_eq!(body["lastFinalizedBlockNumber"], 34);
         assert_eq!(body["blockHash"], hash);
     }
-}
-
-#[tokio::test]
-async fn epoch_is_independent_of_local_quarantine_settings() {
-    for local_quarantine in [0, 1, 10000] {
-        let (router, _) = epoch_router(23, local_quarantine).await;
-        let body = epoch_response(router, "/api/epoch").await;
-        assert_eq!(body["quarantineLength"], 23);
-    }
-}
-
-#[tokio::test]
-async fn epoch_preserves_a_zero_chain_quarantine_length() {
-    let (router, _) = epoch_router(0, 10).await;
-    let body = epoch_response(router, "/api/epoch").await;
-    assert_eq!(body["quarantineLength"], 0);
 }

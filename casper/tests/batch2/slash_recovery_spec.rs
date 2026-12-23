@@ -143,7 +143,7 @@ fn slashes_in(block: &BlockMessage) -> Vec<Validator> {
             ProcessedSystemDeploy::Succeeded {
                 system_deploy: SystemDeployData::Slash { evidence, .. },
                 ..
-            } => Some(evidence.first.sender.clone()),
+            } => Some(evidence.cited().sender.clone()),
             _ => None,
         })
         .collect()
@@ -559,6 +559,7 @@ async fn a_view_lagging_its_finalized_frontier_slashes_and_peers_accept() {
         &nodes[1].runtime_manager,
         &mut nodes[1].block_store.clone(),
         DeploySelection::Standard,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .expect("block creation")
@@ -754,7 +755,7 @@ async fn a_slash_lost_to_the_merge_is_issued_again_by_the_merge_proposer() {
         .expect("create merge block")
     {
         BlockCreatorResult::Created(block, ..) => block,
-        BlockCreatorResult::NoNewDeploys => {
+        BlockCreatorResult::NoNewDeploys | BlockCreatorResult::NotReady(_) => {
             panic!("the merge proposer issues no block for the slash its merge lost")
         }
     };
@@ -863,6 +864,7 @@ async fn a_slashed_validator_stays_out_of_the_floor_committee_after_an_epoch_cha
             sender.clone(),
             seq_num,
         ),
+        handoff_record: None,
     });
     let (epoch_state, _, system_deploys) = runtime_manager
         .compute_state(
@@ -874,6 +876,7 @@ async fn a_slashed_validator_stays_out_of_the_floor_committee_after_an_epoch_cha
                 seq_num,
                 block_number,
                 sender,
+                committee: Vec::new(),
             },
             None,
         )

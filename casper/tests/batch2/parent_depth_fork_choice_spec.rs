@@ -124,7 +124,7 @@ async fn the_main_parent_stays_the_fork_choice_head_when_the_own_tip_ran_past_th
         "staging: fork choice in A's view must head the branch two thirds of the stake supports"
     );
     let depth = own_tip.body.state.block_number - heavier_tip.body.state.block_number;
-    let limit = snapshot.on_chain_state.shard_conf.max_parent_depth as i64;
+    let limit = snapshot.on_chain_state.chain.max_parent_depth as i64;
     assert!(
         depth > limit,
         "staging: A's own tip must sit past the parent-depth limit above the head \

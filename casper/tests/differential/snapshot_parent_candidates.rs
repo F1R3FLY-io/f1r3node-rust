@@ -4,6 +4,19 @@ use casper::rust::util::construct_deploy;
 use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::GenesisBuilder;
 
+/// How far below its floor `node` keeps a block's body: the chain's parent
+/// depth and deploy lifespan, and the node's GC buffer.
+fn retention_depth(node: &TestNode) -> i64 {
+    let chain = node.casper.chain_parameters();
+    i64::from(chain.max_parent_depth)
+        + i64::from(
+            node.casper
+                .casper_shard_conf()
+                .mergeable_channels_gc_depth_buffer,
+        )
+        + chain.deploy_lifespan
+}
+
 /// Bonded validators that have never proposed carry the genesis hash in their
 /// latest-message slot. Once this node has a block of its own, the snapshot's
 /// parent must be that block — a placeholder slot must not put genesis beside
@@ -137,8 +150,13 @@ async fn snapshots_handle_withdrawal_gc_and_rebonding_with_the_same_key() {
     }
 
     let mut sweep = casper::rust::util::mergeable_channels_gc::GcSweep::default();
-    let mut gc_conf = nodes[1].casper.casper_shard_conf().clone();
-    gc_conf.enable_block_store_gc = true;
+    let gc_conf = casper::rust::util::mergeable_channels_gc::GcHorizon {
+        enable_block_store_gc: true,
+        ..casper::rust::util::mergeable_channels_gc::GcHorizon::of(
+            nodes[1].casper.casper_shard_conf(),
+            nodes[1].casper.chain_parameters(),
+        )
+    };
     let mut removed = None;
     for round in 0..60 {
         let block = nodes[1 + round % 3].create_block_unsafe(&[]).await.unwrap();
@@ -157,7 +175,7 @@ async fn snapshots_handle_withdrawal_gc_and_rebonding_with_the_same_key() {
             casper::rust::safety::clique_oracle::FtThreshold::from_ppm(
                 nodes[1]
                     .casper
-                    .casper_shard_conf()
+                    .chain_parameters()
                     .fault_tolerance_threshold_ppm,
             ),
         )
@@ -366,12 +384,7 @@ async fn a_snapshot_keeps_a_still_bonded_validator_with_an_old_latest_message() 
         ));
     }
 
-    let retention_depth = {
-        let conf = nodes[1].casper.casper_shard_conf();
-        i64::from(conf.max_parent_depth)
-            + i64::from(conf.mergeable_channels_gc_depth_buffer)
-            + conf.deploy_lifespan
-    };
+    let retention_depth = retention_depth(&nodes[1]);
 
     let mut aged = false;
     for round in 0..80 {

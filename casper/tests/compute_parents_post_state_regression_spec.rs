@@ -6,8 +6,9 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 };
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::casper::{CasperShardConf, CasperSnapshot, OnChainCasperState};
+use casper::rust::chain_parameters::ChainParameters;
 use casper::rust::errors::CasperError;
-use casper::rust::genesis::contracts::proof_of_stake::ProofOfStake;
+use casper::rust::genesis::contracts::proof_of_stake::{LeakyBucketGenesis, ProofOfStake};
 use casper::rust::genesis::contracts::validator::Validator as GenesisValidator;
 use casper::rust::genesis::genesis::Genesis;
 use casper::rust::util::rholang::interpreter_util::{
@@ -52,14 +53,17 @@ fn mk_snapshot(
 
     let mut shard_conf = CasperShardConf::new();
     shard_conf.shard_name = shard_name;
-    shard_conf.max_parent_depth = 0;
-    shard_conf.deploy_lifespan = 50;
     shard_conf.disable_validator_progress_check = false;
 
     let mut bonds_map = HashMap::new();
     bonds_map.insert(validator.clone(), 100.into());
     snapshot.on_chain_state = OnChainCasperState {
         shard_conf,
+        chain: ChainParameters {
+            max_parent_depth: 0,
+            deploy_lifespan: 50,
+            ..ChainParameters::unset()
+        },
         bonds_map,
         active_validators: vec![validator],
     };
@@ -223,6 +227,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
             deploy_lifespan: 50,
             min_phlo_price: (0).into(),
             max_phlo_limit: 20_000_000,
+            leaky_bucket: LeakyBucketGenesis::SHIPPED,
             pos_multi_sig_public_keys: vec![
                 "04db91a53a2b72fcdcb201031772da86edad1e4979eb6742928d27731b1771e0bc40c9e9c9fa6554bdec041a87cee423d6f2e09e9dfb408b78e85a4aa611aad20c".to_string(),
                 "042a736b30fffcc7d5a58bb9416f7e46180818c82b15542d0a7819d1a437aa7f4b6940c50db73a67bfc5f5ec5b5fa555d24ef8339b03edaa09c096de4ded6eae14".to_string(),
@@ -464,6 +469,7 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
             deploy_lifespan: 50,
             min_phlo_price: (0).into(),
             max_phlo_limit: 20_000_000,
+            leaky_bucket: LeakyBucketGenesis::SHIPPED,
             pos_multi_sig_public_keys: vec![
                 "04db91a53a2b72fcdcb201031772da86edad1e4979eb6742928d27731b1771e0bc40c9e9c9fa6554bdec041a87cee423d6f2e09e9dfb408b78e85a4aa611aad20c".to_string(),
                 "042a736b30fffcc7d5a58bb9416f7e46180818c82b15542d0a7819d1a437aa7f4b6940c50db73a67bfc5f5ec5b5fa555d24ef8339b03edaa09c096de4ded6eae14".to_string(),
@@ -728,6 +734,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
             deploy_lifespan: 50,
             min_phlo_price: (0).into(),
             max_phlo_limit: 20_000_000,
+            leaky_bucket: LeakyBucketGenesis::SHIPPED,
             pos_multi_sig_public_keys: vec![
                 "04db91a53a2b72fcdcb201031772da86edad1e4979eb6742928d27731b1771e0bc40c9e9c9fa6554bdec041a87cee423d6f2e09e9dfb408b78e85a4aa611aad20c".to_string(),
                 "042a736b30fffcc7d5a58bb9416f7e46180818c82b15542d0a7819d1a437aa7f4b6940c50db73a67bfc5f5ec5b5fa555d24ef8339b03edaa09c096de4ded6eae14".to_string(),
@@ -942,6 +949,7 @@ async fn run_block_index_cache_bound_test() {
             deploy_lifespan: 50,
             min_phlo_price: (0).into(),
             max_phlo_limit: 20_000_000,
+            leaky_bucket: LeakyBucketGenesis::SHIPPED,
             pos_multi_sig_public_keys: vec![
                 "04db91a53a2b72fcdcb201031772da86edad1e4979eb6742928d27731b1771e0bc40c9e9c9fa6554bdec041a87cee423d6f2e09e9dfb408b78e85a4aa611aad20c".to_string(),
                 "042a736b30fffcc7d5a58bb9416f7e46180818c82b15542d0a7819d1a437aa7f4b6940c50db73a67bfc5f5ec5b5fa555d24ef8339b03edaa09c096de4ded6eae14".to_string(),
@@ -1170,6 +1178,7 @@ async fn run_visible_blocks_scope_test() {
             deploy_lifespan: 50,
             min_phlo_price: (0).into(),
             max_phlo_limit: 20_000_000,
+            leaky_bucket: LeakyBucketGenesis::SHIPPED,
             pos_multi_sig_public_keys: vec![
                 "04db91a53a2b72fcdcb201031772da86edad1e4979eb6742928d27731b1771e0bc40c9e9c9fa6554bdec041a87cee423d6f2e09e9dfb408b78e85a4aa611aad20c".to_string(),
                 "042a736b30fffcc7d5a58bb9416f7e46180818c82b15542d0a7819d1a437aa7f4b6940c50db73a67bfc5f5ec5b5fa555d24ef8339b03edaa09c096de4ded6eae14".to_string(),
@@ -1417,6 +1426,7 @@ async fn run_restored_node_merge_scope_test() {
             deploy_lifespan: 50,
             min_phlo_price: (0).into(),
             max_phlo_limit: 20_000_000,
+            leaky_bucket: LeakyBucketGenesis::SHIPPED,
             pos_multi_sig_public_keys: vec![
                 "04db91a53a2b72fcdcb201031772da86edad1e4979eb6742928d27731b1771e0bc40c9e9c9fa6554bdec041a87cee423d6f2e09e9dfb408b78e85a4aa611aad20c".to_string(),
                 "042a736b30fffcc7d5a58bb9416f7e46180818c82b15542d0a7819d1a437aa7f4b6940c50db73a67bfc5f5ec5b5fa555d24ef8339b03edaa09c096de4ded6eae14".to_string(),

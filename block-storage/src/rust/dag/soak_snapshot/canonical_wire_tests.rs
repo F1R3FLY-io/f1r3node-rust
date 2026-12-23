@@ -217,6 +217,7 @@ fn fixture() -> SnapshotData {
         block_number: -1,
         sequence_number: i32::MIN,
         equivocates: Some(hash(4)),
+        settled_history: false,
         directly_finalized: false,
         finalized: true,
         fault_tolerance_value: f32::from_bits(0x7fc0_1234),

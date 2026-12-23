@@ -269,6 +269,7 @@ async fn premature_retry_is_rejected_by_every_validator() {
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
+        committee: Vec::new(),
     };
     let checkpoint = interpreter_util::compute_deploys_checkpoint(
         &mut nodes[loser_owner].block_store,
@@ -291,6 +292,7 @@ async fn premature_retry_is_rejected_by_every_validator() {
             post_state_hash: checkpoint.post_state_hash,
             bonds: checkpoint.bonds,
             block_number: next_block_num,
+            floor: None,
         },
         deploys: checkpoint.deploys,
         rejected_deploys: checkpoint.rejected_deploys,
@@ -298,6 +300,7 @@ async fn premature_retry_is_rejected_by_every_validator() {
         extra_bytes: Bytes::new(),
         applied_from_scope: checkpoint.applied_from_scope,
         merge_base: checkpoint.merge_base.unwrap_or_default(),
+        statements: Vec::new(),
     };
     let header = Header {
         parents_hash_list: snapshot
@@ -468,12 +471,7 @@ async fn validation_floor(node: &TestNode, block: &BlockMessage) -> Floor {
         &node.block_store,
         &block.header.parents_hash_list,
         &latest_messages,
-        FtThreshold::from_ppm(
-            snapshot
-                .on_chain_state
-                .shard_conf
-                .fault_tolerance_threshold_ppm,
-        ),
+        FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm),
     )
     .await
     .expect("floor derivation")

@@ -51,7 +51,6 @@ impl APIServers {
     /// - `block_report_api`: API for block reporting
     /// - `network_id`: Network identifier
     /// - `shard_id`: Shard identifier
-    /// - `min_phlo_price`: Minimum phlo price for deploys
     /// - `is_node_read_only`: Whether node is in read-only mode
     ///
     /// ## Shared Dependencies
@@ -75,7 +74,6 @@ impl APIServers {
         transfer_unforgeable: models::rhoapi::Par,
         network_id: String,
         shard_id: String,
-        min_phlo_price: shared::rust::token_amount::TokenAmount,
         native_token_name: String,
         native_token_symbol: String,
         native_token_decimals: u32,
@@ -87,7 +85,6 @@ impl APIServers {
         rp_conf_cell: comm::rust::rp::rp_conf::RPConfCell,
         connections_cell: ConnectionsCell,
         node_discovery: Arc<dyn NodeDiscovery + Send + Sync>,
-        epoch_length: i32,
         is_ready: Arc<AtomicBool>,
     ) -> Self {
         // Create REPL service
@@ -107,7 +104,6 @@ impl APIServers {
             dev_mode,
             network_id,
             shard_id,
-            min_phlo_price,
             native_token_name,
             native_token_symbol,
             native_token_decimals,
@@ -120,7 +116,6 @@ impl APIServers {
             rp_conf_cell.clone(),
             connections_cell,
             node_discovery,
-            epoch_length,
             is_ready,
         );
 

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use casper::rust::casper::{hash_set_casper, MultiParentCasper};
-use casper::rust::engine::casper_launch::CasperLaunch;
+use casper::rust::engine::casper_launch::{CasperLaunch, CasperLaunchImpl};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::estimator::Estimator;
 use casper::rust::heartbeat_signal::{
@@ -11,7 +11,6 @@ use casper::rust::heartbeat_signal::{
 };
 use casper::rust::util::construct_deploy::basic_deploy_data;
 use casper::rust::util::rspace_history_gc::prune_history_once;
-use casper::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm;
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::{Endpoint, NodeIdentifier, PeerNode};
 use models::casper::ApprovedBlockRequestProto;
@@ -94,6 +93,80 @@ fn approved_block_requests(fixture: &TestFixture) -> Vec<PeerNode> {
         .collect()
 }
 
+/// A validator that restarts on its stored chain resumes it; it lost no
+/// blocks, so the restart starts no recovery, whatever its signing record
+/// holds. A recovery a restore had started is still there after the restart.
+#[tokio::test]
+async fn a_validator_resuming_its_stored_chain_starts_no_recovery_and_keeps_a_pending_one() {
+    use casper::rust::signing_record::SigningRecord;
+    use models::rust::casper::protocol::casper_message::RecoveryState;
+
+    for pending in [None, Some(vec![7u8; 32])] {
+        let fixture = TestFixture::new().await;
+        stored_approved_block(&fixture);
+        let pending = pending.map(|recovery_id| RecoveryState {
+            recovery_id: recovery_id.into(),
+            anchor_hash: fixture.genesis.block_hash.clone(),
+        });
+        if let Some(state) = &pending {
+            fixture
+                .block_store
+                .put_recovery_state(state)
+                .expect("recovery state");
+        }
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let record = Arc::new(
+            SigningRecord::open(
+                &directory.path().join("record"),
+                &fixture.validator_id.public_key.bytes,
+            )
+            .expect("record"),
+        );
+        let mut conf = minimal_casper_conf();
+        conf.validator_private_key = Some(hex::encode(&fixture.validator_id.private_key.bytes));
+        let engine_cell = Arc::new(EngineCell::init());
+        let launch = CasperLaunchImpl::new(
+            fixture.transport_layer.clone(),
+            fixture.rp_conf_ask.clone(),
+            fixture.connections_cell.clone(),
+            fixture.last_approved_block.clone(),
+            fixture.event_publisher.clone(),
+            engine_cell.clone(),
+            fixture.block_store.clone(),
+            fixture.block_dag_storage.clone(),
+            fixture.deploy_storage.clone(),
+            fixture.rejected_deploy_buffer.clone(),
+            fixture.rspace_state_manager.clone(),
+            fixture.runtime_manager.clone(),
+            fixture.estimator.clone(),
+            fixture.ingest.clone(),
+            conf,
+            Some(record),
+            true,
+            true,
+            new_heartbeat_signal_ref(),
+            false,
+            false,
+            Vec::new(),
+            None,
+        );
+
+        tokio::time::timeout(Duration::from_secs(60), launch.launch())
+            .await
+            .expect("launch returns")
+            .expect("launch succeeds");
+        assert!(
+            engine_cell.get().await.with_casper().is_some(),
+            "the resumed node is Running"
+        );
+        assert_eq!(
+            fixture.block_store.get_recovery_state().expect("store"),
+            pending,
+            "a restart neither starts a recovery nor drops one"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_node_that_is_its_own_bootstrap_resumes_without_probing_itself() {
     let fixture = TestFixture::new().await;
@@ -172,28 +245,23 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
     );
 
     let runtime_manager = Arc::new(node.runtime_manager.clone());
-    read_on_chain_fault_tolerance_threshold_ppm(
-        &runtime_manager,
-        &approved_block.body.state.post_state_hash,
-    )
-    .await
-    .expect("the approved block's state answers before the pruner runs");
+    runtime_manager
+        .chain_parameters(&approved_block.body.state.post_state_hash)
+        .await
+        .expect("the approved block's state answers before the pruner runs");
     let shard_conf = node.casper.casper_shard_conf().clone();
     let mut prune_conf = shard_conf.clone();
     prune_conf.enable_history_pruning = true;
-    prune_conf.max_parent_depth = 0;
     prune_conf.mergeable_channels_gc_depth_buffer = 0;
     for _ in 0..3 {
-        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf)
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf, 0)
             .expect("history pruning pass");
     }
     assert!(
-        read_on_chain_fault_tolerance_threshold_ppm(
-            &runtime_manager,
-            &approved_block.body.state.post_state_hash,
-        )
-        .await
-        .is_err(),
+        runtime_manager
+            .chain_parameters(&approved_block.body.state.post_state_hash)
+            .await
+            .is_err(),
         "the pruner swept the approved block's state"
     );
 
@@ -208,6 +276,7 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
         (*node.deploy_storage).clone(),
         node.rejected_deploy_buffer.clone(),
         None,
+        None,
         shard_conf,
         approved_block,
         new_heartbeat_signal_ref(),
@@ -221,7 +290,7 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
 #[tokio::test]
 async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
     use models::rust::casper::protocol::casper_message::{
-        ApprovedBlock, CasperMessage, FinalizedFloorSeed,
+        ApprovedBlock, ApprovedBlockCandidate, CasperMessage, FinalizedFloor,
     };
     use shared::rust::tracing_init::EventCapture;
 
@@ -247,6 +316,7 @@ async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
     let mut conf = minimal_casper_conf();
     conf.enable_block_store_gc = true;
     conf.max_parent_depth = 100;
+    let depth_buffer = conf.mergeable_channels_gc_depth_buffer;
     let engine_cell = Arc::new(EngineCell::init());
     let launch = launcher_with_conf(&fixture, rp_conf, engine_cell.clone(), conf);
     tokio::time::timeout(Duration::from_secs(60), launch.launch())
@@ -254,16 +324,36 @@ async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
         .expect("launch returns")
         .expect("launch succeeds");
 
-    let floor = FinalizedFloorSeed {
-        floor_hash: fixture.genesis.block_hash.clone(),
-        floor_number: 100,
-        frontier_hash: fixture.genesis.block_hash.clone(),
-        frontier_number: 100,
-    };
+    let genesis = &fixture.genesis;
+    let chain = fixture
+        .runtime_manager
+        .chain_parameters(&genesis.body.state.post_state_hash)
+        .await
+        .expect("the chain's parameters");
+    // One past the window peers keep with body GC on: the chain's retention
+    // window and the buffer, below which a stored latest block at genesis
+    // falls.
+    let peer_floor = chain.leaky_bucket.retention_window_blocks + i64::from(depth_buffer) + 1;
+    let mut anchor = models::rust::block_implicits::get_random_block_default();
+    anchor.header.parents_hash_list = vec![Bytes::from(vec![0xcd; 32])];
+    anchor.header.chain_id = genesis.block_hash.clone();
+    anchor.shard_id = genesis.shard_id.clone();
+    anchor.body.state.block_number = peer_floor + 1;
+    anchor.body.state.bonds = genesis.body.state.bonds.clone();
+    anchor.body.state.floor = Some(FinalizedFloor {
+        floor_hash: Bytes::from(vec![0xcd; 32]),
+        floor_number: peer_floor,
+        frontier_hash: Bytes::from(vec![0xcd; 32]),
+        frontier_number: peer_floor,
+    });
+    let anchor = fixture.validator_id.sign_block(&anchor);
     let approved = CasperMessage::ApprovedBlock(ApprovedBlock {
-        candidate: fixture.approved_block_candidate.clone(),
+        candidate: ApprovedBlockCandidate {
+            block: anchor.clone(),
+            required_sigs: 0,
+        },
         sigs: vec![],
-        floor_seed: Some(floor),
+        anchor_proof: Some(crate::engine::setup::witnessed(genesis, &anchor)),
     });
     let initializing = engine_cell.get().await;
     let restore = tokio::spawn(async move { initializing.handle(bootstrap, approved).await });
@@ -281,8 +371,8 @@ async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
     assert!(decided.is_ok(), "the horizon probe made no decision");
     assert!(
         capture.with_message(WITHIN).is_empty() && !capture.with_message(BELOW).is_empty(),
-        "with the chain's max-parent-depth of 15 the peer floor at 100 leaves this node's latest \
-         block below the window; a local max-parent-depth of 100 must not decide it"
+        "with the chain's retention window the peer floor leaves this node's latest block below \
+         the window; a local max-parent-depth of 100 must not decide it"
     );
 }
 

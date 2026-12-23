@@ -333,7 +333,8 @@ message Status {
   int32 peers                 = 5;
   int32 nodes                 = 6;
   reserved 7;
-  string minPhloPrice         = 18;
+  // The chain's minimum phlo price; absent until casper is up.
+  optional string minPhloPrice = 18;
   repeated PeerInfo peerList  = 8;  // Detailed peer list
   // Native token metadata baked into genesis state. Queryable on-chain via
   // the TokenMetadata contract at `rho:system:tokenMetadata`.
@@ -344,8 +345,9 @@ message Status {
   bool   isValidator                 = 13;
   bool   isReadOnly                  = 14;
   bool   isReady                     = 15;
-  int64  currentEpoch                = 16;
-  int32  epochLength                 = 17;
+  // The chain's epoch values; absent until casper is up.
+  optional int64  currentEpoch       = 16;
+  optional int32  epochLength        = 17;
   // Deploy pacing values; absent until casper is up. latestBlockNumber is the
   // number of the next block: the highest block number in the DAG plus one.
   optional int64  latestBlockNumber      = 19;

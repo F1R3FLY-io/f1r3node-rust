@@ -610,13 +610,19 @@ async fn find_deploy_should_return_successful_block_info_response_when_block_con
     );
 }
 
+/// The recent-blocks scan skips a block this node does not hold, but a block
+/// it holds and cannot read is an error, not a negative answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn find_deploy_should_return_error_when_no_block_contains_deploy_with_given_signature() {
-    let (genesis_block, second_block, _random_deploys) = create_test_blocks();
+async fn find_deploy_skips_an_unheld_block_and_fails_on_an_unreadable_one() {
+    let (genesis_block, mut second_block, _random_deploys) = create_test_blocks();
+    second_block.body.state.block_number = 1;
 
     let mut ctx = TestContext::new("block-query-api-find-deploy-error-test-").await;
+    ctx.block_store
+        .put(genesis_block.block_hash.clone(), &genesis_block)
+        .unwrap();
 
-    let (engine_cell, _clique_oracle_effect) = empty_effects(
+    let (engine_cell, _clique_oracle_effect) = effects_for_simple_casper_setup(
         ctx.block_store.clone(),
         &mut ctx.dag_storage,
         ctx.runtime_manager,
@@ -628,17 +634,27 @@ async fn find_deploy_should_return_error_when_no_block_contains_deploy_with_give
 
     let deploy_id = b"asdfQwertyUiopxyzcbv".to_vec();
 
-    let block_query_response = BlockAPI::find_deploy(&engine_cell, &deploy_id).await;
-
-    assert!(
-        block_query_response.is_err(),
-        "Expected error response but got success"
-    );
-
-    let error_msg = block_query_response.unwrap_err().to_string();
+    let error_msg = BlockAPI::find_deploy(&engine_cell, &deploy_id)
+        .await
+        .expect_err("no block holds the deploy")
+        .to_string();
     let expected_msg = format!(
         "Couldn't find block containing deploy with id: {}",
         hex::encode(&deploy_id)
     );
     assert_eq!(error_msg, expected_msg, "Error message mismatch");
+
+    ctx.shared_kvm_data
+        .lock()
+        .unwrap()
+        .insert(second_block.block_hash.to_vec(), vec![0xFF; 8]);
+
+    let error_msg = BlockAPI::find_deploy(&engine_cell, &deploy_id)
+        .await
+        .expect_err("the unreadable block fails the scan")
+        .to_string();
+    assert!(
+        error_msg.starts_with("SerializationError"),
+        "unexpected error: {error_msg}"
+    );
 }

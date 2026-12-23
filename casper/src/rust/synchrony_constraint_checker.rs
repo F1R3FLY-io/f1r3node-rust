@@ -336,9 +336,12 @@ fn should_bypass_synchrony_constraint(
     }
 }
 
+/// `ejected` validators are not expected to propose, so their stake does not
+/// count toward what this validator must have seen.
 pub async fn check(
     snapshot: &CasperSnapshot,
     validator_identity: &ValidatorIdentity,
+    ejected: &HashSet<Validator>,
 ) -> Result<CheckProposeConstraintsResult, CasperError> {
     let validator = validator_identity.public_key.bytes.clone();
     let main_parent_opt = snapshot.parents.first();
@@ -385,7 +388,10 @@ pub async fn check(
                             .collect(),
                         &snapshot.dag,
                         &latest_messages,
-                    )?;
+                    )?
+                    .into_iter()
+                    .filter(|(validator, _)| !ejected.contains(validator))
+                    .collect();
 
                 // Guaranteed to be present since last proposed block was present
                 let seen_senders = calculate_seen_senders_since(

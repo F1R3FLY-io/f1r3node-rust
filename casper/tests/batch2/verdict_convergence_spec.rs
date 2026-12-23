@@ -44,11 +44,9 @@ async fn three_node_network() -> (Vec<TestNode>, String) {
         .await
         .unwrap();
     let shard_id = genesis.genesis_block.shard_id.clone();
-    // A FINITE parent depth: the register's Expired/Failed bound derives
-    // from `citability_horizon(max_parent_depth)`; under the i32::MAX
-    // disabled sentinel those verdicts are never writable (bound = None →
-    // Pending by design) and the landing asserts here would fail
-    // vacuously.
+    // A short parent depth: the register's Expired/Failed bound derives
+    // from `citability_horizon(max_parent_depth)`, and the landing asserts
+    // need it reached within the test's chain.
     let mut nodes =
         TestNode::create_network_with_overrides(genesis, n_validators, ShardOverrides {
             max_parent_depth: Some(10),

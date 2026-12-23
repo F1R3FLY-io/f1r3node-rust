@@ -25,7 +25,7 @@ use rspace_plus_plus::rspace::history::Either;
 use rspace_plus_plus::rspace::merger::merging_logic::{MergeType, NumberChannelsEndVal};
 use rspace_plus_plus::rspace::reporting_rspace::ReportPhase;
 
-use super::runtime::{system_deploy_kind, RuntimeOps, SysEvalResult};
+use super::runtime::{RuntimeOps, SysEvalResult};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     BLOCK_REPLAY_DEPLOY_CHECK_REPLAY_DATA_TIME_METRIC,
@@ -616,13 +616,14 @@ impl ReplayRuntimeOps {
                 Ok(map)
             }
 
-            SystemDeployData::CloseBlockSystemDeployData => {
+            SystemDeployData::CloseBlockSystemDeployData { handoff_record } => {
                 let mut close_block_deploy = CloseBlockDeploy {
                     initial_rand:
                         system_deploy_util::generate_close_deploy_random_seed_from_validator(
                             block_data.sender.bytes.clone(),
                             block_data.seq_num,
                         ),
+                    handoff_record: handoff_record.clone(),
                 };
 
                 self.rig_system_deploy(processed_system_deploy).await?;
@@ -643,6 +644,74 @@ impl ReplayRuntimeOps {
                 metrics::histogram!(BLOCK_REPLAY_SYSDEPLOY_CHECKPOINT_MERGEABLE_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                     .record(checkpoint_mergeable_start.elapsed().as_secs_f64());
 
+                self.check_replay_data_with_fix(eval_result.errors.is_empty())
+                    .await?;
+                Ok(map)
+            }
+
+            SystemDeployData::ResolveClaims {
+                resolutions,
+                grace_expiries,
+                expiries,
+                floor_hash,
+                floor_number,
+            } => {
+                let mut resolve_deploy =
+                    crate::rust::util::rholang::costacc::resolve_claims_deploy::ResolveClaimsDeploy {
+                        resolutions: resolutions.clone(),
+                        grace_expiries: grace_expiries.clone(),
+                        expiries: expiries.clone(),
+                        floor_hash: floor_hash.clone(),
+                        floor_number: *floor_number,
+                        pk: block_data.sender.clone(),
+                        initial_rand:
+                            system_deploy_util::generate_resolve_claims_deploy_random_seed(
+                                block_data.sender.bytes.clone(),
+                                block_data.seq_num,
+                            ),
+                    };
+
+                self.rig_system_deploy(processed_system_deploy).await?;
+                let (_, eval_result) = self
+                    .replay_system_deploy_internal(&mut resolve_deploy, &None)
+                    .await?;
+
+                self.discard_event_log("resolve-claims-system-deploy", false)
+                    .await;
+
+                let map = self
+                    .runtime_ops
+                    .get_number_channels_data(&eval_result.mergeable)
+                    .await?;
+                self.check_replay_data_with_fix(eval_result.errors.is_empty())
+                    .await?;
+                Ok(map)
+            }
+
+            SystemDeployData::RecordVotes { votes } => {
+                let mut record_deploy =
+                    crate::rust::util::rholang::costacc::record_votes_deploy::RecordVotesDeploy {
+                        voter: block_data.sender.clone(),
+                        sequence: block_data.seq_num,
+                        votes: votes.clone(),
+                        initial_rand: system_deploy_util::generate_record_votes_deploy_random_seed(
+                            block_data.sender.bytes.clone(),
+                            block_data.seq_num,
+                        ),
+                    };
+
+                self.rig_system_deploy(processed_system_deploy).await?;
+                let (_, eval_result) = self
+                    .replay_system_deploy_internal(&mut record_deploy, &None)
+                    .await?;
+
+                self.discard_event_log("record-votes-system-deploy", false)
+                    .await;
+
+                let map = self
+                    .runtime_ops
+                    .get_number_channels_data(&eval_result.mergeable)
+                    .await?;
                 self.check_replay_data_with_fix(eval_result.errors.is_empty())
                     .await?;
                 Ok(map)
@@ -673,7 +742,7 @@ impl ReplayRuntimeOps {
             &evaluated
         {
             if let Err(error) = self.runtime_ops.runtime.check_replay_data().await {
-                let kind = system_deploy_kind(system_deploy);
+                let kind = system_deploy.label();
                 tracing::error!(
                     target: "f1r3fly.casper.replay_block",
                     kind,

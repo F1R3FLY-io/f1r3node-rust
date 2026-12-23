@@ -565,11 +565,6 @@ impl TransportLayer for TransportLayerService {
 
         // Turn away a peer of another chain here, before its message takes a
         // slot in this peer's inbound buffer.
-        self.rp_config.chain_id.adopt_from_bootstrap(
-            &peer,
-            self.rp_config.bootstrap.as_ref(),
-            &header.chain_id,
-        );
         let packet_type_id = match &protocol.message {
             Some(models::routing::protocol::Message::Packet(packet)) => {
                 Some(packet.type_id.as_str())

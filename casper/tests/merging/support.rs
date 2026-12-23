@@ -58,6 +58,7 @@ pub async fn index_block(
         seq_num,
         block_number: number,
         sender: creator.clone(),
+        committee: Vec::new(),
     };
     let (post_state, processed_deploys, processed_system_deploys) = runtime_manager
         .compute_state(pre_state, deploys, vec![], block_data, Some(HashMap::new()))
@@ -142,6 +143,7 @@ pub fn dag_with_parents(
                     block_number: number,
                     sequence_number: 1,
                     equivocates: None,
+                    settled_history: false,
                     directly_finalized: false,
                     finalized: false,
                     fault_tolerance_value: 0.0,
@@ -174,6 +176,8 @@ pub fn dag_with_parents(
         carrier_index: Arc::new(PlRwLock::new(
             block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
         )),
+        committee_handoffs:
+            block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
     }
     .build()
 }

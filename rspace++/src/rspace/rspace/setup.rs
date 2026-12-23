@@ -101,33 +101,7 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        Self::create_with_replay_and_strict_missing_leaf(store, matcher, false)
-    }
-
-    /// Variant of [`create_with_replay`][Self::create_with_replay] that
-    /// wires the `strict_missing_leaf` flag.
-    pub fn create_with_replay_and_strict_missing_leaf(
-        store: RSpaceStore,
-        matcher: Arc<Box<dyn Match<P, A, K>>>,
-        strict_missing_leaf: bool,
-    ) -> Result<(RSpace<C, P, A, K>, ReplayRSpace<C, P, A, K>), HistoryRepositoryError>
-    where
-        C: Clone
-            + Debug
-            + Default
-            + Send
-            + Sync
-            + Serialize
-            + Ord
-            + Hash
-            + for<'a> Deserialize<'a>
-            + 'static,
-        P: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-        A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-        K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-    {
-        let (history_repo, store) =
-            Self::create_history_repo_with_strict_missing_leaf(store, strict_missing_leaf)?;
+        let (history_repo, store) = Self::create_history_repo(store)?;
         let history_repo_arc = Arc::new(history_repo);
 
         // Play
@@ -172,43 +146,8 @@ where
         A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
         K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
     {
-        Self::create_history_repo_with_strict_missing_leaf(store, false)
-    }
-
-    /// `strict_missing_leaf` (issue #1225): when true, readers error
-    /// on a missing cold-store leaf rather than silently returning
-    /// empty data. Wired from `casper.enable-strict-missing-leaf`.
-    pub fn create_history_repo_with_strict_missing_leaf(
-        store: RSpaceStore,
-        strict_missing_leaf: bool,
-    ) -> Result<
-        (
-            Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>,
-            Box<dyn HotStore<C, P, A, K>>,
-        ),
-        HistoryRepositoryError,
-    >
-    where
-        C: Clone
-            + Debug
-            + Default
-            + Send
-            + Sync
-            + Serialize
-            + for<'a> Deserialize<'a>
-            + Eq
-            + Hash
-            + 'static,
-        P: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-        A: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-        K: Clone + Debug + Default + Send + Sync + Serialize + for<'a> Deserialize<'a> + 'static,
-    {
-        let history_repo = HistoryRepositoryInstances::lmdb_repository_with_strict_missing_leaf(
-            store.history,
-            store.roots,
-            store.cold,
-            strict_missing_leaf,
-        )?;
+        let history_repo =
+            HistoryRepositoryInstances::lmdb_repository(store.history, store.roots, store.cold)?;
 
         let history_reader = history_repo.get_history_reader(&history_repo.root())?;
 

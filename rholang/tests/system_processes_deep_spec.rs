@@ -385,6 +385,7 @@ async fn block_data_deploy_data_and_invalid_blocks() {
                 time_stamp: 1234,
                 sender: PublicKey::from_bytes(&sender_bytes),
                 seq_num: 1,
+                committee: Vec::new(),
             })
             .await;
         eval_ok(

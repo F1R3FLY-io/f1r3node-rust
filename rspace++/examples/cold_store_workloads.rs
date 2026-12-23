@@ -103,7 +103,6 @@ fn repository(stores: RSpaceStore, mode: usize) -> Result<Repository> {
         leaf_store: stores.cold,
         history_kv_store: stores.history,
         prune_guard: Arc::new(PruneGuard::new()),
-        strict_missing_leaf: false,
         _marker: PhantomData,
     }))
 }

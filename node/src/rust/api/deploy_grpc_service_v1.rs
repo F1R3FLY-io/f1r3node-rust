@@ -143,7 +143,6 @@ pub struct DeployGrpcServiceV1Impl {
     dev_mode: bool,
     network_id: String,
     shard_id: String,
-    min_phlo_price: shared::rust::token_amount::TokenAmount,
     native_token_name: String,
     native_token_symbol: String,
     native_token_decimals: u32,
@@ -156,7 +155,6 @@ pub struct DeployGrpcServiceV1Impl {
     rp_conf_cell: comm::rust::rp::rp_conf::RPConfCell,
     connections_cell: ConnectionsCell,
     node_discovery: Arc<dyn NodeDiscovery + Send + Sync>,
-    epoch_length: i32,
     is_ready: Arc<AtomicBool>,
 }
 
@@ -192,7 +190,6 @@ impl DeployGrpcServiceV1Impl {
         dev_mode: bool,
         network_id: String,
         shard_id: String,
-        min_phlo_price: shared::rust::token_amount::TokenAmount,
         native_token_name: String,
         native_token_symbol: String,
         native_token_decimals: u32,
@@ -205,7 +202,6 @@ impl DeployGrpcServiceV1Impl {
         rp_conf_cell: comm::rust::rp::rp_conf::RPConfCell,
         connections_cell: ConnectionsCell,
         node_discovery: Arc<dyn NodeDiscovery + Send + Sync>,
-        epoch_length: i32,
         is_ready: Arc<AtomicBool>,
     ) -> Self {
         Self {
@@ -215,7 +211,6 @@ impl DeployGrpcServiceV1Impl {
             dev_mode,
             network_id,
             shard_id,
-            min_phlo_price,
             native_token_name,
             native_token_symbol,
             native_token_decimals,
@@ -228,7 +223,6 @@ impl DeployGrpcServiceV1Impl {
             rp_conf_cell,
             connections_cell,
             node_discovery,
-            epoch_length,
             is_ready,
         }
     }
@@ -1273,20 +1267,12 @@ impl DeployService for DeployGrpcServiceV1Impl {
 
         let is_ready = self.is_ready.load(Ordering::Relaxed);
 
-        // Advertise the values admission and validity actually enforce — the
-        // chain-adopted ones; local conf only until casper is up.
-        let (min_phlo_price, epoch_length) = match self.engine_cell.get().await.with_casper() {
-            Some(casper) => (
-                casper.casper_shard_conf().min_phlo_price.clone(),
-                casper.casper_shard_conf().epoch_length,
-            ),
-            None => (self.min_phlo_price.clone(), self.epoch_length),
-        };
-        let current_epoch = if epoch_length > 0 && lfb_number >= 0 {
-            lfb_number / epoch_length as i64
-        } else {
-            0
-        };
+        let chain = self
+            .engine_cell
+            .get()
+            .await
+            .with_casper()
+            .map(|casper| casper.chain_parameters().clone());
 
         let pacing = crate::rust::api::web_api::DeployPacing::read(&self.engine_cell)
             .await
@@ -1305,7 +1291,7 @@ impl DeployService for DeployGrpcServiceV1Impl {
             shard_id: self.shard_id.clone(),
             peers,
             nodes,
-            min_phlo_price: min_phlo_price.to_string(),
+            min_phlo_price: chain.as_ref().map(|chain| chain.min_phlo_price.to_string()),
             peer_list,
             native_token_name: self.native_token_name.clone(),
             native_token_symbol: self.native_token_symbol.clone(),
@@ -1314,8 +1300,11 @@ impl DeployService for DeployGrpcServiceV1Impl {
             is_validator: self.has_validator_key,
             is_read_only: self.is_node_read_only,
             is_ready,
-            current_epoch,
-            epoch_length,
+            current_epoch: chain
+                .as_ref()
+                .filter(|_| lfb_number >= 0)
+                .map(|chain| lfb_number / i64::from(chain.epoch_length)),
+            epoch_length: chain.map(|chain| chain.epoch_length),
             latest_block_number: pacing.map(|p| p.latest_block_number),
             deploy_lifespan: pacing.map(|p| p.deploy_lifespan),
             max_user_deploys_per_block: pacing.map(|p| p.max_user_deploys_per_block),
@@ -1386,7 +1375,6 @@ pub(super) mod tests {
             false,
             "testnet".to_string(),
             "root".to_string(),
-            (1).into(),
             "F1R3".to_string(),
             "F1R3".to_string(),
             8,
@@ -1420,7 +1408,6 @@ pub(super) mod tests {
             )),
             ConnectionsCell::new(),
             Arc::new(StubNodeDiscovery),
-            100,
             Arc::new(AtomicBool::new(true)),
         )
     }
@@ -1599,7 +1586,6 @@ pub(super) mod tests {
                 false,
                 "testnet".to_string(),
                 "root".to_string(),
-                (1).into(),
                 "F1R3".to_string(),
                 "F1R3".to_string(),
                 decimals,
@@ -1612,9 +1598,8 @@ pub(super) mod tests {
                 service.connections_cell.clone(),
                 service.node_discovery.clone(),
                 None,
-                100,
-                50,
                 service.is_ready.clone(),
+                None,
             );
             let events = F1r3flyEvents::new();
             let app = WebApiRoutes::create_router().with_state(AppState::new(
@@ -1687,7 +1672,9 @@ pub(super) mod tests {
                 assert!(status.is_ready);
                 assert!(!status.is_validator);
                 assert_eq!(status.last_finalized_block_number, -1);
-                assert_eq!(status.current_epoch, 0);
+                assert_eq!(status.current_epoch, None);
+                assert_eq!(status.epoch_length, None);
+                assert_eq!(status.min_phlo_price, None);
             }
             other => panic!("expected Status, got {:?}", other),
         }

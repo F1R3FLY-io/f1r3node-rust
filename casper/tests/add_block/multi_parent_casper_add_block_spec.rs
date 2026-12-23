@@ -834,7 +834,7 @@ async fn multi_parent_casper_should_reject_block_carrying_deploy_above_phlo_cap(
     let mut nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
         .await
         .unwrap();
-    let cap = nodes[0].casper.casper_shard_conf().max_phlo_limit;
+    let cap = nodes[0].casper.chain_parameters().max_phlo_limit;
 
     // One above the chain's cap; the deploy enters the pool directly, modeling
     // a proposer that skipped admission.
@@ -877,7 +877,7 @@ async fn a_receiving_node_refuses_a_block_above_the_phlo_cap_before_replaying_it
     let mut nodes = TestNode::create_network(ctx.genesis.clone(), 3, None, None, None, None)
         .await
         .unwrap();
-    let cap = nodes[0].casper.casper_shard_conf().max_phlo_limit;
+    let cap = nodes[0].casper.chain_parameters().max_phlo_limit;
     let key = nodes[0]
         .validator_id_opt
         .as_ref()
@@ -1050,7 +1050,7 @@ async fn multi_parent_casper_should_reject_add_block_when_there_exist_deploy_by_
     // millisecond timestamp) — so `deploy_prim0`, sharing (deployer, timestamp)
     // with `deploy_datas[0]`, was considered a re-deploy. That scheme is gone:
     // deploy identity is now the SIGNATURE (`repeat_deploy` keys on `deploy.sig`
-    // via `has_any_deploy_sig_unsafe`; the "user/timestamp" wording in the log
+    // via `has_any_deploy_sig`; the "user/timestamp" wording in the log
     // is only diagnostic). `deploy_prim0` was rebuilt from `deploy_datas[1]`'s
     // body (source "@1!(1)") with `deploy_datas[0]`'s timestamp, so its signed
     // payload — and therefore its signature — differs from every deploy already
@@ -1733,6 +1733,7 @@ async fn build_block_with_invalid_justification(
         post_state_hash: Bytes::new(),
         bonds: proto_util::bonds(&ctx.genesis.genesis_block),
         block_number: 1,
+        floor: None,
     };
 
     let header = Header {
@@ -1758,6 +1759,7 @@ async fn build_block_with_invalid_justification(
         extra_bytes: Bytes::new(),
         applied_from_scope: vec![],
         merge_base: Bytes::new(),
+        statements: Vec::new(),
     };
 
     let serialized_justifications = vec![Justification {

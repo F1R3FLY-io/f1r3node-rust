@@ -25,10 +25,6 @@ use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::r#match::Match;
 
 use crate::genesis::contracts::test_util::TestUtil;
-use crate::helper::{
-    block_data_contract, casper_invalid_blocks_contract, deployer_id_contract, rho_logger_contract,
-    secp256k1_sign_contract, sys_auth_token_contract,
-};
 use crate::util::genesis_builder::{GenesisBuilder, GenesisParameters};
 use crate::util::rholang::resources::mk_test_rnode_store_manager_shared;
 
@@ -145,6 +141,12 @@ impl RhoSpec {
     /// result.assertions.foreach(mkTest)
     /// ```
     pub async fn run_tests(&self) -> Result<TestResult, InterpreterError> {
+        // The suite's `stdlog` lines name the test each step belongs to, the
+        // trail a stalled suite is read by.
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_test_writer()
+            .try_init();
         let test_result_collector = Arc::new(TestResultCollector::new());
 
         let result = get_results(
@@ -179,6 +181,8 @@ impl RhoSpec {
     }
 }
 
+/// The rholang test framework's processes, with the two that report results
+/// bound to `test_result_collector`.
 pub fn test_framework_contracts(
     test_result_collector: Arc<TestResultCollector>,
 ) -> Vec<Definition> {
@@ -225,85 +229,17 @@ pub fn test_framework_contracts(
             },
             remainder: None,
         },
-        Definition {
-            urn: "rho:io:stdlog".to_string(),
-            fixed_channel: byte_name(103),
-            arity: 2,
-            body_ref: 103,
-            handler: Box::new(|ctx| {
-                Box::new(move |args| {
-                    let ctx = ctx.clone();
-                    Box::pin(async move { rho_logger_contract::handle_message(ctx, args).await })
-                })
-            }),
-            remainder: None,
-        },
-        Definition {
-            urn: "rho:test:deployerId:make".to_string(),
-            fixed_channel: byte_name(104),
-            arity: 3,
-            body_ref: 104,
-            handler: Box::new(|ctx| {
-                Box::new(move |args| {
-                    let ctx = ctx.clone();
-                    Box::pin(async move { deployer_id_contract::get(ctx, args).await })
-                })
-            }),
-            remainder: None,
-        },
-        Definition {
-            urn: "rho:test:crypto:secp256k1Sign".to_string(),
-            fixed_channel: byte_name(105),
-            arity: 3,
-            body_ref: 105,
-            handler: Box::new(|ctx| {
-                Box::new(move |args| {
-                    let ctx = ctx.clone();
-                    Box::pin(async move { secp256k1_sign_contract::get(ctx, args).await })
-                })
-            }),
-            remainder: None,
-        },
-        Definition {
-            urn: "sys:test:authToken:make".to_string(),
-            fixed_channel: byte_name(106),
-            arity: 1,
-            body_ref: 106,
-            handler: Box::new(|ctx| {
-                Box::new(move |args| {
-                    let ctx = ctx.clone();
-                    Box::pin(async move { sys_auth_token_contract::get(ctx, args).await })
-                })
-            }),
-            remainder: None,
-        },
-        Definition {
-            urn: "rho:test:block:data:set".to_string(),
-            fixed_channel: byte_name(107),
-            arity: 3,
-            body_ref: 107,
-            handler: Box::new(|ctx| {
-                Box::new(move |args| {
-                    let ctx = ctx.clone();
-                    Box::pin(async move { block_data_contract::set(ctx, args).await })
-                })
-            }),
-            remainder: None,
-        },
-        Definition {
-            urn: "rho:test:casper:invalidBlocks:set".to_string(),
-            fixed_channel: byte_name(108),
-            arity: 2,
-            body_ref: 108,
-            handler: Box::new(|ctx| {
-                Box::new(move |args| {
-                    let ctx = ctx.clone();
-                    Box::pin(async move { casper_invalid_blocks_contract::set(ctx, args).await })
-                })
-            }),
-            remainder: None,
-        },
     ]
+    .into_iter()
+    .chain(
+        rholang::rust::interpreter::system_processes::test_framework_contracts()
+            .into_iter()
+            .filter(|definition| {
+                definition.urn != "rho:test:assertAck"
+                    && definition.urn != "rho:test:testSuiteCompleted"
+            }),
+    )
+    .collect()
 }
 
 pub async fn get_results(

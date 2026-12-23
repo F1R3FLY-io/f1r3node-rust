@@ -12,6 +12,7 @@ use models::rust::casper::protocol::casper_message::DeployData;
 use rholang::rust::build::compile_rholang_source::{
     CompiledRholangSource, CompiledRholangTemplate,
 };
+use shared::rust::token_amount::TokenAmount;
 
 use super::proof_of_stake::ProofOfStake;
 use super::vault::Vault;
@@ -298,6 +299,22 @@ pub fn token_metadata(
 pub fn pos_generator(pos: &ProofOfStake, shard_id: &str) -> Signed<DeployData> {
     assert!(pos.minimum_bond <= pos.maximum_bond);
     assert!(!pos.validators.is_empty());
+    if let Err(detail) =
+        crate::rust::chain_parameters::ChainParameters::checked(|name| pos.chain_parameter(name))
+    {
+        panic!("genesis would write a chain parameter no node can run with: {detail}");
+    }
+    let max_overflow_per_claim = TokenAmount::new(
+        pos.minimum_bond.to_bigint() * pos.leaky_bucket.max_overflow_claim_minimum_bonds,
+    )
+    .ok()
+    .filter(|bound| !bound.is_zero())
+    .expect("the overflow claim bound must be a positive number of minimum bonds");
+    assert!(
+        (0..=1_000_000).contains(&pos.leaky_bucket.failed_claim_fee_ppm),
+        "the failed-claim fee must be in [0, 1000000] ppm of the bond"
+    );
+    let basis = pos.window_basis();
 
     to_deploy(
         CompiledRholangTemplate::new("PoS.rhox", embedded_rho::POS, HashMap::new(), &[
@@ -321,6 +338,51 @@ pub fn pos_generator(pos: &ProofOfStake, shard_id: &str) -> Signed<DeployData> {
             ("deployLifespan", &pos.deploy_lifespan.to_string()),
             ("minPhloPrice", &pos.min_phlo_price.to_string()),
             ("maxPhloLimit", &pos.max_phlo_limit.to_string()),
+            (
+                "rewardRatePpm",
+                &pos.leaky_bucket.reward_rate_ppm.to_string(),
+            ),
+            (
+                "lambdaBasePpm",
+                &pos.leaky_bucket.lambda_base_ppm.to_string(),
+            ),
+            (
+                "thetaEjectPpm",
+                &pos.leaky_bucket.theta_eject_ppm.to_string(),
+            ),
+            (
+                "ejectObservationBlocks",
+                &pos.leaky_bucket.eject_observation_blocks.to_string(),
+            ),
+            (
+                "breadthExponent",
+                &pos.leaky_bucket.breadth_exponent.to_string(),
+            ),
+            (
+                "recencyReferencePpm",
+                &pos.leaky_bucket.recency_reference_ppm.to_string(),
+            ),
+            (
+                "voteListBound",
+                &pos.leaky_bucket.vote_list_bound.to_string(),
+            ),
+            ("maxOverflowPerClaim", &max_overflow_per_claim.to_string()),
+            (
+                "failedClaimFeePpm",
+                &pos.leaky_bucket.failed_claim_fee_ppm.to_string(),
+            ),
+            (
+                "claimDeadlineBlocks",
+                &basis.claim_deadline_blocks().to_string(),
+            ),
+            (
+                "ejectionGraceBlocks",
+                &basis.ejection_grace_blocks().to_string(),
+            ),
+            (
+                "retentionWindowBlocks",
+                &basis.block_retention_window().to_string(),
+            ),
             (
                 "posMultiSigPublicKeys",
                 &ProofOfStake::public_keys(&pos.pos_multi_sig_public_keys),

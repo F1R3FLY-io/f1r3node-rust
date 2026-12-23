@@ -99,6 +99,40 @@ pub fn ft_decides_exact(
     }
 }
 
+fn short_hex(bytes: &[u8], len: usize) -> String { hex::encode(&bytes[..len.min(bytes.len())]) }
+
+struct WalkMiss<'a> {
+    target: &'a M,
+    a: &'a V,
+    b: &'a V,
+    lm_b: &'a M,
+    lm_a_j_b: &'a M,
+    stopper: &'a M,
+    visited: &'a M,
+}
+
+fn report_walk_miss(err: &KvStoreError, dag: &KeyValueDagRepresentation, miss: &WalkMiss) {
+    let KvStoreError::MissingBlock { hash: missing, .. } = err else {
+        return;
+    };
+    let at = |hash: &M| match dag.block_number(hash) {
+        Ok(Some(height)) => format!("{}@{}", short_hex(hash, 8), height),
+        _ => format!("{} (not held)", short_hex(hash, 8)),
+    };
+    tracing::warn!(
+        target: "f1r3.trace.oracle",
+        missing = %short_hex(missing, 8),
+        tgt = %at(miss.target),
+        a = %short_hex(miss.a, 4),
+        b = %short_hex(miss.b, 4),
+        lm_b = %at(miss.lm_b),
+        lm_a_j_b = %at(miss.lm_a_j_b),
+        stopper = %at(miss.stopper),
+        visited = %at(miss.visited),
+        "disagreement walk needs a block this node does not hold"
+    );
+}
+
 pub struct CliqueOracleRunCache {
     latest_justifications_cache: BTreeMap<V, BTreeMap<V, M>>,
     self_justification_cache: BTreeMap<M, Option<M>>,
@@ -288,6 +322,7 @@ impl CliqueOracle {
     ///    If a disagreeing block is found - this is a source of disagreement.
     async fn never_eventually_see_disagreement_metered<W: WorkMeter>(
         meter: &W,
+        (a, b): (&V, &V),
         lm_b: &M,
         lm_a_j_b: &M,
         dag: &KeyValueDagRepresentation,
@@ -297,6 +332,7 @@ impl CliqueOracle {
         /// Check if there might be eventual disagreement between validators
         async fn might_eventually_disagree_metered<W: WorkMeter>(
             meter: &W,
+            (a, b): (&V, &V),
             lm_b: &M,
             lm_a_j_b: &M,
             dag: &KeyValueDagRepresentation,
@@ -352,6 +388,17 @@ impl CliqueOracle {
                     last_yield = Instant::now();
                 }
                 idx += 1;
+                let report = |err: &KvStoreError| {
+                    report_walk_miss(err, dag, &WalkMiss {
+                        target: target_msg,
+                        a,
+                        b,
+                        lm_b,
+                        lm_a_j_b,
+                        stopper: &stopper,
+                        visited: &hash,
+                    })
+                };
                 // Main-chain membership, matching `agree`, decided by height.
                 //
                 // At or above the target's height: a self-justification of b
@@ -383,12 +430,13 @@ impl CliqueOracle {
                         *cached
                     } else {
                         meter.lookup()?;
-                        let visited_height = dag.block_number_unsafe(&hash)?;
+                        let visited_height = dag.block_number_unsafe(&hash).inspect_err(report)?;
                         let value = if visited_height < target_height {
-                            dag.is_in_main_chain_metered(meter, &hash, target_msg)?
+                            dag.is_in_main_chain_metered(meter, &hash, target_msg)
                         } else {
-                            dag.is_in_main_chain_metered(meter, target_msg, &hash)?
-                        };
+                            dag.is_in_main_chain_metered(meter, target_msg, &hash)
+                        }
+                        .inspect_err(report)?;
                         CliqueOracle::bounded_cache_insert(
                             &mut run_cache.ancestor_cache,
                             ancestor_key,
@@ -404,7 +452,7 @@ impl CliqueOracle {
                 current = if let Some(cached) = run_cache.self_justification_cache.get(&hash) {
                     cached.clone()
                 } else {
-                    let value = dag.self_justification(&hash)?;
+                    let value = dag.self_justification(&hash).inspect_err(report)?;
                     CliqueOracle::bounded_cache_insert(
                         &mut run_cache.self_justification_cache,
                         hash,
@@ -417,7 +465,7 @@ impl CliqueOracle {
             Ok(false)
         }
 
-        might_eventually_disagree_metered(meter, lm_b, lm_a_j_b, dag, target_msg, run_cache)
+        might_eventually_disagree_metered(meter, (a, b), lm_b, lm_a_j_b, dag, target_msg, run_cache)
             .await
             .map(|r| !r)
     }
@@ -550,12 +598,24 @@ impl CliqueOracle {
                     };
                     let no_a_b_disagreement =
                         CliqueOracle::never_eventually_see_disagreement_metered(
-                            meter, lm_b, lm_a_j_b, dag, target_msg, run_cache,
+                            meter,
+                            (a, b),
+                            lm_b,
+                            lm_a_j_b,
+                            dag,
+                            target_msg,
+                            run_cache,
                         )
                         .await?;
                     let no_b_a_disagreement =
                         CliqueOracle::never_eventually_see_disagreement_metered(
-                            meter, lm_a, lm_b_j_a, dag, target_msg, run_cache,
+                            meter,
+                            (b, a),
+                            lm_a,
+                            lm_b_j_a,
+                            dag,
+                            target_msg,
+                            run_cache,
                         )
                         .await?;
 

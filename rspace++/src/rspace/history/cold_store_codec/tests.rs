@@ -177,12 +177,12 @@ fn cold_gc_sweeps_physical_rows_without_decoding() {
     for enabled in [false, true] {
         let env = Arc::new(MemoryEnvironment::new());
         let store = Arc::new(codec(enabled));
-        let repo = HistoryRepositoryInstances::<String, String, String, String>::lmdb_repository_with_strict_missing_leaf(
+        let repo = HistoryRepositoryInstances::<String, String, String, String>::lmdb_repository(
             Arc::new(env.create_store()),
             Arc::new(env.create_store()),
             store.clone(),
-            true,
-        ).unwrap();
+        )
+        .unwrap();
         let actions = (0u8..20)
             .map(|i| {
                 HotStoreTrieAction::TrieInsertAction(TrieInsertAction::TrieInsertBinaryConsume(

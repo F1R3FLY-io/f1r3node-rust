@@ -7,7 +7,7 @@ use casper::rust::block_status::ValidBlock;
 use casper::rust::util::{construct_deploy, proto_util};
 use crypto::rust::signatures::signed::Signed;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, DeployData, ProcessedSystemDeploy, SystemDeployData,
+    BlockMessage, DeployData, ProcessedSystemDeploy, SlashEvidence, SystemDeployData,
 };
 use rspace_plus_plus::rspace::history::Either;
 
@@ -29,9 +29,11 @@ impl Proposal {
                 ProcessedSystemDeploy::Succeeded {
                     system_deploy: SystemDeployData::Slash { evidence, .. },
                     ..
-                } if [&evidence.first, &evidence.second].into_iter().any(|commitment| {
-                    proto_util::commitment_hash(commitment).as_ref() == self.sibling_hash.as_slice()
-                })
+                } if matches!(evidence.as_ref(), SlashEvidence::Equivocation(evidence)
+                    if [&evidence.first, &evidence.second].into_iter().any(|commitment| {
+                        proto_util::commitment_hash(commitment).as_ref()
+                            == self.sibling_hash.as_slice()
+                    }))
             )
         })
     }
