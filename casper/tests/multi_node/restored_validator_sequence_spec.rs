@@ -3,7 +3,7 @@ use std::path::Path;
 
 use casper::rust::blocks::proposer::propose_result::NotReadyReason;
 use casper::rust::casper::MultiParentCasper;
-use casper::rust::recovery::sign_intent;
+use casper::rust::recovery::{sign_answer, sign_intent, StartCheck};
 use casper::rust::signing_record::SigningRecord;
 use casper::rust::validator_identity::ValidatorIdentity;
 use crypto::rust::public_key::PublicKey;
@@ -161,48 +161,75 @@ fn slash_evidence(block: &BlockMessage) -> Vec<SlashEvidence> {
         .collect()
 }
 
-/// A validator's data directory is rolled back to a backup still within its
-/// peers' window, missing the validator's last block, and its signing record
-/// is lost. Resuming that chain starts a recovery, so it does not propose
-/// before its peers say which sequence numbers it used; once they commit, it
-/// recovers above the block the backup lacked.
+/// `node` starts with its signing record at `record`: its validator asks its
+/// peers for the last block of its they hold before it signs.
+fn start(node: &TestNode, record: &Path) {
+    let recorded = SigningRecord::open(record, &identity(node).public_key.bytes)
+        .expect("record")
+        .last_signed_on(&node.genesis.block_hash)
+        .is_some();
+    *node.casper.start_check.lock() = Some(StartCheck::new(recorded));
+}
+
+fn question(node: &TestNode) -> RecoveryIntent {
+    node.casper
+        .recovery_intent()
+        .expect("intent")
+        .expect("a starting validator asks")
+}
+
+/// `peer` answers what `node` asks at its start.
+fn answer(node: &TestNode, peer: &TestNode) {
+    let answer = peer
+        .casper
+        .answer_start_check(&question(node))
+        .expect("judged")
+        .expect("a peer answers a bonded validator");
+    node.casper.note_start_answer(answer).expect("noted");
+}
+
+async fn held(node: &TestNode, record: &Path) -> Option<NotReadyReason> {
+    let outcome = propose(node, record).await;
+    assert!(outcome.block_message_opt.is_none(), "it signs nothing");
+    outcome.propose_result.not_ready_reason()
+}
+
+/// A validator's data is rolled back, missing its last block, and its signing
+/// record is lost. It signs nothing until its peers have answered and it
+/// holds the block they name; that block shows the record was lost, so it
+/// recovers above it. A peer that hides the block changes nothing.
 #[tokio::test]
-async fn a_rolled_back_chain_with_no_signing_record_recovers_before_it_proposes() {
+async fn a_rolled_back_validator_without_its_record_recovers_above_the_block_its_peers_name() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let record = directory.path().join("signing-record");
     let (_, mut nodes, mut restored, lost) = restored_with(&record, equal(4), 4, 1).await;
     let mut rolled_back = restored.remove(0);
     let lost_record = directory.path().join("lost-record");
-    let empty = SigningRecord::open(&lost_record, &lost.sender).expect("record");
-    casper::rust::recovery::start_recovery_on_resume(
-        &rolled_back.block_store,
-        &rolled_back
-            .block_dag_storage
-            .get_representation()
-            .expect("dag"),
-        Some(&empty),
-        &rolled_back.genesis,
-    )
-    .expect("resume");
-    drop(empty);
+    let chain = rolled_back.genesis.block_hash.clone();
+    let history = Some(NotReadyReason::HistoryIncomplete);
+
+    start(&rolled_back, &lost_record);
+    let hiding = sign_answer(&identity(&nodes[1]), &question(&rolled_back), None, &chain);
+    rolled_back.casper.note_start_answer(hiding).expect("noted");
+    assert_eq!(held(&rolled_back, &lost_record).await, history);
+    answer(&rolled_back, &nodes[2]);
+    assert_eq!(
+        held(&rolled_back, &lost_record).await,
+        history,
+        "a quorum answered, but it does not hold the block one of them names"
+    );
+    admit(&mut rolled_back, &lost).await;
+    assert_eq!(
+        held(&rolled_back, &lost_record).await,
+        Some(NotReadyReason::Recovering)
+    );
+
     let state = rolled_back
         .block_store
         .get_recovery_state()
         .expect("store")
-        .expect("resuming a chain the record names nothing of starts a recovery");
-
-    assert_eq!(
-        propose(&rolled_back, &lost_record)
-            .await
-            .propose_result
-            .not_ready_reason(),
-        Some(NotReadyReason::Recovering),
-        "it does not sign before its peers commit"
-    );
-
-    let chain = rolled_back.genesis.block_hash.clone();
+        .expect("a recovery");
     let intent = sign_intent(&identity(&nodes[VALIDATOR]), &state, &chain);
-    admit(&mut rolled_back, &lost).await;
     for peer in [1, 2] {
         commit(&mut nodes, peer, &intent, &mut [&mut rolled_back]).await;
     }
@@ -214,6 +241,151 @@ async fn a_rolled_back_chain_with_no_signing_record_recovers_before_it_proposes(
     for node in nodes.iter_mut().skip(1) {
         admit(node, &recovery).await;
     }
+}
+
+/// A validator's data and its signing record are rolled back to one moment,
+/// so they agree. Its peers name a later block, and it signs nothing.
+#[tokio::test]
+async fn a_validator_rolled_back_with_its_signing_record_signs_nothing() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (_, nodes, mut restored, lost) = restored_with(&record, equal(4), 4, 1).await;
+    let mut rolled_back = restored.remove(0);
+    let last_kept = latest_of(&rolled_back, &lost.sender).expect("its latest block");
+    let last_kept = rolled_back
+        .block_store
+        .get(&last_kept)
+        .expect("store")
+        .expect("held");
+    let old_record = directory.path().join("rolled-back-record");
+    SigningRecord::open(&old_record, &lost.sender)
+        .expect("record")
+        .record(&last_kept)
+        .expect("record");
+
+    start(&rolled_back, &old_record);
+    for peer in [1, 2] {
+        answer(&rolled_back, &nodes[peer]);
+    }
+    assert_eq!(
+        held(&rolled_back, &old_record).await,
+        Some(NotReadyReason::HistoryIncomplete)
+    );
+    admit(&mut rolled_back, &lost).await;
+    assert_eq!(
+        held(&rolled_back, &old_record).await,
+        Some(NotReadyReason::ForeignSigner)
+    );
+}
+
+/// Every node of a shard restarts at once, when none, one or all of its
+/// validators have signed. Each answers while it waits itself, and each signs
+/// the sequence number after its last.
+#[tokio::test]
+async fn a_shard_whose_nodes_all_restart_signs_on_whoever_had_signed() {
+    for signers in [vec![], vec![1], vec![0, 1, 2, 3]] {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let record = |index: usize| directory.path().join(format!("record-{index}"));
+        let (genesis, mut nodes, _) = shard(equal(4), 4, 0).await;
+        for &signer in &signers {
+            let block = signed_by_validator(&nodes[signer], &record(signer)).await;
+            for (index, node) in nodes.iter_mut().enumerate() {
+                if index != signer {
+                    admit(node, &block).await;
+                }
+            }
+        }
+        let mut restarted = Vec::new();
+        for (index, node) in nodes.into_iter().enumerate() {
+            let node = node.reopen(&genesis).await;
+            start(&node, &record(index));
+            restarted.push(node);
+        }
+        for node in &restarted {
+            for peer in &restarted {
+                answer(node, peer);
+            }
+        }
+        for index in 0..restarted.len() {
+            let block = signed_by_validator(&restarted[index], &record(index)).await;
+            assert_eq!(
+                block.seq_num,
+                1 + i32::from(signers.contains(&index)),
+                "validator {index} after {signers:?} signed"
+            );
+            for (other, node) in restarted.iter_mut().enumerate() {
+                if other != index {
+                    admit(node, &block).await;
+                }
+            }
+        }
+    }
+}
+
+/// Four running nodes. The first restarts with its data and record intact and
+/// asks its peers over the network. Two of the requests are lost, so the one
+/// answer holds no quorum with it. When another peer asks for tips, as a node
+/// does when it starts running, it is asked again, and its answer lets the
+/// validator sign. The quorum is that of the committee when it signs.
+#[tokio::test]
+async fn a_start_check_travels_between_nodes_and_asks_again_what_was_lost() {
+    use casper::rust::casper::Casper;
+    use casper::rust::engine::running::send_recovery_intent;
+    use comm::rust::transport::transport_layer::TransportLayer;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (_, mut nodes, _) = shard(equal(4), 4, 0).await;
+    let everyone = [0, 1, 2, 3];
+    rounds(&mut nodes, &everyone, &everyone, &record).await;
+    for node in &nodes {
+        node.shutoff().expect("queue");
+    }
+
+    start(&nodes[0], &record);
+    send_recovery_intent(
+        nodes[0].tle.as_ref(),
+        &nodes[0].connections_cell,
+        &nodes[0].rp_conf,
+        question(&nodes[0]),
+    )
+    .await
+    .expect("sent");
+    for lost in [2, 3] {
+        nodes[lost].shutoff().expect("queue");
+    }
+    nodes[1].handle_receive().await.expect("asked");
+    nodes[0].handle_receive().await.expect("answered");
+    assert_eq!(
+        held(&nodes[0], &record).await,
+        Some(NotReadyReason::HistoryIncomplete),
+        "one peer of three is no quorum with it"
+    );
+
+    nodes[2]
+        .tle
+        .send_fork_choice_tip_request(&nodes[2].connections_cell, &nodes[2].rp_conf)
+        .await
+        .expect("sent");
+    nodes[0].handle_receive().await.expect("tip request");
+    nodes[2].handle_receive().await.expect("asked");
+    nodes[0].handle_receive().await.expect("answered");
+
+    let own = identity(&nodes[0]).public_key.bytes;
+    let check = nodes[0].casper.start_check.lock().clone().expect("open");
+    let mut snapshot = nodes[0].casper.get_snapshot().await.expect("snapshot");
+    assert!(check.quorum(&own, &snapshot).expect("weighed"));
+    let bonds = &mut snapshot.on_chain_state.bonds_map;
+    for left in [1, 2] {
+        bonds.remove(&identity(&nodes[left]).public_key.bytes);
+    }
+    assert!(
+        !check.quorum(&own, &snapshot).expect("weighed"),
+        "answers of validators that left the committee count for nothing"
+    );
+
+    let next = signed_by_validator(&nodes[0], &record).await;
+    assert_eq!(next.seq_num, 2);
 }
 
 /// A crash after the signing record took the recovery and before the pending

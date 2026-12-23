@@ -852,9 +852,10 @@ last block, and signs a `Recovery` above the highest committed block once a
 quorum has committed. See
 [validator recovery](CONSENSUS_PROTOCOL.md#validator-recovery).
 
-**Preferred usage.** Use for the peer protocol a restore starts.
-*Distinguish from* a restart, which keeps the signing record and needs no
-recovery, and from deploy recovery (the rejected deploy buffer).
+**Preferred usage.** Use for the peer protocol a lost signing record starts.
+*Distinguish from* the question a validator asks its peers after every start,
+to which no peer commits, and from deploy recovery (the rejected deploy
+buffer).
 
 ### Recovery commitment
 

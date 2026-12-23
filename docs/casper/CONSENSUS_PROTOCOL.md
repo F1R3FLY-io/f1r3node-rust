@@ -575,6 +575,18 @@ chain is visible, and the proposer holds with `recovering`. The id is fresh,
 unless the node restores again while it recovers: then it keeps the recorded
 id, which its peers' commitments name. A restore of genesis starts none.
 
+A restored backup can leave both the data and the record older than blocks the
+key signed. So after each start, unless it already recovers, the validator asks
+its peers for the last block of its they hold (`recovery::StartCheck`), by an
+intent that names no anchor, and holds with `history_incomplete`. A bonded peer
+answers with a signed `RecoveryAnswer` carrying that block's commitment, which
+proves the validator signed it. The hold ends once those that answered form,
+with the validator itself, the quorum finality needs, and the node holds each
+block they name. A record that names no block of a key that has signed was lost,
+so the validator recovers. A block above the record is refused as another
+signer's (`foreign_signer`). A block too few peers received can stay unnamed,
+and a validator whose own stake is a finality quorum waits for no answer.
+
 The block of a validator that a block depends on is the one it cites as that
 validator's latest or, when it cites none, its highest parent of that
 validator (`recovery::depended_on`). A validator outside the committee of a

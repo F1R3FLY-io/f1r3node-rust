@@ -94,59 +94,27 @@ fn approved_block_requests(fixture: &TestFixture) -> Vec<PeerNode> {
         .collect()
 }
 
-/// A recovery a restore had started is still there, under its id, after the
-/// validator restarts on its stored chain.
+/// A validator that restarts on its stored chain resumes it. The restart
+/// starts no recovery, whatever its signing record holds: it first asks its
+/// peers. A recovery a restore had started is still there after the restart.
 #[tokio::test]
-async fn a_validator_resuming_its_stored_chain_keeps_a_pending_recovery() {
+async fn a_validator_resuming_its_stored_chain_starts_no_recovery_and_keeps_a_pending_one() {
     use casper::rust::signing_record::SigningRecord;
     use models::rust::casper::protocol::casper_message::RecoveryState;
 
-    let fixture = TestFixture::new().await;
-    stored_approved_block(&fixture);
-    let pending = RecoveryState {
-        recovery_id: vec![7u8; 32].into(),
-        anchor_hash: fixture.genesis.block_hash.clone(),
-    };
-    fixture
-        .block_store
-        .put_recovery_state(&pending)
-        .expect("recovery state");
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let record = Arc::new(
-        SigningRecord::open(
-            &directory.path().join("record"),
-            &fixture.validator_id.public_key.bytes,
-        )
-        .expect("record"),
-    );
-    resume(&fixture, record).await;
-    assert_eq!(
-        fixture.block_store.get_recovery_state().expect("store"),
-        Some(pending)
-    );
-}
-
-/// A validator whose stored chain goes past genesis but whose signing record
-/// names nothing of it may have lost the record and its latest blocks with a
-/// rolled-back data directory: resuming that chain starts a recovery. One
-/// whose record names a block of the chain resumes without one.
-#[tokio::test]
-async fn a_validator_resuming_a_chain_past_genesis_its_record_names_nothing_of_recovers() {
-    use casper::rust::signing_record::SigningRecord;
-
-    for record_names_a_block in [false, true] {
+    for pending in [None, Some(vec![7u8; 32])] {
         let fixture = TestFixture::new().await;
         stored_approved_block(&fixture);
-        let past_genesis = fixture.approved_block_candidate.block.clone();
-        assert!(
+        let pending = pending.map(|recovery_id| RecoveryState {
+            recovery_id: recovery_id.into(),
+            anchor_hash: fixture.genesis.block_hash.clone(),
+        });
+        if let Some(state) = &pending {
             fixture
-                .block_dag_storage
-                .get_representation()
-                .expect("dag")
-                .latest_block_number()
-                > 0,
-            "the stored chain goes past genesis"
-        );
+                .block_store
+                .put_recovery_state(state)
+                .expect("recovery state");
+        }
         let directory = tempfile::tempdir().expect("temporary directory");
         let record = Arc::new(
             SigningRecord::open(
@@ -155,69 +123,56 @@ async fn a_validator_resuming_a_chain_past_genesis_its_record_names_nothing_of_r
             )
             .expect("record"),
         );
-        if record_names_a_block {
-            let mut signed = past_genesis.clone();
-            signed.header.chain_id = if past_genesis.header.parents_hash_list.is_empty() {
-                past_genesis.block_hash.clone()
-            } else {
-                past_genesis.header.chain_id.clone()
-            };
-            signed.seq_num = 1;
-            record
-                .record(&fixture.validator_id.sign_block(&signed))
-                .expect("record");
-        }
-        resume(&fixture, record).await;
+        let mut conf = minimal_casper_conf();
+        conf.validator_private_key = Some(hex::encode(&fixture.validator_id.private_key.bytes));
+        let engine_cell = Arc::new(EngineCell::init());
+        let launch = CasperLaunchImpl::new(
+            fixture.transport_layer.clone(),
+            fixture.rp_conf_ask.clone(),
+            fixture.connections_cell.clone(),
+            fixture.last_approved_block.clone(),
+            fixture.event_publisher.clone(),
+            engine_cell.clone(),
+            fixture.block_store.clone(),
+            fixture.block_dag_storage.clone(),
+            fixture.deploy_storage.clone(),
+            fixture.rejected_deploy_buffer.clone(),
+            fixture.rspace_state_manager.clone(),
+            fixture.runtime_manager.clone(),
+            fixture.estimator.clone(),
+            fixture.ingest.clone(),
+            conf,
+            Some(record),
+            true,
+            true,
+            new_heartbeat_signal_ref(),
+            false,
+            false,
+            Vec::new(),
+            None,
+        );
+
+        tokio::time::timeout(Duration::from_secs(60), launch.launch())
+            .await
+            .expect("launch returns")
+            .expect("launch succeeds");
+        let casper = engine_cell
+            .get()
+            .await
+            .with_casper()
+            .expect("the resumed node is Running");
         assert_eq!(
-            fixture
-                .block_store
-                .get_recovery_state()
-                .expect("store")
-                .is_some(),
-            !record_names_a_block
+            fixture.block_store.get_recovery_state().expect("store"),
+            pending,
+            "a restart neither starts a recovery nor drops one"
+        );
+        let asked = casper.recovery_intent().expect("intent").expect("it asks");
+        assert_eq!(
+            asked.anchor_hash,
+            pending.map(|state| state.anchor_hash).unwrap_or_default(),
+            "it asks peers for the last block they hold, or, recovering, to commit to it"
         );
     }
-}
-
-/// Launches casper over `fixture`'s stored chain as its validator with
-/// `record`, and waits until it runs.
-async fn resume(fixture: &TestFixture, record: Arc<casper::rust::signing_record::SigningRecord>) {
-    let mut conf = minimal_casper_conf();
-    conf.validator_private_key = Some(hex::encode(&fixture.validator_id.private_key.bytes));
-    let engine_cell = Arc::new(EngineCell::init());
-    let launch = CasperLaunchImpl::new(
-        fixture.transport_layer.clone(),
-        fixture.rp_conf_ask.clone(),
-        fixture.connections_cell.clone(),
-        fixture.last_approved_block.clone(),
-        fixture.event_publisher.clone(),
-        engine_cell.clone(),
-        fixture.block_store.clone(),
-        fixture.block_dag_storage.clone(),
-        fixture.deploy_storage.clone(),
-        fixture.rejected_deploy_buffer.clone(),
-        fixture.rspace_state_manager.clone(),
-        fixture.runtime_manager.clone(),
-        fixture.estimator.clone(),
-        fixture.ingest.clone(),
-        conf,
-        Some(record),
-        true,
-        true,
-        new_heartbeat_signal_ref(),
-        false,
-        false,
-        Vec::new(),
-        None,
-    );
-    tokio::time::timeout(Duration::from_secs(60), launch.launch())
-        .await
-        .expect("launch returns")
-        .expect("launch succeeds");
-    assert!(
-        engine_cell.get().await.with_casper().is_some(),
-        "the resumed node is Running"
-    );
 }
 
 #[tokio::test]

@@ -207,18 +207,30 @@ message HasWalPayloadProto {
 
 message ForkChoiceTipRequestProto {
   option (scalapb.message).extends = "CasperMessageProto";
-  // Present while the sender recovers its validator's sequence after a
-  // restore that lost its signing record.
+  // Present while the sender does not know which sequence numbers its
+  // validator has used: after each start, and while it recovers.
   RecoveryIntentProto recoveryIntent = 1;
 }
 
-// A validator's request that peers commit to the last block of its they
-// hold. Signed by the validator over the other fields and the chain id.
+// A validator's request about the last block of its its peers hold: that they
+// commit to it, or, when it names no anchor, only that they answer with it.
+// Signed by the validator over the other fields and the chain id.
 message RecoveryIntentProto {
   bytes validator  = 1;
   bytes recoveryId = 2;
   bytes anchorHash = 3;
   bytes sig        = 4;
+}
+
+// A validator's answer to a recovery intent that names no anchor: the last
+// block of the asking validator it holds, absent when it holds none. Signed
+// over the intent's id, that block's hash and the chain id.
+message RecoveryAnswerProto {
+  option (scalapb.message).extends = "CasperMessageProto";
+  bytes validator             = 1;
+  bytes recoveryId            = 2;
+  BlockCommitmentProto latest = 3;
+  bytes sig                   = 4;
 }
 
 // The recovery a restore started, kept beside the approved block.

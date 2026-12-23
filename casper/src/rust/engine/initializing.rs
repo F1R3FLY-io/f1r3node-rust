@@ -2259,8 +2259,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         if let Some(casper) = self.engine_cell.get().await.with_casper() {
             if let Some(intent) = casper.recovery_intent()? {
                 tracing::info!(
-                    "This validator's restore lost its latest blocks and its signing record; \
-                     asking peers to commit to the last one they hold."
+                    "Asking peers for the last block of this validator they hold; it does not \
+                     propose before they answer."
                 );
                 crate::rust::engine::running::send_recovery_intent(
                     &self.transport_layer,

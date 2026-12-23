@@ -42,7 +42,7 @@ All HTTP endpoints return errors as structured JSON. Every non-2xx response body
 | `502` | Upstream or peer communication failure | `comm_error`, `external_service_error` |
 | `503` | Node cannot serve the request yet, retry later | `observer_busy`, `block_unavailable`, `block_not_held`, `not_ready`, `missing_block`, `deploy_pool_busy`, `deploy_admission_busy`, `validator_not_bonded` (a deploy; a refused propose answers `409`) |
 
-A `not_ready` body also carries `reason`: why the node may not sign a block yet. `history_incomplete` and `behind_network` (still catching up), `own_block_pending` (bringing in the last block its signing record holds), `recovering` (a restore lost this key's signing record, and the node waits for its peers to commit to its last block; see `recovery` in the status) and, with `409`, `foreign_signer` (this key has a block its signing record does not hold: another process signs with it, or the record was rolled back).
+A `not_ready` body also carries `reason`: why the node may not sign a block yet. `history_incomplete` (still catching up, or, after a start, waiting for its peers to name the last block of its validator they hold) and `behind_network` (still catching up), `own_block_pending` (bringing in the last block its signing record holds), `recovering` (a restore lost this key's signing record, and the node waits for its peers to commit to its last block; see `recovery` in the status) and, with `409`, `foreign_signer` (this key has a block its signing record does not hold: another process signs with it, or the record was rolled back).
 
 ### JSON request validation
 

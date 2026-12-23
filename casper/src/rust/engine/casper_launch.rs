@@ -742,12 +742,6 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunch for CasperL
         let (msg, action_result) = match approved_block_opt {
             Some(approved_block) => {
                 ensure_compatible_approved_block(&approved_block)?;
-                crate::rust::recovery::start_recovery_on_resume(
-                    &self.block_store,
-                    &self.block_dag_storage.get_representation()?,
-                    self.signing_record.as_deref(),
-                    &approved_block.candidate.block,
-                )?;
                 if horizon_probe_peer(&self.rp_conf_ask).is_none() {
                     // Standalone / no-bootstrap: the horizon probe inside
                     // Initializing broadcasts an ApprovedBlockRequest to the

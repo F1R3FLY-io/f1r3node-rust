@@ -117,6 +117,17 @@ capture the logs rather than waiting it out.
 Restart on the same data directory and the node logs `Approved block found,
 reconnecting` and is back in about a second. There is no second LFS fetch.
 
+A validator then asks its peers for the last block of its they hold. It
+proposes once enough of them have answered that the shard could finalize with
+it; until then propose answers `not_ready`, reason `history_incomplete`.
+
+**Never restore a signing record from a backup.** An old record allows sequence
+numbers the key has already used. The node stops with `foreign_signer` when its
+peers name a block above the record. If no other process signs with the key,
+stop the node, delete the record and start it again: the validator recovers
+through its peers. If so many validators lose their records at once that the
+rest hold no quorum, those validators cannot recover.
+
 **Never delete the data directory of a node peers already know.** The node
 identity is the TLS certificate inside it, so wiping it produces a new identity
 and a full re-join, while peers keep the old one in their routing tables.
@@ -127,7 +138,8 @@ A validator whose data is lost restores from its peers like a joiner. Its
 signing record decides what happens next:
 
 - **Record kept.** The record names the last block the key signed on this
-  chain, so the validator signs above it as soon as it runs.
+  chain, so the validator signs above it once its peers have answered, as after
+  a restart.
 - **Record lost.** The node cannot know which blocks the key signed, so it
   holds its proposals (propose answers `not_ready`, reason `recovering`) and
   asks its peers to commit to the last block of it they hold. Once a quorum of

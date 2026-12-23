@@ -71,7 +71,8 @@ See [64-bit integers and token amounts](../node/api-reference.md#64-bit-integers
 **`CasperMessage`** enum wraps all consensus messages:
 - `BlockHashMessage`, `BlockMessage`
 - `ApprovedBlockCandidate`, `ApprovedBlock`, `BlockApproval`
-- `BlockRequest`, `ForkChoiceTipRequest` (carries a `RecoveryIntent` while its sender recovers)
+- `BlockRequest`, `ForkChoiceTipRequest` (carries a `RecoveryIntent` after its sender's validator starts and while it recovers)
+- `RecoveryAnswer` (the last block of a starting validator that a peer holds)
 - `HasBlock`, `HasBlockRequest`
 - `StoreItemsMessageRequest`, `StoreItemsMessage` (RSpace trie sync)
 - `MergeableEntryRequest`, `MergeableEntryResponse` (mergeable-channels store sync)

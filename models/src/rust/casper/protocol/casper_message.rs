@@ -31,6 +31,7 @@ pub enum CasperMessage {
     BlockRequest(BlockRequest),
     BlockPrunedResponse(BlockPrunedResponse),
     ForkChoiceTipRequest(ForkChoiceTipRequest),
+    RecoveryAnswer(RecoveryAnswer),
     HasBlock(HasBlock),
     HasBlockRequest(HasBlockRequest),
     NoApprovedBlockAvailable(NoApprovedBlockAvailable),
@@ -172,6 +173,12 @@ impl CasperMessage {
 
     pub fn from_has_wal_payload(proto: HasWalPayloadProto) -> Self {
         CasperMessage::HasWalPayload(HasWalPayload::from_proto(proto))
+    }
+
+    pub fn from_recovery_answer(proto: RecoveryAnswerProto) -> Result<Self, String> {
+        Ok(CasperMessage::RecoveryAnswer(RecoveryAnswer::from_proto(
+            proto,
+        )?))
     }
 
     pub fn from_handoff_records_request(proto: HandoffRecordsRequestProto) -> Self {
@@ -552,8 +559,9 @@ impl ForkChoiceTipRequest {
     }
 }
 
-/// A validator's request that peers commit to the last block of its they
-/// hold, after a restore that lost its signing record.
+/// A validator's request about the last block of its its peers hold: that they
+/// commit to it, or, with an empty `anchor_hash`, only that they answer with
+/// it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecoveryIntent {
     pub validator: ByteString,
@@ -577,6 +585,36 @@ impl RecoveryIntent {
             validator: self.validator,
             recovery_id: self.recovery_id,
             anchor_hash: self.anchor_hash,
+            sig: self.sig,
+        }
+    }
+}
+
+/// `validator`'s answer to a recovery intent that names no anchor: the last
+/// block of the asking validator it holds, if any.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecoveryAnswer {
+    pub validator: ByteString,
+    pub recovery_id: ByteString,
+    pub latest: Option<BlockCommitment>,
+    pub sig: ByteString,
+}
+
+impl RecoveryAnswer {
+    pub fn from_proto(proto: RecoveryAnswerProto) -> Result<Self, String> {
+        Ok(Self {
+            validator: proto.validator,
+            recovery_id: proto.recovery_id,
+            latest: proto.latest.map(BlockCommitment::from_proto).transpose()?,
+            sig: proto.sig,
+        })
+    }
+
+    pub fn to_proto(self) -> RecoveryAnswerProto {
+        RecoveryAnswerProto {
+            validator: self.validator,
+            recovery_id: self.recovery_id,
+            latest: self.latest.map(|latest| latest.to_proto()),
             sig: self.sig,
         }
     }

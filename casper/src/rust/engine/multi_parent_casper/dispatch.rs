@@ -42,6 +42,56 @@ impl Casper for MultiParentCasperImpl {
         self.ingest.need(hash).await
     }
 
+    async fn awaits_start_check(&self, snapshot: &CasperSnapshot) -> Result<bool, CasperError> {
+        let (Some(identity), Some(check)) = (&self.validator_id, self.start_check.lock().clone())
+        else {
+            return Ok(false);
+        };
+        let own: Validator = identity.public_key.bytes.clone();
+        if !check.quorum(&own, snapshot)? {
+            return Ok(true);
+        }
+        let mut used = snapshot
+            .dag
+            .latest_message_hash(&own)
+            .map(|latest| snapshot.dag.own_testimony(&own, &latest))
+            .transpose()?
+            .flatten()
+            .is_some();
+        let mut held = true;
+        for latest in check.answers.values().flatten() {
+            used = true;
+            let hash = crate::rust::util::proto_util::commitment_hash(latest);
+            if !snapshot.dag.contains(&hash)? {
+                self.request_block_from_peers(hash).await?;
+                held = false;
+            }
+        }
+        let mut start_check = self.start_check.lock();
+        let answered_since = start_check
+            .as_ref()
+            .is_some_and(|now| now.answers != check.answers);
+        if !held || answered_since {
+            return Ok(true);
+        }
+        if used && !check.recorded {
+            self.block_store.put_recovery_state(
+                &models::rust::casper::protocol::casper_message::RecoveryState {
+                    recovery_id: check.recovery_id.clone(),
+                    anchor_hash: self.approved_block.block_hash.clone(),
+                },
+            )?;
+            tracing::info!(
+                target: crate::rust::recovery::LOG_TARGET,
+                recovery_id = %PrettyPrinter::build_string_bytes(&check.recovery_id),
+                "This validator has signed blocks its signing record names none of; it recovers \
+                 before it proposes"
+            );
+        }
+        *start_check = None;
+        Ok(false)
+    }
+
     async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
         let snapshot = super::snapshot::compute_snapshot(self).await?;
         super::block_admission::record_pending_deploys_view(self, &snapshot);
@@ -144,6 +194,11 @@ impl MultiParentCasper for MultiParentCasperImpl {
         &self,
     ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>
     {
+        if let (Some(identity), Some(check)) = (&self.validator_id, &*self.start_check.lock()) {
+            return Ok(Some(
+                check.intent(identity, &super::snapshot::chain_id(self)?),
+            ));
+        }
         let (Some(identity), Some(record)) = (&self.validator_id, &self.signing_record) else {
             return Ok(None);
         };
@@ -167,6 +222,70 @@ impl MultiParentCasper for MultiParentCasperImpl {
         )
         .increment(1);
         Ok(kept)
+    }
+
+    fn answer_start_check(
+        &self,
+        intent: &models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryAnswer>, CasperError>
+    {
+        let Some(identity) = &self.validator_id else {
+            return Ok(None);
+        };
+        let chain_id = super::snapshot::chain_id(self)?;
+        let dag = self.block_dag_storage.get_representation()?;
+        if !crate::rust::recovery::signed_for(intent, &chain_id)
+            || !self.bonded_in_view(&intent.validator, &dag)?
+        {
+            return Ok(None);
+        }
+        let latest = dag
+            .latest_message_hash(&intent.validator)
+            .map(|latest| dag.own_testimony(&intent.validator, &latest))
+            .transpose()?
+            .flatten()
+            .map(|latest| {
+                self.block_store.get(&latest.block_hash)?.ok_or_else(|| {
+                    CasperError::BlockNotHeld(
+                        latest.block_hash.clone(),
+                        shared::rust::store::key_value_store::MissingBlockContext::new(
+                            "start check answer",
+                        ),
+                    )
+                })
+            })
+            .transpose()?
+            .map(|latest| crate::rust::util::proto_util::block_commitment(&latest));
+        Ok(Some(crate::rust::recovery::sign_answer(
+            identity, intent, latest, &chain_id,
+        )))
+    }
+
+    fn note_start_answer(
+        &self,
+        answer: models::rust::casper::protocol::casper_message::RecoveryAnswer,
+    ) -> Result<(), CasperError> {
+        let Some(identity) = &self.validator_id else {
+            return Ok(());
+        };
+        let validator = PrettyPrinter::build_string_bytes(&answer.validator);
+        let chain_id = super::snapshot::chain_id(self)?;
+        let bonded = self.bonded_in_view(
+            &answer.validator,
+            &self.block_dag_storage.get_representation()?,
+        )?;
+        let mut start_check = self.start_check.lock();
+        let Some(check) = start_check.as_mut() else {
+            return Ok(());
+        };
+        let kept = bonded && check.note(&identity.public_key.bytes, answer, &chain_id);
+        tracing::debug!(
+            target: crate::rust::recovery::LOG_TARGET,
+            %validator,
+            kept,
+            "A peer answered with the last block of this validator it holds"
+        );
+        Ok(())
     }
 
     async fn recovery_progress(
@@ -306,6 +425,50 @@ impl MultiParentCasper for MultiParentCasperImpl {
 }
 
 impl MultiParentCasperImpl {
+    /// Has this node's validator ask its peers for the last block of its they
+    /// hold before it signs. One that already recovers asks them for more.
+    pub(crate) fn begin_start_check(&self) -> Result<(), CasperError> {
+        let Some(record) = &self.signing_record else {
+            return Ok(());
+        };
+        let recorded = record
+            .last_signed_on(&super::snapshot::chain_id(self)?)
+            .is_some();
+        if recorded || self.block_store.get_recovery_state()?.is_none() {
+            *self.start_check.lock() = Some(crate::rust::recovery::StartCheck::new(recorded));
+        }
+        Ok(())
+    }
+
+    /// Whether `validator` is bonded at the last finalized block, or in the
+    /// bonds of the latest block of some validator: one just activated holds
+    /// stake finality may need, so it cannot wait for finality to be heard.
+    fn bonded_in_view(
+        &self,
+        validator: &Validator,
+        dag: &KeyValueDagRepresentation,
+    ) -> Result<bool, CasperError> {
+        let lfb_hash = dag.last_finalized_block();
+        let lfb = self.block_store.get(&lfb_hash)?.ok_or_else(|| {
+            CasperError::BlockNotHeld(
+                lfb_hash.clone(),
+                shared::rust::store::key_value_store::MissingBlockContext::new(
+                    "recovery intent bonds",
+                ),
+            )
+        })?;
+        Ok(lfb
+            .body
+            .state
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == *validator)
+            || dag
+                .latest_messages()?
+                .values()
+                .any(|latest| latest.weight_map.contains_key(validator)))
+    }
+
     /// Keeps `intent` when its validator signed it for this chain, is bonded
     /// at the last finalized block, and this node holds no block carrying
     /// the recovery it asks for.
@@ -338,29 +501,7 @@ impl MultiParentCasperImpl {
         {
             return refuse("this node holds its recovery");
         }
-        // Bonded at the last finalized block, or in the bonds of the latest
-        // block of some validator: a validator just activated holds stake
-        // finality may need, so its intent cannot wait for finality.
-        let lfb_hash = dag.last_finalized_block();
-        let lfb = self.block_store.get(&lfb_hash)?.ok_or_else(|| {
-            CasperError::BlockNotHeld(
-                lfb_hash.clone(),
-                shared::rust::store::key_value_store::MissingBlockContext::new(
-                    "recovery intent bonds",
-                ),
-            )
-        })?;
-        let bonded = lfb
-            .body
-            .state
-            .bonds
-            .iter()
-            .any(|bond| bond.validator == intent.validator)
-            || dag
-                .latest_messages()?
-                .values()
-                .any(|latest| latest.weight_map.contains_key(&intent.validator));
-        if !bonded {
+        if !self.bonded_in_view(&intent.validator, &dag)? {
             return refuse("its validator is not bonded in this node's view");
         }
         let held = dag.recovery_records.intents()?.iter().any(|kept| {

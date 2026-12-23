@@ -291,6 +291,9 @@ where
         casper_snapshot: &CasperSnapshot,
         casper: &Arc<dyn Casper + Send + Sync + 'static>,
     ) -> Result<Option<NotReadyReason>, CasperError> {
+        if casper.awaits_start_check(casper_snapshot).await? {
+            return Ok(Some(NotReadyReason::HistoryIncomplete));
+        }
         let Some(recorded) = self
             .signing_record
             .last_signed_on(&casper_snapshot.chain_id)

@@ -454,7 +454,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
             CasperMessage::ForkChoiceTipRequest(request) => {
                 if let Some(intent) = request.recovery_intent {
                     let validator = PrettyPrinter::build_string_bytes(&intent.validator);
-                    if let Err(error) = self.casper.note_recovery_intent(intent) {
+                    if let Err(error) = self.handle_recovery_intent(&peer, intent).await {
                         tracing::warn!(
                             target: crate::rust::recovery::LOG_TARGET,
                             %validator,
@@ -463,9 +463,19 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                             "Could not judge a recovery intent"
                         );
                     }
+                } else if let Some(intent) = self.casper.recovery_intent()? {
+                    // A node asks for tips when it starts running, so it may
+                    // not have heard this node's own request.
+                    let request = casper_message::ForkChoiceTipRequest {
+                        recovery_intent: Some(intent),
+                    };
+                    self.transport
+                        .send_message_to_peer(&self.conf, &peer, Arc::new(request.to_proto()))
+                        .await?;
                 }
                 self.handle_fork_choice_tip_request(peer).await
             }
+            CasperMessage::RecoveryAnswer(answer) => self.casper.note_start_answer(answer),
             CasperMessage::ApprovedBlockRequest(abr) => {
                 let conf = self.casper.casper_shard_conf();
                 let permit = if abr.trim_state
@@ -1055,6 +1065,23 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             let has_block = HasBlock { hash: hbr.hash };
             self.transport
                 .send_message_to_peer(&self.conf, &peer, Arc::new(has_block.to_proto()))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Answers `intent` when it only asks, and otherwise keeps it for this
+    /// node's validator to commit to.
+    async fn handle_recovery_intent(
+        &self,
+        peer: &PeerNode,
+        intent: casper_message::RecoveryIntent,
+    ) -> Result<(), CasperError> {
+        if !intent.anchor_hash.is_empty() {
+            self.casper.note_recovery_intent(intent)?;
+        } else if let Some(answer) = self.casper.answer_start_check(&intent)? {
+            self.transport
+                .send_message_to_peer(&self.conf, peer, Arc::new(answer.to_proto()))
                 .await?;
         }
         Ok(())
