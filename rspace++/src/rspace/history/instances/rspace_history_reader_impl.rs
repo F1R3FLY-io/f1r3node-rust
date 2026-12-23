@@ -437,6 +437,8 @@ mod strict_missing_leaf_tests {
         let store = HotStoreInstances::create_from_hr(
             permissive_reader_with_dangling_leaf(&channel).base(),
         );
+        assert!(store.get_data(&channel).is_empty());
+        assert!(store.get_data_checked(&channel).is_err());
         assert!(store.get_data_checked(&channel).is_err());
         assert!(
             store

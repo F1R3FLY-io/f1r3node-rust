@@ -79,3 +79,30 @@ The review on `e52267fb0` asked for two changes.
 | All other test binaries of `rspace_plus_plus`, `rholang`, `casper`, and `node` | All passed, except 17 tests of `node/tests/soak_observer.rs` |
 
 The failures are the same as in the first change: `validators_agree_on_racing_blocks_without_merging_or_replaying_on_the_consensus_path`, and `soak_observer.rs`, which refuses a debug test binary larger than 512 MB. The first parallel run stopped at its time limit before 238 tests of `casper/tests/mod.rs` ended. Two genesis contract tests failed under load. The second run includes these tests, and all passed.
+
+## Review of 2026-12-23 on #1487
+
+The review on `ddd3436ea` asked for four changes.
+
+1. A failed transfer must leave both wallets unchanged. `transfer_keeping` now locks the lock stripes of both wallets in a fixed order. Under these locks, it reads the recipient before it debits the payer. A malformed recipient, or a combined total that overflows, stops the transfer before a wallet changes. A transfer to the same wallet reads the wallet one time.
+2. A wallet read must not change a missing leaf into zero. `read_cells` reads with `get_data_checked`. So the balance read, the spend, and the combined credit fail with a store error when the trie refers to a missing leaf of the wallet.
+3. A permissive read must not hide a missing leaf from a later checked read. `HotStore::get_data_checked` now does a checked history read one time for each channel, also when the channel is in the cache. The store keeps the set of channels whose history read passed, and `clear` empties it.
+4. The evidence binding uses the SHA-256 of this work log after this section. The claim stays pending until the maintainer accepts it.
+
+### Mutation checks
+
+| Mutation | Result |
+| --- | --- |
+| `transfer_keeping` does not read the recipient before the debit | Detected by `a_transfer_to_a_corrupt_wallet_leaves_both_wallets_unchanged` |
+| `read_cells` reads with `get_data` | Detected by `a_lost_wallet_leaf_stops_a_combined_credit_before_the_wallet_is_rewritten` |
+| `get_data_checked` returns a cached value without a checked history read | Detected by `the_hot_store_reports_a_missing_cold_leaf_on_a_checked_read` |
+
+### Commands and results
+
+| Command | Result |
+| --- | --- |
+| `cargo clippy -p rspace_plus_plus -p rholang -p casper --all-targets -- -D warnings` | Clean |
+| `rspace_plus_plus` library tests `hot_store` and `rspace_history_reader_impl` | 13 passed |
+| `rholang` library tests `accounting::rev_stack` | 54 passed |
+| `rholang/tests/rev_genesis_spec.rs` | 18 passed |
+| `casper` `mod` tests `genesis::v6_genesis_wallets_spec` and `v6::gated_executor_spec` | 29 passed, 1 ignored |

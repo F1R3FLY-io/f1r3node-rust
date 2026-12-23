@@ -636,6 +636,58 @@ fn a_lost_credit_rules_leaf_stops_a_credit_before_a_wallet_changes() {
     assert_eq!(stacks.balance(&bob).unwrap(), 4);
 }
 
+#[test]
+fn a_transfer_to_a_corrupt_wallet_leaves_both_wallets_unchanged() {
+    let (store, stacks) = mem_stacks();
+    rules::install_combined_credits(store.as_ref()).unwrap();
+    let (_, alice) = key_owner();
+    let bob = unforgeable(b"corrupt");
+    stacks.deposit(&alice, rev(10)).unwrap();
+    let bob_channel = wallet_channel(&bob);
+    let mut bad = make_cell(&bob_channel, rev(5)).unwrap();
+    bad.persist = true;
+    store.put_datum(&bob_channel, bad);
+
+    let wallets = [wallet_channel(&alice), bob_channel];
+    let before: Vec<_> = wallets.iter().map(|c| store.get_data(c)).collect();
+    assert!(matches!(
+        stacks.transfer(&alice, &bob, rev(3)),
+        Err(RevStackError::CorruptWallet(_))
+    ));
+    let after: Vec<_> = wallets.iter().map(|c| store.get_data(c)).collect();
+    assert_eq!(after, before);
+    assert_eq!(stacks.balance(&alice).unwrap(), 10);
+}
+
+#[test]
+fn a_lost_wallet_leaf_stops_a_combined_credit_before_the_wallet_is_rewritten() {
+    let (_, alice) = key_owner();
+    let store = Arc::new(LeafLost {
+        cells: MemCells::default(),
+        channel: wallet_channel(&alice),
+        lost: Default::default(),
+    });
+    let stacks = RevStacks::new(store.clone());
+    rules::install_combined_credits(store.as_ref()).unwrap();
+    stacks.deposit(&alice, rev(10)).unwrap();
+    let channel = wallet_channel(&alice);
+    let before = store.cells.get_data(&channel);
+
+    store.lost.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(
+        stacks.deposit(&alice, rev(5)),
+        Err(RevStackError::Store(_))
+    ));
+    assert!(matches!(
+        stacks.balance(&alice),
+        Err(RevStackError::Store(_))
+    ));
+    assert_eq!(store.cells.get_data(&channel), before);
+
+    store.lost.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(stacks.balance(&alice).unwrap(), 10);
+}
+
 #[tokio::test]
 async fn a_credit_to_a_funded_wallet_needs_a_readable_rules_leaf_in_play_and_replay() {
     let mut kvm = InMemoryStoreManager::new();

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dashmap::DashMap;
+use dashmap::{DashMap, DashSet};
 #[cfg(test)]
 use proptest::prelude::*;
 #[cfg(test)]
@@ -423,6 +423,7 @@ where
     history_cache_continuations: DashMap<Vec<C>, Vec<Arc<WaitingContinuation<P, K>>>>,
     history_cache_datums: DashMap<C, Vec<Arc<Datum<A>>>>,
     history_cache_joins: DashMap<C, Vec<Vec<C>>>,
+    history_checked_data: DashSet<C>,
     // Atomic item counters for O(1) cache bounds checking.
     // Updated on every insert/evict so enforce_history_cache_bounds never
     // has to iterate the DashMaps (which was 44% of CPU per the flame graph).
@@ -591,12 +592,14 @@ where
     fn get_data(&self, channel: &C) -> Vec<Datum<A>> { owned(&self.get_data_arc(channel)) }
 
     fn get_data_checked(&self, channel: &C) -> Result<Vec<Datum<A>>, RSpaceError> {
-        if let Some(data) = self.data.get(channel) {
-            return Ok(owned(&data));
+        if !self.history_checked_data.contains(channel) {
+            let base = shared(self.history_reader_base.get_data_checked(channel)?);
+            self.history_checked_data.insert(channel.clone());
+            return Ok(self
+                .data
+                .with_entry(channel, |map| owned(map.entry(channel.clone()).or_insert(base))));
         }
-        let data = shared(self.history_reader_base.get_data_checked(channel)?);
-        self.data.insert(channel.clone(), data.clone());
-        Ok(owned(&data))
+        Ok(self.get_data(channel))
     }
 
     fn get_data_arc(&self, channel: &C) -> Vec<Arc<Datum<A>>> {
@@ -933,6 +936,7 @@ where
         self.history_cache_continuations.clear();
         self.history_cache_datums.clear();
         self.history_cache_joins.clear();
+        self.history_checked_data.clear();
         self.history_cache_cont_items.store(0, Ordering::Relaxed);
         self.history_cache_data_items.store(0, Ordering::Relaxed);
         self.history_cache_joins_items.store(0, Ordering::Relaxed);
@@ -1166,6 +1170,7 @@ impl HotStoreInstances {
             history_cache_continuations: DashMap::new(),
             history_cache_datums: DashMap::new(),
             history_cache_joins: DashMap::new(),
+            history_checked_data: DashSet::new(),
             history_cache_cont_items: AtomicUsize::new(0),
             history_cache_data_items: AtomicUsize::new(0),
             history_cache_joins_items: AtomicUsize::new(0),

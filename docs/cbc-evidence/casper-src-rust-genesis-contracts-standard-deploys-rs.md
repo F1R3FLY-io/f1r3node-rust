@@ -71,7 +71,7 @@
     }
   },
   "evidence_files": {
-    "docs/work-logs/task-1419-combined-credits-2026-12-21.md": "9636a80463acd7cc3c24a4aa3f18c7b76161ded48b99ef0177ac40dced40e19b"
+    "docs/work-logs/task-1419-combined-credits-2026-12-21.md": "5c63fd98197439916019a0d1bdedf1f69d4f500b18b19c565cb3db9e9ceddc5b"
   }
 }
 ```
