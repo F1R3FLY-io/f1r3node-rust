@@ -9,14 +9,16 @@ pub enum Site {
     CommLedger = 2,
     EventLog = 3,
     ReplayData = 4,
+    StorageRule = 5,
 }
 
-pub const SITES: [(Site, &str); 5] = [
+pub const SITES: [(Site, &str); 6] = [
     (Site::CostState, "cost_state"),
     (Site::CostLog, "cost_log"),
     (Site::CommLedger, "comm_ledger"),
     (Site::EventLog, "event_log"),
     (Site::ReplayData, "replay_data"),
+    (Site::StorageRule, "storage_rule"),
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

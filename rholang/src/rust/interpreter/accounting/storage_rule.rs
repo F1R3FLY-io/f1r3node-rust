@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use shared::rust::lock_probe::{timed_lock, Site};
+
 use super::rev_stack::seal::SealRecord;
 
 type Payer = Option<SealRecord>;
@@ -42,9 +44,7 @@ fn shard_of(id: &[u8]) -> usize {
 
 impl Shared {
     pub fn with<T>(&self, id: &[u8], f: impl FnOnce(&mut LeftInSpace) -> T) -> T {
-        let mut rule = self.shards[shard_of(id)]
-            .0
-            .lock()
+        let mut rule = timed_lock(Site::StorageRule, &self.shards[shard_of(id)].0)
             .expect("storage rule lock");
         f(&mut rule)
     }
