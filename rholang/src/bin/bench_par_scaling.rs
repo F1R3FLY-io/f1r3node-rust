@@ -574,8 +574,9 @@ mod split {
                 sort_check::with_notes(notes, true, || {
                     theory_check::with_source(source, || {
                         let mark = Mark::now();
-                        let normalized =
-                            normalize_ann_proc(&proc, ProcVisitInputs::new(), &env, &parser);
+                        let normalized = theory_check::reading_ahead(&proc, || {
+                            normalize_ann_proc(&proc, ProcVisitInputs::new(), &env, &parser)
+                        });
                         detail.normalize = mark.span();
                         let normalized = normalized?;
                         if normalized.free_map.count() > 0 {
