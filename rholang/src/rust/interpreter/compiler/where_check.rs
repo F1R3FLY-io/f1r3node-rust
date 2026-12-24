@@ -38,6 +38,10 @@ pub fn with_lowered<R>(condition: &AnnProc<'_>, lowered: Par, f: impl FnOnce() -
     f()
 }
 
+pub(super) fn a_condition_is_lowered() -> bool {
+    LOWERED.with(|cell| cell.borrow().is_some())
+}
+
 pub fn lowered_for(proc: &AnnProc<'_>) -> Option<Par> {
     LOWERED.with(|cell| match cell.borrow().as_ref() {
         Some((at, lowered)) if *at == address(proc) => Some(lowered.clone()),
@@ -323,6 +327,19 @@ impl Spans<'_> {
             span: self.bytes(matches.span),
         }
     }
+}
+
+pub(super) fn conditions_written<'a>(
+    parser: &'a RholangParser<'a>,
+    guards: &[&AnnProc<'a>],
+    source: &str,
+) -> Vec<crate::rust::interpreter::f1r3lang_oslf::SurfaceMatches> {
+    let spans = Spans { source };
+    guards
+        .iter()
+        .filter_map(|guard| where_condition(parser, guard).ok())
+        .map(|matches| spans.matches(&matches))
+        .collect()
 }
 
 pub fn where_guard<'a>(

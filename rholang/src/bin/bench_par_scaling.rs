@@ -574,8 +574,9 @@ mod split {
                 sort_check::with_notes(notes, true, || {
                     theory_check::with_source(source, || {
                         let mark = Mark::now();
-                        let normalized =
-                            normalize_ann_proc(&proc, ProcVisitInputs::new(), &env, &parser);
+                        let normalized = theory_check::reading_ahead(&proc, || {
+                            normalize_ann_proc(&proc, ProcVisitInputs::new(), &env, &parser)
+                        });
                         detail.normalize = mark.span();
                         let normalized = normalized?;
                         if normalized.free_map.count() > 0 {
@@ -1391,6 +1392,14 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
 
 fn main() {
     let config = parse();
+    #[cfg(feature = "f1r3lang-ddl")]
+    {
+        use rholang::rust::interpreter::compiler::threads;
+        assert!(
+            threads::set_pool_threads(config.threads),
+            "the compile pool was made before its size was set"
+        );
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(config.threads)
         .max_blocking_threads(config.blocking_threads)
