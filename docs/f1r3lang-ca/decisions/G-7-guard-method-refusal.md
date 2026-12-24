@@ -77,3 +77,24 @@ folds, or stays refused, is not decided here.
   on a typed receive three guards without a method and a where-condition
   still compile;
 - a method in the body or in a send compiles.
+
+## Run at `37b2214e`
+
+- The whole rholang suite with `f1r3lang-ddl`: 3,122 pass, 1 fail, 72
+  ignored. The one failure is Q's
+  `td_52_today_a_method_call_in_a_guard_does_not_evaluate` in
+  `guard_comparison_spec.rs`. It pins what this branch retires: the guard
+  `"ab".hexToBytes() == "ab".hexToBytes()` compiling and not holding. It
+  is Q's test and is not changed here.
+- Every `.rho` and `.rhox` file of the repository (211) compiled before
+  and after, not committed: none is refused by this rule.
+- P's acceptance suite (`f1r3lang_ground_acceptance.rs` of `opt-T` at
+  `496e59e6`, with its ignored tests, not committed): 98 pass and 8 fail;
+  without the rule 97 pass and 9 fail. The eight are among the nine.
+  `guard_method_call_on_collection_refused` now passes. `cmp_bytearray`
+  fails both ways, for the reason under "To escalate".
+- A search of every tracked `.rs`, `.rho` and `.rhox` file for a `where`
+  followed by a method call found no rholang guard with one, other than
+  the two above and this branch's tests.
+- The build without the feature is clean; the 7 tests of the new file
+  that need no theory pass without it.
