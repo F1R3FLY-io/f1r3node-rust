@@ -120,6 +120,26 @@ impl Run {
     }
 
     fn to_json(&self) -> String {
+        let (accounting, comm) = if self.target_ref == "ca-release" {
+            let accounting = format!(
+                r#", "ca_envelope_mean_us": {{"p95": {}}},
+                    "ca_seal_attribution_mean_us": {{"p95": {}}},
+                    "ca_conservation_audit_failures": {{"max": 0}},
+                    "ca_conservation_audit_runs": {{"max": {}}}"#,
+                r(self.ca_envelope_us, 1),
+                r(self.ca_seal_us, 1),
+                self.ca_audit_runs,
+            );
+            let comm = r#"{"validator1":{"wall_s":10,"cpu_s":5,
+                "execution":{"per_cpu":{"0":120,"2":60},"events":180,"events_per_second":18,"events_per_cpu_second":36},
+                "replay":{"per_cpu":{"2":20},"events":20,"events_per_second":2,"events_per_cpu_second":4}},
+                "validator2":{"wall_s":10,"cpu_s":8,
+                "execution":{"per_cpu":{"0":40,"2":120},"events":160,"events_per_second":16,"events_per_cpu_second":20},
+                "replay":{"per_cpu":{"0":24},"events":24,"events_per_second":2.4,"events_per_cpu_second":3}}}"#;
+            (accounting, comm)
+        } else {
+            (String::new(), "null")
+        };
         let active = if self.active {
             format!(
                 r#"{{"p95_ms": {}, "p50_ms": {}, "rss_peak_mb": {}, "throughput": {}, "segments": 14, "segment_failures": 0}}"#,
@@ -138,13 +158,10 @@ impl Run {
                 r#""iterations_per_hour": {}, "rss_peak_mb": {}, "cpu_peak_pct": {}, "#,
                 r#""finalization_p50_ms": {}, "finalization_p95_ms": {}, "finalization_p99_ms": {}, "#,
                 r#""too_far_ahead_errors": {}, "#,
+                r#""comm_throughput": {}, "#,
                 r#""providers": {{"docker": {{"iterations": {}, "failures": {}}}, "#,
                 r#""subprocess": {{"iterations": {}, "failures": {}}}}}, "#,
-                r#""tracked_metrics": {{"lfb_spread": {{"p95": {}, "max": {}}}, "#,
-                r#""ca_envelope_mean_us": {{"p50": {}, "p95": {}, "max": {}}}, "#,
-                r#""ca_seal_attribution_mean_us": {{"p50": {}, "p95": {}, "max": {}}}, "#,
-                r#""ca_conservation_audit_failures": {{"max": 0}}, "#,
-                r#""ca_conservation_audit_runs": {{"max": {}}}}}}}, "active": {}}}"#
+                r#""tracked_metrics": {{"lfb_spread": {{"p95": {}, "max": {}}}{}}}}}, "active": {}}}"#
             ),
             self.run_json(),
             self.iterations,
@@ -157,19 +174,14 @@ impl Run {
             r(self.final_p95, 1),
             r(self.final_p95 * 1.35, 1),
             self.too_far_ahead,
+            comm,
             self.docker.0,
             self.docker.1,
             self.subprocess.0,
             self.subprocess.1,
             self.lfb_p95,
             self.lfb_max,
-            r(self.ca_envelope_us * 0.7, 1),
-            r(self.ca_envelope_us, 1),
-            r(self.ca_envelope_us * 1.6, 1),
-            r(self.ca_seal_us * 0.7, 1),
-            r(self.ca_seal_us, 1),
-            r(self.ca_seal_us * 1.6, 1),
-            self.ca_audit_runs,
+            accounting,
             active
         )
     }

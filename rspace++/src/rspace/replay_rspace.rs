@@ -1149,6 +1149,7 @@ where
 
         if !metric_label.is_empty() {
             metrics::counter!(metric_label, "source" => REPLAY_RSPACE_METRICS_SOURCE).increment(1);
+            super::comm_throughput::record("replay");
         }
 
         // Call logger for reporting events

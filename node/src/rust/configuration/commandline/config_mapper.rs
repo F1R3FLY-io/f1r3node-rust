@@ -1005,6 +1005,7 @@ mod tests {
                 max_user_deploys_per_block: 128,
             },
             metrics: crate::rust::configuration::model::Metrics {
+                comm_throughput: false,
                 prometheus: false,
                 influxdb: false,
                 influxdb_udp: false,
