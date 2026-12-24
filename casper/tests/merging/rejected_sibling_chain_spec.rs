@@ -8,8 +8,12 @@ use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
-use models::rust::casper::protocol::casper_message::DeployData;
+use models::rust::casper::protocol::casper_message::{DeployData, RejectedDeploy};
+use num_bigint::BigInt;
 use prost::bytes::Bytes;
+use rholang::rust::interpreter::rho_type::RhoBigInt;
+use rholang::rust::interpreter::system_processes::BlockData;
+use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use super::support::{
     block_hash, channel_values, dag_with_children, dag_with_parents, index_block, merge_blocks,
@@ -81,6 +85,157 @@ async fn merge_in_dag(
         rejected: merged.rejected,
         applied: merged.applied,
     }
+}
+
+fn transfer(recipient: &str, amount: i64, key: &PrivateKey) -> Signed<DeployData> {
+    let source = r#"
+        new rl(`rho:registry:lookup`), sv, me, vault, auth, result,
+            deployer(`rho:system:deployerId`), address(`rho:vault:address`) in {
+          rl!(`rho:vault:system`, *sv) |
+          address!("fromDeployerId", *deployer, *me) |
+          for (@(_, system) <- sv & @payer <- me) {
+            @system!("findOrCreate", payer, *vault) |
+            @system!("deployerAuthKey", *deployer, *auth) |
+            for (@(true, v) <- vault & key <- auth) {
+              @v!("transfer", "RECIPIENT", AMOUNT, *key, *result)
+            }
+          }
+        }"#
+    .replace("RECIPIENT", recipient)
+    .replace("AMOUNT", &amount.to_string());
+    send_at(&source, amount, key)
+}
+
+async fn balance(runtime: &RuntimeManager, state: &Bytes, recipient: &str) -> BigInt {
+    let source = r#"
+        new return, rl(`rho:registry:lookup`), sv, vault in {
+          rl!(`rho:vault:system`, *sv) |
+          for (@(_, system) <- sv) {
+            @system!("findOrCreate", "RECIPIENT", *vault) |
+            for (@(true, v) <- vault) { @v!("balance", *return) }
+          }
+        }"#
+    .replace("RECIPIENT", recipient);
+    let (values, _) = runtime
+        .play_exploratory_deploy(source, state, None, vec![])
+        .await
+        .unwrap();
+    RhoBigInt::unapply(&values[0]).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conflicting_branches_only_credit_the_surviving_transfer_and_replay_uncached() {
+    with_runtime_manager(|mut runtime, context, genesis| async move {
+        runtime.replay_cache = None;
+        let base = &genesis.block_hash;
+        let state = &genesis.body.state.post_state_hash;
+        let keys = &context.genesis_vaults;
+        let validators = context.validator_pks();
+        let recipient = VaultAddress::from_public_key(&validators[3])
+            .unwrap()
+            .to_base58();
+        let wait = send_at(r#"for (_ <- @"race") { Nil }"#, 1, &keys[0].0);
+        let send = send_at(r#"@"race"!(0)"#, 2, &keys[1].0);
+        let credit = transfer(&recipient, 11, &keys[2].0);
+        let stale = transfer(&recipient, 13, &keys[3].0);
+        let winner = index_block(
+            &runtime,
+            state,
+            vec![wait.clone()],
+            &validators[0],
+            block_hash(1),
+            1,
+        )
+        .await;
+        let loser = index_block(
+            &runtime,
+            state,
+            vec![send.clone()],
+            &validators[1],
+            block_hash(2),
+            1,
+        )
+        .await;
+        let kept = index_block(
+            &runtime,
+            &winner.post_state,
+            vec![credit.clone()],
+            &validators[0],
+            block_hash(3),
+            2,
+        )
+        .await;
+        let dropped = index_block(
+            &runtime,
+            &loser.post_state,
+            vec![stale.clone()],
+            &validators[1],
+            block_hash(4),
+            2,
+        )
+        .await;
+        assert_eq!(
+            balance(&runtime, &dropped.post_state, &recipient).await,
+            BigInt::from(13)
+        );
+        let dag = dag_with_parents(base, &[
+            (&winner, base.clone()),
+            (&loser, base.clone()),
+            (&kept, winner.hash.clone()),
+            (&dropped, loser.hash.clone()),
+        ]);
+        let merged = merge_blocks(
+            &runtime,
+            &dag,
+            base,
+            state,
+            &[&winner, &loser, &kept, &dropped],
+            Some(wait.sig.clone()),
+        );
+        let mut expected = vec![
+            RejectedDeploy {
+                sig: send.sig,
+                carrier: loser.hash,
+                duplicate: false,
+            },
+            RejectedDeploy {
+                sig: stale.sig,
+                carrier: dropped.hash,
+                duplicate: false,
+            },
+        ];
+        expected.sort();
+        assert_eq!(merged.records, expected);
+        assert_eq!(merged.applied, HashSet::from([wait.sig, credit.sig]));
+        assert_eq!(merged.state, kept.post_state);
+        assert_eq!(
+            balance(&runtime, &merged.state, &recipient).await,
+            BigInt::from(11)
+        );
+
+        let next = transfer(&recipient, 17, &keys[0].0);
+        let data = BlockData {
+            time_stamp: next.data.time_stamp,
+            block_number: 3,
+            sender: validators[2].clone(),
+            seq_num: 1,
+        };
+        let (post, processed, system) = runtime
+            .compute_state(&merged.state, vec![next], vec![], data.clone(), None)
+            .await
+            .unwrap();
+        let replayed = runtime
+            .replay_compute_state(&merged.state, processed, system, &data, None, false)
+            .await
+            .unwrap();
+        assert_eq!(replayed, post);
+        assert_eq!(
+            balance(&runtime, &replayed, &recipient).await,
+            BigInt::from(28)
+        );
+    })
+    .await
+    .unwrap()
 }
 
 fn assert_independent_chains(block: &IndexedBlock, first: &Bytes, second: &Bytes) {
