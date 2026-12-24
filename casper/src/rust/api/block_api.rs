@@ -18,7 +18,7 @@ use models::rhoapi::Par;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
-use models::rust::casper::protocol::casper_message::{BlockMessage, DeployData};
+use models::rust::casper::protocol::casper_message::{BlockMessage, DeployData, ProcessedDeploy};
 use models::rust::deploy_parameters::DeployParameter;
 use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
@@ -30,6 +30,7 @@ use rspace_plus_plus::rspace::trace::event::{Event as RspaceEvent, IOEvent};
 use shared::rust::store::key_value_store::KvStoreError;
 use shared::rust::ByteString;
 
+use crate::rust::api::deploy_finalization_status::{self, DeployFinalizationState};
 use crate::rust::blocks::proposer::propose_result::{
     CheckProposeConstraintsFailure, ProposeFailure, ProposeResult, ProposeStatus,
 };
@@ -49,7 +50,22 @@ use crate::rust::v6::receipt::{receipt_of, OfferedStatus, PoolStatus};
 use crate::rust::ProposeFunction;
 pub struct BlockAPI;
 
+#[cfg(feature = "test-utils")]
+tokio::task_local! {
+    pub static FAULT_TOLERANCE_CALLS: std::cell::Cell<usize>;
+}
+
 pub type ApiErr<T> = eyre::Result<T>;
+
+pub struct DeployLookup {
+    pub block_hash: BlockHash,
+    pub block_number: i64,
+    pub timestamp: i64,
+    pub is_finalized: bool,
+    pub finalization_state: DeployFinalizationState,
+    pub rejection_count: u32,
+    pub deploy: ProcessedDeploy,
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("Couldn't find block containing deploy with id: {deploy_id}")]
@@ -901,11 +917,11 @@ impl BlockAPI {
         })
     }
 
-    async fn find_deploy_by_recent_blocks(
+    fn find_deploy_by_recent_blocks(
         casper: &dyn MultiParentCasper,
         dag: &KeyValueDagRepresentation,
         deploy_id: &DeployId,
-    ) -> ApiErr<Option<LightBlockInfo>> {
+    ) -> ApiErr<Option<BlockMessage>> {
         let scan_depth = Self::find_deploy_scan_depth();
         if scan_depth == 0 {
             return Ok(None);
@@ -945,15 +961,15 @@ impl BlockAPI {
                     .map_err(|e| eyre::eyre!(e.to_string()))
                 {
                     Ok(true) => {
-                        let block = casper.block_store().get_unsafe(&hash);
-                        let light_block_info =
-                            BlockAPI::get_light_block_info(casper, &block).await?;
+                        let Some(block) = casper.block_store().get(&hash)? else {
+                            continue;
+                        };
                         tracing::debug!(
                             "Deploy {:?} found via fallback scan in block {}",
                             PrettyPrinter::build_string_no_limit(deploy_id),
                             PrettyPrinter::build_string_bytes(&hash)
                         );
-                        return Ok(Some(light_block_info));
+                        return Ok(Some(block));
                     }
                     Ok(false) => {}
                     // A block the scan window names but this node does not
@@ -1896,6 +1912,26 @@ impl BlockAPI {
         }
     }
 
+    fn find_deploy_block(
+        casper: &dyn MultiParentCasper,
+        dag: &KeyValueDagRepresentation,
+        deploy_id: &DeployId,
+    ) -> ApiErr<BlockMessage> {
+        // The canonical carrier can sit below an LFS restore horizon;
+        // fall through to the recent-blocks scan instead of erroring.
+        if let Some(hash) = dag.deploy_canonical_appearance(deploy_id)? {
+            if let Ok(Some(block)) = casper.block_store().get(&hash) {
+                return Ok(block);
+            }
+        }
+        Self::find_deploy_by_recent_blocks(casper, dag, deploy_id)?.ok_or_else(|| {
+            DeployNotFoundError {
+                deploy_id: PrettyPrinter::build_string_no_limit(deploy_id),
+            }
+            .into()
+        })
+    }
+
     pub async fn offered_status(
         engine_cell: &EngineCell,
         deploy_id: &[u8],
@@ -1936,44 +1972,62 @@ impl BlockAPI {
         engine_cell: &EngineCell,
         deploy_id: &DeployId,
     ) -> ApiErr<LightBlockInfo> {
-        let error_message =
-            "Could not find block with deploy, casper instance was not available yet.".to_string();
-
         let eng = engine_cell.get().await;
+        let casper = eng.with_casper().ok_or_else(|| {
+            eyre::eyre!(
+                "Error: Could not find block with deploy, casper instance was not available yet."
+            )
+        })?;
+        let dag = casper.block_dag().await?;
+        let block = Self::find_deploy_block(casper.as_ref(), &dag, deploy_id)?;
+        Self::get_light_block_info(casper.as_ref(), &block).await
+    }
 
-        if let Some(casper) = eng.with_casper() {
-            let dag = casper.block_dag().await?;
-            // The sig's most recent canonical appearance, from the
-            // lifecycle rows — a pure function of the DAG's bodies, never
-            // of node-local insertion order.
-            let maybe_block_hash = dag.deploy_canonical_appearance(deploy_id)?;
-
-            // The canonical carrier can sit below an LFS restore horizon;
-            // fall through to the recent-blocks scan instead of erroring.
-            match maybe_block_hash
-                .and_then(|block_hash| casper.block_store().get(&block_hash).ok().flatten())
-            {
-                Some(block) => {
-                    let light_block_info =
-                        BlockAPI::get_light_block_info(casper.as_ref(), &block).await?;
-                    Ok(light_block_info)
-                }
-                None => {
-                    if let Some(fallback_block_info) =
-                        Self::find_deploy_by_recent_blocks(casper.as_ref(), &dag, deploy_id).await?
-                    {
-                        Ok(fallback_block_info)
-                    } else {
-                        Err(DeployNotFoundError {
-                            deploy_id: PrettyPrinter::build_string_no_limit(deploy_id),
-                        }
-                        .into())
-                    }
-                }
-            }
-        } else {
-            Err(eyre::eyre!("Error: {}", error_message))
+    pub async fn find_deploy_details(
+        engine_cell: &EngineCell,
+        deploy_id: &DeployId,
+    ) -> ApiErr<DeployLookup> {
+        let eng = engine_cell.get().await;
+        let casper = eng.with_casper().ok_or_else(|| {
+            eyre::eyre!(
+                "Error: Could not find block with deploy, casper instance was not available yet."
+            )
+        })?;
+        let dag = casper.block_dag().await?;
+        let block = Self::find_deploy_block(casper.as_ref(), &dag, deploy_id)?;
+        if !dag.contains(&block.block_hash)? {
+            return Err(eyre::eyre!(
+                "Error: Block with hash {} received but not added yet",
+                hex::encode(&block.block_hash)
+            ));
         }
+        let deploy = block
+            .body
+            .deploys
+            .into_iter()
+            .find(|pd| pd.deploy.sig.as_ref() == deploy_id.as_slice())
+            .ok_or_else(|| {
+                eyre::eyre!(
+                    "Deploy {} found in block {} but not in deploy list",
+                    hex::encode(deploy_id),
+                    hex::encode(&block.block_hash)
+                )
+            })?;
+        let is_finalized = match dag.lookup(&block.block_hash)? {
+            Some(meta) => meta.finalized,
+            None => dag.is_finalized(&block.block_hash)?,
+        };
+        let status =
+            deploy_finalization_status::resolve(&dag, casper.block_store(), deploy_id, None)?;
+        Ok(DeployLookup {
+            block_hash: block.block_hash,
+            block_number: block.body.state.block_number,
+            timestamp: block.header.timestamp,
+            is_finalized,
+            finalization_state: status.state,
+            rejection_count: status.rejection_count,
+            deploy,
+        })
     }
 
     #[tracing::instrument(name = "get-block", target = "f1r3fly.block-api.get-block", skip_all)]
@@ -2174,6 +2228,8 @@ impl BlockAPI {
         dag: &KeyValueDagRepresentation,
         block_hash: &BlockHash,
     ) -> ApiErr<f32> {
+        #[cfg(feature = "test-utils")]
+        let _ = FAULT_TOLERANCE_CALLS.try_with(|calls| calls.set(calls.get() + 1));
         let safety_oracle = CliqueOracleImpl;
         match safety_oracle
             .normalized_fault_tolerance(dag, block_hash)

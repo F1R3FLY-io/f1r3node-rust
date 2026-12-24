@@ -1363,6 +1363,7 @@ pub(super) mod tests {
     use tokio_stream::StreamExt;
 
     use super::*;
+    use crate::rust::api::web_api::WebApiImpl;
 
     struct StubNodeDiscovery;
 
@@ -1450,16 +1451,270 @@ pub(super) mod tests {
         DeployDataMessage::to_proto(signed)
     }
 
+    fn web_for_service(service: &DeployGrpcServiceV1Impl, decimals: u32) -> WebApiImpl {
+        WebApiImpl::new(
+            10,
+            false,
+            "testnet".to_string(),
+            "root".to_string(),
+            (1).into(),
+            "F1R3".to_string(),
+            "F1R3".to_string(),
+            decimals,
+            false,
+            true,
+            service.block_report_api.clone(),
+            service.transfer_unforgeable.clone(),
+            Arc::new(service.engine_cell.clone()),
+            service.rp_conf_cell.clone(),
+            service.connections_cell.clone(),
+            service.node_discovery.clone(),
+            None,
+            100,
+            50,
+            service.is_ready.clone(),
+        )
+    }
+
+    async fn install_deploy_block(
+        service: &DeployGrpcServiceV1Impl,
+        block: &models::rust::casper::protocol::casper_message::BlockMessage,
+        finalized: bool,
+        missing: Option<prost::bytes::Bytes>,
+    ) -> (
+        KeyValueBlockStore,
+        block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
+    ) {
+        use casper::rust::casper::test_helpers::TestCasperWithSnapshot;
+        use casper::rust::casper::MultiParentCasper;
+        use casper::rust::engine::engine_with_casper::EngineWithCasper;
+        use models::rust::block_implicits::get_random_block_default;
+        use models::rust::block_metadata::BlockMetadata;
+
+        let hash = &block.block_hash;
+        let mut snapshot = TestCasperWithSnapshot::create_empty_snapshot();
+        let lfb = if finalized {
+            block.clone()
+        } else {
+            get_random_block_default()
+        };
+        snapshot.last_finalized_block = lfb.block_hash.clone();
+        snapshot.dag.last_finalized_block_hash = lfb.block_hash.clone();
+        snapshot.dag.fixture_mut().dag_set.insert(hash.clone());
+        if finalized {
+            snapshot
+                .dag
+                .fixture_mut()
+                .finalized_blocks_set
+                .insert(hash.clone());
+        }
+        if let Some(hash) = missing {
+            snapshot.dag.fixture_mut().dag_set.insert(hash);
+        }
+        snapshot.dag.fixture_mut().height_map.insert(
+            block.body.state.block_number,
+            [hash.clone()].into_iter().collect(),
+        );
+        snapshot
+            .dag
+            .block_metadata_index
+            .write()
+            .add(BlockMetadata::from_block(
+                block,
+                None,
+                Some(finalized),
+                Some(finalized),
+            ))
+            .unwrap();
+
+        let dag = snapshot.dag.clone();
+        let casper = Arc::new(TestCasperWithSnapshot::new(snapshot, lfb));
+        let store = casper.block_store().clone();
+        store.put(hash.clone(), block).unwrap();
+        service
+            .engine_cell
+            .set(Arc::new(EngineWithCasper::new(casper)))
+            .await;
+        (store, dag)
+    }
+
+    #[tokio::test]
+    async fn deploy_lookup_skips_fault_tolerance_in_both_views() {
+        use block_storage::rust::dag::deploy_lifecycle_types::{
+            LifecycleEvent, LifecycleEventKind,
+        };
+        use casper::rust::api::block_api::FAULT_TOLERANCE_CALLS;
+        use casper::rust::util::construct_deploy::basic_processed_deploy;
+        use models::rust::block_implicits::get_random_block_default;
+        use shared::rust::store::key_value_typed_store::KeyValueTypedStore;
+
+        use crate::rust::api::web_api::{ViewMode, WebApi};
+
+        for finalized in [false, true] {
+            let mut service = service();
+            let mut target = basic_processed_deploy(2, None).unwrap();
+            target.cost.cost = 42;
+            target.is_failed = true;
+            let sig = target.deploy.sig.clone();
+            let id = hex::encode(&sig);
+            let info = target.clone().to_deploy_info();
+            let mut block = get_random_block_default();
+            block.body.deploys = vec![basic_processed_deploy(1, None).unwrap(), target];
+            block.body.state.block_number = 1;
+            let hash = block.block_hash.clone();
+
+            let (store, dag) = install_deploy_block(&service, &block, finalized, None).await;
+            dag.lifecycle
+                .write()
+                .append_events(&sig, None, vec![
+                    LifecycleEvent {
+                        height: 0,
+                        block_hash: vec![0; 32],
+                        kind: LifecycleEventKind::Rejected { duplicate: false },
+                    },
+                    LifecycleEvent {
+                        height: 1,
+                        block_hash: hash.to_vec(),
+                        kind: LifecycleEventKind::Included { is_failed: true },
+                    },
+                ])
+                .unwrap();
+            let reports = ReportStore::new(Arc::new(InMemoryKeyValueStore::new()));
+            reports
+                .put(vec![(
+                    hash.to_vec(),
+                    models::casper::BlockEventInfo::default(),
+                )])
+                .unwrap();
+            service.block_report_api = BlockReportAPI::new(
+                casper::rust::reporting_casper::noop(),
+                reports,
+                service.engine_cell.clone(),
+                store.clone(),
+                CliqueOracleImpl,
+                false,
+            );
+            let web = web_for_service(&service, 18);
+            let check = async {
+                BlockAPI::find_deploy(&service.engine_cell, &sig.to_vec())
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    FAULT_TOLERANCE_CALLS.with(|n| n.replace(0)),
+                    usize::from(!finalized)
+                );
+                for view in [ViewMode::Summary, ViewMode::Full] {
+                    let before = store.test_body_reads();
+                    let found = web.find_deploy(id.clone(), view).await.unwrap();
+                    assert_eq!(FAULT_TOLERANCE_CALLS.with(|n| n.get()), 0);
+                    assert_eq!(
+                        store.test_body_reads() - before,
+                        if view == ViewMode::Summary { 1 } else { 2 }
+                    );
+                    let mut expected = serde_json::json!({
+                        "deployId": id, "blockHash": hex::encode(&hash),
+                        "blockNumber": block.body.state.block_number, "timestamp": block.header.timestamp,
+                        "cost": 42, "errored": true, "isFinalized": finalized,
+                        "finalizationState": "Pending", "rejectionCount": 1,
+                    });
+                    if view == ViewMode::Full {
+                        expected["deployer"] = info.deployer.clone().into();
+                        expected["term"] = info.term.clone().into();
+                        expected["systemDeployError"] = info.system_deploy_error.clone().into();
+                        expected["phloPrice"] = info.phlo_price.clone().into();
+                        expected["phloLimit"] = info.phlo_limit.into();
+                        expected["sigAlgorithm"] = info.sig_algorithm.clone().into();
+                        expected["validAfterBlockNumber"] = info.valid_after_block_number.into();
+                        expected["transfers"] = serde_json::json!([]);
+                    }
+                    assert_eq!(serde_json::to_value(found).unwrap(), expected);
+                }
+            };
+            FAULT_TOLERANCE_CALLS
+                .scope(std::cell::Cell::new(0), check)
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn deploy_lookup_checks_fallback_membership_and_errors() {
+        use block_storage::rust::dag::deploy_lifecycle_types::{
+            LifecycleEvent, LifecycleEventKind,
+        };
+        use casper::rust::api::block_api::FAULT_TOLERANCE_CALLS;
+        use casper::rust::util::construct_deploy::basic_processed_deploy;
+
+        use crate::rust::api::web_api::{ViewMode, WebApi};
+
+        let service = service();
+        let processed = basic_processed_deploy(1, None).unwrap();
+        let sig = processed.deploy.sig.clone();
+        let id = hex::encode(&sig);
+        let mut block = models::rust::block_implicits::get_random_block_default();
+        block.body.deploys = vec![processed];
+        block.body.state.block_number = 1;
+        let hash = block.block_hash.clone();
+        let missing = prost::bytes::Bytes::from(vec![0xab; 32]);
+        let (store, dag) =
+            install_deploy_block(&service, &block, false, Some(missing.clone())).await;
+        let web = web_for_service(&service, 18);
+        let check = async {
+            let before = store.test_body_reads();
+            let fallback = web.find_deploy(id.clone(), ViewMode::Full).await.unwrap();
+            assert_eq!(store.test_body_reads() - before, 1);
+            assert_eq!(fallback.block_hash, hex::encode(&hash));
+            assert_eq!(fallback.cost, 0);
+            assert_eq!(fallback.finalization_state, "Pending");
+            assert_eq!(fallback.rejection_count, 0);
+            assert!(fallback.transfers.is_none());
+
+            let inclusion = |block_hash: &[u8]| LifecycleEvent {
+                height: 2,
+                block_hash: block_hash.to_vec(),
+                kind: LifecycleEventKind::Included { is_failed: false },
+            };
+            dag.lifecycle
+                .write()
+                .append_events(&sig, None, vec![inclusion(&missing)])
+                .unwrap();
+            let restored = web.find_deploy(id, ViewMode::Summary).await.unwrap();
+            assert_eq!(restored.block_hash, fallback.block_hash);
+            assert_eq!(restored.cost, fallback.cost);
+
+            dag.lifecycle
+                .write()
+                .append_events(&[0x01], None, vec![inclusion(&hash)])
+                .unwrap();
+            let mismatch = web
+                .find_deploy("01".into(), ViewMode::Full)
+                .await
+                .unwrap_err();
+            assert!(mismatch.to_string().contains("not in deploy list"));
+            let unknown = web
+                .find_deploy("00".into(), ViewMode::Summary)
+                .await
+                .unwrap_err();
+            assert!(unknown.is::<casper::rust::api::block_api::DeployNotFoundError>());
+            let invalid = web
+                .find_deploy("zz".into(), ViewMode::Full)
+                .await
+                .unwrap_err();
+            assert!(invalid.is::<casper::rust::api::block_api::InvalidHashError>());
+            assert_eq!(FAULT_TOLERANCE_CALLS.with(|n| n.get()), 0);
+        };
+        FAULT_TOLERANCE_CALLS
+            .scope(std::cell::Cell::new(0), check)
+            .await;
+    }
+
     #[tokio::test]
     async fn block_rpc_and_http_handlers_preserve_exact_amounts_from_cached_reports() {
-        use casper::rust::casper::test_helpers::TestCasperWithSnapshot;
-        use casper::rust::engine::engine_with_casper::EngineWithCasper;
+        use block_storage::rust::dag::deploy_lifecycle_types::{TerminalRecord, TerminalState};
         use models::casper::{
             report_proto, BlockEventInfo, DeployInfoWithEventData, ReportCommProto,
             ReportConsumeProto, ReportPhase, ReportProduceProto, ReportProto, SingleReport,
         };
         use models::rhoapi::{ListParWithRandom, Par};
-        use models::rust::block_metadata::BlockMetadata;
         use num_bigint::BigInt;
         use prost::Message;
         use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoString};
@@ -1469,7 +1724,6 @@ pub(super) mod tests {
         use tower::ServiceExt;
 
         use crate::rust::api::admin_web_api::AdminWebApiImpl;
-        use crate::rust::api::web_api::WebApiImpl;
         use crate::rust::web::shared_handlers::AppState;
         use crate::rust::web::web_api_routes::WebApiRoutes;
 
@@ -1480,39 +1734,18 @@ pub(super) mod tests {
             .unwrap()
             .to_base58();
         let deploy_info = processed.clone().to_deploy_info();
+        let id = deploy_info.sig.clone();
         let mut block = models::rust::block_implicits::get_random_block_default();
         block.body.deploys = vec![processed];
         let hash = hex::encode(&block.block_hash);
-        let mut snapshot = TestCasperWithSnapshot::create_empty_snapshot();
-        snapshot.last_finalized_block = block.block_hash.clone();
-        snapshot.dag.last_finalized_block_hash = block.block_hash.clone();
-        snapshot
-            .dag
-            .fixture_mut()
-            .dag_set
-            .insert(block.block_hash.clone());
-        snapshot
-            .dag
-            .fixture_mut()
-            .finalized_blocks_set
-            .insert(block.block_hash.clone());
-        snapshot
-            .dag
-            .block_metadata_index
-            .write()
-            .add(BlockMetadata::from_block(
-                &block,
-                None,
-                Some(true),
-                Some(true),
-            ))
-            .unwrap();
-        service
-            .engine_cell
-            .set(Arc::new(EngineWithCasper::new(Arc::new(
-                TestCasperWithSnapshot::new(snapshot, block.clone()),
-            ))))
-            .await;
+        let (_, dag) = install_deploy_block(&service, &block, true, None).await;
+        dag.put_deploy_terminal_if_absent(&block.body.deploys[0].deploy.sig, TerminalRecord {
+            state: TerminalState::Finalized,
+            rejection_count: 0,
+            latest_height: block.body.state.block_number,
+            latest_block_hash: block.block_hash.to_vec(),
+        })
+        .unwrap();
 
         let amounts: Vec<BigInt> = vec![
             BigInt::from(1),
@@ -1601,28 +1834,7 @@ pub(super) mod tests {
 
         for decimals in [8, 18] {
             let engine = Arc::new(service.engine_cell.clone());
-            let web_api = WebApiImpl::new(
-                10,
-                false,
-                "testnet".to_string(),
-                "root".to_string(),
-                (1).into(),
-                "F1R3".to_string(),
-                "F1R3".to_string(),
-                decimals,
-                false,
-                true,
-                service.block_report_api.clone(),
-                service.transfer_unforgeable.clone(),
-                engine.clone(),
-                service.rp_conf_cell.clone(),
-                service.connections_cell.clone(),
-                service.node_discovery.clone(),
-                None,
-                100,
-                50,
-                service.is_ready.clone(),
-            );
+            let web_api = web_for_service(&service, decimals);
             let events = F1r3flyEvents::new();
             let app = WebApiRoutes::create_router().with_state(AppState::new(
                 Arc::new(AdminWebApiImpl::new(None, None, engine)),
@@ -1634,9 +1846,10 @@ pub(super) mod tests {
                 Arc::new(events.consume()),
                 events.startup_buffer(),
             ));
-            for path in [
-                format!("/block/{hash}?view=full"),
-                "/last-finalized-block?view=full".to_string(),
+            for (path, is_deploy) in [
+                (format!("/deploy/{id}"), true),
+                (format!("/block/{hash}?view=full"), false),
+                ("/last-finalized-block?view=full".to_string(), false),
             ] {
                 let response = app
                     .clone()
@@ -1653,7 +1866,14 @@ pub(super) mod tests {
                     .await
                     .unwrap();
                 let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-                let transfers = json["deploys"][0]["transfers"].as_array().unwrap();
+                let transfer_field = if is_deploy {
+                    assert_eq!(json["deployId"], id);
+                    assert_eq!(json["finalizationState"], "Finalized");
+                    &json["transfers"]
+                } else {
+                    &json["deploys"][0]["transfers"]
+                };
+                let transfers = transfer_field.as_array().unwrap();
                 assert_eq!(transfers.len(), amounts.len());
                 for (transfer, amount) in transfers.iter().zip(&amounts) {
                     assert_eq!(

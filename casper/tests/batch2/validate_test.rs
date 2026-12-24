@@ -1435,6 +1435,109 @@ async fn repeat_deploy_certified_index_still_flags_a_repeated_deploy() {
     .await
 }
 
+fn genesis_and_child_with(
+    block_store: &mut KeyValueBlockStore,
+    block_dag_storage: &mut IndexedBlockDagStorage,
+    deploys: Option<Vec<ProcessedDeploy>>,
+) -> (BlockMessage, BlockMessage) {
+    let genesis = create_genesis_block(
+        block_store,
+        block_dag_storage,
+        None,
+        None,
+        None,
+        deploys.clone(),
+        None,
+        None,
+        None,
+        None,
+    );
+    let child = create_block(
+        block_store,
+        block_dag_storage,
+        vec![genesis.block_hash.clone()],
+        &genesis,
+        None,
+        None,
+        None,
+        deploys,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    (genesis, child)
+}
+
+fn is_undecidable_on(result: &Either<BlockError, ValidBlock>, missing: &Bytes) -> bool {
+    matches!(result, Either::Left(BlockError::Undecidable(hash, _)) if hash == missing)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn repeat_deploy_defers_when_the_repeating_block_body_is_gone() {
+    with_storage(|mut block_store, mut block_dag_storage| async move {
+        let deploy = construct_deploy::basic_processed_deploy(0, None).unwrap();
+        let (genesis, child) =
+            genesis_and_child_with(&mut block_store, &mut block_dag_storage, Some(vec![deploy]));
+        let dag = block_dag_storage
+            .get_representation()
+            .expect("dag representation");
+        dag.carrier_index
+            .write()
+            .set_watermark_if_absent(0)
+            .expect("certify");
+        let mut casper_snapshot = mk_casper_snapshot(dag);
+        assert!(block_store
+            .discard_stored(&genesis.block_hash)
+            .expect("discard"));
+
+        let result = Validate::repeat_deploy(&child, &mut casper_snapshot, &block_store, 50, None);
+        assert!(
+            is_undecidable_on(&result, &genesis.block_hash),
+            "{result:?}"
+        );
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn timestamp_defers_when_a_parent_body_is_gone() {
+    with_storage(|mut block_store, mut block_dag_storage| async move {
+        let (genesis, child) =
+            genesis_and_child_with(&mut block_store, &mut block_dag_storage, None);
+        assert!(block_store
+            .discard_stored(&genesis.block_hash)
+            .expect("discard"));
+
+        let result = Validate::timestamp(&child, &block_store);
+        assert!(
+            is_undecidable_on(&result, &genesis.block_hash),
+            "{result:?}"
+        );
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn justification_follows_defers_when_the_main_parent_body_is_gone() {
+    with_storage(|mut block_store, mut block_dag_storage| async move {
+        let (genesis, child) =
+            genesis_and_child_with(&mut block_store, &mut block_dag_storage, None);
+        assert!(block_store
+            .discard_stored(&genesis.block_hash)
+            .expect("discard"));
+
+        let result = Validate::justification_follows(&child, &block_store);
+        assert!(
+            is_undecidable_on(&result, &genesis.block_hash),
+            "{result:?}"
+        );
+    })
+    .await
+}
+
 /// Fast-path equivalence, fresh case: with the carrier index certified
 /// complete, a fresh sig's absence proof skips the ancestor scan and the
 /// verdict stays Valid — identical to the uncertified path.
@@ -1787,10 +1890,9 @@ async fn repeat_deploy_certified_index_engagement_skips_the_scan() {
 /// The scan reads each ancestor's body to test it for the deploy signature, and
 /// an ancestor the DAG knows about may not be in the block store — that is the
 /// normal shape after an LFS restore, which fills the DAG from the sync window.
-/// Killing the validator thread on that read turns a recoverable storage gap
-/// into a crash; it belongs in the same typed failure as the walk itself.
+/// The block is not judged: it defers on the unheld ancestor.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn repeat_deploy_validation_should_surface_an_unreadable_ancestor_body() {
+async fn repeat_deploy_validation_defers_on_an_unreadable_ancestor_body() {
     with_storage(|mut block_store, mut block_dag_storage| async move {
         let deploy = construct_deploy::basic_processed_deploy(0, None).unwrap();
         let genesis = create_genesis_block(
@@ -1852,8 +1954,8 @@ async fn repeat_deploy_validation_should_surface_an_unreadable_ancestor_body() {
 
         let result = Validate::repeat_deploy(&head, &mut casper_snapshot, &block_store, 50, None);
         assert!(
-            matches!(result, Either::Left(BlockError::BlockException(_))),
-            "an ancestor whose body is missing must be a typed failure, not a panic; got {:?}",
+            is_undecidable_on(&result, &ghost.block_hash),
+            "an ancestor whose body is missing defers the block; got {:?}",
             result
         );
     })
