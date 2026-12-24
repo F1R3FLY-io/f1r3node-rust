@@ -136,7 +136,7 @@ impl Compiler {
                         #[cfg(feature = "f1r3lang-ddl")]
                         let normalized =
                             super::theory_check::with_source(&preprocessed_source, || {
-                                super::theory_check::reading_ahead(&proc, || {
+                                super::theory_check::reading_ahead(&parser, &proc, || {
                                     Self::normalize_term(proc, normalizer_env, &parser)
                                 })
                             });

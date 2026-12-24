@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use models::rhoapi::Par;
 use rholang_parser::ast::AnnProc;
@@ -118,28 +120,53 @@ pub(super) fn branches<'ast>(
         rounds += 1;
         let parts: Vec<&[&AnnProc<'ast>]> = left.chunks(left.len().div_ceil(workers)).collect();
         let start = &free_map;
-        let (first, others) = std::thread::scope(|scope| {
-            let spawned: Vec<_> = parts[1..]
-                .iter()
-                .map(|part| {
-                    let state = &state;
-                    std::thread::Builder::new()
-                        .stack_size(threads::STACK)
-                        .spawn_scoped(scope, move || {
-                            let own = RholangParser::new();
-                            carried(state, || {
-                                in_turn(part, bound_map_chain, start.clone(), env, &own)
-                            })
-                        })
-                        .ok()
+        let state = &state;
+        let others: Vec<Mutex<Option<(Normalized, Effects)>>> =
+            parts[1..].iter().map(|_| Mutex::new(None)).collect();
+        let next = AtomicUsize::new(0);
+        let elsewhere = || loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(part) = parts.get(index + 1) else {
+                return;
+            };
+            let normalized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let own = RholangParser::new();
+                carried(state, || {
+                    in_turn(part, bound_map_chain, start.clone(), env, &own)
                 })
-                .collect();
-            let first = in_turn(parts[0], bound_map_chain, start.clone(), env, parser);
-            let others: Vec<_> = spawned
-                .into_iter()
-                .map(|handle| handle.and_then(|handle| handle.join().ok()))
-                .collect();
-            (first, others)
+            }));
+            if let Ok(normalized) = normalized {
+                *others[index]
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(normalized);
+            }
+        };
+        let mut first = None;
+        threads::share(
+            parts.len() - 1,
+            || {
+                first = Some(in_turn(
+                    parts[0],
+                    bound_map_chain,
+                    start.clone(),
+                    env,
+                    parser,
+                ));
+                if matches!(first, Some(Ok(_))) {
+                    elsewhere();
+                }
+            },
+            &elsewhere,
+        );
+        let Some(first) = first else {
+            return Err(InterpreterError::BugFoundError(
+                "the first branches of a par were not normalized".to_string(),
+            ));
+        };
+        let others = others.into_iter().map(|other| {
+            other
+                .into_inner()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
         });
         let (first, mut reached) = first?;
         normalized.extend(first);

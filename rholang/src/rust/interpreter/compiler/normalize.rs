@@ -127,7 +127,13 @@ pub(super) fn nesting() -> (usize, usize) {
 }
 
 pub(super) fn at_nesting<R>(carried: (usize, usize), f: impl FnOnce() -> R) -> R {
-    NESTING.with(|nesting| nesting.set(carried));
+    struct Restore((usize, usize));
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            NESTING.with(|nesting| nesting.set(self.0));
+        }
+    }
+    let _restore = Restore(NESTING.with(|nesting| nesting.replace(carried)));
     f()
 }
 
