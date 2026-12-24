@@ -117,7 +117,8 @@ struct OncePerDeploy {
 }
 
 impl OncePerDeploy {
-    fn over(inner: Arc<dyn TheoryLookup>) -> Arc<dyn TheoryLookup> {
+    fn over(inner: Arc<dyn TheoryLookup>) -> Arc<OncePerDeploy> {
+        #[allow(clippy::arc_with_non_send_sync)]
         Arc::new(OncePerDeploy {
             inner,
             theories: RefCell::default(),
@@ -220,6 +221,7 @@ pub fn conversion_base(table: RuleTable) -> ReflectionAllowance {
 
 thread_local! {
     static CONTEXT: RefCell<Option<TheoryContext>> = const { RefCell::new(None) };
+    static MEMO: RefCell<Option<Arc<OncePerDeploy>>> = const { RefCell::new(None) };
     static SOURCE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
     static TERM_VARIABLES: RefCell<Option<Vec<TermVariable>>> = const { RefCell::new(None) };
 }
@@ -280,19 +282,29 @@ fn term_variable(variable: TermVariable) {
 
 /// Run `f` with the theory check active (or, with `None`, inactive).
 pub fn within<R>(context: Option<TheoryContext>, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<Option<TheoryContext>>);
+    struct Restore(Option<(Option<TheoryContext>, Option<Arc<OncePerDeploy>>)>);
     impl Drop for Restore {
         fn drop(&mut self) {
-            if let Some(previous) = self.0.take() {
-                CONTEXT.with(|cell| cell.replace(previous));
+            if let Some((context, memo)) = self.0.take() {
+                CONTEXT.with(|cell| cell.replace(context));
+                MEMO.with(|cell| cell.replace(memo));
             }
         }
     }
+    let memo = context
+        .as_ref()
+        .map(|context| OncePerDeploy::over(context.lookup.clone()));
     let context = context.map(|context| TheoryContext {
-        lookup: OncePerDeploy::over(context.lookup),
+        lookup: match &memo {
+            Some(memo) => memo.clone(),
+            None => context.lookup,
+        },
         ..context
     });
-    let _restore = Restore(Some(CONTEXT.with(|cell| cell.replace(context))));
+    let _restore = Restore(Some((
+        CONTEXT.with(|cell| cell.replace(context)),
+        MEMO.with(|cell| cell.replace(memo)),
+    )));
     f()
 }
 
@@ -651,10 +663,17 @@ fn read_term(
     })
 }
 
-type ReadAhead = BTreeMap<usize, (SourceSpan, Result<Parsed, InterpreterError>)>;
+type Reading = (SourceSpan, Result<Parsed, InterpreterError>);
+
+#[derive(Default)]
+struct ReadAhead {
+    at: BTreeMap<usize, usize>,
+    readings: Vec<Mutex<Option<Reading>>>,
+}
 
 thread_local! {
-    static READ_AHEAD: RefCell<ReadAhead> = const { RefCell::new(BTreeMap::new()) };
+    static READ_AHEAD: RefCell<Option<Arc<ReadAhead>>> = const { RefCell::new(None) };
+    static TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn place(term: &ForeignTerm<'_>) -> usize {
@@ -665,20 +684,17 @@ fn read_ahead(
     term: &ForeignTerm<'_>,
     span: SourceSpan,
 ) -> Option<Result<Parsed, InterpreterError>> {
-    READ_AHEAD.with(|cell| {
-        let mut read = cell.borrow_mut();
-        match read.get(&place(term)) {
-            Some((at, _)) if *at == span => {
-                TAKEN.with(|taken| taken.set(taken.get() + 1));
-                read.remove(&place(term)).map(|(_, parsed)| parsed)
-            }
-            _ => None,
+    let read = READ_AHEAD.with(|cell| cell.borrow().clone())?;
+    let mut reading = read.readings[*read.at.get(&place(term))?]
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match reading.as_ref() {
+        Some((at, _)) if *at == span => {
+            TAKEN.with(|taken| taken.set(taken.get() + 1));
+            reading.take().map(|(_, parsed)| parsed)
         }
-    })
-}
-
-thread_local! {
-    static TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        _ => None,
+    }
 }
 
 pub fn terms_taken_from_readers() -> usize {
@@ -709,34 +725,10 @@ fn terms_of<'a>(root: &'a AnnProc<'a>) -> Vec<(&'a ForeignTerm<'a>, SourceSpan)>
     terms
 }
 
-const READER_STACK: usize = 8 * 1024 * 1024;
-const TERMS_FOR_A_READER: usize = 8;
-
-pub fn readers() -> usize {
-    READERS.with(|cell| cell.get()).unwrap_or_else(|| {
-        std::thread::available_parallelism()
-            .map(|cores| cores.get())
-            .unwrap_or(1)
-    })
-}
-
-thread_local! {
-    static READERS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-pub fn with_readers<R>(readers: usize, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<usize>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            READERS.with(|cell| cell.set(self.0));
-        }
-    }
-    let _restore = Restore(READERS.with(|cell| cell.replace(Some(readers))));
-    f()
-}
+pub use super::threads::{count as readers, with as with_readers};
 
 pub fn reading_ahead<'a, R>(root: &'a AnnProc<'a>, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<ReadAhead>);
+    struct Restore(Option<Option<Arc<ReadAhead>>>);
     impl Drop for Restore {
         fn drop(&mut self) {
             if let Some(previous) = self.0.take() {
@@ -749,7 +741,7 @@ pub fn reading_ahead<'a, R>(root: &'a AnnProc<'a>, f: impl FnOnce() -> R) -> R {
         return f();
     }
     let terms = terms_of(root);
-    let workers = readers().min(terms.len() / TERMS_FOR_A_READER);
+    let workers = readers().min(terms.len() / super::threads::each());
     if workers < 2 {
         return f();
     }
@@ -767,50 +759,203 @@ pub fn reading_ahead<'a, R>(root: &'a AnnProc<'a>, f: impl FnOnce() -> R) -> R {
         }
     }
     let per_byte = context.allowance_per_byte;
+    let read = ReadAhead {
+        at: terms
+            .iter()
+            .enumerate()
+            .map(|(index, (term, _))| (place(term), index))
+            .collect(),
+        readings: terms.iter().map(|_| Mutex::new(None)).collect(),
+    };
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let read_one = |index: usize| {
-        let (term, span) = terms[index];
+    let work = || loop {
+        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some((term, span)) = terms.get(index) else {
+            return;
+        };
         let (theory, order) = &looked[term.selector.name];
-        (
-            place(term),
-            (
-                span,
-                read_term(term, span, theory.clone(), || order.clone(), per_byte),
-            ),
-        )
+        let reading = read_term(term, *span, theory.clone(), || order.clone(), per_byte);
+        *read.readings[index]
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((*span, reading));
     };
-    let work = || {
-        let mut read = Vec::new();
-        loop {
-            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if index >= terms.len() {
-                return read;
-            }
-            read.push(read_one(index));
-        }
-    };
-    let read: Option<ReadAhead> = std::thread::scope(|scope| {
+    let all_joined = std::thread::scope(|scope| {
         let mut spawned = Vec::new();
         for _ in 1..workers {
             match std::thread::Builder::new()
-                .stack_size(READER_STACK)
+                .stack_size(super::threads::STACK)
                 .spawn_scoped(scope, work)
             {
                 Ok(handle) => spawned.push(handle),
                 Err(_) => break,
             }
         }
-        let mut all: ReadAhead = work().into_iter().collect();
-        for handle in spawned {
-            all.extend(handle.join().ok()?);
-        }
-        Some(all)
+        work();
+        spawned
+            .into_iter()
+            .fold(true, |joined, handle| handle.join().is_ok() && joined)
     });
-    let Some(read) = read else {
+    if !all_joined {
         return f();
-    };
-    let _restore = Restore(Some(READ_AHEAD.with(|cell| cell.replace(read))));
+    }
+    let _restore = Restore(Some(
+        READ_AHEAD.with(|cell| cell.replace(Some(Arc::new(read)))),
+    ));
     f()
+}
+
+// ---- what a thread that normalizes part of a par is given, and gives back ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Asked {
+    Theory,
+    SortOrder,
+    WhereParts,
+}
+
+struct Kept {
+    theories: BTreeMap<String, Looked<InstalledTheory>>,
+    orders: BTreeMap<String, Looked<SortOrder>>,
+    parts: BTreeMap<String, Result<Option<WhereParts>, String>>,
+}
+
+pub(super) struct Carried {
+    context: Option<(Arc<Kept>, ReflectionAllowance)>,
+    source: Option<Arc<str>>,
+    skeleton: bool,
+    read_ahead: Option<Arc<ReadAhead>>,
+}
+
+#[derive(Default)]
+pub(super) struct Effects {
+    charged: Vec<String>,
+    taken: usize,
+    not_kept: Vec<(Asked, String)>,
+}
+
+struct FromKept {
+    kept: Arc<Kept>,
+    not_kept: std::rc::Rc<RefCell<Vec<(Asked, String)>>>,
+}
+
+impl FromKept {
+    fn find<T: Clone>(
+        &self,
+        asked: Asked,
+        kept: &BTreeMap<String, Result<Option<T>, String>>,
+        name: &str,
+    ) -> Result<Option<T>, String> {
+        match kept.get(name) {
+            Some(found) => found.clone(),
+            None => {
+                self.not_kept.borrow_mut().push((asked, name.to_string()));
+                Err("not read before the par was divided".to_string())
+            }
+        }
+    }
+}
+
+impl TheoryLookup for FromKept {
+    fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
+        self.find(Asked::Theory, &self.kept.theories, name)
+    }
+
+    fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String> {
+        self.find(Asked::SortOrder, &self.kept.orders, name)
+    }
+
+    fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
+        self.find(Asked::WhereParts, &self.kept.parts, name)
+    }
+}
+
+pub(super) fn carry() -> Option<Carried> {
+    let collecting = TERM_VARIABLES.with(|cell| cell.borrow().is_some())
+        || MUST_BE_EQUAL.with(|cell| cell.borrow().is_some());
+    if collecting {
+        return None;
+    }
+    let context = match CONTEXT.with(|cell| cell.borrow().clone()) {
+        Some(context) => {
+            let memo = MEMO.with(|cell| cell.borrow().clone())?;
+            let kept = Kept {
+                theories: memo.theories.borrow().clone(),
+                orders: memo.orders.borrow().clone(),
+                parts: memo.parts.borrow().clone(),
+            };
+            Some((Arc::new(kept), context.allowance_per_byte))
+        }
+        None => None,
+    };
+    Some(Carried {
+        context,
+        source: source(),
+        skeleton: in_skeleton(),
+        read_ahead: READ_AHEAD.with(|cell| cell.borrow().clone()),
+    })
+}
+
+pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effects) {
+    let charged = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let not_kept = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let context = carried.context.as_ref().map(|(kept, allowance_per_byte)| {
+        let bodies = charged.clone();
+        #[allow(clippy::arc_with_non_send_sync)]
+        let lookup: Arc<dyn TheoryLookup> = Arc::new(FromKept {
+            kept: kept.clone(),
+            not_kept: not_kept.clone(),
+        });
+        TheoryContext {
+            lookup,
+            charge: Arc::new(move |body: &str| {
+                bodies.borrow_mut().push(body.to_string());
+                Ok(())
+            }),
+            allowance_per_byte: *allowance_per_byte,
+        }
+    });
+    CONTEXT.with(|cell| cell.replace(context));
+    SOURCE.with(|cell| cell.replace(carried.source.clone()));
+    SKELETON.with(|cell| cell.set(carried.skeleton));
+    READ_AHEAD.with(|cell| cell.replace(carried.read_ahead.clone()));
+    let result = f();
+    CONTEXT.with(|cell| cell.replace(None));
+    let effects = Effects {
+        charged: charged.take(),
+        taken: terms_taken_from_readers(),
+        not_kept: not_kept.take(),
+    };
+    (result, effects)
+}
+
+impl Effects {
+    pub(super) fn asked_for_what_was_not_kept(&self) -> bool {
+        !self.not_kept.is_empty()
+    }
+
+    pub(super) fn keep_what_was_asked_for(&self) {
+        let Some(context) = CONTEXT.with(|cell| cell.borrow().clone()) else {
+            return;
+        };
+        for (asked, name) in &self.not_kept {
+            match asked {
+                Asked::Theory => drop(context.lookup.theory(name)),
+                Asked::SortOrder => drop(context.lookup.sort_order(name)),
+                Asked::WhereParts => drop(context.lookup.where_parts(name)),
+            }
+        }
+    }
+
+    pub(super) fn apply(self) -> Result<(), InterpreterError> {
+        TAKEN.with(|taken| taken.set(taken.get() + self.taken));
+        if self.charged.is_empty() {
+            return Ok(());
+        }
+        let context = current();
+        self.charged
+            .iter()
+            .try_for_each(|body| (context.charge)(body))
+    }
 }
 
 /// The stored form of a term in use.

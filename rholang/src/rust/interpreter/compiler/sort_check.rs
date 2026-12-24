@@ -184,7 +184,7 @@ fn not_a_rho_term(channel: &str, theory: &str, name: &str, at: SourceSpan) -> In
     )
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Notes {
     pub term_holes: Vec<TermHole>,
     pub rho_uses: Vec<RhoUse>,
@@ -220,6 +220,31 @@ fn noting<'a>(proc: &AnnProc<'a>, defer: bool) -> Result<Notes, InterpreterError
 
 thread_local! {
     static NOTES: std::cell::RefCell<Notes> = std::cell::RefCell::new(Notes::default());
+    static SETTLED: std::cell::RefCell<Option<Vec<SourceSpan>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn carry_notes() -> Notes {
+    NOTES.with(|cell| cell.borrow().clone())
+}
+
+pub(super) fn with_carried_notes<R>(notes: Notes, f: impl FnOnce() -> R) -> (R, Vec<SourceSpan>) {
+    NOTES.with(|cell| cell.replace(notes));
+    SETTLED.with(|cell| cell.replace(Some(Vec::new())));
+    let result = f();
+    let settled = SETTLED.with(|cell| cell.take()).unwrap_or_default();
+    (result, settled)
+}
+
+pub(super) fn settle_carried(holes: &[SourceSpan]) {
+    if holes.is_empty() {
+        return;
+    }
+    NOTES.with(|cell| {
+        cell.borrow_mut()
+            .rho_uses
+            .retain(|used| !holes.contains(&used.hole))
+    })
 }
 
 pub fn with_notes<R>(
@@ -247,6 +272,11 @@ pub fn settle_rho_uses(
     hole: SourceSpan,
     mut verdict: impl FnMut(&RhoUse) -> Result<(), InterpreterError>,
 ) -> Result<(), InterpreterError> {
+    SETTLED.with(|cell| {
+        if let Some(settled) = cell.borrow_mut().as_mut() {
+            settled.push(hole);
+        }
+    });
     let settled: Vec<RhoUse> = NOTES.with(|cell| {
         let mut notes = cell.borrow_mut();
         let (settled, kept) = std::mem::take(&mut notes.rho_uses)

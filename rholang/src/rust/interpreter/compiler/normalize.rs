@@ -122,6 +122,15 @@ impl Drop for Frame {
     }
 }
 
+pub(super) fn nesting() -> (usize, usize) {
+    NESTING.with(|nesting| nesting.get())
+}
+
+pub(super) fn at_nesting<R>(carried: (usize, usize), f: impl FnOnce() -> R) -> R {
+    NESTING.with(|nesting| nesting.set(carried));
+    f()
+}
+
 fn normalize_at_level<'ast>(
     proc: &AnnProc<'ast>,
     input: ProcVisitInputs,

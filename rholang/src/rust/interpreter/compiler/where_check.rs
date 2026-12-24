@@ -38,6 +38,10 @@ pub fn with_lowered<R>(condition: &AnnProc<'_>, lowered: Par, f: impl FnOnce() -
     f()
 }
 
+pub(super) fn a_condition_is_lowered() -> bool {
+    LOWERED.with(|cell| cell.borrow().is_some())
+}
+
 pub fn lowered_for(proc: &AnnProc<'_>) -> Option<Par> {
     LOWERED.with(|cell| match cell.borrow().as_ref() {
         Some((at, lowered)) if *at == address(proc) => Some(lowered.clone()),

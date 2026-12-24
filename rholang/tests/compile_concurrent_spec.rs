@@ -1,14 +1,19 @@
 #![cfg(feature = "f1r3lang-ddl")]
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use models::rhoapi::Par;
+use crypto::rust::public_key::PublicKey;
+use models::rhoapi::g_unforgeable::UnfInstance;
+use models::rhoapi::{GDeployerId, GUnforgeable, Par, SealOrigin};
 use prost::Message;
+use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::compiler::theory_check::{
     self, TheoryContext, TheoryLookup, CONVERSION_ALLOWANCE_PER_BYTE,
 };
+use rholang::rust::interpreter::compiler::threads;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::f1r3lang_ddl::{
     elaborate_theory, install_theory, theory_install_outcome, InstalledTheory,
@@ -66,6 +71,40 @@ fn compile(source: &str) -> Compiled {
 }
 
 fn compile_paying(source: &str, bodies_paid: usize) -> Compiled {
+    compile_as(source, bodies_paid, false)
+}
+
+const ALICE: [u8; 65] = [4; 65];
+
+fn deployer() -> HashMap<String, Par> {
+    let id = Par::default().with_unforgeables(vec![GUnforgeable {
+        unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId {
+            public_key: ALICE.to_vec(),
+        })),
+    }]);
+    HashMap::from([("rho:system:deployerId".to_string(), id)])
+}
+
+fn origin() -> SealOrigin {
+    SealOrigin {
+        envelope: vec![1; 4],
+        signers: vec![WalletOwner::from_public_key(&PublicKey::from_bytes(&ALICE))
+            .expect("the key is a key")
+            .canonical_bytes()],
+        phlo_price: 5,
+        phlo_limit: 50_000,
+    }
+}
+
+fn to_adt(source: &str, elaborated: bool) -> Result<Par, InterpreterError> {
+    if elaborated {
+        Compiler::source_to_adt_elaborated(source, deployer(), origin())
+    } else {
+        Compiler::source_to_adt(source)
+    }
+}
+
+fn compile_as(source: &str, bodies_paid: usize, elaborated: bool) -> Compiled {
     let language = elaborate_theory(SYSTEM_F).expect("SystemF elaborates");
     let theory = Arc::new(install_theory(&language).expect("SystemF installs"));
     let stored = theory_install_outcome("SystemF", SYSTEM_F.as_bytes()).expect("SystemF stores");
@@ -90,7 +129,7 @@ fn compile_paying(source: &str, bodies_paid: usize) -> Compiled {
             }),
             allowance_per_byte: CONVERSION_ALLOWANCE_PER_BYTE,
         }),
-        || Compiler::source_to_adt(source),
+        || to_adt(source, elaborated),
     );
     let charged = charged.lock().expect("no test panics").clone();
     Compiled {
@@ -135,9 +174,15 @@ fn a_theory_that_is_not_installed_is_asked_for_once() {
 }
 
 fn both(source: &str, bodies_paid: usize) -> (Compiled, usize) {
-    let serial = theory_check::with_readers(1, || compile_paying(source, bodies_paid));
+    both_as(source, bodies_paid, false)
+}
+
+fn both_as(source: &str, bodies_paid: usize, elaborated: bool) -> (Compiled, usize) {
+    let serial = threads::with(1, || compile_as(source, bodies_paid, elaborated));
     let before = theory_check::terms_taken_from_readers();
-    let concurrent = theory_check::with_readers(4, || compile_paying(source, bodies_paid));
+    let concurrent = threads::with(4, || {
+        threads::with_each(2, || compile_as(source, bodies_paid, elaborated))
+    });
     let taken = theory_check::terms_taken_from_readers() - before;
     assert_eq!(concurrent.result, serial.result);
     assert_eq!(concurrent.charged, serial.charged);
@@ -234,4 +279,149 @@ fn a_deploy_that_cannot_pay_for_a_body_stops_at_the_body_a_single_reader_stops_a
         .result
         .expect_err("the spoiled term is refused")
         .contains("does not parse"));
+}
+
+fn cells(width: usize, shared: bool, guard: &str) -> String {
+    let send = "s!(SystemF:Term`(lam x. x) (k y)`)";
+    let receive = format!("for (@SystemF:Term`${{c}}` <- s{guard}) {{ Nil }}");
+    if shared {
+        let all = (0..width)
+            .map(|_| send)
+            .chain((0..width).map(|_| receive.as_str()))
+            .collect::<Vec<_>>()
+            .join(" |\n");
+        format!("new s : SystemF in {{\n{all}\n}}")
+    } else {
+        (0..width)
+            .map(|_| format!("new s : SystemF in {{ {send} | {receive} }}"))
+            .collect::<Vec<_>>()
+            .join(" |\n")
+    }
+}
+
+#[test]
+fn the_branches_of_a_wide_par_normalized_on_several_threads_give_the_bytes_one_thread_gives() {
+    for elaborated in [false, true] {
+        for shared in [false, true] {
+            for guard in ["", " where true"] {
+                for width in [8, 64, 257] {
+                    let source = cells(width, shared, guard);
+                    let before = threads::branches_normalized_on_other_threads();
+                    let (compiled, _) = both_as(&source, usize::MAX, elaborated);
+                    let elsewhere = threads::branches_normalized_on_other_threads() - before;
+                    assert!(compiled.result.is_ok(), "{:?}", compiled.result);
+                    assert_eq!(compiled.charged.len(), 2 * width);
+                    assert!(elsewhere >= width / 2, "{elsewhere} of {width}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_refusal_or_an_unpaid_body_in_a_wide_par_is_the_one_a_single_thread_reports() {
+    for elaborated in [false, true] {
+        for (spoiled, paid) in [
+            (5, usize::MAX),
+            (100, usize::MAX),
+            (255, usize::MAX),
+            (100, 99),
+            (100, 150),
+            (100, 300),
+            (300, 20),
+        ] {
+            let mut branches: Vec<String> = (0..256)
+                .map(|index| {
+                    format!(
+                        "new s : SystemF in {{ s!(SystemF:Term`{}`) | for (@SystemF:Term`${{c}}` \
+                         <- s) {{ Nil }} }}",
+                        BODIES[index % BODIES.len()]
+                    )
+                })
+                .collect();
+            if spoiled < branches.len() {
+                branches[spoiled] = "new s : SystemF in { s!(SystemF:Term`k )`) }".to_string();
+                branches[spoiled + 9 * (255 - spoiled) / 10] =
+                    "new s : SystemF.Kind in { Nil }".to_string();
+            }
+            let (compiled, _) = both_as(&branches.join(" |\n"), paid, elaborated);
+            assert!(compiled.result.is_err());
+        }
+    }
+}
+
+#[test]
+fn a_par_4096_wide_under_elaboration_compiles_on_a_2_mib_stack() {
+    let source = (0..4096)
+        .map(|_| "new s in { s!(7) | for (@c <- s) { Nil } }")
+        .collect::<Vec<_>>()
+        .join(" |\n");
+    let compiled = std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || {
+            let serial = threads::with(1, || to_adt(&source, true)).map(|par| par.encode_to_vec());
+            let concurrent =
+                threads::with(4, || to_adt(&source, true)).map(|par| par.encode_to_vec());
+            (serial.is_ok(), serial.ok() == concurrent.ok())
+        })
+        .expect("a thread starts")
+        .join()
+        .expect("the compile does not overflow its stack");
+    assert_eq!(compiled, (true, true));
+}
+
+fn sources_under(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if name != "target" && name != ".git" && name != "node_modules" {
+                sources_under(&path, found);
+            }
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "rho" || extension == "rhox")
+        {
+            found.push(path);
+        }
+    }
+}
+
+#[test]
+fn every_rholang_source_of_the_repository_compiles_to_the_same_bytes_on_several_threads() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the package is in the repository");
+    let mut sources = Vec::new();
+    sources_under(root, &mut sources);
+    sources.sort();
+    assert!(sources.len() >= 200, "{}", sources.len());
+    let bytes = |compile: &dyn Fn() -> Result<Par, InterpreterError>| match std::panic::catch_unwind(
+        std::panic::AssertUnwindSafe(compile),
+    ) {
+        Ok(compiled) => compiled
+            .map(|par| par.encode_to_vec())
+            .map_err(|error| format!("{error:?}")),
+        Err(_) => Err("the compiler panics".to_string()),
+    };
+    let before = threads::branches_normalized_on_other_threads();
+    let mut compiled = 0;
+    for path in &sources {
+        let Ok(source) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        for elaborated in [false, true] {
+            let serial = bytes(&|| threads::with(1, || to_adt(&source, elaborated)));
+            let concurrent = bytes(&|| {
+                threads::with(4, || threads::with_each(1, || to_adt(&source, elaborated)))
+            });
+            assert_eq!(concurrent, serial, "{}", path.display());
+            compiled += usize::from(serial.is_ok());
+        }
+    }
+    assert!(compiled >= 200, "{compiled}");
+    assert!(threads::branches_normalized_on_other_threads() - before >= 200);
 }

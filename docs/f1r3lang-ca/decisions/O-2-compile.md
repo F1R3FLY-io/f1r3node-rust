@@ -85,3 +85,116 @@ with one reader and with four and compared: the compiled bytes of 16, 64
 and 200 mixed terms (sends, receive patterns, patterns with holes, `let`);
 four pairs of failing terms; a deploy that can pay for 0, 1, 17, 50 and 51
 bodies of 64 with a failing term after the fiftieth.
+
+## 3. The branches of a par normalized on several threads
+
+`compiler/concurrent.rs`, called by `normalize_p_par` for the flattened
+list of a par's branches. The list is cut into as many runs of neighbouring
+branches as there are threads. The first run is normalized on the compiling
+thread, with the compile's own state. Each other run is normalized on a
+thread of its own. The runs are then taken in the order written.
+
+### Why the result is the serial compiler's
+
+- **A branch does not see its neighbours, except through the free map.**
+  The serial loop hands each branch the free map the branch before it
+  returned. Every run starts from the free map the par was given. A run's
+  result is used only if every run before it returned that same free map
+  unchanged, which is what a par in a process position does. If one did
+  not, the runs after it are normalized again from the right free map.
+- **Charges are kept and made in order.** A thread that is not the
+  compiling thread does not touch the deploy's phlo. It records the bodies
+  it would charge for. When its run's turn comes, the compiling thread
+  makes those charges, in the order recorded, before it looks at the run's
+  result. The first charge the deploy cannot pay is the refusal, and
+  nothing after it is charged, as in the serial compiler. A run that ends
+  in a refusal has its charges made first, so a deploy that could not pay
+  for a body before the refused term gets the phlo refusal.
+- **The first refusal in the order written is the refusal.** The first run
+  is the serial compiler. Each later run is looked at only after every run
+  before it was accepted.
+- **Sort-check notes.** A thread gets a copy of the notes. It records which
+  holes it settled; the compiling thread settles the same holes in its own
+  notes when the run's turn comes. A hole is settled by the receive that
+  binds it, so two runs never settle the same hole.
+- **Nesting.** A thread starts at the nesting level and the count of open
+  normalizer calls the par was reached at.
+- **Theories.** A thread reads theories only from what the deploy's memo
+  held when the par was divided. If a branch asks for something the memo
+  did not hold, the run is not used: the compiling thread makes those
+  lookups, and the runs from that one on are normalized again. Four rounds
+  at most, then the rest is normalized on the compiling thread.
+- **Tree nodes.** The normalizer builds nodes in the parser's arena, which
+  is not shared between threads. A thread has an arena of its own for the
+  nodes it builds, and reads the nodes of the program's tree.
+- **Readings of part 2** are shared: each is behind its own lock and is
+  taken once, by whichever thread reaches the term.
+
+### When a par is not divided
+
+Under 16 branches (8 for each thread). In a pattern (the bound-map chain is
+below the top). While the variables or equalities of a receive's patterns
+are being collected, or a where-condition's lowered form is in place: the
+collections are in the order written and a par there is a pattern, not a
+process. Inside a thread that is already normalizing a run.
+
+### What the threads cost a deploy that cannot pay
+
+As in part 2: the work is done before the charge. It is bounded by one
+normalization of the program, whose parse the deploy has paid for.
+
+### Recursion as deep as the par is wide
+
+It was not in the normalizer: `normalize_p_par` already flattened the par.
+It was in `elaborate::seal`, which called itself on the left branch of
+each par node, and a par written `a | b | c | ...` leans left, one node
+for each branch. `seal` now walks the left spine in a loop and rebuilds the
+same nodes with the same spans in the same order. A debug build compiled a
+par 1,024 wide under elaboration only with more than 8 MiB of stack; it
+now compiles one 4,096 wide on 2 MiB (pinned).
+
+### Threads
+
+`compiler/threads.rs`. `threads::count()` is the machine's cores unless
+`threads::with(n, ..)` sets it for a compile; `with(1, ..)` is the serial
+compiler, branch for branch and term for term. `threads::with_each` sets
+how many terms or branches a thread must have (8). Threads are scoped,
+have an 8 MiB stack, and are joined before the par returns. A thread that
+cannot be started, or that panics, is not used: its run is normalized on
+the compiling thread.
+
+To escalate, not decided here: a node that compiles several deploys at
+once starts up to `cores` threads for each of them. There is no bound over
+the process.
+
+### Pinned
+
+`rholang/tests/compile_concurrent_spec.rs`, each compile made with one
+thread and with four and compared byte for byte:
+
+- cells of the shape of T-1's (distinct channels and one shared channel,
+  with and without `where true`, 8, 64 and 257 wide), with and without
+  elaboration; at least half of the branches are normalized off the
+  compiling thread;
+- a par 256 wide with a term that does not parse and, later, a typed
+  channel of a type the theory has not, and a deploy that can pay for
+  0 to 300 bodies: the refusal is the one thread's refusal and the bodies
+  charged are the same;
+- every `.rho` and `.rhox` file of the repository (208), with and without
+  elaboration, with one branch for each thread;
+- a par 4,096 wide under elaboration on a 2 MiB stack.
+
+### Run with every par divided
+
+Not committed: with `threads::each` at 1 and at least three threads, so
+that every par of two branches or more is divided and every deploy of two
+terms or more is read ahead, the whole rholang suite with `f1r3lang-ddl`:
+3,121 pass, 0 fail, 72 ignored.
+
+### For the harness
+
+`bench_par_scaling --stages` calls the compiler's steps one at a time. To
+measure part 2 it has to call `theory_check::reading_ahead(&proc, ..)`
+around `normalize_ann_proc`, as `compiler.rs` does. Part 3 is inside
+`normalize_ann_proc`. Its lookup probe now counts one call for each theory
+and each kind of answer.
