@@ -4,15 +4,17 @@ use std::sync::Arc;
 use crypto::rust::hash::blake2b256::Blake2b256;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GPrivate, GUnforgeable, ListParWithRandom, Par};
+use num_bigint::BigUint;
 use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::trace::event::Produce;
 
+use super::amount::{amount_par, stored_amount};
 use super::kind::TokenKind;
 use super::ops::{CellStore, RevStacks};
 use super::owner::WalletOwner;
 use super::reserve::reservation;
 use super::{RevAmount, RevStackError};
-use crate::rust::interpreter::rho_type::{RhoByteArray, RhoList, RhoNumber, RhoString};
+use crate::rust::interpreter::rho_type::{RhoByteArray, RhoList, RhoString};
 
 pub const JOURNAL_DOMAIN: &[u8] = b"f1r3fly/rev-stack/journal/v1";
 pub const JOURNAL_MARKER_DOMAIN: &[u8] = b"f1r3fly/rev-stack/journal-marker/v1";
@@ -115,7 +117,7 @@ impl JournalEntry {
     pub fn is_mint(&self) -> bool { self.from == Source::Mint }
 
     pub fn check(&self) -> Result<(), RevStackError> {
-        if self.amount == 0 || self.amount > super::MAX_AMOUNT {
+        if self.amount.is_zero() {
             return Err(RevStackError::InvalidAmount(self.amount));
         }
         if self.is_mint() && self.kind.is_rev() {
@@ -198,7 +200,7 @@ pub fn record(store: &dyn CellStore, entry: &JournalEntry) -> Result<(), RevStac
         }
     }
     items.push(RhoByteArray::create_par(entry.to.canonical_bytes()));
-    items.push(RhoNumber::create_par(entry.amount as i64));
+    items.push(amount_par(entry.amount));
     let pars = vec![RhoList::create_par(items)];
     store.put_datum(&ch, datum(&ch, pars));
     Ok(())
@@ -244,14 +246,14 @@ pub fn entries(store: &dyn CellStore) -> Result<Vec<JournalEntry>, RevStackError
         let kind = RhoByteArray::unapply(kind)
             .and_then(TokenKind::from_name)
             .ok_or_else(malformed)?;
-        let amount = RhoNumber::unapply(amount)
-            .filter(|a| *a > 0)
+        let amount = stored_amount(amount)
+            .filter(|a| !a.is_zero())
             .ok_or_else(malformed)?;
         let entry = JournalEntry {
             kind,
             from,
             to: owner(to)?,
-            amount: amount as RevAmount,
+            amount,
         };
         entry.check().map_err(|_| malformed())?;
         out.push(entry);
@@ -265,8 +267,8 @@ pub fn net(
     kind: &TokenKind,
     owner: &WalletOwner,
 ) -> Result<(RevAmount, RevAmount), RevStackError> {
-    let mut debits: RevAmount = 0;
-    let mut credits: RevAmount = 0;
+    let mut debits = RevAmount::ZERO;
+    let mut credits = RevAmount::ZERO;
     for e in entries(store)?.into_iter().filter(|e| &e.kind == kind) {
         if e.from.payer() == Some(owner) {
             debits = debits.saturating_add(e.amount);
@@ -321,13 +323,10 @@ pub fn journaled_transfers(
     from: &WalletOwner,
     payees: &[(WalletOwner, RevAmount)],
 ) -> Result<(), RevStackError> {
-    let total = payees
-        .iter()
-        .try_fold(0 as RevAmount, |sum, (_, amount)| sum.checked_add(*amount))
-        .filter(|total| *total <= super::MAX_AMOUNT)
+    let total = RevAmount::checked_sum(payees.iter().map(|(_, amount)| *amount))
         .ok_or(RevStackError::InvalidAmount(RevAmount::MAX))?;
-    if payees.iter().any(|(_, amount)| *amount == 0) {
-        return Err(RevStackError::InvalidAmount(0));
+    if payees.iter().any(|(_, amount)| amount.is_zero()) {
+        return Err(RevStackError::InvalidAmount(RevAmount::ZERO));
     }
     spendable(balance, held, total)?;
     for (to, amount) in payees.iter().filter(|(to, _)| to != from) {
@@ -343,36 +342,36 @@ pub fn visible_balance(balance: RevAmount, visible: RevAmount) -> RevAmount {
     balance.saturating_sub(visible)
 }
 
-type Totals = BTreeMap<(Vec<u8>, Vec<u8>), (TokenKind, WalletOwner, u128, u128)>;
+type Totals = BTreeMap<(Vec<u8>, Vec<u8>), (TokenKind, WalletOwner, BigUint, BigUint)>;
 
 fn totals_of<'a>(
     totals: &'a mut Totals,
     kind: &TokenKind,
     owner: &WalletOwner,
-) -> &'a mut (TokenKind, WalletOwner, u128, u128) {
+) -> &'a mut (TokenKind, WalletOwner, BigUint, BigUint) {
     totals
         .entry((kind.name().to_vec(), owner.canonical_bytes()))
-        .or_insert_with(|| (kind.clone(), owner.clone(), 0, 0))
+        .or_insert_with(|| (kind.clone(), owner.clone(), BigUint::ZERO, BigUint::ZERO))
 }
 
 pub fn journal_overdrawn(store: Arc<dyn CellStore>) -> Result<bool, RevStackError> {
     let mut totals = Totals::new();
     for e in entries(store.as_ref())? {
         if let Some(from) = e.from.payer() {
-            totals_of(&mut totals, &e.kind, from).2 += e.amount as u128;
+            totals_of(&mut totals, &e.kind, from).2 += e.amount.to_biguint();
         }
-        totals_of(&mut totals, &e.kind, &e.to).3 += e.amount as u128;
+        totals_of(&mut totals, &e.kind, &e.to).3 += e.amount.to_biguint();
     }
     let stacks = RevStacks::new(store.clone());
     for (kind, owner, debits, credits) in totals.into_values() {
-        if debits == 0 {
+        if debits == BigUint::ZERO {
             continue;
         }
-        let balance = stacks.of_kind(&kind).balance(&owner)? as u128;
+        let balance = stacks.of_kind(&kind).balance(&owner)?.to_biguint();
         let held = if kind.is_rev() {
-            reservation(store.as_ref(), &owner)?.held as u128
+            reservation(store.as_ref(), &owner)?.held.to_biguint()
         } else {
-            0
+            BigUint::ZERO
         };
         if balance + credits < debits + held {
             return Ok(true);

@@ -125,6 +125,7 @@ impl Genesis {
         let mut vault_deploys = Vec::new();
         if resource_policy.is_some() {
             let lines = genesis_lines(vaults).expect("wallets.txt is checked before genesis");
+            vault_deploys.push(standard_deploys::rev_amounts_generator(timestamp, shard_id));
             let batches: Vec<_> = lines.chunks(BATCH_SIZE).collect();
             for (idx, batch) in batches.iter().enumerate() {
                 vault_deploys.push(standard_deploys::rev_stacks_generator(

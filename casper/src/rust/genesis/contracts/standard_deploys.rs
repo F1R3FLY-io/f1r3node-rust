@@ -12,6 +12,9 @@ use models::rust::casper::protocol::casper_message::DeployData;
 use rholang::rust::build::compile_rholang_source::{
     CompiledRholangSource, CompiledRholangTemplate,
 };
+use rholang::rust::interpreter::accounting::rev_stack::amount::amount_literal;
+use rholang::rust::interpreter::accounting::rev_stack::rules::WIDE_AMOUNT_BITS;
+use rholang::rust::interpreter::accounting::rev_stack::RevAmount;
 
 use super::proof_of_stake::ProofOfStake;
 use super::vault::Vault;
@@ -340,7 +343,7 @@ pub fn pos_v6_generator(pos: &ProofOfStake, shard_id: &str) -> Signed<DeployData
             ("maximumBond", &pos.maximum_bond.to_string()),
             (
                 "initialBonds",
-                &ProofOfStake::initial_bonds_with_suffix(&pos.validators, ""),
+                &ProofOfStake::initial_bonds(&pos.validators),
             ),
             ("epochLength", &pos.epoch_length.to_string()),
             ("quarantineLength", &pos.quarantine_length.to_string()),
@@ -422,14 +425,31 @@ pub fn vaults_generator(
     )
 }
 
+pub fn rev_amounts_generator(timestamp: i64, shard_id: &str) -> Signed<DeployData> {
+    let code = format!(
+        "new revGenesis(`rho:rev:genesis`), ret in {{ revGenesis!(\"amounts\", {WIDE_AMOUNT_BITS}, *ret) }}"
+    );
+    to_deploy(
+        CompiledRholangSource::new(
+            code,
+            HashMap::new(),
+            "<synthetic rev amounts generator>".to_string(),
+        )
+        .expect("Failed to compile the REV amounts generator"),
+        VAULTS_GENERATOR_PK,
+        timestamp,
+        shard_id,
+    )
+}
+
 pub fn rev_stacks_generator(
-    lines: &[(String, u64)],
+    lines: &[(String, RevAmount)],
     timestamp: i64,
     shard_id: &str,
 ) -> Signed<DeployData> {
     let list = lines
         .iter()
-        .map(|(address, amount)| format!("(\"{address}\", {amount})"))
+        .map(|(address, amount)| format!("(\"{address}\", {})", amount_literal(*amount)))
         .collect::<Vec<_>>()
         .join(", ");
     let code = format!(
@@ -461,7 +481,8 @@ pub fn rev_bonds_generator(
             format!(
                 "(\"{}\".hexToBytes(), {})",
                 hex::encode(&v.pk.bytes),
-                v.stake
+                RevAmount::from_bigint(v.stake.as_bigint())
+                    .map_or_else(|| format!("{}n", v.stake), amount_literal)
             )
         })
         .collect::<Vec<_>>()
