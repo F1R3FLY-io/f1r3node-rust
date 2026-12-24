@@ -146,6 +146,11 @@ esac
 SH
 cat >"$TMP/bin/curl" <<'SH'
 #!/usr/bin/env bash
+if [ "${FAKE_V6_AUDIT:-0}" = 1 ]; then
+	printf '%s\n' 'v6_conservation_audit_runs_total 9' 'v6_conservation_audit_failures_total 2'
+else
+	printf '%s\n' 'v7_conservation_audit_runs 3'
+fi
 cat <<'METRICS'
 replay_cache_entries{source="casper"} 12
 replay_cache_retained_bytes{source="casper"} 1048576
@@ -158,7 +163,12 @@ v7_envelope_time_sum{source="casper",phase="replay"} 0.0006
 v7_envelope_time_count{source="casper",phase="replay"} 10
 accounting_seal_attribution_time_sum{source="casper",phase="play"} 0.0001
 accounting_seal_attribution_time_count{source="casper",phase="play"} 20
-v6_conservation_audit_runs 3
+rspace_comm_start_micros 1798000000123456
+rspace_comm_cpu_seconds 2.5
+rspace_comm_wall_seconds 10
+rspace_comm_events{phase="execution",cpu="2"} 15
+rspace_comm_events{cpu="3",phase="execution"} 5
+rspace_comm_events{phase="replay",cpu="3"} 4
 METRICS
 SH
 chmod +x "$TMP/bin/poetry" "$TMP/bin/docker" "$TMP/bin/curl"
@@ -169,6 +179,7 @@ PATH="$TMP/bin:$PATH" \
 	FAKE_DATA_DIR="$TMP/system-integration/integration-tests/data" \
 	FAKE_ARCHIVE_DIR="$TMP/system-integration/integration-tests/log-archive" \
 	SOAK_DURATION_SECONDS=120 \
+	SOAK_COMM_THROUGHPUT=1 \
 	SYSTEM_INTEGRATION_DIR="$TMP/system-integration" \
 	SOAK_OUTPUT_DIR="$TMP/output" \
 	SOAK_RSS_CEILING_MB=0 \
@@ -195,6 +206,7 @@ for _ in $(seq 1 20); do
 	[ -s "$TMP/output/iteration-00001-docker/resource-timeseries.csv" ] &&
 		[ -s "$TMP/output/iteration-00001-docker/resource-percore-timeseries.csv" ] &&
 		[ -s "$TMP/output/iteration-00001-docker/node-metrics-timeseries.csv" ] &&
+		[ -s "$TMP/output/iteration-00001-docker/comm-validator1-1798000000123456.json" ] &&
 		grep -q 'test.validator1.*12.*1048576.*2.*2.*7' \
 			"$TMP/output/iteration-00001-docker/node-memory-timeseries.tsv" 2>/dev/null && break
 	sleep 0.25
@@ -239,6 +251,8 @@ jq -e '
   and .rss_peak_mb == 768
   and .cpu_peak_pct == 30
   and .cpu_peak_core_grid_pct == {"validator1": {"0": 7.5, "1": 42}, "validator2": {"all": 20}}
+  and .comm_throughput.validator1.execution == {events:20,per_cpu:{"2":15,"3":5},events_per_second:2,events_per_cpu_second:8}
+  and .comm_throughput.validator1.replay.events == 4
   and .iteration_metrics[0].exit_code == 1
   and .iteration_metrics[0].rss_peak_mb == 768
   and .iteration_metrics[0].finalization_latency == {p50_ms: 85100, p95_ms: 120600, p99_ms: 133300, samples: 2}
@@ -293,6 +307,7 @@ PATH="$TMP/bin:$PATH" \
 	FAKE_DATA_DIR="$TMP/si2/integration-tests/data" \
 	FAKE_ARCHIVE_DIR="$TMP/si2/integration-tests/.subprocess-data" \
 	FAKE_EMIT_SOAK_METRIC=true \
+	FAKE_V6_AUDIT=1 \
 	FAKE_CURRENT_FINALITY_FORMAT=true \
 	SOAK_DURATION_SECONDS=6 \
 	SYSTEM_INTEGRATION_DIR="$TMP/si2" \
@@ -361,6 +376,9 @@ jq -e '
   and .rss_peak_mb == 768
   and .cpu_peak_pct == 30
   and .cpu_peak_core_grid_pct == {"validator1": {"0": 7.5, "1": 42}, "validator2": {"all": 20}}
+  and .comm_throughput == null
+  and .tracked_metrics.ca_conservation_audit_runs.max == 9
+  and .tracked_metrics.ca_conservation_audit_failures.max == 2
   and .iteration_metrics[0].exit_code == 124
   and .iteration_metrics[0].deadline_truncated == true
   and .iteration_metrics[0].rss_peak_mb == 768

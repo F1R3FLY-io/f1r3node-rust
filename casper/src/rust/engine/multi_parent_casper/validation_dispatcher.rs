@@ -245,8 +245,19 @@ async fn run_validation_steps(
         }
     }
 
-    // Authorization comes before every other check: a sender without stake in
-    // the block's main parent is rejected before the summary walk and replay.
+    // Judged from DAG metadata before anything reads the main parent's body: a
+    // node that pruned an uncited one must refuse it exactly as one that kept it.
+    if let Either::Left(error) = Validate::main_parent_cited_by_justifications(
+        block,
+        &this.approved_block.block_hash,
+        snapshot.dag(),
+    ) {
+        return Ok(Either::Left(error));
+    }
+
+    // Authorization comes before every check that reads a block body: a sender
+    // without stake in the block's main parent is rejected before the summary
+    // walk and replay.
     match Validate::block_sender_has_weight(block, &this.approved_block, &this.block_store) {
         Ok(true) => {}
         Ok(false) => {

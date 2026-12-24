@@ -388,6 +388,7 @@ ruby -ryaml -e '
   abort "expected five checkpoint segments and the final segment" unless segments.size == 6
   segments.each do |seg|
     abort "#{seg["name"]} does not pass the capacity outcome" unless seg.dig("with", "capacity_outcome") == "${{ steps.capacity.outcome }}"
+    abort "#{seg["name"]} does not pass the gate" unless seg.dig("with", "gate") == "${{ needs.schedule_gate.outputs.gate }}"
   end
   action = YAML.load_file(ARGV[2])
   abort "missing capacity outcome input" unless action.dig("inputs", "capacity_outcome")
@@ -395,7 +396,6 @@ ruby -ryaml -e '
   abort "checkpoint aggregation loses the capacity outcome" unless checkpoint.dig("env", "CAPACITY_OUTCOME") == "${{ inputs.capacity_outcome }}"
   (1..5).each do |n|
     seg = soak.find { |s| s["name"] == "Soak segment #{n}" } or abort "Soak segment #{n} not found"
-    abort "segment #{n} does not pass the gate" unless seg.dig("with", "gate") == "${{ needs.schedule_gate.outputs.gate }}"
     abort "segment #{n} does not pass the gate pull request" unless seg.dig("with", "gate_pr") == "${{ needs.schedule_gate.outputs.gate_pr }}"
   end
   jobs = YAML.load_file(ARGV[1])["jobs"]
