@@ -107,16 +107,16 @@ where
         }
     }
 
-    pub(super) fn log_comm(&self, comm: COMM, comm_metric_label: &'static str) {
+    /// Logs `comm` and returns its position in the event log.
+    pub(super) fn log_comm(&self, comm: COMM, comm_metric_label: &'static str) -> usize {
         // Increment counter FIRST (matching Scala) using constants to avoid
         // memory leaks. The label is CONSUME_COMM_LABEL or PRODUCE_COMM_LABEL.
         metrics::counter!(comm_metric_label, "source" => RSPACE_METRICS_SOURCE).increment(1);
 
         // Then update event log (RSpace-specific behavior)
-        self.event_log
-            .lock()
-            .expect("event log lock")
-            .push(Event::Comm(comm));
+        let mut log = self.event_log.lock().expect("event log lock");
+        log.push(Event::Comm(comm));
+        log.len() - 1
     }
 
     pub(super) fn log_consume(&self, consume_ref: &Consume) {
@@ -126,11 +126,14 @@ where
             .push(Event::IoEvent(IOEvent::Consume(consume_ref.clone())));
     }
 
-    pub(super) fn log_produce(&self, produce_ref: &Produce, persist: bool) {
-        self.event_log
-            .lock()
-            .expect("event log lock")
-            .push(Event::IoEvent(IOEvent::Produce(produce_ref.clone())));
+    /// Logs a produce event, counts it if linear, and returns its position in
+    /// the event log.
+    pub(super) fn log_produce(&self, produce_ref: &Produce, persist: bool) -> usize {
+        let position = {
+            let mut log = self.event_log.lock().expect("event log lock");
+            log.push(Event::IoEvent(IOEvent::Produce(produce_ref.clone())));
+            log.len() - 1
+        };
         if !persist {
             let mut counter = self
                 .produce_counter_shard(produce_ref)
@@ -143,5 +146,6 @@ where
                 }
             }
         }
+        position
     }
 }

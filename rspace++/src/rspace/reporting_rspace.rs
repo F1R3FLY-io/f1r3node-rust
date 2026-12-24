@@ -20,7 +20,7 @@ use super::replay_rspace::ReplayRSpace;
 use super::rspace::RSpace;
 use super::trace::Log;
 use super::trace::event::{COMM, Consume, Produce};
-use crate::rspace::rspace_interface::{ISpace, MaybeConsumeResult, MaybeProduceResult};
+use crate::rspace::rspace_interface::{ISpace, LoggedSend, MaybeConsumeResult, MaybeProduceResult};
 
 /// ReportingRspace works exactly like how ReplayRspace works. It can replay the
 /// deploy and try to find if the deploy can be replayed well. But instead of
@@ -497,8 +497,8 @@ where
 
     async fn is_replay(&self) -> bool { self.replay_rspace.is_replay().await }
 
-    async fn update_produce(&self, produce: Produce) -> () {
-        self.replay_rspace.update_produce(produce).await
+    async fn update_produce(&self, produce: Produce, logged: LoggedSend) {
+        self.replay_rspace.update_produce(produce, logged).await
     }
 
     /// Flush the current segment (tagged with the phase in force until

@@ -71,8 +71,31 @@ pub trait RSpaceAccountingObserver<C, P, A, K>: Send + Sync {
     ) -> Result<(), RSpaceError>;
 }
 
+/// Where play logged a send that fired: the positions of its produce event and
+/// of the COMM it fired in, in the event log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoggedSend {
+    pub produce: usize,
+    pub comm: usize,
+}
+
+/// A send that fired: its trace event (in replay, the copy the recorded COMM
+/// holds) and, in play, where it was logged. Two fired sends are equal when
+/// their events are: where play logged one is not part of what fired.
+#[derive(Debug, Clone)]
+pub struct FiredSend {
+    pub event: Produce,
+    pub logged: Option<LoggedSend>,
+}
+
+impl PartialEq for FiredSend {
+    fn eq(&self, other: &Self) -> bool { self.event == other.event }
+}
+
+impl Eq for FiredSend {}
+
 pub type MaybeProduceResult<C, P, A, K> =
-    Option<(ContResult<C, P, K>, Vec<RSpaceResult<C, A>>, Produce)>;
+    Option<(ContResult<C, P, K>, Vec<RSpaceResult<C, A>>, FiredSend)>;
 
 /** The interface for RSpace
  *
@@ -336,7 +359,9 @@ pub trait ISpace<
 
     async fn is_replay(&self) -> bool;
 
-    async fn update_produce(&self, produce: Produce) -> ();
+    /// Replaces the produce event and the COMM's copy of it that play logged at
+    /// `logged` with `produce`, which carries a non-deterministic outcome.
+    async fn update_produce(&self, produce: Produce, logged: LoggedSend);
 
     /// Mark the reporting phase that the next flushed segment belongs to
     async fn set_report_phase(&self, _phase: super::reporting_rspace::ReportPhase) {}

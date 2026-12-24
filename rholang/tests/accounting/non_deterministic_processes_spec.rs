@@ -2,12 +2,14 @@
 // Ensures that replays produce consistent costs and error handling for non-deterministic operations.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::chromadb_service::create_noop_chromadb_service;
+use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::openai_service::{create_mock_openai_service, OpenAIMockConfig};
@@ -15,6 +17,7 @@ use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::test_utils::resources::{
     create_runtimes_with_services, replay_charged,
 };
+use rspace_plus_plus::rspace::errors::RSpaceError;
 use rspace_plus_plus::rspace::history::history_repository::HistoryRepository;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
@@ -73,6 +76,18 @@ async fn evaluate_and_replay(
     initial_phlo: Cost,
     external_services: ExternalServices,
 ) -> (EvaluateResult, EvaluateResult) {
+    evaluate_and_replay_counting(term, initial_phlo, external_services, None).await
+}
+
+/// `evaluate_and_replay` that also asserts replay calls no service, when
+/// `calls` counts the service's calls.
+#[allow(clippy::type_complexity)]
+async fn evaluate_and_replay_counting(
+    term: &str,
+    initial_phlo: Cost,
+    external_services: ExternalServices,
+    calls: Option<&AtomicUsize>,
+) -> (EvaluateResult, EvaluateResult) {
     let mut kvm = InMemoryStoreManager::new();
     let store = kvm.r_space_stores().await.unwrap();
     let (mut runtime, mut replay_runtime, _): (
@@ -96,6 +111,7 @@ async fn evaluate_and_replay(
         .await
         .expect("Play evaluation failed");
     let log = runtime.take_event_log().await;
+    let played_calls = calls.map(|calls| calls.load(Ordering::SeqCst));
 
     replay_runtime
         .reset(&pre_play_root)
@@ -112,11 +128,29 @@ async fn evaluate_and_replay(
     .await
     .expect("Replay evaluation failed");
 
-    // Verify all replay events were consumed
-    replay_runtime
-        .check_replay_data()
-        .await
-        .expect("Replay data check failed: unconsumed events remain");
+    if let (Some(calls), Some(played)) = (calls, played_calls) {
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            played,
+            "replay called the service"
+        );
+    }
+    // As casper judges a replayed deploy: a failed one rolls back and may leave
+    // recorded COMMs unconsumed; a successful one must consume every COMM and
+    // reach play's post-state.
+    match replay_runtime.check_replay_data().await {
+        Ok(()) => {}
+        Err(InterpreterError::RSpaceError(RSpaceError::UnusedCommEvent { .. }))
+            if !play_result.errors.is_empty() => {}
+        Err(error) => panic!("Replay data check failed: {error:?}"),
+    }
+    if play_result.errors.is_empty() {
+        assert_eq!(
+            runtime.create_checkpoint().await.root,
+            replay_runtime.create_checkpoint().await.root,
+            "replay must reach play's post-state"
+        );
+    }
 
     (play_result, replay_result)
 }
@@ -375,4 +409,74 @@ async fn replay_tts_service_error_consistent() {
     .await;
 
     assert_replay_consistency(&play, &replay, "Text-to-audio service error replay", true);
+}
+
+// =====================================================
+// Repeated calls with one datum
+// Each call answers differently, so replay must give every call the output
+// play recorded for that call. The calls run in parallel and the loops end at
+// out-of-phlo, where scheduling decides which call is cut short, so each case
+// runs several times.
+// =====================================================
+
+const REPEATED_CALL_RUNS: usize = 20;
+
+async fn replay_repeated_gpt4_calls(term: &str, phlo: i64, test_name: &str, expect_error: bool) {
+    for _ in 0..REPEATED_CALL_RUNS {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let external_services = create_test_external_services(
+            OpenAIMockConfig::numbered_completions("completion ", calls.clone()),
+        );
+
+        let (play, replay) = evaluate_and_replay_counting(
+            term,
+            Cost::create(phlo, "test".to_string()),
+            external_services,
+            Some(&calls),
+        )
+        .await;
+
+        assert!(
+            calls.load(Ordering::SeqCst) > 1,
+            "{test_name}: the service must answer more than once"
+        );
+        assert_replay_consistency(&play, &replay, test_name, expect_error);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_parallel_gpt4_calls_with_one_datum_is_consistent() {
+    replay_repeated_gpt4_calls(
+        r#"new output, gpt4(`rho:ai:gpt4`) in {
+            gpt4!("abc", *output) | gpt4!("abc", *output) | gpt4!("abc", *output)
+        }"#,
+        i64::MAX,
+        "parallel calls",
+        false,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_a_loop_of_gpt4_calls_until_out_of_phlo_is_consistent() {
+    replay_repeated_gpt4_calls(
+        r#"new output, gpt4(`rho:ai:gpt4`), loop in {
+            contract loop(@n) = { gpt4!("abc", *output) | loop!(n + 1) } | loop!(0)
+        }"#,
+        200_000,
+        "loop of calls",
+        true,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_a_persistent_gpt4_send_until_out_of_phlo_is_consistent() {
+    replay_repeated_gpt4_calls(
+        r#"new output, gpt4(`rho:ai:gpt4`) in { gpt4!!("abc", *output) }"#,
+        200_000,
+        "persistent send",
+        true,
+    )
+    .await;
 }
