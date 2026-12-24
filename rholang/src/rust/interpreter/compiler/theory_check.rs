@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use models::rhoapi::Par;
-use rholang_parser::ast::{ForeignTerm, TheoryRef};
+use rholang_parser::ast::{AnnProc, ForeignTerm, TheoryRef};
 use rholang_parser::SourceSpan;
 
 use super::sort_check::hole_parts;
@@ -505,11 +505,49 @@ fn pieces(
 }
 
 fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, InterpreterError> {
+    let context = current();
+    (context.charge)(term.body)?;
+    if let Some(read) = read_ahead(term, span) {
+        return read;
+    }
+    let name = term.selector.name;
+    read_term(
+        term,
+        span,
+        context.lookup.theory(name),
+        || context.lookup.sort_order(name),
+        context.allowance_per_byte,
+    )
+}
+
+type Looked<T> = Result<Option<Arc<T>>, String>;
+
+fn read_term(
+    term: &ForeignTerm<'_>,
+    span: SourceSpan,
+    theory: Looked<InstalledTheory>,
+    order: impl FnOnce() -> Looked<SortOrder>,
+    per_byte: ReflectionAllowance,
+) -> Result<Parsed, InterpreterError> {
     let name = term.selector.name;
     let ty = term.ty.path;
-    // Charged before anything is looked up or parsed.
-    (current().charge)(term.body)?;
-    let theory = installed(name, ty, span)?;
+    let theory = theory
+        .map_err(|why| {
+            error(
+                name,
+                ty,
+                format!("the installed theory {name} cannot be read: {why}"),
+                span,
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                name,
+                ty,
+                format!("no theory named {name} is installed"),
+                span,
+            )
+        })?;
     let of_type = category(&theory, ty).ok_or_else(|| {
         error(
             name,
@@ -541,9 +579,7 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
             category,
         });
     }
-    let order = current()
-        .lookup
-        .sort_order(name)
+    let order = order()
         .map_err(|why| {
             error(
                 name,
@@ -565,7 +601,6 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         .enumerate()
         .map(|(id, hole)| (id as u32, hole.clone()))
         .collect();
-    let per_byte = current().allowance_per_byte;
     let counted = term.body.len() + 1;
     let base = conversion_base(theory.rule_table());
     let allowance = ReflectionAllowance {
@@ -614,6 +649,168 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         sorts,
         written: reading.written,
     })
+}
+
+type ReadAhead = BTreeMap<usize, (SourceSpan, Result<Parsed, InterpreterError>)>;
+
+thread_local! {
+    static READ_AHEAD: RefCell<ReadAhead> = const { RefCell::new(BTreeMap::new()) };
+}
+
+fn place(term: &ForeignTerm<'_>) -> usize {
+    term as *const ForeignTerm<'_> as usize
+}
+
+fn read_ahead(
+    term: &ForeignTerm<'_>,
+    span: SourceSpan,
+) -> Option<Result<Parsed, InterpreterError>> {
+    READ_AHEAD.with(|cell| {
+        let mut read = cell.borrow_mut();
+        match read.get(&place(term)) {
+            Some((at, _)) if *at == span => {
+                TAKEN.with(|taken| taken.set(taken.get() + 1));
+                read.remove(&place(term)).map(|(_, parsed)| parsed)
+            }
+            _ => None,
+        }
+    })
+}
+
+thread_local! {
+    static TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub fn terms_taken_from_readers() -> usize {
+    TAKEN.with(|taken| taken.get())
+}
+
+fn terms_of<'a>(root: &'a AnnProc<'a>) -> Vec<(&'a ForeignTerm<'a>, SourceSpan)> {
+    use rholang_parser::ast::{Name, Proc};
+    use rholang_parser::DfsEventExt;
+    let mut terms = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut roots = vec![root];
+    while let Some(next) = roots.pop() {
+        for event in next.iter_dfs_event_with_names() {
+            match event {
+                DfsEventExt::Enter(entered) => {
+                    if let Proc::ForeignTerm(term) = &*entered.proc {
+                        if seen.insert(place(term)) {
+                            terms.push((term, entered.span));
+                        }
+                    }
+                }
+                DfsEventExt::Name(Name::Quote(quoted)) => roots.push(quoted),
+                _ => {}
+            }
+        }
+    }
+    terms
+}
+
+const READER_STACK: usize = 8 * 1024 * 1024;
+const TERMS_FOR_A_READER: usize = 8;
+
+pub fn readers() -> usize {
+    READERS.with(|cell| cell.get()).unwrap_or_else(|| {
+        std::thread::available_parallelism()
+            .map(|cores| cores.get())
+            .unwrap_or(1)
+    })
+}
+
+thread_local! {
+    static READERS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn with_readers<R>(readers: usize, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<usize>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            READERS.with(|cell| cell.set(self.0));
+        }
+    }
+    let _restore = Restore(READERS.with(|cell| cell.replace(Some(readers))));
+    f()
+}
+
+pub fn reading_ahead<'a, R>(root: &'a AnnProc<'a>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<ReadAhead>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                READ_AHEAD.with(|cell| cell.replace(previous));
+            }
+        }
+    }
+    let active = CONTEXT.with(|cell| cell.borrow().is_some()) && !in_skeleton();
+    if !active {
+        return f();
+    }
+    let terms = terms_of(root);
+    let workers = readers().min(terms.len() / TERMS_FOR_A_READER);
+    if workers < 2 {
+        return f();
+    }
+    let context = current();
+    let mut looked: BTreeMap<&str, (Looked<InstalledTheory>, Looked<SortOrder>)> = BTreeMap::new();
+    for (term, _) in &terms {
+        let name = term.selector.name;
+        if !looked.contains_key(name) {
+            let theory = context.lookup.theory(name);
+            let order = match &theory {
+                Ok(Some(_)) => context.lookup.sort_order(name),
+                _ => Ok(None),
+            };
+            looked.insert(name, (theory, order));
+        }
+    }
+    let per_byte = context.allowance_per_byte;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let read_one = |index: usize| {
+        let (term, span) = terms[index];
+        let (theory, order) = &looked[term.selector.name];
+        (
+            place(term),
+            (
+                span,
+                read_term(term, span, theory.clone(), || order.clone(), per_byte),
+            ),
+        )
+    };
+    let work = || {
+        let mut read = Vec::new();
+        loop {
+            let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if index >= terms.len() {
+                return read;
+            }
+            read.push(read_one(index));
+        }
+    };
+    let read: Option<ReadAhead> = std::thread::scope(|scope| {
+        let mut spawned = Vec::new();
+        for _ in 1..workers {
+            match std::thread::Builder::new()
+                .stack_size(READER_STACK)
+                .spawn_scoped(scope, work)
+            {
+                Ok(handle) => spawned.push(handle),
+                Err(_) => break,
+            }
+        }
+        let mut all: ReadAhead = work().into_iter().collect();
+        for handle in spawned {
+            all.extend(handle.join().ok()?);
+        }
+        Some(all)
+    });
+    let Some(read) = read else {
+        return f();
+    };
+    let _restore = Restore(Some(READ_AHEAD.with(|cell| cell.replace(read))));
+    f()
 }
 
 /// The stored form of a term in use.
