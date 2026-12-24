@@ -109,6 +109,51 @@ impl TheoryLookup for InstalledTheories {
     }
 }
 
+struct OncePerDeploy {
+    inner: Arc<dyn TheoryLookup>,
+    theories: RefCell<BTreeMap<String, Result<Option<Arc<InstalledTheory>>, String>>>,
+    orders: RefCell<BTreeMap<String, Result<Option<Arc<SortOrder>>, String>>>,
+    parts: RefCell<BTreeMap<String, Result<Option<WhereParts>, String>>>,
+}
+
+impl OncePerDeploy {
+    fn over(inner: Arc<dyn TheoryLookup>) -> Arc<dyn TheoryLookup> {
+        Arc::new(OncePerDeploy {
+            inner,
+            theories: RefCell::default(),
+            orders: RefCell::default(),
+            parts: RefCell::default(),
+        })
+    }
+
+    fn once<T: Clone>(
+        kept: &RefCell<BTreeMap<String, Result<Option<T>, String>>>,
+        name: &str,
+        read: impl FnOnce() -> Result<Option<T>, String>,
+    ) -> Result<Option<T>, String> {
+        if let Some(found) = kept.borrow().get(name) {
+            return found.clone();
+        }
+        let found = read();
+        kept.borrow_mut().insert(name.to_string(), found.clone());
+        found
+    }
+}
+
+impl TheoryLookup for OncePerDeploy {
+    fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
+        Self::once(&self.theories, name, || self.inner.theory(name))
+    }
+
+    fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String> {
+        Self::once(&self.orders, name, || self.inner.sort_order(name))
+    }
+
+    fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
+        Self::once(&self.parts, name, || self.inner.where_parts(name))
+    }
+}
+
 /// Charges for parsing one term body. Fails when the deploy cannot pay.
 pub type ChargeForBody = Arc<dyn Fn(&str) -> Result<(), InterpreterError>>;
 
@@ -243,6 +288,10 @@ pub fn within<R>(context: Option<TheoryContext>, f: impl FnOnce() -> R) -> R {
             }
         }
     }
+    let context = context.map(|context| TheoryContext {
+        lookup: OncePerDeploy::over(context.lookup),
+        ..context
+    });
     let _restore = Restore(Some(CONTEXT.with(|cell| cell.replace(context))));
     f()
 }
