@@ -1945,6 +1945,22 @@ impl BlockAPI {
         }
     }
 
+    pub async fn check_block_availability(engine_cell: &EngineCell, hash: &str) -> ApiErr<()> {
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(InvalidHashError("Expected a 64-character hex block hash".into()).into());
+        }
+        let eng = engine_cell.get().await;
+        let casper = eng
+            .with_casper()
+            .ok_or_else(|| eyre::eyre!("Casper instance is not available yet"))?;
+        let block = Self::get_block_message(casper.as_ref(), hash).await?;
+        eyre::ensure!(
+            hex::encode(&block.block_hash).eq_ignore_ascii_case(hash),
+            "Stored block hash does not match the requested hash"
+        );
+        Ok(())
+    }
+
     async fn get_block_message(casper: &dyn MultiParentCasper, hash: &str) -> ApiErr<BlockMessage> {
         if hash.len() < 6 {
             return Err(eyre::Report::new(InvalidHashError(format!(

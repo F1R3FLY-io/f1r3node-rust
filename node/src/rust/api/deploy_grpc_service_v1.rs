@@ -1531,6 +1531,146 @@ pub(super) mod tests {
         (store, dag)
     }
 
+    fn http_router(service: &DeployGrpcServiceV1Impl, decimals: u32) -> axum::Router {
+        use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
+
+        use crate::rust::api::admin_web_api::AdminWebApiImpl;
+        use crate::rust::web::shared_handlers::AppState;
+        use crate::rust::web::web_api_routes::WebApiRoutes;
+
+        let engine = Arc::new(service.engine_cell.clone());
+        let events = F1r3flyEvents::new();
+        WebApiRoutes::create_router().with_state(AppState::new(
+            Arc::new(AdminWebApiImpl::new(None, None, engine)),
+            Arc::new(web_for_service(service, decimals)),
+            Arc::new(service.block_report_api.clone()),
+            service.rp_conf_cell.clone(),
+            Arc::new(service.connections_cell.clone()),
+            service.node_discovery.clone(),
+            Arc::new(events.consume()),
+            events.startup_buffer(),
+        ))
+    }
+
+    #[tokio::test]
+    async fn block_availability_skips_fault_tolerance_transfers_and_reports() {
+        use std::cell::Cell;
+
+        use casper::rust::api::block_api::FAULT_TOLERANCE_CALLS;
+        use casper::rust::api::block_report_api::BLOCK_REPORT_CALLS;
+        use casper::rust::util::construct_deploy::basic_processed_deploy;
+
+        use crate::rust::api::web_api::{ViewMode, WebApi, TRANSFER_ENRICHMENT_CALLS};
+
+        let service = service();
+        let mut block = models::rust::block_implicits::get_random_block_default();
+        block.body.deploys = vec![basic_processed_deploy(1, None).unwrap()];
+        block.body.state.block_number = 1;
+        let hash = hex::encode(&block.block_hash);
+        let (store, _) = install_deploy_block(&service, &block, false, None).await;
+        let web = web_for_service(&service, 18);
+        let check = async {
+            let calls = || {
+                (
+                    FAULT_TOLERANCE_CALLS.with(Cell::get),
+                    TRANSFER_ENRICHMENT_CALLS.with(Cell::get),
+                    BLOCK_REPORT_CALLS.with(Cell::get),
+                )
+            };
+            let before = store.test_body_reads();
+            for _ in 0..10 {
+                web.check_block_availability(hash.clone()).await.unwrap();
+            }
+            assert_eq!(store.test_body_reads() - before, 10);
+            assert_eq!(calls(), (0, 0, 0));
+
+            let summary = web
+                .get_block(hash.clone(), ViewMode::Summary)
+                .await
+                .unwrap();
+            assert!(summary.deploys.is_none());
+            assert_eq!(calls(), (1, 0, 0));
+            let full = web.get_block(hash, ViewMode::Full).await.unwrap();
+            assert_eq!(full.deploys.unwrap().len(), 1);
+            assert_eq!(calls(), (2, 1, 1));
+        };
+        let check = BLOCK_REPORT_CALLS.scope(Cell::new(0), check);
+        let check = TRANSFER_ENRICHMENT_CALLS.scope(Cell::new(0), check);
+        FAULT_TOLERANCE_CALLS.scope(Cell::new(0), check).await;
+    }
+
+    #[tokio::test]
+    async fn block_availability_http_checks_body_and_dag_and_preserves_errors() {
+        use axum::http::{header, Request, StatusCode};
+        use casper::rust::util::construct_deploy::basic_processed_deploy;
+        use models::rust::block_implicits::get_random_block_default;
+        use tower::ServiceExt;
+
+        async fn probe(app: &axum::Router, hash: &str, expected: StatusCode) -> serde_json::Value {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/block/{hash}/availability"))
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice(&body).unwrap()
+        }
+
+        let service = service();
+        let app = http_router(&service, 18);
+        for (height, finalized, missing_status, kind) in [
+            (0, true, StatusCode::GONE, "block_pruned"),
+            (
+                1,
+                false,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "block_unavailable",
+            ),
+        ] {
+            let mut block = get_random_block_default();
+            block.body.state.block_number = height;
+            block.body.deploys = vec![basic_processed_deploy(1, None).unwrap()];
+            let hash = hex::encode(&block.block_hash);
+            let (store, _) = install_deploy_block(&service, &block, finalized, None).await;
+            assert_eq!(probe(&app, &hash, StatusCode::OK).await, true);
+            assert_eq!(
+                probe(&app, &hash.to_uppercase(), StatusCode::OK).await,
+                true
+            );
+            for invalid in [&hash[..6], &"z".repeat(64), &"a".repeat(65)] {
+                assert_eq!(
+                    probe(&app, invalid, StatusCode::BAD_REQUEST).await["error"],
+                    "invalid_hash"
+                );
+            }
+            let other = get_random_block_default();
+            let other_hash = hex::encode(&other.block_hash);
+            assert_eq!(
+                probe(&app, &other_hash, StatusCode::NOT_FOUND).await["error"],
+                "block_not_found"
+            );
+            store.put_block_message(&other).unwrap();
+            probe(&app, &other_hash, StatusCode::INTERNAL_SERVER_ERROR).await;
+            store.put(other.block_hash, &block).unwrap();
+            probe(&app, &other_hash, StatusCode::INTERNAL_SERVER_ERROR).await;
+
+            assert!(store.discard_stored(&block.block_hash).unwrap());
+            assert_eq!(probe(&app, &hash, missing_status).await["error"], kind);
+            block.body.deploys[0].deploy.sig = Default::default();
+            store.put_block_message(&block).unwrap();
+            probe(&app, &hash, StatusCode::INTERNAL_SERVER_ERROR).await;
+        }
+    }
+
     #[tokio::test]
     async fn deploy_lookup_skips_fault_tolerance_in_both_views() {
         use block_storage::rust::dag::deploy_lifecycle_types::{
@@ -1712,13 +1852,8 @@ pub(super) mod tests {
         use prost::Message;
         use rholang::rust::interpreter::rho_type::{RhoBigInt, RhoString};
         use rholang::rust::interpreter::util::vault_address::VaultAddress;
-        use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
         use shared::rust::store::key_value_typed_store::KeyValueTypedStore;
         use tower::ServiceExt;
-
-        use crate::rust::api::admin_web_api::AdminWebApiImpl;
-        use crate::rust::web::shared_handlers::AppState;
-        use crate::rust::web::web_api_routes::WebApiRoutes;
 
         let mut service = service();
         let processed =
@@ -1826,19 +1961,7 @@ pub(super) mod tests {
         }
 
         for decimals in [8, 18] {
-            let engine = Arc::new(service.engine_cell.clone());
-            let web_api = web_for_service(&service, decimals);
-            let events = F1r3flyEvents::new();
-            let app = WebApiRoutes::create_router().with_state(AppState::new(
-                Arc::new(AdminWebApiImpl::new(None, None, engine)),
-                Arc::new(web_api),
-                Arc::new(service.block_report_api.clone()),
-                service.rp_conf_cell.clone(),
-                Arc::new(service.connections_cell.clone()),
-                service.node_discovery.clone(),
-                Arc::new(events.consume()),
-                events.startup_buffer(),
-            ));
+            let app = http_router(&service, decimals);
             for (path, is_deploy) in [
                 (format!("/deploy/{id}"), true),
                 (format!("/block/{hash}?view=full"), false),

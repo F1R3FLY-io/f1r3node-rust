@@ -171,7 +171,7 @@ Readiness probe for orchestration.
 
 ## View Parameters
 
-All block and deploy endpoints support a `?view=full|summary` query parameter:
+Use [the availability probe](api-reference.md#get-apiblockhashavailability) to check whether this node can serve a block body. The following endpoints support `?view=full|summary`.
 
 | Endpoint | Default | `?view=summary` | `?view=full` |
 |----------|---------|-----------------|--------------|

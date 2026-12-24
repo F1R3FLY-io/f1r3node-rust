@@ -68,6 +68,10 @@ impl WebApiRoutes {
             )
             .route("/last-finalized-block", get(last_finalized_block_handler))
             .route("/block/{hash}", get(shared_handlers::get_block_handler))
+            .route(
+                "/block/{hash}/availability",
+                get(block_availability_handler),
+            )
             .route("/blocks", get(shared_handlers::get_blocks_handler))
             .route("/blocks/{start}/{end}", get(get_blocks_by_heights_handler))
             .route("/blocks/{depth}", get(get_blocks_by_depth_handler))
@@ -320,6 +324,35 @@ pub async fn find_deploy_handler(
         Ok(response) => Json(response).into_response(),
         Err(e) => AppError(e).into_response(),
     }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/block/{hash}/availability",
+    params(
+        ("hash" = String, Path, description = "Full 64-character hex block hash"),
+    ),
+    responses(
+        (status = 200, description = "`true` when the node can read the block body and the DAG contains the block, regardless of finality", body = bool),
+        (status = 400, description = "Expected a full hex hash (`invalid_hash`)", body = ApiErrorResponse),
+        (status = 404, description = "Unknown block (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "Missing body at or below the prune floor (`block_pruned`)", body = ApiErrorResponse),
+        (status = 500, description = "Storage or node failure, or block awaiting DAG admission", body = ApiErrorResponse),
+        (status = 503, description = "Missing body above the prune floor (`block_unavailable`)", body = ApiErrorResponse),
+    ),
+    tag = "Blocks"
+)]
+pub async fn block_availability_handler(
+    State(app_state): State<AppState>,
+    AppPath(hash): AppPath<String>,
+) -> Response {
+    let web_api = app_state.web_api;
+    let response =
+        match offload(move || async move { web_api.check_block_availability(hash).await }).await {
+            Ok(()) => Json(true).into_response(),
+            Err(e) => AppError(e).into_response(),
+        };
+    ([(axum::http::header::CACHE_CONTROL, "no-store")], response).into_response()
 }
 
 #[utoipa::path(
@@ -783,6 +816,7 @@ mod tests {
         ) -> eyre::Result<crate::rust::api::serde_types::block_info::BlockInfoSerde> {
             unimplemented!()
         }
+        async fn check_block_availability(&self, _: String) -> eyre::Result<()> { unimplemented!() }
         async fn get_blocks(
             &self,
             _: i32,
@@ -1276,6 +1310,8 @@ mod router_tests {
         async fn get_block(&self, _: String, _: ViewMode) -> eyre::Result<BlockInfoSerde> {
             Ok(block_info())
         }
+
+        async fn check_block_availability(&self, _: String) -> eyre::Result<()> { Ok(()) }
 
         async fn get_blocks(&self, depth: i32, _: ViewMode) -> eyre::Result<Vec<BlockInfoSerde>> {
             Ok((0..depth.min(3)).map(|_| block_info()).collect())
