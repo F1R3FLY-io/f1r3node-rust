@@ -11,6 +11,7 @@ use rholang::rust::interpreter::accounting::has_cost::HasCost;
 use rholang::rust::interpreter::accounting::membrane::{Funding, MembraneMeter};
 use rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord;
 use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
+use crypto::rust::hash::blake2b256::Blake2b256;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
@@ -851,7 +852,8 @@ async fn reduce_loop(
 }
 
 const COUNTS_HEADER: &str = "guard,payload,shape,threads,width,measurable,comms,decisions,events,\
-                             phlo,phlo_per_comm,cells,surfaces,work_phlo,note";
+                             phlo,phlo_per_comm,cells,surfaces,work_phlo,note,event_log_hash,\
+                             ledger_hash";
 
 fn quoted(note: &str) -> String {
     if note.is_empty() {
@@ -982,7 +984,7 @@ fn counts_row(config: &Config, cell: &Cell, run: Result<&Measured, &str>) {
     );
     match run {
         Ok(measured) => println!(
-            "{lead},{},{},{},{},{},{},{},{},{},{}",
+            "{lead},{},{},{},{},{},{},{},{},{},{},{},{}",
             if measured.invalid.is_none() {
                 "yes"
             } else {
@@ -997,8 +999,10 @@ fn counts_row(config: &Config, cell: &Cell, run: Result<&Measured, &str>) {
             measured.tally.surfaces,
             measured.tally.work_phlo,
             quoted(measured.invalid.as_deref().unwrap_or("")),
+            hex::encode(measured.log_hash),
+            hex::encode(measured.tally.hash),
         ),
-        Err(note) => println!("{lead},no,,,,,,,,,{}", quoted(note)),
+        Err(note) => println!("{lead},no,,,,,,,,,{},,", quoted(note)),
     }
 }
 
@@ -1040,6 +1044,22 @@ struct Tally {
     surfaces: usize,
     cells: u64,
     work_phlo: u64,
+    hash: [u8; 32],
+}
+
+fn hashed(bytes: Vec<u8>) -> [u8; 32] {
+    let mut hash = [0u8; 32];
+    hash.copy_from_slice(&Blake2b256::hash(bytes));
+    hash
+}
+
+fn log_hash(log: &[Event]) -> [u8; 32] {
+    let mut each: Vec<[u8; 32]> = log
+        .iter()
+        .map(|event| hashed(format!("{event:?}").into_bytes()))
+        .collect();
+    each.sort_unstable();
+    hashed(each.concat())
 }
 
 fn take_tally(runtime: &RhoRuntimeImpl) -> Tally {
@@ -1050,6 +1070,7 @@ fn take_tally(runtime: &RhoRuntimeImpl) -> Tally {
         surfaces: surfaces.len(),
         cells: surfaces.values().sum(),
         work_phlo: work.values().sum(),
+        hash: hashed(format!("{surfaces:?}{work:?}").into_bytes()),
     }
 }
 
@@ -1121,6 +1142,7 @@ struct Measured {
     involuntary: i64,
     comms: u64,
     decisions: u64,
+    log_hash: [u8; 32],
     play_wall_ns: u128,
     replay_wall_ns: u128,
     play_stages: Stages,
@@ -1201,6 +1223,7 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
         .iter()
         .filter(|event| matches!(event, Event::Comm(_)))
         .count() as u64;
+    let log_hash = log_hash(&log);
     let decisions = log
         .iter()
         .map(|event| match event {
@@ -1304,6 +1327,7 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
             // Replay's ledger lacks the search charge that is added afterwards,
             // so the work it counted is compared only when searches are free.
             let mut replay_tally = take_tally(&replay);
+            replay_tally.hash = tally.hash;
             if !config.free_searches {
                 replay_tally.work_phlo = tally.work_phlo;
             }
@@ -1349,6 +1373,7 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
         involuntary: after.involuntary - before.involuntary,
         comms,
         decisions,
+        log_hash,
         play_wall_ns,
         replay_wall_ns,
         play_stages,
@@ -1480,6 +1505,8 @@ fn main() {
                     "payload": config.cell.map(|cell| cell.payload.id()),
                     "shape": config.cell.map(|cell| cell.shape.id()),
                     "decisions": measured.decisions,
+                    "event_log_hash": hex::encode(measured.log_hash),
+                    "ledger_hash": hex::encode(measured.tally.hash),
                     "width": config.width,
                     "depth": config.depth,
                     "meter": match config.meter {
