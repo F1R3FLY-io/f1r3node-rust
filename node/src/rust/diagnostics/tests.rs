@@ -175,6 +175,7 @@ mod tests {
             },
             casper: create_minimal_casper_conf(),
             metrics: Metrics {
+                comm_throughput: false,
                 prometheus: false,
                 influxdb: false,
                 influxdb_udp: false,

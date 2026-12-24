@@ -790,6 +790,7 @@ mod embedded_defaults_tests {
             cfg.logging.filter,
             "info,tonic=error,hyper=error,tower=error,reqwest=error,heed=error,h2=error,comm::rust::transport::transport_layer=warn,casper::rust::engine::multi_parent_casper::validation_dispatcher=warn,casper::rust::util::rholang::interpreter_util=warn"
         );
+        assert!(!cfg.metrics.comm_throughput);
         assert!(matches!(cfg.logging.format, LogFormat::Json));
         assert!(matches!(cfg.logging.sink, LogSink::Stdout));
         assert!(matches!(cfg.logging.file.rotation, LogRotation::Daily));
@@ -934,18 +935,23 @@ mod embedded_defaults_tests {
         }
     }
 
+    fn load(overrides: &str) -> Result<NodeConf, hocon::Error> {
+        hocon::HoconLoader::new()
+            .load_str(EMBEDDED_DEFAULTS)?
+            .load_str(overrides)?
+            .resolve()
+    }
+
+    #[test]
+    fn comm_throughput_can_be_enabled() {
+        let cfg = load("metrics.comm-throughput = true").unwrap();
+        assert!(cfg.metrics.prometheus && cfg.metrics.comm_throughput);
+    }
+
     #[test]
     fn deploy_pool_limits_default_and_allow_explicit_overrides() {
         use block_storage::rust::deploy::key_value_deploy_storage::DeployPoolLimits;
 
-        let load = |overrides: &str| {
-            hocon::HoconLoader::new()
-                .load_str(EMBEDDED_DEFAULTS)
-                .unwrap()
-                .load_str(overrides)
-                .unwrap()
-                .resolve::<NodeConf>()
-        };
         let defaults = DeployPoolLimits::default();
         let base = load("").unwrap();
         assert_eq!(base.casper.deploy_admission, defaults);
