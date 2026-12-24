@@ -47,29 +47,29 @@ Claim:
 {
   "artifact": {
     "path": "casper/src/rust/blocks/proposer/block_creator.rs",
-    "commit": "1db794e5616f7a1673388a33ae3f2b59a985daac"
+    "commit": "3615fcc8901246065f77cc01d63c014a88ca33f3"
   },
-  "claim": "In the retry frontier regressions, the proposer checks each valid latest-message hash at most once per parent, in order of first occurrence. It stops at the first uncovered target and checks the next parent independently. A missing block still raises an error when the check reaches it.",
+  "claim": "In the retry frontier regressions, the proposer skips invalid targets and locally held blocks whose sender differs from the validator in the justification. It checks ancestry once per distinct remaining hash per parent, in order of first eligible occurrence, until a target is uncovered or a check fails. A missing target still raises an error when reached.",
   "adapter": "rust-regression",
   "status": "discharged",
   "evidence": {
     "kind": "rust-binding-tests",
     "ref": "docs/cbc-evidence/retry-frontier-deduplication.md"
   },
-  "verified_at": "2026-12-23T13:46:06Z",
+  "verified_at": "2026-12-24T10:25:30Z",
   "claim_id": "RETRY-FRONTIER-DEDUPLICATION",
   "schema": "cbc-claim/v1",
-  "verification_id": "378c3f81-2db6-4a23-a8e6-33e7adb8252b",
+  "verification_id": "88e36a57-f7f4-45c6-9bc8-d4a66e72ae86",
   "inputs": {
     "artifact": "casper/src/rust/blocks/proposer/block_creator.rs",
-    "source_sha256": "f04ad7107ccb700c7a4d303fc0c8b7bdc0b66e1a1fff0607f027a14ebb26b453",
+    "source_sha256": "14abb56ed8402fc56a2b890177fa636566de012725dfef95d9fbf0946cc74ca4",
     "claim": {
       "path": "docs/claims/retry-frontier-deduplication.md",
-      "sha256": "3ad3667b9a77e7cfe2787ca5cd367b90c6739bbb2bf64c91a8df4c42c8159846"
+      "sha256": "d227ba9b4c4b95d3e90f5860a7197a26d242b7fbe7a432c2482b9522c2906cca"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/retry-frontier-deduplication.md": "b2e9e31438f0b1da6f690651e7a7e0a08b76ced9a2198ef6b4e7196756125af2"
+    "docs/cbc-evidence/retry-frontier-deduplication.md": "82713ec9e16fb7d3f85bb1027aefcad33545917848bdc7e4160aad95753b3598"
   }
 }
 ```
