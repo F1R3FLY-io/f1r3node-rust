@@ -198,3 +198,34 @@ measure part 2 it has to call `theory_check::reading_ahead(&proc, ..)`
 around `normalize_ann_proc`, as `compiler.rs` does. Part 3 is inside
 `normalize_ann_proc`. Its lookup probe now counts one call for each theory
 and each kind of answer.
+
+## The exit test, against the compiler at `4a884af60`
+
+Not committed: a line written by `source_to_adt_with_normalizer_env` for
+each compile, with the hash of the source, whether it is elaborated,
+whether the theory check is on, and the hash of the compiled bytes or of
+the refusal. The same lines were taken at `4a884af60` and at this branch
+with every par divided (part 3, "Run with every par divided"), from:
+
+- every T-1 cell (5 guards, 5 payloads, both shapes; the generator is
+  `scaling_workloads.rs` of `T-4-compile-split`), 16 wide, and 128 wide
+  for the distinct shape and for the shared shape without a guard, run
+  through a runtime with and without seal records, with phlo to spare and,
+  at 128 wide, with 20,000 and 60,000 phlo;
+- P's acceptance suite, `f1r3lang_ground_acceptance.rs` of `opt-T` at
+  `496e59e6`, with its ignored tests;
+- `theory_check_spec` and `f1r3lang_where_e2e`.
+
+536 different compiles (source and mode): 482 compile and 54 are refused.
+All 536 give the same hash on both. 296 are elaborated with the theory
+check on, 229 not elaborated with it on, 11 with it off.
+
+The phlo of each T-1 run was taken too. For the distinct shape all 140
+lines are equal, the runs that stop for phlo included, so the charge for
+term bodies is unchanged. For the shared shape the phlo of the run differs
+between the two, and it differs as much between two runs of `4a884af60`
+itself (55 of 140 lines): many sends and many receives on one channel, and
+the compiled bytes are the same. That is in the reducer and is reported,
+not looked into here.
+
+P's suite: 97 pass and 9 fail at both, the same 9.
