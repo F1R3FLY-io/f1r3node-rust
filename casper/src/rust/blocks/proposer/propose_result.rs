@@ -7,7 +7,7 @@ use prost::bytes::Bytes;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
 use uuid::Uuid;
 
-use crate::rust::block_status::ValidBlock;
+use crate::rust::block_status::{InvalidBlock, ValidBlock};
 
 /// Propose ID type
 pub type ProposeID = Uuid;
@@ -35,7 +35,7 @@ pub struct ProposeSuccess {
 #[derive(Debug, Clone)]
 pub enum ProposeFailure {
     NoNewDeploys,
-    InternalDeployError,
+    SelfValidationSkipped(InvalidBlock),
     BugError,
     /// The propose walk needed a block this node does not hold. This is
     /// availability, not a bug: the proposer requests the named block from
@@ -115,12 +115,6 @@ impl ProposeResult {
         }
     }
 
-    pub fn internal_deploy_error() -> Self {
-        ProposeResult {
-            propose_status: ProposeStatus::Failure(ProposeFailure::InternalDeployError),
-        }
-    }
-
     pub fn not_bonded() -> Self {
         ProposeResult {
             propose_status: ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
@@ -164,6 +158,13 @@ impl ProposeResult {
         )
     }
 
+    pub fn is_self_validation_skipped(&self) -> bool {
+        matches!(
+            self.propose_status,
+            ProposeStatus::Failure(ProposeFailure::SelfValidationSkipped(_))
+        )
+    }
+
     pub fn is_not_bonded(&self) -> bool {
         matches!(
             self.propose_status,
@@ -202,9 +203,12 @@ impl fmt::Display for ProposeStatus {
             ProposeStatus::Success(r) => write!(f, "Propose succeed: {:?}", r.result),
             ProposeStatus::Failure(failure) => match failure {
                 ProposeFailure::NoNewDeploys => write!(f, "Proposal failed: NoNewDeploys. No unprocessed deploys in pool. If you just deployed, the deploy may have already been included by the auto-proposer."),
-                ProposeFailure::InternalDeployError => {
-                    write!(f, "Proposal failed: internal deploy error")
-                }
+                ProposeFailure::SelfValidationSkipped(reason) => write!(
+                    f,
+                    "Proposal skipped: the new block failed self-validation with {:?}; \
+                     the next proposal is built from a new snapshot",
+                    reason
+                ),
                 ProposeFailure::BugError => write!(f, "Proposal failed: BugError"),
                 ProposeFailure::MissingBlock(hash) => write!(
                     f,

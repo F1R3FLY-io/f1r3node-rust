@@ -36,6 +36,24 @@ use crate::rust::{
     last_finalized_height_constraint_checker, synchrony_constraint_checker, ValidBlockProcessing,
 };
 
+fn recoverable_self_validation_failure(
+    reason: &BlockError,
+) -> Option<(&InvalidBlock, &'static str)> {
+    let BlockError::Invalid(invalid) = reason else {
+        return None;
+    };
+    let label = match invalid {
+        InvalidBlock::InvalidParents => "invalid_parents",
+        InvalidBlock::InvalidFollows => "invalid_follows",
+        InvalidBlock::JustificationRegression => "justification_regression",
+        InvalidBlock::InvalidBondsCache => "invalid_bonds_cache",
+        InvalidBlock::InvalidRepeatDeploy => "invalid_repeat_deploy",
+        InvalidBlock::ContainsExpiredDeploy => "contains_expired_deploy",
+        _ => return None,
+    };
+    Some((invalid, label))
+}
+
 /// The highest height that a finality quorum of the bonded stake, more than
 /// `(1 + FTT) / 2`, has each signed at or above, when it is more than
 /// `max_parent_depth` above this node's tip. A declared height is recorded
@@ -353,36 +371,9 @@ where
                         // skipped propose rather than the permanent BugError retry loop of issue #197
                         // (the pool is unchanged on this path, so erroring here re-proposes the same
                         // block forever).
-                        if matches!(
-                            invalid_reason,
-                            BlockError::Invalid(InvalidBlock::InvalidParents)
-                                | BlockError::Invalid(InvalidBlock::InvalidFollows)
-                                | BlockError::Invalid(InvalidBlock::JustificationRegression)
-                                | BlockError::Invalid(InvalidBlock::InvalidBondsCache)
-                                | BlockError::Invalid(InvalidBlock::InvalidRepeatDeploy)
-                                | BlockError::Invalid(InvalidBlock::ContainsExpiredDeploy)
-                        ) {
-                            let recoverable_reason = match &invalid_reason {
-                                BlockError::Invalid(InvalidBlock::InvalidParents) => {
-                                    "invalid_parents"
-                                }
-                                BlockError::Invalid(InvalidBlock::InvalidFollows) => {
-                                    "invalid_follows"
-                                }
-                                BlockError::Invalid(InvalidBlock::InvalidBondsCache) => {
-                                    "invalid_bonds_cache"
-                                }
-                                BlockError::Invalid(InvalidBlock::InvalidRepeatDeploy) => {
-                                    "invalid_repeat_deploy"
-                                }
-                                BlockError::Invalid(InvalidBlock::JustificationRegression) => {
-                                    "justification_regression"
-                                }
-                                BlockError::Invalid(InvalidBlock::ContainsExpiredDeploy) => {
-                                    "contains_expired_deploy"
-                                }
-                                _ => "other",
-                            };
+                        if let Some((invalid, recoverable_reason)) =
+                            recoverable_self_validation_failure(&invalid_reason)
+                        {
                             metrics::counter!(
                                 "propose_recoverable_self_validation_failures_total",
                                 "source" => "casper_proposer",
@@ -395,7 +386,9 @@ where
                                 invalid_reason
                             );
                             return Ok((
-                                ProposeResult::failure(ProposeFailure::InternalDeployError),
+                                ProposeResult::failure(ProposeFailure::SelfValidationSkipped(
+                                    invalid.clone(),
+                                )),
                                 None,
                             ));
                         }
@@ -958,5 +951,47 @@ mod stage_metric_tests {
             Some(&vec![0.25])
         );
         assert_eq!(samples.get(PROPOSER_EFFECT_TIME_METRIC), Some(&vec![11.0]));
+    }
+}
+
+#[cfg(test)]
+mod recoverable_self_validation_tests {
+    use super::*;
+
+    #[test]
+    fn a_recoverable_self_validation_failure_keeps_its_reason() {
+        for (invalid, label) in [
+            (InvalidBlock::InvalidParents, "invalid_parents"),
+            (InvalidBlock::InvalidFollows, "invalid_follows"),
+            (
+                InvalidBlock::JustificationRegression,
+                "justification_regression",
+            ),
+            (InvalidBlock::InvalidBondsCache, "invalid_bonds_cache"),
+            (InvalidBlock::InvalidRepeatDeploy, "invalid_repeat_deploy"),
+            (
+                InvalidBlock::ContainsExpiredDeploy,
+                "contains_expired_deploy",
+            ),
+        ] {
+            let reason = BlockError::Invalid(invalid.clone());
+            assert_eq!(
+                recoverable_self_validation_failure(&reason),
+                Some((&invalid, label))
+            );
+        }
+    }
+
+    #[test]
+    fn other_self_validation_failures_are_not_recoverable() {
+        for invalid in [
+            InvalidBlock::InvalidBlockNumber,
+            InvalidBlock::InvalidSignature,
+        ] {
+            assert_eq!(
+                recoverable_self_validation_failure(&BlockError::Invalid(invalid)),
+                None
+            );
+        }
     }
 }

@@ -96,7 +96,7 @@ fn recoverable_propose_failure_message(status: &ProposeStatus) -> Option<String>
         ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
             CheckProposeConstraintsFailure::NotEnoughNewBlocks,
         )) => Some("No new blocks from peers yet; synchronize with network first.".to_string()),
-        ProposeStatus::Failure(ProposeFailure::InternalDeployError) => {
+        ProposeStatus::Failure(ProposeFailure::SelfValidationSkipped(_)) => {
             Some("Propose skipped due to transient proposal race.".to_string())
         }
         _ => {
@@ -131,7 +131,7 @@ fn deploy_is_block_expired(
 
 fn should_retry_deploy_propose(status: &ProposeStatus) -> bool {
     match status {
-        ProposeStatus::Failure(ProposeFailure::InternalDeployError)
+        ProposeStatus::Failure(ProposeFailure::SelfValidationSkipped(_))
         | ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
             CheckProposeConstraintsFailure::NotEnoughNewBlocks,
         ))
@@ -655,7 +655,7 @@ impl ProposeRefusal {
             ProposeFailure::MissingBlock(_) => Some(ProposeRefusal::MissingBlock),
             ProposeFailure::FloorDistanceHold => Some(ProposeRefusal::FloorDistanceHold),
             ProposeFailure::NoNewDeploys
-            | ProposeFailure::InternalDeployError
+            | ProposeFailure::SelfValidationSkipped(_)
             | ProposeFailure::BugError => None,
         }
     }
@@ -2837,7 +2837,9 @@ mod tests {
         assert!(no_new_deploys.downcast_ref::<NoNewDeploysError>().is_some());
 
         for failure in [
-            ProposeFailure::InternalDeployError,
+            ProposeFailure::SelfValidationSkipped(
+                crate::rust::block_status::InvalidBlock::InvalidParents,
+            ),
             ProposeFailure::BugError,
         ] {
             let err = propose_failure_error(&ProposeStatus::Failure(failure), 1);

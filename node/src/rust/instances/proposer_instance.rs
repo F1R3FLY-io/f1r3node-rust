@@ -279,7 +279,7 @@ impl<T: TransportLayer + Send + Sync + 'static> ProposerInstance<T> {
                             ));
 
                             // Runtime propose errors are internal failures and should not be
-                            // reported as NoNewDeploys / InternalDeployError.
+                            // reported as NoNewDeploys / SelfValidationSkipped.
                             let error_result: (ProposeResult, Option<BlockMessage>) =
                                 (ProposeResult::failure(classified_failure), None);
 
@@ -420,6 +420,7 @@ fn log_unproposed(propose_result: &ProposeResult) {
     if propose_result.is_no_new_deploys()
         || propose_result.is_history_incomplete()
         || propose_result.is_behind_network()
+        || propose_result.is_self_validation_skipped()
     {
         tracing::info!("Propose: {}", propose_result.propose_status)
     } else if propose_result.is_not_bonded() {
@@ -431,6 +432,7 @@ fn log_unproposed(propose_result: &ProposeResult) {
 
 #[cfg(test)]
 mod tests {
+    use casper::rust::block_status::InvalidBlock;
     use casper::rust::blocks::proposer::propose_result::CheckProposeConstraintsFailure;
 
     use super::*;
@@ -509,11 +511,13 @@ mod tests {
     }
 
     #[test]
-    fn should_not_retry_internal_deploy_error_immediately() {
-        let result = ProposeResult::failure(ProposeFailure::InternalDeployError);
+    fn should_not_retry_a_self_validation_skip_immediately() {
+        let result = ProposeResult::failure(ProposeFailure::SelfValidationSkipped(
+            InvalidBlock::InvalidParents,
+        ));
         assert!(
             !should_retry_immediately_on_trigger(&result, true),
-            "InternalDeployError should not trigger immediate retry"
+            "SelfValidationSkipped should not trigger immediate retry"
         );
     }
 
@@ -562,5 +566,30 @@ mod tests {
 
         let levels: Vec<Level> = capture.events().into_iter().map(|e| e.level).collect();
         assert_eq!(levels, vec![Level::INFO]);
+    }
+
+    #[test]
+    fn a_proposal_skipped_by_a_recoverable_self_validation_failure_logs_info_with_its_reason() {
+        use shared::rust::tracing_init::EventCapture;
+        use tracing::Level;
+
+        let capture = EventCapture::new();
+        {
+            let _guard = capture.install();
+            log_unproposed(&ProposeResult::failure(
+                ProposeFailure::SelfValidationSkipped(InvalidBlock::InvalidParents),
+            ));
+        }
+
+        let events = capture.events();
+        let levels: Vec<Level> = events.iter().map(|e| e.level).collect();
+        assert_eq!(levels, vec![Level::INFO]);
+        let status = ProposeResult::failure(ProposeFailure::SelfValidationSkipped(
+            InvalidBlock::InvalidParents,
+        ))
+        .propose_status
+        .to_string();
+        assert!(status.contains("InvalidParents"), "{status}");
+        assert!(!status.contains("internal deploy error"), "{status}");
     }
 }
