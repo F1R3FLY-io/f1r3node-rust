@@ -151,6 +151,65 @@ async fn network_with_a_newcomer(newcomer_stake: u64) -> (Vec<TestNode>, String)
     (nodes, shard_id)
 }
 
+/// The newcomer's node starts and asks its peers for its last block once,
+/// before its bond takes effect. They answer then, so it signs as soon as it
+/// is bonded.
+#[tokio::test]
+async fn a_newcomer_that_asked_before_its_bond_signs_once_it_is_bonded() {
+    use casper::rust::blocks::proposer::propose_result::{
+        CheckProposeConstraintsFailure, ProposeFailure, ProposeStatus,
+    };
+    use casper::rust::casper::MultiParentCasper;
+    use casper::rust::recovery::StartCheck;
+
+    use super::restore_kit::propose;
+
+    let (mut nodes, _) = network_with_a_newcomer(4).await;
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    *nodes[3].casper.start_check.lock() = Some(StartCheck::new(false));
+    let question = nodes[3]
+        .casper
+        .recovery_intent()
+        .expect("intent")
+        .expect("a starting validator asks");
+    for peer in 0..GENESIS_VALIDATORS {
+        let answer = nodes[peer]
+            .casper
+            .answer_start_check(&question)
+            .expect("judged")
+            .expect("a peer answers a validator that is not bonded yet");
+        nodes[3].casper.note_start_answer(answer).expect("noted");
+    }
+
+    let mut waited = false;
+    for round in 0..MAX_ROUNDS {
+        let outcome = propose(&nodes[3], &record).await;
+        if let Some(first) = outcome.block_message_opt {
+            assert!(waited, "it asked before its bond");
+            assert_eq!(first.seq_num, 1);
+            return;
+        }
+        let status = outcome.propose_result.propose_status;
+        assert!(
+            matches!(
+                status,
+                ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
+                    CheckProposeConstraintsFailure::NotBonded
+                ))
+            ),
+            "only its bond holds it: {status:?}"
+        );
+        waited = true;
+        let block = nodes[round % GENESIS_VALIDATORS]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block creation");
+        admit_everywhere(&mut nodes, &block).await;
+    }
+    panic!("the newcomer was never bonded in {MAX_ROUNDS} rounds");
+}
+
 /// The newcomer bonds more stake than the genesis validators hold together
 /// and never proposes, so finality leaves it out until it does. A second bond
 /// changes the committee again while it is a member: the handoff of that

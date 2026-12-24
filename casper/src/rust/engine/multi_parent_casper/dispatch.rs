@@ -233,12 +233,10 @@ impl MultiParentCasper for MultiParentCasperImpl {
             return Ok(None);
         };
         let chain_id = super::snapshot::chain_id(self)?;
-        let dag = self.block_dag_storage.get_representation()?;
-        if !crate::rust::recovery::signed_for(intent, &chain_id)
-            || !self.bonded_in_view(&intent.validator, &dag)?
-        {
+        if !crate::rust::recovery::signed_for(intent, &chain_id) {
             return Ok(None);
         }
+        let dag = self.block_dag_storage.get_representation()?;
         let latest = dag
             .latest_message_hash(&intent.validator)
             .map(|latest| dag.own_testimony(&intent.validator, &latest))

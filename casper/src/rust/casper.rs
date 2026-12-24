@@ -286,8 +286,8 @@ pub trait MultiParentCasper: Casper + Send + Sync {
         intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
     ) -> Result<bool, CasperError>;
 
-    /// This node's validator's answer to a peer's start check, under the
-    /// conditions a recovery intent is kept; `None` without a validator.
+    /// This node's validator's answer to a start check signed for this chain,
+    /// by a validator bonded or not; `None` without a validator.
     fn answer_start_check(
         &self,
         _intent: &models::rust::casper::protocol::casper_message::RecoveryIntent,
