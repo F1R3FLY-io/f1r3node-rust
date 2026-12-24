@@ -63,7 +63,7 @@
   "verification_id": "e55a2ee1-54cc-48be-9ce6-3d7145a4eb63",
   "inputs": {
     "artifact": "casper/src/rust/casper.rs",
-    "source_sha256": "ee894b9030ea755e0dfd33688a347fabdc3bca65e9efa1483a40590df8903757",
+    "source_sha256": "42bafb912fb655f3115a6dd75922b2067628d2e6271e991f6dde5569630d8411",
     "claim": {
       "path": "docs/claims/protocol-7-adoption.md",
       "sha256": "3dda6b47f5868fb4d79c040c9ef834b29767825bd476ab672d57cdb342e78b32"
