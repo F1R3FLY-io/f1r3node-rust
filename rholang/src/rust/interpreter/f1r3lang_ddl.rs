@@ -52,7 +52,8 @@ use mettail_prattail::runtime_backend::{
 };
 use mettail_prattail::wpda_owned::backend::SharedWpdaRuntimeFactory;
 use mettail_rholang_codegen::{
-    dynamic_syntax_to_ground_term_with_binders, reflect_flt_pattern, reflect_ground_term_par,
+    dynamic_syntax_to_ground_term_with_binders, dynamic_syntax_to_ground_term_with_slots,
+    reflect_flt_pattern, reflect_ground_term_par,
     BinderScope, BinderTable, ReflectedCodecBudget,
 };
 use models::rhoapi::Par;
@@ -831,15 +832,26 @@ pub fn value_ground_term_used(
     hole_names: &BTreeMap<u32, String>,
     allowance: ReflectionAllowance,
 ) -> Result<(GroundTerm, ReflectionUse), String> {
+    value_ground_term_with_slots(theory, value, hole_names, &BTreeSet::new(), allowance)
+}
+
+pub fn value_ground_term_with_slots(
+    theory: &InstalledTheory,
+    value: &DynamicValue,
+    hole_names: &BTreeMap<u32, String>,
+    slots: &BTreeSet<u32>,
+    allowance: ReflectionAllowance,
+) -> Result<(GroundTerm, ReflectionUse), String> {
     let mut work = 0;
     let mut cancelled = || false;
     let mut budget =
         ReflectedCodecBudget::new(&mut work, allowance.work, allowance.bytes, &mut cancelled);
-    let term = dynamic_syntax_to_ground_term_with_binders(
+    let term = dynamic_syntax_to_ground_term_with_slots(
         value,
         &theory.grammar,
         hole_names,
         &theory.binders,
+        slots,
         &mut budget,
     )
     .map_err(|error| error.to_string())?;
@@ -897,10 +909,7 @@ pub fn ground_marker(theory: &InstalledTheory, is_ground: bool) -> Par {
 pub fn reflect_stored_value(theory: &InstalledTheory, term: &GroundTerm) -> Par {
     super::f1r3lang_ground::collections_final(
         &theory.label,
-        super::f1r3lang_ground::scalar_leaves(
-            &theory.label,
-            reflect_ground_term_par(term, &theory.label),
-        ),
+        reflect_ground_term_par(term, &theory.label),
     )
 }
 
@@ -920,9 +929,8 @@ pub fn reflect_receive_pattern_with(
 ) -> Result<FltPatternReflection, String> {
     let mut all: Vec<FltHole> = holes.to_vec();
     all.extend(written.iter().map(|scalar| FltHole::new(scalar.slot.clone())));
-    let mut reflected =
+    let reflected =
         reflect_flt_pattern(term, &all, &theory.label).map_err(|error| format!("{error:?}"))?;
-    reflected.pattern = super::f1r3lang_ground::scalar_leaves(&theory.label, reflected.pattern);
     super::f1r3lang_ground::fill_written(&theory.label, reflected, written)
 }
 
