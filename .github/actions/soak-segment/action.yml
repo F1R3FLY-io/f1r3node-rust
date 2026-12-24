@@ -29,11 +29,14 @@ inputs:
   duration_seconds:
     description: Total budget for the whole run, not for this segment.
     required: true
+  capacity_outcome:
+    description: Outcome of the capacity escalation step for this run.
+    required: true
   target_ref:
     required: true
     description: Branch under test.
   trigger_source:
-    description: oci-resource-scheduler | cron-fallback | manual — how the run was triggered.
+    description: oci-resource-scheduler | cron-fallback | scheduled-retry | manual — how the run was triggered.
     default: manual
   slot_delay_seconds:
     description: Seconds between the intended slot and the actual trigger; 0 for manual runs.
@@ -157,6 +160,7 @@ runs:
 
     - name: Soak (${{ inputs.label }})
       env:
+        SOAK_COMM_THROUGHPUT: ${{ (inputs.gate == 'ca-item' || inputs.gate == 'ca-release') && '1' || '0' }}
         SOAK_HARNESS_BIN: ${{ github.workspace }}/ci-control/target/debug/casper-soak
         SOAK_SIGNAL_FILE: /tmp/merge-recovery-soak/signal
         F1R3FLY_NODE_IMAGE: ${{ inputs.node_image }}
@@ -174,8 +178,21 @@ runs:
         SOAK_MERGE_EXIT_MIN_SECONDS: ${{ inputs.merge_exit_min_seconds }}
         SOAK_NODE_REPO_DIR: ${{ inputs.node_repo_dir }}
         SYSTEM_INTEGRATION_DIR: ${{ inputs.system_integration_dir }}
-      shell: bash -e {0}
-      run: ci-control/scripts/run-merge-recovery-soak.sh
+      shell: bash -euo pipefail {0}
+      run: |
+        conf="$SYSTEM_INTEGRATION_DIR/conf"
+        protocol="$(awk '/^[[:space:]]*protocol-version[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/, ""); print $1}' "$F1R3FLY_NODE_DEFAULTS_CONF")"
+        if [ "$protocol" = 7 ]; then
+          for file in "$conf/rust.conf" "$conf/standalone-dev.conf"; do
+            sed -Ei '/^[[:space:]]*protocol-version[[:space:]]*=/s/=[[:space:]]*1[[:space:]]*$/= 7/' "$file"
+            grep -Eq '^[[:space:]]*protocol-version[[:space:]]*=[[:space:]]*7[[:space:]]*$' "$file"
+          done
+          export F1R3FLY_PROTOCOL_VERSION=7 SOAK_COMM_THROUGHPUT=1
+        fi
+        if [ "$SOAK_COMM_THROUGHPUT" = 1 ] && ! grep -qxF 'metrics.comm-throughput = true' "$conf/rust.conf"; then
+          printf '\nmetrics.comm-throughput = true\n' >> "$conf/rust.conf"
+        fi
+        exec ci-control/scripts/run-merge-recovery-soak.sh
 
     # Everything below is checkpoint-only. The final segment publishes through
     # the normal perf_report job, which computes a real verdict and appends to
@@ -203,6 +220,7 @@ runs:
         SOAK_DIR: /tmp/merge-recovery-soak
         OUT_DIR: /tmp/merge-recovery-soak/checkpoint
         SOAK_STATUS: in_progress
+        CAPACITY_OUTCOME: ${{ inputs.capacity_outcome }}
         SOAK_KIND: ${{ inputs.kind }}
         SOAK_SERIES: ${{ inputs.gate == 'ca-release' && 'ca-release' || inputs.kind }}
         RUN_ID: ${{ github.run_id }}

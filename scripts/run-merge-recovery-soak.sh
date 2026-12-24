@@ -1197,6 +1197,9 @@ snapshot_iteration_monitor_outputs() {
 			fi
 		done
 		scrape_node_memory_timeseries "$iteration_dir" "$started_epoch"
+		if [[ "${SOAK_COMM_THROUGHPUT:-0}" == 1 && "$iteration_dir" == *-subprocess ]]; then
+			scrape_subprocess_comm "$iteration_dir" || true
+		fi
 		sleep "${SOAK_MONITOR_SNAPSHOT_SECONDS:-2}"
 	done
 }
@@ -1210,17 +1213,58 @@ snapshot_iteration_monitor_outputs() {
 # so a node mid-restart or a missing gauge yields '-' columns, never a dead
 # snapshot loop.
 NODE_METRICS_HTTP_PORT="${SOAK_NODE_METRICS_HTTP_PORT:-40403}"
+save_comm_snapshot() {
+	local dir="$1" role="${2##*.}" start tmp
+	[[ "$role" =~ ^[a-zA-Z0-9_-]+$ ]] || return 0
+	if [[ "$role" =~ ^deploy-queue([0-9]+)$ ]]; then role="validator${BASH_REMATCH[1]}"; fi
+	start="$(awk '$1 == "rspace_comm_start_micros" {print $2}' <<<"$3")"
+	[[ "$start" =~ ^[0-9]+$ ]] || return 0
+	tmp="$dir/.comm-$role-$start.tmp"
+	grep '^rspace_comm_' <<<"$3" | jq -Renc --arg node "$role" '
+		reduce inputs as $line ({node: $node, execution: {}, replay: {}};
+			($line | split(" ")) as $fields |
+			if $fields[0] == "rspace_comm_wall_seconds" then .wall_s = ($fields[1] | tonumber)
+			elif $fields[0] == "rspace_comm_cpu_seconds" then .cpu_s = ($fields[1] | tonumber)
+			elif ($fields[0] | startswith("rspace_comm_events{")) then
+				($fields[0] | capture("phase=\"(?<phase>execution|replay)\"")) as $p |
+				($fields[0] | capture("cpu=\"(?<id>[0-9]+)\"")) as $cpu |
+				.[$p.phase][$cpu.id] = ($fields[1] | tonumber)
+			else . end)
+		| select(.wall_s > 0 and .cpu_s >= 0)
+	' >"$tmp" && mv -f "$tmp" "$dir/comm-$role-$start.json"
+}
+
+scrape_subprocess_comm() {
+	local pid role port body
+	while read -r pid; do
+		grep -Fzxq "SOAK_PROCESS_OWNER=$SOAK_WRITER_OWNER" "/proc/$pid/environ" 2>/dev/null || continue
+		read -r role port < <(awk -v RS='\0' '
+			previous == "--data-dir" { sub(/^.*\//, ""); role = $0 }
+			previous == "--api-port-http" { port = $0 }
+			{ previous = $0 }
+			END { print role, port }' "/proc/$pid/cmdline" 2>/dev/null) || continue
+		[[ "$port" =~ ^[0-9]+$ ]] || continue
+		body="$(curl -fsS --max-time 5 "http://127.0.0.1:$port/metrics" 2>/dev/null)" || continue
+		save_comm_snapshot "$1" "$role" "$body" || true
+		emit_cost_accounting_metrics "$1" "$role" "$body" || true
+	done < <(pgrep -x 'rnode(\.bin)?|node' || true)
+}
+
 scrape_node_memory_timeseries() {
 	local iteration_dir="$1" started_epoch="$2" tsv="$1/node-memory-timeseries.tsv" \
 		node port_line host_port metrics_body elapsed rss
 	command -v docker >/dev/null 2>&1 || return 0
 	command -v curl >/dev/null 2>&1 || return 0
+	local -a filters=(--filter 'name=rnode.')
+	if [[ "${SOAK_COMM_THROUGHPUT:-0}" == 1 ]]; then
+		filters+=(--filter "label=io.f1r3fly.soak.owner=$SOAK_WRITER_OWNER")
+	fi
 	while IFS= read -r node; do
 		[ -n "$node" ] || continue
 		port_line="$(docker port "$node" "$NODE_METRICS_HTTP_PORT" 2>/dev/null | head -1 || true)"
 		host_port="${port_line##*:}"
 		[[ "$host_port" =~ ^[0-9]+$ ]] || continue
-		metrics_body="$(curl -fsS --max-time 5 "http://127.0.0.1:${host_port}/metrics" 2>/dev/null || true)"
+		metrics_body="$(curl -fsS --max-time 5 "http://127.0.0.1:${host_port}/metrics" 2>/dev/null)" || continue
 		[ -n "$metrics_body" ] || continue
 		elapsed="$(($(date +%s) - started_epoch))"
 		rss="$(awk -F, -v node="$node" \
@@ -1244,7 +1288,10 @@ scrape_node_memory_timeseries() {
 				printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", elapsed, node, rss, entries, retained, active, limit, queued
 			}' >>"$tsv"
 		emit_cost_accounting_metrics "$iteration_dir" "$node" "$metrics_body" || true
-	done < <(docker ps --filter 'name=rnode.' --format '{{.Names}}' 2>/dev/null || true)
+		if [[ "${SOAK_COMM_THROUGHPUT:-0}" == 1 && "$iteration_dir" == *-docker ]]; then
+			save_comm_snapshot "$iteration_dir" "$node" "$metrics_body" || true
+		fi
+	done < <(docker ps "${filters[@]}" --format '{{.Names}}' 2>/dev/null || true)
 }
 
 emit_cost_accounting_metrics() {
@@ -1256,8 +1303,8 @@ emit_cost_accounting_metrics() {
 		/^v[67]_envelope_time_count[{ ]/ { envelope_count += $NF }
 		/^accounting_seal_attribution_time_sum[{ ]/ { seal_sum += $NF; timed = 1 }
 		/^accounting_seal_attribution_time_count[{ ]/ { seal_count += $NF }
-		/^v6_conservation_audit_failures(_total)?[{ ]/ { failures += $NF; audited = 1 }
-		/^v6_conservation_audit_runs(_total)?[{ ]/ { runs += $NF; audited = 1 }
+		/^v[67]_conservation_audit_failures(_total)?[{ ]/ { failures += $NF; audited = 1 }
+		/^v[67]_conservation_audit_runs(_total)?[{ ]/ { runs += $NF; audited = 1 }
 		function sample(name, sum, count, old_sum, old_count) {
 			if (count < old_count || sum < old_sum) { old_sum = 0; old_count = 0 }
 			if (count > old_count)
@@ -1318,6 +1365,21 @@ iteration_finalization_latency() {
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
         return value
       }
+      /^  Phase [a-z_]+: inclusion p50=/ {
+        if (match($0, /, finalization p50=[0-9]+([.][0-9]+)?s p95=[0-9]+([.][0-9]+)?s,/)) {
+          split(substr($0, RSTART, RLENGTH), current, /[=s]+/)
+          p50 = current[2] + 0
+          p95 = current[4] + 0
+          if (p95 > 0 && p50 <= p95) {
+            if (current_phases == 0 || p95 > current_p95) {
+              current_p50 = p50
+              current_p95 = p95
+            }
+            current_phases++
+          }
+        }
+        next
+      }
       {
         deploys = trim($2)
         finalization = trim($5)
@@ -1340,6 +1402,8 @@ iteration_finalization_latency() {
       END {
         if (phases > 0)
           printf "%.0f %.0f %.0f %d\n", selected_p50 * 1000, selected_p95 * 1000, selected_p99 * 1000, phases
+        else if (current_phases > 0)
+          printf "%.0f %.0f null %d\n", current_p50 * 1000, current_p95 * 1000, current_phases
       }' "$iteration_dir/pytest.log" 2>/dev/null || true
 }
 
@@ -1418,6 +1482,7 @@ emit_iteration_metrics() {
 		fi
 	fi
 	jq -n \
+		--slurpfile comm <(cat "$iteration_dir"/comm-*.json 2>/dev/null || true) \
 		--argjson metrics "$registry_metrics" \
 		--argjson iteration "$iteration" \
 		--arg provider "$provider" \
@@ -1450,6 +1515,7 @@ emit_iteration_metrics() {
       finalization_latency: {p50_ms: $lat_p50, p95_ms: $lat_p95, p99_ms: $lat_p99, samples: ($lat_n // 0)},
       too_far_ahead_errors: $too_far_ahead,
       metrics: $metrics,
+      comm_samples: $comm,
       ok: ($exit_code == 0)}' >"$iteration_dir/metrics.json" 2>/dev/null || true
 	"$SCRIPT_DIR/bench/summarize-issue24-phases.sh" records --provider "$provider" --session "$iteration" \
 		"$iteration_dir/pytest.log" >"$iteration_dir/issue24-phases.jsonl" 2>/dev/null || true

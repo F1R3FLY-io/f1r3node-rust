@@ -56,6 +56,9 @@ features = [
 	"macro-diagnostics", # Enable better diagnostics for compile-time UUIDs
 ]
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["thread", "time"] }
+
 [dev-dependencies]
 test-env-helpers = "0.2.2"
 metrics-util = { workspace = true }

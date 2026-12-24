@@ -39,3 +39,41 @@
   "evidence_files": {}
 }
 ```
+
+
+## Claim CLAIM-DEPLOY-PARSE-ADMISSION-001
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/engine/multi_parent_casper/block_admission.rs",
+    "commit": "8a610ce28",
+    "id": "casper-src-rust-engine-multi-parent-casper-block-admission-rs"
+  },
+  "claim": "CLAIM-DEPLOY-PARSE-ADMISSION-001 (docs/claims/deploy-parsing-cost-admission.md): admit_deploy answers a deploy that the node already knows with DuplicateDeploy or Evicted. It refuses each other deploy whose term costs more phlo to parse (1 phlo for each byte, the parsing_cost of the interpreter) than its phlo limit, with a ParsingError that starts with phlo_limit_below_parsing_cost:, and does not refuse a deploy for its parsing cost when the cost is at most the phlo limit.",
+  "adapter": "embedded",
+  "status": "pending",
+  "evidence": {
+    "kind": "property-and-regression-tests",
+    "ref": "docs/work-logs/task-1393-parsing-cost-admission-2026-12-18.md",
+    "counterexample": null,
+    "detail": "Binding tier only. Three unit tests in block_admission.rs and two protocol 7 regression tests in v6_order_then_execute.rs pass, including one for a known deploy that is underfunded for parsing. Mutants (the call removed, the call before the duplicate and eviction checks, < in place of <=, characters in place of bytes) fail 1 to 3 tests each. No TLA+ model, Rocq theorem, or Kani harness covers the claim. Sampled tests do not cover the whole term domain."
+  },
+  "waiver": null,
+  "verified_at": null,
+  "claim_id": "CLAIM-DEPLOY-PARSE-ADMISSION-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "f6bf47e8-3b5c-4ed4-bfdd-73455cb4edd6",
+  "inputs": {
+    "artifact": "casper/src/rust/engine/multi_parent_casper/block_admission.rs",
+    "source_sha256": "b4910a034837b6afd017ca4e0bcb986d81770bf79fb0c543edd864918c76ed4d",
+    "claim": {
+      "path": "docs/claims/deploy-parsing-cost-admission.md",
+      "sha256": "388e303a7e34e9476a54110c6430412bb28a0c45c6aa580cc0a4c45720ef9cb3"
+    }
+  },
+  "evidence_files": {
+    "docs/work-logs/task-1393-parsing-cost-admission-2026-12-18.md": "bc763930f9275c24d02d68ffbd210223230df72e53b29f17792b35271d054d4d"
+  }
+}
+```

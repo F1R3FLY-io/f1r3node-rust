@@ -7,7 +7,6 @@ use std::time::Instant;
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::checkpoint_writer::KvCheckpointWriter;
-use rspace_plus_plus::rspace::history::cold_gc::NoopColdGc;
 use rspace_plus_plus::rspace::history::cold_store_codec::ColdStoreCodec;
 use rspace_plus_plus::rspace::history::history::HistoryInstances;
 use rspace_plus_plus::rspace::history::history_repository::{
@@ -104,7 +103,6 @@ fn repository(stores: RSpaceStore, mode: usize) -> Result<Repository> {
         leaf_store: stores.cold,
         history_kv_store: stores.history,
         prune_guard: Arc::new(PruneGuard::new()),
-        cold_gc: Arc::new(NoopColdGc),
         strict_missing_leaf: false,
         _marker: PhantomData,
     }))
