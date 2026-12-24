@@ -7,7 +7,7 @@
 {
   "artifact": {
     "path": "formal/tlaplus/soak_cleanup/SkipResidualStop.cfg",
-    "commit": "e2b2def265791ff9229145c2dc677760e6a062f6",
+    "commit": "af1c8c1c7a5860827b71797b79e193adc9637d5c",
     "commit_is_base": true,
     "working_tree": true
   },
@@ -20,10 +20,10 @@
     "ref": "docs/casper/cbc-evidence/runs/soak-cleanup-20261223-comm/report.json"
   },
   "waiver": null,
-  "verified_at": "2026-12-23T20:50:41Z",
+  "verified_at": "2026-12-23T21:58:01Z",
   "claim_id": "CLAIM-SOAK-CLEANUP-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "d1f2eb17-2ca8-45ed-b22c-908250f758f2",
+  "verification_id": "9bb1678a-f880-41c7-ad16-ce4c0fbce592",
   "inputs": {
     "artifact": "formal/tlaplus/soak_cleanup/SkipResidualStop.cfg",
     "source_sha256": "8595e5fa25e28c0bb41727407e1c048e0cf60a93f1b0ad792a04a192b36e4481",
@@ -33,7 +33,7 @@
     }
   },
   "evidence_files": {
-    "docs/casper/cbc-evidence/runs/soak-cleanup-20261223-comm/report.json": "88008ce658500db3cfa4c6886e098482a517eb5c17cf02a99776796907223ded"
+    "docs/casper/cbc-evidence/runs/soak-cleanup-20261223-comm/report.json": "55fb294ae787fd569f9bb39d3fd6a62d3f22ddbf12995a3a2bd048252a83173b"
   }
 }
 ```

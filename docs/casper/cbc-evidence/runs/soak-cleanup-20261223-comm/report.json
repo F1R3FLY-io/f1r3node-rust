@@ -1,12 +1,12 @@
 {
   "schema": "soak-cleanup-verification/v1",
-  "verified_at": "2026-12-23T20:50:35Z",
-  "control_revision": "e2b2def265791ff9229145c2dc677760e6a062f6",
+  "verified_at": "2026-12-23T21:57:56Z",
+  "control_revision": "af1c8c1c7a5860827b71797b79e193adc9637d5c",
   "source_digests": {
     ".cargo/config.toml": "da7e626941c437575405e8eade493a1994483236d0f775c39800b2b2e93f230f",
     ".github/actions/soak-segment/action.yml": "27c08d8aa7b69919158785aa37632b8599e44d7ffb85abbb84bc682455d94163",
     ".github/scripts/read-system-integration-pin.sh": "cfa0d4f61c37c955ed234bd9edba4ab18fc4ab946e2555c19538b151e229bf75",
-    ".github/workflows/merge-recovery-soak.yml": "04c8f8ebfe3cf97e27c18b62ec2e49130e980827d8509a18d9bb3b4857e47a66",
+    ".github/workflows/merge-recovery-soak.yml": "1c0aa3688a6ee3aef5172c0e658a716a307de7ff3a5f410d37d032106ea48bf6",
     "docs/casper/soak-cleanup.json": "bf2375fcd956cf3a8648f1f6fbe96d2ed60310049635ae14748fa894aeec8f98",
     "docs/claims/casper-campaign-execution.md": "1574f70fc5b1f432b7bf1fa98a6deca125d3221e3b29864686a42da70a2b31bb",
     "docs/claims/casper-soak-harness.md": "92c82d3eb42331aa2fda2e6c53dd4b74dd3a1cd166855dd0c2db4b38cdbbda2c",
@@ -138,7 +138,7 @@
         "scripts/bench/test-run-merge-recovery-soak.sh"
       ],
       "exit": 0,
-      "log_sha256": "e273e56a199145a8a6d2930634dd1f2616868a93e45ba7d130f1673ba98ba7bb"
+      "log_sha256": "52ed63819995ca7745830e37050b53a0e5f266e03ca20483fd9203cde1506d6d"
     }
   ],
   "model": {
