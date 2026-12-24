@@ -27,15 +27,20 @@ use std::time::{Duration, Instant};
 
 use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
-use models::rust::casper::protocol::casper_message::{StoreItemsMessage, StoreItemsMessageRequest};
+use models::rust::casper::protocol::casper_message::{
+    DeferredItem, StoreItemsMessage, StoreValuePart, StoreValuePartRequest,
+};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
 use tokio::sync::mpsc;
 
 use crate::rust::blocks::ingest::ingest_state::{StateFetchDrop, StateFetchResult};
+use crate::rust::engine::deferred_values::{
+    page_request, value_part_request, PartOutcome, ValueFetch,
+};
 use crate::rust::engine::lfs_horizon_requester::{HasRootFn, HorizonRequesterOps};
 use crate::rust::engine::lfs_tuple_space_requester::{
-    state_page_byte_budget, validate_store_items, StatePartPath, StoreItems, ValidChunk, PAGE_SIZE,
+    validate_store_items, StatePartPath, StoreItems, ValidChunk, PAGE_SIZE,
 };
 use crate::rust::errors::CasperError;
 
@@ -57,6 +62,13 @@ struct Chunk {
     start_path: StatePartPath,
     last_path: StatePartPath,
     page_take: i32,
+    deferred_items: Vec<DeferredItem>,
+}
+
+struct HeldChunk {
+    chunk: Chunk,
+    valid: ValidChunk,
+    fetch: ValueFetch,
 }
 
 struct PendingRoot {
@@ -75,6 +87,7 @@ struct Core {
     pending: HashMap<Blake2b256Hash, PendingRoot>,
     queued: VecDeque<Blake2b256Hash>,
     path_to_root: HashMap<StatePartPath, Blake2b256Hash>,
+    held: HashMap<StatePartPath, HeldChunk>,
     fetched_total: u64,
     importer: Arc<dyn RSpaceImporter>,
     has_root: HasRootFn,
@@ -87,6 +100,7 @@ impl Core {
             pending: HashMap::new(),
             queued: VecDeque::new(),
             path_to_root: HashMap::new(),
+            held: HashMap::new(),
             fetched_total: 0,
             importer,
             has_root,
@@ -189,7 +203,17 @@ impl Core {
             history_items,
             data_items,
             page_take,
+            deferred_items,
+            value_part: _,
         } = message;
+
+        if self.held.contains_key(&start_path) {
+            tracing::debug!(
+                "state requester: ignoring a repeated chunk whose deferred values are being \
+                 requested"
+            );
+            return None;
+        }
 
         let Some(root) = self.path_to_root.remove(&start_path) else {
             tracing::debug!("state requester: chunk for unknown/stale path; ignoring");
@@ -229,6 +253,7 @@ impl Core {
             start_path,
             last_path,
             page_take,
+            deferred_items,
         };
         Some((chunk, history_items, data_items))
     }
@@ -242,10 +267,11 @@ impl Core {
             root,
             start_path,
             last_path,
-            page_take: _,
-        } = chunk;
+            ..
+        } = &chunk;
+        let (root, start_path, last_path) = (root.clone(), start_path.clone(), last_path.clone());
         let pending = self.pending.get_mut(&root)?;
-        let valid = match validated {
+        let mut valid = match validated {
             Ok(valid) => valid,
             Err(error) => {
                 tracing::warn!(
@@ -259,6 +285,18 @@ impl Core {
                 return Some(start_path);
             }
         };
+        if let Some(fetch) = ValueFetch::new(std::mem::take(&mut valid.deferred)) {
+            pending.outstanding.insert(start_path.clone());
+            pending.sent_at = Instant::now();
+            pending.resend_after = RESEND_INTERVAL;
+            self.path_to_root.insert(start_path.clone(), root);
+            self.held.insert(start_path.clone(), HeldChunk {
+                chunk,
+                valid,
+                fetch,
+            });
+            return Some(start_path);
+        }
         let is_terminal = last_path == start_path || valid.complete;
 
         self.importer.set_history_items(valid.history_items);
@@ -294,6 +332,50 @@ impl Core {
         }
     }
 
+    async fn on_value_part(
+        &mut self,
+        path: StatePartPath,
+        part: StoreValuePart,
+    ) -> Option<StatePartPath> {
+        let Some(held) = self.held.get_mut(&path) else {
+            tracing::debug!("state requester: value part for unknown/stale path; ignoring");
+            return None;
+        };
+        let pending = self.pending.get_mut(&held.chunk.root)?;
+        let outcome = match held.fetch.receive(part, &self.importer).await {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                tracing::warn!(%error, "state requester: value part not imported");
+                return None;
+            }
+        };
+        match outcome {
+            PartOutcome::Ignored => None,
+            PartOutcome::Repeated => {
+                pending.sent_at = Instant::now();
+                Some(path)
+            }
+            PartOutcome::Advanced => {
+                let now = Instant::now();
+                pending.started = now;
+                pending.sent_at = now;
+                pending.resend_after = RESEND_INTERVAL;
+                Some(path)
+            }
+            PartOutcome::Complete => {
+                pending.started = Instant::now();
+                pending.outstanding.remove(&path);
+                self.path_to_root.remove(&path);
+                let HeldChunk { chunk, valid, .. } = self.held.remove(&path)?;
+                self.on_validated(chunk, Ok(valid))
+            }
+        }
+    }
+
+    fn next_part(&self, path: &StatePartPath) -> Option<StoreValuePartRequest> {
+        self.held.get(path)?.fetch.next_part()
+    }
+
     /// Periodic maintenance: paths to re-request, with expired roots dropped.
     fn on_tick(&mut self) -> Vec<StatePartPath> {
         let expired: Vec<Blake2b256Hash> = self
@@ -327,6 +409,7 @@ impl Core {
         if let Some(pending) = self.pending.remove(root) {
             for path in pending.outstanding {
                 self.path_to_root.remove(&path);
+                self.held.remove(&path);
             }
             self.outcomes.push((root.clone(), outcome));
         }
@@ -347,12 +430,19 @@ impl<T: TransportLayer + Send + Sync> HorizonRequesterOps for BootstrapChunkSend
         path: &StatePartPath,
         page_size: i32,
     ) -> Result<(), CasperError> {
-        let message = StoreItemsMessageRequest {
-            start_path: path.clone(),
-            skip: 0,
-            take: page_size,
-            max_bytes: state_page_byte_budget(self.rp_conf.max_stream_message_size),
-        };
+        let message = page_request(path, page_size, self.rp_conf.max_stream_message_size);
+        self.transport
+            .send_to_bootstrap(&self.rp_conf, Arc::new(message.to_proto()))
+            .await?;
+        Ok(())
+    }
+
+    async fn request_for_value_part(
+        &self,
+        path: &StatePartPath,
+        part: StoreValuePartRequest,
+    ) -> Result<(), CasperError> {
+        let message = value_part_request(path, part, self.rp_conf.max_stream_message_size);
         self.transport
             .send_to_bootstrap(&self.rp_conf, Arc::new(message.to_proto()))
             .await?;
@@ -388,21 +478,29 @@ pub fn spawn<T: TransportLayer + Send + Sync + 'static>(
         loop {
             let mut to_request: Vec<StatePartPath> = tokio::select! {
                 biased;
-                Some(message) = items_rx.recv() => match core.accept(message) {
-                    Some((chunk, history_items, data_items)) => {
-                        let validated = validate_store_items(
-                            history_items,
-                            data_items,
-                            chunk.start_path.clone(),
-                            chunk.last_path.clone(),
-                            PAGE_SIZE,
-                            chunk.page_take,
-                            importer.clone(),
-                        )
-                        .await;
-                        core.on_validated(chunk, validated).into_iter().collect()
-                    }
-                    None => Vec::new(),
+                Some(mut message) = items_rx.recv() => match message.value_part.take() {
+                    Some(part) => core
+                        .on_value_part(message.start_path, part)
+                        .await
+                        .into_iter()
+                        .collect(),
+                    None => match core.accept(message) {
+                        Some((mut chunk, history_items, data_items)) => {
+                            let validated = validate_store_items(
+                                history_items,
+                                data_items,
+                                std::mem::take(&mut chunk.deferred_items),
+                                chunk.start_path.clone(),
+                                chunk.last_path.clone(),
+                                PAGE_SIZE,
+                                chunk.page_take,
+                                importer.clone(),
+                            )
+                            .await;
+                            core.on_validated(chunk, validated).into_iter().collect()
+                        }
+                        None => Vec::new(),
+                    },
                 },
                 Some(root) = fetch_rx.recv() => core.on_fetch(root).into_iter().collect(),
                 _ = resend.tick() => core.on_tick(),
@@ -415,7 +513,11 @@ pub fn spawn<T: TransportLayer + Send + Sync + 'static>(
                 }
             }
             for path in to_request {
-                if let Err(e) = sender.request_for_horizon_chunk(&path, PAGE_SIZE).await {
+                let sent = match core.next_part(&path) {
+                    Some(part) => sender.request_for_value_part(&path, part).await,
+                    None => sender.request_for_horizon_chunk(&path, PAGE_SIZE).await,
+                };
+                if let Err(e) = sent {
                     tracing::warn!(error = %e, "state requester: chunk request failed; the resend tick will retry");
                 }
             }
@@ -479,6 +581,7 @@ mod tests {
                 history_items,
                 data_items,
                 complete: false,
+                deferred: Vec::new(),
             })
         } else {
             Err(CasperError::RuntimeError("invalid".to_string()))
@@ -496,7 +599,7 @@ mod tests {
                 .map(|i| (root(0xE0 + i as u8), prost::bytes::Bytes::from_static(b"x")))
                 .collect(),
             data_items: vec![],
-            page_take: 0,
+            ..Default::default()
         }
     }
 

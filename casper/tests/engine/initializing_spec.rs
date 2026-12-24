@@ -155,6 +155,8 @@ impl InitializingSpec {
                 skip: 0,
                 take: chunk_size,
                 max_bytes: 0,
+                accepts_deferred: true,
+                ..Default::default()
             };
 
             let (history_items, data_items, last_path) = genesis_export(
@@ -176,6 +178,7 @@ impl InitializingSpec {
                     .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
                     .collect(),
                 page_take: 0,
+                ..Default::default()
             };
 
             store_request_messages.push(request);
@@ -1132,6 +1135,7 @@ fn honest_store_items(
                 .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
                 .collect(),
             page_take: 0,
+            ..Default::default()
         });
 
         if last_path.is_empty() || last_path == start_path {
@@ -1500,6 +1504,8 @@ async fn store_items_from_a_peer_that_was_not_asked_are_ignored() {
         skip: 0,
         take: lfs_tuple_space_requester::PAGE_SIZE,
         max_bytes: 0,
+        accepts_deferred: true,
+        ..Default::default()
     }
     .to_proto()
     .encode_to_vec();

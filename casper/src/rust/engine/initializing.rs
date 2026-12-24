@@ -26,7 +26,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     ApprovedBlock, BlockMessage, BlockPrunedResponse, CasperMessage, FloorCacheResponse,
-    StoreItemsMessage, StoreItemsMessageRequest, StoreItemsPrunedResponse,
+    StoreItemsMessage, StoreItemsPrunedResponse, StoreValuePartRequest,
 };
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use shared::rust::shared::f1r3fly_event::F1r3flyEvent;
@@ -37,15 +37,14 @@ use tokio::time::sleep;
 
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
 use crate::rust::casper::{CasperShardConf, MultiParentCasper};
+use crate::rust::engine::deferred_values::{page_request, value_part_request};
 use crate::rust::engine::engine::{
     log_no_approved_block_available, publish_chain_identity, send_no_approved_block_available,
     transition_to_running, Engine,
 };
 use crate::rust::engine::engine_cell::EngineCell;
 use crate::rust::engine::lfs_block_requester::{self, BlockRequesterOps};
-use crate::rust::engine::lfs_tuple_space_requester::{
-    self, state_page_byte_budget, StatePartPath, TupleSpaceRequesterOps,
-};
+use crate::rust::engine::lfs_tuple_space_requester::{self, StatePartPath, TupleSpaceRequesterOps};
 use crate::rust::errors::CasperError;
 use crate::rust::estimator::Estimator;
 use crate::rust::metrics_constants::{
@@ -2262,17 +2261,25 @@ impl<T: TransportLayer + Send + Sync> TupleSpaceRequesterOps for TupleSpaceReque
         path: &StatePartPath,
         page_size: i32,
     ) -> Result<(), CasperError> {
-        let message = StoreItemsMessageRequest {
-            start_path: path.clone(),
-            skip: 0,
-            take: page_size,
-            max_bytes: state_page_byte_budget(self.rp_conf_ask.max_stream_message_size),
-        };
+        let message = page_request(path, page_size, self.rp_conf_ask.max_stream_message_size);
 
         let message_proto = message.to_proto();
 
         self.transport_layer
             .send_to_bootstrap(self.rp_conf_ask, Arc::new(message_proto))
+            .await?;
+        Ok(())
+    }
+
+    async fn request_for_value_part(
+        &self,
+        path: &StatePartPath,
+        part: StoreValuePartRequest,
+    ) -> Result<(), CasperError> {
+        let message =
+            value_part_request(path, part, self.rp_conf_ask.max_stream_message_size).to_proto();
+        self.transport_layer
+            .send_to_bootstrap(self.rp_conf_ask, Arc::new(message))
             .await?;
         Ok(())
     }
@@ -2316,15 +2323,23 @@ impl<T: TransportLayer + Send + Sync>
         path: &StatePartPath,
         page_size: i32,
     ) -> Result<(), CasperError> {
-        let message = StoreItemsMessageRequest {
-            start_path: path.clone(),
-            skip: 0,
-            take: page_size,
-            max_bytes: state_page_byte_budget(self.rp_conf_ask.max_stream_message_size),
-        };
+        let message = page_request(path, page_size, self.rp_conf_ask.max_stream_message_size);
         let message_proto = message.to_proto();
         self.transport_layer
             .send_to_bootstrap(self.rp_conf_ask, Arc::new(message_proto))
+            .await?;
+        Ok(())
+    }
+
+    async fn request_for_value_part(
+        &self,
+        path: &StatePartPath,
+        part: StoreValuePartRequest,
+    ) -> Result<(), CasperError> {
+        let message =
+            value_part_request(path, part, self.rp_conf_ask.max_stream_message_size).to_proto();
+        self.transport_layer
+            .send_to_bootstrap(self.rp_conf_ask, Arc::new(message))
             .await?;
         Ok(())
     }

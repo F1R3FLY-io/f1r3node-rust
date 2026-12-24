@@ -10,12 +10,16 @@ use async_trait::async_trait;
 use futures::Stream;
 use imbl::HashMap;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, StoreItemsMessage, StoreItemsPrunedResponse,
+    ApprovedBlock, DeferredItem, StoreItemsMessage, StoreItemsPrunedResponse, StoreValuePart,
+    StoreValuePartRequest,
 };
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_importer::{RSpaceImporter, RSpaceImporterInstance};
 use tokio::sync::{broadcast, mpsc};
 
+use crate::rust::engine::deferred_values::{
+    missing_values, DeferredValue, PartOutcome, ValueFetch,
+};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     CASPER_METRICS_SOURCE, INIT_TUPLE_SPACE_QUEUE_PENDING_METRIC,
@@ -72,10 +76,20 @@ pub trait TupleSpaceRequesterOps: Send + Sync {
         page_size: i32,
     ) -> Result<(), CasperError>;
 
+    async fn request_for_value_part(
+        &self,
+        _path: &StatePartPath,
+        _part: StoreValuePartRequest,
+    ) -> Result<(), CasperError> {
+        Err(value_parts_unsupported())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn validate_tuple_space_items(
         &self,
         history_items: StoreItems,
         data_items: StoreItems,
+        deferred_items: Vec<DeferredItem>,
         start_path: StatePartPath,
         last_path: StatePartPath,
         page_take: i32,
@@ -84,6 +98,7 @@ pub trait TupleSpaceRequesterOps: Send + Sync {
         validate_store_items(
             history_items,
             data_items,
+            deferred_items,
             start_path,
             last_path,
             PAGE_SIZE,
@@ -92,6 +107,10 @@ pub trait TupleSpaceRequesterOps: Send + Sync {
         )
         .await
     }
+}
+
+pub(super) fn value_parts_unsupported() -> CasperError {
+    CasperError::RuntimeError("This requester cannot ask for value parts".to_string())
 }
 
 pub(super) async fn receive_pruned_reply(
@@ -122,11 +141,14 @@ pub struct ValidChunk {
     pub history_items: StoreItems,
     pub data_items: StoreItems,
     pub complete: bool,
+    pub deferred: Vec<DeferredValue>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn validate_store_items(
     history_items: StoreItems,
     data_items: StoreItems,
+    deferred_items: Vec<DeferredItem>,
     start_path: StatePartPath,
     last_path: StatePartPath,
     page_size: i32,
@@ -134,24 +156,31 @@ pub async fn validate_store_items(
     get_from_history: Arc<dyn RSpaceImporter>,
 ) -> Result<ValidChunk, CasperError> {
     tokio::task::spawn_blocking(move || {
-        RSpaceImporterInstance::page_take(page_size, page_take)
+        let deferred_keys: Vec<Blake2b256Hash> =
+            deferred_items.iter().map(|item| item.key.clone()).collect();
+        let kinds = RSpaceImporterInstance::page_take(page_size, page_take)
             .and_then(|take| {
-                RSpaceImporterInstance::validate_state_items(
+                RSpaceImporterInstance::validate_page(
                     &history_items,
                     &data_items,
+                    &deferred_keys,
                     start_path,
                     &last_path,
                     take,
                     0,
-                    get_from_history,
+                    None,
+                    get_from_history.clone(),
                 )
             })
-            .map(|()| ValidChunk {
-                complete: last_path.len() == 1,
-                history_items,
-                data_items,
-            })
-            .map_err(|e| CasperError::RuntimeError(e.to_string()))
+            .map_err(|e| CasperError::RuntimeError(e.to_string()))?;
+        let deferred = missing_values(deferred_items, kinds, get_from_history.as_ref())
+            .map_err(CasperError::RuntimeError)?;
+        Ok(ValidChunk {
+            complete: last_path.len() == 1,
+            history_items,
+            data_items,
+            deferred,
+        })
     })
     .await
     .map_err(|e| CasperError::RuntimeError(format!("State chunk validation failed: {}", e)))?
@@ -280,6 +309,12 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
     }
 }
 
+struct HeldChunk {
+    chunk: ValidChunk,
+    last_path: StatePartPath,
+    fetch: ValueFetch,
+}
+
 /// Stream processor for tuple space requester operations
 ///
 /// **Scala equivalent**: This corresponds to the collection of nested functions inside
@@ -294,6 +329,8 @@ struct TupleSpaceStreamProcessor<T: TupleSpaceRequesterOps> {
     state_importer: Arc<dyn RSpaceImporter>, // Scala: stateImporter parameter
     st: Arc<Mutex<ST<StatePartPath>>>, // Scala: st: Ref[F, ST[StatePartPath]]
     request_tx: mpsc::Sender<bool>, // Scala: requestQueue for triggering new request cycles
+    held: std::collections::HashMap<StatePartPath, HeldChunk>,
+    value_progress: usize,
 }
 
 impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
@@ -309,6 +346,8 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             state_importer,
             st,
             request_tx,
+            held: std::collections::HashMap::new(),
+            value_progress: 0,
         }
     }
 
@@ -330,7 +369,17 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             history_items,
             data_items,
             page_take,
+            deferred_items,
+            value_part,
         } = message;
+
+        if let Some(part) = value_part {
+            return self.process_value_part(start_path, part).await;
+        }
+        if self.held.contains_key(&start_path) {
+            tracing::debug!("Ignoring a repeated chunk whose deferred values are being requested");
+            return Ok(false);
+        }
 
         // Convert Bytes to Vec<u8> for compatibility
         let history_items: Vec<(Blake2b256Hash, Vec<u8>)> = history_items
@@ -360,11 +409,12 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             data_items.len()
         );
         // Scala: validateTupleSpaceItems(...)
-        let chunk = match self
+        let mut chunk = match self
             .request_ops
             .validate_tuple_space_items(
                 history_items,
                 data_items,
+                deferred_items,
                 start_path.clone(),
                 last_path.clone(),
                 page_take,
@@ -389,6 +439,69 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             total_validation_start.elapsed()
         );
 
+        if let Some(fetch) = ValueFetch::new(std::mem::take(&mut chunk.deferred)) {
+            self.held.insert(start_path.clone(), HeldChunk {
+                chunk,
+                last_path,
+                fetch,
+            });
+            self.mark_chunk_rejected(start_path).await?;
+            let _ = self.request_tx.try_send(false);
+            return Ok(true);
+        }
+
+        self.complete_chunk(start_path, last_path, chunk).await?;
+        tracing::info!(
+            "Chunk validation and import completed in {:?}",
+            total_validation_start.elapsed()
+        );
+        Ok(true)
+    }
+
+    async fn process_value_part(
+        &mut self,
+        start_path: StatePartPath,
+        part: StoreValuePart,
+    ) -> Result<bool, CasperError> {
+        let Some(held) = self.held.get_mut(&start_path) else {
+            tracing::debug!("Ignoring a value part for a path that waits for none");
+            return Ok(false);
+        };
+        let outcome = held.fetch.receive(part, &self.state_importer).await?;
+        if outcome == PartOutcome::Ignored {
+            return Ok(false);
+        }
+        {
+            let mut state = self.st.lock().map_err(|_| {
+                CasperError::StreamError(
+                    "Failed to acquire state lock for process_value_part".to_string(),
+                )
+            })?;
+            *state = state.received(start_path.clone()).0;
+        }
+        if outcome == PartOutcome::Complete {
+            self.value_progress += 1;
+            if let Some(held) = self.held.remove(&start_path) {
+                self.complete_chunk(start_path, held.last_path, held.chunk)
+                    .await?;
+            }
+            return Ok(true);
+        }
+        self.mark_chunk_rejected(start_path).await?;
+        let _ = self.request_tx.try_send(false);
+        if outcome == PartOutcome::Repeated {
+            return Ok(false);
+        }
+        self.value_progress += 1;
+        Ok(true)
+    }
+
+    async fn complete_chunk(
+        &mut self,
+        start_path: StatePartPath,
+        last_path: StatePartPath,
+        chunk: ValidChunk,
+    ) -> Result<(), CasperError> {
         // Add next paths for requesting (Scala: st.update(_.add(Set(lastPath))))
         // Scala adds all lastPath values without checking if empty - match that behavior
         if !chunk.complete {
@@ -406,10 +519,6 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
         }
 
         self.import_chunk(chunk.history_items, chunk.data_items);
-        tracing::info!(
-            "Chunk validation and import completed in {:?}",
-            total_validation_start.elapsed()
-        );
 
         // Mark chunk as done (Scala: st.update(_.done(startPath)))
         self.mark_chunk_done(start_path).await?;
@@ -420,7 +529,7 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             tracing::debug!("Failed to trigger request processing - channel may be closed or full");
         }
 
-        Ok(true)
+        Ok(())
     }
 
     /// Import a validated chunk to RSpace
@@ -503,9 +612,14 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             let request_futures: Vec<_> = paths
                 .into_iter()
                 .map(|path| async move {
-                    self.request_ops
-                        .request_for_store_item(&path, PAGE_SIZE)
-                        .await
+                    match self.held.get(&path).and_then(|held| held.fetch.next_part()) {
+                        Some(part) => self.request_ops.request_for_value_part(&path, part).await,
+                        None => {
+                            self.request_ops
+                                .request_for_store_item(&path, PAGE_SIZE)
+                                .await
+                        }
+                    }
                 })
                 .collect();
 
@@ -703,6 +817,7 @@ pub async fn stream<T: TupleSpaceRequesterOps>(
         let mut no_progress_deadline = Box::pin(tokio::time::sleep(overall_deadline));
         let mut last_progress = std::time::Instant::now();
         let mut last_done: usize = 0;
+        let mut last_value_progress: usize = 0;
 
         // Main stream processing loop (Scala: requestStream.evalMap(_ => st.get).onIdle(...).terminateAfter(...) concurrently responseStream)
         loop {
@@ -775,8 +890,9 @@ pub async fn stream<T: TupleSpaceRequesterOps>(
                     };
 
                     let done = current_state.done_count();
-                    if done > last_done {
+                    if done > last_done || processor.value_progress > last_value_progress {
                         last_done = done;
+                        last_value_progress = processor.value_progress;
                         last_progress = std::time::Instant::now();
                         no_progress_deadline
                             .as_mut()

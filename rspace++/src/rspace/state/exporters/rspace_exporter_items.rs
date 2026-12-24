@@ -110,6 +110,59 @@ impl RSpaceExporterItems {
         })
     }
 
+    pub fn defer_large_values(
+        page: &mut BoundedPage,
+        max_bytes: u64,
+    ) -> Vec<(Blake2b256Hash, u64)> {
+        if max_bytes == 0 {
+            return Vec::new();
+        }
+        let items = &mut page.data.items;
+        let mut page_bytes = page
+            .history
+            .items
+            .iter()
+            .chain(items.iter())
+            .map(|(_, value)| value.len() as u64 + STORE_ITEM_OVERHEAD_BYTES)
+            .sum::<u64>();
+        items.sort_by_key(|(_, value)| value.len());
+        let mut deferred = Vec::new();
+        while page_bytes > max_bytes {
+            let Some((key, value)) = items.pop() else {
+                break;
+            };
+            page_bytes -= value.len() as u64;
+            deferred.push((key, value.len() as u64));
+        }
+        deferred
+    }
+
+    pub fn get_value_part(
+        exporter: Arc<dyn RSpaceExporter>,
+        key: Blake2b256Hash,
+        offset: u64,
+        max_bytes: u64,
+    ) -> Result<ByteVector, RadixTreeError> {
+        let Some((_, mut value)) = exporter
+            .get_data_items(vec![key.clone()])
+            .map_err(RadixTreeError::KvStoreError)?
+            .pop()
+        else {
+            return Err(RadixTreeError::MissingNode { ptr: key });
+        };
+        let size = value.len() as u64;
+        if max_bytes == 0 || offset >= size {
+            return Err(RadixTreeError::PrefixError(format!(
+                "RSpace Exporter: no part of at most {max_bytes} bytes at offset {offset} of a \
+                 value of {size} bytes"
+            )));
+        }
+        let end = offset.saturating_add(max_bytes).min(size);
+        value.truncate(end as usize);
+        value.drain(..offset as usize);
+        Ok(value)
+    }
+
     pub fn last_path(nodes: &[TrieNode<Blake2b256Hash>]) -> Option<NodePath> {
         let last_entry = nodes.last()?;
         let mut last_path = last_entry.path.clone();
