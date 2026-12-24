@@ -432,9 +432,11 @@ struct SettlePass {
 }
 
 impl SettlePass {
-    /// Walks the basis's lineage down to the lowest open `valid_after`, or
-    /// only down to the last walk's start when that walk still answers every
-    /// open sig. Returns the pass and the number of blocks walked.
+    /// Walks the basis's lineage down to the lowest open `valid_after`, but
+    /// stops at the last walk's start and takes that walk's answers below it.
+    /// Below that start it reads only for the open sigs the last walk did not
+    /// answer and this walk has not found, down to their lowest `valid_after`.
+    /// Returns the pass and the number of blocks walked.
     fn walk(
         dag: &KeyValueDagRepresentation,
         block_store: &KeyValueBlockStore,
@@ -453,11 +455,7 @@ impl SettlePass {
         let mut gap_lowest_read = None;
         let mut walked = 0;
         if let Some(min_valid_after) = open.values().min().copied() {
-            // A sig valid only above the last start cannot apply below it.
-            let last = memo.last.as_ref().filter(|last| {
-                open.iter()
-                    .all(|(sig, va)| last.answered.contains(sig) || *va > last.start_height)
-            });
+            let last = memo.last.as_ref();
             // Highest first, so a sig's first recorded height is its highest.
             let (count, end) = walk_lineage(
                 block_store,
@@ -485,15 +483,40 @@ impl SettlePass {
                         }
                     }
                     gap_lowest_read = last.gap_lowest_read;
+                    // A sig valid only above the last start cannot apply below it.
+                    let below: HashMap<&Bytes, i64> = open
+                        .iter()
+                        .filter(|(sig, va)| {
+                            **va <= last.start_height
+                                && !last.answered.contains(*sig)
+                                && !applied_at.contains_key(*sig)
+                        })
+                        .map(|(sig, va)| (sig, *va))
+                        .collect();
+                    if let Some(min_below) = below.values().min().copied() {
+                        let (count, end) = walk_lineage(
+                            block_store,
+                            &last.start,
+                            min_below,
+                            "settle lineage body read",
+                            None,
+                            &mut |facts| {
+                                for sig in &facts.applied_sigs {
+                                    if below.contains_key(sig) {
+                                        applied_at.entry(sig.clone()).or_insert(facts.block_number);
+                                    }
+                                }
+                                ControlFlow::Continue(())
+                            },
+                        )?;
+                        walked += count;
+                        if let WalkEnd::Gap(gap) = end {
+                            gap_lowest_read = Some(crossed_restore_horizon(&gap));
+                        }
+                    }
                 }
                 WalkEnd::Gap(gap) => {
-                    tracing::warn!(
-                        target: "f1r3fly.casper.lifecycle",
-                        missing = %hex::encode(&gap.missing[..8.min(gap.missing.len())]),
-                        lowest_read = gap.lowest_read,
-                        "settle walk crossed the restore horizon: sigs valid below it stay Pending"
-                    );
-                    gap_lowest_read = Some(gap.lowest_read);
+                    gap_lowest_read = Some(crossed_restore_horizon(&gap));
                 }
             }
             memo.last = Some(WalkedLineage {
@@ -618,6 +641,16 @@ impl SettlePass {
         dag.is_dag_ancestor(hash, &self.basis)
             .map_err(CasperError::from)
     }
+}
+
+fn crossed_restore_horizon(gap: &Gap) -> i64 {
+    tracing::warn!(
+        target: "f1r3fly.casper.lifecycle",
+        missing = %hex::encode(&gap.missing[..8.min(gap.missing.len())]),
+        lowest_read = gap.lowest_read,
+        "settle walk crossed the restore horizon: sigs valid below it stay Pending"
+    );
+    gap.lowest_read
 }
 
 /// Removes every pool copy whose sig has a terminal verdict, and returns how
@@ -2358,6 +2391,139 @@ mod settle_and_release_tests {
             40,
             "without the memo every settle walks down to the stuck row"
         );
+    }
+
+    #[tokio::test]
+    async fn a_deploy_that_waited_past_the_last_walk_does_not_rewalk_to_the_stuck_row() {
+        let mut kvm = InMemoryStoreManager::new();
+        let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm)
+            .await
+            .expect("block store");
+        let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
+            .await
+            .expect("dag storage");
+
+        let stuck = valid_after(4, 1);
+        let waited = valid_after(5, 20);
+        let genesis = chain_block(0, None);
+        block_store
+            .put_block_message(&genesis)
+            .expect("store genesis");
+        dag_storage
+            .insert(&genesis, InsertMode::Approved)
+            .expect("insert genesis");
+
+        let mut memo = LineageMemo::default();
+        let mut tip = genesis;
+        let mut walked = Vec::new();
+        for number in 1..=30 {
+            let mut next = chain_block(number, Some(&tip));
+            match number {
+                1 => next.body.deploys = vec![processed(stuck.clone(), true)],
+                30 => next.body.deploys = vec![processed(waited.clone(), false)],
+                _ => {}
+            }
+            block_store.put_block_message(&next).expect("store block");
+            dag_storage
+                .insert(&next, InsertMode::Normal)
+                .expect("insert block");
+            dag_storage
+                .record_directly_finalized(next.block_hash.clone(), 0.5, |_| async { Ok(()) })
+                .await
+                .expect("adopt");
+            let dag = dag_storage.get_representation().expect("dag");
+            walked.push(
+                settle_at_lfb(&dag, &block_store, 50, None, &mut memo)
+                    .expect("settle")
+                    .walked,
+            );
+            tip = next;
+        }
+
+        assert_eq!(walked[28], 1, "at #29 the memo answers below the last walk");
+        let dag = dag_storage.get_representation().expect("dag");
+        assert_eq!(
+            dag.deploy_terminal(&waited.sig)
+                .expect("lookup")
+                .map(|t| t.state),
+            Some(TerminalState::Finalized)
+        );
+        assert_eq!(
+            walked[29], 1,
+            "a deploy valid after #20 that lands at #30 reads only #30, not the lineage down to the stuck row"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_row_recorded_after_the_last_walk_is_read_below_its_start_down_to_its_valid_after() {
+        let mut kvm = InMemoryStoreManager::new();
+        let block_store = KeyValueBlockStore::create_from_kvm(&mut kvm)
+            .await
+            .expect("block store");
+        let dag_storage = BlockDagKeyValueStorage::new(&mut kvm)
+            .await
+            .expect("dag storage");
+
+        let stuck = valid_after(6, 1);
+        let late = valid_after(7, 20);
+        let genesis = chain_block(0, None);
+        let mut chain = vec![genesis];
+        for number in 1..=30 {
+            let mut next = chain_block(number, chain.last());
+            match number {
+                1 => next.body.deploys = vec![processed(stuck.clone(), true)],
+                22 => next.body.deploys = vec![processed(late.clone(), false)],
+                _ => {}
+            }
+            chain.push(next);
+        }
+        for block in &chain {
+            block_store.put_block_message(block).expect("store block");
+        }
+        dag_storage
+            .insert(&chain[0], InsertMode::Approved)
+            .expect("insert genesis");
+        for block in &chain[1..] {
+            dag_storage
+                .insert(block, InsertMode::Normal)
+                .expect("insert block");
+        }
+        assert!(dag_storage
+            .get_representation()
+            .expect("dag")
+            .discard_lifecycle_events_if(&late.sig, |_| true)
+            .expect("discard"));
+
+        let mut memo = LineageMemo::default();
+        dag_storage
+            .record_directly_finalized(chain[29].block_hash.clone(), 0.5, |_| async { Ok(()) })
+            .await
+            .expect("adopt #29");
+        let dag = dag_storage.get_representation().expect("dag");
+        settle_at_lfb(&dag, &block_store, 50, None, &mut memo).expect("settle at #29");
+
+        dag_storage
+            .record_deploy_events(&chain[22])
+            .expect("record the late row");
+        dag_storage
+            .record_directly_finalized(chain[30].block_hash.clone(), 0.5, |_| async { Ok(()) })
+            .await
+            .expect("adopt #30");
+        let dag = dag_storage.get_representation().expect("dag");
+        let settled =
+            settle_at_lfb(&dag, &block_store, 50, None, &mut memo).expect("settle at #30");
+        assert_eq!(settled.terminal_sigs(), vec![late.sig.clone()]);
+        assert_eq!(
+            dag.deploy_terminal(&late.sig)
+                .expect("lookup")
+                .map(|t| t.state),
+            Some(TerminalState::Finalized)
+        );
+        assert_eq!(
+            settled.walked, 11,
+            "#30 above the last start, then #29 down to #20 for the late row only"
+        );
+        assert!(dag.deploy_terminal(&stuck.sig).expect("lookup").is_none());
     }
 
     /// A new LFB whose lineage does not pass through the last walk's start
