@@ -632,6 +632,7 @@ pub enum ProposeRefusal {
     BehindNetwork,
     MissingBlock,
     FloorDistanceHold,
+    SelfValidationSkipped,
 }
 
 impl ProposeRefusal {
@@ -654,9 +655,8 @@ impl ProposeRefusal {
             }),
             ProposeFailure::MissingBlock(_) => Some(ProposeRefusal::MissingBlock),
             ProposeFailure::FloorDistanceHold => Some(ProposeRefusal::FloorDistanceHold),
-            ProposeFailure::NoNewDeploys
-            | ProposeFailure::SelfValidationSkipped(_)
-            | ProposeFailure::BugError => None,
+            ProposeFailure::SelfValidationSkipped(_) => Some(ProposeRefusal::SelfValidationSkipped),
+            ProposeFailure::NoNewDeploys | ProposeFailure::BugError => None,
         }
     }
 }
@@ -2818,6 +2818,13 @@ mod tests {
                 ProposeRefusal::FloorDistanceHold,
                 "Failure: Proposal held: the merge exceeds the floor-distance cap and no witness block could be built; retrying once finality advances (seqNum 7)",
             ),
+            (
+                ProposeFailure::SelfValidationSkipped(
+                    crate::rust::block_status::InvalidBlock::InvalidParents,
+                ),
+                ProposeRefusal::SelfValidationSkipped,
+                "Failure: Proposal skipped: the new block failed self-validation with InvalidParents; the next proposal is built from a new snapshot (seqNum 7)",
+            ),
         ];
 
         for (failure, expected_refusal, expected_message) in cases {
@@ -2836,16 +2843,9 @@ mod tests {
             propose_failure_error(&ProposeStatus::Failure(ProposeFailure::NoNewDeploys), 1);
         assert!(no_new_deploys.downcast_ref::<NoNewDeploysError>().is_some());
 
-        for failure in [
-            ProposeFailure::SelfValidationSkipped(
-                crate::rust::block_status::InvalidBlock::InvalidParents,
-            ),
-            ProposeFailure::BugError,
-        ] {
-            let err = propose_failure_error(&ProposeStatus::Failure(failure), 1);
-            assert!(err.downcast_ref::<ProposeRefusedError>().is_none());
-            assert!(err.downcast_ref::<NoNewDeploysError>().is_none());
-        }
+        let err = propose_failure_error(&ProposeStatus::Failure(ProposeFailure::BugError), 1);
+        assert!(err.downcast_ref::<ProposeRefusedError>().is_none());
+        assert!(err.downcast_ref::<NoNewDeploysError>().is_none());
     }
 
     /// Issue #1164: the reader-side classifier must recognise a mid-walk

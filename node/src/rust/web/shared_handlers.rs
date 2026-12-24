@@ -548,6 +548,9 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
                 ProposeRefusal::FloorDistanceHold => {
                     (StatusCode::SERVICE_UNAVAILABLE, "floor_distance_hold")
                 }
+                ProposeRefusal::SelfValidationSkipped => {
+                    (StatusCode::CONFLICT, "self_validation_skipped")
+                }
             };
             return (status, kind, cause.to_string());
         }
@@ -1345,6 +1348,11 @@ mod tests {
                     ProposeRefusal::FloorDistanceHold,
                     StatusCode::SERVICE_UNAVAILABLE,
                     "floor_distance_hold",
+                ),
+                (
+                    ProposeRefusal::SelfValidationSkipped,
+                    StatusCode::CONFLICT,
+                    "self_validation_skipped",
                 ),
             ];
             for (refusal, status, kind) in cases {

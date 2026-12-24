@@ -36,7 +36,7 @@ All HTTP endpoints return errors as structured JSON. Every non-2xx response body
 | `405` | HTTP method not allowed for this path | `method_not_allowed` |
 | `415` | Unsupported JSON content type | `invalid_request_body` |
 | `422` | Invalid JSON fields or execution failure | `invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`, `aggregate_error` |
-| `409` | Expected state conflict (empty mempool, propose refused) | `no_new_deploys`, `validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized` |
+| `409` | Expected state conflict (empty mempool, propose refused) | `no_new_deploys`, `validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized`, `self_validation_skipped` |
 | `410` | The retention sweep deleted the requested block or state; consult an archive | `block_pruned`, `pruned_state` |
 | `500` | Node-side failure | `interpreter_internal_error`, `runtime_error`, `replay_failure`, `signing_error`, `kv_store_error`, `history_error`, `system_runtime_error`, `stream_error`, `lock_error`, `other_error`, `unknown_error` |
 | `502` | Upstream or peer communication failure | `comm_error`, `external_service_error` |
@@ -1107,7 +1107,7 @@ curl -X POST http://localhost:40405/api/propose
 | `200` | Propose result message (success block hash) |
 | `400` | Read-only node (`readonly_node_required`) |
 | `409` | No new deploys to propose (`no_new_deploys`) |
-| `409` | Propose refused in the current state (`validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized`) |
+| `409` | Propose refused in the current state (`validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized`, `self_validation_skipped`) |
 | `500` | Node-side propose failure (`unknown_error`, `replay_failure`) |
 | `503` | Propose refused until the node catches up (`history_incomplete`, `missing_block`) |
 
