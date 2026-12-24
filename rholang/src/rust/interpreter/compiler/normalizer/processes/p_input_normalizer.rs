@@ -579,6 +579,10 @@ pub fn normalize_p_input<'ast>(
         #[cfg(not(feature = "f1r3lang-ddl"))]
         let written_guard = receipts[0].guard.as_ref();
         let normalize_guard = |guard| {
+            crate::rust::interpreter::compiler::guard_check::holds_no_method(
+                guard,
+                crate::rust::interpreter::compiler::guard_check::Guarded::Receive,
+            )?;
             normalize_ann_proc(
                 guard,
                 ProcVisitInputs {

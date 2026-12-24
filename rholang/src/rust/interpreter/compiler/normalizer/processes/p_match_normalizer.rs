@@ -62,6 +62,12 @@ pub fn normalize_p_match<'ast>(
         // case body (pattern bindings absorbed into bound_map_chain).
         // No syntactic check on the guard's content (see plan §3.8) —
         // bool-ness is enforced at runtime by the matcher in Phase 6.
+        if let Some(guard) = guard {
+            crate::rust::interpreter::compiler::guard_check::holds_no_method(
+                guard,
+                crate::rust::interpreter::compiler::guard_check::Guarded::Case,
+            )?;
+        }
         let guard_result = match guard {
             Some(g) => Some(normalize_ann_proc(
                 g,
