@@ -163,13 +163,10 @@ suite that was run.
   collection-equality pins (113 and 102; maps 209 and 197), and the two
   method tests of TD-52, which keep their names and their values.
 
-## One change for Int
+## One change for Int, as first built
 
-The evaluator's own Int arithmetic refused an overflow of `+` and `-`.
-The reducer wraps for `+` and `-` on Int and on the fixed widths, and
-gives an error for an overflow of `*`. A guard with the new reading now
-gives the reducer's answer: `9223372036854775807 + 1 < 0` holds. The charge
-is the same. A guard with the old reading keeps the refusal.
+In the first drop of this branch (`de8e71603`) a guard wrapped on `+` and
+`-` as the reducer does. TD-55 replaces that: see "The second drop".
 
 ## Errors
 
@@ -232,32 +229,167 @@ performs on other kinds.
 | `set + element` | the reducer uses its `add` method | does not hold; the operands are charged |
 | `set - element`, `map - key` | the reducer uses its `delete` method | does not hold; the operands are charged |
 | `set ++ set`, `map ++ map` | the reducer uses its `union` method | does not hold; the call and the operands are charged |
-| Unary minus on a kind other than Int | the ruling names binary operators | does not hold |
 
-Unary minus on Int32, the floats and the big kinds is in the reducer and
-not in the evaluator. It was not built, because the ruling names binary
-operators.
+## The second drop
 
-## Beyond the words of the ruling
+Session Q, 2026-12-24. Rulings of Meredith, 22 to 24 December. The branch
+first takes `f1r3lang-ca/integration` at `575e9d9e9` by the merge
+`ff4982329`; the suites were rerun on the merge and passed.
 
-- **`++` on two byte arrays** is performed. It is in the reducer's arm
-  with strings and lists and needs no method. The ruling names lists and
-  strings.
+A guard computes as the reducer does, through the evaluator's meter, at
+the reducer's charge, with three places where a guard is stricter than a
+body.
+
+### What the reducer has in a body
+
+Read before building, as ordered. Nothing was missing.
+
+- **`++` on two byte arrays:** the reducer has it.
+- **Unary minus:** the reducer has it on Int, Int32, BigInt, BigRat,
+  FixedPoint, Float64 and Float32. On the four unsigned kinds, and on
+  every kind that is not a number, it gives an error.
+
+### What was built
+
+- **Unary minus is one function.** `operation::negate(value, charge)` is
+  the reducer's arm, moved by a script. The reducer calls it. The
+  evaluator asks the meter (`Meter::negated`) and the guard's meter
+  answers with `negate`.
+- **TD-55, integer overflow.** `operation::wraps(operator, left, right)`
+  says whether `+` or `-` on a fixed-width kind leaves the range of the
+  kind. The guard's meter runs the reducer's operation, so the charge is
+  the reducer's, and then gives "not defined" if `wraps` is true. The
+  other overflows are errors in the reducer already: `*`, the least Int
+  divided by -1, and minus the least Int.
+- **TD-56, not a number.** An ordering comparison runs as before, so the
+  charge is the same, and then gives "not defined" if either side is a
+  NaN. For `==` and `!=` the evaluator asks the meter
+  (`Meter::refuses_not_a_number`) and gives an error if either side
+  holds a NaN.
+- **The body is not changed.** `+` and `-` wrap there, and a NaN compares
+  by the IEEE rule there.
+
+### What `==` and `!=` do with a NaN
+
+Both give an error, so the whole guard does not hold. `a == b`,
+`a != b`, `not (a == b)` and `not (a != b)` all fail to hold when a side
+is a NaN. This is the only reading in which no guard holds on a NaN: with
+the IEEE reading `a != b` holds, and with "both are false" `not (a == b)`
+holds.
+
+"Holds a NaN" is the reducer's own test, `par_contains_nan_double`. It
+looks at the value and inside lists, tuples, sets and maps, for Float64
+and Float32. So `[a] != [b]` and `{1: a} != {1: b}` do not hold either.
+
+**One route is left, and it is the reducer's.** The test does not look
+inside a quoted process. Two equal processes that hold a NaN in a send
+are equal as terms, in a guard and in a body. No float is compared in
+that case.
+
+### The no-seals path
+
+A guard on a continuation stored without `guard_collections`, which is
+the reading a runtime uses when seals are not recorded, is left alone.
+It is the same evaluator code, so both changes are behind the meter and
+that reading's meter does not ask for them.
+
+- **Ordering on a float is not provided there**, NaN or not, so no
+  ordering guard holds and `not` does not change that.
+- **`==` and `!=` keep the IEEE reading there:** `a != a` holds on a NaN.
+- **Arithmetic is on Int only there**, with the old overflow refusal, and
+  unary minus is on Int only.
+
+### The guard of a `match` case
+
+`CaseGuard` has the same rules: unary minus on every signed numeric
+kind, an overflow stops it, a NaN in a comparison stops it. It charges
+nothing, as today.
+
+### Charges
+
+No existing guard pin moved except the two rows that TD-55 rules.
+
+- **Moved by TD-55.** In the first drop two rows pinned a guard that
+  wrapped: `(a + b) < r` on the greatest Int and 1 held at 39, and
+  `(a + b) == r` on `200u8` and `100u8` held at 51. Both now do not
+  hold at 25: the two variables and the sum. The comparison is not
+  reached.
+- **Changed in verdict only, by TD-56.** The equality test of CA-32 had
+  three NaN rows with the IEEE verdict. They are now in the NaN test.
+- **A guard stopped by an overflow** is charged what was done: 25 for
+  `+` and `-` (two variables and 3), 31 for `*` and for the least Int
+  divided by -1 (two variables and 9), 11 for minus the least Int.
+- **A comparison stopped by a NaN** is charged as the same comparison on
+  numbers: 25 for an ordering, 58 for `==` or `!=` on Float64 and 46 on
+  Float32.
+- **Unary minus** charges what the reducer charges: nothing on Int,
+  Int32 and the floats, and by length on BigInt, BigRat and FixedPoint.
+  The whole guard `(-a) == r` is pinned for each kind.
+
+### Tests
+
+In `rholang/tests/guard_comparison_spec.rs` (36 tests):
+
+- The example, lists and strings, true and false: as in the first drop,
+  223 and 93.
+- One row for each operator on each numeric kind, equal and not equal:
+  `a_guard_does_arithmetic_on_every_numeric_kind_and_gives_what_the_reducer_gives`.
+- `a_guard_negates_every_signed_numeric_kind_and_no_unsigned_kind`.
+- `an_integer_overflow_stops_the_whole_guard_also_under_not_and_the_body_still_wraps`:
+  20 rows over the six fixed-width kinds; each with `==`, `!=`, `not` of
+  each, and `or true`. The same expression in a body wraps for `+` and
+  `-` and is refused for the others.
+- `a_comparison_with_not_a_number_stops_the_whole_guard_also_under_not`:
+  Float64 and Float32, NaN on the left, on the right and on both sides;
+  twelve comparisons; alone, under `not`, and with `or true` on each
+  side.
+- `not_a_number_made_inside_the_guard_stops_it_and_a_number_does_not`.
+- The match-case test has rows for overflow, unary minus and NaN.
+
+In `rholang/tests/guard_replay_commit_spec.rs` (5 tests), twelve guards
+with operators, among them the example, an overflow under `not`, and a
+NaN under `not`:
+
+- A leader that commits anything records a COMM whose guard is false.
+  Replay does not make the COMM and refuses the log with
+  `UnusedCommEvent`.
+- With a send that makes the guard true, an honest and a dishonest
+  leader both replay to the same root. With a send that makes it false,
+  an honest leader records no COMM.
+
+In `rholang/tests/operation_spec.rs` (6 tests): `negate` against the
+reducer for every kind, and `wraps` against 20 cases.
+
+### What the evaluator still cannot perform, now
+
+The first table above stands. The second is now:
+
+| Written | In a guard |
+| --- | --- |
+| `set + element` | does not hold |
+| `set - element`, `map - key` | does not hold |
+| `set ++ set`, `map ++ map` | does not hold |
+
+Unary minus is no longer in it.
 
 ## Checks
 
-Run on this branch with the feature `f1r3lang-ddl`:
+Run on this branch after the second drop, with the feature
+`f1r3lang-ddl`:
 
-- `guard_comparison_spec`: 32 passed.
-- `operation_spec`: 4 passed.
+- `guard_comparison_spec`: 36 passed.
+- `guard_replay_commit_spec`: 5 passed.
+- `operation_spec`: 6 passed.
 - `rho-pure-eval`: 41 passed.
 - The rholang library tests: 1,575 passed, 3 ignored.
-- `reduce_spec` 119, `comparison_spec` 5,
-  `expression_guard_fixed_point_spec` 3, `guard_replay_spec` 16,
-  `guard_seal_spec` 17, `guard_arrival_spec` 7,
-  `guard_replay_commit_spec` 3, `seal_record_spec` 20,
-  `where_condition_spec` 8, `where_examples_compile` 5,
-  `f1r3lang_where_binders` 5, `f1r3lang_where_e2e` 18,
+- Guard, seal and replay: `guard_replay_spec` 16, `guard_seal_spec` 17,
+  `guard_arrival_spec` 7, `expression_guard_fixed_point_spec` 3,
+  `seal_record_spec` 20, `seal_wiring_spec` 9, `hash_seal_spec` 11,
+  `storage_left_in_space_spec` 5, `delta_sigma_spec` 8.
+- Where: `where_condition_spec` 8, `where_examples_compile` 5,
+  `where_guard_spelled_leaf_spec` 1, `f1r3lang_where_binders` 5,
+  `f1r3lang_where_e2e` 21.
+- Reducer and numbers: `reduce_spec` 119, `comparison_spec` 5,
   `interpreter_spec` 7, `cost_syntax_spec` 4, `ground_ordering_spec` 2,
   `fixed_point_scale_spec` 3 (1 ignored), `numeric_types_spec` 42,
   `rholang_numeric_eval_spec` 25.

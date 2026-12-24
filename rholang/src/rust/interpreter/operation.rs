@@ -3,9 +3,9 @@ use models::rhoapi::{EList, Expr};
 use models::rust::utils::union;
 
 use super::accounting::costs::{
-    bigint_division_cost, bigint_modulo_cost, bigint_multiplication_cost, bigint_subtraction_cost,
-    bigint_sum_cost, bigrat_division_cost, bigrat_multiplication_cost, bigrat_subtraction_cost,
-    bigrat_sum_cost, byte_array_append_cost, division_cost, list_append_cost, modulo_cost,
+    bigint_division_cost, bigint_modulo_cost, bigint_multiplication_cost, bigint_negation_cost,
+    bigint_subtraction_cost, bigint_sum_cost, bigrat_division_cost, bigrat_multiplication_cost,
+    bigrat_negation_cost, bigrat_subtraction_cost, bigrat_sum_cost, byte_array_append_cost, division_cost, list_append_cost, modulo_cost,
     multiplication_cost, string_append_cost, subtraction_cost, sum_cost, Cost,
 };
 use super::errors::InterpreterError;
@@ -13,8 +13,8 @@ use super::reduce::{
     add_big_rationals, add_twos_complement, divide_big_rationals, divide_fixed_points,
     divide_twos_complement, eval_sized_int_op, get_type, is_sized_int_pair, is_zero_twos_complement,
     make_bigint_expr, make_bigrat_expr, make_fixedpoint_expr, modulo_twos_complement,
-    multiply_big_rationals, multiply_fixed_points, multiply_twos_complement, subtract_big_rationals,
-    subtract_twos_complement, SizedIntOp,
+    multiply_big_rationals, multiply_fixed_points, multiply_twos_complement,
+    negate_twos_complement, subtract_big_rationals, subtract_twos_complement, SizedIntOp,
 };
 use super::rho_type::{bigint_to_bytes, bytes_to_bigint};
 
@@ -85,6 +85,112 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
         Operator::PlusPlus => concatenated(left, right, charge),
     }?;
     Ok(Operated::Value(value))
+}
+
+pub fn negate<F>(value: ExprInstance, mut charge: F) -> Result<Expr, InterpreterError>
+where F: FnMut(Cost) -> Result<(), InterpreterError> {
+    match value {
+        ExprInstance::GInt(i) => {
+            let result = i.checked_neg().ok_or_else(|| {
+                InterpreterError::ReduceError(
+                    "Arithmetic overflow in negation".to_string(),
+                )
+            })?;
+            Ok(Expr {
+                expr_instance: Some(ExprInstance::GInt(result)),
+            })
+        }
+        ExprInstance::GInt32(i) => {
+            let result = i.checked_neg().ok_or_else(|| {
+                InterpreterError::ReduceError(
+                    "Arithmetic overflow in negation".to_string(),
+                )
+            })?;
+            Ok(Expr {
+                expr_instance: Some(ExprInstance::GInt32(result)),
+            })
+        }
+        ExprInstance::GDouble(bits) => {
+            let f = f64::from_bits(bits);
+            Ok(Expr {
+                expr_instance: Some(ExprInstance::GDouble((-f).to_bits())),
+            })
+        }
+        ExprInstance::GFloat32(bits) => {
+            let f = f32::from_bits(bits);
+            Ok(Expr {
+                expr_instance: Some(ExprInstance::GFloat32((-f).to_bits())),
+            })
+        }
+        ExprInstance::GBigInt(bytes) => {
+            charge(bigint_negation_cost(bytes.len()))?;
+            make_bigint_expr(negate_twos_complement(&bytes), "negation")
+        }
+        ExprInstance::GBigRat(rat) => {
+            charge(bigrat_negation_cost(rat.numerator.len()))?;
+            make_bigrat_expr(
+                models::rhoapi::GBigRational {
+                    numerator: negate_twos_complement(&rat.numerator),
+                    denominator: rat.denominator,
+                },
+                "negation",
+            )
+        }
+        ExprInstance::GFixedPoint(fp) => {
+            charge(bigint_negation_cost(fp.unscaled.len()))?;
+            make_fixedpoint_expr(
+                models::rhoapi::GFixedPoint {
+                    unscaled: negate_twos_complement(&fp.unscaled),
+                    scale: fp.scale,
+                },
+                "negation",
+            )
+        }
+        other => Err(InterpreterError::OperatorNotDefined {
+            op: "neg".to_string(),
+            other_type: get_type(other),
+        }),
+    }
+}
+
+pub fn wraps(operator: Operator, left: &ExprInstance, right: &ExprInstance) -> bool {
+    let outside = |left: i128, right: i128, least: i128, greatest: i128| {
+        let exact = match operator {
+            Operator::Plus => left + right,
+            Operator::Minus => left - right,
+            _ => return false,
+        };
+        exact < least || exact > greatest
+    };
+    match (left, right) {
+        (ExprInstance::GInt(a), ExprInstance::GInt(b)) => {
+            outside(i128::from(*a), i128::from(*b), i128::from(i64::MIN), i128::from(i64::MAX))
+        }
+        (ExprInstance::GInt32(a), ExprInstance::GInt32(b)) => {
+            outside(i128::from(*a), i128::from(*b), i128::from(i32::MIN), i128::from(i32::MAX))
+        }
+        (ExprInstance::GUint64(a), ExprInstance::GUint64(b)) => {
+            outside(i128::from(*a), i128::from(*b), 0, i128::from(u64::MAX))
+        }
+        (ExprInstance::GUint32(a), ExprInstance::GUint32(b)) => {
+            outside(i128::from(*a), i128::from(*b), 0, i128::from(u32::MAX))
+        }
+        (ExprInstance::GUint16(a), ExprInstance::GUint16(b)) => {
+            outside(i128::from(*a), i128::from(*b), 0, i128::from(u16::MAX))
+        }
+        (ExprInstance::GUint8(a), ExprInstance::GUint8(b)) => {
+            outside(i128::from(*a), i128::from(*b), 0, i128::from(u8::MAX))
+        }
+        _ => false,
+    }
+}
+
+pub fn not_a_number(value: &ExprInstance) -> bool {
+    match value {
+        ExprInstance::GDouble(bits) => f64::from_bits(*bits).is_nan(),
+        ExprInstance::GFloat32(bits) => f32::from_bits(*bits).is_nan(),
+        _ => false,
+    }
 }
 
 fn added<F>(

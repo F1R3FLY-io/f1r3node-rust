@@ -678,9 +678,6 @@ async fn equality_in_a_guard_gives_the_reducers_verdict_for_each_of_the_fifteen_
     }
 }
 
-const NAN64: &str = "(0.0f64 / 0.0f64)";
-const NAN32: &str = "(0.0f32 / 0.0f32)";
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn equality_in_a_guard_gives_the_reducers_verdict_for_two_scales_two_kinds_signed_zero_and_not_a_number(
 ) {
@@ -694,9 +691,6 @@ async fn equality_in_a_guard_gives_the_reducers_verdict_for_two_scales_two_kinds
         ("-0.0f64", "0.0f64", false),
         ("0.0f64", "0.0f64", true),
         ("-0.0f32", "0.0f32", false),
-        (NAN64, NAN64, false),
-        (NAN64, "1.0f64", false),
-        (NAN32, NAN32, false),
         ("[1, 2]", "[1, 2]", true),
         ("[1.5p1]", "[1.50p2]", false),
     ];
@@ -890,9 +884,7 @@ async fn an_error_in_an_operation_stops_the_whole_guard_and_what_was_done_is_cha
         ("3u8, 5u16, 0", "(a * b) == (a * b) or true", false, 22),
         ("3n, 5, 0", "(a - b) == (a - b) or true", false, 22),
         ("\"ab\", 5, 0", "(a + b) == (a + b) or true", false, 22),
-        ("9223372036854775807, 1, 0", "(a + b) < r", true, 39),
         ("9223372036854775807, 2, 0", "(a * b) > r or true", false, 31),
-        ("200u8, 100u8, 44u8", "(a + b) == r", true, 51),
         ("200u8, 2u8, 0", "(a * b) == (a * b) or true", false, 31),
     ] {
         let mut pair = Pair::new().await;
@@ -975,7 +967,17 @@ async fn the_guard_of_a_match_case_concatenates_and_an_error_stops_it() {
         ("1.25p2, 1.5p1, 0", "(a + b) == (a + b) or true", false),
         ("7, 0, 0", "(a / b) == a or true", false),
         ("3, 5i32, 0", "(a + b) == (a + b) or true", false),
-        ("9223372036854775807, 1, 0", "(a + b) < r", true),
+        ("9223372036854775807, 1, 0", "(a + b) < r", false),
+        ("9223372036854775807, 1, 0", "not ((a + b) < r)", false),
+        ("200u8, 100u8, 44u8", "(a + b) == r", false),
+        ("7, 0, -7", "(-a) == r", true),
+        ("7.5f32, 0, -7.5f32", "(-a) == r", true),
+        ("7u8, 0, 7u8", "(-a) == r or true", false),
+        ("0.0f64 / 0.0f64, 1.5f64, 0", "a < b", false),
+        ("0.0f64 / 0.0f64, 1.5f64, 0", "not (a < b)", false),
+        ("0.0f64 / 0.0f64, 1.5f64, 0", "a != b", false),
+        ("0.0f64 / 0.0f64, 1.5f64, 0", "not (a == b)", false),
+        ("2.5f64, 1.5f64, 0", "not (a < b)", true),
     ] {
         let decided = a_case_on_three(send, guard).await;
         assert_eq!(
@@ -1197,5 +1199,239 @@ async fn td_52_today_a_method_call_on_a_collection_in_a_guard_does_not_evaluate(
         let called = alone(&one_received(value, guard)).await;
         assert!(!called.fired, "{guard}: true in the reducer, does not hold in a guard today");
         assert_eq!(called.charges, vec![(0, false)], "{guard}");
+    }
+}
+
+const FIXED_WIDTH_OVERFLOWS: [(&str, &str, &str, bool); 20] = [
+    ("Int", "9223372036854775807, 1", "a + b", true),
+    ("Int", "-9223372036854775807, 2", "a - b", true),
+    ("Int", "9223372036854775807, 2", "a * b", false),
+    ("Int", "-9223372036854775807 - 1, -1", "a / b", false),
+    ("Int", "-9223372036854775807 - 1, 0", "-a", false),
+    ("Int32", "2147483647i32, 1i32", "a + b", true),
+    ("Int32", "-2147483647i32, 2i32", "a - b", true),
+    ("Int32", "2147483647i32, 2i32", "a * b", false),
+    ("Int32", "-2147483647i32 - 1i32, 0", "-a", false),
+    ("UInt8", "200u8, 100u8", "a + b", true),
+    ("UInt8", "7u8, 8u8", "a - b", true),
+    ("UInt8", "200u8, 2u8", "a * b", false),
+    ("UInt16", "65535u16, 1u16", "a + b", true),
+    ("UInt16", "0u16, 1u16", "a - b", true),
+    ("UInt32", "4294967295u32, 1u32", "a + b", true),
+    ("UInt32", "0u32, 1u32", "a - b", true),
+    ("UInt32", "4294967295u32, 2u32", "a * b", false),
+    ("UInt64", "18446744073709551615u64, 1u64", "a + b", true),
+    ("UInt64", "0u64, 1u64", "a - b", true),
+    ("UInt64", "18446744073709551615u64, 2u64", "a * b", false),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_integer_overflow_stops_the_whole_guard_also_under_not_and_the_body_still_wraps() {
+    let mut charges = Vec::new();
+    for (kind, operands, operation, wraps_in_a_body) in FIXED_WIDTH_OVERFLOWS {
+        let in_a_body = operation.replace('a', "A").replace('b', "B");
+        let (left, right) = operands.split_once(", ").expect("two operands");
+        let in_a_body = in_a_body
+            .replace('A', &format!("({left})"))
+            .replace('B', &format!("({right})"));
+        let send = if wraps_in_a_body {
+            format!("{operands}, {in_a_body}")
+        } else {
+            format!("{operands}, 0")
+        };
+        let mut pair = Pair::new().await;
+        if wraps_in_a_body {
+            assert_eq!(
+                reduced(&mut pair, &format!("({in_a_body}) == ({in_a_body})"), 2).await,
+                Some(true),
+                "{kind}: the body wraps on {in_a_body}"
+            );
+        } else {
+            assert_eq!(
+                reduced(&mut pair, &format!("({in_a_body}) == ({in_a_body})"), 2).await,
+                None,
+                "{kind}: the body refuses {in_a_body}"
+            );
+        }
+        let mut row = Vec::new();
+        for (seed, guard) in [
+            format!("({operation}) == r"),
+            format!("({operation}) != r"),
+            format!("not (({operation}) == r)"),
+            format!("not (({operation}) != r)"),
+            format!("({operation}) == r or true"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let done = operated(&mut pair, &send, &guard, 3 + seed as u8).await;
+            assert!(!done.fired, "{kind}, {operands}: {guard}");
+            row.push(done.charge);
+        }
+        charges.push(row);
+    }
+    let pinned: Vec<Vec<i64>> = FIXED_WIDTH_OVERFLOW_CHARGES
+        .iter()
+        .map(|charge| vec![*charge; 5])
+        .collect();
+    assert_eq!(charges, pinned);
+}
+
+const FIXED_WIDTH_OVERFLOW_CHARGES: [i64; 20] = [
+    25, 25, 31, 31, 11, 25, 25, 31, 11, 25,
+    25, 31, 25, 25, 25, 25, 31, 25, 25, 31,
+];
+
+const NEGATED: [(&str, &str, i64); 7] = [
+    ("Int", "7", 34),
+    ("Int32", "7i32", 64),
+    ("BigInt", "7n", 41),
+    ("BigRat", "7r / 3r", 56),
+    ("FixedPoint", "7.25p2", 57),
+    ("Float64", "7.5f64", 58),
+    ("Float32", "7.5f32", 46),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guard_negates_every_signed_numeric_kind_and_no_unsigned_kind() {
+    let mut moved = Vec::new();
+    for (kind, value, charge) in NEGATED {
+        let mut pair = Pair::new().await;
+        let send = format!("{value}, 0, -({value})");
+        let same = operated(&mut pair, &send, "(-a) == r", 2).await;
+        let other = operated(&mut pair, &send, "(-a) != r", 3).await;
+        let twice = operated(&mut pair, &send, "(-(-a)) == a", 4).await;
+        assert!(same.fired, "{kind}: -({value})");
+        assert!(!other.fired, "{kind}: -({value}), not equal");
+        assert!(twice.fired, "{kind}: -(-({value}))");
+        assert_eq!(same.charge, other.charge, "{kind}");
+        if same.charge != charge {
+            moved.push(format!("{kind}: {}", same.charge));
+        }
+    }
+    assert!(moved.is_empty(), "{moved:#?}");
+    for value in ["7u8", "7u16", "7u32", "7u64", "\"ab\"", "true", "[1]"] {
+        let mut pair = Pair::new().await;
+        let send = format!("{value}, 0, {value}");
+        assert_eq!(reduced(&mut pair, &format!("(-({value})) == {value}"), 2).await, None, "{value}");
+        for (seed, guard) in ["(-a) == r", "(-a) != r", "not ((-a) == r)", "(-a) == r or true"]
+            .into_iter()
+            .enumerate()
+        {
+            let done = operated(&mut pair, &send, guard, 3 + seed as u8).await;
+            assert!(!done.fired, "{value}: {guard}");
+            if value.contains('u') {
+                assert_eq!(done.charge, 11, "{value}: {guard}");
+            }
+        }
+    }
+}
+
+const NOT_A_NUMBER: [(&str, &str); 6] = [
+    ("Float64, on the left", "0.0f64 / 0.0f64, 1.5f64"),
+    ("Float64, on the right", "1.5f64, 0.0f64 / 0.0f64"),
+    ("Float64, on both sides", "0.0f64 / 0.0f64, 0.0f64 / 0.0f64"),
+    ("Float32, on the left", "0.0f32 / 0.0f32, 1.5f32"),
+    ("Float32, on the right", "1.5f32, 0.0f32 / 0.0f32"),
+    ("Float32, on both sides", "0.0f32 / 0.0f32, 0.0f32 / 0.0f32"),
+];
+
+const COMPARISONS: [&str; 12] = [
+    "a < b",
+    "a <= b",
+    "a > b",
+    "a >= b",
+    "a == b",
+    "a != b",
+    "a == a",
+    "a != a",
+    "[a] == [b]",
+    "[a] != [b]",
+    "(a, 1) != (b, 1)",
+    "{1: a} != {1: b}",
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_comparison_with_not_a_number_stops_the_whole_guard_also_under_not() {
+    let mut charges = Vec::new();
+    for (side, operands) in NOT_A_NUMBER {
+        let mut pair = Pair::new().await;
+        let send = format!("{operands}, 0");
+        let mut seed = 1u8;
+        let mut row = Vec::new();
+        for comparison in COMPARISONS {
+            if comparison.contains("a == a") || comparison.contains("a != a") {
+                if side.contains("on the right") {
+                    continue;
+                }
+            }
+            for guard in [
+                comparison.to_string(),
+                format!("not ({comparison})"),
+                format!("({comparison}) or true"),
+                format!("true or ({comparison})"),
+            ] {
+                seed += 1;
+                let done = operated(&mut pair, &send, &guard, seed).await;
+                assert!(!done.fired, "{side}: {guard}");
+                if !guard.contains("true") {
+                    row.push(done.charge);
+                }
+            }
+        }
+        charges.push((side, row));
+    }
+    let pinned: Vec<(&str, Vec<i64>)> = NOT_A_NUMBER_CHARGES
+        .iter()
+        .map(|(side, row)| (*side, row.to_vec()))
+        .collect();
+    assert_eq!(charges, pinned);
+}
+
+const NOT_A_NUMBER_CHARGES: [(&str, &[i64]); 6] = [
+    ("Float64, on the left", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 58, 58, 58, 58, 99, 99, 99, 99, 137,
+        137, 143, 143,
+    ]),
+    ("Float64, on the right", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 99, 99, 99, 99, 137, 137, 143, 143,
+    ]),
+    ("Float64, on both sides", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 58, 58, 58, 58, 99, 99, 99, 99, 137,
+        137, 143, 143,
+    ]),
+    ("Float32, on the left", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 46, 46, 46, 46, 87, 87, 87, 87, 125,
+        125, 131, 131,
+    ]),
+    ("Float32, on the right", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 87, 87, 87, 87, 125, 125, 131, 131,
+    ]),
+    ("Float32, on both sides", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 46, 46, 46, 46, 87, 87, 87, 87, 125,
+        125, 131, 131,
+    ]),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn not_a_number_made_inside_the_guard_stops_it_and_a_number_does_not() {
+    for (send, guard, fires) in [
+        ("0.0f64, 0.0f64, 1.5f64", "(a / b) < r", false),
+        ("0.0f64, 0.0f64, 1.5f64", "not ((a / b) < r)", false),
+        ("0.0f64, 0.0f64, 1.5f64", "(a / b) != r", false),
+        ("0.0f64, 0.0f64, 1.5f64", "not ((a / b) == r)", false),
+        ("0.0f64, 0.0f64, 1.5f64", "(a / b) == (a / b)", false),
+        ("0.0f32, 0.0f32, 1.5f32", "(a / b) != r", false),
+        ("0.0f64, 0.0f64, 1.5f64", "a == b", true),
+        ("0.0f64, 0.0f64, 1.5f64", "(a + r) > b", true),
+        ("2.5f64, 1.5f64, 0", "a > b", true),
+        ("2.5f64, 1.5f64, 0", "not (a < b)", true),
+        ("2.5f64, 1.5f64, 0", "a != b", true),
+        ("2.5f64, 1.5f64, 0", "not (a == b)", true),
+        ("2.5f64, 0.0f64, 0", "(a / b) > a", true),
+    ] {
+        let mut pair = Pair::new().await;
+        let done = operated(&mut pair, send, guard, 2).await;
+        assert_eq!(done.fired, fires, "{send}: {guard}");
     }
 }

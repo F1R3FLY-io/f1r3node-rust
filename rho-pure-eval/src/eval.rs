@@ -213,6 +213,11 @@ fn eval_expr_to_par(
             let inner = require_par(p.as_ref())?;
             let evaled = eval_metered(inner, env, meter)?;
             let v = single_expr_instance(&evaled)?;
+            match meter.negated(&v)? {
+                Operated::Value(value) => return Ok(par_with_instance(value)),
+                Operated::NotDefined => return Err(operator_mismatch_unary("-", &v)),
+                Operated::NotProvided => {}
+            }
             match v {
                 ExprInstance::GInt(i) => i
                     .checked_neg()
@@ -496,7 +501,13 @@ fn eq_binop(
     })?;
     // IEEE 754: any comparison involving NaN is false (so == is false and
     // != is true). Mirrors `par_contains_nan_double` in the full reducer.
-    let eq = if par_contains_nan_double(&lhs) || par_contains_nan_double(&rhs) {
+    let not_a_number = par_contains_nan_double(&lhs) || par_contains_nan_double(&rhs);
+    if not_a_number && meter.refuses_not_a_number() {
+        return Err(EvalError::NotANumber {
+            op: if expect_eq { "==" } else { "!=" },
+        });
+    }
+    let eq = if not_a_number {
         false
     } else {
         lhs == rhs

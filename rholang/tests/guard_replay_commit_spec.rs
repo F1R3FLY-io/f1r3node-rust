@@ -173,9 +173,19 @@ struct Replayed {
 }
 
 async fn play_then_replay(honest_leader: bool, recorded: bool, datum: i64) -> Replayed {
+    let send = format!(r#"@"c"!({datum})"#);
+    play_then_replay_of(honest_leader, recorded, &send, RECEIVE).await
+}
+
+async fn play_then_replay_of(
+    honest_leader: bool,
+    recorded: bool,
+    send: &str,
+    receive: &str,
+) -> Replayed {
     let (mut leader, mut follower) = leader_and_follower(honest_leader, recorded).await;
     let before = leader.create_checkpoint().await;
-    let deploys = [format!(r#"@"c"!({datum})"#), RECEIVE.to_string()];
+    let deploys = [send.to_string(), receive.to_string()];
     for (index, term) in deploys.iter().enumerate() {
         run(&leader, term, index as u8 + 1).await;
     }
@@ -239,5 +249,108 @@ async fn an_honest_leader_records_no_comm_for_a_guard_that_does_not_hold() {
         assert_eq!((outcome.leader_fired, outcome.follower_fired), (0, 0));
         assert_eq!(outcome.refusal, None);
         assert!(outcome.same_root);
+    }
+}
+
+const THE_EXAMPLE: &str = r#"match [1, 2, 3, 4] { targetColl =>
+  for (@((a, b), coll) <- @"c" where (a ++ b ++ coll) == targetColl) { @"fired"!(true) }
+}"#;
+
+const WITH_OPERATORS: [(&str, &str, &str); 12] = [
+    (
+        THE_EXAMPLE,
+        r#"@"c"!((([1], [2]), [3, 4]))"#,
+        r#"@"c"!((([1], [2]), [3, 5]))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a ++ b) == "abcd") { @"fired"!(true) }"#,
+        r#"@"c"!(("ab", "cd"))"#,
+        r#"@"c"!(("ab", "cX"))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a * b) > 10i32) { @"fired"!(true) }"#,
+        r#"@"c"!((4i32, 3i32))"#,
+        r#"@"c"!((3i32, 3i32))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a / b) == 3.5f64) { @"fired"!(true) }"#,
+        r#"@"c"!((7.0f64, 2.0f64))"#,
+        r#"@"c"!((7.0f64, 4.0f64))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a - b) < 0n) { @"fired"!(true) }"#,
+        r#"@"c"!((2n, 3n))"#,
+        r#"@"c"!((3n, 2n))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (-a) < b) { @"fired"!(true) }"#,
+        r#"@"c"!((7.5f32, 0.0f32))"#,
+        r#"@"c"!((-7.5f32, 0.0f32))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a + b) > 0) { @"fired"!(true) }"#,
+        r#"@"c"!((9223372036854775806, 1))"#,
+        r#"@"c"!((9223372036854775807, 1))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where not ((a + b) > 0)) { @"fired"!(true) }"#,
+        r#"@"c"!((-5, 1))"#,
+        r#"@"c"!((9223372036854775807, 1))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a - b) == 255u8) { @"fired"!(true) }"#,
+        r#"@"c"!((255u8, 0u8))"#,
+        r#"@"c"!((0u8, 1u8))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where not (a < b)) { @"fired"!(true) }"#,
+        r#"@"c"!((2.5f64, 1.5f64))"#,
+        r#"@"c"!((0.0f64 / 0.0f64, 1.5f64))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where a != b) { @"fired"!(true) }"#,
+        r#"@"c"!((2.5f64, 1.5f64))"#,
+        r#"@"c"!((0.0f64 / 0.0f64, 1.5f64))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (-a) != b) { @"fired"!(true) }"#,
+        r#"@"c"!((7, 7))"#,
+        r#"@"c"!((7u8, 7u8))"#,
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recorded_comm_whose_guard_with_an_operator_does_not_hold_is_refused_on_replay() {
+    for (receive, _, send) in WITH_OPERATORS {
+        let outcome = play_then_replay_of(false, true, send, receive).await;
+        assert_eq!(outcome.leader_fired, 1, "{receive}, {send}: the leader records the COMM");
+        assert_eq!(outcome.follower_fired, 0, "{receive}, {send}");
+        let refusal = outcome.refusal.expect("replay refuses the log");
+        assert!(refusal.contains("UnusedCommEvent"), "{receive}, {send}: {refusal}");
+        assert!(!outcome.same_root);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guard_with_an_operator_plays_and_replays_to_the_same_root() {
+    for (receive, holds, does_not_hold) in WITH_OPERATORS {
+        for honest_leader in [true, false] {
+            let outcome = play_then_replay_of(honest_leader, true, holds, receive).await;
+            assert_eq!(
+                (outcome.leader_fired, outcome.follower_fired),
+                (1, 1),
+                "{receive}, {holds}"
+            );
+            assert_eq!(outcome.refusal, None, "{receive}, {holds}");
+            assert!(outcome.same_root, "{receive}, {holds}");
+        }
+        let outcome = play_then_replay_of(true, true, does_not_hold, receive).await;
+        assert_eq!(
+            (outcome.leader_fired, outcome.follower_fired),
+            (0, 0),
+            "{receive}, {does_not_hold}"
+        );
+        assert_eq!(outcome.refusal, None, "{receive}, {does_not_hold}");
+        assert!(outcome.same_root, "{receive}, {does_not_hold}");
     }
 }

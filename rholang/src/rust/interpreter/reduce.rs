@@ -42,7 +42,7 @@ use tokio::task::{JoinError, JoinHandle};
 
 use super::comparison::{equal, ordered, Comparator};
 use super::accounting::costs::{
-    bigint_negation_cost, bigrat_negation_cost, boolean_and_cost, boolean_or_cost,
+    boolean_and_cost, boolean_or_cost,
     collection_eval_cost, match_steps_cost, method_call_cost, new_bindings_cost, op_call_cost,
     receive_eval_cost, send_eval_cost, var_eval_cost,
 };
@@ -2312,69 +2312,7 @@ impl DebruijnInterpreter {
 
                 ExprInstance::ENegBody(eneg) => {
                     let v = self.eval_single_expr(eneg.p.as_ref().unwrap(), env)?;
-                    match v.expr_instance.unwrap() {
-                        ExprInstance::GInt(i) => {
-                            let result = i.checked_neg().ok_or_else(|| {
-                                InterpreterError::ReduceError(
-                                    "Arithmetic overflow in negation".to_string(),
-                                )
-                            })?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GInt(result)),
-                            })
-                        }
-                        ExprInstance::GInt32(i) => {
-                            let result = i.checked_neg().ok_or_else(|| {
-                                InterpreterError::ReduceError(
-                                    "Arithmetic overflow in negation".to_string(),
-                                )
-                            })?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GInt32(result)),
-                            })
-                        }
-                        ExprInstance::GDouble(bits) => {
-                            let f = f64::from_bits(bits);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GDouble((-f).to_bits())),
-                            })
-                        }
-                        ExprInstance::GFloat32(bits) => {
-                            let f = f32::from_bits(bits);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GFloat32((-f).to_bits())),
-                            })
-                        }
-                        ExprInstance::GBigInt(bytes) => {
-                            self.cost.charge(bigint_negation_cost(bytes.len()))?;
-                            make_bigint_expr(negate_twos_complement(&bytes), "negation")
-                        }
-                        ExprInstance::GBigRat(rat) => {
-                            self.cost
-                                .charge(bigrat_negation_cost(rat.numerator.len()))?;
-                            make_bigrat_expr(
-                                models::rhoapi::GBigRational {
-                                    numerator: negate_twos_complement(&rat.numerator),
-                                    denominator: rat.denominator,
-                                },
-                                "negation",
-                            )
-                        }
-                        ExprInstance::GFixedPoint(fp) => {
-                            self.cost.charge(bigint_negation_cost(fp.unscaled.len()))?;
-                            make_fixedpoint_expr(
-                                models::rhoapi::GFixedPoint {
-                                    unscaled: negate_twos_complement(&fp.unscaled),
-                                    scale: fp.scale,
-                                },
-                                "negation",
-                            )
-                        }
-                        other => Err(InterpreterError::OperatorNotDefined {
-                            op: "neg".to_string(),
-                            other_type: get_type(other),
-                        }),
-                    }
+                    operation::negate(v.expr_instance.unwrap(), |cost| self.cost.charge(cost))
                 }
 
                 ExprInstance::EMultBody(EMult { p1, p2 }) => {
@@ -8028,7 +7966,7 @@ pub(crate) fn is_zero_twos_complement(bytes: &[u8]) -> bool {
     bytes.is_empty() || bytes.iter().all(|&b| b == 0)
 }
 
-fn negate_twos_complement(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn negate_twos_complement(bytes: &[u8]) -> Vec<u8> {
     let n = bytes_to_bigint(bytes);
     bigint_to_bytes(&(-n))
 }

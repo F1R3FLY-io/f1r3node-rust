@@ -75,6 +75,12 @@ pub trait Meter {
 
     fn concatenates(&mut self) -> Result<bool, Stopped> { Ok(false) }
 
+    fn negated(&mut self, _value: &ExprInstance) -> Result<Operated, Stopped> {
+        Ok(Operated::NotProvided)
+    }
+
+    fn refuses_not_a_number(&self) -> bool { false }
+
     fn operated(
         &mut self,
         _operation: Operation,

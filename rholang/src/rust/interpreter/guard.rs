@@ -235,8 +235,36 @@ impl Meter for Schedule {
         });
         match compared {
             _ if stopped => Err(Stopped),
+            Ok(_) if operation::not_a_number(left) || operation::not_a_number(right) => {
+                Ok(Ordered::NotDefined)
+            }
             Ok(holds) => Ok(Ordered::Holds(holds)),
             Err(_) => Ok(Ordered::NotDefined),
+        }
+    }
+
+    fn refuses_not_a_number(&self) -> bool { self.collections == Collections::Evaluate }
+
+    fn negated(&mut self, value: &ExprInstance) -> Result<Operated, Stopped> {
+        if self.collections == Collections::PassThrough {
+            return Ok(Operated::NotProvided);
+        }
+        let mut stopped = false;
+        let negated = operation::negate(value.clone(), |cost| {
+            let next = self.spent.saturating_add(cost.value);
+            if next > self.budget {
+                stopped = true;
+                return Err(InterpreterError::OutOfPhlogistonsError);
+            }
+            self.spent = next;
+            Ok(())
+        });
+        match negated {
+            _ if stopped => Err(Stopped),
+            Ok(Expr {
+                expr_instance: Some(instance),
+            }) => Ok(Operated::Value(instance)),
+            _ => Ok(Operated::NotDefined),
         }
     }
 
@@ -276,8 +304,10 @@ impl Meter for Schedule {
                 Ok(())
             },
         );
+        let operator = operator_of(operation);
         match value {
             _ if stopped => Err(Stopped),
+            Ok(_) if operation::wraps(operator, left, right) => Ok(Operated::NotDefined),
             Ok(by_reducer) => Ok(value_of(by_reducer)),
             Err(_) => Ok(Operated::NotDefined),
         }
@@ -317,12 +347,26 @@ impl Meter for CaseGuard {
         left: &ExprInstance,
         right: &ExprInstance,
     ) -> Result<Ordered, Stopped> {
+        if operation::not_a_number(left) || operation::not_a_number(right) {
+            return Ok(Ordered::NotDefined);
+        }
         Ok(
             match comparison::ordered(comparator_of(order), left, right, |_| Ok(())) {
                 Ok(holds) => Ordered::Holds(holds),
                 Err(_) => Ordered::NotDefined,
             },
         )
+    }
+
+    fn refuses_not_a_number(&self) -> bool { true }
+
+    fn negated(&mut self, value: &ExprInstance) -> Result<Operated, Stopped> {
+        Ok(match operation::negate(value.clone(), |_| Ok(())) {
+            Ok(Expr {
+                expr_instance: Some(instance),
+            }) => Operated::Value(instance),
+            _ => Operated::NotDefined,
+        })
     }
 
     fn concatenates(&mut self) -> Result<bool, Stopped> { Ok(true) }
@@ -333,8 +377,11 @@ impl Meter for CaseGuard {
         left: &ExprInstance,
         right: &ExprInstance,
     ) -> Result<Operated, Stopped> {
-        let value =
-            operation::operate(operator_of(operation), left.clone(), right.clone(), |_| Ok(()));
+        let operator = operator_of(operation);
+        if operation::wraps(operator, left, right) {
+            return Ok(Operated::NotDefined);
+        }
+        let value = operation::operate(operator, left.clone(), right.clone(), |_| Ok(()));
         Ok(value.map_or(Operated::NotDefined, value_of))
     }
 }

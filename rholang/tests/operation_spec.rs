@@ -6,7 +6,9 @@ use models::rhoapi::Par;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::guard::{unlimited, Decide, Expressions, Verdict};
-use rholang::rust::interpreter::operation::{by_method, operate, Operated, Operator};
+use rholang::rust::interpreter::operation::{
+    by_method, negate, not_a_number, operate, wraps, Operated, Operator,
+};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::RhoString;
 use rholang::rust::interpreter::test_utils::resources::with_runtime;
@@ -315,7 +317,8 @@ fn a_guard_stored_before_the_operators_keeps_the_old_reading() {
     for (expression, x, y, old, old_cost, new) in [
         ("x + y > 3", "3", "1", Verdict::Holds, 28, Verdict::Holds),
         ("x * y == 6", "3", "2", Verdict::Holds, 0, Verdict::Holds),
-        ("x + y < 0", "9223372036854775807", "1", Verdict::DoesNotHold, 0, Verdict::Holds),
+        ("x + y < 0", "9223372036854775807", "1", Verdict::DoesNotHold, 0, Verdict::DoesNotHold),
+        ("-x < 0i32", "3i32", "0", Verdict::DoesNotHold, 0, Verdict::Holds),
         ("x + y > 3i32", "3i32", "1i32", Verdict::DoesNotHold, 22, Verdict::Holds),
         ("x * y > 3n", "3n", "2n", Verdict::DoesNotHold, 22, Verdict::Holds),
         ("x / y < 1.0f64", "1.5f64", "2.0f64", Verdict::DoesNotHold, 22, Verdict::Holds),
@@ -335,4 +338,93 @@ fn a_guard_stored_before_the_operators_keeps_the_old_reading() {
             assert_eq!(legacy.cost.value, 0, "{expression}: the old reading did no work");
         }
     }
+}
+
+#[tokio::test]
+async fn negation_gives_what_the_reducer_gives_for_every_kind() {
+    with_runtime("operation-negation-", |runtime| async move {
+        let mut seed = 0u16;
+        let mut defined = Vec::new();
+        for (kind, written, value) in values(&runtime, &mut seed).await {
+            let mut charges = Vec::new();
+            let direct = negate(instance(&value), |cost| {
+                charges.push((cost.operation.to_string(), cost.value));
+                Ok(())
+            });
+            let reduced = sent(&runtime, &format!("-({written})"), &mut seed).await;
+            match direct {
+                Ok(negated) => {
+                    assert!(!reduced.failed, "-({written})");
+                    assert_eq!(
+                        reduced.value,
+                        Some(Par::default().with_exprs(vec![negated])),
+                        "-({written})"
+                    );
+                    defined.push(kind);
+                }
+                Err(_) => assert!(reduced.failed, "-({written})"),
+            }
+            assert!(holds_all(&charges, &reduced.charges), "-({written}): {charges:?}");
+        }
+        assert_eq!(defined, vec![
+            "Int",
+            "Int32",
+            "BigInt",
+            "BigRat",
+            "FixedPoint p2",
+            "FixedPoint p1",
+            "Float64",
+            "Float32"
+        ]);
+        for least in ["-9223372036854775807 - 1", "-2147483647i32 - 1i32"] {
+            let value = sent(&runtime, least, &mut seed).await.value.expect("a value");
+            assert!(negate(instance(&value), |_| Ok(())).is_err(), "-({least})");
+            assert!(sent(&runtime, &format!("-({least})"), &mut seed).await.failed);
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+async fn plus_and_minus_wrap_in_the_reducer_exactly_where_wraps_says() {
+    with_runtime("operation-wraps-", |runtime| async move {
+        let mut seed = 0u16;
+        for (left, operator, right, wrapped) in [
+            ("9223372036854775807", Operator::Plus, "1", true),
+            ("9223372036854775806", Operator::Plus, "1", false),
+            ("-9223372036854775807", Operator::Minus, "2", true),
+            ("-9223372036854775807", Operator::Minus, "1", false),
+            ("2147483647i32", Operator::Plus, "1i32", true),
+            ("-2147483647i32", Operator::Minus, "2i32", true),
+            ("2147483646i32", Operator::Plus, "1i32", false),
+            ("255u8", Operator::Plus, "1u8", true),
+            ("254u8", Operator::Plus, "1u8", false),
+            ("0u8", Operator::Minus, "1u8", true),
+            ("65535u16", Operator::Plus, "1u16", true),
+            ("0u16", Operator::Minus, "1u16", true),
+            ("4294967295u32", Operator::Plus, "1u32", true),
+            ("0u32", Operator::Minus, "1u32", true),
+            ("18446744073709551615u64", Operator::Plus, "1u64", true),
+            ("0u64", Operator::Minus, "1u64", true),
+            ("18446744073709551614u64", Operator::Plus, "1u64", false),
+            ("9223372036854775807", Operator::Mult, "2", false),
+            ("18446744073709551616n", Operator::Plus, "18446744073709551616n", false),
+            ("7.5f64", Operator::Plus, "7.5f64", false),
+        ] {
+            let case = format!("({left}) {} ({right})", operator.written());
+            let left_value = instance(&sent(&runtime, left, &mut seed).await.value.expect("left"));
+            let right_value = instance(&sent(&runtime, right, &mut seed).await.value.expect("right"));
+            assert_eq!(wraps(operator, &left_value, &right_value), wrapped, "{case}");
+            if !matches!(operator, Operator::Plus | Operator::Minus) {
+                continue;
+            }
+            let by_reducer = sent(&runtime, &case, &mut seed).await;
+            assert!(!by_reducer.failed, "{case}: the reducer gives a value");
+        }
+        let nan = instance(&sent(&runtime, "0.0f64 / 0.0f64", &mut seed).await.value.expect("nan"));
+        let nan32 = instance(&sent(&runtime, "0.0f32 / 0.0f32", &mut seed).await.value.expect("nan"));
+        let number = instance(&sent(&runtime, "1.5f64", &mut seed).await.value.expect("a number"));
+        assert!(not_a_number(&nan) && not_a_number(&nan32) && !not_a_number(&number));
+    })
+    .await
 }

@@ -42,6 +42,8 @@ pub enum EvalError {
     /// Boxed so that the rest of the EvalError variants stay small.
     NotASingleValue { actual: Box<Par> },
 
+    NotANumber { op: &'static str },
+
     Stopped,
 }
 
@@ -72,6 +74,9 @@ impl std::fmt::Display for EvalError {
             EvalError::MissingExprInstance => write!(f, "Expr.expr_instance was None"),
             EvalError::NotASingleValue { .. } => {
                 write!(f, "expected a single ground value")
+            }
+            EvalError::NotANumber { op } => {
+                write!(f, "`{op}` compares a value that is not a number")
             }
             EvalError::Stopped => write!(f, "the meter stopped the evaluation"),
         }
