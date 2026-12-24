@@ -388,7 +388,7 @@ pub fn arrival_budget(continuation: &TaggedContinuation) -> GuardBudget {
     if is_reissue() {
         return GuardBudget::NotAnArrival;
     }
-    let left = LEDGER.try_with(|cost| cost.get().value).ok();
+    let left = LEDGER.try_with(|cost| cost.left()).ok();
     match budget_within(continuation, seal::meter().as_deref(), left) {
         Ok(None) => GuardBudget::Unbounded,
         Ok(Some(phlo)) => GuardBudget::Phlo(phlo),

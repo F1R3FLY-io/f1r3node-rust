@@ -1516,7 +1516,7 @@ impl DebruijnInterpreter {
         target: &Par,
         pattern: Par,
     ) -> Result<Option<models::rust::utils::FreeMap>, InterpreterError> {
-        let available = self.cost.get().value.max(0) as usize;
+        let available = self.cost.left().max(0) as usize;
         let budget = StepBudget::new(available);
         let matched =
             SpatialMatcherContext::with_budget(budget.clone()).match_result(target, pattern);
