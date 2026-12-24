@@ -4,23 +4,38 @@ use casper::rust::genesis::contracts::vault::Vault;
 use casper::rust::genesis::genesis::Genesis;
 use casper::rust::util::construct_deploy;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
-use casper::rust::v6::executor::{EnvelopeExecutor, ExecutedBlock};
-use casper::rust::v6::genesis_wallets::read_wallet_balance;
+use casper::rust::v6::backend::ExecutionBackend;
+use casper::rust::v6::block_record::{BlockRecord, EnvelopeOutcome};
+use casper::rust::v6::executor::{BlockExecutor, EnvelopeExecutor, ExecutedBlock};
+use casper::rust::v6::genesis_wallets::{
+    cells_at, read_bond_balance, read_genesis_supply, read_wallet_balance,
+};
+use casper::rust::v6::history::{transfers, TransferKind};
+use casper::rust::v6::record::ExecutionRecord;
 use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
-use casper::rust::v6::settle::Boxcar;
+use casper::rust::v6::settle::{audit, Boxcar};
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block::state_hash::StateHash;
-use models::rust::casper::protocol::casper_message::DeployData;
-use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
+use models::rust::casper::protocol::casper_message::{
+    BlockMessage, Body, DeployData, F1r3flyState, Header, ProcessedDeploy,
+};
+use prost::bytes::Bytes;
+use rholang::rust::interpreter::accounting::rev_stack::bond::bond_owner;
+use rholang::rust::interpreter::accounting::rev_stack::compute::compute_wallet_owner;
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::system_processes::BlockData;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
+use shared::rust::token_amount::TokenAmount;
 
 use crate::util::genesis_builder::GenesisBuilder;
-use crate::util::rholang::resources::mk_runtime_manager;
+use crate::util::rholang::resources::{
+    mk_runtime_manager, mk_runtime_manager_at, mk_test_rnode_store_manager_with_scope,
+};
+use crate::util::small;
 
 struct Party {
     sk: PrivateKey,
@@ -42,6 +57,17 @@ fn party() -> Party {
 }
 
 async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
+    let funded: Vec<_> = funded
+        .iter()
+        .map(|(p, b)| (*p, num_bigint::BigInt::from(*b)))
+        .collect();
+    let (rm, root, _) = shard_of(&funded).await;
+    (rm, root)
+}
+
+async fn shard_of(
+    funded: &[(&Party, num_bigint::BigInt)],
+) -> (Arc<RuntimeManager>, StateHash, Vec<WalletOwner>) {
     let rm = mk_runtime_manager("v6-settlement", Some(Genesis::default_mergeable_tags_arc())).await;
     let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
     genesis.version = PROTOCOL_V7;
@@ -49,8 +75,7 @@ async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
         .iter()
         .map(|(p, balance)| Vault {
             vault_address: VaultAddress::from_public_key(&p.pk).unwrap(),
-            initial_balance: shared::rust::token_amount::TokenAmount::new((*balance).into())
-                .unwrap(),
+            initial_balance: shared::rust::token_amount::TokenAmount::new(balance.clone()).unwrap(),
         })
         .collect();
     let block = Genesis::create_genesis_block_with_policy(
@@ -60,7 +85,17 @@ async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
     )
     .await
     .unwrap();
-    (Arc::new(rm), block.body.state.post_state_hash.clone())
+    let bonds = genesis
+        .proof_of_stake
+        .validators
+        .iter()
+        .map(|v| bond_owner(&v.pk.bytes))
+        .collect();
+    (
+        Arc::new(rm),
+        block.body.state.post_state_hash.clone(),
+        bonds,
+    )
 }
 
 fn envelope(term: &str, ts: i64, who: &Party, limit: i64, price: i64) -> Signed<DeployData> {
@@ -89,7 +124,11 @@ const TWO_COMMS: &str = "new x in { x!(1) | for (_ <- x) { Nil } | x!(2) | for (
 const ONE_COMM: &str = "new y in { y!(3) | for (_ <- y) { Nil } }";
 
 async fn balance(rm: &RuntimeManager, root: &StateHash, who: &Party) -> u64 {
-    read_wallet_balance(rm, root, &who.owner).await.unwrap()
+    read_wallet_balance(rm, root, &who.owner)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap()
 }
 
 async fn replay(
@@ -139,16 +178,16 @@ async fn comms_are_paid_to_the_proposer_in_the_canonical_form() {
     let debits = &played.settlement.debits;
     assert_eq!(
         balance(&rm, settled, &alice).await,
-        100_000 - debits[&wallet(&alice)]
+        100_000 - small(debits[&wallet(&alice)])
     );
     assert_eq!(
         balance(&rm, settled, &bob).await,
-        50_000 - debits[&wallet(&bob)]
+        50_000 - small(debits[&wallet(&bob)])
     );
     assert_eq!(balance(&rm, settled, &carol).await, 0);
     assert_eq!(
         balance(&rm, settled, &proposer).await,
-        played.settlement.proposer_credit
+        small(played.settlement.proposer_credit)
     );
 
     let again = replay(&executor, &pre, &played, block_data(&proposer)).await;
@@ -204,7 +243,7 @@ async fn a_run_cannot_spend_the_rev_its_block_has_committed() {
     assert_eq!(played.gate.admitted(), vec![true, true]);
     assert_eq!(balance(&rm, &played.mid_root, &bob).await, 0);
     assert_eq!(balance(&rm, &played.mid_root, &alice).await, 10_000);
-    let paid = played.settlement.debited();
+    let paid = small(played.settlement.debited());
     assert_eq!(
         balance(&rm, &played.settled_root, &alice).await,
         10_000 - paid
@@ -217,7 +256,7 @@ async fn a_run_cannot_spend_the_rev_its_block_has_committed() {
         .unwrap();
     let settled = &played.settled_root;
     assert_eq!(balance(&rm, settled, &bob).await, 6_000);
-    let paid = played.settlement.debited();
+    let paid = small(played.settlement.debited());
     assert!(paid > 0);
     assert_eq!(balance(&rm, settled, &alice).await, 4_000 - paid);
     assert_eq!(played.settlement.transfers.len(), 1);
@@ -445,7 +484,10 @@ async fn a_block_record_carries_the_gate_and_replays_it() {
     let mut tampered = settlement.clone();
     tampered.charges[0].comm_phlo += 1;
     tampered.charges[0].comm_rev += tampered.charges[0].phlo_price;
-    tampered.proposer_credit += tampered.charges[0].phlo_price;
+    tampered.proposer_credit = tampered
+        .proposer_credit
+        .checked_add(RevAmount::from(tampered.charges[0].phlo_price))
+        .unwrap();
     let forged = record.clone().with_settlement(tampered);
     assert!(BlockRecord::decode(&forged.encode()).is_ok());
     assert!(executor.replay(&forged, &b).await.is_err());
@@ -522,14 +564,14 @@ async fn the_record_gives_the_block_s_rev_transfers() {
 
     let all = transfers(&record);
     let settlement = record.settlement().unwrap();
-    let moved: u64 = all.iter().map(|t| t.amount).sum();
-    assert_eq!(moved, settlement.debited());
+    let moved: u64 = all.iter().map(|t| t.amount.to_u64().unwrap()).sum();
+    assert_eq!(moved, small(settlement.debited()));
     let to_proposer: u64 = all
         .iter()
         .filter(|t| t.kind == TransferKind::CommCharge)
-        .map(|t| t.amount)
+        .map(|t| t.amount.to_u64().unwrap())
         .sum();
-    assert_eq!(to_proposer, settlement.proposer_credit);
+    assert_eq!(to_proposer, small(settlement.proposer_credit));
     assert_eq!(to_proposer, 2 * 3 + 2);
     let compute = rholang::rust::interpreter::accounting::rev_stack::wallet_channel_id(
         &compute_wallet_owner(),
@@ -542,8 +584,11 @@ async fn the_record_gives_the_block_s_rev_transfers() {
     let alices = wallet_history([&record], &wallet(&alice));
     assert!(alices.iter().all(|t| t.from == wallet(&alice)));
     assert_eq!(
-        alices.iter().map(|t| t.amount).sum::<u64>(),
-        settlement.debits[&wallet(&alice)]
+        alices
+            .iter()
+            .map(|t| t.amount.to_u64().unwrap())
+            .sum::<u64>(),
+        small(settlement.debits[&wallet(&alice)])
     );
     let proposers = wallet_history([&record], &wallet(&proposer));
     assert_eq!(proposers.len(), 2);
@@ -627,27 +672,43 @@ async fn a_user_transfer_and_bond_survive_play_and_replay() {
     assert_eq!(
         read_bond_balance(&rm, &post, &alice.pk.bytes)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         1_000
     );
     let compute =
         rholang::rust::interpreter::accounting::rev_stack::compute::compute_wallet_owner();
-    let in_close = read_wallet_balance(&rm, &post, &compute).await.unwrap()
-        - read_wallet_balance(&rm, &pre, &compute).await.unwrap()
-        - settlement.compute_credit;
+    let in_close = read_wallet_balance(&rm, &post, &compute)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap()
+        - read_wallet_balance(&rm, &pre, &compute)
+            .await
+            .unwrap()
+            .to_u64()
+            .unwrap()
+        - small(settlement.compute_credit);
     assert!(
         in_close > 0,
         "the handle continuation fired in the close is paid by its installer"
     );
     assert_eq!(
         balance(&rm, &post, &alice).await,
-        200_000 - 7_000 - settlement.debited() - in_close
+        200_000 - 7_000 - small(settlement.debited()) - in_close
     );
     let users: Vec<_> = transfers(&record)
         .into_iter()
         .filter(|t| t.kind == TransferKind::UserTransfer)
         .collect();
-    assert_eq!(users.iter().map(|t| t.amount).sum::<u64>(), 7_000);
+    assert_eq!(
+        users
+            .iter()
+            .map(|t| t.amount.to_u64().unwrap())
+            .sum::<u64>(),
+        7_000
+    );
 
     let bonded = format!(
         r#"new ret, rl(`rho:registry:lookup`), posCh, bondsCh in {{
@@ -678,11 +739,365 @@ async fn a_user_transfer_and_bond_survive_play_and_replay() {
     let decoded = BlockRecord::decode(&record.encode()).unwrap();
     assert_eq!(executor.replay(&decoded, &b).await.unwrap(), post);
     let mut forged = settlement.clone();
-    forged.transfers[0].amount += 1;
+    forged.transfers[0].amount = forged.transfers[0]
+        .amount
+        .checked_add(RevAmount::from(1u64))
+        .unwrap();
     assert!(executor
         .replay(&decoded.clone().with_settlement(forged), &b)
         .await
         .is_err());
+}
+
+fn message(
+    hash: &'static [u8],
+    envelopes: Vec<Signed<DeployData>>,
+    proposer: &Party,
+) -> BlockMessage {
+    BlockMessage {
+        block_hash: Bytes::from_static(hash),
+        header: Header {
+            parents_hash_list: vec![],
+            timestamp: 1,
+            version: 1,
+            extra_bytes: Bytes::new(),
+            chain_id: Bytes::new(),
+        },
+        body: Body {
+            state: F1r3flyState {
+                pre_state_hash: Bytes::new(),
+                post_state_hash: Bytes::new(),
+                bonds: vec![],
+                block_number: 1,
+            },
+            deploys: envelopes.into_iter().map(ProcessedDeploy::empty).collect(),
+            rejected_deploys: vec![],
+            system_deploys: vec![],
+            extra_bytes: Bytes::new(),
+            applied_from_scope: vec![],
+            merge_base: Bytes::new(),
+            v6: None,
+        },
+        justifications: vec![],
+        sender: proposer.pk.bytes.clone(),
+        seq_num: 1,
+        sig: Bytes::new(),
+        sig_algorithm: String::new(),
+        shard_id: "root".to_string(),
+        extra_bytes: Bytes::new(),
+    }
+}
+
+struct WideShard {
+    alice: Party,
+    bob: Party,
+    proposer: Party,
+    validator: Party,
+}
+
+const WIDE_FUNDED: u128 = (1 << 70) + 200_000;
+const WIDE_MOVED: u128 = 1 << 65;
+const WIDE_STAKE: u128 = (1 << 66) + 3;
+const RESTART_STORE: &str = "F1R3NODE_TEST_RESTART_STORE";
+
+impl WideShard {
+    fn new() -> Self {
+        let party = |seed: u8| {
+            let sk = PrivateKey::from_bytes(&[seed; 32]);
+            let pk = Secp256k1.to_public(&sk);
+            Party {
+                owner: WalletOwner::from_public_key(&pk).unwrap(),
+                address: VaultAddress::from_public_key(&pk).unwrap().to_base58(),
+                sk,
+                pk,
+            }
+        };
+        WideShard {
+            alice: party(11),
+            bob: party(12),
+            proposer: party(13),
+            validator: party(14),
+        }
+    }
+
+    async fn genesis(&self, rm: &RuntimeManager) -> StateHash {
+        let (_, _, mut genesis) =
+            GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
+        genesis.version = PROTOCOL_V7;
+        genesis.proof_of_stake.maximum_bond = TokenAmount::max();
+        for validator in &mut genesis.proof_of_stake.validators {
+            validator.pk = self.validator.pk.clone();
+            validator.stake = TokenAmount::new(WIDE_STAKE.into()).unwrap();
+        }
+        genesis.vaults = vec![Vault {
+            vault_address: VaultAddress::from_public_key(&self.alice.pk).unwrap(),
+            initial_balance: TokenAmount::new(WIDE_FUNDED.into()).unwrap(),
+        }];
+        Genesis::create_genesis_block_with_policy(
+            rm,
+            &genesis,
+            Some(&ShardResourcePolicy::default()),
+        )
+        .await
+        .unwrap()
+        .body
+        .state
+        .post_state_hash
+    }
+
+    fn block(&self) -> BlockMessage {
+        let term = format!(
+            r#"new w(`rho:rev:wallet`), deployerId(`rho:system:deployerId`), sent in {{
+                 w!("transfer", (*deployerId, "{}", {WIDE_MOVED}n), *sent)
+               }}"#,
+            self.bob.address
+        );
+        message(
+            b"v6-wide-transfer",
+            vec![envelope(&term, 1, &self.alice, 50_000, 1)],
+            &self.proposer,
+        )
+    }
+
+    async fn check_amounts(&self, rm: &RuntimeManager, record: &BlockRecord) {
+        let settlement = record.settlement().unwrap();
+        let funded = RevAmount::from(WIDE_FUNDED);
+        let stake = RevAmount::from(WIDE_STAKE);
+        let supply = funded.checked_add(stake).unwrap();
+        let left = funded
+            .checked_sub(RevAmount::from(WIDE_MOVED))
+            .and_then(|left| left.checked_sub(settlement.debited()))
+            .unwrap();
+        let wallets = [
+            &self.alice.owner,
+            &self.bob.owner,
+            &self.proposer.owner,
+            &compute_wallet_owner(),
+            &bond_owner(&self.validator.pk.bytes),
+        ]
+        .map(WalletOwner::clone);
+        for (root, alice, bob) in [
+            (record.pre_root(), funded, RevAmount::ZERO),
+            (record.post_root(), left, RevAmount::from(WIDE_MOVED)),
+        ] {
+            assert_eq!(
+                read_wallet_balance(rm, root, &self.alice.owner)
+                    .await
+                    .unwrap(),
+                alice
+            );
+            assert_eq!(
+                read_wallet_balance(rm, root, &self.bob.owner)
+                    .await
+                    .unwrap(),
+                bob
+            );
+            assert_eq!(
+                read_bond_balance(rm, root, &self.validator.pk.bytes)
+                    .await
+                    .unwrap(),
+                stake
+            );
+            assert_eq!(read_genesis_supply(rm, root).await.unwrap(), supply);
+            let audit = audit(Arc::new(cells_at(rm, root).await.unwrap()), &wallets).unwrap();
+            assert_eq!(audit.supply, supply);
+            assert!(audit.conserved(), "{audit:?}");
+        }
+    }
+}
+
+async fn runtime_manager_at(store: &std::path::Path) -> RuntimeManager {
+    let mut kvm = mk_test_rnode_store_manager_with_scope(store.to_path_buf(), None);
+    mk_runtime_manager_at(&mut kvm, Some(Genesis::default_mergeable_tags_arc())).await
+}
+
+#[tokio::test]
+async fn a_transfer_above_u64_settles_conserves_and_replays_exactly() {
+    let shard = WideShard::new();
+    let rm =
+        Arc::new(mk_runtime_manager("v6-wide", Some(Genesis::default_mergeable_tags_arc())).await);
+    let pre = shard.genesis(&rm).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    let b = shard.block();
+    let record = executor
+        .execute(&pre, &b)
+        .await
+        .expect("the block executes");
+    assert_eq!(record.executed()[0].outcome, EnvelopeOutcome::Completed);
+    let settlement = record.settlement().unwrap();
+    assert!(settlement.debited() > 0);
+    let users: Vec<_> = transfers(&record)
+        .into_iter()
+        .filter(|t| t.kind == TransferKind::UserTransfer)
+        .collect();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].amount, RevAmount::from(WIDE_MOVED));
+    let proto = settlement.to_proto();
+    assert_eq!(proto.transfers[0].amount, 0);
+    assert_eq!(proto.transfers[0].wide_amount.len(), 32);
+    shard.check_amounts(&rm, &record).await;
+
+    let decoded = BlockRecord::decode(&record.encode()).unwrap();
+    assert_eq!(decoded.settlement().unwrap(), settlement);
+    assert_eq!(
+        &executor.replay(&decoded, &b).await.unwrap(),
+        record.post_root()
+    );
+}
+
+#[tokio::test]
+#[ignore = "runs as the first process of the restart test"]
+async fn write_the_store_for_a_restart() {
+    let Some(dir) = std::env::var_os(RESTART_STORE).map(std::path::PathBuf::from) else {
+        return;
+    };
+    let shard = WideShard::new();
+    let rm = Arc::new(runtime_manager_at(&dir.join("store")).await);
+    let pre = shard.genesis(&rm).await;
+    let record = BlockExecutor::new(rm.clone(), 2)
+        .execute(&pre, &shard.block())
+        .await
+        .expect("the block executes");
+    shard.check_amounts(&rm, &record).await;
+    std::fs::write(dir.join("record.bin"), record.encode()).unwrap();
+}
+
+#[tokio::test]
+async fn amounts_above_u64_survive_a_process_restart_and_replay_to_the_same_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "--ignored",
+            "v6::gated_executor_spec::write_the_store_for_a_restart",
+        ])
+        .env(RESTART_STORE, dir.path())
+        .output()
+        .expect("the first process runs");
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stdout)
+    );
+    let record = std::fs::read(dir.path().join("record.bin")).expect("the first process wrote");
+    let record = BlockRecord::decode(&record).unwrap();
+
+    let shard = WideShard::new();
+    let rm = Arc::new(runtime_manager_at(&dir.path().join("store")).await);
+    shard.check_amounts(&rm, &record).await;
+    let replayed = BlockExecutor::new(rm.clone(), 2)
+        .replay(&record, &shard.block())
+        .await
+        .expect("the block replays after the restart");
+    assert_eq!(&replayed, record.post_root());
+}
+
+#[tokio::test]
+async fn a_self_transfer_near_the_maximum_settles_conserves_and_replays() {
+    let (alice, proposer) = (party(), party());
+    let half: num_bigint::BigInt = num_bigint::BigInt::from(1u8) << 255;
+    let funded: num_bigint::BigInt = &half + 1_000_000u32;
+    let (rm, pre, bonds) =
+        shard_of(&[(&alice, funded.clone()), (&proposer, 1_000_000u32.into())]).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    let term = format!(
+        r#"new w(`rho:rev:wallet`), deployerId(`rho:system:deployerId`), sent in {{
+             w!("transfer", (*deployerId, "{}", {half}n), *sent)
+           }}"#,
+        alice.address
+    );
+    let b = message(
+        b"v6-self-transfer",
+        vec![envelope(&term, 1, &alice, 50_000, 1)],
+        &proposer,
+    );
+    let record = executor
+        .execute(&pre, &b)
+        .await
+        .expect("the block executes");
+    assert_eq!(record.executed()[0].outcome, EnvelopeOutcome::Completed);
+    let settlement = record.settlement().unwrap();
+    let half = RevAmount::try_from(&half).unwrap();
+    assert!(settlement
+        .transfers
+        .iter()
+        .any(|t| t.to == alice.owner && t.amount == half));
+    let funded = RevAmount::try_from(&funded).unwrap();
+    assert_eq!(
+        read_wallet_balance(&rm, record.post_root(), &alice.owner)
+            .await
+            .unwrap(),
+        funded.checked_sub(settlement.debited()).unwrap()
+    );
+    let mut wallets = vec![
+        alice.owner.clone(),
+        proposer.owner.clone(),
+        compute_wallet_owner(),
+    ];
+    wallets.extend(bonds);
+    for root in [record.pre_root(), record.post_root()] {
+        let audit = audit(Arc::new(cells_at(&rm, root).await.unwrap()), &wallets).unwrap();
+        assert!(audit.conserved(), "{audit:?}");
+    }
+    let decoded = BlockRecord::decode(&record.encode()).unwrap();
+    assert_eq!(
+        &executor.replay(&decoded, &b).await.unwrap(),
+        record.post_root()
+    );
+}
+
+#[tokio::test]
+async fn commitments_whose_sum_passes_u64_execute_and_replay() {
+    let (alice, bob, proposer) = (party(), party(), party());
+    let (rm, pre) = shard(&[(&alice, 1 << 70), (&bob, 1 << 70)]).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    let price = 1i64 << 55;
+    let limit = 511;
+    let term = |ts: i64| {
+        (0..3)
+            .map(|n| format!("@\"out-{ts}-{n}\"!({n})"))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    let envelopes = [&alice, &alice, &bob, &bob]
+        .into_iter()
+        .zip(1..)
+        .map(|(who, ts)| envelope(&term(ts), ts, who, limit, price))
+        .collect();
+    let b = message(b"v6-wide-fees", envelopes, &proposer);
+    let record = executor
+        .execute(&pre, &b)
+        .await
+        .expect("the block executes");
+    assert!(record
+        .executed()
+        .iter()
+        .all(|e| e.outcome == EnvelopeOutcome::Completed));
+    let settlement = record.settlement().unwrap();
+    let committed = settlement
+        .released
+        .values()
+        .chain(settlement.debits.values())
+        .copied();
+    assert!(RevAmount::checked_sum(committed).unwrap() > u64::MAX);
+    assert!(settlement.debited() > u64::MAX, "{:?}", settlement.charges);
+    assert!(settlement.is_balanced());
+    for who in [&alice, &bob] {
+        assert_eq!(
+            read_wallet_balance(&rm, record.post_root(), &who.owner)
+                .await
+                .unwrap(),
+            RevAmount::from(1u128 << 70)
+                .checked_sub(settlement.debits[&wallet(who)])
+                .unwrap()
+        );
+    }
+    let decoded = BlockRecord::decode(&record.encode()).unwrap();
+    assert_eq!(decoded.settlement().unwrap(), settlement);
+    assert_eq!(
+        &executor.replay(&decoded, &b).await.unwrap(),
+        record.post_root()
+    );
 }
 
 #[tokio::test]
@@ -713,7 +1128,7 @@ async fn one_run_per_block_pays_natively_from_a_wallet() {
         .settlement
         .transfers
         .iter()
-        .map(|t| t.amount)
+        .map(|t| t.amount.to_u64().unwrap())
         .collect();
     assert_eq!(moved, vec![1_000, 3_000]);
     let settled = &played.settled_root;
@@ -721,7 +1136,7 @@ async fn one_run_per_block_pays_natively_from_a_wallet() {
     let debits = &played.settlement.debits;
     assert_eq!(
         balance(&rm, settled, &alice).await,
-        100_000 - 1_000 - debits[&wallet(&alice)]
+        100_000 - 1_000 - small(debits[&wallet(&alice)])
     );
 
     let again = replay(&executor, &pre, &played, block_data(&proposer)).await;
@@ -799,7 +1214,7 @@ async fn parallel_transfers_that_overdraw_together_fail_the_run_in_play_and_repl
     assert_eq!(balance(&rm, &post, &carol).await, 0);
     assert_eq!(
         balance(&rm, &post, &alice).await,
-        100_000 - settlement.debited()
+        100_000 - small(settlement.debited())
     );
 
     let decoded = BlockRecord::decode(&record.encode()).unwrap();
@@ -831,7 +1246,7 @@ async fn a_self_sealed_envelope_is_paid_from_its_process_wallet_in_play_and_repl
         .await
         .unwrap();
     RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap())
-        .deposit(&process, 10_000)
+        .deposit(&process, RevAmount::from(10_000u64))
         .unwrap();
     let pre = runtime.create_checkpoint().await.root.to_bytes_prost();
 
@@ -884,8 +1299,12 @@ async fn a_self_sealed_envelope_is_paid_from_its_process_wallet_in_play_and_repl
     let post = record.post_root().clone();
     assert_eq!(balance(&rm, &post, &alice).await, 0);
     assert_eq!(
-        read_wallet_balance(&rm, &post, &process).await.unwrap(),
-        10_000 - settlement.debited()
+        read_wallet_balance(&rm, &post, &process)
+            .await
+            .unwrap()
+            .to_u64()
+            .unwrap(),
+        10_000 - small(settlement.debited())
     );
 
     let decoded = BlockRecord::decode(&record.encode()).unwrap();
@@ -959,9 +1378,13 @@ async fn funders_are_drawn_pro_rata_and_only_the_authority_refuses_a_share_in_pl
         async move {
             let cells = cells_at(&rm, &root).await.unwrap();
             (
-                share(&cells, &process, &alice).unwrap(),
-                share(&cells, &process, &carol).unwrap(),
-                read_wallet_balance(&rm, &root, &process).await.unwrap(),
+                share(&cells, &process, &alice).unwrap().to_u64().unwrap(),
+                share(&cells, &process, &carol).unwrap().to_u64().unwrap(),
+                read_wallet_balance(&rm, &root, &process)
+                    .await
+                    .unwrap()
+                    .to_u64()
+                    .unwrap(),
             )
         }
     };
@@ -998,7 +1421,7 @@ async fn funders_are_drawn_pro_rata_and_only_the_authority_refuses_a_share_in_pl
         )
         .await
         .unwrap();
-    let drawn = second.settlement.debited();
+    let drawn = small(second.settlement.debited());
     assert!(drawn > 0);
     let (a, c, held) = shares_at(second.settled_root.clone()).await;
     assert_eq!(a + c, 4_000 - drawn);
@@ -1145,7 +1568,7 @@ async fn a_user_deploy_cannot_reach_the_genesis_mint_through_the_registry_lookup
     assert_eq!(read_genesis_supply(&rm, &post).await.unwrap(), supply);
     assert_eq!(
         balance(&rm, &post, &alice).await,
-        100_000 - played.settlement.debited()
+        100_000 - small(played.settlement.debited())
     );
     assert_eq!(
         replay(&executor, &genesis, &played, block_data(&proposer))
@@ -1259,13 +1682,17 @@ async fn a_stack_in_a_self_sealed_region_draws_on_the_funders_shares_pro_rata() 
             let held: u64 = shares(&cells, &process)
                 .unwrap()
                 .iter()
-                .map(|(_, s)| s)
+                .map(|(_, s)| s.to_u64().unwrap())
                 .sum();
             (
-                share(&cells, &process, &a).unwrap(),
-                share(&cells, &process, &c).unwrap(),
+                share(&cells, &process, &a).unwrap().to_u64().unwrap(),
+                share(&cells, &process, &c).unwrap().to_u64().unwrap(),
                 held,
-                read_wallet_balance(&rm, &root, &process).await.unwrap(),
+                read_wallet_balance(&rm, &root, &process)
+                    .await
+                    .unwrap()
+                    .to_u64()
+                    .unwrap(),
             )
         }
     };
@@ -1303,11 +1730,13 @@ async fn a_stack_in_a_self_sealed_region_draws_on_the_funders_shares_pro_rata() 
         spent.overdrawn[0],
         spent.runs[0].phlo_used()
     );
-    let charge = spent.settlement.debited();
+    let charge = small(spent.settlement.debited());
     let (a, c, held, wallet) = record(spent.settled_root.clone()).await;
     assert_eq!(
         read_wallet_balance(&rm, &spent.settled_root, &sink)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         20
     );
@@ -1464,7 +1893,12 @@ async fn an_expired_grant_returns_its_funders_shares_in_play_and_replay() {
         .settlement
         .transfers
         .iter()
-        .map(|t| (matches!(t.from, Source::Share { .. }), t.amount))
+        .map(|t| {
+            (
+                matches!(t.from, Source::Share { .. }),
+                t.amount.to_u64().unwrap(),
+            )
+        })
         .collect();
     returned.sort();
     assert_eq!(returned, vec![(true, 750), (true, 2_250)]);
@@ -1473,7 +1907,7 @@ async fn an_expired_grant_returns_its_funders_shares_in_play_and_replay() {
         .surface_charges
         .iter()
         .filter(|c| c.purse == sponsor.owner)
-        .map(|c| c.drawn)
+        .map(|c| small(c.drawn))
         .sum::<u64>();
     assert_eq!(peeked, 1);
     assert_eq!(
@@ -1526,13 +1960,17 @@ async fn a_process_with_new_hashes_the_same_in_every_deploy_and_is_funded_across
             let held: u64 = shares(&cells, &process)
                 .unwrap()
                 .iter()
-                .map(|(_, s)| s)
+                .map(|(_, s)| s.to_u64().unwrap())
                 .sum();
             (
-                share(&cells, &process, &a).unwrap(),
-                share(&cells, &process, &c).unwrap(),
+                share(&cells, &process, &a).unwrap().to_u64().unwrap(),
+                share(&cells, &process, &c).unwrap().to_u64().unwrap(),
                 held,
-                read_wallet_balance(&rm, &root, &process).await.unwrap(),
+                read_wallet_balance(&rm, &root, &process)
+                    .await
+                    .unwrap()
+                    .to_u64()
+                    .unwrap(),
             )
         }
     };
@@ -1632,9 +2070,11 @@ async fn the_close_cost_is_recorded_not_charged_and_replay_checks_it() {
     assert_eq!(
         read_wallet_balance(&rm, record.post_root(), &proposer.owner)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
-        3_000 - record.settlement().unwrap().debited()
-            + record.settlement().unwrap().proposer_credit
+        3_000 - small(record.settlement().unwrap().debited())
+            + small(record.settlement().unwrap().proposer_credit)
     );
     assert_eq!(
         &executor
@@ -1752,7 +2192,7 @@ async fn a_failed_run_pays_its_commitment_and_a_run_never_spends_more() {
     );
     assert_eq!(
         balance(&rm, &played.settled_root, &alice).await,
-        100_000_000 - played.settlement.debits[&wallet(&alice)]
+        100_000_000 - small(played.settlement.debits[&wallet(&alice)])
     );
     for charge in &played.settlement.charges {
         let entry = played

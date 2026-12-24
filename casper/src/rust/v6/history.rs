@@ -45,7 +45,7 @@ pub fn transfers(record: &BlockRecord) -> Vec<RevTransfer> {
                 envelope_id: charge.envelope_sig.clone(),
                 from: charge.wallet.clone(),
                 to: settlement.proposer.clone(),
-                amount: charge.comm_rev,
+                amount: RevAmount::from(charge.comm_rev),
                 kind: TransferKind::CommCharge,
             });
         }
@@ -54,7 +54,7 @@ pub fn transfers(record: &BlockRecord) -> Vec<RevTransfer> {
                 envelope_id: charge.envelope_sig.clone(),
                 from: charge.wallet.clone(),
                 to: compute.clone(),
-                amount: charge.compute_rev,
+                amount: RevAmount::from(charge.compute_rev),
                 kind: TransferKind::ComputeCharge,
             });
         }

@@ -5,16 +5,17 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{GPrivate, Par};
 use models::rust::rholang::implicits::single_expr;
 
+use super::amount::amount_par;
 use super::compute::compute_wallet_owner;
 use super::journal::{journal_open, journaled_transfer, JournalEntry};
-use super::native::RhoHotStore;
+use super::native::{amount_of, RhoHotStore};
 use super::ops::{CellStore, HotStoreCells, RevStacks};
 use super::owner::WalletOwner;
 use super::region::admissible;
 use super::reserve::reservation;
 use super::{RevAmount, RevStackError};
 use crate::rust::interpreter::rho_type::{
-    RhoBoolean, RhoByteArray, RhoDeployerId, RhoName, RhoNumber, RhoString, RhoTuple2,
+    RhoBoolean, RhoByteArray, RhoDeployerId, RhoName, RhoString, RhoTuple2,
 };
 
 pub const REV_BOND_URN: &str = "rho:rev:bond";
@@ -50,7 +51,7 @@ pub fn slash(store: Arc<dyn CellStore>, validator_pk: &[u8]) -> Result<RevAmount
     let stacks = RevStacks::new(store);
     let owner = bond_owner(validator_pk);
     let held = stacks.balance(&owner)?;
-    if held > 0 {
+    if !held.is_zero() {
         stacks.transfer(&owner, &compute_wallet_owner(), held)?;
     }
     Ok(held)
@@ -121,8 +122,8 @@ pub fn handle(
             if !admissible(&bonder, authority) {
                 return Err("the bonder must hold the enclosing seal".to_string());
             }
-            let amount = positive(&t[1])?;
             let cells = cells()?;
+            let amount = amount_of(cells.as_ref(), &t[1])?;
             if journal_open(cells.as_ref()) {
                 let from = WalletOwner::from_deployer_id(&pk).map_err(|e| e.to_string())?;
                 let stacks = RevStacks::new(cells.clone());
@@ -156,7 +157,7 @@ pub fn handle(
         }
         "balance" => bytes(arg).and_then(|pk| {
             bond_balance(cells()?, &pk)
-                .map(|b| RhoNumber::create_par(b as i64))
+                .map(amount_par)
                 .map_err(|e| e.to_string())
         }),
         _ => return None,
@@ -181,13 +182,6 @@ fn bytes(par: &Par) -> Result<Vec<u8>, String> {
     RhoByteArray::unapply(par).ok_or_else(|| "expected a public key as bytes".to_string())
 }
 
-fn positive(par: &Par) -> Result<RevAmount, String> {
-    RhoNumber::unapply(par)
-        .filter(|a| *a > 0)
-        .map(|a| a as RevAmount)
-        .ok_or_else(|| "Amount must be positive value".to_string())
-}
-
 fn funds_error(e: RevStackError) -> String {
     match e {
         RevStackError::InsufficientFunds { .. } => "Insufficient funds".to_string(),
@@ -205,8 +199,9 @@ pub fn admin_handle(store: Option<RhoHotStore>, command: &str, arg: &Par) -> Opt
     let result = match command {
         "release" => tuple(arg, 2).and_then(|t| {
             let pk = bytes(&t[0])?;
-            let amount = positive(&t[1])?;
-            release(cells()?, &pk, amount)
+            let cells = cells()?;
+            let amount = amount_of(cells.as_ref(), &t[1])?;
+            release(cells, &pk, amount)
                 .map(|_| Par::default())
                 .map_err(funds_error)
         }),
@@ -215,7 +210,7 @@ pub fn admin_handle(store: Option<RhoHotStore>, command: &str, arg: &Par) -> Opt
         "handleOf" => bytes(arg).map(|pk| validator_handle(&pk)),
         "slash" => bytes(arg).and_then(|pk| {
             slash(cells()?, &pk)
-                .map(|held| RhoNumber::create_par(held as i64))
+                .map(amount_par)
                 .map_err(|e| e.to_string())
         }),
         _ => return None,
