@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use arc_swap::ArcSwapOption;
 use costs::Cost;
 use shared::rust::lock_probe::{timed_lock, Site};
 
@@ -31,7 +32,7 @@ pub struct CostManager {
     log: Arc<Mutex<VecDeque<Cost>>>,
     max_log_entries: usize,
     comms: comm_ledger::CommLedger,
-    storage: Arc<Mutex<Option<storage_rule::LeftInSpace>>>,
+    storage: Arc<ArcSwapOption<storage_rule::Shared>>,
     free_searches: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -68,7 +69,7 @@ impl CostManager {
             log: Arc::new(Mutex::new(VecDeque::with_capacity(initial_capacity))),
             max_log_entries,
             comms: comm_ledger::CommLedger::default(),
-            storage: Arc::new(Mutex::new(None)),
+            storage: Arc::new(ArcSwapOption::empty()),
             free_searches: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
@@ -187,14 +188,21 @@ impl CostManager {
     pub fn comm_ledger(&self) -> &comm_ledger::CommLedger { &self.comms }
 
     pub fn charge_storage_left_in_space(&self) {
-        *self.storage.lock().expect("storage rule lock") =
-            Some(storage_rule::LeftInSpace::default());
+        self.storage
+            .store(Some(Arc::new(storage_rule::Shared::default())));
     }
 
-    pub fn storage_left_in_space(
+    pub fn charges_storage_left_in_space(&self) -> bool { self.storage.load().is_some() }
+
+    pub fn with_storage_left_in_space<T: Default>(
         &self,
-    ) -> std::sync::MutexGuard<'_, Option<storage_rule::LeftInSpace>> {
-        self.storage.lock().expect("storage rule lock")
+        id: &[u8],
+        f: impl FnOnce(&mut storage_rule::LeftInSpace) -> T,
+    ) -> T {
+        match self.storage.load().as_ref() {
+            Some(rule) => rule.with(id, f),
+            None => T::default(),
+        }
     }
 }
 
