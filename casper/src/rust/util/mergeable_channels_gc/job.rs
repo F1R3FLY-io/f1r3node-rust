@@ -1185,6 +1185,74 @@ mod tests {
         }
     }
 
+    /// The last block of a validator that left the committee keeps its body,
+    /// at any depth and below a restore floor alike: its peers name it when
+    /// the validator returns. A later block of the validator releases it.
+    #[tokio::test]
+    async fn a_departed_validator_s_last_block_keeps_its_body_until_it_signs_again() {
+        for restore_floor in [None, Some(10)] {
+            let (storage, blocks) = open().await;
+            let departed: Validator = vec![2; 65].into();
+            let put = |n: u8, sender: &Validator| {
+                let mut block = template();
+                block.block_hash = hash(n);
+                block.sender = sender.clone();
+                block.body.state.block_number = i64::from(n);
+                block.seq_num = i32::from(n);
+                block.header.parents_hash_list = if n == 0 { vec![] } else { vec![hash(n - 1)] };
+                blocks.put(block.block_hash.clone(), &block).unwrap();
+                let mode = if n == 0 {
+                    InsertMode::Approved
+                } else {
+                    InsertMode::Normal
+                };
+                drop(storage.insert(&block, mode).unwrap());
+            };
+            let member: Validator = template().sender;
+            let mut conf = super::super::tests::conf();
+            conf.enable_block_store_gc = true;
+            let collect = || {
+                let mut active = all_as_active_latest(&storage);
+                active.remove(&departed);
+                let mut sweep = GcSweep::new();
+                while !matches!(
+                    run_turn(
+                        &mut sweep,
+                        &storage,
+                        &blocks,
+                        &conf,
+                        &AtomicI64::new(0),
+                        &active,
+                        &mut |_| Ok(true),
+                        3,
+                    )
+                    .unwrap(),
+                    GcProgress::Complete { .. }
+                ) {}
+            };
+            let held = |n: u8| blocks.get(&hash(n)).unwrap().is_some();
+
+            for n in 0..=20 {
+                put(n, if n == 5 { &departed } else { &member });
+            }
+            finalize_with_floor(&storage, 20).await;
+            if let Some(floor) = restore_floor {
+                storage.gc_store().advance_restore_floor(floor).unwrap();
+            }
+            collect();
+            assert!(!held(4) && !held(6), "the blocks around it are collected");
+            assert!(held(5), "restore floor {restore_floor:?}");
+
+            put(21, &departed);
+            for n in 22..=30 {
+                put(n, &member);
+            }
+            finalize_with_floor(&storage, 30).await;
+            collect();
+            assert!(!held(5), "it is no longer the validator's last block");
+        }
+    }
+
     /// Progress carries the block-store count alongside the mergeable count.
     /// Exercised via the public `run_turn` so the two counters cannot drift
     /// (e.g. deleting the body without counting it).

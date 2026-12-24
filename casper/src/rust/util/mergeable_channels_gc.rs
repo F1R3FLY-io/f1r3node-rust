@@ -52,6 +52,12 @@ fn reaches_ancestor_check(
     casper_shard_conf: &CasperShardConf,
     restore_floor: Option<i64>,
 ) -> Result<bool, KvStoreError> {
+    // The last block of a validator, whether or not it is still in the
+    // committee, is what its peers name when its node starts again.
+    let block_meta = dag.lookup_unsafe(block_hash)?;
+    if dag.latest_message_hash(&block_meta.sender).as_ref() == Some(block_hash) {
+        return Ok(false);
+    }
     if below_restore_floor(dag, block_hash, restore_floor)? {
         return Ok(true);
     }
@@ -84,7 +90,6 @@ fn reaches_ancestor_check(
     // into `pass.floor` already; we just need the window to reach past the
     // walk edge, otherwise `reaches_ancestor_check` lets through blocks a
     // restarted-but-stale validator's return block still needs the bodies for.
-    let block_meta = dag.lookup_unsafe(block_hash)?;
     let depth_from_floor = floor.block_number - block_meta.block_number;
     let max_allowed_depth = (casper_shard_conf.max_parent_depth as i64)
         + (casper_shard_conf.mergeable_channels_gc_depth_buffer as i64)
@@ -112,11 +117,11 @@ fn is_safe_to_delete(
     moved_past: Option<&HashSet<BlockHash>>,
     restore_floor: Option<i64>,
 ) -> Result<bool, KvStoreError> {
-    if below_restore_floor(dag, block_hash, restore_floor)? {
-        return Ok(true);
-    }
     if !reaches_ancestor_check(dag, block_hash, floor, casper_shard_conf, restore_floor)? {
         return Ok(false);
+    }
+    if below_restore_floor(dag, block_hash, restore_floor)? {
+        return Ok(true);
     }
 
     // `moved_past` is computed once per pass, not once per candidate. No
