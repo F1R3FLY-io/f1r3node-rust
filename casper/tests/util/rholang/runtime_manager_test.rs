@@ -589,7 +589,11 @@ async fn a_persistent_send_to_a_non_deterministic_process_replays_identically() 
                         .await
                         .unwrap_or_else(|error| panic!("{error:?}"));
                 assert_eq!(replayed, next);
-                assert_eq!(calls.load(Ordering::SeqCst), played, "replay called the service");
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    played,
+                    "replay called the service"
+                );
             }
         },
     )
