@@ -531,20 +531,21 @@ CI treats the two branches like `dev` and `master`:
 
 - A push to `ca-canary` or `ca-release` runs the heavy pipeline. The merge group reuse applies to `dev` only, so every push runs the OCI integration tests.
 - A pull request to `ca-canary` or `ca-release` with the `ci-heavy` label runs the heavy pipeline. Mergify adds the label when the pull request opens. Into `ca-canary`, Mergify labels only a `ca/` head. The head must not be a protected branch.
-- An accepted `ca-release` commit gets a tag of the form `ca-v<version>`, for example `ca-v0.5.0-rc.1`. The tag runs the heavy pipeline. It does not match `v*`, so the GitHub release job does not run for it.
+- After a successful 60-hour soak, [Promote and Back-merge](#release-tag) tags the current `ca-release` head. The tag starts the heavy pipeline. The GitHub release job skips CA tags.
 
-Image publication:
+Docker Hub and Oracle Cloud Infrastructure Registry (OCIR) use the same tags.
 
 | Reference | Version tag | Channel pointer |
 |---|---|---|
-| Push to `ca-release` | `ca-release-<git describe>` | `:ca-release` |
-| Tag `ca-v<version>` | `:ca-v<version>` | `:ca-latest` |
+| Push to `ca-release` | None | No change |
+| Tag `ca-v<version>` | `:ca-v<version>` | `:ca-latest` and `:ca-release` |
+| Passing [release candidate](Glossary.md#release-candidate) soak on `master` | `:v<version>-rc.<run number>` | `:rc` |
 
 `ca-canary` does not publish images. A `ca-*` reference never moves `:latest` or `:dev`. `test-image-publish-tags.sh` checks these tags.
 
 The heavy pipeline and the soaks use the `oci-credentials` environment. It must allow `branch:ca-canary`, `branch:ca-release`, and `tag:ca-v*`.
 
-Only `dev` and `master` publish without reviewer approval, through `protected-branch-image-publish`. A push to `ca-release` and a `ca-v*` tag publish through `ephemeral-launch`, so each publication waits for one of its required reviewers. `check-workflow-invariants.sh` enforces this rule.
+Only `dev` and `master` branch pushes publish through `protected-branch-image-publish`. The `ca-v*` tag waits for a required reviewer of `ephemeral-launch` before CI publishes either image. `check-workflow-invariants.sh` checks this rule.
 
 ### Dev sync
 
@@ -826,7 +827,27 @@ A run never replaces the status of a newer run. After a successful item soak, th
 
 ### Release tag
 
-Run `just ca-tag <version>`, for example `just ca-tag 0.5.0-rc.1`. The command runs `.github/scripts/tag-ca-release.sh`. It creates the annotated tag `ca-v<version>` at the `ca-release` head. It refuses the tag when the head has no successful `Soak Gate (60h)` status, and it never moves an existing tag. The `rust-client` `master` branch pins this tag and the `:ca-v<version>` image.
+[Promote and Back-merge](../.github/workflows/promote-and-backmerge.yml) runs on `master` after a successful CA release soak. It calls [the CA tag script](../.github/scripts/tag-ca-release.sh) with `--auto`. The script checks that the same run and attempt posted the successful `Soak Gate (60h)` on the current `ca-release` head. The soak workflow enforces the 60-hour profile, preflight, completion and passing verdict.
+
+The workflow reads the version from [node/Cargo.toml](../node/Cargo.toml) at the soaked commit. For version `0.4.46` and soak run number 506, it creates the annotated Git tag `ca-v0.4.46-rc.506`. The promotion app uses the `release-credentials` environment to create the tag and start CI.
+
+Tag CI builds the amd64 and arm64 images from the tagged source because the CA soak tests a local build. Before registry login and each channel update, CI checks the current head and the successful soak that owns the gate. For an RC tag, the version must match the tagged source and the suffix must match the current soak run number. A newer successful soak supersedes the older RC even on the same commit. Manual tags of the form `ca-v<version>` have no run suffix.
+
+The versioned image indexes in Docker Hub and OCIR must have the same digest. CI copies that index by digest to `:ca-release` and `:ca-latest` in each registry. It reads back each channel and fails publication if the digest differs.
+
+Retry the failed **Tag soaked ca-release** run to reuse the same soak number. If the tag already exists at the verified commit, retry the failed tag CI job. For a missed event, a maintainer can run `just ca-tag 0.4.46-rc.506` with the corresponding version and soak number. The same publication checks apply.
+
+Deploy the workflow through [CI parity](#ci-parity). Promote `dev` to `master`, sync to `ca-canary`, then promote to `ca-release`. The tagged commit must contain the updated CI workflow.
+
+### Master release candidate tags
+
+After the branches converge, dispatch Merge Recovery Soak from `master` with the canary tag in `candidate_tag` and the `weekend-60h` profile. The scheduled source soak monitors `master` and cannot create an RC. The [60h stability soak](Glossary.md#60h-stability-soak) uses the recorded OCIR image digest.
+
+[Release Promotion](../.github/workflows/release.yml) checks the run, attempt, source and [release evidence](Glossary.md#release-evidence) from the soak. After CI, preflight, the soak and the regression verdict gate pass, it can publish an RC while other stable checks are pending. The protected `release-credentials` job checks the amd64 and arm64 manifests in both registries. It creates the Git tag `v<version>-rc.<soak run number>` and copies the recorded index by digest to the matching image tag. It verifies both copies before it updates `:rc`.
+
+Every promotion attempt uses the candidate's recorded soak, including manual dispatches and resumes from other gates. Stable promotion requires successful RC publication in both registries. If publication stops partway through, rerun Release Promotion with the same candidate. It checks the existing copies and completes missing writes. A retry cannot replace a conflicting version or roll back `:rc` to an earlier run number.
+
+The RC job leaves `:latest` and stable tags unchanged. CI excludes the master RC tags from tag builds and excludes both RC and CA tags from branch version selection. Existing `master` push publication continues. [Stable artifact promotion](release-process.md#11-stable-promotion) still requires all release gates.
 
 ### Proposed rulesets
 
@@ -835,7 +856,7 @@ These rulesets are a plan. They are not applied.
 | Rule | `ca-canary` | `ca-release` |
 |---|---|---|
 | Deletion and non-fast-forward | Blocked | Blocked |
-| Required checks | The `devProtect` checks. Mergify requires no soak status or label. | The `masterProtect` checks. `just ca-tag` requires `Soak Gate (60h)` on the `ca-release` head. |
+| Required checks | The `devProtect` checks. Mergify requires no soak status or label. | The `masterProtect` checks. Automatic and manual tags require `Soak Gate (60h)` on the `ca-release` head. |
 | Pull request review | One code-owner approval for `ca/*` heads | One code-owner approval for `promote/ca-release-*` heads |
 | Merge method | Merge commit only | Merge commit only |
 | GitHub merge queue | None (Mergify) | None (Mergify) |
