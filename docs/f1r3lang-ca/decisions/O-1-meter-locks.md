@@ -79,11 +79,15 @@ logged and returns the error, and each charge after it is not counted.
 not on the hot path. `left()` is new and reads the number alone; the two
 hot callers of `get().value` use it.
 
-**One condition.** `set` writes the limit and then clears the credits. A
-refund that runs at the same moment as a `set` can now land on either side
-of it. Before, the lock put it on one side. `set` has four callers
-(`interpreter.rs:113`, two in `rho_runtime.rs` at boot, `runtime.rs:1281`),
-each before an evaluation starts. This was read, not tested.
+**One condition, checked in a debug build.** `set` writes the limit and
+then clears the credits. A refund that runs at the same moment as a `set`
+can now land on either side of it. Before, the lock put it on one side.
+`set` has four callers (`interpreter.rs:113`, two in `rho_runtime.rs` at
+boot, `runtime.rs:1281`), each before an evaluation starts.
+
+`DebruijnInterpreter::inj` now holds `CostManager::running()` for the time
+of the reduction, and `set` has a debug assertion that no evaluation is
+running. A release build does not check.
 
 ### The log
 
@@ -133,7 +137,8 @@ Now:
 surface, and each value is a sum. The sum by shards equals the sum in one
 place unless a running total leaves the range of `i64`, where the
 saturating add would stop it at a different point. That needs 2^63 phlo
-in one tally.
+in one tally. Each of these sums is now a checked addition with a debug
+assertion. A release build saturates, as before.
 
 **The batches are not touched.** Their order comes from `pending` under
 the ledger's own lock, as before.

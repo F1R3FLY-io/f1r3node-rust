@@ -67,6 +67,15 @@ impl Default for CommLedger {
     }
 }
 
+fn sum(left: i64, right: i64) -> i64 {
+    let checked = left.checked_add(right);
+    debug_assert!(
+        checked.is_some(),
+        "a sum of the ledger passed the range of i64: {left} and {right}"
+    );
+    checked.unwrap_or_else(|| left.saturating_add(right))
+}
+
 fn counted(s: &mut LedgerState) {
     s.tally.comms = s.tally.comms.saturating_add(1);
     s.pending += 1;
@@ -116,9 +125,9 @@ impl CommLedger {
                     .by_record
                     .entry(Arc::as_ptr(surface) as usize)
                     .or_insert_with(|| (surface.clone(), 0));
-                w.1 = w.1.saturating_add(phlo);
+                w.1 = sum(w.1, phlo);
             }
-            None => s.unsealed = s.unsealed.saturating_add(phlo),
+            None => s.unsealed = sum(s.unsealed, phlo),
         }
     }
 
@@ -142,13 +151,13 @@ impl CommLedger {
         for shard in held.iter_mut() {
             for (_, (surface, phlo)) in std::mem::take(&mut shard.by_record) {
                 let w = work.entry(Some(surface.as_ref().clone())).or_insert(0);
-                *w = w.saturating_add(phlo);
+                *w = sum(*w, phlo);
             }
-            unsealed = unsealed.saturating_add(std::mem::take(&mut shard.unsealed));
+            unsealed = sum(unsealed, std::mem::take(&mut shard.unsealed));
         }
         if unsealed != 0 {
             let w = work.entry(None).or_insert(0);
-            *w = w.saturating_add(unsealed);
+            *w = sum(*w, unsealed);
         }
         drop(held);
         drop(s);

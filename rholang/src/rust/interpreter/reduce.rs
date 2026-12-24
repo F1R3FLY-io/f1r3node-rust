@@ -642,6 +642,7 @@ impl DebruijnInterpreter {
     /// evaluated operations and the charged cost do not change. If this future
     /// is dropped, the scope closes and every deferred task is aborted.
     pub async fn inj(&self, par: Par, rand: Blake2b512Random) -> Result<(), InterpreterError> {
+        let _running = self.cost.running();
         let scope = Arc::new(DeferredDispatches::default());
         let _close_on_drop = CloseOnDrop(scope.clone());
         let env = Env::new();

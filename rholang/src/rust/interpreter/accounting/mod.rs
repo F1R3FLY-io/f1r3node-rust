@@ -32,10 +32,17 @@ pub type _cost = CostManager;
 pub struct CostManager {
     meter: Arc<Meter>,
     log: Arc<Log>,
+    running: Arc<std::sync::atomic::AtomicUsize>,
     max_log_entries: usize,
     comms: comm_ledger::CommLedger,
     storage: Arc<ArcSwapOption<storage_rule::Shared>>,
     free_searches: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+pub struct Running(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for Running {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
 }
 
 struct Meter {
@@ -77,6 +84,7 @@ impl CostManager {
                 next: AtomicU64::new(0),
                 shards: shards::each(),
             }),
+            running: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             max_log_entries: Self::resolve_max_log_entries(),
             comms: comm_ledger::CommLedger::default(),
             storage: Arc::new(ArcSwapOption::empty()),
@@ -190,7 +198,17 @@ impl CostManager {
 
     pub fn left(&self) -> i64 { self.meter.left.load(Ordering::SeqCst) }
 
+    pub fn running(&self) -> Running {
+        self.running.fetch_add(1, Ordering::SeqCst);
+        Running(self.running.clone())
+    }
+
     pub fn set(&self, new_value: Cost) {
+        debug_assert_eq!(
+            self.running.load(Ordering::SeqCst),
+            0,
+            "the meter was set while an evaluation was running"
+        );
         let mut named = self.meter.named.lock().expect("cost state lock");
         *named = new_value.operation;
         self.meter.left.store(new_value.value, Ordering::SeqCst);
@@ -370,6 +388,33 @@ mod order_tests {
 
     fn logged(manager: &CostManager) -> Vec<i64> {
         manager.get_log().iter().map(|cost| cost.value).collect()
+    }
+
+    #[test]
+    fn the_meter_is_set_before_and_after_an_evaluation() {
+        let manager = CostManager::new(Cost::create(10, "limit"));
+        manager.set(Cost::create(20, "before"));
+        drop(manager.running());
+        manager.set(Cost::create(30, "after"));
+        assert_eq!(manager.get().value, 30);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "the meter was set while an evaluation was running")]
+    fn a_debug_build_refuses_to_set_the_meter_while_an_evaluation_is_running() {
+        let manager = CostManager::new(Cost::create(10, "limit"));
+        let _running = manager.clone().running();
+        manager.set(Cost::create(20, "during"));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "a sum of the ledger passed the range of i64")]
+    fn a_debug_build_refuses_a_ledger_sum_that_passes_the_range() {
+        let manager = CostManager::new(Cost::create(i64::MAX, "limit"));
+        manager.comm_ledger().on_work_of(None, i64::MAX);
+        manager.comm_ledger().on_work_of(None, 1);
     }
 
     #[test]
