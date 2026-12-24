@@ -2632,6 +2632,7 @@ jobs:
         with:
           label: final
           capacity_outcome: ${{ steps.capacity.outcome }}
+          gate: ${{ needs.schedule_gate.outputs.gate }}
           # Normal run: no deadline, i.e. run to the overall budget measured
           # from the original start. Restart: end on the window's absolute
           # instant instead. The gate measures the remainder before the runner
