@@ -37,6 +37,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::hash::blake2b256::Blake2b256;
@@ -51,7 +52,8 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, BlockCommitment, BlockMessage, ProcessedSystemDeploy, SystemDeployData,
+    ApprovedBlock, BlockCommitment, BlockMessage, Justification, ProcessedSystemDeploy,
+    SystemDeployData,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -100,6 +102,18 @@ const DRIFT: i64 = 15000; // 15 seconds
 /// 78 call sites gain no readability from the rename. The unit struct
 /// stays.
 pub struct Validate;
+
+/// Whether a block's justifications cite one of its parents. A parent is cited
+/// when it is the block the block justifies for its sender, or, for a sender
+/// the block does not justify, when its sender's chain leads back to the block
+/// one of its justified blocks cites for that sender. A placeholder for a
+/// sender that never proposed cites nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ParentCitation {
+    Cited,
+    Uncited(String),
+    Unknown(BlockHash, &'static str),
+}
 
 impl Validate {
     /// Verify a single signature with the named algorithm.
@@ -938,7 +952,16 @@ impl Validate {
 
         tracing::debug!(target: "f1r3fly.casper", "before-repeat-deploy-duplicate-block-log");
         let maybe_error = maybe_duplicated_block_hash.map(|duplicated_block_hash| {
-      let duplicated_block = block_store.get_unsafe(&duplicated_block_hash);
+      let duplicated_block = match block_store.get(&duplicated_block_hash) {
+        Ok(Some(duplicated_block)) => duplicated_block,
+        Ok(None) => {
+          return BlockError::Undecidable(
+            duplicated_block_hash.clone(),
+            MissingBlockContext::new("repeat_deploy: duplicate carrier"),
+          )
+        }
+        Err(error) => return BlockError::from(error),
+      };
       let current_block_hash_string = PrettyPrinter::build_string_bytes(&block.block_hash);
       let block_hash_string = PrettyPrinter::build_string_bytes(&duplicated_block.block_hash);
 
@@ -1155,14 +1178,21 @@ impl Validate {
             None => false,
         };
 
-        let latest_parent_timestamp =
-            proto_util::parent_hashes(b)
-                .iter()
-                .fold(0i64, |latest_timestamp, parent_hash| {
-                    let parent = block_store.get_unsafe(parent_hash);
-                    let timestamp = parent.header.timestamp;
-                    latest_timestamp.max(timestamp)
-                });
+        let mut latest_parent_timestamp = 0i64;
+        for parent_hash in &b.header.parents_hash_list {
+            match block_store.get(parent_hash) {
+                Ok(Some(parent)) => {
+                    latest_parent_timestamp = latest_parent_timestamp.max(parent.header.timestamp)
+                }
+                Ok(None) => {
+                    return Either::Left(BlockError::Undecidable(
+                        parent_hash.clone(),
+                        MissingBlockContext::new("timestamp: parent"),
+                    ))
+                }
+                Err(error) => return Either::Left(BlockError::from(error)),
+            }
+        }
         let after_latest_parent = timestamp >= latest_parent_timestamp;
 
         if before_future && after_latest_parent {
@@ -1446,6 +1476,141 @@ impl Validate {
                 )
             );
             Either::Left(BlockError::Invalid(InvalidBlock::InvalidBlockHash))
+        }
+    }
+
+    /// Judges `parent` of a block citing `justifications` from DAG metadata
+    /// alone, so a node that pruned the parent's body reaches the same verdict
+    /// as one that kept it. `root` and parentless blocks are always cited.
+    pub(crate) fn parent_citation(
+        dag: &KeyValueDagRepresentation,
+        root: &BlockHash,
+        parent: &BlockHash,
+        justifications: &[Justification],
+    ) -> Result<ParentCitation, KvStoreError> {
+        if parent == root {
+            return Ok(ParentCitation::Cited);
+        }
+        let Some(parent_meta) = dag.lookup(parent)? else {
+            return Ok(ParentCitation::Unknown(parent.clone(), "cited parent"));
+        };
+        if parent_meta.parents.is_empty() {
+            return Ok(ParentCitation::Cited);
+        }
+        let sender = &parent_meta.sender;
+        let describe = || {
+            format!(
+                "parent {} at sequence {} by {}",
+                PrettyPrinter::build_string_bytes(parent),
+                parent_meta.sequence_number,
+                PrettyPrinter::build_string_bytes(sender)
+            )
+        };
+
+        if let Some(own) = justifications.iter().find(|j| j.validator == *sender) {
+            return Ok(if own.latest_block_hash == *parent {
+                ParentCitation::Cited
+            } else {
+                ParentCitation::Uncited(format!(
+                    "{} is not {}, the block the block justifies for that sender",
+                    describe(),
+                    PrettyPrinter::build_string_bytes(&own.latest_block_hash)
+                ))
+            });
+        }
+
+        let mut unknown = None;
+        for justification in justifications {
+            let Some(justified) = dag.lookup(&justification.latest_block_hash)? else {
+                unknown.get_or_insert(justification.latest_block_hash.clone());
+                continue;
+            };
+            for inner in justified
+                .justifications
+                .iter()
+                .filter(|inner| inner.validator == *sender)
+            {
+                match Self::sender_chain_reaches(dag, &parent_meta, &inner.latest_block_hash)? {
+                    Ok(true) => return Ok(ParentCitation::Cited),
+                    Ok(false) => {}
+                    Err(missing) => {
+                        unknown.get_or_insert(missing);
+                    }
+                }
+            }
+        }
+        Ok(match unknown {
+            Some(hash) => ParentCitation::Unknown(hash, "block on a parent's citation path"),
+            None => ParentCitation::Uncited(format!(
+                "{} is cited neither by the block nor by any block it justifies",
+                describe()
+            )),
+        })
+    }
+
+    /// Whether `cited` is `from` or lies on the chain `from`'s sender built to
+    /// it, following each block's justification of its sender. A placeholder
+    /// or a twin of the cited block is not on that chain. `Err` names a block
+    /// on the path this node holds no metadata for.
+    fn sender_chain_reaches(
+        dag: &KeyValueDagRepresentation,
+        from: &BlockMetadata,
+        cited: &BlockHash,
+    ) -> Result<Result<bool, BlockHash>, KvStoreError> {
+        let Some(cited_meta) = dag.lookup(cited)? else {
+            return Ok(Err(cited.clone()));
+        };
+        if cited_meta.sender != from.sender {
+            return Ok(Ok(false));
+        }
+        let mut current = from.clone();
+        loop {
+            if current.block_hash == *cited {
+                return Ok(Ok(true));
+            }
+            if current.sequence_number <= cited_meta.sequence_number {
+                return Ok(Ok(false));
+            }
+            let Some(previous) = current
+                .justifications
+                .iter()
+                .find(|j| j.validator == from.sender)
+                .map(|j| j.latest_block_hash.clone())
+            else {
+                return Ok(Ok(false));
+            };
+            match dag.lookup(&previous)? {
+                Some(meta) if meta.sender == from.sender => current = meta,
+                Some(_) => return Ok(Ok(false)),
+                None => return Ok(Err(previous)),
+            }
+        }
+    }
+
+    /// The main parent of `b` must be cited by its justifications
+    /// ([`Self::parent_citation`]). Judging a block reads its main parent's
+    /// body and state, which nodes that pruned an uncited one no longer hold;
+    /// the other parents lie within `max_parent_depth` of it, inside the
+    /// margin block-store GC keeps below every cited block.
+    pub fn main_parent_cited_by_justifications(
+        b: &BlockMessage,
+        root: &BlockHash,
+        dag: &KeyValueDagRepresentation,
+    ) -> ValidBlockProcessing {
+        let Some(main_parent) = b.header.parents_hash_list.first() else {
+            return Either::Right(ValidBlock::Valid);
+        };
+        match Self::parent_citation(dag, root, main_parent, &b.justifications) {
+            Ok(ParentCitation::Cited) => Either::Right(ValidBlock::Valid),
+            Ok(ParentCitation::Uncited(reason)) => {
+                tracing::warn!("{}", Self::ignore(b, &reason));
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents))
+            }
+            Ok(ParentCitation::Unknown(hash, accessor)) => Either::Left(BlockError::Undecidable(
+                hash,
+                MissingBlockContext::new(accessor),
+            )),
+            Err(error) => Either::Left(BlockError::from(error)),
         }
     }
 
@@ -1754,7 +1919,16 @@ impl Validate {
             None => return Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents)),
         };
 
-        let main_parent = block_store.get_unsafe(main_parent_hash);
+        let main_parent = match block_store.get(main_parent_hash) {
+            Ok(Some(main_parent)) => main_parent,
+            Ok(None) => {
+                return Either::Left(BlockError::Undecidable(
+                    main_parent_hash.clone(),
+                    MissingBlockContext::new("justification_follows: main parent"),
+                ))
+            }
+            Err(error) => return Either::Left(BlockError::from(error)),
+        };
         let bonded_validators: HashSet<Bytes> = proto_util::bonds(&main_parent)
             .iter()
             .map(|bond| bond.validator.clone())
@@ -2252,5 +2426,253 @@ mod historical_block_tests {
         genesis.sig_algorithm = String::new();
         genesis.block_hash = proto_util::hash_block(&genesis);
         assert!(Validate::historical_block(&genesis));
+    }
+}
+
+#[cfg(test)]
+mod parent_citation_tests {
+    use block_storage::rust::dag::block_dag_key_value_storage::{
+        BlockDagKeyValueStorage, InsertMode,
+    };
+    use models::rust::block_implicits::get_random_block;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    use super::*;
+
+    fn validator(id: u8) -> Validator { Bytes::from(vec![id; models::rust::validator::LENGTH]) }
+
+    fn cite(validator: &Validator, block: &BlockMessage) -> Justification {
+        Justification {
+            validator: validator.clone(),
+            latest_block_hash: block.block_hash.clone(),
+        }
+    }
+
+    fn block(
+        sender: &Validator,
+        seq: i32,
+        number: i64,
+        parent: &BlockMessage,
+        justifications: Vec<Justification>,
+    ) -> BlockMessage {
+        get_random_block(
+            Some(number),
+            Some(seq),
+            None,
+            None,
+            Some(sender.clone()),
+            None,
+            Some(number),
+            Some(vec![parent.block_hash.clone()]),
+            Some(justifications),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some("test".to_string()),
+            None,
+        )
+    }
+
+    struct Fixture {
+        dag: KeyValueDagRepresentation,
+        genesis: BlockMessage,
+        a: Validator,
+        b: Validator,
+        c: Validator,
+        d: Validator,
+        a1: BlockMessage,
+        a2: BlockMessage,
+        a2_twin: BlockMessage,
+        a3: BlockMessage,
+        b1: BlockMessage,
+        c1: BlockMessage,
+        d1: BlockMessage,
+    }
+
+    async fn fixture() -> Fixture {
+        let mut kvm = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new(&mut kvm)
+            .await
+            .expect("dag storage");
+        let (a, b, c, d) = (validator(1), validator(2), validator(3), validator(4));
+        let genesis = get_random_block(
+            Some(0),
+            Some(0),
+            None,
+            None,
+            Some(validator(9)),
+            None,
+            Some(0),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some("test".to_string()),
+            None,
+        );
+        let a1 = block(&a, 1, 1, &genesis, Vec::new());
+        let a2 = block(&a, 2, 2, &a1, vec![cite(&a, &a1)]);
+        let a2_twin = block(&a, 2, 2, &a1, vec![cite(&a, &a1)]);
+        let a3 = block(&a, 3, 3, &a2, vec![cite(&a, &a2)]);
+        let b1 = block(&b, 1, 3, &a2, vec![cite(&a, &a2)]);
+        let c1 = block(&c, 1, 1, &genesis, Vec::new());
+        let d1 = block(&d, 1, 1, &genesis, vec![cite(&a, &genesis)]);
+        storage
+            .insert(&genesis, InsertMode::Approved)
+            .expect("insert genesis");
+        for held in [&a1, &a2, &a3, &b1, &c1, &d1] {
+            storage.insert(held, InsertMode::Normal).expect("insert");
+        }
+        storage
+            .insert(&a2_twin, InsertMode::Equivocation {
+                sibling: a2.block_hash.clone(),
+            })
+            .expect("insert twin");
+        Fixture {
+            dag: storage.get_representation().expect("dag"),
+            genesis,
+            a,
+            b,
+            c,
+            d,
+            a1,
+            a2,
+            a2_twin,
+            a3,
+            b1,
+            c1,
+            d1,
+        }
+    }
+
+    fn citation(
+        f: &Fixture,
+        parent: &BlockHash,
+        justifications: &[Justification],
+    ) -> ParentCitation {
+        Validate::parent_citation(&f.dag, &f.genesis.block_hash, parent, justifications)
+            .expect("metadata reads")
+    }
+
+    #[tokio::test]
+    async fn a_parent_the_block_justifies_for_its_sender_is_cited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.a, &f.a2), cite(&f.b, &f.b1)];
+        assert_eq!(
+            citation(&f, &f.a2.block_hash, &justifications),
+            ParentCitation::Cited
+        );
+    }
+
+    #[tokio::test]
+    async fn a_parent_older_than_the_block_justified_for_its_sender_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.a, &f.a2), cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a1.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_whose_sender_the_block_does_not_justify_is_cited_through_a_justified_block() {
+        let f = fixture().await;
+        let justifications = [cite(&f.b, &f.b1)];
+        assert_eq!(
+            citation(&f, &f.a2.block_hash, &justifications),
+            ParentCitation::Cited
+        );
+        assert!(matches!(
+            citation(&f, &f.a1.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_whose_sender_nothing_cites_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.c, &f.c1)];
+        assert!(matches!(
+            citation(&f, &f.a2.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_from_a_sender_the_block_justifies_as_never_having_proposed_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.a, &f.genesis), cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a2.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_whose_sender_a_justified_block_holds_as_never_having_proposed_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.d, &f.d1)];
+        assert!(matches!(
+            citation(&f, &f.a1.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_twin_of_the_block_justified_for_its_sender_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.a, &f.a2), cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a2_twin.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_whose_chain_reaches_what_a_justified_block_cites_for_its_sender_is_cited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.b, &f.b1)];
+        assert_eq!(
+            citation(&f, &f.a3.block_hash, &justifications),
+            ParentCitation::Cited
+        );
+    }
+
+    #[tokio::test]
+    async fn a_twin_of_what_a_justified_block_cites_for_its_sender_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a2_twin.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_root_is_always_cited() {
+        let f = fixture().await;
+        assert_eq!(
+            citation(&f, &f.genesis.block_hash, &[cite(&f.c, &f.c1)]),
+            ParentCitation::Cited
+        );
+    }
+
+    #[tokio::test]
+    async fn a_parent_or_citation_this_node_holds_no_metadata_for_is_unknown() {
+        let f = fixture().await;
+        let missing = Bytes::from(vec![7u8; 32]);
+        assert_eq!(
+            citation(&f, &missing, &[cite(&f.a, &f.a2)]),
+            ParentCitation::Unknown(missing.clone(), "cited parent")
+        );
+        let unheld = Justification {
+            validator: f.c.clone(),
+            latest_block_hash: missing.clone(),
+        };
+        assert!(matches!(
+            citation(&f, &f.a2.block_hash, &[unheld]),
+            ParentCitation::Unknown(hash, _) if hash == missing
+        ));
     }
 }

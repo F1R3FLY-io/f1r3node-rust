@@ -239,6 +239,7 @@ The node limits these checks. It runs at most 2 checks at a time, and one at a t
 
 ### Step 5: Identity and Equivocation
 - Shard ID and chain ID match? Otherwise `InvalidShardId` or `InvalidChainId`
+- Main parent is the block the block justifies for its sender, or, for a sender the block does not justify, a block whose sender's chain leads back to the block one of its justified blocks cites? Otherwise `InvalidParents`. Judged from DAG metadata before any step reads the main parent's body, so a node whose block-store GC removed it reaches the same verdict as one that kept it
 - Sender has stake in the main parent? Otherwise `InvalidSender`
 - **Equivocation**: a different held block has the same sender and sequence number. The node stores the block invalid with its sibling and judges nothing else of it. See [Equivocation](#equivocation)
 

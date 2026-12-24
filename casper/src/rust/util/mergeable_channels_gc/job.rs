@@ -1659,6 +1659,99 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_sender_held_only_as_a_placeholder_gets_no_retention() {
+        let (storage, blocks) = open().await;
+        let a = vec![10u8; 65];
+        let s = vec![77u8; 65];
+        let mut block = template();
+        let mut put = |hash: BlockHash,
+                       height: u8,
+                       sender: Vec<u8>,
+                       parents: Vec<BlockHash>,
+                       justifications: Vec<Justification>| {
+            block.block_hash = hash;
+            block.body.state.block_number = i64::from(height);
+            block.seq_num = i32::from(height);
+            block.sender = sender.into();
+            block.header.parents_hash_list = parents;
+            block.justifications = justifications;
+            blocks.put(block.block_hash.clone(), &block).unwrap();
+            let mode = if height == 0 {
+                InsertMode::Approved
+            } else {
+                InsertMode::Normal
+            };
+            drop(storage.insert(&block, mode).unwrap());
+        };
+        put(hash(0), 0, vec![0u8; 65], vec![], vec![]);
+        let s3 = hash(103);
+        for height in 1..=19u8 {
+            let parents = match height {
+                1 => vec![hash(0)],
+                4 => vec![hash(3), s3.clone()],
+                19 => vec![hash(18), hash(118)],
+                _ => vec![hash(height - 1)],
+            };
+            if height == 4 {
+                put(s3.clone(), 3, s.clone(), vec![hash(2)], vec![]);
+            }
+            if height == 19 {
+                put(hash(118), 18, s.clone(), vec![hash(17)], vec![]);
+            }
+            put(hash(height), height, a.clone(), parents, vec![]);
+        }
+        let a_latest = hash(20);
+        put(a_latest.clone(), 20, a.clone(), vec![hash(19)], vec![
+            Justification {
+                validator: a.clone().into(),
+                latest_block_hash: hash(19),
+            },
+            Justification {
+                validator: s.clone().into(),
+                latest_block_hash: hash(0),
+            },
+        ]);
+        storage
+            .record_directly_finalized(a_latest.clone(), 1.0, |_| async { Ok(()) })
+            .await
+            .unwrap();
+        storage
+            .get_representation()
+            .unwrap()
+            .put_cached_floor(a_latest.clone(), a_latest.clone())
+            .unwrap();
+        let conf = super::super::tests::conf();
+        let active: HashMap<Validator, BlockHash> =
+            [(a.clone().into(), a_latest.clone())].into_iter().collect();
+        let effective_anchor = AtomicI64::new(0);
+        let mut sweep = GcSweep::new();
+        let mut deleted = HashSet::new();
+        for _ in 0..1_000 {
+            let progress = run_turn(
+                &mut sweep,
+                &storage,
+                &blocks,
+                &conf,
+                &effective_anchor,
+                &active,
+                &mut |block| {
+                    deleted.insert(block.block_hash.clone());
+                    Ok(true)
+                },
+                3,
+            )
+            .unwrap();
+            if matches!(progress, GcProgress::Complete { .. }) {
+                break;
+            }
+        }
+        assert!(
+            deleted.contains(&s3),
+            "a sender held only as a placeholder keeps no block below its last"
+        );
+    }
+
     /// A newly-bonded validator that has not yet proposed sits in every
     /// other validator's justifications as a genesis placeholder. Reading
     /// that slot into the citation frontier would feed `main_parent` a
