@@ -46,7 +46,8 @@ use crate::rspace::metrics_constants::{
     HISTORY_LOCK_ROOT_SITE, HISTORY_REPO_CURRENT_HISTORY_LOCK_CALLS_METRIC,
     HISTORY_REPO_CURRENT_HISTORY_LOCK_WAIT_NS_METRIC, HISTORY_REPO_ROOTS_LOCK_CALLS_METRIC,
     HISTORY_REPO_ROOTS_LOCK_WAIT_NS_METRIC, HISTORY_RSPACE_METRICS_SOURCE, LockSiteMetrics,
-    ROOTS_LOCK_CONTAINS_ROOT_SITE, ROOTS_LOCK_RECORD_ROOT_SITE, ROOTS_LOCK_RESET_SITE,
+    ROOTS_LOCK_CONTAINS_ROOT_SITE, ROOTS_LOCK_READER_SITE, ROOTS_LOCK_RECORD_ROOT_SITE,
+    ROOTS_LOCK_RESET_SITE,
 };
 use crate::rspace::serializers::serializers::{encode_continuations, encode_datums, encode_joins};
 use crate::rspace::state::rspace_exporter::RSpaceExporter;
@@ -672,6 +673,8 @@ where
         &self,
         state_hash: &Blake2b256Hash,
     ) -> Result<Box<dyn HistoryReader<Blake2b256Hash, C, P, A, K>>, HistoryError> {
+        lock_roots_repository(&self.roots_repository, &ROOTS_LOCK_READER_SITE)
+            .validate_root(state_hash)?;
         let history_lock = lock_current_history(&self.current_history, &HISTORY_LOCK_READER_SITE);
         let history_repo = history_lock.reset(state_hash)?;
         Ok(Box::new(RSpaceHistoryReaderImpl::new(
@@ -685,6 +688,8 @@ where
         &self,
         state_hash: &Blake2b256Hash,
     ) -> Result<RSpaceHistoryReaderImpl<C, P, A, K>, HistoryError> {
+        lock_roots_repository(&self.roots_repository, &ROOTS_LOCK_READER_SITE)
+            .validate_root(state_hash)?;
         let history_lock = lock_current_history(&self.current_history, &HISTORY_LOCK_READER_SITE);
         let history_repo = history_lock.reset(state_hash)?;
         Ok(RSpaceHistoryReaderImpl::new(

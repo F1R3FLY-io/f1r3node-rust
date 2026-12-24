@@ -171,7 +171,7 @@ async fn a_deploy_is_released_and_follows_the_node_to_its_verdict() {
     let snapshot = queue.handle.snapshot().await.unwrap();
     assert_eq!((snapshot.finalized, snapshot.held), (1, 1));
     assert_eq!(held_by_state(&snapshot), snapshot.held);
-    queue.stop();
+    queue.stop().await;
 }
 
 fn held_by_state(snapshot: &QueueSnapshot) -> usize {
@@ -236,7 +236,7 @@ async fn release_keeps_the_validators_pool_at_what_its_next_block_takes() {
         node.received().len() == 7
     })
     .await;
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -277,7 +277,7 @@ async fn health_learns_an_own_block_once_and_only_after_the_node_adds_it() {
     node.emit(block_added(13, VALIDATOR, &[]));
     reaches_tip(&queue, 13).await;
     assert_eq!(own_blocks().await, 2, "a replayed block counts once");
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -339,7 +339,7 @@ async fn a_refusal_names_the_validator_or_the_shard() {
         })
     ));
     assert_eq!(queue.state(&pooled).await, Some(QueueState::Submitted));
-    queue.stop();
+    queue.stop().await;
 }
 
 fn refused_for_the_shard(result: &Result<Vec<u8>, IntakeError>) -> bool {
@@ -400,7 +400,7 @@ async fn finality_past_the_citable_depth_holds_release_and_intake_until_it_catch
         .intake(numbered_deploy(37, 4), None)
         .await
         .unwrap();
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -422,7 +422,7 @@ async fn a_burst_of_heights_at_start_with_finality_within_the_depth_does_not_hol
         .await
         .unwrap();
     assert_eq!(queue.handle.snapshot().await.unwrap().finality_hold, None);
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -465,7 +465,7 @@ async fn refusals_follow_the_node_rules() {
         queue.handle.intake(held.clone(), None).await,
         Err(IntakeError::Duplicate(held.sig.to_vec()))
     );
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -492,7 +492,7 @@ async fn window_rules_follow_the_nodes_next_block_after_blocks_arrive() {
         queue.handle.intake(deploy(129, "root", 12), None).await,
         Err(IntakeError::InvalidDeployWindow(_))
     ));
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -508,7 +508,7 @@ async fn a_deploy_too_late_to_land_is_refused_as_full() {
         queue.handle.intake(deploy(60, "root", 6), None).await,
         Err(IntakeError::QueueFull { .. })
     ));
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -539,7 +539,7 @@ async fn a_backlog_past_the_citable_depth_waits_within_its_window() {
             .await,
         Err(IntakeError::QueueFull { .. })
     ));
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -574,7 +574,7 @@ async fn one_deployer_cannot_take_the_room_another_needs() {
         .intake(deploy(10, "root", 11), None)
         .await
         .unwrap();
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -623,7 +623,7 @@ async fn a_deploy_without_time_to_reach_the_validators_next_block_is_not_release
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(distinct_received(&node).len(), 4);
     assert_eq!(queue.handle.snapshot().await.unwrap().closed, 2);
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -658,7 +658,7 @@ async fn a_deploy_no_block_carries_is_resent_after_the_citable_depth() {
     .await;
     assert_eq!(received_sigs(&node), vec![sig.clone(), sig.clone()]);
     assert_eq!(queue.state(&sig).await, Some(QueueState::Submitted));
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -687,7 +687,7 @@ async fn a_refusal_from_the_node_is_terminal() {
     let snapshot = queue.handle.snapshot().await.unwrap();
     assert_eq!((snapshot.rejected, snapshot.held), (1, 1));
     assert_eq!(held_by_state(&snapshot), snapshot.held);
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -724,7 +724,7 @@ async fn a_node_whose_validator_is_not_bonded_is_retried() {
         queue.state(&sig).await == Some(QueueState::Submitted)
     })
     .await;
-    queue.stop();
+    queue.stop().await;
 }
 
 /// A queue holding one released deploy.
@@ -760,7 +760,7 @@ async fn a_lag_in_the_event_stream_reads_the_verdicts_it_lost() {
         queue.state(&sig).await == Some(QueueState::Finalized)
     })
     .await;
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -773,7 +773,7 @@ async fn a_dropped_event_stream_reconnects_and_reads_the_verdicts_it_lost() {
     })
     .await;
     assert!(queue.handle.snapshot().await.unwrap().connected);
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -789,7 +789,7 @@ async fn an_unreadable_event_is_skipped_and_the_link_stays_up() {
         queue.state(&sig).await == Some(QueueState::Finalized)
     })
     .await;
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -817,7 +817,7 @@ async fn a_deploy_the_node_already_decided_takes_the_nodes_verdict() {
     let view = queue.handle.status(sig).await.unwrap().unwrap();
     assert_eq!(view.rejection_count, 1);
     assert_eq!(view.latest_block_hash, Some(vec![0xab]));
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -834,8 +834,7 @@ async fn queued_deploys_survive_a_restart_and_are_released_after_it() {
         .await
         .unwrap();
     assert_eq!(queue.state(&sig).await, Some(QueueState::Queued));
-    queue.stop();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    queue.stop().await;
 
     node.status.lock().unwrap()["latestBlockNumber"] = json!(42);
     node.status.lock().unwrap()["lastFinalizedBlockNumber"] = json!(40);
@@ -845,7 +844,7 @@ async fn queued_deploys_survive_a_restart_and_are_released_after_it() {
     })
     .await;
     assert_eq!(queue.state(&sig).await, Some(QueueState::Submitted));
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -872,16 +871,14 @@ async fn a_decided_deploy_keeps_its_record_on_disk_without_its_payload() {
     })
     .await;
     assert_eq!(payload_bytes().await, sizes[1]);
-    queue.stop();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    queue.stop().await;
     let restarted = Queue::start(&url, dir.path()).await;
     assert_eq!(
         restarted.handle.snapshot().await.unwrap().payload_bytes,
         sizes[1],
         "a restart counts the payloads still held"
     );
-    restarted.stop();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    restarted.stop().await;
 
     let store = deploy_queue::store::QueueStore::open(dir.path()).unwrap();
     assert_eq!(store.load().unwrap().len(), 2);
@@ -936,7 +933,7 @@ async fn a_monitored_release_carries_its_queue_admission_receipt() {
         .expect("a monitored release carries a receipt");
     assert_eq!(receipt.len(), 64);
     assert_eq!(hex::decode(receipt).unwrap().len(), 32);
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -971,11 +968,8 @@ async fn stopping_retries_keeps_the_validators_slot_until_inclusion_after_restar
     );
     assert_eq!(queue.state(&next).await, Some(QueueState::Queued));
     let old = queue.handle.clone();
-    queue.stop();
-    eventually("old engine stops", || async {
-        old.snapshot().await.is_err()
-    })
-    .await;
+    queue.stop().await;
+    assert!(old.snapshot().await.is_err());
     let reopened = Queue::start(&url, dir.path()).await;
     assert_eq!(reopened.state(&next).await, Some(QueueState::Queued));
     node.emit(block_added(11, VALIDATOR, &[&first]));
@@ -983,5 +977,5 @@ async fn stopping_retries_keeps_the_validators_slot_until_inclusion_after_restar
         received_sigs(&node) == [first.clone(), next.clone()]
     })
     .await;
-    reopened.stop();
+    reopened.stop().await;
 }
