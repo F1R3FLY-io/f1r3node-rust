@@ -549,10 +549,31 @@ pub fn normalize_p_input<'ast>(
         #[cfg(feature = "f1r3lang-ddl")]
         let scope_of_condition = body_env.clone();
         #[cfg(feature = "f1r3lang-ddl")]
+        let earlier: Vec<_> = {
+            use crate::rust::interpreter::compiler::theory_check;
+            theory_check::enclosing()
+                .into_iter()
+                .filter_map(|earlier| {
+                    let bound = scope_of_condition.get(&earlier.variable.name)?;
+                    (bound.source_span == earlier.bound_at).then(|| {
+                        (
+                            earlier.variable,
+                            models::rust::utils::new_boundvar_par(
+                                bound.index as i32,
+                                models::create_bit_vector(&[bound.index]),
+                                false,
+                            ),
+                        )
+                    })
+                })
+                .collect()
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
         let membrane = receipts[0].guard.as_ref().and_then(|guard| {
             crate::rust::interpreter::compiler::where_check::under_a_membrane(
                 guard,
                 &term_variables,
+                &earlier,
             )
         });
         #[cfg(feature = "f1r3lang-ddl")]
@@ -563,6 +584,8 @@ pub fn normalize_p_input<'ast>(
                 &term_variables,
                 |name| receive_binds_free_map.get(name).map(|bound| bound.level),
                 !hole_equalities.is_empty(),
+                receive_binds_free_map.next_level,
+                &earlier,
             )?,
             None => None,
         };
@@ -609,19 +632,37 @@ pub fn normalize_p_input<'ast>(
         };
 
         // Process body
-        let proc_visit_outputs = normalize_ann_proc(
-            body,
-            ProcVisitInputs {
-                par: Par::default(),
-                bound_map_chain: body_env,
-                free_map: guard_result
-                    .as_ref()
-                    .map(|gr| gr.free_map.clone())
-                    .unwrap_or(sources_free),
-            },
-            env,
-            parser,
-        )?;
+        let normalize_body = || {
+            normalize_ann_proc(
+                body,
+                ProcVisitInputs {
+                    par: Par::default(),
+                    bound_map_chain: body_env.clone(),
+                    free_map: guard_result
+                        .as_ref()
+                        .map(|gr| gr.free_map.clone())
+                        .unwrap_or(sources_free),
+                },
+                env,
+                parser,
+            )
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
+        let proc_visit_outputs = {
+            use crate::rust::interpreter::compiler::theory_check;
+            let received = term_variables
+                .iter()
+                .filter_map(|variable| {
+                    Some(theory_check::Earlier {
+                        variable: variable.clone(),
+                        bound_at: body_env.get(&variable.name)?.source_span,
+                    })
+                })
+                .collect();
+            theory_check::within_a_receive(received, normalize_body)?
+        };
+        #[cfg(not(feature = "f1r3lang-ddl"))]
+        let proc_visit_outputs = normalize_body()?;
 
         let bind_count = receive_binds_free_map.count_no_wildcards();
 
