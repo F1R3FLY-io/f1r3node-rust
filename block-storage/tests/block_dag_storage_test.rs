@@ -2512,7 +2512,7 @@ async fn commit_lfb_writes_metadata_marker_and_pointer_together() {
     let (dag_storage, _genesis, b1, b2, _b3) = chain_of_three(&mut kvm).await;
 
     let outcome = dag_storage
-        .commit_lfb(b2.block_hash.clone(), 0.5, |_| Ok(()))
+        .commit_lfb(b2.block_hash.clone(), 0.5, |_, _| Ok(()))
         .unwrap();
     let CommitOutcome::Committed(marker) = outcome else {
         panic!("expected a commit, got {outcome:?}");
@@ -2536,13 +2536,51 @@ async fn commit_lfb_writes_metadata_marker_and_pointer_together() {
 }
 
 #[tokio::test]
+async fn commit_lfb_gives_validation_the_blocks_the_commit_finalizes() {
+    use std::collections::HashSet;
+
+    use block_storage::rust::dag::finalization_commit::CommitOutcome;
+    let mut kvm = InMemoryStoreManager::new();
+    let (dag_storage, _genesis, b1, b2, b3) = chain_of_three(&mut kvm).await;
+
+    let mut seen = None;
+    let outcome = dag_storage
+        .commit_lfb(b3.block_hash.clone(), 0.5, |_, finalizing| {
+            seen = Some(finalizing.clone());
+            Ok(())
+        })
+        .unwrap();
+    let CommitOutcome::Committed(marker) = outcome else {
+        panic!("expected a commit, got {outcome:?}");
+    };
+    let recorded: HashSet<BlockHash> = marker
+        .indirect_sorted
+        .iter()
+        .map(|hash| hash.0.clone())
+        .collect();
+    assert_eq!(
+        seen,
+        Some(HashSet::from([
+            b1.block_hash.clone(),
+            b2.block_hash.clone()
+        ])),
+        "validation sees the indirectly finalized blocks"
+    );
+    assert_eq!(
+        seen,
+        Some(recorded),
+        "validation sees the same set that the commit records"
+    );
+}
+
+#[tokio::test]
 async fn a_refused_commit_changes_nothing() {
     use block_storage::rust::dag::finalization_commit::{CommitOutcome, CommitRefusal};
     let mut kvm = InMemoryStoreManager::new();
     let (dag_storage, genesis, b1, b2, _b3) = chain_of_three(&mut kvm).await;
 
     let outcome = dag_storage
-        .commit_lfb(b2.block_hash.clone(), 0.5, |_| {
+        .commit_lfb(b2.block_hash.clone(), 0.5, |_, _| {
             Err(CommitRefusal::StateChanged("test".to_string()))
         })
         .unwrap();
@@ -2567,7 +2605,7 @@ async fn an_unpublished_commit_survives_a_restart_with_its_epoch() {
     let (dag_storage, _genesis, _b1, b2, b3) = chain_of_three(&mut kvm).await;
 
     let CommitOutcome::Committed(first) = dag_storage
-        .commit_lfb(b2.block_hash.clone(), 0.5, |_| Ok(()))
+        .commit_lfb(b2.block_hash.clone(), 0.5, |_, _| Ok(()))
         .unwrap()
     else {
         panic!("expected a commit");
@@ -2576,7 +2614,7 @@ async fn an_unpublished_commit_survives_a_restart_with_its_epoch() {
         .mark_events_published(first.commit_epoch)
         .unwrap();
     let CommitOutcome::Committed(second) = dag_storage
-        .commit_lfb(b3.block_hash.clone(), 0.5, |_| Ok(()))
+        .commit_lfb(b3.block_hash.clone(), 0.5, |_, _| Ok(()))
         .unwrap()
     else {
         panic!("expected a commit");
@@ -2611,7 +2649,7 @@ async fn commit_lfb_refuses_a_block_not_in_the_dag() {
     let orphan: BlockHash = BlockHash::from(vec![0xAAu8; 32]);
     let mut validate_called = false;
     let outcome = dag_storage
-        .commit_lfb(orphan.clone(), 0.5, |_| {
+        .commit_lfb(orphan.clone(), 0.5, |_, _| {
             validate_called = true;
             Ok(())
         })
@@ -2642,12 +2680,12 @@ async fn the_lfb_pointer_never_moves_down() {
     let committed = |outcome: CommitOutcome| matches!(outcome, CommitOutcome::Committed(_));
     assert!(committed(
         dag_storage
-            .commit_lfb(b3.block_hash.clone(), 0.5, |_| Ok(()))
+            .commit_lfb(b3.block_hash.clone(), 0.5, |_, _| Ok(()))
             .unwrap()
     ));
     assert!(committed(
         dag_storage
-            .commit_lfb(b1.block_hash.clone(), 0.5, |_| Ok(()))
+            .commit_lfb(b1.block_hash.clone(), 0.5, |_, _| Ok(()))
             .unwrap()
     ));
     let pointer = dag_storage.lfb_pointer().unwrap().unwrap();
@@ -2786,13 +2824,13 @@ async fn the_order_floor_moves_on_its_own_and_bounds_the_lfb() {
 
     assert!(matches!(
         dag_storage
-            .commit_lfb(b3.block_hash.clone(), 0.5, |_| Ok(()))
+            .commit_lfb(b3.block_hash.clone(), 0.5, |_, _| Ok(()))
             .unwrap(),
         CommitOutcome::Refused(CommitRefusal::StateChanged(_))
     ));
     assert!(matches!(
         dag_storage
-            .commit_lfb(b1.block_hash.clone(), 0.5, |_| Ok(()))
+            .commit_lfb(b1.block_hash.clone(), 0.5, |_, _| Ok(()))
             .unwrap(),
         CommitOutcome::Committed(_)
     ));

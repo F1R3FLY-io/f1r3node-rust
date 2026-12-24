@@ -2655,7 +2655,7 @@ impl BlockDagKeyValueStorage {
         let _finalizing = self.finalization_snapshot_lock.read().await;
         use crate::rust::dag::finalization_commit::{CommitOutcome, CommitRefusal};
         match in_blocking(|| {
-            self.commit_lfb(directly_finalized_hash.clone(), ft_value, |_| Ok(()))
+            self.commit_lfb(directly_finalized_hash.clone(), ft_value, |_, _| Ok(()))
         })? {
             CommitOutcome::Committed(marker) => {
                 let finalized: HashSet<BlockHash> =
@@ -2682,6 +2682,7 @@ impl BlockDagKeyValueStorage {
     where
         V: FnOnce(
             &KeyValueDagRepresentation,
+            &HashSet<BlockHash>,
         ) -> Result<(), crate::rust::dag::finalization_commit::CommitRefusal>,
     {
         use crate::rust::dag::finalization_commit::{
@@ -2708,14 +2709,13 @@ impl BlockDagKeyValueStorage {
                     )));
                 }
             }
-            if let Err(refusal) = validate(&dag) {
-                return Ok(CommitOutcome::Refused(refusal));
-            }
-
             let mut indirectly = dag.held_ancestors(directly.clone(), |hash| {
                 dag.is_finalized(hash).map(|value| !value)
             })?;
             indirectly.remove(&directly);
+            if let Err(refusal) = validate(&dag, &indirectly) {
+                return Ok(CommitOutcome::Refused(refusal));
+            }
             let mut indirect_sorted: Vec<(i64, BlockHash)> = indirectly
                 .iter()
                 .map(|hash| Ok((dag.block_number_unsafe(hash)?, hash.clone())))

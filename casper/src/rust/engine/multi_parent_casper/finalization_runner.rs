@@ -761,7 +761,7 @@ async fn commit_state_floor(
     let order = ctx.block_dag_storage.order_floor()?;
     let outcome = ctx
         .block_dag_storage
-        .commit_lfb(state.clone(), ft_value, |dag_now| {
+        .commit_lfb(state.clone(), ft_value, |dag_now, finalizing| {
             let lfb = dag_now.last_finalized_block();
             let on_chain = |lower: &BlockHash, upper: &BlockHash| {
                 dag_now.is_in_main_chain(lower, upper).unwrap_or(false)
@@ -776,6 +776,7 @@ async fn commit_state_floor(
                 dag_now,
                 &ctx.block_store,
                 &state,
+                finalizing,
                 ctx.effective_anchor.load(Ordering::Acquire),
             )
         })
@@ -960,7 +961,7 @@ async fn adopt(
             })
     } else {
         ctx.block_dag_storage
-            .commit_lfb(new_lfb.hash.clone(), ft_value, |dag_now| {
+            .commit_lfb(new_lfb.hash.clone(), ft_value, |dag_now, finalizing| {
                 validate_commit(
                     dag_now,
                     &ctx.block_store,
@@ -975,6 +976,7 @@ async fn adopt(
                         dag_now,
                         &ctx.block_store,
                         &new_lfb.hash,
+                        finalizing,
                         ctx.effective_anchor.load(Ordering::Acquire),
                     )
                 })
@@ -1044,18 +1046,10 @@ fn require_bodies_above_anchor(
     dag_now: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
     candidate: &BlockHash,
+    finalizing: &std::collections::HashSet<BlockHash>,
     effective_anchor: i64,
 ) -> Result<(), block_storage::rust::dag::finalization_commit::CommitRefusal> {
     use block_storage::rust::dag::finalization_commit::CommitRefusal;
-    let finalizing = dag_now
-        .held_ancestors(candidate.clone(), |hash| {
-            dag_now.is_finalized(hash).map(|value| !value)
-        })
-        .map_err(|error| {
-            CommitRefusal::StateChanged(format!(
-                "cannot list the blocks the commit finalizes: {error}"
-            ))
-        })?;
     for hash in std::iter::once(candidate).chain(finalizing.iter()) {
         let number = dag_now.block_number_unsafe(hash).map_err(|error| {
             CommitRefusal::StateChanged(format!("cannot read a finalized block height: {error}"))
