@@ -793,8 +793,31 @@ async fn commit_state_floor(
                 "kind" => refusal.kind()
             )
             .increment(1);
+            warn_if_body_not_held(&refusal, &state);
             Ok(false)
         }
+    }
+}
+
+fn warn_if_body_not_held(
+    refusal: &block_storage::rust::dag::finalization_commit::CommitRefusal,
+    candidate: &BlockHash,
+) {
+    use block_storage::rust::dag::finalization_commit::CommitRefusal;
+    if let CommitRefusal::BodyNotHeld {
+        block,
+        height,
+        anchor,
+    } = refusal
+    {
+        tracing::warn!(
+            target: "f1r3fly.finalizer",
+            block = %PrettyPrinter::build_string_bytes(block),
+            height,
+            anchor,
+            candidate = %PrettyPrinter::build_string_bytes(candidate),
+            "commit refused: a finalized block above the effective anchor has no body in the block store"
+        );
     }
 }
 
@@ -976,6 +999,7 @@ async fn adopt(
                     detail,
                     "commit refused: A-LIN violation"
                 ),
+                CommitRefusal::BodyNotHeld { .. } => warn_if_body_not_held(&refusal, &new_lfb.hash),
                 other => tracing::info!(
                     target: "f1r3fly.finalizer",
                     refusal = ?other,
@@ -1043,10 +1067,11 @@ fn require_bodies_above_anchor(
             CommitRefusal::StateChanged(format!("cannot read the block store: {error}"))
         })?;
         if !held {
-            return Err(CommitRefusal::StateChanged(format!(
-                "block {} at {number} is above the effective anchor {effective_anchor} and its body is not held",
-                PrettyPrinter::build_string_bytes(hash)
-            )));
+            return Err(CommitRefusal::BodyNotHeld {
+                block: hash.clone(),
+                height: number,
+                anchor: effective_anchor,
+            });
         }
     }
     Ok(())

@@ -42,9 +42,16 @@ pub struct LfbPointer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommitRefusal {
     NotInDag,
-    NotHigher { lfb_height: i64 },
+    NotHigher {
+        lfb_height: i64,
+    },
     StateChanged(String),
     ALinViolation(String),
+    BodyNotHeld {
+        block: BlockHash,
+        height: i64,
+        anchor: i64,
+    },
 }
 
 impl CommitRefusal {
@@ -54,6 +61,7 @@ impl CommitRefusal {
             CommitRefusal::NotHigher { .. } => "not_higher",
             CommitRefusal::StateChanged(_) => "state_changed",
             CommitRefusal::ALinViolation(_) => "alin_violation",
+            CommitRefusal::BodyNotHeld { .. } => "body_not_held",
         }
     }
 }
