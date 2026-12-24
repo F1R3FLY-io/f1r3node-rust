@@ -121,3 +121,55 @@ Only read: `compiler.rs`, `theory_check.rs` (context, lookup, `parsed`,
 `stored_value`), `sort_check.rs` (`check_noting`, `with_notes`),
 `elaborate.rs`, the parser-image cache in `f1r3lang_ddl.rs`,
 `lookup_theory`.
+
+## Added 23 Dec, after the iMac T-3 and T-4 results
+
+Two items asked for by the manager. The first changes two files outside
+the harness, by that order: `shared/src/rust/lock_probe.rs` and
+`rholang/src/rust/interpreter/accounting/mod.rs`.
+
+### A probe on the storage-rule mutex
+
+- `lock_probe` has a sixth site, `StorageRule` (`storage_rule`).
+- `CostManager::storage_left_in_space` takes its lock through
+  `timed_lock`. Without the feature `scaling-probes`, `timed_lock` is
+  `mutex.lock()` inlined, as for the other five sites, so the node's
+  behaviour and its charges are not changed. `charge_storage_left_in_space`
+  (once, when the rule is set) is not probed.
+- `--csv` has three more columns at the end of the row, so that no earlier
+  column moves: `storage_rule_acq`, `storage_rule_contended`,
+  `storage_rule_wait_s`. 55 columns in all. `--counts` in a probes build
+  prints a `storage_rule` row for each mode.
+
+Counts, debug build with probes, 1,024 COMMs, the three cells, play and
+replay alike: **7,168 acquisitions, 7 for each COMM**, in every cell.
+Contended at 1 thread: 0. Contended at 10 workers on this workspace's 2
+cores: 84 to 136 of 7,168 (a weak number, as before).
+
+By reading (`charging_rspace.rs`): the lock is not only read as a flag.
+`with_rule` runs its closure with the lock held (`rule.restores`,
+`rule.announce_datum`, and the match bookkeeping of
+`left_in_space_match`), so part of each produce's and consume's storage
+accounting is done inside this one mutex. The probe measures the wait to
+get the lock, not the time it is held.
+
+### Passes during the sample
+
+- `--reduce-seconds` prints one line on stderr for each pass:
+  `pass N FROM TO COMMS`, with the Unix time in milliseconds at which that
+  pass's reduce began and ended.
+- `run-t3-sample-imac.sh` notes the time before and after `sample` and
+  writes, beside each sample file, `t3-<threads>.passes.txt` with one line:
+  `threads= comms_per_pass= sampler_ms= passes= reduce_ms=`. `passes` are
+  the passes whose reduce ended while the sampler ran; `reduce_ms` is the
+  reduce time of those passes inside that window. The line is also printed.
+- Per-COMM cost from a share: `share x sampler_ms x cores_busy / (passes x
+  comms_per_pass)`, or with `reduce_ms` in place of `sampler_ms` for a
+  share taken of the reduce stacks only.
+
+Run: the probes build; `--counts` on the three cells at 1 and 10 threads;
+one `--stages --csv` row (55 fields); `--reduce-seconds` (every pass line
+well formed, 16 COMMs each); the wrapper with a stand-in for `sample` (two
+sample files, two passes files); `cargo check` with `f1r3lang-ddl` alone.
+Not run: a release build, the wrapper with the real sampler, any kept
+timed run, unit tests, any other node test.

@@ -194,7 +194,7 @@ impl CostManager {
     pub fn storage_left_in_space(
         &self,
     ) -> std::sync::MutexGuard<'_, Option<storage_rule::LeftInSpace>> {
-        self.storage.lock().expect("storage rule lock")
+        timed_lock(Site::StorageRule, &self.storage).expect("storage rule lock")
     }
 }
 

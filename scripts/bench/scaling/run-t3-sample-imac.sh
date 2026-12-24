@@ -6,7 +6,10 @@ usage() {
 usage: scripts/bench/scaling/run-t3-sample-imac.sh [--no-build] [--bin PATH]
 Runs the cell none x number x distinct in the repeated-reduce mode at 1 and at 10 threads
 and takes a 10 second sample of each with the macOS sampler.
-Output: target/scaling/t3-1.sample.txt and target/scaling/t3-10.sample.txt.
+Output: target/scaling/t3-1.sample.txt and target/scaling/t3-10.sample.txt, and beside
+each a t3-<threads>.passes.txt with one line: the threads, the COMMs of a pass, the
+milliseconds the sampler ran, the passes whose reduce ended in that time, and the
+milliseconds of reduce inside it.
 In a sample, the reduce of a pass is under sampled_reduce on the task that runs the loop
 and under the tokio workers; the setup of a pass (a fresh space) is under sampled_setup.
 Environment:
@@ -44,6 +47,10 @@ lead="${LEAD_SECONDS:-4}"
 seconds="${SAMPLE_SECONDS:-10}"
 export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
 
+now_ms() {
+	perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'
+}
+
 command -v sample >/dev/null || {
 	echo "the macOS sampler 'sample' is not on this host" >&2
 	exit 1
@@ -60,10 +67,26 @@ fi
 mkdir -p "${target}/scaling"
 for t in $threads; do
 	out="${target}/scaling/t3-${t}.sample.txt"
+	passes="${target}/scaling/t3-${t}.passes.txt"
+	log="${target}/scaling/t3-${t}.passes.log"
 	"$bin" --guard none --payload number --shape distinct --width "$width" --threads "$t" \
-		--reduce-seconds "$((lead + seconds + 2))" >/dev/null 2>&1 &
+		--reduce-seconds "$((lead + seconds + 2))" >/dev/null 2>"$log" &
 	pid=$!
 	sleep "$lead"
+	from="$(now_ms)"
 	sample "$pid" "$seconds" -file "$out" >/dev/null 2>&1
+	to="$(now_ms)"
 	wait "$pid"
+	awk -v from="$from" -v to="$to" -v threads="$t" -v width="$width" '
+		$1 == "pass" && $4 >= from && $4 <= to {
+			passes += 1
+			start = $3 < from ? from : $3
+			reduce += $4 - start
+		}
+		END {
+			printf "threads=%s comms_per_pass=%s sampler_ms=%d passes=%d reduce_ms=%d\n",
+				threads, width, to - from, passes, reduce
+		}' "$log" >"$passes"
+	rm -f "$log"
+	cat "$passes"
 done

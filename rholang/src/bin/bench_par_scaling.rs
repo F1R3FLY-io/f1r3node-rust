@@ -182,7 +182,9 @@ fn usage() -> ! {
          are filled only in a build with the feature scaling-probes.\n\
          --reduce-seconds N compiles the source once and then, for N seconds, repeats the \
          reduce stage of play on a fresh space each pass, for a sampler. It prints nothing \
-         but one line on stderr: the passes, each checked for its COMMs. Setup of a pass is \
+         on stdout. On stderr it prints one line for each pass, `pass N FROM TO COMMS`, with \
+         the Unix time in milliseconds at which that pass's reduce began and ended, and a \
+         last line with the passes, each checked for its COMMs. Setup of a pass is \
          under sampled_setup and its reduce under sampled_reduce."
     );
     std::process::exit(2)
@@ -333,7 +335,8 @@ const CSV_HEADER: &str = "guard,payload,shape,threads,mode,comms,wall_s,comm_per
                           parse_wall_s,parse_cpu_s,sort_check_wall_s,sort_check_cpu_s,\
                           elaborate_wall_s,elaborate_cpu_s,normalize_wall_s,normalize_cpu_s,\
                           par_sort_wall_s,par_sort_cpu_s,theory_lookup_wall_s,theory_lookups,\
-                          typed_terms,typed_term_bytes,parser_table_builds";
+                          typed_terms,typed_term_bytes,parser_table_builds,\
+                          storage_rule_acq,storage_rule_contended,storage_rule_wait_s";
 
 const COUNTS_LOCKS_HEADER: &str = "guard,payload,shape,threads,width,mode,site,acquisitions,\
                                    contended,acquisitions_per_comm";
@@ -780,6 +783,13 @@ async fn sampled_setup(
     Ok(play)
 }
 
+fn unix_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_millis())
+        .unwrap_or(0)
+}
+
 async fn reduce_loop(
     config: &Config,
     install_source: Option<&str>,
@@ -816,9 +826,11 @@ async fn reduce_loop(
                 term
             }
         };
+        let reduce_from = unix_ms();
         sampled_reduce(&play, term, rand.clone())
             .await
             .map_err(|error| format!("reduce failed: {error}"))?;
+        let reduce_to = unix_ms();
         let comms = play
             .take_event_log()
             .await
@@ -831,6 +843,7 @@ async fn reduce_loop(
             ));
         }
         passes += 1;
+        eprintln!("pass {passes} {reduce_from} {reduce_to} {comms}");
         if started.elapsed().as_secs() >= seconds {
             return Ok(passes);
         }
@@ -885,9 +898,8 @@ fn csv_rows(config: &Config, cell: &Cell, repetition: usize, run: Result<&Measur
                         }
                     })
                     .collect::<String>();
-                let sites = lock_probe::SITES
-                    .iter()
-                    .map(|(_, name)| match locks.iter().find(|(site, _)| site == name) {
+                let site = |(_, name): &(lock_probe::Site, &str)| {
+                    match locks.iter().find(|(site, _)| site == name) {
                         Some((_, counts)) => format!(
                             ",{},{},{}",
                             counts.acquisitions,
@@ -895,8 +907,10 @@ fn csv_rows(config: &Config, cell: &Cell, repetition: usize, run: Result<&Measur
                             counts.wait_ns as f64 / 1e9
                         ),
                         None => ",,,".to_string(),
-                    })
-                    .collect::<String>();
+                    }
+                };
+                let sites = lock_probe::SITES[..5].iter().map(site).collect::<String>();
+                let later_sites = lock_probe::SITES[5..].iter().map(site).collect::<String>();
                 let detail = &stages.detail;
                 let detail = if config.stages && detail.split {
                     let spans = [
@@ -924,7 +938,7 @@ fn csv_rows(config: &Config, cell: &Cell, repetition: usize, run: Result<&Measur
                 };
                 println!(
                     "{lead},{},{seconds},{rate},{},{},{},{repetition},{commit},\
-                     {spans}{sites}{detail}",
+                     {spans}{sites}{detail}{later_sites}",
                     measured.comms,
                     rate / config.threads as f64,
                     measured.decisions,
