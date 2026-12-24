@@ -151,3 +151,71 @@ pre-push gate; `rustfmt`.
 Only read: Q's `accounting/mod.rs`, `storage_rule.rs`, `comm_ledger.rs`
 and the diff of `charging_rspace.rs`; S's `compiler.rs` diff,
 `reading_ahead` and `threads.rs`.
+
+## Re-cut, 24 Dec: five builds
+
+By the manager's rulings on the three points above. M-O-12 is no longer
+used; its branch is left on the remote (deleting it is not mine to do).
+
+| build | branch | holds |
+|---|---|---|
+| M-base | `f1r3lang-ca/M-base` | `4a884af60` and the harness |
+| M-O-1 | `f1r3lang-ca/M-O-1` | Q's `O-1-meter-locks` at `25fd8d32f` |
+| M-O-2 | `f1r3lang-ca/M-O-2` | S's `O-2-compile` at `30d84a91a` |
+| M-O-3 | `f1r3lang-ca/M-O-3` | Q's `O-3-history-cache` at `fb374aae5` |
+| M-all | `f1r3lang-ca/M-all` | all three |
+
+Each holds the harness at `10f5d4c5b`. The new heads of O-1 and O-2
+descend from the ones first measured, so M-O-1 and M-O-2 were brought up
+by merging the new head into the measuring branch, with no forced push.
+
+**Merges.** No merge of this re-cut had a conflict: not Q's new head into
+M-O-1, not S's into M-O-2, not the harness into O-3, not M-O-2 and M-O-3
+into M-all. The one conflict of the whole work is the earlier one at the
+probe site. Outside the harness's own files, each build differs from the
+head it measures only by: `shared/src/rust/lock_probe.rs` (the sixth
+site), and the storage-rule probe (one line in `accounting/mod.rs` on
+M-base, M-O-2 and M-O-3; three lines in `storage_rule.rs` on M-O-1 and
+M-all).
+
+**The storage-rule columns are not one lock across the builds.** On
+M-base, M-O-2 and M-O-3 they are the meter's one storage-rule mutex. On
+M-O-1 and M-all that mutex is gone and the probe is on the lock of one
+shard of the storage rule. The wrapper writes this into `notes.txt` beside
+the CSV.
+
+**On M-O-2 and M-all the harness** gives `reading_ahead` the parser, and
+calls `threads::set_pool_threads(--threads)` at the start of `main`, before
+any compile, stopping if the pool was already made. Checked on M-all in a
+debug build by the names of the process's threads: at `--threads 1` there
+is no `f1r3lang-compile` thread; at `--threads 4` there are 4.
+
+**The wrapper** takes five commits. Its counts pass runs the `regex`
+payload at a width it finds itself: from 64 it doubles the width on M-base
+while one `regex` cell takes 6 seconds or less, up to `WIDTH`.
+`REGEX_WIDTH` sets it by hand. The width used is in `notes.txt` and in
+the rows.
+
+### Counts on the five builds, debug
+
+- **Through the wrapper**, all 25 distinct cells at 64 COMMs (`regex` at
+  16), 1 thread: every row of the four changed builds is equal to
+  M-base's, hashes included. 60 timed rows of 56 fields followed, times
+  discarded.
+- **20 distinct cells at 1,024 COMMs**, 1 thread (`number`,
+  `builtin-term`, `monoid3`, `wide31`): every row of the four changed
+  builds is equal to M-base's, and M-base's rows are those of the first
+  run of this file.
+- **M-all, none x monoid3 x distinct, 64 COMMs, `--stages`**: 2 theory
+  lookups, 128 typed terms, 832 bytes, 1 parser-table build in the first
+  play and 0 after; the split compile gave the compiler's term in every
+  row.
+- **M-all with probes, none x number x distinct, 1,024 COMMs, play**:
+  acquisitions for each COMM 0 / 17 / 18 / 3 / 5 (state, log, ledger,
+  event log, storage rule). Contended at 10 workers on 2 cores: 0 / 0 / 9
+  / 20 / 50. A weak number.
+
+Not run in this re-cut: the wrapper's build step, any release build, the
+sampler, any kept timed run, `regex` at more than 16 COMMs, probes builds
+of M-O-1, M-O-2 and M-O-3 (M-all holds all of their probe code and was
+built), unit tests, Q's and S's own tests.
