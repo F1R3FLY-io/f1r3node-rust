@@ -31,6 +31,7 @@ const BALANCE: u128 = 1_000_000_000_000;
 const UNFUNDED: usize = 9;
 
 struct Host {
+    runtime: Arc<RuntimeManager>,
     executor: BlockExecutor,
     genesis: BlockMessage,
 }
@@ -66,8 +67,10 @@ async fn launch_with(payers: usize, workers: usize) -> Host {
     )
     .await
     .expect("the genesis block is created");
+    let runtime = Arc::new(rm);
     Host {
-        executor: BlockExecutor::new(Arc::new(rm), workers),
+        executor: BlockExecutor::new(runtime.clone(), workers),
+        runtime,
         genesis: block,
     }
 }
@@ -90,8 +93,10 @@ async fn replica(genesis: &BlockMessage) -> Host {
         .await
         .expect("the replica replays the genesis block");
     assert_eq!(root, genesis.body.state.post_state_hash);
+    let runtime = Arc::new(rm);
     Host {
-        executor: BlockExecutor::new(Arc::new(rm), 2),
+        executor: BlockExecutor::new(runtime.clone(), 2),
+        runtime,
         genesis: genesis.clone(),
     }
 }
@@ -388,8 +393,8 @@ async fn one_envelope_profile() {
     use rholang::rust::interpreter::rho_runtime::RhoRuntime;
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 
-    let rm = mk_runtime_manager("v6-profile", Some(Genesis::default_mergeable_tags_arc())).await;
     let host = launch(1).await;
+    let rm = host.runtime.clone();
     let pre = pre_root(&host);
     let root = Blake2b256Hash::from_bytes_prost(&pre);
     let n = 32u32;
@@ -402,7 +407,10 @@ async fn one_envelope_profile() {
         let mut runtime = rm.spawn_runtime(&pre).await.unwrap();
         spawn += started.elapsed();
         let started = Instant::now();
-        let _ = runtime.reset(&root).await;
+        runtime
+            .reset(&root)
+            .await
+            .expect("the runtime resets to the genesis root");
         reset += started.elapsed();
         let started = Instant::now();
         let _ = runtime.create_checkpoint().await;
