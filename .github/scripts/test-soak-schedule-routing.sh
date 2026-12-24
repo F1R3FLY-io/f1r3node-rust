@@ -25,6 +25,34 @@ ruby -ryaml -e '
   "$TMP/pending.sh" "$TMP/finalizer.sh" \
   "$ROOT/.github/workflows/soak-preflight-status.yml" "$TMP/status.sh" "$TMP/verdict.sh" >"$TMP/recovery.if"
 
+(
+	cd "$TMP"
+	ruby -ryaml -e '
+	  step = YAML.load_file(ARGV[0]).dig("runs", "steps").find { |s| s["name"].start_with?("Soak (") }
+	  puts step.fetch("run")
+	' "$ROOT/.github/actions/soak-segment/action.yml" >segment.sh
+	mkdir -p ci-control/scripts harness/conf
+	printf '%s\n' '#!/usr/bin/env bash' 'echo "${F1R3FLY_PROTOCOL_VERSION:-1} $SOAK_COMM_THROUGHPUT"' >ci-control/scripts/run-merge-recovery-soak.sh
+	chmod +x ci-control/scripts/run-merge-recovery-soak.sh
+	export SYSTEM_INTEGRATION_DIR="$TMP/harness" F1R3FLY_NODE_DEFAULTS_CONF="$TMP/defaults.conf"
+	unset F1R3FLY_PROTOCOL_VERSION
+	for file in harness/conf/{rust,standalone-dev}.conf; do
+		printf '  protocol-version = 1\n' >"$file"
+	done
+	printf '# protocol-version = 7\n' >defaults.conf
+	export SOAK_COMM_THROUGHPUT=0
+	test "$(bash -euo pipefail segment.sh)" = '1 0'
+	! grep -q 'comm-throughput' harness/conf/rust.conf || exit 1
+	printf '  protocol-version = 7\n' >defaults.conf
+	test "$(bash -euo pipefail segment.sh)" = '7 1'
+	SOAK_COMM_THROUGHPUT=1
+	test "$(bash -euo pipefail segment.sh)" = '7 1'
+	test "$(grep -c '^metrics.comm-throughput = true$' harness/conf/rust.conf)" = 1
+	for file in harness/conf/{rust,standalone-dev}.conf; do
+		grep -q 'protocol-version = 7$' "$file"
+	done
+)
+
 for failures in '[]' '["capacity escalation failed"]' 'null'; do
 	printf '{"verdict":"incomplete","failures":%s}\n' "$failures" >"$TMP/verdict.json"
 	: >"$TMP/verdict.out"
