@@ -212,11 +212,22 @@ fn seal<'ast>(
     parser: &'ast RholangParser<'ast>,
 ) -> Result<AnnProc<'ast>, InterpreterError> {
     let builder = parser.ast_builder();
+    if let Proc::Par { .. } = p.proc {
+        let mut spine = Vec::new();
+        let mut leftmost = p;
+        while let Proc::Par { left, right } = leftmost.proc {
+            spine.push((*right, leftmost.span));
+            leftmost = *left;
+        }
+        let mut sealed = seal(leftmost, sig, limit, parser)?;
+        while let Some((right, span)) = spine.pop() {
+            sealed = builder
+                .alloc_par(sealed, seal(right, sig, limit, parser)?)
+                .ann(span);
+        }
+        return Ok(sealed);
+    }
     let rebuilt = match p.proc {
-        Proc::Par { left, right } => builder.alloc_par(
-            seal(*left, sig, limit, parser)?,
-            seal(*right, sig, limit, parser)?,
-        ),
         Proc::IfThenElse {
             condition,
             if_true,

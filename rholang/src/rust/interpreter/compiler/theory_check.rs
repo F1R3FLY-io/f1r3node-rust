@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use models::rhoapi::Par;
-use rholang_parser::ast::{ForeignTerm, TheoryRef};
+use rholang_parser::ast::{AnnProc, ForeignTerm, TheoryRef};
 use rholang_parser::SourceSpan;
 
 use super::sort_check::hole_parts;
@@ -109,6 +109,52 @@ impl TheoryLookup for InstalledTheories {
     }
 }
 
+struct OncePerDeploy {
+    inner: Arc<dyn TheoryLookup>,
+    theories: RefCell<BTreeMap<String, Result<Option<Arc<InstalledTheory>>, String>>>,
+    orders: RefCell<BTreeMap<String, Result<Option<Arc<SortOrder>>, String>>>,
+    parts: RefCell<BTreeMap<String, Result<Option<WhereParts>, String>>>,
+}
+
+impl OncePerDeploy {
+    fn over(inner: Arc<dyn TheoryLookup>) -> Arc<OncePerDeploy> {
+        #[allow(clippy::arc_with_non_send_sync)]
+        Arc::new(OncePerDeploy {
+            inner,
+            theories: RefCell::default(),
+            orders: RefCell::default(),
+            parts: RefCell::default(),
+        })
+    }
+
+    fn once<T: Clone>(
+        kept: &RefCell<BTreeMap<String, Result<Option<T>, String>>>,
+        name: &str,
+        read: impl FnOnce() -> Result<Option<T>, String>,
+    ) -> Result<Option<T>, String> {
+        if let Some(found) = kept.borrow().get(name) {
+            return found.clone();
+        }
+        let found = read();
+        kept.borrow_mut().insert(name.to_string(), found.clone());
+        found
+    }
+}
+
+impl TheoryLookup for OncePerDeploy {
+    fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
+        Self::once(&self.theories, name, || self.inner.theory(name))
+    }
+
+    fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String> {
+        Self::once(&self.orders, name, || self.inner.sort_order(name))
+    }
+
+    fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
+        Self::once(&self.parts, name, || self.inner.where_parts(name))
+    }
+}
+
 /// Charges for parsing one term body. Fails when the deploy cannot pay.
 pub type ChargeForBody = Arc<dyn Fn(&str) -> Result<(), InterpreterError>>;
 
@@ -175,6 +221,7 @@ pub fn conversion_base(table: RuleTable) -> ReflectionAllowance {
 
 thread_local! {
     static CONTEXT: RefCell<Option<TheoryContext>> = const { RefCell::new(None) };
+    static MEMO: RefCell<Option<Arc<OncePerDeploy>>> = const { RefCell::new(None) };
     static SOURCE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
     static TERM_VARIABLES: RefCell<Option<Vec<TermVariable>>> = const { RefCell::new(None) };
 }
@@ -235,15 +282,29 @@ fn term_variable(variable: TermVariable) {
 
 /// Run `f` with the theory check active (or, with `None`, inactive).
 pub fn within<R>(context: Option<TheoryContext>, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<Option<TheoryContext>>);
+    struct Restore(Option<(Option<TheoryContext>, Option<Arc<OncePerDeploy>>)>);
     impl Drop for Restore {
         fn drop(&mut self) {
-            if let Some(previous) = self.0.take() {
-                CONTEXT.with(|cell| cell.replace(previous));
+            if let Some((context, memo)) = self.0.take() {
+                CONTEXT.with(|cell| cell.replace(context));
+                MEMO.with(|cell| cell.replace(memo));
             }
         }
     }
-    let _restore = Restore(Some(CONTEXT.with(|cell| cell.replace(context))));
+    let memo = context
+        .as_ref()
+        .map(|context| OncePerDeploy::over(context.lookup.clone()));
+    let context = context.map(|context| TheoryContext {
+        lookup: match &memo {
+            Some(memo) => memo.clone(),
+            None => context.lookup,
+        },
+        ..context
+    });
+    let _restore = Restore(Some((
+        CONTEXT.with(|cell| cell.replace(context)),
+        MEMO.with(|cell| cell.replace(memo)),
+    )));
     f()
 }
 
@@ -456,11 +517,49 @@ fn pieces(
 }
 
 fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, InterpreterError> {
+    let context = current();
+    (context.charge)(term.body)?;
+    if let Some(read) = read_ahead(term, span) {
+        return read;
+    }
+    let name = term.selector.name;
+    read_term(
+        term,
+        span,
+        context.lookup.theory(name),
+        || context.lookup.sort_order(name),
+        context.allowance_per_byte,
+    )
+}
+
+type Looked<T> = Result<Option<Arc<T>>, String>;
+
+fn read_term(
+    term: &ForeignTerm<'_>,
+    span: SourceSpan,
+    theory: Looked<InstalledTheory>,
+    order: impl FnOnce() -> Looked<SortOrder>,
+    per_byte: ReflectionAllowance,
+) -> Result<Parsed, InterpreterError> {
     let name = term.selector.name;
     let ty = term.ty.path;
-    // Charged before anything is looked up or parsed.
-    (current().charge)(term.body)?;
-    let theory = installed(name, ty, span)?;
+    let theory = theory
+        .map_err(|why| {
+            error(
+                name,
+                ty,
+                format!("the installed theory {name} cannot be read: {why}"),
+                span,
+            )
+        })?
+        .ok_or_else(|| {
+            error(
+                name,
+                ty,
+                format!("no theory named {name} is installed"),
+                span,
+            )
+        })?;
     let of_type = category(&theory, ty).ok_or_else(|| {
         error(
             name,
@@ -492,9 +591,7 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
             category,
         });
     }
-    let order = current()
-        .lookup
-        .sort_order(name)
+    let order = order()
         .map_err(|why| {
             error(
                 name,
@@ -516,7 +613,6 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         .enumerate()
         .map(|(id, hole)| (id as u32, hole.clone()))
         .collect();
-    let per_byte = current().allowance_per_byte;
     let counted = term.body.len() + 1;
     let base = conversion_base(theory.rule_table());
     let allowance = ReflectionAllowance {
@@ -565,6 +661,301 @@ fn parsed(term: &ForeignTerm<'_>, span: SourceSpan) -> Result<Parsed, Interprete
         sorts,
         written: reading.written,
     })
+}
+
+type Reading = (SourceSpan, Result<Parsed, InterpreterError>);
+
+#[derive(Default)]
+struct ReadAhead {
+    at: BTreeMap<usize, usize>,
+    readings: Vec<Mutex<Option<Reading>>>,
+}
+
+thread_local! {
+    static READ_AHEAD: RefCell<Option<Arc<ReadAhead>>> = const { RefCell::new(None) };
+    static TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn place(term: &ForeignTerm<'_>) -> usize {
+    term as *const ForeignTerm<'_> as usize
+}
+
+fn read_ahead(
+    term: &ForeignTerm<'_>,
+    span: SourceSpan,
+) -> Option<Result<Parsed, InterpreterError>> {
+    let read = READ_AHEAD.with(|cell| cell.borrow().clone())?;
+    let mut reading = read.readings[*read.at.get(&place(term))?]
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    match reading.as_ref() {
+        Some((at, _)) if *at == span => {
+            TAKEN.with(|taken| taken.set(taken.get() + 1));
+            reading.take().map(|(_, parsed)| parsed)
+        }
+        _ => None,
+    }
+}
+
+pub fn terms_taken_from_readers() -> usize {
+    TAKEN.with(|taken| taken.get())
+}
+
+fn terms_of<'a>(root: &'a AnnProc<'a>) -> Vec<(&'a ForeignTerm<'a>, SourceSpan)> {
+    use rholang_parser::ast::{Name, Proc};
+    use rholang_parser::DfsEventExt;
+    let mut terms = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut roots = vec![root];
+    while let Some(next) = roots.pop() {
+        for event in next.iter_dfs_event_with_names() {
+            match event {
+                DfsEventExt::Enter(entered) => {
+                    if let Proc::ForeignTerm(term) = &*entered.proc {
+                        if seen.insert(place(term)) {
+                            terms.push((term, entered.span));
+                        }
+                    }
+                }
+                DfsEventExt::Name(Name::Quote(quoted)) => roots.push(quoted),
+                _ => {}
+            }
+        }
+    }
+    terms
+}
+
+pub use super::threads::{count as readers, with as with_readers};
+
+pub fn reading_ahead<'a, R>(root: &'a AnnProc<'a>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Option<Arc<ReadAhead>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                READ_AHEAD.with(|cell| cell.replace(previous));
+            }
+        }
+    }
+    let active = CONTEXT.with(|cell| cell.borrow().is_some()) && !in_skeleton();
+    if !active {
+        return f();
+    }
+    let terms = terms_of(root);
+    let workers = readers().min(terms.len() / super::threads::each());
+    if workers < 2 {
+        return f();
+    }
+    let context = current();
+    let mut looked: BTreeMap<&str, (Looked<InstalledTheory>, Looked<SortOrder>)> = BTreeMap::new();
+    for (term, _) in &terms {
+        let name = term.selector.name;
+        if !looked.contains_key(name) {
+            let theory = context.lookup.theory(name);
+            let order = match &theory {
+                Ok(Some(_)) => context.lookup.sort_order(name),
+                _ => Ok(None),
+            };
+            looked.insert(name, (theory, order));
+        }
+    }
+    let per_byte = context.allowance_per_byte;
+    let read = ReadAhead {
+        at: terms
+            .iter()
+            .enumerate()
+            .map(|(index, (term, _))| (place(term), index))
+            .collect(),
+        readings: terms.iter().map(|_| Mutex::new(None)).collect(),
+    };
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = || loop {
+        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some((term, span)) = terms.get(index) else {
+            return;
+        };
+        let (theory, order) = &looked[term.selector.name];
+        let reading = read_term(term, *span, theory.clone(), || order.clone(), per_byte);
+        *read.readings[index]
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((*span, reading));
+    };
+    let all_joined = std::thread::scope(|scope| {
+        let mut spawned = Vec::new();
+        for _ in 1..workers {
+            match std::thread::Builder::new()
+                .stack_size(super::threads::STACK)
+                .spawn_scoped(scope, work)
+            {
+                Ok(handle) => spawned.push(handle),
+                Err(_) => break,
+            }
+        }
+        work();
+        spawned
+            .into_iter()
+            .fold(true, |joined, handle| handle.join().is_ok() && joined)
+    });
+    if !all_joined {
+        return f();
+    }
+    let _restore = Restore(Some(
+        READ_AHEAD.with(|cell| cell.replace(Some(Arc::new(read)))),
+    ));
+    f()
+}
+
+// ---- what a thread that normalizes part of a par is given, and gives back ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Asked {
+    Theory,
+    SortOrder,
+    WhereParts,
+}
+
+struct Kept {
+    theories: BTreeMap<String, Looked<InstalledTheory>>,
+    orders: BTreeMap<String, Looked<SortOrder>>,
+    parts: BTreeMap<String, Result<Option<WhereParts>, String>>,
+}
+
+pub(super) struct Carried {
+    context: Option<(Arc<Kept>, ReflectionAllowance)>,
+    source: Option<Arc<str>>,
+    skeleton: bool,
+    read_ahead: Option<Arc<ReadAhead>>,
+}
+
+#[derive(Default)]
+pub(super) struct Effects {
+    charged: Vec<String>,
+    taken: usize,
+    not_kept: Vec<(Asked, String)>,
+}
+
+struct FromKept {
+    kept: Arc<Kept>,
+    not_kept: std::rc::Rc<RefCell<Vec<(Asked, String)>>>,
+}
+
+impl FromKept {
+    fn find<T: Clone>(
+        &self,
+        asked: Asked,
+        kept: &BTreeMap<String, Result<Option<T>, String>>,
+        name: &str,
+    ) -> Result<Option<T>, String> {
+        match kept.get(name) {
+            Some(found) => found.clone(),
+            None => {
+                self.not_kept.borrow_mut().push((asked, name.to_string()));
+                Err("not read before the par was divided".to_string())
+            }
+        }
+    }
+}
+
+impl TheoryLookup for FromKept {
+    fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
+        self.find(Asked::Theory, &self.kept.theories, name)
+    }
+
+    fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String> {
+        self.find(Asked::SortOrder, &self.kept.orders, name)
+    }
+
+    fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
+        self.find(Asked::WhereParts, &self.kept.parts, name)
+    }
+}
+
+pub(super) fn carry() -> Option<Carried> {
+    let collecting = TERM_VARIABLES.with(|cell| cell.borrow().is_some())
+        || MUST_BE_EQUAL.with(|cell| cell.borrow().is_some());
+    if collecting {
+        return None;
+    }
+    let context = match CONTEXT.with(|cell| cell.borrow().clone()) {
+        Some(context) => {
+            let memo = MEMO.with(|cell| cell.borrow().clone())?;
+            let kept = Kept {
+                theories: memo.theories.borrow().clone(),
+                orders: memo.orders.borrow().clone(),
+                parts: memo.parts.borrow().clone(),
+            };
+            Some((Arc::new(kept), context.allowance_per_byte))
+        }
+        None => None,
+    };
+    Some(Carried {
+        context,
+        source: source(),
+        skeleton: in_skeleton(),
+        read_ahead: READ_AHEAD.with(|cell| cell.borrow().clone()),
+    })
+}
+
+pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effects) {
+    let charged = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let not_kept = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let context = carried.context.as_ref().map(|(kept, allowance_per_byte)| {
+        let bodies = charged.clone();
+        #[allow(clippy::arc_with_non_send_sync)]
+        let lookup: Arc<dyn TheoryLookup> = Arc::new(FromKept {
+            kept: kept.clone(),
+            not_kept: not_kept.clone(),
+        });
+        TheoryContext {
+            lookup,
+            charge: Arc::new(move |body: &str| {
+                bodies.borrow_mut().push(body.to_string());
+                Ok(())
+            }),
+            allowance_per_byte: *allowance_per_byte,
+        }
+    });
+    CONTEXT.with(|cell| cell.replace(context));
+    SOURCE.with(|cell| cell.replace(carried.source.clone()));
+    SKELETON.with(|cell| cell.set(carried.skeleton));
+    READ_AHEAD.with(|cell| cell.replace(carried.read_ahead.clone()));
+    let result = f();
+    CONTEXT.with(|cell| cell.replace(None));
+    let effects = Effects {
+        charged: charged.take(),
+        taken: terms_taken_from_readers(),
+        not_kept: not_kept.take(),
+    };
+    (result, effects)
+}
+
+impl Effects {
+    pub(super) fn asked_for_what_was_not_kept(&self) -> bool {
+        !self.not_kept.is_empty()
+    }
+
+    pub(super) fn keep_what_was_asked_for(&self) {
+        let Some(context) = CONTEXT.with(|cell| cell.borrow().clone()) else {
+            return;
+        };
+        for (asked, name) in &self.not_kept {
+            match asked {
+                Asked::Theory => drop(context.lookup.theory(name)),
+                Asked::SortOrder => drop(context.lookup.sort_order(name)),
+                Asked::WhereParts => drop(context.lookup.where_parts(name)),
+            }
+        }
+    }
+
+    pub(super) fn apply(self) -> Result<(), InterpreterError> {
+        TAKEN.with(|taken| taken.set(taken.get() + self.taken));
+        if self.charged.is_empty() {
+            return Ok(());
+        }
+        let context = current();
+        self.charged
+            .iter()
+            .try_for_each(|body| (context.charge)(body))
+    }
 }
 
 /// The stored form of a term in use.
