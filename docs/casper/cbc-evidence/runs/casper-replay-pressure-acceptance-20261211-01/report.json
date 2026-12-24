@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "status": "accepted-replay-pressure-profile-binding",
+  "claim_ids": [
+    "CLAIM-CASPER-SOAK-009"
+  ],
+  "claim_discharge": "discharged",
+  "phase": "pre_task_032_4",
+  "scope": "harness-profile",
+  "registry": "standalone",
+  "approval": {
+    "acceptor": "jltatbeach",
+    "where": "PR #1351 comment 7644300892",
+    "url": "https://github.com/F1R3FLY-io/f1r3node-rust/pull/1351#issuecomment-7644300892",
+    "submitted_at": "2026-12-12T04:21:47Z",
+    "reviewed_revision": "7ac21f8c87f1eb5f6d87b1dcd356a053e81239db",
+    "review_package": "casper-replay-pressure-20261211-01",
+    "recorded_at": "2026-12-12T04:25:04Z"
+  },
+  "signature": {
+    "payload": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261211-01/approval.json",
+    "payload_sha256": "a8c7f64a6cf729f874a06db3dca24ccc12213e551e8b8ad25ca0a7ef08cf8f36",
+    "signature": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261211-01/approval.json.sig",
+    "signature_sha256": "f115b0f732e380c9ecec7b78cabc42827a15d3b6f6bb32b8a0377133512ea25a",
+    "namespace": "cbc-acceptance",
+    "principal": "jltatbeach",
+    "key_fingerprint": "SHA256:x0VNUiWe2oa9bwUl6nySkpP26y/TwRZ2qMwefkVgjc8",
+    "verified": true
+  },
+  "review": {
+    "report": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261211-01/report.json",
+    "sha256": "ec9b97668b01f3449958ccb38ae338de229f41fb1068f580ebf09bc05acc3f7d",
+    "check_manifest": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261211-01/check-manifest.sha256",
+    "check_manifest_sha256": "92a16e0d4c8f8a6c5bea31686d1a9fd66820fb0e4f1f68a99fc10c059ab17beb",
+    "bytes_unchanged": true,
+    "reviewed_claim_sha256": "7242d110c4a3d9ede91c7bf0ae885a3ce95ad2d90c9de8692f74771d903f4b07",
+    "sources_unchanged": true
+  },
+  "source_digests": {
+    "scripts/casper-soak/src/profiles/replay_pressure.rs": "f2936d64102cf5ea6d651f76814dde54b6303f557b3b2279cff4b5024a987bab",
+    "scripts/casper-soak/src/bin/casper-replay-pressure.rs": "dabed1a839bf0bf13866e437dbfda8b10622efb23b98b6949939f5209ce71740",
+    "scripts/casper-soak/tests/replay_pressure.rs": "e08bb787f14a0534b4cef82835f986ed7a8c54695fd60e1d2aad72fc56b9ea95",
+    "scripts/casper-soak/check-replay-pressure.sh": "c4c3d01641615644bf397533a287844a4f56caab60aab3299ffa72db5841a2e8"
+  },
+  "claim_digests": {
+    "docs/claims/casper-soak-replay-pressure.md": "7bb55cd165bad83c2951b0bddd67552e34d80ffc8d98203171491780fb0a9d5f"
+  },
+  "metadata_only_change": {
+    "path": "docs/claims/casper-soak-replay-pressure.md",
+    "before": "7242d110c4a3d9ede91c7bf0ae885a3ce95ad2d90c9de8692f74771d903f4b07",
+    "after": "7bb55cd165bad83c2951b0bddd67552e34d80ffc8d98203171491780fb0a9d5f",
+    "description": "Record the acceptance and point the verification review at the current review package. No contract, artifact, or compiled-source changes."
+  },
+  "previous_ledgers": {
+    "commit": "7ac21f8c87f1eb5f6d87b1dcd356a053e81239db",
+    "docs/casper/cbc-evidence/scripts-casper-soak-src-profiles-replay-pressure-rs.md": "6908d0244bc52e966f869134ebda38fdae7d44e4a591ded24e82f346122632d9",
+    "docs/casper/cbc-evidence/scripts-casper-soak-src-bin-casper-replay-pressure-rs.md": "1edc6e4e239ef8b244c8806efb0df08d6dd3dffd40b61edd35586f98b06dd5da",
+    "docs/casper/cbc-evidence/scripts-casper-soak-tests-replay-pressure-rs.md": "0abedb8624ae5adb0938f6881a1ecff11d3f991c0d83a83d64d197b6c26d3b93",
+    "docs/casper/cbc-evidence/scripts-casper-soak-check-replay-pressure-sh.md": "9442be2b294a108cd71d05d5daae548d172625371311dad95aa12e1afd71fcf9"
+  },
+  "tiers": {
+    "refutation": "controlled-fixtures-pass",
+    "construction": "not-applicable",
+    "binding": "passed"
+  },
+  "soak": "pending",
+  "remaining_obligations": [
+    "TASK-032-4 paired comparison with a candidate that passes the setup smoke"
+  ],
+  "node_execution": false,
+  "waiver": null,
+  "limits": [
+    "Only controlled-transcript profile behavior is verified, including the seal-interning mode.",
+    "The fixtures show the classifier rules on the tested transcripts only. No bounded model explores other transcripts.",
+    "The check and the 34 fixtures ran on one macOS aarch64 workstation. No CI workflow runs the replay-pressure fixtures or the check script.",
+    "Node correctness, the suite adapters, the system-integration seal deploy kind, live execution, and the paired comparison are excluded."
+  ],
+  "supersedes": {
+    "package": "casper-replay-pressure-acceptance-20261210-02",
+    "payload_sha256": "079d304e143d54fe0b8eb1c0cfcda093bc25072adc39d30c73af531321185c4f",
+    "signature_sha256": "514d310c989f539672a1952e2921050d90ba00ee8b3349749ddd68db10a02bb0",
+    "reason": "The profile reads the series v7.linearizer.alin-holds. The old name was v6.linearizer.alin-holds. The two changed sources need a new acceptance.",
+    "report": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261210-02/report.json",
+    "report_sha256": "13b20debdb1b535fbf3e3f227a7338c585f989eb66405d7042cb6eb0859b00d0"
+  },
+  "signed_ledger_digests": {
+    "commit": "7ac21f8c87f1eb5f6d87b1dcd356a053e81239db",
+    "docs/casper/cbc-evidence/scripts-casper-soak-src-profiles-replay-pressure-rs.md": "6908d0244bc52e966f869134ebda38fdae7d44e4a591ded24e82f346122632d9",
+    "docs/casper/cbc-evidence/scripts-casper-soak-src-bin-casper-replay-pressure-rs.md": "1edc6e4e239ef8b244c8806efb0df08d6dd3dffd40b61edd35586f98b06dd5da",
+    "docs/casper/cbc-evidence/scripts-casper-soak-tests-replay-pressure-rs.md": "0abedb8624ae5adb0938f6881a1ecff11d3f991c0d83a83d64d197b6c26d3b93",
+    "docs/casper/cbc-evidence/scripts-casper-soak-check-replay-pressure-sh.md": "9442be2b294a108cd71d05d5daae548d172625371311dad95aa12e1afd71fcf9"
+  }
+}
