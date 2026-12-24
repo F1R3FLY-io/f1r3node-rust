@@ -3,29 +3,34 @@ set -euo pipefail
 
 usage() {
 	cat >&2 <<'TEXT'
-usage: scripts/bench/scaling/run-t5-compare-imac.sh [--bins DIR] BASE O1 O2 O12
-BASE, O1, O2 and O12 are the commits of the four measuring builds, named M-base, M-O-1,
-M-O-2 and M-O-12 in the output.
+usage: scripts/bench/scaling/run-t5-compare-imac.sh [--bins DIR] BASE O1 O2 O3 ALL
+BASE, O1, O2, O3 and ALL are the commits of the five measuring builds, named M-base,
+M-O-1, M-O-2, M-O-3 and M-all in the output.
 1. Builds each commit in turn, in release, with and without the lock probes, and keeps
-   the eight binaries. The checkout must be clean; it is put back where it was.
-2. Counts: every distinct cell at WIDTH COMMs and 1 thread on each build. If any row of a
+   the ten binaries. The checkout must be clean; it is put back where it was.
+2. Counts: every distinct cell at 1 thread on each build, at WIDTH COMMs, and the regex
+   payload at REGEX_WIDTH COMMs. Without REGEX_WIDTH the script doubles the width from 64
+   on M-base while one regex cell takes 6 seconds or less, up to WIDTH, so that the five
+   regex cells of a build take about a minute. If any row of a
    build (COMMs, events, phlo, ledger, event-log hash, ledger hash, note) differs from
    M-base's, the differing rows are printed and the script stops with status 1 before any
    timing. KEEP_GOING=1 times the builds all the same.
 3. Times: none x number x distinct, none x monoid3 x distinct and none x number x shared at
-   each thread count, stages on, the four builds one after the other for each cell.
+   each thread count, stages on, the five builds one after the other for each cell.
 4. Samples: none x number x distinct in the repeated-reduce mode at each thread count, the
-   four builds one after the other.
+   five builds one after the other.
 Output, in target/scaling/t5-<UTC time>/:
   t5.csv                           the timed rows, with a first column `build`
   counts-<build>.csv               the rows of the counts pass
   t5-<build>-<threads>.sample.txt  the sample
   t5-<build>-<threads>.passes.txt  the passes during the sample
-  bin/                             the eight binaries
+  bin/                             the ten binaries
+  notes.txt                        what differs between the builds' columns
 --bins DIR uses the binaries of an earlier run (its bin directory) and builds nothing.
 Environment:
   THREADS         default "1 10"
   WIDTH           default 1024   COMMs of a run, shape distinct, and of the counts pass
+  REGEX_WIDTH     COMMs of a regex cell of the counts pass; found by the script if unset
   WIDTH_SHARED    default 256
   WARMUP          default 1
   REPETITIONS     default 5
@@ -52,9 +57,9 @@ if [ "${1:-}" = --bins ]; then
 	bins="$2"
 	shift 2
 fi
-[ $# -eq 4 ] || usage
-labels="M-base M-O-1 M-O-2 M-O-12"
-commits="$1 $2 $3 $4"
+[ $# -eq 5 ] || usage
+labels="M-base M-O-1 M-O-2 M-O-3 M-all"
+commits="$1 $2 $3 $4 $5"
 
 threads="${THREADS:-1 10}"
 width="${WIDTH:-1024}"
@@ -113,14 +118,39 @@ for label in $labels; do
 	done
 done
 
-echo "counts: every distinct cell, $width COMMs, 1 thread" >&2
+cat >"$out/notes.txt" <<TEXT
+Builds: $labels
+Commits: $commits
+storage_rule_* columns: on M-base, M-O-2 and M-O-3 they are the one storage-rule mutex of
+the meter. On M-O-1 and M-all that mutex is gone; the probe is on the lock of one shard of
+the storage rule, so the columns are not the same lock.
+cost_state_* columns: on M-O-1 and M-all no lock is taken at this site; they read 0.
+On M-O-2 and M-all the compile pool is set to --threads before it is made.
+TEXT
+
+regex_width="${REGEX_WIDTH:-}"
+if [ -z "$regex_width" ]; then
+	regex_width=64
+	while [ "$((regex_width * 2))" -le "$width" ]; do
+		began=$SECONDS
+		"$bins/M-base.plain" --guard scalar --payload regex --shape distinct \
+			--width "$regex_width" --threads 1 --counts >/dev/null
+		[ "$((SECONDS - began))" -le 6 ] || break
+		regex_width="$((regex_width * 2))"
+	done
+fi
+echo "regex width of the counts pass: $regex_width" >>"$out/notes.txt"
+
+echo "counts: every distinct cell, 1 thread, $width COMMs, regex at $regex_width" >&2
 for label in $labels; do
 	rows="$out/counts-$label.csv"
 	"$bins/$label.plain" --counts --header >"$rows"
 	for payload in number builtin-term monoid3 wide31 regex; do
+		cells="$width"
+		[ "$payload" = regex ] && cells="$regex_width"
 		for guard in none true structural behavioral scalar; do
 			"$bins/$label.plain" --guard "$guard" --payload "$payload" --shape distinct \
-				--width "$width" --threads 1 --counts | tail -n 1 >>"$rows"
+				--width "$cells" --threads 1 --counts | tail -n 1 >>"$rows"
 		done
 	done
 done
