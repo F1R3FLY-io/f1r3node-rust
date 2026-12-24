@@ -1643,10 +1643,10 @@ impl Validate {
 
                 // Check if at least one parent is new (not in ancestor closure)
                 let has_new_parent = parent_hashes.iter().any(|p| !ancestor_set.contains(p));
-                // Heartbeat-empty block: no user deploys and only CloseBlock system deploy.
+                // Heartbeat-empty block: no user deploys and only the CloseBlock system
+                // deploy, or no user deploys and no system deploys in a protocol 7 body.
                 // Allow these to keep liveness when cluster is stale and parent frontier does not move.
-                let is_heartbeat_empty_block = !has_user_deploys
-                    && b.body.system_deploys.len() == 1
+                let closes_block_only = b.body.system_deploys.len() == 1
                     && matches!(
                         &b.body.system_deploys[0],
                         ProcessedSystemDeploy::Succeeded {
@@ -1654,6 +1654,9 @@ impl Validate {
                             ..
                         }
                     );
+                let empty_v6_body = b.body.v6.is_some() && b.body.system_deploys.is_empty();
+                let is_heartbeat_empty_block =
+                    !has_user_deploys && (closes_block_only || empty_v6_body);
 
                 // Validation logic:
                 // - Blocks with user deploys: always valid (users are paying for service)

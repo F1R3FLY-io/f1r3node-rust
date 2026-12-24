@@ -2579,6 +2579,107 @@ async fn parent_validation_progress_verdict_is_independent_of_finality_markers()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parent_validation_allows_an_empty_protocol_7_block_on_the_proposers_own_block() {
+    with_storage(|mut block_store, mut block_dag_storage| async move {
+        let v0 = generate_validator(Some("Validator0"));
+        let v1 = generate_validator(Some("Validator1"));
+        let bonds = vec![
+            Bond {
+                validator: v0.clone(),
+                stake: 10.into(),
+            },
+            Bond {
+                validator: v1.clone(),
+                stake: 10.into(),
+            },
+        ];
+        let genesis = create_genesis_block(
+            &mut block_store,
+            &mut block_dag_storage,
+            None,
+            Some(bonds.clone()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        let b1 = create_block(
+            &mut block_store,
+            &mut block_dag_storage,
+            vec![genesis.block_hash.clone()],
+            &genesis,
+            Some(v0.clone()),
+            Some(bonds.clone()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(1),
+            None,
+            None,
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let candidate = |v6: Option<casper_message::V6Body>| {
+            let mut block = build_block(
+                vec![b1.block_hash.clone()],
+                Some(v0.clone()),
+                now,
+                Some(bonds.clone()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(2),
+            );
+            block.body.v6 = v6;
+            block
+        };
+        let dag = block_dag_storage
+            .get_representation()
+            .expect("dag representation");
+        let mut casper_snapshot = mk_casper_snapshot(dag);
+
+        let protocol_7 = candidate(Some(casper_message::V6Body::default()));
+        assert!(protocol_7.body.deploys.is_empty() && protocol_7.body.system_deploys.is_empty());
+        assert_eq!(
+            Validate::parents(
+                &protocol_7,
+                &genesis,
+                &mut casper_snapshot,
+                -1,
+                i32::MAX,
+                false
+            ),
+            Either::Right(ValidBlock::Valid),
+            "a protocol 7 body has no system deploys, so its empty block is the heartbeat \
+             empty block of that protocol",
+        );
+
+        let without_close_block = candidate(None);
+        assert_eq!(
+            Validate::parents(
+                &without_close_block,
+                &genesis,
+                &mut casper_snapshot,
+                -1,
+                i32::MAX,
+                false,
+            ),
+            Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents)),
+            "an earlier-protocol empty block without CloseBlock still needs a new parent",
+        );
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn parent_validation_should_reject_empty_block_when_no_new_parents_exist() {
     with_storage(|mut block_store, mut block_dag_storage| async move {
         let v0 = generate_validator(Some("Validator0"));
