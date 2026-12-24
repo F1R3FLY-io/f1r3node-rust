@@ -276,6 +276,12 @@ enum Shape {
     Invalid,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum RefusalRetry {
+    Reserved { last_requested: Option<u64> },
+    WaitingForRoom { size: usize },
+}
+
 /// The block ingest owner's state: what the node holds, what it needs, and
 /// which peers it ignores. Every input is handled synchronously and returns
 /// the effects for the owner task to carry out.
@@ -430,10 +436,17 @@ impl IngestState {
             IngestInput::Tick { connected } => {
                 self.tracker.forget_expired_quarantines(now_ms);
                 self.tracker.release_cooled(now_ms);
-                self.proactive_pass(&stores.pending_usage(), now_ms, &mut effects);
+                let area = stores.pending_usage();
+                self.proactive_pass(&area, now_ms, &mut effects);
                 effects.extend(
                     self.scheduler
-                        .due(now_ms, &connected, LOCAL_LOOKUPS_PER_TICK)
+                        .due_with_room(
+                            now_ms,
+                            &connected,
+                            LOCAL_LOOKUPS_PER_TICK,
+                            area.limits.max_blocks.saturating_sub(area.blocks),
+                            area.limits.max_bytes.saturating_sub(area.bytes),
+                        )
                         .into_iter()
                         .map(Effect::Fetch),
                 );
@@ -617,11 +630,19 @@ impl IngestState {
             }
             Refusal::Pending(_) if unsolicited => {}
             Refusal::Pending(PendingRefusal::AreaFull) => {
-                let reserve_at = effects.len();
-                if self.reactive_pass(&stores.pending_usage(), size, height, now_ms, effects) {
-                    self.reserve(&hash, &sender, size, reserve_at, stores, effects);
+                let last_requested = self.scheduler.last_requested_ms(&hash);
+                if !self.reserved.contains(&hash) {
+                    let reserve_at = effects.len();
+                    if self.reactive_pass(&stores.pending_usage(), size, height, now_ms, effects) {
+                        self.reserve(&hash, &sender, size, reserve_at, stores, effects);
+                    }
                 }
-                self.keep_wanted(&hash, now_ms, stores);
+                let retry = if self.reserved.contains(&hash) {
+                    RefusalRetry::Reserved { last_requested }
+                } else {
+                    RefusalRetry::WaitingForRoom { size }
+                };
+                self.keep_wanted(&hash, now_ms, stores, Some(retry));
             }
             Refusal::Pending(PendingRefusal::SenderLimitReached) => {
                 let reserve_at = effects.len();
@@ -654,7 +675,7 @@ impl IngestState {
                 if excess == 0 {
                     self.reserve(&hash, &sender, size, reserve_at, stores, effects);
                 }
-                self.keep_wanted(&hash, now_ms, stores);
+                self.keep_wanted(&hash, now_ms, stores, None);
             }
             Refusal::Pending(PendingRefusal::TooLarge) => {
                 self.scheduler.remove_block(&hash);
@@ -1015,16 +1036,28 @@ impl IngestState {
         self.evict_keeping(hash, true, reason, now_ms, effects);
     }
 
-    /// A refused requested block stays needed after the passes that made room
-    /// for it, which may have removed its last waiter, and is asked for again
-    /// without waiting out its re-request interval.
-    fn keep_wanted(&mut self, hash: &BlockHash, now_ms: u64, stores: &dyn StoreReads) {
+    fn keep_wanted(
+        &mut self,
+        hash: &BlockHash,
+        now_ms: u64,
+        stores: &dyn StoreReads,
+        retry: Option<RefusalRetry>,
+    ) {
         if stores.in_dag(hash) || self.tracker.contains(hash) {
             return;
         }
         self.scheduler
             .need_block(hash, NeedOrigin::Requested, NeedFacts::default(), now_ms);
-        self.scheduler.hasten(hash, now_ms);
+        match retry {
+            Some(RefusalRetry::Reserved { last_requested }) => {
+                self.scheduler
+                    .mark_reserved_retry(hash, now_ms, last_requested);
+            }
+            Some(RefusalRetry::WaitingForRoom { size }) => {
+                self.scheduler.wait_for_room(hash, size);
+            }
+            None => self.scheduler.hasten(hash, now_ms),
+        }
     }
 
     fn evict_keeping(

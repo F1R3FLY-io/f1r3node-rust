@@ -1345,9 +1345,8 @@ fn a_refused_requested_block_evicts_unsolicited_before_requested_blocks() {
         reserve(50, b"v2"),
         Effect::DiscardPending(hash(2))
     ]);
-    assert_eq!(s.handle(area_full(), 0, &dag), vec![
-        Effect::DiscardPending(hash(1))
-    ]);
+    assert!(s.handle(area_full(), 0, &dag).is_empty());
+    assert!(s.is_needed(&hash(50)));
 }
 
 #[test]
@@ -2531,3 +2530,6 @@ fn a_block_held_earlier_but_ready_later_does_not_pass_an_older_ready_block() {
         "the block that became ready first goes first, though the other one was held first"
     );
 }
+
+#[path = "area_full_retry_tests.rs"]
+mod area_full_retry_tests;
