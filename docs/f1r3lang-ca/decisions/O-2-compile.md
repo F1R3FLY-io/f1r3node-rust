@@ -220,11 +220,11 @@ with every par divided (part 3, "Run with every par divided"), from:
 All 536 give the same hash on both. 296 are elaborated with the theory
 check on, 229 not elaborated with it on, 11 with it off.
 
-The phlo of each T-1 run was taken too. For the distinct shape all 140
+The phlo of each T-1 run was taken too. For the distinct shape all 200
 lines are equal, the runs that stop for phlo included, so the charge for
 term bodies is unchanged. For the shared shape the phlo of the run differs
 between the two, and it differs as much between two runs of `4a884af60`
-itself (55 of 140 lines): many sends and many receives on one channel, and
+itself (55 of 80 lines): many sends and many receives on one channel, and
 the compiled bytes are the same. That is in the reducer and is reported,
 not looked into here.
 
