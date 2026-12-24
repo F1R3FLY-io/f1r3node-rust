@@ -276,3 +276,18 @@ serial.
 - A typed term inside a guard is not read ahead as a term; it is read
   where the walk reaches it.
 - The charge for a where-condition is made after it is lowered, as before.
+
+### Run again at `0f56f733`
+
+- The whole rholang suite with `f1r3lang-ddl`, in the normal setting:
+  3,123 pass, 0 fail, 72 ignored.
+- The exit test of the section above, again, with every par divided and
+  at least three threads asked of the pool: the same 536 compiles give the
+  same hash as at `4a884af60`; all 200 distinct-shape T-1 lines have the
+  same phlo; P's suite fails the same 9 of 106.
+- `compile_concurrent_spec` has 11 tests: the two new ones are
+  where-conditions read ahead (one template, three templates, a template
+  with a bound variable, a template that does not parse; 16 and 64 wide;
+  with and without elaboration) and 12 compiles started inside the pool.
+- Not rerun: the whole suite with every par divided. It was run before the
+  pool, at the code of `7f02fd1f`.
