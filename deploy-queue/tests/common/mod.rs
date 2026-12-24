@@ -207,9 +207,14 @@ impl Queue {
             .map(|view| view.state)
     }
 
-    pub fn stop(self) {
-        for task in self.tasks {
+    pub async fn stop(self) {
+        for task in &self.tasks {
             task.abort();
+        }
+        for task in self.tasks {
+            if let Err(error) = task.await {
+                assert!(error.is_cancelled(), "queue task failed: {error}");
+            }
         }
     }
 }

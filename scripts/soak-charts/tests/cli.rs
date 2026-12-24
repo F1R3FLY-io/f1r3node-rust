@@ -190,7 +190,11 @@ fn ca_release_series_writes_its_own_manifest_and_charts() {
             "passive": {
               "iterations": 20,
               "failures": 1,
-              "iterations_per_hour": 12.5
+              "iterations_per_hour": 12.5,
+              "tracked_metrics": {
+                "ca_envelope_mean_us": { "p95": 72.5 },
+                "ca_conservation_audit_failures": { "max": 2 }
+              }
             }
           }
         ]"#,
@@ -206,6 +210,8 @@ fn ca_release_series_writes_its_own_manifest_and_charts() {
     let files = manifest(&test_dir, "ca-release");
     assert!(files.contains(&"failure-heatmap-ca-release-light.svg".to_string()));
     assert!(files.contains(&"chart-throughput-ca-release-dark.svg".to_string()));
+    assert!(files.contains(&"chart-ca-overhead-ca-release-light.svg".to_string()));
+    assert!(files.contains(&"chart-ca-audit-failures-ca-release-dark.svg".to_string()));
     for file in &files {
         assert!(test_dir.path().join("output").join(file).is_file());
     }

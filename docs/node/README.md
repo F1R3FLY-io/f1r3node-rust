@@ -78,6 +78,8 @@ The following flags override HOCON configuration at startup. CLI flags always ta
 | `--disable-mergeable-channel-gc` | `casper.enable_mergeable_channel_gc = false` | Disable mergeable channel GC (takes precedence over `--enable-mergeable-channel-gc`) |
 | `--enable-block-store-gc` | `casper.enable_block_store_gc = true` | Delete finalized block bodies that no honest validator can still cite (piggybacks on the mergeable-channel GC pass) |
 | `--disable-block-store-gc` | `casper.enable_block_store_gc = false` | Disable block-store GC (takes precedence over `--enable-block-store-gc`) |
+| `--mergeable-channels-gc-interval` | `casper.mergeable_channels_gc_interval` | Interval between mergeable-channel GC passes, which also run block-store GC |
+| `--deploy-lifespan` | `casper.deploy_lifespan` | Blocks a deploy stays valid after its valid-after block. A node with chain data uses the on-chain value instead |
 | `--heartbeat-enabled` | `casper.heartbeat_conf.enabled = true` | Enable heartbeat block proposing for liveness |
 | `--heartbeat-disabled` | `casper.heartbeat_conf.enabled = false` | Disable heartbeat proposing (takes precedence over `--heartbeat-enabled`) |
 | `--heartbeat-check-interval` | `casper.heartbeat_conf.check_interval` | How often the heartbeat loop wakes to evaluate its decision tree |

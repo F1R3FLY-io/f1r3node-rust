@@ -35,7 +35,7 @@ run_doc() {
 		--arg event "$event" --arg branch "$branch" --arg conclusion "$conclusion" --arg repo "$REPOSITORY" '{
 		id: $id, run_number: ($id % 1000), run_attempt: $attempt, path: $path, event: $event,
 		head_branch: $branch, status: "completed", conclusion: $conclusion, head_sha: $sha,
-		repository: {full_name: $repo}, updated_at: "2026-08-16T00:00:00Z"}'
+		repository: {full_name: $repo}, head_repository: {full_name: $repo}, updated_at: "2026-08-16T00:00:00Z"}'
 }
 run_doc .github/workflows/ci.yml 123456789 2 "$SOURCE_SHA" >"$TMP/ci-run.json"
 "$EVIDENCE_TOOL" required-jobs | jq '[to_entries[] | {
@@ -81,7 +81,7 @@ binding oci_validation .github/workflows/oci-validation.yml 777 | jq --arg pin "
 binding stability_soak .github/workflows/merge-recovery-soak.yml 888 | jq '. + {
 	soak_kind: "weekend", requested_duration_seconds: 216000, completed: true, artifact_mode: "candidate",
 	retry_attempt: 0, coverage_preserved: true, preflight: {status: "success"}}' >"$GATES/soak-evidence.json"
-jq -n --arg sha "$SOURCE_SHA" '{schema_version: 1, source_sha: $sha, verdict: "pass"}' >"$GATES/verdict.json"
+jq -n --arg sha "$SOURCE_SHA" --arg tag "$CANDIDATE_TAG" '{schema_version: 1, source_sha: $sha, candidate_tag:$tag, verdict: "pass"}' >"$GATES/verdict.json"
 # API run documents for the asset-named runs (release assets are mutable;
 # the evaluator trusts the API, not the asset).
 run_doc .github/workflows/oci-validation.yml 777 1 "$SOURCE_SHA" workflow_dispatch master >"$GATES/oci-validation-run.json"
@@ -204,5 +204,136 @@ NOIMG="$TMP/noimg"
 cp -R "$GATES" "$NOIMG"
 "$EVIDENCE_TOOL" generate "$SOURCE" "$REPOSITORY" "$TMP/ci-run.json" "$TMP/ci-jobs.json" "$TMP/artifacts.json" "$ARTIFACTS" "$NOIMG/release-evidence.json"
 expect_exit 1 'evidence-only candidate' "$TOOL" evaluate "$NOIMG" "$REPOSITORY" "$NOIMG/report.json"
+
+(
+	work="$TMP/rc-test"
+	mkdir -p "$work/bin" "$work/soaked"
+	cp -R "$GATES" "$REPORT" "$work/"
+	cp "$GATES/release-evidence.json" "$work/soaked/"
+	cd "$work"
+	extract_step() {
+		awk -v id="$1" '
+			$1 == "id:" { found = ($2 == id) }
+			found && /^        run: \|/ { body = 1; next }
+			body && !/^          / { exit }
+			body { print substr($0, 11) }
+		' "$ROOT/.github/workflows/release.yml" >"$2.sh"
+		test -s "$2.sh"
+	}
+	extract_step rc plan
+	extract_step publish_index publish
+	export PATH="$PWD/bin:$PATH" RUNNER_TEMP="$PWD" GITHUB_OUTPUT="$PWD/output" GITHUB_REPOSITORY="$REPOSITORY"
+	export TRIGGER_PATH=.github/workflows/merge-recovery-soak.yml TRIGGER_RUN_ID=888 TRIGGER_ATTEMPT=1 OCIR_BASE=oracle.example/test/image
+	export TEST_HUB=docker.io/f1r3flyindustries/f1r3fly-rust
+	export DOCKER_IMAGE_NAME="${TEST_HUB#docker.io/}"
+	export INDEX="$INDEX_DIGEST" SHA="$SOURCE_SHA" TAG=v0.4.46-rc.888
+
+	jq '{manifests:[.images | {platform:{os:"linux",architecture:"amd64"},digest:.linux_amd64_digest},
+		{platform:{os:"linux",architecture:"arm64"},digest:.linux_arm64_digest}]}' gates/release-evidence.json >index.json
+	cat >bin/gh <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$2" in
+	download) [[ "$3" == 888 && "$*" == *"--name candidate-evidence"* ]] ;;
+	*/git/matching-refs/tags/v) cat refs ;;
+	*/git/refs)
+		[[ "$4" == ref=refs/tags/"$TAG" && "$6" == sha="$SHA" ]]
+		jq -n --arg ref "refs/tags/$TAG" --arg sha "$SHA" '{ref:$ref,object:{sha:$sha}}' >>refs
+		echo "tag $TAG" >>writes ;;
+	*) exit 1 ;;
+esac
+FAKE
+	cat >bin/docker <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1 $2" == 'buildx imagetools' ]]
+case "$3" in
+	inspect)
+		if [[ "$5" == --raw ]]; then
+			[[ "$4" == "$TEST_HUB@$INDEX" || "$4" == "$OCIR_BASE@$INDEX" ]]
+			cat index.json
+		elif [[ -f "${4//\//_}" ]]; then
+			cat "${4//\//_}"
+		else
+			echo 'manifest unknown' >&2
+			exit 1
+		fi ;;
+	create)
+		[[ "$4" == --tag && "$6" == "${5%:*}@$INDEX" ]]
+		echo "$5" >>writes
+		if [[ "$5" == "${BREAK_TAG:-}" ]]; then exit 1; fi
+		jq -n --arg d "$INDEX" '$d' >"${5//\//_}" ;;
+	*) exit 1 ;;
+esac
+FAKE
+	chmod +x bin/gh bin/docker
+	touch refs writes
+	edit_json() {
+		jq "$2" "$1" >edited
+		mv edited "$1"
+	}
+
+	TRIGGER_RUN_ID=889 expect_exit 4 'wrong run' bash -euo pipefail plan.sh
+	TRIGGER_ATTEMPT=2 expect_exit 4 'wrong attempt' bash -euo pipefail plan.sh
+	edit_json gates/soak-run.json '.head_repository.full_name="other/repo"'
+	TRIGGER_PATH='' expect_exit 4 'manual resume with foreign soak' bash -euo pipefail plan.sh
+	cp "$GATES/soak-run.json" gates/
+	edit_json gates/soak-run.json '.head_branch="dev"'
+	TRIGGER_PATH='' expect_exit 4 'manual resume with non-master soak' bash -euo pipefail plan.sh
+	cp "$GATES/soak-run.json" gates/
+	edit_json gates/release-evidence.json '.source_sha="replaced"'
+	expect_exit 1 'changed candidate' bash -euo pipefail plan.sh
+	cp "$GATES/release-evidence.json" gates/
+	edit_json gates/verdict.json '.verdict="regress"'
+	cp "$TMP/regress-report.json" gate-report.json
+	bash -euo pipefail plan.sh
+	[[ ! -s output ]]
+	cp "$TMP/regress-ok.json" gate-report.json
+	bash -euo pipefail plan.sh
+	grep -q '^plan=' output
+	: >output
+	cp "$REPORT" gate-report.json
+	cp "$GATES/verdict.json" gates/
+	edit_json gate-report.json '(.gates[] | select(.id=="stability_soak").status)="hold"'
+	bash -euo pipefail plan.sh
+	[[ ! -s output ]]
+	cp "$REPORT" gate-report.json
+	edit_json gate-report.json '.held=true | .promotable=false | (.gates[] | select(.id=="oci_validation").status)="hold"'
+	bash -euo pipefail plan.sh
+	export RC_PLAN
+	RC_PLAN="$(sed -n 's/^plan=//p' output)"
+	jq -e --arg tag "$TAG" --arg sha "$SHA" --arg digest "$INDEX" '.tag==$tag and .sha==$sha and .digest==$digest' <<<"$RC_PLAN" >/dev/null
+	jq -n --arg ref "refs/tags/$TAG" '{ref:$ref,object:{sha:"other"}}' >refs
+	expect_exit 1 'Git conflict' bash -euo pipefail publish.sh
+	: >refs
+	ocir_tag="${OCIR_BASE//\//_}:$TAG"
+	printf '"sha256:%064d"\n' 1 >"$ocir_tag"
+	expect_exit 1 'OCIR conflict' bash -euo pipefail publish.sh
+	rm "$ocir_tag"
+	cp index.json original
+	edit_json index.json '.manifests[0].digest="different"'
+	expect_exit 1 'architecture mismatch' bash -euo pipefail publish.sh
+	mv original index.json
+	[[ ! -s writes ]]
+	BREAK_TAG="$OCIR_BASE:$TAG" expect_exit 1 'partial publication' bash -euo pipefail publish.sh
+	! grep -q ':rc$' writes || exit 1
+	cp "$REPORT" gate-report.json
+	: >output
+	TRIGGER_PATH=.github/workflows/oci-validation.yml TRIGGER_RUN_ID=777 TRIGGER_ATTEMPT=3 bash -euo pipefail plan.sh
+	[[ "$(cat output)" == "plan=$RC_PLAN" ]]
+	: >writes
+	bash -euo pipefail publish.sh
+	printf '%s\n' "$OCIR_BASE:$TAG" "$TEST_HUB:rc" "$OCIR_BASE:rc" | cmp - writes
+	: >output
+	TRIGGER_PATH='' TRIGGER_RUN_ID='' TRIGGER_ATTEMPT='' bash -euo pipefail plan.sh
+	[[ "$(cat output)" == "plan=$RC_PLAN" ]]
+	: >writes
+	bash -euo pipefail publish.sh
+	[[ ! -s writes ]]
+	echo '{"ref":"refs/tags/v0.4.47-rc.889"}' >>refs
+	rm "${OCIR_BASE//\//_}:rc" "${TEST_HUB//\//_}:rc"
+	bash -euo pipefail publish.sh
+	[[ ! -s writes ]]
+)
 
 printf 'release gates tests passed\n'
