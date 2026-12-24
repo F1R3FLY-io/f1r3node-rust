@@ -229,8 +229,19 @@ pub(super) fn carry_notes() -> Notes {
 }
 
 pub(super) fn with_carried_notes<R>(notes: Notes, f: impl FnOnce() -> R) -> (R, Vec<SourceSpan>) {
-    NOTES.with(|cell| cell.replace(notes));
-    SETTLED.with(|cell| cell.replace(Some(Vec::new())));
+    struct Restore(Option<(Notes, Option<Vec<SourceSpan>>)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some((notes, settled)) = self.0.take() {
+                NOTES.with(|cell| cell.replace(notes));
+                SETTLED.with(|cell| cell.replace(settled));
+            }
+        }
+    }
+    let _restore = Restore(Some((
+        NOTES.with(|cell| cell.replace(notes)),
+        SETTLED.with(|cell| cell.replace(Some(Vec::new()))),
+    )));
     let result = f();
     let settled = SETTLED.with(|cell| cell.take()).unwrap_or_default();
     (result, settled)

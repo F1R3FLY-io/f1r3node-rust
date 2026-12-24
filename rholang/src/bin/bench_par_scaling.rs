@@ -1392,6 +1392,14 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
 
 fn main() {
     let config = parse();
+    #[cfg(feature = "f1r3lang-ddl")]
+    {
+        use rholang::rust::interpreter::compiler::threads;
+        assert!(
+            threads::set_pool_threads(config.threads),
+            "the compile pool was made before its size was set"
+        );
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(config.threads)
         .max_blocking_threads(config.blocking_threads)

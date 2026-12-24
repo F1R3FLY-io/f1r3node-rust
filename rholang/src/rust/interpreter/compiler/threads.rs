@@ -1,4 +1,6 @@
 use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 thread_local! {
     static THREADS: Cell<Option<usize>> = const { Cell::new(None) };
@@ -6,14 +8,63 @@ thread_local! {
     static BRANCHES_ELSEWHERE: Cell<usize> = const { Cell::new(0) };
 }
 
-pub const STACK: usize = 8 * 1024 * 1024;
+const STACK: usize = 8 * 1024 * 1024;
+
+static POOL_THREADS: AtomicUsize = AtomicUsize::new(0);
+static POOL: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+
+fn pool_threads() -> usize {
+    match POOL_THREADS.load(Ordering::Relaxed) {
+        0 => std::thread::available_parallelism()
+            .map(|cores| cores.get())
+            .unwrap_or(1),
+        set => set,
+    }
+}
+
+fn pool() -> Option<&'static rayon::ThreadPool> {
+    POOL.get_or_init(|| {
+        let threads = pool_threads();
+        if threads < 2 {
+            return None;
+        }
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .stack_size(STACK)
+            .thread_name(|index| format!("f1r3lang-compile-{index}"))
+            .build()
+            .ok()
+    })
+    .as_ref()
+}
+
+pub fn set_pool_threads(threads: usize) -> bool {
+    POOL_THREADS.store(threads, Ordering::Relaxed);
+    POOL.get().is_none()
+}
+
+pub fn pool_is_started() -> bool {
+    POOL.get().is_some()
+}
 
 pub fn count() -> usize {
-    THREADS.with(|cell| cell.get()).unwrap_or_else(|| {
-        std::thread::available_parallelism()
-            .map(|cores| cores.get())
-            .unwrap_or(1)
-    })
+    THREADS.with(|cell| cell.get()).unwrap_or_else(pool_threads)
+}
+
+pub fn in_pool<R: Send>(f: impl FnOnce() -> R + Send) -> Option<R> {
+    pool().map(|pool| pool.install(f))
+}
+
+pub(super) fn share(helpers: usize, here: impl FnOnce(), elsewhere: &(dyn Fn() + Sync)) {
+    match pool() {
+        Some(pool) => pool.in_place_scope(|scope| {
+            for _ in 0..helpers {
+                scope.spawn(|_| elsewhere());
+            }
+            here();
+        }),
+        None => here(),
+    }
 }
 
 pub fn with<R>(threads: usize, f: impl FnOnce() -> R) -> R {

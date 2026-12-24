@@ -301,11 +301,12 @@ pub fn within<R>(context: Option<TheoryContext>, f: impl FnOnce() -> R) -> R {
         },
         ..context
     });
+    let readings = context.as_ref().map(|_| Arc::default());
     let _restore = Restore(Some((
         CONTEXT.with(|cell| cell.replace(context)),
         MEMO.with(|cell| cell.replace(memo)),
     )));
-    f()
+    crate::rust::interpreter::f1r3lang_oslf::with_template_readings(readings, f)
 }
 
 pub fn is_active() -> bool {
@@ -701,33 +702,52 @@ pub fn terms_taken_from_readers() -> usize {
     TAKEN.with(|taken| taken.get())
 }
 
-fn terms_of<'a>(root: &'a AnnProc<'a>) -> Vec<(&'a ForeignTerm<'a>, SourceSpan)> {
+type Written<'a> = (Vec<(&'a ForeignTerm<'a>, SourceSpan)>, Vec<&'a AnnProc<'a>>);
+
+fn written_in<'a>(root: &'a AnnProc<'a>) -> Written<'a> {
     use rholang_parser::ast::{Name, Proc};
     use rholang_parser::DfsEventExt;
     let mut terms = Vec::new();
+    let mut guards: Vec<&'a AnnProc<'a>> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut roots = vec![root];
     while let Some(next) = roots.pop() {
         for event in next.iter_dfs_event_with_names() {
             match event {
-                DfsEventExt::Enter(entered) => {
-                    if let Proc::ForeignTerm(term) = &*entered.proc {
+                DfsEventExt::Enter(entered) => match &*entered.proc {
+                    Proc::ForeignTerm(term) => {
                         if seen.insert(place(term)) {
                             terms.push((term, entered.span));
                         }
                     }
-                }
+                    Proc::ForComprehension { receipts, .. } => {
+                        guards.extend(receipts.iter().filter_map(|receipt| receipt.guard.as_ref()));
+                    }
+                    _ => {}
+                },
                 DfsEventExt::Name(Name::Quote(quoted)) => roots.push(quoted),
                 _ => {}
             }
         }
     }
-    terms
+    let within = |span: SourceSpan, guard: &AnnProc<'_>| {
+        let at = |position: rholang_parser::SourcePos| (position.line, position.col);
+        at(guard.span.start) <= at(span.start) && at(span.end) <= at(guard.span.end)
+    };
+    terms.retain(|(_, span)| !guards.iter().any(|guard| within(*span, guard)));
+    (terms, guards)
 }
 
 pub use super::threads::{count as readers, with as with_readers};
 
-pub fn reading_ahead<'a, R>(root: &'a AnnProc<'a>, f: impl FnOnce() -> R) -> R {
+pub fn reading_ahead<'a, R>(
+    parser: &'a rholang_parser::RholangParser<'a>,
+    root: &'a AnnProc<'a>,
+    f: impl FnOnce() -> R,
+) -> R {
+    use crate::rust::interpreter::f1r3lang_oslf::{
+        template_readings, templates_to_read, theories_of, WhereTheory,
+    };
     struct Restore(Option<Option<Arc<ReadAhead>>>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -740,8 +760,14 @@ pub fn reading_ahead<'a, R>(root: &'a AnnProc<'a>, f: impl FnOnce() -> R) -> R {
     if !active {
         return f();
     }
-    let terms = terms_of(root);
-    let workers = readers().min(terms.len() / super::threads::each());
+    let (terms, guards) = written_in(root);
+    let conditions = match source() {
+        Some(source) if !guards.is_empty() => {
+            super::where_check::conditions_written(parser, &guards, &source)
+        }
+        _ => Vec::new(),
+    };
+    let workers = readers().min((terms.len() + conditions.len()) / super::threads::each());
     if workers < 2 {
         return f();
     }
@@ -758,6 +784,31 @@ pub fn reading_ahead<'a, R>(root: &'a AnnProc<'a>, f: impl FnOnce() -> R) -> R {
             looked.insert(name, (theory, order));
         }
     }
+    let mut parts: BTreeMap<&str, Option<WhereParts>> = BTreeMap::new();
+    let mut templates = Vec::new();
+    let mut asked = std::collections::BTreeSet::new();
+    for condition in &conditions {
+        for name in theories_of(condition) {
+            let found = parts
+                .entry(name)
+                .or_insert_with(|| context.lookup.where_parts(name).ok().flatten());
+            let Some(found) = found else {
+                continue;
+            };
+            let theory = WhereTheory {
+                name,
+                hash: found.hash,
+                parser: &found.parser,
+                logic: &found.logic,
+            };
+            for template in templates_to_read(&theory, condition) {
+                if asked.insert(template.key(&theory)) {
+                    templates.push((name, template));
+                }
+            }
+        }
+    }
+    let readings = template_readings();
     let per_byte = context.allowance_per_byte;
     let read = ReadAhead {
         at: terms
@@ -768,36 +819,37 @@ pub fn reading_ahead<'a, R>(root: &'a AnnProc<'a>, f: impl FnOnce() -> R) -> R {
         readings: terms.iter().map(|_| Mutex::new(None)).collect(),
     };
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let work = || loop {
-        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let Some((term, span)) = terms.get(index) else {
-            return;
-        };
-        let (theory, order) = &looked[term.selector.name];
-        let reading = read_term(term, *span, theory.clone(), || order.clone(), per_byte);
-        *read.readings[index]
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((*span, reading));
-    };
-    let all_joined = std::thread::scope(|scope| {
-        let mut spawned = Vec::new();
-        for _ in 1..workers {
-            match std::thread::Builder::new()
-                .stack_size(super::threads::STACK)
-                .spawn_scoped(scope, work)
-            {
-                Ok(handle) => spawned.push(handle),
-                Err(_) => break,
+    let one = |index: usize| {
+        if let Some((term, span)) = terms.get(index) {
+            let (theory, order) = &looked[term.selector.name];
+            let reading = read_term(term, *span, theory.clone(), || order.clone(), per_byte);
+            *read.readings[index]
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((*span, reading));
+        } else if let (Some((name, template)), Some(readings)) =
+            (templates.get(index - terms.len()), readings.as_ref())
+        {
+            if let Some(Some(found)) = parts.get(name) {
+                readings.read(
+                    &WhereTheory {
+                        name,
+                        hash: found.hash,
+                        parser: &found.parser,
+                        logic: &found.logic,
+                    },
+                    template,
+                );
             }
         }
-        work();
-        spawned
-            .into_iter()
-            .fold(true, |joined, handle| handle.join().is_ok() && joined)
-    });
-    if !all_joined {
-        return f();
-    }
+    };
+    let work = || loop {
+        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if index >= terms.len() + templates.len() {
+            return;
+        }
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(index)));
+    };
+    super::threads::share(workers - 1, work, &work);
     let _restore = Restore(Some(
         READ_AHEAD.with(|cell| cell.replace(Some(Arc::new(read)))),
     ));
@@ -824,6 +876,7 @@ pub(super) struct Carried {
     source: Option<Arc<str>>,
     skeleton: bool,
     read_ahead: Option<Arc<ReadAhead>>,
+    templates: Option<Arc<crate::rust::interpreter::f1r3lang_oslf::TemplateReadings>>,
 }
 
 #[derive(Default)]
@@ -892,10 +945,33 @@ pub(super) fn carry() -> Option<Carried> {
         source: source(),
         skeleton: in_skeleton(),
         read_ahead: READ_AHEAD.with(|cell| cell.borrow().clone()),
+        templates: crate::rust::interpreter::f1r3lang_oslf::template_readings(),
     })
 }
 
 pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effects) {
+    struct Restore {
+        context: Option<TheoryContext>,
+        memo: Option<Arc<OncePerDeploy>>,
+        source: Option<Arc<str>>,
+        skeleton: bool,
+        read_ahead: Option<Arc<ReadAhead>>,
+        variables: Option<Vec<TermVariable>>,
+        equal: Option<Vec<(String, String)>>,
+        taken: usize,
+    }
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CONTEXT.with(|cell| cell.replace(self.context.take()));
+            MEMO.with(|cell| cell.replace(self.memo.take()));
+            SOURCE.with(|cell| cell.replace(self.source.take()));
+            SKELETON.with(|cell| cell.set(self.skeleton));
+            READ_AHEAD.with(|cell| cell.replace(self.read_ahead.take()));
+            TERM_VARIABLES.with(|cell| cell.replace(self.variables.take()));
+            MUST_BE_EQUAL.with(|cell| cell.replace(self.equal.take()));
+            TAKEN.with(|cell| cell.set(self.taken));
+        }
+    }
     let charged = std::rc::Rc::new(RefCell::new(Vec::new()));
     let not_kept = std::rc::Rc::new(RefCell::new(Vec::new()));
     let context = carried.context.as_ref().map(|(kept, allowance_per_byte)| {
@@ -914,15 +990,25 @@ pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effect
             allowance_per_byte: *allowance_per_byte,
         }
     });
-    CONTEXT.with(|cell| cell.replace(context));
-    SOURCE.with(|cell| cell.replace(carried.source.clone()));
-    SKELETON.with(|cell| cell.set(carried.skeleton));
-    READ_AHEAD.with(|cell| cell.replace(carried.read_ahead.clone()));
-    let result = f();
-    CONTEXT.with(|cell| cell.replace(None));
+    let restore = Restore {
+        context: CONTEXT.with(|cell| cell.replace(context)),
+        memo: MEMO.with(|cell| cell.replace(None)),
+        source: SOURCE.with(|cell| cell.replace(carried.source.clone())),
+        skeleton: SKELETON.with(|cell| cell.replace(carried.skeleton)),
+        read_ahead: READ_AHEAD.with(|cell| cell.replace(carried.read_ahead.clone())),
+        variables: TERM_VARIABLES.with(|cell| cell.replace(None)),
+        equal: MUST_BE_EQUAL.with(|cell| cell.replace(None)),
+        taken: TAKEN.with(|cell| cell.replace(0)),
+    };
+    let result = crate::rust::interpreter::f1r3lang_oslf::with_template_readings(
+        carried.templates.clone(),
+        f,
+    );
+    let taken = terms_taken_from_readers();
+    drop(restore);
     let effects = Effects {
         charged: charged.take(),
-        taken: terms_taken_from_readers(),
+        taken,
         not_kept: not_kept.take(),
     };
     (result, effects)

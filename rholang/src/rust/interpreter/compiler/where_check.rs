@@ -329,6 +329,19 @@ impl Spans<'_> {
     }
 }
 
+pub(super) fn conditions_written<'a>(
+    parser: &'a RholangParser<'a>,
+    guards: &[&AnnProc<'a>],
+    source: &str,
+) -> Vec<crate::rust::interpreter::f1r3lang_oslf::SurfaceMatches> {
+    let spans = Spans { source };
+    guards
+        .iter()
+        .filter_map(|guard| where_condition(parser, guard).ok())
+        .map(|matches| spans.matches(&matches))
+        .collect()
+}
+
 pub fn where_guard<'a>(
     parser: &'a RholangParser<'a>,
     guard: &AnnProc<'a>,

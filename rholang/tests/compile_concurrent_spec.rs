@@ -11,7 +11,7 @@ use prost::Message;
 use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::compiler::theory_check::{
-    self, TheoryContext, TheoryLookup, CONVERSION_ALLOWANCE_PER_BYTE,
+    self, TheoryContext, TheoryLookup, WhereParts, CONVERSION_ALLOWANCE_PER_BYTE,
 };
 use rholang::rust::interpreter::compiler::threads;
 use rholang::rust::interpreter::errors::InterpreterError;
@@ -19,6 +19,7 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
     elaborate_theory, install_theory, theory_install_outcome, InstalledTheory,
 };
 use rholang::rust::interpreter::f1r3lang_holes::SortOrder;
+use rholang::rust::interpreter::f1r3lang_oslf::stored_theory_logic;
 
 const SYSTEM_F: &str = r#"
 Theory SystemF() {
@@ -35,10 +36,90 @@ Theory SystemF() {
 }
 "#;
 
+const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
+
 #[derive(Default)]
 struct Calls {
     theory: AtomicUsize,
     sort_order: AtomicUsize,
+    where_parts: AtomicUsize,
+}
+
+struct Regex {
+    theory: Arc<InstalledTheory>,
+    order: Arc<SortOrder>,
+    parts: WhereParts,
+    calls: Arc<Calls>,
+}
+
+impl Regex {
+    fn installed(calls: Arc<Calls>) -> Regex {
+        let language = elaborate_theory(REGEX).expect("RegexNullable elaborates");
+        let theory = Arc::new(install_theory(&language).expect("RegexNullable installs"));
+        let stored = theory_install_outcome("RegexNullable", REGEX.as_bytes())
+            .expect("RegexNullable stores");
+        let order = Arc::new(SortOrder::of_theory(&stored).expect("it has a sort order"));
+        let logic = Arc::new(stored_theory_logic(&stored).expect("it has a logic"));
+        Regex {
+            parts: WhereParts {
+                hash: stored.hash,
+                parser: theory.clone(),
+                logic,
+            },
+            theory,
+            order,
+            calls,
+        }
+    }
+}
+
+impl TheoryLookup for Regex {
+    fn theory(&self, name: &str) -> Result<Option<Arc<InstalledTheory>>, String> {
+        self.calls.theory.fetch_add(1, Ordering::SeqCst);
+        Ok((name == "RegexNullable").then(|| self.theory.clone()))
+    }
+
+    fn sort_order(&self, name: &str) -> Result<Option<Arc<SortOrder>>, String> {
+        self.calls.sort_order.fetch_add(1, Ordering::SeqCst);
+        Ok((name == "RegexNullable").then(|| self.order.clone()))
+    }
+
+    fn where_parts(&self, name: &str) -> Result<Option<WhereParts>, String> {
+        self.calls.where_parts.fetch_add(1, Ordering::SeqCst);
+        Ok((name == "RegexNullable").then(|| WhereParts {
+            hash: self.parts.hash,
+            parser: self.parts.parser.clone(),
+            logic: self.parts.logic.clone(),
+        }))
+    }
+}
+
+fn compile_regex(source: &str, elaborated: bool) -> (Result<Vec<u8>, String>, Vec<String>, usize) {
+    let calls = Arc::new(Calls::default());
+    let charged = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bodies = charged.clone();
+    let result = theory_check::within(
+        Some(TheoryContext {
+            lookup: Arc::new(Regex::installed(calls.clone())),
+            charge: Arc::new(move |body: &str| {
+                bodies
+                    .lock()
+                    .expect("no test panics")
+                    .push(body.to_string());
+                Ok(())
+            }),
+            allowance_per_byte: CONVERSION_ALLOWANCE_PER_BYTE,
+        }),
+        || theory_check::with_source(source, || to_adt(source, elaborated)),
+    );
+    let charged = charged.lock().expect("no test panics").clone();
+    (
+        result
+            .map(|par: Par| par.encode_to_vec())
+            .map_err(|error| format!("{error:?}")),
+        charged,
+        calls.where_parts.load(Ordering::SeqCst),
+    )
 }
 
 struct Counted {
@@ -424,4 +505,74 @@ fn every_rholang_source_of_the_repository_compiles_to_the_same_bytes_on_several_
     }
     assert!(compiled >= 200, "{compiled}");
     assert!(threads::branches_normalized_on_other_threads() - before >= 200);
+}
+
+fn guarded(width: usize, conditions: &[&str]) -> String {
+    (0..width)
+        .map(|index| {
+            format!(
+                "new s : RegexNullable in {{ s!(RegexNullable:Pattern`.`) | for \
+                 (@RegexNullable:Pattern`${{c}}` <- s where c matches ({})) {{ Nil }} }}",
+                conditions[index % conditions.len()]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" |\n")
+}
+
+#[test]
+fn where_conditions_read_ahead_compile_to_the_bytes_one_thread_gives() {
+    let any = "RegexNullable:Pattern`.`";
+    let wild = "RegexNullable:Pattern`${_}`";
+    let both = "RegexNullable:Pattern`.` or RegexNullable:Pattern`()`";
+    let spoiled = "RegexNullable:Pattern`. )`";
+    let bound = "RegexNullable:Pattern`${c}`";
+    for elaborated in [false, true] {
+        for (conditions, compiles) in [
+            (vec![any], true),
+            (vec![any, wild, both], true),
+            (vec![any, bound], true),
+            (vec![any, any, any, spoiled, wild], false),
+        ] {
+            for width in [16, 64] {
+                let source = guarded(width, &conditions);
+                let serial = threads::with(1, || compile_regex(&source, elaborated));
+                let before = threads::branches_normalized_on_other_threads();
+                let concurrent = threads::with(4, || {
+                    threads::with_each(2, || compile_regex(&source, elaborated))
+                });
+                let elsewhere = threads::branches_normalized_on_other_threads() - before;
+                assert_eq!(concurrent.0, serial.0);
+                assert_eq!(concurrent.1, serial.1);
+                assert_eq!(serial.0.is_ok(), compiles, "{:?}", serial.0);
+                assert_eq!(concurrent.2, 1);
+                if compiles {
+                    assert_eq!(elsewhere, width - width / 4, "{conditions:?} {width}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn compiles_started_inside_the_pool_finish_and_give_the_bytes_one_thread_gives() {
+    let source = cells(64, false, "");
+    let serial = threads::with(1, || compile_as(&source, usize::MAX, true));
+    let inside: Vec<Compiled> = threads::in_pool(|| {
+        use rayon::prelude::*;
+        (0..12)
+            .into_par_iter()
+            .map(|_| {
+                threads::with(4, || {
+                    threads::with_each(1, || compile_as(&source, usize::MAX, true))
+                })
+            })
+            .collect()
+    })
+    .expect("the machine has two cores or the pool is set to two threads");
+    assert_eq!(inside.len(), 12);
+    for compiled in inside {
+        assert_eq!(compiled.result, serial.result);
+        assert_eq!(compiled.charged, serial.charged);
+    }
 }

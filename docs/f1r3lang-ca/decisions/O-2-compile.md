@@ -65,20 +65,14 @@ takes each term's reading where it used to make it.
   A lookup changes nothing and is not charged. A deploy refused before its
   first term now has asked for the theories of its terms; before, it had
   not.
-- **Threads.** As many as the machine has cores, and no more than one for
-  each 8 terms; under 16 terms nothing is read ahead. Scoped threads with
-  an 8 MiB stack, made for the compile and joined before the normalizer
-  starts. `theory_check::with_readers(n, ..)` sets the number for a
-  compile; with 1 the compiler is the serial compiler.
-- **Not read ahead:** the template of a where-condition
-  (`x matches (T:S`...`)`). It is read by `lower_where`, on the compiling
-  thread.
+- **Threads.** No more than one for each 8 terms; under 16 terms nothing
+  is read ahead. The threads are the pool's (part 4).
+  `theory_check::with_readers(n, ..)` sets the number for a compile; with
+  1 the compiler is the serial compiler.
+- **Where-conditions** are read ahead too (part 4).
 
-To escalate, not decided here: a body is now parsed before it is charged
-for. The work done for a deploy that then cannot pay is at most one parse
-of each term body. The deploy has already paid for the parse of its whole
-source, of which the bodies are a part, at the same rate. No charge was
-changed.
+Ruled, TD-58 (Meredith, 24 December): a body is parsed before it is
+charged for, as built. The charges and their order stay as they are.
 
 Pinned in `rholang/tests/compile_concurrent_spec.rs`, each compile made
 with one reader and with four and compared: the compiled bytes of 16, 64
@@ -138,11 +132,6 @@ are being collected, or a where-condition's lowered form is in place: the
 collections are in the order written and a par there is a pattern, not a
 process. Inside a thread that is already normalizing a run.
 
-### What the threads cost a deploy that cannot pay
-
-As in part 2: the work is done before the charge. It is bounded by one
-normalization of the program, whose parse the deploy has paid for.
-
 ### Recursion as deep as the par is wide
 
 It was not in the normalizer: `normalize_p_par` already flattened the par.
@@ -155,17 +144,10 @@ now compiles one 4,096 wide on 2 MiB (pinned).
 
 ### Threads
 
-`compiler/threads.rs`. `threads::count()` is the machine's cores unless
-`threads::with(n, ..)` sets it for a compile; `with(1, ..)` is the serial
-compiler, branch for branch and term for term. `threads::with_each` sets
-how many terms or branches a thread must have (8). Threads are scoped,
-have an 8 MiB stack, and are joined before the par returns. A thread that
-cannot be started, or that panics, is not used: its run is normalized on
-the compiling thread.
-
-To escalate, not decided here: a node that compiles several deploys at
-once starts up to `cores` threads for each of them. There is no bound over
-the process.
+`threads::with(n, ..)` sets the number of threads for a compile;
+`with(1, ..)` is the serial compiler, branch for branch and term for term.
+`threads::with_each` sets how many terms or branches a thread must have
+(8). The threads are the pool's (part 4).
 
 ### Pinned
 
@@ -229,3 +211,83 @@ the compiled bytes are the same. That is in the reducer and is reported,
 not looked into here.
 
 P's suite: 97 pass and 9 fail at both, the same 9.
+
+## 4. One pool, and where-conditions read ahead
+
+### The pool
+
+Ruled by the manager, 24 December: one pool for compile work in the
+process, sized to the cores unless set; no thread started for a compile; a
+compile inside the pool does not wait on it forever; small sources stay
+serial.
+
+- `compiler/threads.rs` holds one rayon pool, made at the first compile
+  that divides its work. Its threads have an 8 MiB stack and the name
+  `f1r3lang-compile-N`. `threads::set_pool_threads(n)` sets its size before
+  it is made and answers whether it was in time. With fewer than two
+  threads there is no pool and every compile is serial.
+- **The compiling thread works too.** `threads::share` runs one closure on
+  the compiling thread and offers another to the pool. For the readings of
+  part 2 both take the next unread term until none is left. For a par, the
+  compiling thread normalizes the first run with the compile's own state,
+  then takes any run the pool has not started. So a compile does not need
+  a free pool thread to finish: with the pool busy it does all the work
+  itself, in the same order of results.
+- **A compile inside the pool.** A pool thread that waits for its runs
+  takes other work of the pool while it waits, another compile's run
+  included. A run therefore puts back every piece of thread state it set
+  (theory context, memo, source, skeleton flag, readings, collections,
+  notes, nesting, elaboration, thread count) when it ends, by a guard that
+  also runs on a panic. Pinned: 12 compiles started inside the pool at
+  once, each dividing its pars, give the serial bytes and charges.
+- **A run that panics** is caught in the run and not used; the compiling
+  thread normalizes it, where the panic, if it is the program's, happens
+  again in its place.
+- **The thread a run is on has an arena of its own** for the nodes the
+  normalizer builds, the compiling thread too when it takes a later run.
+
+### Where-conditions
+
+- **A template's reading is kept for the deploy.** `Lowering::template`
+  reads a template through `TemplateReadings`, made by
+  `theory_check::within` for one deploy. The key is everything
+  `read_template` is given: the theory's hash, the root sort, the pieces,
+  the holes with their sorts, the hole names and the written length. The
+  reading depends on nothing else, so a second condition with the same
+  template takes the first one's reading, refusal included. A cell of
+  1,024 receives with one condition reads its template once.
+- **Read ahead.** `reading_ahead` now takes the parser. It collects the
+  guards of the receives, reads each as a where-condition
+  (`where_condition`; a guard that is not one is left), asks for the
+  where-parts of each theory a template names, once, on the compiling
+  thread, and works out what `Lowering::template` would give
+  `read_template` for each template that uses no variable of the receive.
+  Those are read by the pool with the typed terms and put in the deploy's
+  readings.
+- **Not read ahead:** a template that holds `${x}` for a variable the
+  receive binds, and the context of a modality. What they are read with
+  depends on the sorts of the receive's variables, which the walk works
+  out. They are read where the walk reaches them, once for each different
+  template.
+- **The where-parts are in the memo before a par is divided**, so the runs
+  of a par of receives with conditions are used the first time. Pinned:
+  with four threads three quarters of the branches are normalized off the
+  compile's own state, and `where_parts` is called once.
+- A typed term inside a guard is not read ahead as a term; it is read
+  where the walk reaches it.
+- The charge for a where-condition is made after it is lowered, as before.
+
+### Run again at `0f56f733`
+
+- The whole rholang suite with `f1r3lang-ddl`, in the normal setting:
+  3,123 pass, 0 fail, 72 ignored.
+- The exit test of the section above, again, with every par divided and
+  at least three threads asked of the pool: the same 536 compiles give the
+  same hash as at `4a884af60`; all 200 distinct-shape T-1 lines have the
+  same phlo; P's suite fails the same 9 of 106.
+- `compile_concurrent_spec` has 11 tests: the two new ones are
+  where-conditions read ahead (one template, three templates, a template
+  with a bound variable, a template that does not parse; 16 and 64 wide;
+  with and without elaboration) and 12 compiles started inside the pool.
+- Not rerun: the whole suite with every par divided. It was run before the
+  pool, at the code of `7f02fd1f`.
