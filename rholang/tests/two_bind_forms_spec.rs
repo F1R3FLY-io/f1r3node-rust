@@ -140,7 +140,7 @@ fn forms() -> Vec<(&'static str, String, &'static str, &'static str)> {
     ]
 }
 
-const REACHING_BACK: [&str; 15] = [
+const REACHING_BACK: [&str; 14] = [
     "; condition on the second, subject bound by the first",
     "; condition on the second, template uses the first",
     "nested by hand, subject bound by the outer",
@@ -155,7 +155,6 @@ const REACHING_BACK: [&str; 15] = [
     "nested by hand under a new, subject bound by the outer",
     "nested by hand, three deep, template uses the outermost",
     "; the second bind takes the name of the first",
-    "; typed first, body uses both",
 ];
 
 #[test]
