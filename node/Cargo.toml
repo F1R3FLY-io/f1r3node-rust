@@ -5,7 +5,10 @@ edition = "2021"
 publish = false
 
 [features]
-default = []
+default = ["mimalloc"]
+# mimalloc as the global allocator of the node binary. In the default set.
+# `--no-default-features` gives the system allocator.
+mimalloc = ["dep:mimalloc"]
 # Build the node with the f1r3lang DDL parser linked in.
 f1r3lang-ddl = ["rholang/f1r3lang-ddl", "casper/f1r3lang-ddl"]
 schnorr_secp256k1_experimental = [
@@ -18,6 +21,7 @@ schnorr_secp256k1_experimental = [
 doctest = false
 
 [dependencies]
+mimalloc = { version = "=0.1.52", optional = true, default-features = false }
 models = { path = "../models" }
 crypto = { path = "../crypto" }
 rholang = { path = "../rholang" }
