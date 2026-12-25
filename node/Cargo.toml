@@ -6,8 +6,6 @@ publish = false
 
 [features]
 default = ["mimalloc"]
-# mimalloc as the global allocator of the node binary. In the default set.
-# `--no-default-features` gives the system allocator.
 mimalloc = ["dep:mimalloc"]
 # Build the node with the f1r3lang DDL parser linked in.
 f1r3lang-ddl = ["rholang/f1r3lang-ddl", "casper/f1r3lang-ddl"]
