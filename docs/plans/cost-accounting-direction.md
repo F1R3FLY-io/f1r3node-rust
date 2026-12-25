@@ -152,6 +152,13 @@ A future extension or separate decision needs the ledger's required approvals. T
 
 The disposition must keep economic authorization, execution completion, signature authority, replay correctness, and physical work bounds separate. Unresolved items keep named owners and blockers.
 
+## Language integration decisions
+
+Use the [qualification plan](f1r3lang-integration.md) to compare implementations.
+D24 assigns the full charge to each component. D25 assigns a single payment to a joint wallet funded at block start.
+Record the starting balances, signatures, insufficient-funds outcome and settlement for both cases.
+The Casper mapping remains subject to the D-12 disposition. EPIC-028 records that decision separately from build results.
+
 ## Completion gates
 
 - The source record identifies exact sources, owners, authority scope, and revision status.
@@ -172,6 +179,7 @@ R1, the Casper Protocol 7 FIP under review:
 reference:
   purpose: evidence
   repository: https://github.com/F1R3FLY-io/FIPS
+  checkout: ../../../FIPS
   revision: 87e93b3b41a960bdb98c882dde7dd2e4235eb5b8
   path: under-review/2026-11-25-Casper-Protocol-7/2026-11-25-Casper-Protocol-7.md
   url: https://github.com/F1R3FLY-io/FIPS/blob/87e93b3b41a960bdb98c882dde7dd2e4235eb5b8/under-review/2026-11-25-Casper-Protocol-7/2026-11-25-Casper-Protocol-7.md
@@ -183,6 +191,7 @@ R2, f1r3lang Cost Accounting, version 1.0:
 reference:
   purpose: evidence
   repository: https://github.com/F1R3FLY-io/publications
+  checkout: ../../../publications
   revision: 003fd75d885e152915735110a5787dfd643f920c
   path: cost-accounting/f1r3lang-cost-accounting.pdf
   url: https://github.com/F1R3FLY-io/publications/blob/003fd75d885e152915735110a5787dfd643f920c/cost-accounting/f1r3lang-cost-accounting.pdf
@@ -194,6 +203,7 @@ R3, the stall-loop design, revision 2:
 reference:
   purpose: evidence
   repository: https://github.com/F1R3FLY-io/publications
+  checkout: ../../../publications
   revision: 0b3255fc83be09c6210e9902dbfc495366b72115
   path: cost-accounting/stall-loop-design.pdf
   url: https://github.com/F1R3FLY-io/publications/blob/0b3255fc83be09c6210e9902dbfc495366b72115/cost-accounting/stall-loop-design.pdf
@@ -205,6 +215,7 @@ R4, the finalizer response to stall-loop section 5.10.1:
 reference:
   purpose: evidence
   repository: https://github.com/F1R3FLY-io/publications
+  checkout: ../../../publications
   revision: 0b3255fc83be09c6210e9902dbfc495366b72115
   path: cost-accounting/stall-loop-design-5-10-1-response.pdf
   url: https://github.com/F1R3FLY-io/publications/blob/0b3255fc83be09c6210e9902dbfc495366b72115/cost-accounting/stall-loop-design-5-10-1-response.pdf

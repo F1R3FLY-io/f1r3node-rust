@@ -1,10 +1,10 @@
 ---
 doc_type: todos
 version: "1.1"
-last_updated: 2026-10-19
+last_updated: 2026-12-21
 mr_status:
   ready: false
-  target_branch: master
+  target_branch: dev
 ---
 
 # Tasks and Epics
@@ -150,7 +150,7 @@ acceptance:
 
 ## MR/PR Tracking
 
-When all tasks in this file are complete and ready for merge, update the frontmatter:
+Use the applicable PR target in the frontmatter. The historical migration example below targeted `master`.
 
 ```yaml
 mr_status:
@@ -187,7 +187,7 @@ priority: p1
 user_story: US-017
 blocked_by: []
 created_at: 2026-10-14
-updated_at: 2026-12-02
+updated_at: 2026-12-21
 claimed_by: null
 claimed_at: null
 branch: docs/canonical-cost-accounting-resource-auth
@@ -250,6 +250,7 @@ tasks:
     notes:
       - "2026-12-02: f1r3lang 1.0 gives design answers for questions 3 to 6 (D14 to D16, D24, D25, D41, D47, D52, D120, D127). PR #1032 implements seals, payer attribution, and settlement on ca-canary. Delegation (PR #1041 on ca-canary, PR #54 draft on dev) needs its own authority record. The plan question table records the per-question state."
     acceptance:
+      - "The funding table distinguishes component payments from joint payment at block start and cites D24 and D25."
       - "The contract distinguishes deploy, COMM, execution-fragment, and block funding without assuming one is the accepted payment unit."
       - "The signature matrix distinguishes deployer, payer, cosigner, contract owner, proposer, and validator roles, including parties with several roles."
       - "Each signature names its signed object, authorized action, domain, replay protection, and relationship to expenditure or consensus support."
@@ -264,6 +265,7 @@ tasks:
       - "2026-10-18: issue #541 gives current-shard evidence. The play budget cannot stop one long deploy, and a carrier past the parent-depth horizon makes the deploy play again without a charge. Its option A (a recorded effective limit for each deploy) is a candidate truncation boundary (cost-accounting-direction.md, section Evidence from current-shard issues)."
       - "2026-12-02: issues #541, #1050, and #1090 are closed. PR #1081, #1091, #1092, #1094, and #1173 add a phlo cap, nesting and match budgets, size-dependent charges, and search charges on dev. PR #1174 bounds the merge rejection search as validator work. Protocol 7 envelopes and the close do not pay for searches (FX-20 D5 and D6, interim, open until step B6)."
     acceptance:
+      - "The cost model distinguishes static estimates, runtime limits, matching work and seal work. It names each payer and each exemption."
       - "The contract distinguishes completed evaluation, application completion, block validation, finalization, and stored continuations."
       - "Any proposed partial execution states its stopping point, persisted state, resume authority, deterministic replay, and settlement boundary."
       - "Economic authorization and physical bounds are separate. The analysis covers work within each COMM, native calls, storage, replay, and concurrency."
@@ -277,6 +279,7 @@ tasks:
     notes:
       - "2026-12-02: open approvals: ledger mappings of D132 (nested failure), D120 and D127 (stored-code bounds), D24 and D25 (compound seals), D99 and D101 (void blocks, proposer-visible slashability), the multi-wallet mapping that D-12 requires, and the delegation authority of PR #1041. The protocol 7 FIP is under review (FIPS PR #23), not approved."
     acceptance:
+      - "The D-12 disposition records the multi-wallet decision, authority, applicable protocol and unresolved items."
       - "Maintainers choose a D-12 extension or a separate decision for each rule that needs approval."
       - "Each proposed change has an approval, rejection, or deferral with linked proof under the applicable decision process."
       - "Any applicable approved FIP maps explicitly to affected accounting and Casper rules. Later amendments do not silently replace earlier decisions."
@@ -287,6 +290,7 @@ tasks:
     claimed_by: null
     blocked_by: [TASK-028-5]
     acceptance:
+      - "The plan, Casper binding and cost guide agree on adopted rules. They mark candidate behavior and pending decisions separately."
       - "The platform reference, Casper binding, cost model, glossaries, and D-12 follow-up reflect the recorded dispositions."
       - "Canonical links identify where detailed accounting specifications live and distinguish historical evidence from current authority."
       - "Reference checks pass. The change receives a technical review and an English prose review."
@@ -299,6 +303,72 @@ tasks:
 **Decision follow-up:** [D-12 section 10](casper/design/decision-ledger/12-deploy-cost-limits.md#10-provisional-direction-follow-up).
 
 All six tasks remain pending. This record schedules the source reviews instead of performing them now.
+
+### EPIC-036: Language integration qualification
+
+[US-019](UserStories.md#us-019-reproducible-language-qualification) tracks the operator need.
+Use the [qualification plan](plans/f1r3lang-integration.md) for the evidence and ownership of each check.
+EPIC-028 retains the accounting decisions. This epic records results for the applicable builds.
+
+```yaml
+epic_id: EPIC-036
+title: "Language integration qualification"
+status: pending
+priority: p1
+created_at: "2026-12-21"
+claimed_by: null
+claimed_at: null
+user_story: US-019
+user_flow: FLOW-003
+tasks:
+  - id: TASK-036-1
+    title: "Record guard semantics by protocol"
+    status: pending
+    notes: "#1449, #1450, #1451, #1452"
+    acceptance:
+      - "Receive and match fixtures cover captured terms, collections, stack positions and the selected diagnostics."
+      - "Play and replay agree on the expected result and charge. The legacy golden root is unchanged."
+  - id: TASK-036-2
+    title: "Qualify replay and settlement against the recorded decisions"
+    status: pending
+    notes: "#1453, #1459 and EPIC-028"
+    acceptance:
+      - "Validation cases cover both arrival orders and both evaluation outcomes."
+      - "The result table lists deploy cost, payer entries, settlement balances and the root for each fixture."
+      - "Each system operation has an independent result or a tested exemption."
+  - id: TASK-036-3
+    title: "Verify parser adoption, compiler recovery and numeric conformance"
+    status: pending
+    notes: "F1R3FLY-io/rholang-rs#105 and F1R3FLY-io/rholang-rs#106"
+    acceptance:
+      - "The lockfile identifies the qualified parser. A valid request succeeds after each refusal."
+      - "Each applicable entry point restores the previous accounting and theory contexts after normal return and unwinding."
+      - "Recovery checks cover each supported feature setting. A valid request then succeeds on the same worker."
+      - "Direct and theory fixtures agree on supported numeric values and diagnostics with the applicable feature settings."
+  - id: TASK-036-4
+    title: "Qualify the MeTTaIL dependency set"
+    status: pending
+    notes: "#1461"
+    acceptance:
+      - "All eleven checklist rows have results at a single pinned revision or a documented restriction."
+      - "Install, reload, merge and replay agree on supported theories, name claims and diagnostics."
+      - "Carrier fixtures check readback, matching and sort decisions for the selected frontend and backend."
+      - "Equivalent direct, match-bound and let-bound values have the same typed-channel sort decision for both allowed and refused cases."
+  - id: TASK-036-5
+    title: "Separate build, fixture, resource and timing results"
+    status: pending
+    notes: "#1454, #1455, #1456, #1457, #1458, #1460"
+    acceptance:
+      - "Base and candidate records include Clippy, the isolated profile and isolated and parallel test times."
+      - "Allocation measurements preserve the nesting verdict. Two attributed codegen cases retain their original stack limits."
+  - id: TASK-036-6
+    title: "Record the deployment compatibility result"
+    status: pending
+    notes: "PR #1376 and F1R3FLY-io/system-integration#221"
+    acceptance:
+      - "The test shard record identifies the genesis, validator image digests and peer results."
+      - "The Protocol 1 control and Protocol 7 compatibility checks have recorded outcomes."
+```
 
 ### EPIC-030: Verified Soak Segment Cleanup
 
@@ -5513,6 +5583,7 @@ reference:
 ## Epic Dependency Graph
 
 ```text
+EPIC-028 funding decisions ─> EPIC-036 settlement expectations
 PR #390 meeting record + PR #216 candidate ─> EPIC-017 pre-merge plan and baseline
 PR #430 ─> PR #431 ─> PR #432 ─> PR #433 ─> EPIC-017 harness prerequisites
 EPIC-010 / EPIC-012 / EPIC-015 / EPIC-016 ─> EPIC-017 shared evidence and fixtures

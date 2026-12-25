@@ -287,3 +287,13 @@ All binary operations require matching types. None of these work:
 | BigInt | `g_big_int` (bytes) | Big-endian two's complement |
 | BigRat | `g_big_rat` { numerator, denominator } | Both big-endian two's complement bytes |
 | FixedPoint | `g_fixed_point` { unscaled, scale } | unscaled: big-endian two's complement bytes; scale: uint32 |
+
+## Literal conformance
+
+Use the [integration comparison](../plans/f1r3lang-integration.md) to check positive and negative fixed-point literals.
+Test exact scale, zero padding and rejection of excess fractional digits.
+Record the supported scale and work limits for each applicable protocol.
+
+For Float32, Float64 and the default width, test finite values at the representable boundary.
+The proposed rule rejects a finite decimal source that converts to infinity. This decision remains open.
+Check arithmetic and explicit casts separately from literal conversion.
