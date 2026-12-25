@@ -35,6 +35,32 @@ pub enum Ordered {
     NotProvided,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Sum,
+    Subtraction,
+    Multiplication,
+    Division,
+    Modulo,
+    Concatenation,
+    Difference,
+    Interpolation,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Operated {
+    Value(ExprInstance),
+    NotDefined,
+    NotProvided,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Matched {
+    Holds(bool),
+    NotDefined,
+    NotProvided,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Collections {
     #[default]
@@ -54,6 +80,27 @@ pub trait Meter {
         _right: &ExprInstance,
     ) -> Result<Ordered, Stopped> {
         Ok(Ordered::NotProvided)
+    }
+
+    fn concatenates(&mut self) -> Result<bool, Stopped> { Ok(false) }
+
+    fn negated(&mut self, _value: &ExprInstance) -> Result<Operated, Stopped> {
+        Ok(Operated::NotProvided)
+    }
+
+    fn refuses_not_a_number(&self) -> bool { false }
+
+    fn matched(&mut self, _target: &Par, _pattern: &Par) -> Result<Matched, Stopped> {
+        Ok(Matched::NotProvided)
+    }
+
+    fn operated(
+        &mut self,
+        _operation: Operation,
+        _left: &ExprInstance,
+        _right: &ExprInstance,
+    ) -> Result<Operated, Stopped> {
+        Ok(Operated::NotProvided)
     }
 }
 

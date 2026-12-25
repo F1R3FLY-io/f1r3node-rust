@@ -1064,6 +1064,32 @@ async fn a_matches_with_an_ordinary_pattern_compiles_wherever_its_subject_is_bou
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ordinary_pattern_on_a_term_variable_of_an_earlier_receive_is_evaluated() {
+    let sends = "s!(W:E`a`) | t!(W:E`a`)";
+    for (pattern, fires) in [("_", 1), ("5", 0), ("[..._]", 1)] {
+        for receipt in [
+            format!("for ({C} <- s ; {D} <- t where c matches {pattern}) {FIRE}"),
+            format!("for ({C} <- s) {{ for ({D} <- t where c matches {pattern}) {FIRE} }}"),
+        ] {
+            let off = case(&receipt, sends).await;
+            let mut pair = Pair::installed().await;
+            let played = pair
+                .attempt(
+                    &format!("new s : W, t : W, u : W in {{ {receipt} | {sends} }}"),
+                    2,
+                    &[],
+                )
+                .await;
+            let on = (played.errors, pair.fired().await);
+            for (errors, fired) in [off, on] {
+                assert_eq!(fired, fires, "{receipt}");
+                assert_eq!(errors, Vec::<String>::new(), "{receipt}");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn not_a_condition_is_still_the_text_for_a_condition_with_a_part_that_is_none() {
     let sends = "s!(W:E`a`) | t!(W:E`a`)";
     for pattern in [

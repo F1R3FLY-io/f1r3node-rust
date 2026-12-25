@@ -46,6 +46,9 @@ length.
   Bool and String only. A stored guard's verdict must not change under
   replay of an old block. Accepted by the manager on 2026-12-22.
 - **Arithmetic and methods.** See "Run, not fixed".
+  Arithmetic and `++` were ruled on 2026-12-22 and are built on
+  `f1r3lang-ca/G-6-guard-operators`: see
+  [G-6: a guard has the reducer's binary operators](G-6-guard-operators.md).
 
 ## The guard of a `match` case
 

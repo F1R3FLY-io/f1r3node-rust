@@ -536,8 +536,7 @@ impl Engine for NodeEngine<'_> {
             ),
         );
         let substitute = Substitute {
-            cost: CostAccounting::empty_cost(),
-        };
+            cost: CostAccounting::empty_cost(), matches_as_reduced: false };
         let reduct = substitute.substitute(template, 0, &env).ok()?;
         read_value(self.label, &reduct, self.processes)
     }

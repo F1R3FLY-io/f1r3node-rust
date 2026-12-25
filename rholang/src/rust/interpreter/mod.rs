@@ -41,6 +41,7 @@ pub mod metrics_constants;
 pub mod nesting;
 pub mod ollama_service;
 pub mod openai_service;
+pub mod operation;
 pub mod pretty_printer;
 pub mod reduce;
 #[cfg(feature = "f1r3lang-ddl")]

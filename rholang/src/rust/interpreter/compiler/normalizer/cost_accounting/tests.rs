@@ -211,8 +211,7 @@ fn bound_signature_resolves_to_the_actual_unforgeable_name() {
     }]);
     let env = Env::new().put(name.clone());
     let substitute = Substitute {
-        cost: CostManager::new(Cost::create(i64::MAX, "cost-accounting test".to_string())),
-    };
+        cost: CostManager::new(Cost::create(i64::MAX, "cost-accounting test".to_string())), matches_as_reduced: false };
     let resolved = substitute.substitute_no_sort(body, 0, &env).unwrap();
     let signature = resolved.cost_signed_terms[0].signature.as_ref().unwrap();
     let canonical_name = ParSortMatcher::sort_match(&name).term;

@@ -5,13 +5,14 @@ use models::rhoapi::{
 };
 use prost::Message;
 use rho_pure_eval::{
-    Collections, Env as PureEnv, EvalError, Meter, Order, Ordered, Stopped, Work,
+    Collections, Env as PureEnv, EvalError, Matched, Meter, Operated, Operation, Order, Ordered,
+    Stopped, Work,
 };
 use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardVerdict, GuardWork};
 
 use super::accounting::costs::{
     boolean_and_cost, boolean_or_cost, collection_eval_cost, comparison_cost, division_cost,
-    equality_check_cost, modulo_cost, multiplication_cost, string_comparison_cost,
+    equality_check_cost, modulo_cost, multiplication_cost, op_call_cost, string_comparison_cost,
     subtraction_cost, sum_cost, var_eval_cost, Cost,
 };
 use super::accounting::membrane::MembraneMeter;
@@ -19,6 +20,7 @@ use super::accounting::rev_stack::seal::{SealKind, SealRecord};
 use super::accounting::_cost;
 use super::comparison::{self, Comparator};
 use super::errors::InterpreterError;
+use super::operation::{self, Operator};
 use super::storage::charging_rspace::is_reissue;
 use super::accounting::rev_stack::region::signature_owner_among;
 use super::accounting::rev_stack::seal;
@@ -233,9 +235,137 @@ impl Meter for Schedule {
         });
         match compared {
             _ if stopped => Err(Stopped),
+            Ok(_) if operation::not_a_number(left) || operation::not_a_number(right) => {
+                Ok(Ordered::NotDefined)
+            }
             Ok(holds) => Ok(Ordered::Holds(holds)),
             Err(_) => Ok(Ordered::NotDefined),
         }
+    }
+
+    fn refuses_not_a_number(&self) -> bool { self.collections == Collections::Evaluate }
+
+    fn negated(&mut self, value: &ExprInstance) -> Result<Operated, Stopped> {
+        if self.collections == Collections::PassThrough {
+            return Ok(Operated::NotProvided);
+        }
+        let mut stopped = false;
+        let negated = operation::negate(value.clone(), |cost| {
+            let next = self.spent.saturating_add(cost.value);
+            if next > self.budget {
+                stopped = true;
+                return Err(InterpreterError::OutOfPhlogistonsError);
+            }
+            self.spent = next;
+            Ok(())
+        });
+        match negated {
+            _ if stopped => Err(Stopped),
+            Ok(Expr {
+                expr_instance: Some(instance),
+            }) => Ok(Operated::Value(instance)),
+            _ => Ok(Operated::NotDefined),
+        }
+    }
+
+    fn concatenates(&mut self) -> Result<bool, Stopped> {
+        if self.collections == Collections::PassThrough {
+            return Ok(false);
+        }
+        let next = self.spent.saturating_add(op_call_cost().value);
+        if next > self.budget {
+            return Err(Stopped);
+        }
+        self.spent = next;
+        Ok(true)
+    }
+
+    fn operated(
+        &mut self,
+        operation: Operation,
+        left: &ExprInstance,
+        right: &ExprInstance,
+    ) -> Result<Operated, Stopped> {
+        if self.collections == Collections::PassThrough {
+            return Ok(Operated::NotProvided);
+        }
+        let mut stopped = false;
+        let (spent, budget) = (&mut self.spent, self.budget);
+        let value = by_the_reducer(operation, left, right, |cost| {
+            let next = spent.saturating_add(cost.value);
+            if next > budget {
+                stopped = true;
+                return Err(InterpreterError::OutOfPhlogistonsError);
+            }
+            *spent = next;
+            Ok(())
+        });
+        match value {
+            _ if stopped => Err(Stopped),
+            Ok(_) if wraps(operation, left, right) => Ok(Operated::NotDefined),
+            Ok(Expr {
+                expr_instance: Some(instance),
+            }) => Ok(Operated::Value(instance)),
+            _ => Ok(Operated::NotDefined),
+        }
+    }
+
+    fn matched(&mut self, target: &Par, pattern: &Par) -> Result<Matched, Stopped> {
+        if self.collections == Collections::PassThrough {
+            return Ok(Matched::NotProvided);
+        }
+        let available = (self.budget - self.spent).max(0) as usize;
+        let matched = operation::matched(target, pattern.clone(), available);
+        self.spent = self
+            .spent
+            .saturating_add(operation::match_cost(matched.steps).value);
+        if !matched.holds && matched.exhausted {
+            return Err(Stopped);
+        }
+        Ok(Matched::Holds(matched.holds))
+    }
+}
+
+fn wraps(operation: Operation, left: &ExprInstance, right: &ExprInstance) -> bool {
+    operator_of(operation).is_some_and(|operator| operation::wraps(operator, left, right))
+}
+
+fn by_the_reducer<F>(
+    operation: Operation,
+    left: &ExprInstance,
+    right: &ExprInstance,
+    mut charge: F,
+) -> Result<Expr, InterpreterError>
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
+    let (left, right) = (left.clone(), right.clone());
+    match operation {
+        Operation::Difference => operation::difference(left, right, charge),
+        Operation::Interpolation => operation::interpolated(left, right, charge),
+        _ => {
+            let operator = operator_of(operation).ok_or_else(|| {
+                InterpreterError::BugFoundError("an operation with no operator".to_string())
+            })?;
+            match operation::operate(operator, left, right, &mut charge)? {
+                operation::Operated::Value(value) => Ok(value),
+                operation::Operated::ByMethod(left, right) => {
+                    operation::on_collections(operator, left, right, charge)
+                }
+            }
+        }
+    }
+}
+
+fn operator_of(operation: Operation) -> Option<Operator> {
+    match operation {
+        Operation::Sum => Some(Operator::Plus),
+        Operation::Subtraction => Some(Operator::Minus),
+        Operation::Multiplication => Some(Operator::Mult),
+        Operation::Division => Some(Operator::Div),
+        Operation::Modulo => Some(Operator::Mod),
+        Operation::Concatenation => Some(Operator::PlusPlus),
+        Operation::Difference | Operation::Interpolation => None,
     }
 }
 
@@ -252,12 +382,50 @@ impl Meter for CaseGuard {
         left: &ExprInstance,
         right: &ExprInstance,
     ) -> Result<Ordered, Stopped> {
+        if operation::not_a_number(left) || operation::not_a_number(right) {
+            return Ok(Ordered::NotDefined);
+        }
         Ok(
             match comparison::ordered(comparator_of(order), left, right, |_| Ok(())) {
                 Ok(holds) => Ordered::Holds(holds),
                 Err(_) => Ordered::NotDefined,
             },
         )
+    }
+
+    fn refuses_not_a_number(&self) -> bool { true }
+
+    fn negated(&mut self, value: &ExprInstance) -> Result<Operated, Stopped> {
+        Ok(match operation::negate(value.clone(), |_| Ok(())) {
+            Ok(Expr {
+                expr_instance: Some(instance),
+            }) => Operated::Value(instance),
+            _ => Operated::NotDefined,
+        })
+    }
+
+    fn concatenates(&mut self) -> Result<bool, Stopped> { Ok(true) }
+
+    fn operated(
+        &mut self,
+        operation: Operation,
+        left: &ExprInstance,
+        right: &ExprInstance,
+    ) -> Result<Operated, Stopped> {
+        if wraps(operation, left, right) {
+            return Ok(Operated::NotDefined);
+        }
+        Ok(match by_the_reducer(operation, left, right, |_| Ok(())) {
+            Ok(Expr {
+                expr_instance: Some(instance),
+            }) => Operated::Value(instance),
+            _ => Operated::NotDefined,
+        })
+    }
+
+    fn matched(&mut self, target: &Par, pattern: &Par) -> Result<Matched, Stopped> {
+        let matched = operation::matched(target, pattern.clone(), usize::MAX);
+        Ok(Matched::Holds(matched.holds))
     }
 }
 
@@ -429,7 +597,9 @@ pub fn charge_on(
 }
 
 pub fn charges(continuation: &TaggedContinuation) -> bool {
-    continuation.guard_collections && of_continuation(continuation).is_some()
+    continuation.guard_collections
+        && continuation.seal.is_some()
+        && of_continuation(continuation).is_some()
 }
 
 pub fn work(

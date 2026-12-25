@@ -1779,7 +1779,7 @@ async fn setup_reducer(
         mergeable_tags,
         cost: cost.clone(),
         theory_installs: Arc::default(),
-        substitute: Substitute { cost: cost.clone() },
+        substitute: Substitute { cost: cost.clone(), matches_as_reduced: false },
         single_term_evaluations: Arc::new(AtomicU64::new(0)),
         yielded_single_term_evaluations: Arc::new(AtomicU64::new(0)),
         spawned_eval_tasks: Arc::new(AtomicU64::new(0)),

@@ -134,7 +134,9 @@ fn env(extra: &[(&str, Par)]) -> HashMap<String, Par> {
 }
 
 impl Pair {
-    async fn new() -> Pair {
+    async fn new() -> Pair { Pair::recording(true).await }
+
+    async fn recording(recorded: bool) -> Pair {
         let mut kvm = InMemoryStoreManager::new();
         let stores = kvm.r_space_stores().await.unwrap();
         let (space, _) =
@@ -158,8 +160,8 @@ impl Pair {
         )
         .await
         .expect("the replay runtime starts");
-        play.set_seal_records(true);
-        replay.set_seal_records(true);
+        play.set_seal_records(recorded);
+        replay.set_seal_records(recorded);
         let mut pair = Pair {
             play: Side { runtime: play },
             replay: Side { runtime: replay },
@@ -182,6 +184,7 @@ impl Pair {
         self.play
             .prepare(seed, MembraneMeter::play(limit(funds)))
             .await;
+        self.play.runtime.cost.charge_storage_left_in_space();
         let result = self
             .play
             .runtime
@@ -213,6 +216,7 @@ impl Pair {
         self.replay
             .prepare(seed, MembraneMeter::replay(limit(funds)))
             .await;
+        self.replay.runtime.cost.charge_storage_left_in_space();
         let result = replay_charged(
             &mut self.replay.runtime,
             log,
@@ -676,9 +680,6 @@ async fn equality_in_a_guard_gives_the_reducers_verdict_for_each_of_the_fifteen_
     }
 }
 
-const NAN64: &str = "(0.0f64 / 0.0f64)";
-const NAN32: &str = "(0.0f32 / 0.0f32)";
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn equality_in_a_guard_gives_the_reducers_verdict_for_two_scales_two_kinds_signed_zero_and_not_a_number(
 ) {
@@ -692,9 +693,6 @@ async fn equality_in_a_guard_gives_the_reducers_verdict_for_two_scales_two_kinds
         ("-0.0f64", "0.0f64", false),
         ("0.0f64", "0.0f64", true),
         ("-0.0f32", "0.0f32", false),
-        (NAN64, NAN64, false),
-        (NAN64, "1.0f64", false),
-        (NAN32, NAN32, false),
         ("[1, 2]", "[1, 2]", true),
         ("[1.5p1]", "[1.50p2]", false),
     ];
@@ -787,39 +785,712 @@ async fn today(sort: &str, carrier: &str, value: &str, guard: &str) -> Today {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn td_52_today_arithmetic_in_a_guard_is_done_on_int_only() {
-    for guard in ["a + 1 > 3", "a - 1 < 3"] {
-        let int = today("Int", "i64", "3", guard).await;
-        assert!(int.fired, "{guard}");
-        assert_eq!(int.charges, vec![(17, false)], "{guard}");
-    }
-    for (sort, carrier, value, guard) in [
-        ("Int32", "i32", "3i32", "a + 1i32 > 3i32"),
-        ("Int32", "i32", "3i32", "a * 2i32 > 3i32"),
-        ("Int32", "i32", "3i32", "a + 1i32 == 4i32"),
-        ("BigInt", "BigInt", "3n", "a + 1n > 3n"),
-        ("BigInt", "BigInt", "3n", "a * 2n > 3n"),
-        ("Float64", "f64", "1.5f64", "a + 1.0f64 > 2.0f64"),
-        ("Float64", "f64", "1.5f64", "a / 2.0f64 < 1.0f64"),
+async fn arithmetic_in_a_guard_on_a_typed_channel_is_done_on_the_kind_of_the_hole() {
+    for (sort, carrier, value, guard, charge) in [
+        ("Int", "i64", "3", "a + 1 > 3", 17),
+        ("Int", "i64", "3", "a - 1 < 3", 17),
+        ("Int32", "i32", "3i32", "a + 1i32 > 3i32", 17),
+        ("Int32", "i32", "3i32", "a * 2i32 > 3i32", 23),
+        ("Int32", "i32", "3i32", "a + 1i32 == 4i32", 29),
+        ("BigInt", "BigInt", "3n", "a + 1n > 3n", 17),
+        ("BigInt", "BigInt", "3n", "a * 2n > 3n", 23),
+        ("Float64", "f64", "1.5f64", "a + 1.0f64 > 2.0f64", 17),
+        ("Float64", "f64", "1.5f64", "a / 2.0f64 < 1.0f64", 23),
     ] {
-        let other = today(sort, carrier, value, guard).await;
-        assert!(!other.fired, "{sort}, {guard}: true in the reducer, does not hold in a guard today");
-        assert_eq!(other.charges, vec![(11, false)], "{sort}, {guard}");
+        let done = today(sort, carrier, value, guard).await;
+        assert!(done.fired, "{sort}, {guard}");
+        assert_eq!(done.charges, vec![(charge, false)], "{sort}, {guard}");
+    }
+}
+
+struct Operated {
+    fired: bool,
+    charge: i64,
+}
+
+async fn operated(pair: &mut Pair, send: &str, guard: &str, seed: u8) -> Operated {
+    let before = pair.fired().await;
+    let source = format!(
+        "new ch in {{ for (@a, @b, @r <- ch where {guard}) {{ @\"{FIRED}\"!(true) }} | ch!({send}) }}"
+    );
+    let played = pair.attempt(&source, seed, &[]).await;
+    assert!(played.errors.is_empty(), "{send}, {guard}: {:?}", played.errors);
+    assert_eq!(played.charges.len(), 1, "{send}, {guard}: {:?}", played.charges);
+    assert!(!played.charges[0].starved, "{send}, {guard}");
+    Operated {
+        fired: pair.fired().await == before + 1,
+        charge: played.charges[0].phlo,
+    }
+}
+
+const OPERATORS: [&str; 5] = ["+", "-", "*", "/", "%"];
+
+const NUMERIC: [(&str, &str, &str, [i64; 5]); 11] = [
+    ("Int", "7", "2", [48, 48, 54, 54, 54]),
+    ("Int32", "7i32", "2i32", [51, 51, 57, 57, 57]),
+    ("UInt8", "7u8", "2u8", [51, 51, 57, 57, 57]),
+    ("UInt16", "7u16", "2u16", [51, 51, 57, 57, 57]),
+    ("UInt32", "7u32", "2u32", [51, 51, 57, 57, 57]),
+    ("UInt64", "7u64", "2u64", [51, 51, 57, 57, 57]),
+    ("BigInt", "7n", "2n", [54, 54, 60, 60, 60]),
+    ("BigRat", "7r", "2r", [71, 71, 75, 75, 66]),
+    ("FixedPoint", "7.00p2", "2.00p2", [69, 69, 75, 75, 72]),
+    ("Float64", "7.0f64", "2.0f64", [72, 72, 78, 78, 22]),
+    ("Float32", "7.0f32", "2.0f32", [60, 60, 66, 66, 22]),
+];
+
+fn defined(kind: &str, operator: &str) -> bool { !(operator == "%" && kind.starts_with("Float")) }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guard_does_arithmetic_on_every_numeric_kind_and_gives_what_the_reducer_gives() {
+    let mut moved = Vec::new();
+    for (kind, left, right, charges) in NUMERIC {
+        let mut pair = Pair::new().await;
+        let mut seed = 1u8;
+        let mut found = [0i64; 5];
+        for (index, operator) in OPERATORS.into_iter().enumerate() {
+            let by_reducer = if defined(kind, operator) {
+                format!("{left}, {right}, {left} {operator} {right}")
+            } else {
+                format!("{left}, {right}, {left}")
+            };
+            seed += 2;
+            let same = operated(&mut pair, &by_reducer, &format!("(a {operator} b) == r"), seed).await;
+            let other = operated(&mut pair, &by_reducer, &format!("(a {operator} b) != r"), seed + 1).await;
+            assert_eq!(same.fired, defined(kind, operator), "{kind}: {left} {operator} {right}");
+            assert!(!other.fired, "{kind}: {left} {operator} {right}, not equal");
+            assert_eq!(same.charge, other.charge, "{kind}: {left} {operator} {right}");
+            found[index] = same.charge;
+        }
+        println!("ARITHMETIC {kind}: {found:?}");
+        if found != charges {
+            moved.push(format!("{kind}: {found:?}"));
+        }
+    }
+    assert!(moved.is_empty(), "{moved:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_error_in_an_operation_stops_the_whole_guard_and_what_was_done_is_charged() {
+    for (send, guard, fires, charge) in [
+        ("1.25p2, 1.5p1, 0", "(a + b) == (a + b)", false, 22),
+        ("1.25p2, 1.5p1, 0", "(a * b) == (a * b) or true", false, 22),
+        ("7, 0, 0", "(a / b) == a", false, 31),
+        ("7, 0, 0", "(a / b) == a or true", false, 31),
+        ("7, 0, 0", "true or (a / b) == a", false, 31),
+        ("7i32, 0i32, 0", "(a % b) == a or true", false, 31),
+        ("7n, 0n, 0", "(a / b) == a or true", false, 31),
+        ("7.0f64, 0.0f64, 0", "(a / b) > a", true, 45),
+        ("7.0f64, 2.0f64, 0", "(a % b) == a or true", false, 22),
+        ("3, 5i32, 0", "(a + b) == (a + b) or true", false, 22),
+        ("3u8, 5u16, 0", "(a * b) == (a * b) or true", false, 22),
+        ("3n, 5, 0", "(a - b) == (a - b) or true", false, 22),
+        ("\"ab\", 5, 0", "(a + b) == (a + b) or true", false, 22),
+        ("9223372036854775807, 2, 0", "(a * b) > r or true", false, 31),
+        ("200u8, 2u8, 0", "(a * b) == (a * b) or true", false, 31),
+    ] {
+        let mut pair = Pair::new().await;
+        let done = operated(&mut pair, send, guard, 2).await;
+        assert_eq!(done.fired, fires, "{send}, {guard}");
+        assert_eq!(done.charge, charge, "{send}, {guard}");
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn td_52_today_a_method_call_in_a_guard_does_not_evaluate() {
-    let alone = today("Int", "i64", "3", "\"ab\".hexToBytes() == \"ab\".hexToBytes()").await;
-    assert!(!alone.fired, "true in the reducer, does not hold in a guard today");
-    assert_eq!(alone.charges, vec![(0, false)]);
-    let after = today(
-        "Int",
-        "i64",
-        "3",
+async fn a_guard_concatenates_lists_strings_and_byte_arrays_and_nothing_else() {
+    for (send, guard, fires, charge) in [
+        ("[1], [2, 3], [1, 2, 3]", "(a ++ b) == r", true, 173),
+        ("[1], [2, 3], [1, 2, 3]", "(a ++ b) != r", false, 173),
+        ("[], [], []", "(a ++ b) == r", true, 58),
+        ("[1], [2], [1, 2, 1]", "(a ++ b ++ a) == r", true, 196),
+        ("[1], [2], [1, 2, 1]", "(a ++ (b ++ a)) == r", true, 195),
+        ("[[1]], [[2]], [[1], [2]]", "(a ++ b) == r", true, 217),
+        ("\"ab\", \"cd\", \"abcd\"", "(a ++ b) == r", true, 71),
+        ("\"ab\", \"cd\", \"abcd\"", "(a ++ b) != r", false, 71),
+        ("\"ab\", \"cd\", \"abcdab\"", "(a ++ b ++ a) == r", true, 104),
+        ("\"ab\".hexToBytes(), \"cd\".hexToBytes(), \"abcd\".hexToBytes()", "(a ++ b) == r", true, 66),
+        ("[1], \"cd\", 0", "(a ++ b) == (a ++ b) or true", false, 42),
+        ("\"cd\", [1], 0", "(a ++ b) == (a ++ b) or true", false, 42),
+        ("1, 2, 0", "(a ++ b) == (a ++ b) or true", false, 32),
+        ("(1, 2), (3, 4), 0", "(a ++ b) == (a ++ b) or true", false, 72),
+    ] {
+        let mut pair = Pair::new().await;
+        let done = operated(&mut pair, send, guard, 2).await;
+        assert_eq!(done.fired, fires, "{send}, {guard}");
+        assert_eq!(done.charge, charge, "{send}, {guard}");
+    }
+}
+
+const ON_COLLECTIONS: [(&str, &str, bool, i64); 22] = [
+    ("Set(1), 2, Set(1, 2)", "(a + b) == r", true, 127),
+    ("Set(1), 3, Set(1, 2)", "(a + b) == r", false, 127),
+    ("Set(1, 2), 2, Set(1)", "(a - b) == r", true, 109),
+    ("Set(1, 2), 1, Set(1)", "(a - b) == r", false, 109),
+    ("{1: 2, 3: 4}, 3, {1: 2}", "(a - b) == r", true, 164),
+    ("{1: 2, 3: 4}, 1, {1: 2}", "(a - b) == r", false, 164),
+    ("Set(1), Set(2), Set(1, 2)", "(a ++ b) == r", true, 137),
+    ("Set(1), Set(3), Set(1, 2)", "(a ++ b) == r", false, 137),
+    ("{1: 2}, {3: 4}, {1: 2, 3: 4}", "(a ++ b) == r", true, 226),
+    ("{1: 2}, {3: 5}, {1: 2, 3: 4}", "(a ++ b) == r", false, 226),
+    ("Set(1, 2), Set(2), Set(1)", "(a -- b) == r", true, 129),
+    ("Set(1, 2), Set(1), Set(1)", "(a -- b) == r", false, 129),
+    ("[1], Set(1), Set()", "(a -- b) == r or true", false, 62),
+    ("Set(1), [1], Set()", "(a -- b) == r or true", false, 62),
+    ("\"${x}\", {\"x\": 1}, \"1\"", "(a %% b) == r", true, 92),
+    ("\"${x}\", {\"x\": 2}, \"1\"", "(a %% b) == r", false, 92),
+    ("\"${x}\", {\"x\": [1]}, \"1\"", "(a %% b) == r or true", false, 72),
+    ("\"${x}\", [1], \"1\"", "(a %% b) == r or true", false, 52),
+    ("[1, 2], 0, 0", "a matches [_, _]", true, 45),
+    ("[1, 2, 3], 0, 0", "a matches [_, _]", false, 55),
+    ("5, 0, 0", "a matches 5", true, 21),
+    ("1, 0, 0", "a matches _", true, 22),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guard_computes_the_builtin_operators_on_collections_and_matches() {
+    for (send, guard, fires, charge) in ON_COLLECTIONS {
+        let mut pair = Pair::new().await;
+        let done = operated(&mut pair, send, guard, 2).await;
+        assert_eq!(done.fired, fires, "{send}, {guard}");
+        assert_eq!(done.charge, charge, "{send}, {guard}");
+    }
+}
+
+async fn a_case_on_three(send: &str, guard: &str) -> Decided {
+    let mut pair = Pair::new().await;
+    let source = format!(
+        "match ({send}) {{ (a, b, r) where {guard} => {{ @\"{FIRED}\"!(true) }} _ => {{ @\"{NOT_TAKEN}\"!(true) }} }}"
+    );
+    let decided = decided(&mut pair, &source).await;
+    assert!(decided.errors.is_empty(), "{send}, {guard}: {:?}", decided.errors);
+    decided
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_guard_of_a_match_case_does_arithmetic_on_every_numeric_kind() {
+    for (kind, left, right, _) in NUMERIC {
+        for operator in OPERATORS {
+            let by_reducer = if defined(kind, operator) {
+                format!("{left}, {right}, {left} {operator} {right}")
+            } else {
+                format!("{left}, {right}, {left}")
+            };
+            let taken = usize::from(defined(kind, operator));
+            let same = a_case_on_three(&by_reducer, &format!("(a {operator} b) == r")).await;
+            assert_eq!((same.taken, same.not_taken), (taken, 1 - taken), "{kind}: {left} {operator} {right}");
+            let other = a_case_on_three(&by_reducer, &format!("(a {operator} b) != r")).await;
+            assert_eq!((other.taken, other.not_taken), (0, 1), "{kind}: {left} {operator} {right}, not equal");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_guard_of_a_match_case_concatenates_and_an_error_stops_it() {
+    for (send, guard, taken) in [
+        ("[1], [2, 3], [1, 2, 3]", "(a ++ b) == r", true),
+        ("[1], [2, 3], [1, 2, 4]", "(a ++ b) == r", false),
+        ("[1], [2], [1, 2, 1]", "(a ++ b ++ a) == r", true),
+        ("\"ab\", \"cd\", \"abcd\"", "(a ++ b) == r", true),
+        ("\"ab\", \"cd\", \"abcX\"", "(a ++ b) == r", false),
+        ("[1], \"cd\", 0", "(a ++ b) == (a ++ b) or true", false),
+        ("Set(1), Set(2), Set(1, 2)", "(a ++ b) == r", true),
+        ("Set(1), Set(3), Set(1, 2)", "(a ++ b) == r", false),
+        ("Set(1, 2), Set(2), Set(1)", "(a -- b) == r", true),
+        ("[1, 2], 0, 0", "a matches [_, _]", true),
+        ("[1, 2, 3], 0, 0", "a matches [_, _]", false),
+        ("1.25p2, 1.5p1, 0", "(a + b) == (a + b) or true", false),
+        ("7, 0, 0", "(a / b) == a or true", false),
+        ("3, 5i32, 0", "(a + b) == (a + b) or true", false),
+        ("9223372036854775807, 1, 0", "(a + b) < r", false),
+        ("9223372036854775807, 1, 0", "not ((a + b) < r)", false),
+        ("200u8, 100u8, 44u8", "(a + b) == r", false),
+        ("7, 0, -7", "(-a) == r", true),
+        ("7.5f32, 0, -7.5f32", "(-a) == r", true),
+        ("7u8, 0, 7u8", "(-a) == r or true", false),
+        ("0.0f64 / 0.0f64, 1.5f64, 0", "a < b", false),
+        ("0.0f64 / 0.0f64, 1.5f64, 0", "not (a < b)", false),
+        ("0.0f64 / 0.0f64, 1.5f64, 0", "a != b", false),
+        ("0.0f64 / 0.0f64, 1.5f64, 0", "not (a == b)", false),
+        ("2.5f64, 1.5f64, 0", "not (a < b)", true),
+    ] {
+        let decided = a_case_on_three(send, guard).await;
+        assert_eq!(
+            (decided.taken, decided.not_taken),
+            (usize::from(taken), usize::from(!taken)),
+            "{send}, {guard}"
+        );
+    }
+    let source = "match (([1], [2]), [3, 4], [1, 2, 3, 4]) { ((a, b), coll, targetColl) \
+                  where (a ++ b ++ coll) == targetColl => { @\"guard-fired\"!(true) } \
+                  _ => { @\"case-not-taken\"!(true) } }";
+    let mut pair = Pair::new().await;
+    let example = decided(&mut pair, source).await;
+    assert_eq!((example.taken, example.not_taken), (1, 0), "{source}");
+}
+
+async fn refused(source: &str) -> String {
+    let mut pair = Pair::new().await;
+    let played = pair.attempt(source, 2, &[]).await;
+    assert_eq!(played.errors.len(), 1, "{source}: {:?}", played.errors);
+    assert_eq!(pair.fired().await, 0, "{source}");
+    assert!(played.charges.is_empty(), "{source}: {:?}", played.charges);
+    played.errors[0].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_method_call_in_a_guard_is_refused_at_compile() {
+    for guard in [
+        "\"ab\".hexToBytes() == \"ab\".hexToBytes()",
         "a == 3 and \"ab\".hexToBytes() == \"ab\".hexToBytes()",
+        "a == \"ab\".hexToBytes()",
+    ] {
+        let error = refused(&one_received("3", guard)).await;
+        assert!(
+            error.contains("a guard cannot evaluate the method `hexToBytes`"),
+            "{guard}: {error}"
+        );
+    }
+}
+
+const BOUND_OUTSIDE: [(&str, bool); 2] = [("\"ab\".hexToBytes()", true), ("\"cd\".hexToBytes()", false)];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_byte_array_bound_outside_the_receive_is_compared_in_the_guard() {
+    for (sent, holds) in BOUND_OUTSIDE {
+        let source = format!(
+            "new ch in {{ ch!({sent}) | \
+             match \"ab\".hexToBytes() {{ k => for (@x <- ch where x == k) {{ @\"{FIRED}\"!(true) }} }} }}"
+        );
+        let compared = alone(&source).await;
+        assert_eq!(compared.fired, holds, "sent {sent}");
+        assert_eq!(compared.charges, vec![(29, false)], "sent {sent}");
+    }
+}
+
+async fn alone(source: &str) -> Today {
+    let mut pair = Pair::new().await;
+    let played = pair.step(source, 2, &[]).await;
+    Today {
+        fired: pair.fired().await == 1,
+        charges: played
+            .charges
+            .iter()
+            .map(|charge| (charge.phlo, charge.starved))
+            .collect(),
+    }
+}
+
+fn the_example(guard: &str, a: &str, b: &str, coll: &str, target: &str) -> String {
+    format!(
+        "match {target} {{ targetColl => new chan in {{ \
+         for (@((a, b), coll) <- chan where {guard}) {{ @\"{FIRED}\"!(true) }} | \
+         chan!((({a}, {b}), {coll})) }} }}"
     )
-    .await;
-    assert!(!after.fired);
-    assert_eq!(after.charges, vec![(23, false)]);
+}
+
+const THE_EXAMPLE_ON_LISTS_TRUE: &str = r#"
+match [1, 2, 3, 4] { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+    chan!((([1], [2]), [3, 4]))
+  }
+}"#;
+
+const THE_EXAMPLE_ON_LISTS_FALSE: &str = r#"
+match [1, 2, 3, 5] { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+    chan!((([1], [2]), [3, 4]))
+  }
+}"#;
+
+const THE_EXAMPLE_ON_STRINGS_TRUE: &str = r#"
+match "abcdef" { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+    chan!((("ab", "cd"), "ef"))
+  }
+}"#;
+
+const THE_EXAMPLE_ON_STRINGS_FALSE: &str = r#"
+match "abcdeX" { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+    chan!((("ab", "cd"), "ef"))
+  }
+}"#;
+
+const THE_EXAMPLE_IN_THE_BODY_ON_LISTS_TRUE: &str = r#"
+match [1, 2, 3, 4] { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan) { if ((a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } } |
+    chan!((([1], [2]), [3, 4]))
+  }
+}"#;
+
+const THE_EXAMPLE_IN_THE_BODY_ON_STRINGS_TRUE: &str = r#"
+match "abcdef" { targetColl =>
+  new chan in {
+    for (@((a, b), coll) <- chan) { if ((a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } } |
+    chan!((("ab", "cd"), "ef"))
+  }
+}"#;
+
+const THE_EXAMPLE_ON_LISTS: i64 = 223;
+const THE_EXAMPLE_ON_STRINGS: i64 = 93;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_example_fires_when_the_equality_is_true_and_does_not_when_it_is_false() {
+    for (source, fires, charge) in [
+        (THE_EXAMPLE_ON_LISTS_TRUE, true, THE_EXAMPLE_ON_LISTS),
+        (THE_EXAMPLE_ON_LISTS_FALSE, false, THE_EXAMPLE_ON_LISTS),
+        (THE_EXAMPLE_ON_STRINGS_TRUE, true, THE_EXAMPLE_ON_STRINGS),
+        (THE_EXAMPLE_ON_STRINGS_FALSE, false, THE_EXAMPLE_ON_STRINGS),
+    ] {
+        let example = alone(source).await;
+        assert_eq!(example.fired, fires, "{source}");
+        assert_eq!(example.charges, vec![(charge, false)], "{source}");
+    }
+    for source in [
+        THE_EXAMPLE_IN_THE_BODY_ON_LISTS_TRUE,
+        THE_EXAMPLE_IN_THE_BODY_ON_STRINGS_TRUE,
+    ] {
+        assert!(alone(source).await.fired, "the reducer: {source}");
+    }
+}
+
+const THE_EXAMPLE_WAITS_ON_LISTS: &str = r#"
+match [1, 2, 3, 4] { targetColl =>
+  for (@((a, b), coll) <- @"chan" where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+  @"chan"!((([1], [2]), [3, 5]))
+}"#;
+
+const THE_EXAMPLE_WAITS_ON_STRINGS: &str = r#"
+match "abcdef" { targetColl =>
+  for (@((a, b), coll) <- @"chan" where (a ++ b ++ coll) == targetColl) { @"guard-fired"!(true) } |
+  @"chan"!((("ab", "cd"), "eX"))
+}"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_receive_of_the_example_stays_when_the_equality_is_false_and_fires_on_a_later_send() {
+    for (waits, later) in [
+        (THE_EXAMPLE_WAITS_ON_LISTS, r#"@"chan"!((([1], [2]), [3, 4]))"#),
+        (THE_EXAMPLE_WAITS_ON_STRINGS, r#"@"chan"!((("ab", "cd"), "ef"))"#),
+    ] {
+        let mut pair = Pair::new().await;
+        pair.step(waits, 2, &[]).await;
+        assert_eq!(pair.fired().await, 0, "{waits}");
+        pair.step(later, 3, &[]).await;
+        assert_eq!(pair.fired().await, 1, "{later}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_parts_of_the_example_hold_with_concatenation_and_without_it() {
+    for (guard, a, b, coll, target, fires, charge) in [
+        ("a == targetColl", "[1]", "[2]", "[3]", "[1]", true, 64),
+        ("a == targetColl", "[1]", "[2]", "[3]", "[9]", false, 64),
+        ("coll == [3]", "[1]", "[2]", "[3]", "0", true, 64),
+        ("(a ++ b ++ coll) == [1, 2, 3]", "[1]", "[2]", "[3]", "0", true, 185),
+        ("(a ++ b ++ coll) == [1, 2, 4]", "[1]", "[2]", "[3]", "0", false, 185),
+        ("(a ++ b) == [1, 2]", "[1]", "[2]", "[3]", "0", true, 124),
+        ("(a ++ (b ++ coll)) == [1, 2, 3]", "[1]", "[2]", "[3]", "0", true, 184),
+        ("(a ++ b ++ coll) == \"abc\"", "\"a\"", "\"b\"", "\"c\"", "0", true, 79),
+        ("(a ++ b ++ coll) == \"abc\"", "\"a\"", "[2]", "\"c\"", "0", false, 52),
+    ] {
+        let part = alone(&the_example(guard, a, b, coll, target)).await;
+        assert_eq!(part.fired, fires, "{guard}, target {target}");
+        assert_eq!(part.charges, vec![(charge, false)], "{guard}, target {target}");
+    }
+}
+
+fn two_received(left: &str, right: &str, guard: &str) -> String {
+    format!(
+        "new ch in {{ for (@a, @b <- ch where {guard}) {{ @\"{FIRED}\"!(true) }} | ch!({left}, {right}) }}"
+    )
+}
+
+fn one_received(value: &str, guard: &str) -> String {
+    format!("new ch in {{ for (@a <- ch where {guard}) {{ @\"{FIRED}\"!(true) }} | ch!({value}) }}")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_collections_of_one_kind_are_equal_or_not_in_a_guard() {
+    for (kind, value, same, other, two_bound, against_written) in [
+        ("lists", "[1, 2]", "[1, 2]", "[2, 1]", 113, 102),
+        ("sets", "Set(1, 2)", "Set(2, 1)", "Set(1, 3)", 113, 102),
+        ("maps", "{\"k\": 1, \"j\": 2}", "{\"j\": 2, \"k\": 1}", "{\"k\": 1, \"j\": 3}", 209, 197),
+        ("tuples", "(1, 2)", "(1, 2)", "(2, 1)", 113, 102),
+    ] {
+        for (source, fires, charge) in [
+            (two_received(value, same, "a == b"), true, two_bound),
+            (two_received(value, other, "a == b"), false, two_bound),
+            (two_received(value, other, "a != b"), true, two_bound),
+            (two_received(value, same, "a != b"), false, two_bound),
+            (one_received(value, &format!("a == {same}")), true, against_written),
+            (one_received(value, &format!("a == {other}")), false, against_written),
+        ] {
+            let equality = alone(&source).await;
+            assert_eq!(equality.fired, fires, "{kind}: {source}");
+            assert_eq!(equality.charges, vec![(charge, false)], "{kind}: {source}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_method_call_on_a_collection_in_a_guard_is_refused_at_compile() {
+    for (value, guard, method) in [
+        ("[1, 2]", "a.length() == 2", "length"),
+        ("[1, 2]", "a.nth(0) == 1", "nth"),
+        ("[1, 2, 3]", "a.slice(0, 2) == [1, 2]", "slice"),
+        ("Set(1, 2)", "a.contains(1)", "contains"),
+        ("Set(1, 2)", "a.size() == 2", "size"),
+        ("Set(1, 2)", "a.union(Set(3)) == Set(1, 2, 3)", "union"),
+        ("{\"k\": 1}", "a.get(\"k\") == 1", "get"),
+        ("{\"k\": 1}", "a.contains(\"k\")", "contains"),
+        ("{\"k\": 1}", "a.size() == 1", "size"),
+        ("(1, 2)", "a.nth(0) == 1", "nth"),
+        ("\"abc\"", "a.length() == 3", "length"),
+        ("[1, 2]", "(a ++ [3]).length() == 3", "length"),
+    ] {
+        let error = refused(&one_received(value, guard)).await;
+        assert!(
+            error.contains(&format!("a guard cannot evaluate the method `{method}`")),
+            "{guard}: {error}"
+        );
+    }
+}
+
+const FIXED_WIDTH_OVERFLOWS: [(&str, &str, &str, bool); 20] = [
+    ("Int", "9223372036854775807, 1", "a + b", true),
+    ("Int", "-9223372036854775807, 2", "a - b", true),
+    ("Int", "9223372036854775807, 2", "a * b", false),
+    ("Int", "-9223372036854775807 - 1, -1", "a / b", false),
+    ("Int", "-9223372036854775807 - 1, 0", "-a", false),
+    ("Int32", "2147483647i32, 1i32", "a + b", true),
+    ("Int32", "-2147483647i32, 2i32", "a - b", true),
+    ("Int32", "2147483647i32, 2i32", "a * b", false),
+    ("Int32", "-2147483647i32 - 1i32, 0", "-a", false),
+    ("UInt8", "200u8, 100u8", "a + b", true),
+    ("UInt8", "7u8, 8u8", "a - b", true),
+    ("UInt8", "200u8, 2u8", "a * b", false),
+    ("UInt16", "65535u16, 1u16", "a + b", true),
+    ("UInt16", "0u16, 1u16", "a - b", true),
+    ("UInt32", "4294967295u32, 1u32", "a + b", true),
+    ("UInt32", "0u32, 1u32", "a - b", true),
+    ("UInt32", "4294967295u32, 2u32", "a * b", false),
+    ("UInt64", "18446744073709551615u64, 1u64", "a + b", true),
+    ("UInt64", "0u64, 1u64", "a - b", true),
+    ("UInt64", "18446744073709551615u64, 2u64", "a * b", false),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_integer_overflow_stops_the_whole_guard_also_under_not_and_the_body_still_wraps() {
+    let mut charges = Vec::new();
+    for (kind, operands, operation, wraps_in_a_body) in FIXED_WIDTH_OVERFLOWS {
+        let in_a_body = operation.replace('a', "A").replace('b', "B");
+        let (left, right) = operands.split_once(", ").expect("two operands");
+        let in_a_body = in_a_body
+            .replace('A', &format!("({left})"))
+            .replace('B', &format!("({right})"));
+        let send = if wraps_in_a_body {
+            format!("{operands}, {in_a_body}")
+        } else {
+            format!("{operands}, 0")
+        };
+        let mut pair = Pair::new().await;
+        if wraps_in_a_body {
+            assert_eq!(
+                reduced(&mut pair, &format!("({in_a_body}) == ({in_a_body})"), 2).await,
+                Some(true),
+                "{kind}: the body wraps on {in_a_body}"
+            );
+        } else {
+            assert_eq!(
+                reduced(&mut pair, &format!("({in_a_body}) == ({in_a_body})"), 2).await,
+                None,
+                "{kind}: the body refuses {in_a_body}"
+            );
+        }
+        let mut row = Vec::new();
+        for (seed, guard) in [
+            format!("({operation}) == r"),
+            format!("({operation}) != r"),
+            format!("not (({operation}) == r)"),
+            format!("not (({operation}) != r)"),
+            format!("({operation}) == r or true"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let done = operated(&mut pair, &send, &guard, 3 + seed as u8).await;
+            assert!(!done.fired, "{kind}, {operands}: {guard}");
+            row.push(done.charge);
+        }
+        charges.push(row);
+    }
+    let pinned: Vec<Vec<i64>> = FIXED_WIDTH_OVERFLOW_CHARGES
+        .iter()
+        .map(|charge| vec![*charge; 5])
+        .collect();
+    assert_eq!(charges, pinned);
+}
+
+const FIXED_WIDTH_OVERFLOW_CHARGES: [i64; 20] = [
+    25, 25, 31, 31, 11, 25, 25, 31, 11, 25,
+    25, 31, 25, 25, 25, 25, 31, 25, 25, 31,
+];
+
+const NEGATED: [(&str, &str, i64); 7] = [
+    ("Int", "7", 34),
+    ("Int32", "7i32", 64),
+    ("BigInt", "7n", 41),
+    ("BigRat", "7r / 3r", 56),
+    ("FixedPoint", "7.25p2", 57),
+    ("Float64", "7.5f64", 58),
+    ("Float32", "7.5f32", 46),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guard_negates_every_signed_numeric_kind_and_no_unsigned_kind() {
+    let mut moved = Vec::new();
+    for (kind, value, charge) in NEGATED {
+        let mut pair = Pair::new().await;
+        let send = format!("{value}, 0, -({value})");
+        let same = operated(&mut pair, &send, "(-a) == r", 2).await;
+        let other = operated(&mut pair, &send, "(-a) != r", 3).await;
+        let twice = operated(&mut pair, &send, "(-(-a)) == a", 4).await;
+        assert!(same.fired, "{kind}: -({value})");
+        assert!(!other.fired, "{kind}: -({value}), not equal");
+        assert!(twice.fired, "{kind}: -(-({value}))");
+        assert_eq!(same.charge, other.charge, "{kind}");
+        if same.charge != charge {
+            moved.push(format!("{kind}: {}", same.charge));
+        }
+    }
+    assert!(moved.is_empty(), "{moved:#?}");
+    for value in ["7u8", "7u16", "7u32", "7u64", "\"ab\"", "true", "[1]"] {
+        let mut pair = Pair::new().await;
+        let send = format!("{value}, 0, {value}");
+        assert_eq!(reduced(&mut pair, &format!("(-({value})) == {value}"), 2).await, None, "{value}");
+        for (seed, guard) in ["(-a) == r", "(-a) != r", "not ((-a) == r)", "(-a) == r or true"]
+            .into_iter()
+            .enumerate()
+        {
+            let done = operated(&mut pair, &send, guard, 3 + seed as u8).await;
+            assert!(!done.fired, "{value}: {guard}");
+            if value.contains('u') {
+                assert_eq!(done.charge, 11, "{value}: {guard}");
+            }
+        }
+    }
+}
+
+const NOT_A_NUMBER: [(&str, &str); 6] = [
+    ("Float64, on the left", "0.0f64 / 0.0f64, 1.5f64"),
+    ("Float64, on the right", "1.5f64, 0.0f64 / 0.0f64"),
+    ("Float64, on both sides", "0.0f64 / 0.0f64, 0.0f64 / 0.0f64"),
+    ("Float32, on the left", "0.0f32 / 0.0f32, 1.5f32"),
+    ("Float32, on the right", "1.5f32, 0.0f32 / 0.0f32"),
+    ("Float32, on both sides", "0.0f32 / 0.0f32, 0.0f32 / 0.0f32"),
+];
+
+const COMPARISONS: [&str; 12] = [
+    "a < b",
+    "a <= b",
+    "a > b",
+    "a >= b",
+    "a == b",
+    "a != b",
+    "a == a",
+    "a != a",
+    "[a] == [b]",
+    "[a] != [b]",
+    "(a, 1) != (b, 1)",
+    "{1: a} != {1: b}",
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_comparison_with_not_a_number_stops_the_whole_guard_also_under_not() {
+    let mut charges = Vec::new();
+    for (side, operands) in NOT_A_NUMBER {
+        let mut pair = Pair::new().await;
+        let send = format!("{operands}, 0");
+        let mut seed = 1u8;
+        let mut row = Vec::new();
+        for comparison in COMPARISONS {
+            if comparison.contains("a == a") || comparison.contains("a != a") {
+                if side.contains("on the right") {
+                    continue;
+                }
+            }
+            for guard in [
+                comparison.to_string(),
+                format!("not ({comparison})"),
+                format!("({comparison}) or true"),
+                format!("true or ({comparison})"),
+            ] {
+                seed += 1;
+                let done = operated(&mut pair, &send, &guard, seed).await;
+                assert!(!done.fired, "{side}: {guard}");
+                if !guard.contains("true") {
+                    row.push(done.charge);
+                }
+            }
+        }
+        charges.push((side, row));
+    }
+    let pinned: Vec<(&str, Vec<i64>)> = NOT_A_NUMBER_CHARGES
+        .iter()
+        .map(|(side, row)| (*side, row.to_vec()))
+        .collect();
+    assert_eq!(charges, pinned);
+}
+
+const NOT_A_NUMBER_CHARGES: [(&str, &[i64]); 6] = [
+    ("Float64, on the left", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 58, 58, 58, 58, 99, 99, 99, 99, 137,
+        137, 143, 143,
+    ]),
+    ("Float64, on the right", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 99, 99, 99, 99, 137, 137, 143, 143,
+    ]),
+    ("Float64, on both sides", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 58, 58, 58, 58, 99, 99, 99, 99, 137,
+        137, 143, 143,
+    ]),
+    ("Float32, on the left", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 46, 46, 46, 46, 87, 87, 87, 87, 125,
+        125, 131, 131,
+    ]),
+    ("Float32, on the right", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 87, 87, 87, 87, 125, 125, 131, 131,
+    ]),
+    ("Float32, on both sides", &[
+        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 46, 46, 46, 46, 87, 87, 87, 87, 125,
+        125, 131, 131,
+    ]),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn not_a_number_made_inside_the_guard_stops_it_and_a_number_does_not() {
+    for (send, guard, fires) in [
+        ("0.0f64, 0.0f64, 1.5f64", "(a / b) < r", false),
+        ("0.0f64, 0.0f64, 1.5f64", "not ((a / b) < r)", false),
+        ("0.0f64, 0.0f64, 1.5f64", "(a / b) != r", false),
+        ("0.0f64, 0.0f64, 1.5f64", "not ((a / b) == r)", false),
+        ("0.0f64, 0.0f64, 1.5f64", "(a / b) == (a / b)", false),
+        ("0.0f32, 0.0f32, 1.5f32", "(a / b) != r", false),
+        ("0.0f64, 0.0f64, 1.5f64", "a == b", true),
+        ("0.0f64, 0.0f64, 1.5f64", "(a + r) > b", true),
+        ("2.5f64, 1.5f64, 0", "a > b", true),
+        ("2.5f64, 1.5f64, 0", "not (a < b)", true),
+        ("2.5f64, 1.5f64, 0", "a != b", true),
+        ("2.5f64, 1.5f64, 0", "not (a == b)", true),
+        ("2.5f64, 0.0f64, 0", "(a / b) > a", true),
+    ] {
+        let mut pair = Pair::new().await;
+        let done = operated(&mut pair, send, guard, 2).await;
+        assert_eq!(done.fired, fires, "{send}: {guard}");
+    }
 }

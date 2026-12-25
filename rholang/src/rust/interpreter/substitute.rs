@@ -53,9 +53,17 @@ pub trait SubstituteTrait<A> {
 #[derive(Clone)]
 pub struct Substitute {
     pub cost: _cost,
+    pub matches_as_reduced: bool,
 }
 
 impl Substitute {
+    pub fn as_guard(&self) -> Substitute {
+        Substitute {
+            cost: self.cost.clone(),
+            matches_as_reduced: true,
+        }
+    }
+
     pub fn substitute_and_charge<A>(
         &self,
         term: A,
@@ -606,7 +614,11 @@ impl SubstituteTrait<Receive> for Substitute {
         )?;
 
         let condition_sub = match term.condition {
-            Some(c) => Some(self.substitute_no_sort(c, depth, &env.shift(term.bind_count))?),
+            Some(c) => Some(self.as_guard().substitute_no_sort(
+                c,
+                depth,
+                &env.shift(term.bind_count),
+            )?),
             None => None,
         };
 
@@ -688,7 +700,7 @@ impl SubstituteTrait<Match> for Substitute {
                 let source = self.substitute_no_sort(source, depth, &case_env)?;
                 let pattern = self.substitute_no_sort(pattern, depth + 1, env)?;
                 let guard = guard
-                    .map(|g| self.substitute_no_sort(g, depth, &case_env))
+                    .map(|g| self.as_guard().substitute_no_sort(g, depth, &case_env))
                     .transpose()?;
 
                 Ok(MatchCase {
@@ -962,7 +974,9 @@ impl SubstituteTrait<Expr> for Substitute {
 
             ExprInstance::EMatchesBody(EMatches { target, pattern }) => {
                 let _target = self.substitute(unwrap_option_safe(target)?, depth, env)?;
-                let _pattern = self.substitute(unwrap_option_safe(pattern)?, depth, env)?;
+                let pattern_depth = if self.matches_as_reduced { depth + 1 } else { depth };
+                let _pattern =
+                    self.substitute(unwrap_option_safe(pattern)?, pattern_depth, env)?;
 
                 Ok(Expr {
                     expr_instance: Some(ExprInstance::EMatchesBody(EMatches {
@@ -1357,7 +1371,9 @@ impl SubstituteTrait<Expr> for Substitute {
 
             ExprInstance::EMatchesBody(EMatches { target, pattern }) => {
                 let _target = self.substitute_no_sort(unwrap_option_safe(target)?, depth, env)?;
-                let _pattern = self.substitute_no_sort(unwrap_option_safe(pattern)?, depth, env)?;
+                let pattern_depth = if self.matches_as_reduced { depth + 1 } else { depth };
+                let _pattern =
+                    self.substitute_no_sort(unwrap_option_safe(pattern)?, pattern_depth, env)?;
 
                 Ok(Expr {
                     expr_instance: Some(ExprInstance::EMatchesBody(EMatches {
@@ -1560,8 +1576,7 @@ mod tests {
 
     fn substitute_instance() -> Substitute {
         Substitute {
-            cost: CostManager::new(Cost::create(i64::MAX, "substitute unit test".to_string())),
-        }
+            cost: CostManager::new(Cost::create(i64::MAX, "substitute unit test".to_string())), matches_as_reduced: false }
     }
 
     fn gint(i: i64) -> Par { new_gint_par(i, Vec::new(), false) }
