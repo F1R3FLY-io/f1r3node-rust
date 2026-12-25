@@ -1397,16 +1397,7 @@ impl DebruijnInterpreter {
                 if let Some(term) = sealed {
                     self.check_guard_seal(term, &guard_env).await?;
                 }
-                let reaches_outside = c
-                    .locally_free
-                    .iter()
-                    .skip(receive.bind_count.max(0) as usize)
-                    .any(|free| *free != 0);
-                if sealed.is_some() || self.new_protocol_version() || reaches_outside {
-                    Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
-                } else {
-                    Some(self.substitute.substitute_and_charge(c, 1, env)?)
-                }
+                Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
             }
             _ => None,
         };

@@ -20,7 +20,7 @@ use rholang::rust::interpreter::util::vault_address::VaultAddress;
 const ALICE: [u8; 65] = [4; 65];
 const BOB: [u8; 65] = [9; 65];
 
-const LEGACY_GOLDEN_ROOT: &str = "8ec0fdd7105a05a004bedf7a5c6bf1a3383cb69c1201cf898c14039375f88e1e";
+const LEGACY_GOLDEN_ROOT: &str = "9f71878e001fdb64a61ad2887574ab93e883dbb66775fdde5042d2db35892397";
 
 fn deployer_env(key: &[u8]) -> HashMap<String, Par> {
     let id = Par::default().with_unforgeables(vec![GUnforgeable {
