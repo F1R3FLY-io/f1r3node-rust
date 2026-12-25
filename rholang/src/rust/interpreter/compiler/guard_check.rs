@@ -1,4 +1,4 @@
-use rholang_parser::ast::{AnnProc, Proc};
+use rholang_parser::ast::{AnnProc, Collection, Proc};
 
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::language::NAME_AND_VERSION;
@@ -33,6 +33,10 @@ pub fn not_yet_refusal(form: NotYet) -> String {
     format!("In {NAME_AND_VERSION}, a guard cannot evaluate {form}; test it in the body")
 }
 
+pub fn path_map_refusal() -> String {
+    "a guard cannot hold a path map; test it in the body".to_string()
+}
+
 pub fn holds_what_a_guard_evaluates(
     guard: &AnnProc<'_>,
     guarded: Guarded,
@@ -44,6 +48,7 @@ pub fn holds_what_a_guard_evaluates(
             Proc::Lambda { .. } => Some(not_yet_refusal(NotYet::Lambda)),
             Proc::App { .. } => Some(not_yet_refusal(NotYet::Application)),
             Proc::Pi { .. } => Some(not_yet_refusal(NotYet::PiType)),
+            Proc::Collection(Collection::PathMap { .. }) => Some(path_map_refusal()),
             _ => None,
         });
     match refusal {

@@ -271,6 +271,65 @@ fn the_three_forms_in_the_body_or_in_a_send_are_not_a_guard_s() {
     }
 }
 
+const PATH_MAP: &str = "Normalizer error: a guard cannot hold a path map; test it in the body";
+
+const PATH_MAPS: [&str; 5] = [
+    "{| 1 |} == x",
+    "x == {| [\"a\", \"b\"], [\"c\"] |}",
+    "{| |} == x",
+    "x == 1 or [{| 1 |}] == [x]",
+    "not ({| x |} == {| 1 |})",
+];
+
+#[test]
+fn a_path_map_written_in_a_guard_is_refused() {
+    for guard in PATH_MAPS {
+        let source = format!("new c in {{ for (@x <- c where {guard}) {{ Nil }} }}");
+        assert_eq!(refusal(&source), PATH_MAP, "{guard}");
+        let source = format!("match 1 {{ x where {guard} => Nil _ => Nil }}");
+        assert_eq!(refusal(&source), PATH_MAP, "{guard}");
+        for source in [
+            format!("new c in {{ for (@x <= c where {guard}) {{ Nil }} }}"),
+            format!("new c in {{ for (@x <<- c where {guard}) {{ Nil }} }}"),
+            format!("new c, d in {{ for (@x <- c & @y <- d where {guard}) {{ Nil }} }}"),
+            format!("new c, d in {{ for (@x <- c ; @y <- d where {guard}) {{ Nil }} }}"),
+            format!("new c, d in {{ for (@x <- c where {guard} ; @y <- d) {{ Nil }} }}"),
+        ] {
+            assert_eq!(refusal(&source), PATH_MAP, "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_path_map_that_arrives_and_is_compared_or_is_in_the_body_is_not_refused() {
+    for source in [
+        "new c in { c!({| 1 |}) | for (@x <- c where x == x) { Nil } }",
+        "new c, d in { for (@x <- c & @y <- d where x == y) { c!({| 1 |}) } }",
+        "match {| 1 |} { x where x == x => @0!({| 2 |}) _ => Nil }",
+        "new c in { for (@{| 1 |} <- c where true) { Nil } }",
+    ] {
+        assert_eq!(refusal(source), "compiles", "{source}");
+    }
+}
+
+#[test]
+fn of_a_path_map_and_a_method_the_first_written_is_named() {
+    for (guard, expected) in [
+        (
+            "{| 1 |}.getLeaf() == x",
+            refused_with("getLeaf", Guarded::Receive),
+        ),
+        ("x == {| 1 |} and x.size() == 1", PATH_MAP.to_string()),
+        (
+            "x.readZipper() == x",
+            refused_with("readZipper", Guarded::Receive),
+        ),
+    ] {
+        let source = format!("new c in {{ for (@x <- c where {guard}) {{ Nil }} }}");
+        assert_eq!(refusal(&source), expected, "{guard}");
+    }
+}
+
 #[cfg(feature = "f1r3lang-ddl")]
 mod typed {
     use std::sync::Arc;
@@ -286,7 +345,7 @@ mod typed {
     use rholang::rust::interpreter::f1r3lang_holes::SortOrder;
     use rholang::rust::interpreter::f1r3lang_oslf::{stored_theory_logic, TheoryLogic};
 
-    use super::{not_yet, refused_with, METHODS, NOT_YET};
+    use super::{not_yet, refused_with, METHODS, NOT_YET, PATH_MAP, PATH_MAPS};
 
     const NUMBERS: &str = r#"
 Theory Numbers() {
@@ -391,6 +450,18 @@ Theory Numbers() {
                  }} }}"
             );
             assert_eq!(refusal(&source), not_yet(form), "{guard}");
+        }
+    }
+
+    #[test]
+    fn a_path_map_written_in_the_guard_of_a_typed_receive_is_refused() {
+        for guard in PATH_MAPS {
+            let guard = guard.replace('x', "n");
+            let source = format!(
+                "new s : Numbers in {{ for (@Numbers:E`leaf(${{n}})` <- s where {guard}) {{ Nil \
+                 }} }}"
+            );
+            assert_eq!(refusal(&source), PATH_MAP, "{guard}");
         }
     }
 
