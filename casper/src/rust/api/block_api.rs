@@ -1313,7 +1313,7 @@ impl BlockAPI {
             .get(tip_hash)?
             .ok_or_else(|| eyre::eyre!("Main chain head is unavailable"))?;
         let main_chain =
-            proto_util::get_main_chain_until_depth(casper.block_store(), tip, Vec::new(), depth)?;
+            proto_util::get_main_chain_until_depth(casper.block_store(), &dag, tip, depth)?;
         Ok((dag, main_chain))
     }
 
