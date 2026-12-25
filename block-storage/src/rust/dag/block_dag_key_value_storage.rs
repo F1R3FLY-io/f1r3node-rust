@@ -2682,7 +2682,7 @@ impl BlockDagKeyValueStorage {
     where
         V: FnOnce(
             &KeyValueDagRepresentation,
-            &HashSet<BlockHash>,
+            Result<&HashSet<BlockHash>, &KvStoreError>,
         ) -> Result<(), crate::rust::dag::finalization_commit::CommitRefusal>,
     {
         use crate::rust::dag::finalization_commit::{
@@ -2709,13 +2709,18 @@ impl BlockDagKeyValueStorage {
                     )));
                 }
             }
-            let mut indirectly = dag.held_ancestors(directly.clone(), |hash| {
-                dag.is_finalized(hash).map(|value| !value)
-            })?;
-            indirectly.remove(&directly);
-            if let Err(refusal) = validate(&dag, &indirectly) {
+            let finalizing = dag
+                .held_ancestors(directly.clone(), |hash| {
+                    dag.is_finalized(hash).map(|value| !value)
+                })
+                .map(|mut indirectly| {
+                    indirectly.remove(&directly);
+                    indirectly
+                });
+            if let Err(refusal) = validate(&dag, finalizing.as_ref()) {
                 return Ok(CommitOutcome::Refused(refusal));
             }
+            let indirectly = finalizing?;
             let mut indirect_sorted: Vec<(i64, BlockHash)> = indirectly
                 .iter()
                 .map(|hash| Ok((dag.block_number_unsafe(hash)?, hash.clone())))

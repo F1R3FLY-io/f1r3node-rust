@@ -1046,10 +1046,15 @@ fn require_bodies_above_anchor(
     dag_now: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
     candidate: &BlockHash,
-    finalizing: &std::collections::HashSet<BlockHash>,
+    finalizing: Result<&std::collections::HashSet<BlockHash>, &KvStoreError>,
     effective_anchor: i64,
 ) -> Result<(), block_storage::rust::dag::finalization_commit::CommitRefusal> {
     use block_storage::rust::dag::finalization_commit::CommitRefusal;
+    let finalizing = finalizing.map_err(|error| {
+        CommitRefusal::StateChanged(format!(
+            "cannot list the blocks the commit finalizes: {error}"
+        ))
+    })?;
     for hash in std::iter::once(candidate).chain(finalizing.iter()) {
         let number = dag_now.block_number_unsafe(hash).map_err(|error| {
             CommitRefusal::StateChanged(format!("cannot read a finalized block height: {error}"))

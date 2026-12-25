@@ -2546,7 +2546,7 @@ async fn commit_lfb_gives_validation_the_blocks_the_commit_finalizes() {
     let mut seen = None;
     let outcome = dag_storage
         .commit_lfb(b3.block_hash.clone(), 0.5, |_, finalizing| {
-            seen = Some(finalizing.clone());
+            seen = finalizing.ok().cloned();
             Ok(())
         })
         .unwrap();
