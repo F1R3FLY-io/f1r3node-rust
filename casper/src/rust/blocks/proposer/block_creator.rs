@@ -29,6 +29,7 @@ use prost::Message;
 use rholang::rust::interpreter::system_processes::BlockData;
 use shared::rust::blocking::in_blocking;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
+use shared::rust::store::key_value_store::KvStoreError;
 use tracing;
 
 use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
@@ -485,6 +486,47 @@ fn next_checkpoint_retry_limit(err: &CasperError, current: usize) -> Option<usiz
     } else {
         None
     }
+}
+
+/// Whether one selected parent covers the retry frontier.
+///
+/// A parent is checked against each valid latest-message hash at most once,
+/// in first-occurrence order, and is rejected at the first target it does not
+/// cover. Every parent starts with a fresh set so a later parent can cover a
+/// different subset. Ignore invalid targets and held blocks authored by
+/// another validator.
+fn retry_frontier_covering_parent<'a, I, J, F>(
+    parents: I,
+    justifications: J,
+    invalid_blocks: &HashMap<BlockHash, Validator>,
+    mut lookup_sender: impl FnMut(&BlockHash) -> Result<Option<Validator>, KvStoreError>,
+    mut is_ancestor: F,
+) -> Result<bool, KvStoreError>
+where
+    I: IntoIterator<Item = &'a BlockHash>,
+    J: IntoIterator<Item = &'a Justification> + Clone,
+    F: FnMut(&BlockHash, &BlockHash) -> Result<bool, KvStoreError>,
+{
+    let mut checked: HashSet<&BlockHash> = HashSet::new();
+    'parents: for parent in parents {
+        checked.clear();
+        for justification in justifications.clone() {
+            let target = &justification.latest_block_hash;
+            if invalid_blocks.contains_key(target) {
+                continue;
+            }
+            if lookup_sender(target)?.is_some_and(|author| author != justification.validator)
+                || !checked.insert(target)
+            {
+                continue;
+            }
+            if !is_ancestor(target, parent)? {
+                continue 'parents;
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 pub async fn prepare_user_deploys(
@@ -1218,22 +1260,16 @@ async fn prepare_user_deploys_with_policy(
         );
     }
     if !retry_candidates.is_empty() {
-        let mut retry_frontier_merged = false;
-        'parents: for parent in &casper_snapshot.parents {
-            for justification in &casper_snapshot.justifications {
-                if !casper_snapshot
-                    .invalid_blocks
-                    .contains_key(&justification.latest_block_hash)
-                    && !casper_snapshot
-                        .dag
-                        .is_dag_ancestor(&justification.latest_block_hash, &parent.block_hash)?
-                {
-                    continue 'parents;
-                }
-            }
-            retry_frontier_merged = true;
-            break;
-        }
+        let retry_frontier_merged = retry_frontier_covering_parent(
+            casper_snapshot
+                .parents
+                .iter()
+                .map(|parent| &parent.block_hash),
+            casper_snapshot.justifications.iter(),
+            &casper_snapshot.invalid_blocks,
+            |hash| Ok(casper_snapshot.dag.lookup(hash)?.map(|meta| meta.sender)),
+            |target, parent| casper_snapshot.dag.is_dag_ancestor(target, parent),
+        )?;
         if !retry_frontier_merged {
             let latest_message_count = casper_snapshot
                 .justifications
@@ -7745,6 +7781,273 @@ mod tests {
                 .any(|deploy| deploy.sig == retry.sig),
             "the bounded lease must prevent frontier deferral from consuming the validity window"
         );
+    }
+
+    fn justification(validator_byte: u8, latest_block_hash: BlockHash) -> Justification {
+        Justification {
+            validator: validator(validator_byte),
+            latest_block_hash,
+        }
+    }
+
+    #[test]
+    fn retry_frontier_checks_ownership_before_deduplicating_shared_hashes() {
+        let shared = invalid_block_hash(1);
+        let invalid = invalid_block_hash(2);
+        let parents = [invalid_block_hash(3), invalid_block_hash(4)];
+        let targets = [
+            justification(2, invalid.clone()),
+            justification(3, shared.clone()),
+            justification(1, shared.clone()),
+        ];
+        let mut checks = Vec::new();
+
+        let covered = retry_frontier_covering_parent(
+            parents.iter(),
+            targets.iter(),
+            &HashMap::from([(invalid, validator(2))]),
+            |hash| {
+                assert_eq!(hash, &shared);
+                Ok(Some(validator(1)))
+            },
+            |hash, parent| {
+                checks.push((hash.clone(), parent.clone()));
+                Ok(parent == &parents[1])
+            },
+        )
+        .unwrap();
+
+        assert!(covered);
+        assert_eq!(checks, [
+            (shared.clone(), parents[0].clone()),
+            (shared, parents[1].clone())
+        ]);
+    }
+
+    #[tokio::test]
+    async fn retry_frontier_skips_placeholders_but_not_missing_targets_on_a_truncated_dag() {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+
+        let mut store = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new(&mut store).await.unwrap();
+        let genesis = test_block(invalid_block_hash(0), validator(0), vec![], 0, vec![]);
+        storage.insert(&genesis, InsertMode::Approved).unwrap();
+        let window = test_block(
+            invalid_block_hash(100),
+            validator(1),
+            vec![invalid_block_hash(99)],
+            100,
+            vec![],
+        );
+        storage.insert(&window, InsertMode::Approved).unwrap();
+        let tip = test_block(
+            invalid_block_hash(101),
+            validator(1),
+            vec![window.block_hash.clone()],
+            101,
+            vec![],
+        );
+        let dag = storage.insert(&tip, InsertMode::Normal).unwrap();
+        let covers = |target| {
+            let targets = [
+                justification(1, tip.block_hash.clone()),
+                justification(7, target),
+            ];
+            retry_frontier_covering_parent(
+                std::iter::once(&tip.block_hash),
+                targets.iter(),
+                &HashMap::new(),
+                |hash| Ok(dag.lookup(hash)?.map(|meta| meta.sender)),
+                |target, parent| dag.is_dag_ancestor(target, parent),
+            )
+        };
+
+        assert!(covers(genesis.block_hash).unwrap());
+        let missing = invalid_block_hash(200);
+        assert!(matches!(
+            covers(missing.clone()),
+            Err(KvStoreError::MissingBlock { hash, .. }) if hash == missing
+        ));
+    }
+
+    #[tokio::test]
+    async fn retry_frontier_propagates_missing_metadata_from_the_dag() {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+
+        let mut store = InMemoryStoreManager::new();
+        let dag = BlockDagKeyValueStorage::new(&mut store).await.unwrap();
+        let parent = test_block(invalid_block_hash(9), validator(9), vec![], 100, vec![]);
+        let dag = dag.insert(&parent, InsertMode::Approved).unwrap();
+        let missing = invalid_block_hash(0);
+        let targets = [
+            justification(9, parent.block_hash.clone()),
+            justification(2, parent.block_hash.clone()),
+            justification(3, missing.clone()),
+        ];
+        let mut checks = 0;
+        let result = retry_frontier_covering_parent(
+            std::iter::once(&parent.block_hash),
+            targets.iter(),
+            &HashMap::new(),
+            |hash| Ok(dag.lookup(hash)?.map(|meta| meta.sender)),
+            |target, parent| {
+                checks += 1;
+                dag.is_dag_ancestor(target, parent)
+            },
+        );
+
+        assert!(matches!(result, Err(KvStoreError::MissingBlock { hash, .. }) if hash == missing));
+        assert_eq!(checks, 2);
+    }
+
+    #[test]
+    fn retry_frontier_checks_repeated_genesis_once_per_parent_and_restarts_for_next() {
+        let genesis = invalid_block_hash(0x10);
+        let recent = invalid_block_hash(0x11);
+        let invalid = invalid_block_hash(0x12);
+        let justifications = [
+            justification(1, genesis.clone()),
+            justification(2, genesis.clone()),
+            justification(3, genesis.clone()),
+            justification(4, recent.clone()),
+            justification(5, recent.clone()),
+            justification(6, invalid.clone()),
+        ];
+        let invalid_blocks = HashMap::from([(invalid, validator(6))]);
+        let parents = [invalid_block_hash(0x20), invalid_block_hash(0x21)];
+        let mut calls = Vec::new();
+
+        let covered = retry_frontier_covering_parent(
+            parents.iter(),
+            justifications.iter(),
+            &invalid_blocks,
+            |_| Ok(None),
+            |target, parent| {
+                calls.push((target.clone(), parent.clone()));
+                Ok(!(parent == &parents[0] && target == &recent))
+            },
+        )
+        .expect("ancestry check");
+
+        assert!(covered);
+        assert_eq!(
+            calls,
+            vec![
+                (genesis.clone(), parents[0].clone()),
+                (recent.clone(), parents[0].clone()),
+                (genesis, parents[1].clone()),
+                (recent, parents[1].clone()),
+            ],
+            "duplicates must be checked once per parent; a failing parent exits at \
+             the first uncovered target and the next parent starts fresh"
+        );
+    }
+
+    #[test]
+    fn retry_frontier_exits_before_later_missing_target_metadata() {
+        let uncovered = invalid_block_hash(0x30);
+        let missing = invalid_block_hash(0x31);
+        let justifications = [
+            justification(1, uncovered.clone()),
+            justification(2, missing.clone()),
+        ];
+        let parents = [invalid_block_hash(0x40), invalid_block_hash(0x41)];
+        let mut calls = Vec::new();
+
+        let covered = retry_frontier_covering_parent(
+            parents.iter(),
+            justifications.iter(),
+            &HashMap::new(),
+            |hash| {
+                assert_ne!(hash, &missing);
+                Ok(None)
+            },
+            |target, _parent| {
+                calls.push(target.clone());
+                if target == &missing {
+                    return Err(KvStoreError::MissingBlock {
+                        hash: missing.clone(),
+                        context: shared::rust::store::key_value_store::MissingBlockContext::new(
+                            "test",
+                        ),
+                    });
+                }
+                Ok(false)
+            },
+        )
+        .expect("early exit must happen before touching the missing target");
+
+        assert!(!covered);
+        assert_eq!(calls, vec![uncovered.clone(), uncovered]);
+        assert!(!calls.contains(&missing));
+    }
+
+    #[test]
+    fn retry_frontier_preserves_missing_block_error_after_covered_target() {
+        let covered_target = invalid_block_hash(0x50);
+        let missing = invalid_block_hash(0x51);
+        let justifications = [
+            justification(1, covered_target.clone()),
+            justification(2, missing.clone()),
+        ];
+        let parents = [invalid_block_hash(0x60)];
+
+        let result = retry_frontier_covering_parent(
+            parents.iter(),
+            justifications.iter(),
+            &HashMap::new(),
+            |_| Ok(None),
+            |target, _parent| {
+                if target == &covered_target {
+                    Ok(true)
+                } else {
+                    Err(KvStoreError::MissingBlock {
+                        hash: missing.clone(),
+                        context: shared::rust::store::key_value_store::MissingBlockContext::new(
+                            "test",
+                        ),
+                    })
+                }
+            },
+        );
+
+        assert!(
+            matches!(result, Err(KvStoreError::MissingBlock { hash, .. }) if hash == missing),
+            "a truncated DAG must still surface its missing-block error"
+        );
+    }
+
+    #[test]
+    fn retry_frontier_checks_all_100_distinct_targets_once() {
+        let targets: Vec<BlockHash> = (0..100)
+            .map(|index| invalid_block_hash(index as u8 + 1))
+            .collect();
+        let justifications: Vec<Justification> = targets
+            .iter()
+            .enumerate()
+            .map(|(index, target)| justification(index as u8, target.clone()))
+            .collect();
+        let parents = [invalid_block_hash(0x70)];
+        let mut checked = Vec::new();
+
+        let covered = retry_frontier_covering_parent(
+            parents.iter(),
+            justifications.iter(),
+            &HashMap::new(),
+            |_| Ok(None),
+            |target, _parent| {
+                checked.push(target.clone());
+                Ok(true)
+            },
+        )
+        .expect("ancestry check");
+
+        assert!(covered);
+        assert_eq!(checked, targets);
     }
 }
 
