@@ -1,5 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/util/rholang/InterpreterUtil.scala
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -106,6 +107,176 @@ fn block_in_base_merge_scope(
         return Ok(true);
     }
     Ok(!dag.is_dag_ancestor(hash, base_hash)?)
+}
+
+trait BaseLineageDag {
+    fn block_number_unsafe(&self, hash: &BlockHash) -> Result<i64, CasperError>;
+    fn parents_unsafe(&self, hash: &BlockHash) -> Result<Vec<BlockHash>, CasperError>;
+    fn main_parent(&self, hash: &BlockHash) -> Result<Option<BlockHash>, CasperError>;
+}
+
+impl BaseLineageDag for KeyValueDagRepresentation {
+    fn block_number_unsafe(&self, hash: &BlockHash) -> Result<i64, CasperError> {
+        KeyValueDagRepresentation::block_number_unsafe(self, hash).map_err(CasperError::from)
+    }
+
+    fn parents_unsafe(&self, hash: &BlockHash) -> Result<Vec<BlockHash>, CasperError> {
+        Ok(KeyValueDagRepresentation::lookup_unsafe(self, hash)
+            .map_err(CasperError::from)?
+            .parents)
+    }
+
+    fn main_parent(&self, hash: &BlockHash) -> Result<Option<BlockHash>, CasperError> {
+        KeyValueDagRepresentation::main_parent(self, hash).map_err(CasperError::from)
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy)]
+struct BaseLineageStats {
+    visits: usize,
+    ancestor_checks: usize,
+    parent_cache_entries: usize,
+    parent_cache_edges: usize,
+    height_cache_entries: usize,
+}
+
+struct BaseLineageAncestry<'a, D: BaseLineageDag> {
+    dag: &'a D,
+    heights: HashMap<BlockHash, i64>,
+    parents: HashMap<BlockHash, Vec<BlockHash>>,
+    #[cfg(test)]
+    stats: BaseLineageStats,
+}
+
+impl<'a, D: BaseLineageDag> BaseLineageAncestry<'a, D> {
+    fn new(dag: &'a D) -> Self {
+        Self {
+            dag,
+            heights: HashMap::new(),
+            parents: HashMap::new(),
+            #[cfg(test)]
+            stats: BaseLineageStats::default(),
+        }
+    }
+
+    fn block_number(&mut self, hash: &BlockHash) -> Result<i64, CasperError> {
+        if let Some(number) = self.heights.get(hash) {
+            return Ok(*number);
+        }
+        let number = self.dag.block_number_unsafe(hash)?;
+        self.heights.insert(hash.clone(), number);
+        #[cfg(test)]
+        {
+            self.stats.height_cache_entries += 1;
+        }
+        Ok(number)
+    }
+
+    fn parents(&mut self, hash: &BlockHash) -> Result<&[BlockHash], CasperError> {
+        let dag = self.dag;
+        match self.parents.entry(hash.clone()) {
+            Entry::Occupied(entry) => Ok(entry.into_mut().as_slice()),
+            Entry::Vacant(entry) => {
+                let parents = dag.parents_unsafe(hash)?;
+                #[cfg(test)]
+                {
+                    self.stats.parent_cache_entries += 1;
+                    self.stats.parent_cache_edges += parents.len();
+                }
+                Ok(entry.insert(parents).as_slice())
+            }
+        }
+    }
+
+    fn is_ancestor(
+        &mut self,
+        ancestor: &BlockHash,
+        descendant: &BlockHash,
+    ) -> Result<bool, CasperError> {
+        #[cfg(test)]
+        {
+            self.stats.ancestor_checks += 1;
+        }
+        if ancestor == descendant {
+            return Ok(true);
+        }
+        let stop_height = self.block_number(ancestor)?;
+        let mut visited: HashSet<BlockHash> = HashSet::new();
+        let mut queue: VecDeque<BlockHash> = VecDeque::new();
+        visited.insert(descendant.clone());
+        queue.push_back(descendant.clone());
+
+        while let Some(current) = queue.pop_front() {
+            #[cfg(test)]
+            {
+                self.stats.visits += 1;
+            }
+            if current == *ancestor {
+                return Ok(true);
+            }
+            if self.block_number(&current)? <= stop_height {
+                continue;
+            }
+            for parent in self.parents(&current)? {
+                if visited.insert(parent.clone()) {
+                    queue.push_back(parent.clone());
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn base_lineage_walk_inner<'a, D: BaseLineageDag>(
+    dag: &'a D,
+    scope_anchor_hash: &BlockHash,
+    floor_block_number: i64,
+    parent_hashes: &[BlockHash],
+) -> Result<(HashSet<BlockHash>, BaseLineageAncestry<'a, D>), CasperError> {
+    let mut ancestry = BaseLineageAncestry::new(dag);
+    let mut base_lineage_blocks: HashSet<BlockHash> = HashSet::new();
+    let mut cursor = Some(scope_anchor_hash.clone());
+    while let Some(hash) = cursor {
+        let number = ancestry.block_number(&hash)?;
+        if number <= floor_block_number {
+            break;
+        }
+        let mut seen_by_every_other_parent = true;
+        for other in parent_hashes.iter().skip(1) {
+            if !ancestry.is_ancestor(&hash, other)? {
+                seen_by_every_other_parent = false;
+                break;
+            }
+        }
+        if seen_by_every_other_parent {
+            break;
+        }
+        base_lineage_blocks.insert(hash.clone());
+        cursor = dag.main_parent(&hash)?;
+    }
+    Ok((base_lineage_blocks, ancestry))
+}
+
+fn base_lineage_walk<D: BaseLineageDag>(
+    dag: &D,
+    scope_anchor_hash: &BlockHash,
+    floor_block_number: i64,
+    parent_hashes: &[BlockHash],
+) -> Result<HashSet<BlockHash>, CasperError> {
+    Ok(base_lineage_walk_inner(dag, scope_anchor_hash, floor_block_number, parent_hashes)?.0)
+}
+
+#[cfg(test)]
+fn base_lineage_walk_measured<D: BaseLineageDag>(
+    dag: &D,
+    scope_anchor_hash: &BlockHash,
+    floor_block_number: i64,
+    parent_hashes: &[BlockHash],
+) -> Result<(HashSet<BlockHash>, BaseLineageStats), CasperError> {
+    let (blocks, ancestry) =
+        base_lineage_walk_inner(dag, scope_anchor_hash, floor_block_number, parent_hashes)?;
+    Ok((blocks, ancestry.stats))
 }
 
 /// Per-sig canonical disposition facts over one operation's parent cone.
@@ -1607,33 +1778,14 @@ pub async fn compute_parents_post_state(
             // validator that has not spoken) makes "seen by every other parent"
             // unsatisfiable and the walk runs to genesis.
             let base_lineage_walk_started = std::time::Instant::now();
-            let base_lineage_blocks =
-                in_blocking(|| -> Result<HashSet<BlockHash>, CasperError> {
-                    let mut base_lineage_blocks: HashSet<BlockHash> = HashSet::new();
-                    let mut cursor = Some(scope_anchor_hash.clone());
-                    while let Some(hash) = cursor {
-                        let number = s
-                            .dag()
-                            .block_number_unsafe(&hash)
-                            .map_err(CasperError::from)?;
-                        if number <= floor_block_number {
-                            break;
-                        }
-                        let mut seen_by_every_other_parent = true;
-                        for other in parent_hashes.iter().skip(1) {
-                            if !s.dag().is_dag_ancestor(&hash, other)? {
-                                seen_by_every_other_parent = false;
-                                break;
-                            }
-                        }
-                        if seen_by_every_other_parent {
-                            break;
-                        }
-                        base_lineage_blocks.insert(hash.clone());
-                        cursor = s.dag().main_parent(&hash)?;
-                    }
-                    Ok(base_lineage_blocks)
-                })?;
+            let base_lineage_blocks = in_blocking(|| {
+                base_lineage_walk(
+                    s.dag(),
+                    &scope_anchor_hash,
+                    floor_block_number,
+                    &parent_hashes,
+                )
+            })?;
             metrics::histogram!(PARENTS_POST_STATE_BASE_LINEAGE_WALK_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                 .record(base_lineage_walk_started.elapsed().as_secs_f64());
 
@@ -3521,3 +3673,7 @@ mod backstop_tests {
         assert!(boundary.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "base_lineage_tests.rs"]
+mod base_lineage_tests;
