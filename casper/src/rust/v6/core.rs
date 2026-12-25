@@ -26,6 +26,8 @@ pub const DEFAULT_FALLBACK_DISTANCE: usize = 8;
 
 pub const SPECULATION_PER_VALIDATOR: usize = 8;
 
+pub const ESCALATION_HEIGHTS: usize = 4;
+
 impl Default for CoreParams {
     fn default() -> Self {
         CoreParams {
@@ -92,11 +94,14 @@ pub struct ExecutorCore<R: ExecutionRecord> {
     index: HashMap<BlockHash, usize>,
     senders: HashMap<BlockHash, Bytes>,
     proposers: HashMap<Bytes, usize>,
+    citers: HashMap<Bytes, usize>,
+    citing_blocks: HashSet<BlockHash>,
     numbers: HashMap<BlockHash, i64>,
     unreadable: HashMap<BlockHash, Vec<Bytes>>,
     envelopes: HashMap<BlockHash, Vec<Bytes>>,
     store: Box<dyn RecordStore<R>>,
     spec: VecDeque<R>,
+    available: HashMap<BlockHash, usize>,
     citations: HashMap<BlockHash, Vec<Candidate<R>>>,
     dismissed: HashMap<BlockHash, HashSet<BlockHash>>,
     cited: HashMap<BlockHash, HashSet<StateHash>>,
@@ -129,11 +134,14 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             index: HashMap::new(),
             senders: HashMap::new(),
             proposers: HashMap::new(),
+            citers: HashMap::new(),
+            citing_blocks: HashSet::new(),
             numbers: HashMap::new(),
             unreadable: HashMap::new(),
             envelopes: HashMap::new(),
             store,
             spec: VecDeque::new(),
+            available: HashMap::new(),
             citations: HashMap::new(),
             dismissed: HashMap::new(),
             cited: HashMap::new(),
@@ -156,10 +164,13 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         self.index.clear();
         self.senders.clear();
         self.proposers.clear();
+        self.citers.clear();
+        self.citing_blocks.clear();
         self.numbers.clear();
         self.unreadable.clear();
         self.envelopes.clear();
         self.spec.clear();
+        self.available.clear();
         self.citations.clear();
         self.dismissed.clear();
         self.cited.clear();
@@ -191,10 +202,13 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             + self.index.len()
             + self.senders.len()
             + self.proposers.len()
+            + self.citers.len()
+            + self.citing_blocks.len()
             + self.numbers.len()
             + self.unreadable.len()
             + self.envelopes.len()
             + self.spec.len()
+            + self.available.len()
             + self.citations.len()
             + self.dismissed.len()
             + self.cited.len()
@@ -215,12 +229,16 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             self.base += 1;
             self.index.remove(&block);
             if let Some(sender) = self.senders.remove(&block) {
-                self.leave(&sender);
+                if self.citing_blocks.remove(&block) {
+                    Self::decrement(&mut self.citers, &sender);
+                }
+                Self::decrement(&mut self.proposers, &sender);
             }
             self.numbers.remove(&block);
             self.unreadable.remove(&block);
             self.envelopes.remove(&block);
             self.citations.remove(&block);
+            self.available.remove(&block);
             self.dismissed.remove(&block);
             self.cited.remove(&block);
             self.inclusion_seen.remove(&block);
@@ -447,6 +465,14 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
         self.index.insert(block.hash.clone(), citer_index);
         self.window.push_back(block.hash.clone());
         *self.proposers.entry(block.sender.clone()).or_default() += 1;
+        if block
+            .records
+            .iter()
+            .any(|r| self.senders.get(r.target()) != Some(&block.sender))
+        {
+            self.citing_blocks.insert(block.hash.clone());
+            *self.citers.entry(block.sender.clone()).or_default() += 1;
+        }
         self.senders.insert(block.hash.clone(), block.sender);
         self.numbers.insert(block.hash.clone(), block.block_number);
         if !block.unreadable.is_empty() {
@@ -612,11 +638,11 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
                     .saturating_mul(SPECULATION_PER_VALIDATOR)
     }
 
-    fn leave(&mut self, sender: &Bytes) {
-        if let Some(count) = self.proposers.get_mut(sender) {
+    fn decrement(counts: &mut HashMap<Bytes, usize>, sender: &Bytes) {
+        if let Some(count) = counts.get_mut(sender) {
             *count -= 1;
             if *count == 0 {
-                self.proposers.remove(sender);
+                counts.remove(sender);
             }
         }
     }
@@ -662,12 +688,15 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
             .map(|r| r.post_root().clone())
             .unwrap_or_else(|| self.canon_root());
         if self.at(next) == Some(record.target()) && *record.pre_root() == expected_pre {
+            self.available
+                .insert(record.target().clone(), self.order_len().saturating_sub(1));
             self.spec.push_back(record);
         }
     }
 
     pub fn records_to_cite(&self, self_key: &Bytes, max: usize) -> Vec<R> {
         let newest = self.order_len().saturating_sub(1);
+        let backups: Vec<(&Bytes, u64)> = self.citers.keys().map(|k| (k, key_seed(k))).collect();
         self.spec
             .iter()
             .filter(|r| {
@@ -676,18 +705,82 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
                     .get(r.target())
                     .is_some_and(|roots| roots.contains(r.pre_root()))
             })
+            .filter(|r| !self.has_live_citation(r))
             .filter(|r| {
-                let own = self.senders.get(r.target()) == Some(self_key);
-                let overdue = self
-                    .index
+                let owner = self.senders.get(r.target());
+                if owner == Some(self_key) {
+                    return true;
+                }
+                let Some(position) = self.index.get(r.target()).copied() else {
+                    return false;
+                };
+                let available = self
+                    .available
                     .get(r.target())
-                    .map(|i| newest.saturating_sub(*i) >= self.params.fallback_distance)
-                    .unwrap_or(false);
-                own || overdue
+                    .map_or(position, |at| (*at).max(position));
+                newest.saturating_sub(position) >= self.params.fallback_distance
+                    && Self::designated(
+                        &backups,
+                        self.proposers.len(),
+                        owner,
+                        self_key,
+                        position,
+                        newest.saturating_sub(available),
+                        &self.params,
+                    )
             })
             .take(max)
             .cloned()
             .collect()
+    }
+
+    fn has_live_citation(&self, record: &R) -> bool {
+        let Some(target_index) = self.index.get(record.target()).copied() else {
+            return false;
+        };
+        let dismissed = self.dismissed.get(record.target());
+        let expected = self
+            .envelopes
+            .get(record.target())
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        self.citations
+            .get(record.target())
+            .is_some_and(|candidates| {
+                candidates.iter().any(|c| {
+                    c.citer_index > target_index
+                        && c.record.pre_root() == record.pre_root()
+                        && c.record.envelope_ids() == expected
+                        && !dismissed.is_some_and(|citers| citers.contains(&c.citer))
+                })
+            })
+    }
+
+    fn designated(
+        citers: &[(&Bytes, u64)],
+        proposers: usize,
+        owner: Option<&Bytes>,
+        self_key: &Bytes,
+        position: usize,
+        waited: usize,
+        params: &CoreParams,
+    ) -> bool {
+        let step = ESCALATION_HEIGHTS.saturating_mul(proposers.max(1));
+        let level = waited.saturating_sub(params.fallback_distance) / step;
+        let wanted = u32::try_from(level)
+            .ok()
+            .and_then(|level| 1usize.checked_shl(level))
+            .unwrap_or(usize::MAX);
+        let rank = |seed: u64| mix(seed ^ position as u64);
+        let backups = citers.iter().filter(|(k, _)| Some(*k) != owner);
+        let Some(own) = backups
+            .clone()
+            .find(|(k, _)| *k == self_key)
+            .map(|(k, seed)| (rank(*seed), *k))
+        else {
+            return wanted > backups.count();
+        };
+        backups.filter(|(k, seed)| (rank(*seed), *k) < own).count() < wanted
     }
 
     pub fn mark_cited(&mut self, records: &[R]) {
@@ -825,6 +918,19 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
     }
 }
 
+fn key_seed(key: &[u8]) -> u64 {
+    key.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+fn mix(x: u64) -> u64 {
+    let x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
 fn register_unrun<R: ExecutionRecord>(record: &R) {
     let unrun: HashSet<Bytes> = record
         .envelope_ids()
@@ -841,6 +947,7 @@ mod tests {
     use super::*;
     use crate::rust::v6::block_record::BlockRecord;
     use crate::rust::v6::propose::pack_records;
+    use crate::rust::v6::resource_policy::MIN_BLOCK_RECORDS;
     use crate::rust::v6::validity::Limits;
 
     fn h(s: &str) -> Bytes { Bytes::copy_from_slice(s.as_bytes()) }
@@ -1230,9 +1337,22 @@ mod tests {
     struct Drive {
         backlog: Vec<usize>,
         runs: Vec<usize>,
+        citations: Vec<usize>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum Quiet {
+        None,
+        Silent(usize),
+        OwnOnly(usize),
+        Mixed { silent: usize, own_only: usize },
     }
 
     fn drive(validators: usize, heights: usize, limits: &Limits) -> Drive {
+        drive_with(validators, Quiet::None, heights, limits)
+    }
+
+    fn drive_with(validators: usize, quiet: Quiet, heights: usize, limits: &Limits) -> Drive {
         let mut cores: Vec<ExecutorCore<BlockRecord>> = (0..validators)
             .map(|_| {
                 ExecutorCore::with_store(
@@ -1249,19 +1369,34 @@ mod tests {
         let mut drive = Drive {
             backlog: Vec::new(),
             runs: vec![0; validators],
+            citations: Vec::new(),
         };
         for height in 0..heights {
-            let row = cores
+            let row: Vec<(BlockHash, Bytes, Vec<BlockRecord>)> = cores
                 .iter_mut()
                 .enumerate()
                 .map(|(v, c)| {
                     let sender = h(&format!("v{v:03}"));
-                    let records =
-                        pack_records(c.records_to_cite(&sender, limits.max_records), limits);
+                    let mut to_cite = c.records_to_cite(&sender, limits.max_records);
+                    match quiet {
+                        Quiet::Silent(n) if v < n => to_cite.clear(),
+                        Quiet::OwnOnly(n) if v < n => {
+                            to_cite.retain(|r| c.senders.get(r.target()) == Some(&sender))
+                        }
+                        Quiet::Mixed { silent, .. } if v < silent => to_cite.clear(),
+                        Quiet::Mixed { silent, own_only } if v < silent + own_only => {
+                            to_cite.retain(|r| c.senders.get(r.target()) == Some(&sender))
+                        }
+                        _ => {}
+                    }
+                    let records = pack_records(to_cite, limits);
                     c.mark_cited(&records);
                     (h(&format!("b{height:03}-{v:03}")), sender, records)
                 })
                 .collect();
+            drive
+                .citations
+                .push(row.iter().map(|(_, _, records)| records.len()).sum());
             created.push(row);
             if height >= ORDERING_HEIGHTS {
                 let ordered = std::mem::take(&mut created[height - ORDERING_HEIGHTS]);
@@ -1311,26 +1446,142 @@ mod tests {
         }
     }
 
+    fn heights_behind(d: &Drive, validators: usize, from: usize) -> usize {
+        d.backlog[from..]
+            .iter()
+            .max()
+            .copied()
+            .unwrap_or(0)
+            .div_ceil(validators)
+    }
+
     #[test]
-    fn the_backlog_grows_by_the_validators_a_block_cannot_cite() {
-        let limits = records_a_block(8);
-        for validators in [3, 8] {
-            let d = drive(validators, 40, &limits);
-            assert_eq!(
-                d.backlog[39], d.backlog[19],
-                "{validators} validators: {:?}",
+    fn the_backlog_stays_bounded_when_validators_outnumber_block_records() {
+        for (block_records, validators) in [(8, 9), (8, 14), (MIN_BLOCK_RECORDS, 50)] {
+            let d = drive(validators, 80, &records_a_block(block_records));
+            assert!(
+                heights_behind(&d, validators, 40) <= ORDERING_HEIGHTS + 2,
+                "{block_records} records, {validators} validators: {:?}",
                 d.backlog
             );
         }
-        for validators in [9, 14] {
-            let d = drive(validators, 40, &limits);
-            assert_eq!(
-                d.backlog[39] - d.backlog[19],
-                20 * (validators - limits.max_records),
-                "{validators} validators: {:?}",
+    }
+
+    #[test]
+    fn an_online_owner_and_one_backup_cite_each_record() {
+        let validators = 14;
+        let d = drive(validators, 60, &Limits::default());
+        let steady: usize = d.citations[30..].iter().sum();
+        let records = 30 * validators;
+        assert!(
+            steady * 10 <= records * 22,
+            "{steady} citations for {records} records: {:?}",
+            d.citations
+        );
+    }
+
+    #[test]
+    fn the_records_of_validators_that_do_not_cite_are_cited_by_the_others() {
+        for quiet in [Quiet::Silent(4), Quiet::OwnOnly(4)] {
+            let d = drive_with(14, quiet, 60, &records_a_block(8));
+            assert!(
+                heights_behind(&d, 14, 30) <= ORDERING_HEIGHTS + 2,
+                "{:?}",
                 d.backlog
             );
         }
+    }
+
+    #[test]
+    fn validators_that_cite_only_their_own_records_are_not_backups() {
+        let validators = 50;
+        let d = drive_with(
+            validators,
+            Quiet::Mixed {
+                silent: 8,
+                own_only: 8,
+            },
+            120,
+            &Limits::default(),
+        );
+        assert!(
+            heights_behind(&d, validators, 60) <= ORDERING_HEIGHTS + 2,
+            "{:?}",
+            d.backlog
+        );
+    }
+
+    #[test]
+    fn a_citation_with_other_envelopes_does_not_stop_the_owner_citing() {
+        let mut c = core();
+        c.emit(block("b1", "v1", vec![]));
+        c.emit(EmittedBlock {
+            hash: h("b2"),
+            sender: h("owner"),
+            block_number: 2,
+            envelope_ids: vec![h("sig")],
+            unreadable: vec![],
+            records: vec![],
+        });
+        c.apply_execute(rec("b1", "r0", "r1"));
+        c.apply_execute(ran("b2", "r1", "r2", &["sig"]));
+        let cites_b2 = |c: &ExecutorCore<BlockRecord>| {
+            c.records_to_cite(&h("owner"), 10)
+                .iter()
+                .any(|r| r.target() == &h("b2"))
+        };
+        assert!(cites_b2(&c));
+        c.emit(block("b3", "x", vec![rec("b2", "r1", "r2")]));
+        assert!(cites_b2(&c), "the citation of b3 names other envelopes");
+        c.emit(block("b4", "y", vec![ran("b2", "r1", "r2", &["sig"])]));
+        assert!(!cites_b2(&c), "b4 cites the record of b2");
+    }
+
+    #[test]
+    fn one_citing_backup_cites_an_overdue_record_and_more_join_while_it_waits() {
+        let mut c = core();
+        c.emit(block("b1", "owner", vec![]));
+        for (name, sender) in [("b2", "x"), ("b3", "y"), ("b4", "z")] {
+            c.emit(block(name, sender, vec![rec("elsewhere", "r0", "r1")]));
+        }
+        c.emit(block("b5", "quiet", vec![]));
+        c.apply_execute(rec("b1", "r0", "r1"));
+        let citing = |c: &ExecutorCore<BlockRecord>| -> Vec<&str> {
+            ["owner", "x", "y", "z", "quiet"]
+                .into_iter()
+                .filter(|v| !c.records_to_cite(&h(v), 10).is_empty())
+                .collect()
+        };
+        let first = citing(&c);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0], "owner");
+        let mut emitted = 0;
+        while citing(&c) == first && emitted < 1000 {
+            c.emit(block(&name("o", emitted), "owner", vec![]));
+            emitted += 1;
+        }
+        let step = ESCALATION_HEIGHTS * 5;
+        assert_eq!(emitted, c.params().fallback_distance + step);
+        let escalated = citing(&c);
+        assert_eq!(escalated.len(), 3);
+        assert!(escalated.contains(&first[1]));
+        assert!(!escalated.contains(&"quiet"));
+    }
+
+    #[test]
+    fn a_record_with_an_ordered_citation_is_not_cited_again() {
+        let mut c = core();
+        c.emit(block("b1", "owner", vec![]));
+        c.emit(block("b2", "x", vec![]));
+        c.emit(block("b3", "y", vec![]));
+        c.apply_execute(rec("b1", "r0", "r1"));
+        assert!(!c.records_to_cite(&h("x"), 10).is_empty());
+        c.emit(block("b4", "owner", vec![rec("b1", "r0", "r1")]));
+        assert!(c.records_to_cite(&h("x"), 10).is_empty());
+        assert!(c.records_to_cite(&h("owner"), 10).is_empty());
+        c.emit(block("b5", "z", vec![rec("b1", "other", "r1")]));
+        c.dismiss(h("b4"), h("b1"));
+        assert!(!c.records_to_cite(&h("owner"), 10).is_empty());
     }
 
     #[test]
