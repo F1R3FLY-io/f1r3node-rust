@@ -74,3 +74,10 @@ wildcard or none that is closed.
 before; a named hole with the captured value equal, different, and against
 a subject of another shape; a template with no hole, holding and not; a
 budget one phlo short gives undecided and charges the budget.
+
+## Ruled, TD-62
+
+Meredith, 25 December: a closed rule side, a context schema and the closed
+parts of an open template stay free for now. They are a debt for the
+cost-accounting phase, with the work cap of the behavioural check. Nothing
+is built for them here.
