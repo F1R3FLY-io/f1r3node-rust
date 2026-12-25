@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::validity::Limits;
 
 pub const DEFAULT_BLOCK_RECORDS: usize = 64;
+pub const MIN_BLOCK_RECORDS: usize = 3;
 pub const DEFAULT_BLOCK_RECORD_BYTES: usize = 8 * 1024 * 1024;
 pub const DEFAULT_MAX_ENVELOPES: usize = 256;
 pub const DEFAULT_LOG_MILLIBYTES_PER_PHLO: u64 = 1_250;
@@ -121,8 +122,11 @@ impl Default for ShardResourcePolicy {
 
 impl ShardResourcePolicy {
     pub fn check(&self) -> Result<(), String> {
-        if self.block_records == 0 {
-            return Err("block-records must be positive".to_string());
+        if self.block_records < MIN_BLOCK_RECORDS {
+            return Err(format!(
+                "block-records {} is less than {MIN_BLOCK_RECORDS}: the owner and one backup cite each record, so a smaller block cannot keep the record backlog bounded",
+                self.block_records
+            ));
         }
         if self.block_record_bytes == 0 {
             return Err("block-record-bytes must be positive".to_string());
@@ -392,6 +396,24 @@ mod tests {
         }
         .check()
         .is_err());
+    }
+
+    #[test]
+    fn a_policy_with_fewer_block_records_than_the_minimum_is_refused() {
+        for block_records in 0..MIN_BLOCK_RECORDS {
+            let policy = ShardResourcePolicy {
+                block_records,
+                ..ShardResourcePolicy::default()
+            };
+            let err = policy.check().unwrap_err();
+            assert!(err.contains("block-records"), "{err}");
+            assert!(ShardResourcePolicy::decode(&policy.encode()).is_err());
+        }
+        let policy = ShardResourcePolicy {
+            block_records: MIN_BLOCK_RECORDS,
+            ..ShardResourcePolicy::default()
+        };
+        assert_eq!(ShardResourcePolicy::decode(&policy.encode()), Ok(policy));
     }
 
     #[test]
