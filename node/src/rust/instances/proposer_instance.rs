@@ -584,12 +584,8 @@ mod tests {
         let events = capture.events();
         let levels: Vec<Level> = events.iter().map(|e| e.level).collect();
         assert_eq!(levels, vec![Level::INFO]);
-        let status = ProposeResult::failure(ProposeFailure::SelfValidationSkipped(
-            InvalidBlock::InvalidParents,
-        ))
-        .propose_status
-        .to_string();
-        assert!(status.contains("InvalidParents"), "{status}");
-        assert!(!status.contains("internal deploy error"), "{status}");
+        let message = &events[0].message;
+        assert!(message.contains("InvalidParents"), "{message}");
+        assert!(!message.contains("internal deploy error"), "{message}");
     }
 }
