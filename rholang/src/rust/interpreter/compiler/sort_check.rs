@@ -316,6 +316,14 @@ struct Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    #[cfg(feature = "f1r3lang-ddl")]
+    fn holds_a_condition(&self, guard: &AnnProc<'a>) -> bool {
+        super::where_check::is_a_condition(guard, &|name| {
+            matches!(self.sort_of(name), Sort::Term { .. })
+        })
+    }
+
+    #[cfg(not(feature = "f1r3lang-ddl"))]
     fn holds_a_condition(&self, guard: &AnnProc<'a>) -> bool {
         match guard.proc {
             Proc::Modality(_) => true,

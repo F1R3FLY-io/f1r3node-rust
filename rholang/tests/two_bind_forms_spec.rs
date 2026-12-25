@@ -1066,7 +1066,6 @@ async fn a_matches_with_an_ordinary_pattern_compiles_when_a_scalar_hole_binds_it
 }
 
 #[tokio::test]
-#[ignore = "waits for S's narrowing of the sort checker with where_check::is_a_condition"]
 async fn a_matches_with_an_ordinary_pattern_on_a_term_variable_is_refused_by_rule_4() {
     let sends = "s!(W:E`a`) | t!(W:E`a`)";
     for pattern in ORDINARY {
