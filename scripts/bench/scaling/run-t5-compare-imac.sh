@@ -23,7 +23,13 @@ Output, in target/scaling/t5-<UTC time>/:
   t5.csv                           the timed rows, with a first column `build`
   counts-<build>.csv               the rows of the counts pass
   t5-<build>-<threads>.sample.txt  the sample
-  t5-<build>-<threads>.passes.txt  the passes during the sample
+  t5-<build>-<threads>.passes.txt  the passes during the sample: passes and reduce_ms are
+                                   counted in the first SAMPLE_SECONDS after the sampler
+                                   was started (window_ms), whatever time the sampler
+                                   then took to write (sampler_ms). long=1 when the sampler
+                                   took more than twice SAMPLE_SECONDS: read that sample
+                                   with care. ended_early=1 when the run had stopped
+                                   before the sampler returned.
   bin/                             the ten binaries
   notes.txt                        what differs between the builds' columns
 --bins DIR uses the binaries of an earlier run (its bin directory) and builds nothing.
@@ -36,6 +42,7 @@ Environment:
   REPETITIONS     default 5
   LEAD_SECONDS    default 4
   SAMPLE_SECONDS  default 10
+  SAMPLE_GRACE    default 1800   seconds the sampled run is kept alive for the sampler
   SKIP_SAMPLE     set to 1 to leave step 4 out
   KEEP_GOING      set to 1 to go on after a difference in step 2
   CARGO_TARGET_DIR, RUST_MIN_STACK (default 8388608)
@@ -68,7 +75,27 @@ warmup="${WARMUP:-1}"
 repetitions="${REPETITIONS:-5}"
 lead="${LEAD_SECONDS:-4}"
 seconds="${SAMPLE_SECONDS:-10}"
+grace="${SAMPLE_GRACE:-1800}"
 export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
+
+passes_line() {
+	awk -v from="$2" -v to="$3" -v threads="$4" -v lead="$5" -v short="$6" -v width="$width" \
+		-v seconds="$seconds" '
+		BEGIN {
+			until = from + seconds * 1000
+			if (to < until) until = to
+		}
+		$1 == "pass" && $4 >= from && $4 <= until {
+			passes += 1
+			start = $3 < from ? from : $3
+			reduce += $4 - start
+		}
+		END {
+			long = (to - from > 2 * seconds * 1000) ? 1 : 0
+			printf "%sthreads=%s comms_per_pass=%s sampler_ms=%d window_ms=%d passes=%d reduce_ms=%d long=%d ended_early=%d\n",
+				lead, threads, width, to - from, until - from, passes, reduce, long, short
+		}' "$1"
+}
 
 now_ms() {
 	perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'
@@ -194,24 +221,17 @@ if [ "${SKIP_SAMPLE:-}" != 1 ]; then
 			log="$out/t5-$label-$t.passes.log"
 			"$bins/$label.plain" --guard none --payload number --shape distinct \
 				--width "$width" --threads "$t" \
-				--reduce-seconds "$((lead + seconds + 2))" >/dev/null 2>"$log" &
+				--reduce-seconds "$((lead + seconds + grace))" >/dev/null 2>"$log" &
 			pid=$!
 			sleep "$lead"
 			from="$(now_ms)"
 			sample "$pid" "$seconds" -file "$out/t5-$label-$t.sample.txt" >/dev/null 2>&1
 			to="$(now_ms)"
-			wait "$pid"
-			awk -v from="$from" -v to="$to" -v threads="$t" -v width="$width" \
-				-v build="$label" '
-				$1 == "pass" && $4 >= from && $4 <= to {
-					passes += 1
-					start = $3 < from ? from : $3
-					reduce += $4 - start
-				}
-				END {
-					printf "build=%s threads=%s comms_per_pass=%s sampler_ms=%d passes=%d reduce_ms=%d\n",
-						build, threads, width, to - from, passes, reduce
-				}' "$log" >"$out/t5-$label-$t.passes.txt"
+			early=0
+			kill "$pid" 2>/dev/null || early=1
+			wait "$pid" 2>/dev/null || true
+			passes_line "$log" "$from" "$to" "$t" "build=$label " "$early" \
+				>"$out/t5-$label-$t.passes.txt"
 			rm -f "$log"
 			cat "$out/t5-$label-$t.passes.txt" >&2
 		done
