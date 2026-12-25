@@ -43,7 +43,7 @@ use super::f1r3lang_ground::{
     collection_term, collections_final, leaf_term, term_scalar, value_leaves, written_with, Processes,
     PROCESS_LABEL, SCALAR_LABEL,
 };
-use super::f1r3lang_holes::{hole_choice, read_template, SortOrder};
+use super::f1r3lang_holes::{hole_choice, read_template, SortOrder, TemplateReading};
 use super::f1r3lang_theory_store::{stored_theory, StoredTheory};
 use super::guard::{self, Decide, Decision, Expressions, Verdict};
 use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
@@ -1206,6 +1206,113 @@ fn ground_to_term(ground: &GroundTerm) -> Option<Term> {
         .map(|children| Term::Apply(ground.constructor.clone(), children))
 }
 
+#[derive(Clone)]
+pub struct TemplateToRead {
+    root: CategoryId,
+    sort: String,
+    pieces: Vec<RuntimeTemplatePiece>,
+    holes: Vec<RuntimeTemplateHole>,
+    names: BTreeMap<u32, String>,
+    body: usize,
+}
+
+type ReadOfTemplate = Arc<Result<TemplateReading, String>>;
+
+impl TemplateToRead {
+    pub fn key(&self, theory: &WhereTheory<'_>) -> String {
+        format!(
+            "{:?}\u{1f}{}\u{1f}{:?}\u{1f}{:?}\u{1f}{:?}\u{1f}{}",
+            theory.hash, self.sort, self.pieces, self.holes, self.names, self.body
+        )
+    }
+
+    fn read(&self, theory: &WhereTheory<'_>) -> Result<TemplateReading, String> {
+        read_template(
+            theory.parser,
+            &theory.logic.order,
+            hole_choice(),
+            (self.root, &self.sort),
+            &self.pieces,
+            &self.holes,
+            &self.names,
+            self.body,
+            TEMPLATE_ALLOWANCE,
+        )
+    }
+}
+
+#[derive(Default)]
+pub struct TemplateReadings(std::sync::Mutex<BTreeMap<String, ReadOfTemplate>>);
+
+impl TemplateReadings {
+    fn kept(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ReadOfTemplate>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn read(&self, theory: &WhereTheory<'_>, asked: &TemplateToRead) -> ReadOfTemplate {
+        let key = asked.key(theory);
+        if let Some(read) = self.kept().get(&key) {
+            return read.clone();
+        }
+        let read = Arc::new(asked.read(theory));
+        self.kept().entry(key).or_insert(read).clone()
+    }
+}
+
+thread_local! {
+    static READINGS: std::cell::RefCell<Option<Arc<TemplateReadings>>> =
+        const { std::cell::RefCell::new(None) };
+    static TO_READ: std::cell::RefCell<Option<Vec<TemplateToRead>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn template_readings() -> Option<Arc<TemplateReadings>> {
+    READINGS.with(|cell| cell.borrow().clone())
+}
+
+pub fn with_template_readings<R>(
+    readings: Option<Arc<TemplateReadings>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<Option<Arc<TemplateReadings>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                READINGS.with(|cell| cell.replace(previous));
+            }
+        }
+    }
+    let _restore = Restore(Some(READINGS.with(|cell| cell.replace(readings))));
+    f()
+}
+
+pub fn templates_to_read(
+    theory: &WhereTheory<'_>,
+    matches: &SurfaceMatches,
+) -> Vec<TemplateToRead> {
+    struct Restore(Option<Option<Vec<TemplateToRead>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                TO_READ.with(|cell| cell.replace(previous));
+            }
+        }
+    }
+    let mut restore = Restore(Some(TO_READ.with(|cell| cell.replace(Some(Vec::new())))));
+    let mut lowering = Lowering {
+        theory,
+        bound: &[],
+        used: Vec::new(),
+    };
+    let _ = lowering.condition(&matches.condition, None);
+    let previous = restore.0.take().unwrap_or_default();
+    TO_READ
+        .with(|cell| cell.replace(previous))
+        .unwrap_or_default()
+}
+
 struct Lowering<'a> {
     theory: &'a WhereTheory<'a>,
     bound: &'a [BoundVariable],
@@ -1305,18 +1412,34 @@ impl<'a> Lowering<'a> {
             )));
         }
         let root = sort(&template.sort)?;
-        let reading = read_template(
-            self.theory.parser,
-            &self.theory.logic.order,
-            hole_choice(),
-            (root, &template.sort),
-            &pieces,
-            &holes,
-            &names,
-            written_bytes(&template.pieces),
-            TEMPLATE_ALLOWANCE,
-        )
-        .map_err(|error| refuse(format!("the template does not parse: {error}")))?;
+        let asked = TemplateToRead {
+            root,
+            sort: template.sort.clone(),
+            pieces,
+            holes,
+            names,
+            body: written_bytes(&template.pieces),
+        };
+        if TO_READ.with(|cell| match cell.borrow_mut().as_mut() {
+            Some(found) => {
+                found.push(asked.clone());
+                true
+            }
+            None => false,
+        }) {
+            return Ok(ReadTemplate {
+                term: Term::Variable(String::new()),
+                conditions,
+            });
+        }
+        let reading = match template_readings() {
+            Some(readings) => readings.read(self.theory, &asked),
+            None => Arc::new(asked.read(self.theory)),
+        };
+        let reading = reading
+            .as_ref()
+            .as_ref()
+            .map_err(|error| refuse(format!("the template does not parse: {error}")))?;
         let written = super::f1r3lang_ground::written_terms(&reading.written)
             .map_err(|error| refuse(format!("a scalar written in the template: {error}")))?;
         let term = ground_to_term(&reading.term)
@@ -1492,6 +1615,33 @@ fn values_of<'a>(condition: &'a SurfaceCondition, names: &mut Vec<&'a str>) {
             values_of(body, names);
         }
     }
+}
+
+pub fn theories_of(matches: &SurfaceMatches) -> BTreeSet<&str> {
+    fn of<'a>(condition: &'a SurfaceCondition, theories: &mut BTreeSet<&'a str>) {
+        match condition {
+            SurfaceCondition::True(_) => {}
+            SurfaceCondition::Not(inner, _) => of(inner, theories),
+            SurfaceCondition::And(left, right, _)
+            | SurfaceCondition::Or(left, right, _)
+            | SurfaceCondition::Implies(left, right, _) => {
+                of(left, theories);
+                of(right, theories);
+            }
+            SurfaceCondition::Template(template) => {
+                theories.insert(&template.theory);
+            }
+            SurfaceCondition::Modality { context, body, .. } => {
+                if let Some(context) = context {
+                    theories.insert(&context.theory);
+                }
+                of(body, theories);
+            }
+        }
+    }
+    let mut theories = BTreeSet::new();
+    of(&matches.condition, &mut theories);
+    theories
 }
 
 pub fn binder_within(grammar: &GrammarCoreV1, sort: &str) -> Option<String> {
