@@ -487,6 +487,9 @@ impl RuntimeManager {
             push_len_prefixed(&mut bytes, &pd.deploy.sig);
             bytes.extend_from_slice(&pd.cost.cost.to_le_bytes());
             bytes.push(u8::from(pd.is_failed));
+            if pd.is_failed {
+                bytes.extend_from_slice(&proto_util::hash_processed_deploy_leaf(pd));
+            }
             match &pd.system_deploy_error {
                 Some(err) => {
                     bytes.push(1);
@@ -1133,6 +1136,11 @@ impl RuntimeManager {
     ) -> Result<(StateHash, Option<CapturedReport>), CasperError> {
         let sender = block_data.sender.clone();
         let seq_num = block_data.seq_num;
+        if !is_genesis {
+            for term in &terms {
+                super::system_deploy_util::validate_failed_deploy_log(term)?;
+            }
+        }
         let replay_payload_hash = Self::replay_payload_hash(&terms, &system_deploys, is_genesis);
 
         // Step 1: Check replay cache (deterministic replay delta)

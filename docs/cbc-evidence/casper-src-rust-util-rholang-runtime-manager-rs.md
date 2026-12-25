@@ -155,3 +155,39 @@ The [work log](../work-logs/task-soak-finalization-attribution-2026-09-17.md) re
   }
 }
 ```
+
+
+## Claim FAILED-DEPLOY-ACCOUNTING
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/util/rholang/runtime_manager.rs",
+    "commit": "557be439ff9ccdb5a4dd0750c849c49547d029e6",
+    "commit_is_base": true,
+    "working_tree": true
+  },
+  "claim": "Equal parent state cache keys preserve the main parent, the multiset of secondary hashes and the snapshot and buffer context. Replay validates failed log boundaries before looking up the cache, whose input identity includes the processed failed deploy.",
+  "adapter": "rust-regression",
+  "status": "discharged",
+  "evidence": {
+    "kind": "rust-binding-tests",
+    "ref": "docs/cbc-evidence/failed-deploy-merge-accounting.md"
+  },
+  "verified_at": "2026-12-23T09:02:04Z",
+  "claim_id": "FAILED-DEPLOY-ACCOUNTING",
+  "schema": "cbc-claim/v1",
+  "verification_id": "8168420c-d074-4a90-bd1c-71441ea2f7b8",
+  "inputs": {
+    "artifact": "casper/src/rust/util/rholang/runtime_manager.rs",
+    "source_sha256": "262a209ef39fb6782327e4276d91d4127d3d874bfa160565a638d8ba5733706a",
+    "claim": {
+      "path": "docs/claims/failed-deploy-merge-accounting.md",
+      "sha256": "661c9c4ecc63e7773da0cb22fa0f5b96ca1ae779c707665c8c4f73b3a52a486e"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/failed-deploy-merge-accounting.md": "42dd5d2d3100885fbfe61fa0a26e86763e448a7308b86d208306d0327af9571e"
+  }
+}
+```

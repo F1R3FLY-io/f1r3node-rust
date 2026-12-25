@@ -1,1 +1,1 @@
-{"artifact":"casper/src/rust/rholang/replay_runtime.rs","claim_ids":["CLAIM-REPORT-CAPTURE-001","PR1429-SYSTEM-DEPLOY-MISSING-REPLY"],"schema":"cbc-claim-set/v1"}
+{"artifact":"casper/src/rust/rholang/replay_runtime.rs","claim_ids":["CLAIM-REPORT-CAPTURE-001","FAILED-DEPLOY-ACCOUNTING","PR1429-SYSTEM-DEPLOY-MISSING-REPLY"],"schema":"cbc-claim-set/v1"}

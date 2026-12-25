@@ -1008,10 +1008,14 @@ pub fn merge(
         // formation-time duplicate flag. The record is consensus content —
         // it travels to the block body as-is.
         Vec<RejectedDeploy>,
-        // User sigs whose chains this merge APPLIED from scope: their
-        // effects are in the returned state, so none of them may also be
-        // executed fresh on top of it. The merge is the only place this
-        // set is known.
+        // `applied_from_scope` contains only the signatures of successful
+        // user deploys that this merge applies. The proposer skips these
+        // deploys when it builds on the merged state.
+        // A failed deploy can still change a vault or incur a fee. Its
+        // signature remains in `deploys_in_scope`. `Validate::repeat_deploy`
+        // checks all ancestor deploys in the validity window, including
+        // failed attempts. A retry requires the latest kept rejection
+        // record to settle within the finalized floor's closure.
         HashSet<Bytes>,
     ),
     CasperError,
@@ -1119,6 +1123,35 @@ pub fn merge(
     // Memoized settled-in-base results, one probe per unique sig per merge.
     let mut settled_checked: HashSet<Bytes> = HashSet::new();
     let mut settled_sigs: HashSet<Bytes> = HashSet::new();
+    let mut settled_probe_cache: HashMap<Bytes, bool> = HashMap::new();
+    let mut sig_settled = |sig: &Bytes| -> Result<bool, CasperError> {
+        if let Some(cached) = settled_probe_cache.get(sig) {
+            return Ok(*cached);
+        }
+        let settled = sig_settled_in_floor(sig)?;
+        settled_probe_cache.insert(sig.clone(), settled);
+        Ok(settled)
+    };
+    let mut settled_carrier =
+        |chain: &DeployChainIndex, for_dedup: bool| -> Result<bool, CasperError> {
+            let mut sigs = chain.successful_user_sigs().peekable();
+            if sigs.peek().is_none() {
+                return Ok(false);
+            }
+            for sig in sigs {
+                if !sig_settled(sig)? {
+                    return Ok(false);
+                }
+            }
+            if for_dedup {
+                for sig in &chain.failed_deploys {
+                    if sig_settled(sig)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Ok(true)
+        };
 
     // Deploy de-duplication. When the same deploy ID appears in chains from
     // multiple blocks in scope — for example, because a previously-rejected
@@ -1157,23 +1190,62 @@ pub fn merge(
                 }
             }
         }
+        let successful_in_scope: HashSet<_> =
+            if actual_set_vec.iter().any(|c| !c.failed_deploys.is_empty()) {
+                actual_set_vec
+                    .iter()
+                    .flat_map(DeployChainIndex::successful_user_sigs)
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+        let mut settled_sources = HashMap::new();
+        let mut collateral_sources = HashMap::new();
         for chain in &actual_set_vec {
+            let failure_superseded =
+                |sig: &Bytes| successful_in_scope.contains(sig) || settled_sigs.contains(sig);
+            let superseded = chain.failed_deploys.iter().any(failure_superseded);
+            let protect = superseded
+                && !chain
+                    .deploys_with_cost
+                    .0
+                    .iter()
+                    .any(|d| settled_sigs.contains(&d.deploy_id))
+                && settled_carrier(chain, true)?;
+            let candidates = if protect {
+                &mut settled_sources
+            } else if superseded {
+                &mut collateral_sources
+            } else {
+                &mut latest_for_deploy
+            };
             for deploy in &chain.deploys_with_cost.0 {
+                if !protect
+                    && chain.failed_deploys.contains(&deploy.deploy_id)
+                    && failure_superseded(&deploy.deploy_id)
+                {
+                    continue;
+                }
                 let candidate = (chain.source_block_number, chain.source_block_hash.clone());
-                match latest_for_deploy.get(&deploy.deploy_id) {
+                match candidates.get(&deploy.deploy_id) {
                     Some((best_num, best_hash)) => {
                         // Fresher = higher block number, or byte-lex smaller hash at tie.
                         let is_fresher = candidate.0 > *best_num
                             || (candidate.0 == *best_num && candidate.1 < *best_hash);
                         if is_fresher {
-                            latest_for_deploy.insert(deploy.deploy_id.clone(), candidate);
+                            candidates.insert(deploy.deploy_id.clone(), candidate);
                         }
                     }
                     None => {
-                        latest_for_deploy.insert(deploy.deploy_id.clone(), candidate);
+                        candidates.insert(deploy.deploy_id.clone(), candidate);
                     }
                 }
             }
+        }
+
+        latest_for_deploy.extend(settled_sources);
+        for (sig, source) in collateral_sources {
+            latest_for_deploy.entry(sig).or_insert(source);
         }
 
         if tracing::enabled!(target: "f1r3fly.merge.step", tracing::Level::DEBUG) {
@@ -1347,31 +1419,9 @@ pub fn merge(
     // adjudication rather than wedging the merge.
     let mut settled_committed: Vec<DeployChainIndex> = Vec::new();
     {
-        let mut settled_probe_cache: HashMap<Bytes, bool> = HashMap::new();
-        let mut sig_settled = |sig: &Bytes| -> Result<bool, CasperError> {
-            if let Some(cached) = settled_probe_cache.get(sig) {
-                return Ok(*cached);
-            }
-            let settled = sig_settled_in_floor(sig)?;
-            settled_probe_cache.insert(sig.clone(), settled);
-            Ok(settled)
-        };
         let mut ordinary: Vec<DeployChainIndex> = Vec::new();
         for chain in actual_set_vec {
-            let mut user_sigs = chain
-                .deploys_with_cost
-                .0
-                .iter()
-                .filter(|d| !is_system_deploy_id(&d.deploy_id))
-                .peekable();
-            let mut settled = user_sigs.peek().is_some();
-            for deploy in user_sigs {
-                if !sig_settled(&deploy.deploy_id)? {
-                    settled = false;
-                    break;
-                }
-            }
-            if settled {
+            if settled_carrier(&chain, false)? {
                 settled_committed.push(chain);
             } else {
                 ordinary.push(chain);
@@ -2071,17 +2121,12 @@ pub fn merge(
         }
     }
 
-    // The user sigs whose chains survived every rejection pass and are
-    // about to be APPLIED into the merged state. Returned to the caller:
-    // these effects are in the merged pre-state, so a deploy among them
-    // must not ALSO be executed fresh on top of it.
     let applied_user_sigs: HashSet<Bytes> = resolved
         .to_merge
         .iter()
         .flat_map(|branch| branch.0.iter())
-        .flat_map(|chain| chain.deploys_with_cost.0.iter())
-        .filter(|deploy| !is_system_deploy_id(&deploy.deploy_id))
-        .map(|deploy| deploy.deploy_id.clone())
+        .flat_map(DeployChainIndex::successful_user_sigs)
+        .cloned()
         .collect();
 
     // Combine surviving diffs and apply to the LFB post-state.

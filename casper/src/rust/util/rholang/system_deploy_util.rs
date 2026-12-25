@@ -5,10 +5,16 @@ use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
-use models::rust::casper::protocol::casper_message::DeployData;
+use models::rust::casper::protocol::casper_message::{DeployData, Event, ProcessedDeploy};
 use models::rust::validator::Validator;
+use rspace_plus_plus::rspace::hashing::stable_hash_provider;
 
+use super::costacc::pre_charge_deploy::PreChargeDeploy;
+use super::costacc::refund_deploy::RefundDeploy;
+use super::replay_failure::ReplayFailure;
+use super::system_deploy::SystemDeployTrait;
 use super::tools::Tools;
+use crate::rust::errors::CasperError;
 
 // Currently we have 4 system deploys -> refund, preCharge, closeBlock, Slashing
 // In every user deploy, the rnode would do the preCharge first, then execute the
@@ -79,6 +85,56 @@ pub fn generate_pre_charge_deploy_random_seed(deploy: &Signed<DeployData>) -> Bl
 
 pub fn generate_refund_deploy_random_seed(deploy: &Signed<DeployData>) -> Blake2b512Random {
     Tools::rng(&deploy.sig).split_byte(1)
+}
+
+fn ends_with_reply(log: &[Event], mut deploy: impl SystemDeployTrait) -> bool {
+    let [.., Event::Consume(consume), Event::Comm(comm)] = log else {
+        return false;
+    };
+    let (_, channel) = deploy.mk_return_channel();
+    consume == &comm.consume
+        && consume.channels_hashes.as_slice()
+            == [stable_hash_provider::hash(&channel).to_bytes_prost()]
+}
+
+pub(crate) fn validate_failed_deploy_log(pd: &ProcessedDeploy) -> Result<(), CasperError> {
+    if pd.system_deploy_error.is_some() {
+        if !pd.is_failed {
+            return Err(CasperError::ReplayFailure(
+                ReplayFailure::replay_status_mismatch(false, true),
+            ));
+        }
+        if pd.cost.cost != 0 {
+            return Err(CasperError::ReplayFailure(
+                ReplayFailure::replay_cost_mismatch(pd.cost.cost, 0),
+            ));
+        }
+        if pd.user_log != (0..0) {
+            return Err(CasperError::ReplayFailure(ReplayFailure::search_mismatch(
+                "Failed precharge must have an empty user log at 0..0".into(),
+            )));
+        }
+    } else if pd.is_failed {
+        let range = &pd.user_log;
+        let precharge = PreChargeDeploy {
+            charge_amount: pd.deploy.data.total_phlo_charge(),
+            pk: pd.deploy.pk.clone(),
+            rand: generate_pre_charge_deploy_random_seed(&pd.deploy),
+        };
+        let refund = RefundDeploy {
+            refund_amount: pd.refund_amount(),
+            rand: generate_refund_deploy_random_seed(&pd.deploy),
+        };
+        if pd.deploy_log.get(range.clone()).is_none()
+            || !ends_with_reply(&pd.deploy_log[..range.start], precharge)
+            || !ends_with_reply(&pd.deploy_log[range.end..], refund)
+        {
+            return Err(CasperError::ReplayFailure(ReplayFailure::search_mismatch(
+                "Failed user execution must leave the precharge and refund logs intact".into(),
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

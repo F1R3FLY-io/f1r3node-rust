@@ -226,6 +226,8 @@ pub trait ISpace<
     /// needed.
     async fn take_event_log(&self) -> Log;
 
+    fn record_replay_events_until_drain(&self) {}
+
     /**
     Reverts the ISpace to the state checkpointed using {@link #createSoftCheckpoint()}
     */

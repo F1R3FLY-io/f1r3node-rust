@@ -435,6 +435,10 @@ where
 
     async fn take_event_log(&self) -> Log { self.replay_rspace.take_event_log().await }
 
+    fn record_replay_events_until_drain(&self) {
+        self.replay_rspace.record_replay_events_until_drain()
+    }
+
     async fn revert_to_soft_checkpoint(
         &self,
         checkpoint: SoftCheckpoint<C, P, A, K>,
