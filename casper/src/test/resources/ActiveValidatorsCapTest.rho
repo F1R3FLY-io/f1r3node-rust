@@ -4,17 +4,17 @@
 
 // Exercises the PoS active-validator cap.
 //
-// `PoS.pickActiveValidators` (PoS.rhox ~:770-778) selects the active validator set from the
-// bonded validators with `pks.take($$numberOfActiveValidators$$).toSet()`. This cap is applied at
-// genesis (PoS.rhox:168, where the initial "activeValidators" set is computed) and again on epoch
+// `PoS.pickCommittee` selects the committee from the bonded validators with
+// `availableBonds.take($$numberOfActiveValidators$$)`. This cap is applied at
+// genesis (where the initial "activeValidators" set is computed) and again on epoch
 // change (PoS.rhox:~571). The default genesis parameter `number_of_active_validators = 100` far
 // exceeds the handful of bonded validators in the test genesis, so ordinary suites never reach the
 // `take(N)` truncation branch.
 //
 // This suite runs on a genesis where `number_of_active_validators` (2) is strictly smaller than the
 // number of bonded validators (the default GenesisBuilder bonds 4). `getActiveValidators`
-// (PoS.rhox:267-269) returns `state.get("activeValidators")` — the Set produced by the capped
-// `pickActiveValidators`. We assert the returned set has exactly 2 elements and is strictly smaller
+// returns `state.get("activeValidators")` — the members of the capped committee from
+// `pickCommittee`. We assert the returned set has exactly 2 elements and is strictly smaller
 // than the bonded set, proving the 4-validator bond map was truncated down to the cap.
 new
   rl(`rho:registry:lookup`),

@@ -120,6 +120,38 @@ pub async fn load_private_key_from_file(conf: NodeConf) -> Result<NodeConf> {
     }
 }
 
+/// A node that signs blocks must keep a record of what it signed: without one,
+/// a node that loses or rolls back its data volume can sign a sequence number
+/// again and be slashed for it.
+pub fn check_signing_record(conf: &NodeConf) -> Result<()> {
+    if conf.casper.validator_private_key.is_some() && conf.casper.signing_record_path.is_none() {
+        error!(
+            "A validator key is configured without a signing record. Set signing-record-path \
+             (--signing-record-path) to a file on a different volume from the data directory."
+        );
+        return Err(eyre::eyre!(
+            "signing-record-path is required when a validator key is configured"
+        ));
+    }
+    Ok(())
+}
+
+/// The genesis block hash `genesis-block-hash` pins this node to, if set.
+pub fn genesis_block_hash(conf: &NodeConf) -> Result<Option<Vec<u8>>> {
+    let Some(hex_hash) = &conf.casper.genesis_block_hash else {
+        return Ok(None);
+    };
+    let hash =
+        hex::decode(hex_hash).map_err(|e| eyre::eyre!("genesis-block-hash is not hex: {e}"))?;
+    if hash.len() != 32 {
+        return Err(eyre::eyre!(
+            "genesis-block-hash is {} bytes, not the 32 of a block hash",
+            hash.len()
+        ));
+    }
+    Ok(Some(hash))
+}
+
 /// Check if a local port is available
 fn is_local_port_available(port: u16) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
@@ -132,4 +164,49 @@ async fn get_free_port() -> Result<u16> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
     Ok(addr.port())
+}
+
+#[cfg(test)]
+mod signing_record_check_tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::rust::configuration::EMBEDDED_DEFAULTS;
+
+    fn defaults() -> NodeConf {
+        hocon::HoconLoader::new()
+            .load_str(EMBEDDED_DEFAULTS)
+            .expect("load defaults.conf")
+            .resolve()
+            .expect("deserialize NodeConf")
+    }
+
+    #[test]
+    fn a_validator_key_without_a_signing_record_refuses_to_start() {
+        let mut conf = defaults();
+        assert!(
+            check_signing_record(&conf).is_ok(),
+            "a node without a key signs nothing"
+        );
+
+        conf.casper.validator_private_key = Some("11".repeat(32));
+        assert!(check_signing_record(&conf).is_err());
+
+        conf.casper.signing_record_path = Some(PathBuf::from("/var/lib/rnode-signing/record"));
+        assert!(check_signing_record(&conf).is_ok());
+    }
+
+    #[test]
+    fn a_genesis_pin_must_be_a_hex_block_hash() {
+        let mut conf = defaults();
+        assert_eq!(genesis_block_hash(&conf).unwrap(), None);
+
+        conf.casper.genesis_block_hash = Some("ab".repeat(32));
+        assert_eq!(genesis_block_hash(&conf).unwrap(), Some(vec![0xab; 32]));
+
+        for wrong in ["ab".repeat(31), "zz".repeat(32)] {
+            conf.casper.genesis_block_hash = Some(wrong);
+            assert!(genesis_block_hash(&conf).is_err());
+        }
+    }
 }

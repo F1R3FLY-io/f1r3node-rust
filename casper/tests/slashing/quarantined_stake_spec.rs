@@ -166,7 +166,7 @@ async fn an_equivocator_is_slashed_while_its_withdrawal_is_in_quarantine() {
             ProcessedSystemDeploy::Succeeded {
                 system_deploy: SystemDeployData::Slash { evidence, .. },
                 ..
-            } => Some(evidence.first.sender.clone()),
+            } => Some(evidence.cited().sender.clone()),
             _ => None,
         })
         .collect();

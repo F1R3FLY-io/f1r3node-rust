@@ -345,6 +345,7 @@ pub async fn transition_to_initializing<U: TransportLayer + Send + Sync + Clone 
     ingest: &IngestHandle,
     casper_shard_conf: &CasperShardConf,
     validator_id: &Option<ValidatorIdentity>,
+    signing_record: &Option<Arc<crate::rust::signing_record::SigningRecord>>,
     init: Arc<
         dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>> + Send + Sync,
     >,
@@ -371,6 +372,7 @@ pub async fn transition_to_initializing<U: TransportLayer + Send + Sync + Clone 
     // to Running (within window) or proceed with LFS (below horizon).
     // See the TLA+ contract `BelowHorizonRecovery` (#1059).
     stored_approved_block: Option<ApprovedBlock>,
+    genesis_inputs: Option<crate::rust::engine::block_approver_protocol::GenesisInputs>,
 ) -> Result<(), CasperError> {
     // Create bounded channels and return senders so caller can feed LFS responses (Scala: expose queues).
     // Scala uses size-50 bounded queues.
@@ -393,6 +395,7 @@ pub async fn transition_to_initializing<U: TransportLayer + Send + Sync + Clone 
         ingest.clone(),
         casper_shard_conf.clone(),
         validator_id.clone(),
+        signing_record.clone(),
         init,
         block_tx.clone(),
         block_rx,
@@ -407,6 +410,7 @@ pub async fn transition_to_initializing<U: TransportLayer + Send + Sync + Clone 
         heartbeat_signal_ref.clone(),
         state_items_tx,
         stored_approved_block,
+        genesis_inputs,
     ));
 
     // Initialize immediately on transition.
@@ -434,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn a_node_confirms_an_identity_adopted_from_its_bootstrap() {
+    fn a_node_confirms_its_pinned_identity() {
         let chain_id = ChainIdCell::known(Bytes::from_static(b"genesis"));
 
         publish_chain_identity(Ok(Some(Bytes::from_static(b"genesis"))), &chain_id).unwrap();
@@ -456,22 +460,21 @@ mod tests {
         .is_err());
         assert!(unreadable.get().is_none());
 
-        let adopted = ChainIdCell::known(Bytes::from_static(b"genesis"));
+        let pinned = ChainIdCell::known(Bytes::from_static(b"genesis"));
         assert!(
-            publish_chain_identity(Ok(None), &adopted).is_err(),
-            "an identity adopted from the bootstrap is not verified, so it does not \
-             replace the node's own genesis hash"
+            publish_chain_identity(Ok(None), &pinned).is_err(),
+            "a pinned identity does not replace the node's own genesis hash"
         );
     }
 
     #[test]
     fn a_node_does_not_run_with_an_identity_that_disagrees_with_its_genesis() {
-        let chain_id = ChainIdCell::known(Bytes::from_static(b"adopted"));
+        let chain_id = ChainIdCell::known(Bytes::from_static(b"pinned"));
 
         assert!(matches!(
             publish_chain_identity(Ok(Some(Bytes::from_static(b"genesis"))), &chain_id),
             Err(CasperError::CommError(CommError::WrongChainId(..)))
         ));
-        assert_eq!(chain_id.get(), Some(&Bytes::from_static(b"adopted")));
+        assert_eq!(chain_id.get(), Some(&Bytes::from_static(b"pinned")));
     }
 }

@@ -177,7 +177,7 @@ async fn lfb_root_registration(path_unavailable: bool) {
             required_sigs: 0,
         },
         sigs: Vec::new(),
-        floor_seed: None,
+        anchor_proof: None,
     };
     let mut store = InMemoryStoreManager::new();
     let history = store.store("history".to_owned()).await.unwrap();

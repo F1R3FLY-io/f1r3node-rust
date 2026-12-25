@@ -391,18 +391,35 @@ pub(crate) async fn run_cycle<E, F, Fut, A, AFut>(
     after(advanced).await;
 }
 
-/// The work after one cycle that reads the persisted LFB, on the blocking
-/// pool: the bond-cache refresh, the deploy-verdict settle and the pool
-/// release. They run every cycle, not only on an advance: each is idempotent,
-/// and an advance persisted by a cycle that then failed, timed out or crashed
-/// is otherwise not seen until the next advance. The carrier prune is
-/// retention only, so it waits for an advance.
+/// The work after one cycle that reads the persisted LFB: the bond-cache
+/// refresh first, then on the blocking pool the deploy-verdict settle and the
+/// pool release. They run every cycle, not only on an advance: each is
+/// idempotent, and an advance persisted by a cycle that then failed, timed out
+/// or crashed is otherwise not seen until the next advance. The carrier prune
+/// is retention only, so it waits for an advance.
 async fn settle_after_cycle(
     ctx: FinalizationContext,
     memo: Arc<parking_lot::Mutex<LineageMemo>>,
     advanced: bool,
 ) {
+    if let Err(e) = ctx.finalized_bond_cache.refresh(&ctx.block_dag_storage) {
+        tracing::error!(
+            target: "f1r3fly.casper",
+            error = %e,
+            "finalized bond cache refresh failed; the next cycle retries"
+        );
+    }
     let basis = resolve_verdict_basis(&ctx).await;
+    if advanced {
+        if let Ok(floor) = &basis {
+            if let Err(e) = prune_recorded_handoffs(&ctx, floor).await {
+                tracing::warn!(
+                    "committee-handoff index prune failed (retention only): {}",
+                    e
+                );
+            }
+        }
+    }
     match tokio::task::spawn_blocking(move || {
         settle_blocking(&ctx, basis, &mut memo.lock(), advanced)
     })
@@ -422,6 +439,36 @@ async fn settle_after_cycle(
     }
 }
 
+/// Drops the handoff rows of every epoch whose record the finalized floor's
+/// state holds: no block on that floor makes or records those handoffs again.
+/// PoS is read only while the index holds rows, around committee changes.
+async fn prune_recorded_handoffs(
+    ctx: &FinalizationContext,
+    floor: &BlockHash,
+) -> Result<(), CasperError> {
+    let dag = ctx.block_dag_storage.get_representation()?;
+    if dag.committee_handoffs.lowest_epoch()?.is_none() {
+        return Ok(());
+    }
+    let floor_block = ctx.block_store.get(floor)?.ok_or_else(|| {
+        CasperError::BlockNotHeld(
+            floor.clone(),
+            shared::rust::store::key_value_store::MissingBlockContext::new(
+                "committee-handoff prune floor",
+            ),
+        )
+    })?;
+    // PoS keeps no committee older than the latest recorded handoff's.
+    let committees = ctx
+        .runtime_manager
+        .committees(&floor_block.body.state.post_state_hash)
+        .await?;
+    if let Some(latest_recorded) = committees.keys().next() {
+        dag.committee_handoffs.prune_below(latest_recorded + 1)?;
+    }
+    Ok(())
+}
+
 async fn resolve_verdict_basis(ctx: &FinalizationContext) -> Result<BlockHash, CasperError> {
     let dag = ctx.block_dag_storage.get_representation()?;
     crate::rust::finality::deploy_lifecycle::verdict_basis(&dag, &ctx.block_store, ctx.ftt()).await
@@ -437,13 +484,6 @@ fn settle_blocking(
         carrier_prune_cutoff, record_settle_timing, release_settled, settle, Settled,
     };
 
-    if let Err(e) = ctx.finalized_bond_cache.refresh(&ctx.block_dag_storage) {
-        tracing::error!(
-            target: "f1r3fly.casper",
-            error = %e,
-            "finalized bond cache refresh failed; the next cycle retries"
-        );
-    }
     let dag = ctx.block_dag_storage.get_representation()?;
     let settle_started = std::time::Instant::now();
     let settled = match basis {
@@ -710,6 +750,14 @@ async fn adopt(
         .await;
     emit(EventKind::EffectReturn, Some(persisted.is_ok()));
     persisted.map_err(CasperError::KvStoreError)?;
+    // Deploy admission reads the cache; the LFB is visible from here on.
+    if let Err(e) = ctx.finalized_bond_cache.refresh(&ctx.block_dag_storage) {
+        tracing::error!(
+            target: "f1r3fly.casper",
+            error = %e,
+            "finalized bond cache refresh failed; the next cycle retries"
+        );
+    }
     tracing::debug!(
         target: "f1r3fly.casper.finalizer.effect.timing",
         "record_directly_finalized_total_ms={}",

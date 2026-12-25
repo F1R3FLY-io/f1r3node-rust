@@ -13,8 +13,10 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, Header,
-    Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, SystemDeployData,
+    BlockCommitment, BlockMessage, Body, Bond, DeployData, EquivocationEvidence, EvidenceLink,
+    HandoffRecord, Header, Justification, JustificationEntry, ProcessedDeploy,
+    ProcessedSystemDeploy, RejectedDeploy, SlashEvidence, Statement, SystemDeployData,
+    UnheardProof,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -584,7 +586,7 @@ pub fn unsigned_block_proto_with_leaves(
 }
 
 // =========================================================================
-// Block hash — Merkle scheme v3
+// Block hash — Merkle scheme v4
 // =========================================================================
 //
 // Shape:
@@ -595,8 +597,10 @@ pub fn unsigned_block_proto_with_leaves(
 // deploys first, then system deploys, in commit order) and
 // `header_preimage` concatenates header + body-state + metadata fields,
 // each variable-length field preceded by its u32 little-endian length,
-// together with Merkle roots of the bonds, justifications, rejected-deploy
-// and applied-from-scope lists; `header_preimage` gives the field order.
+// together with Merkle roots of the bonds, justifications (in the order
+// signing gives them, with their count), rejected-deploy,
+// applied-from-scope and statement lists and the committed finalized floor;
+// `header_preimage` gives the field order.
 // Hard-fork surface: the domain-byte constants below
 // pin the shape — any change flips every block hash on-network.
 //
@@ -615,7 +619,7 @@ pub fn unsigned_block_proto_with_leaves(
 
 /// Scheme-version byte prepended to the header preimage.  Bumping this
 /// constant is a hard fork — see the file-level docstring.
-pub const BLOCK_HASH_SCHEME_VERSION: u8 = 0x03;
+pub const BLOCK_HASH_SCHEME_VERSION: u8 = 0x04;
 
 /// Interior-node domain byte used by `MERKLE_PARAMS`.
 const INTERIOR_DOMAIN: u8 = 0x01;
@@ -633,6 +637,8 @@ const LEAF_REJECTED_DEPLOY: u8 = 0x13;
 const LEAF_APPLIED_FROM_SCOPE_SIG: u8 = 0x14;
 const LEAF_BOND: u8 = 0x15;
 const LEAF_JUSTIFICATION: u8 = 0x16;
+const LEAF_STATEMENT: u8 = 0x17;
+const LEAF_JUSTIFICATION_COUNT: u8 = 0x18;
 
 const MERKLE_PARAMS: crypto::rust::hash::merkle::MerkleParams =
     crypto::rust::hash::merkle::MerkleParams::new(INTERIOR_DOMAIN);
@@ -754,7 +760,8 @@ fn applied_from_scope_root(block: &BlockMessage) -> [u8; 32] {
 
 /// Merkle root over the bonds, sorted by validator. Each leaf is
 /// `Blake2b256(LEAF_BOND || BondProto encoding)`, whose stake is 32 bytes.
-fn bonds_root(bonds: &[Bond]) -> [u8; 32] {
+/// A committee handoff names its committee by this root.
+pub fn bonds_root(bonds: &[Bond]) -> [u8; 32] {
     let mut sorted: Vec<&Bond> = bonds.iter().collect();
     sorted.sort_by(|a, b| a.validator.as_ref().cmp(b.validator.as_ref()));
     let leaves: Vec<[u8; 32]> = sorted
@@ -768,18 +775,274 @@ fn bonds_root(bonds: &[Bond]) -> [u8; 32] {
     crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
 }
 
+fn justification_leaf(j: &Justification) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(4 + j.validator.len() + j.latest_block_hash.len());
+    buf.extend_from_slice(&(j.validator.len() as u32).to_le_bytes());
+    buf.extend_from_slice(j.validator.as_ref());
+    buf.extend_from_slice(j.latest_block_hash.as_ref());
+    crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_JUSTIFICATION, &buf)
+}
+
+fn justification_count(justifications: &[Justification]) -> u32 {
+    u32::try_from(justifications.len()).expect("a block justifies fewer than 2^32 validators")
+}
+
+/// Commits the number of justifications with their tree, so that a proof can
+/// show an entry is the last.
+fn justifications_root_of(count: u32, tree: &[u8; 32]) -> [u8; 32] {
+    let mut buf = Vec::with_capacity(4 + 32);
+    buf.extend_from_slice(&count.to_le_bytes());
+    buf.extend_from_slice(tree);
+    crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_JUSTIFICATION_COUNT, &buf)
+}
+
 fn justifications_root(justifications: &[Justification]) -> [u8; 32] {
-    let leaves: Vec<[u8; 32]> = justifications
+    let leaves: Vec<[u8; 32]> = justifications.iter().map(justification_leaf).collect();
+    justifications_root_of(
+        justification_count(justifications),
+        &crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
+    )
+}
+
+/// The proof from `block`'s justifications that it has not heard from
+/// `validator`, or `None` when it has: it justifies the validator with a
+/// block other than `genesis`.
+pub(crate) fn unheard_proof(
+    block: &BlockMessage,
+    validator: &[u8],
+    genesis: &BlockHash,
+) -> Option<UnheardProof> {
+    // Signing sorts a block's justifications by validator, and validation
+    // refuses any other order.
+    let sorted = &block.justifications;
+    let leaves: Vec<[u8; 32]> = sorted.iter().map(justification_leaf).collect();
+    let entry = |index: usize| JustificationEntry {
+        justification: sorted[index].clone(),
+        proof: crypto::rust::hash::merkle::build_proof(
+            &MERKLE_PARAMS,
+            &leaves,
+            u32::try_from(index).expect("an index below the justification count"),
+        )
+        .expect("an index below the justification count has a proof"),
+    };
+    let proof = |below, above| UnheardProof {
+        justification_count: justification_count(&block.justifications),
+        justifications_tree: crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
+        below,
+        above,
+    };
+    match sorted.binary_search_by(|j| j.validator.as_ref().cmp(validator)) {
+        Ok(index) => {
+            (sorted[index].latest_block_hash == *genesis).then(|| proof(Some(entry(index)), None))
+        }
+        Err(index) => Some(proof(
+            index.checked_sub(1).map(entry),
+            (index < sorted.len()).then(|| entry(index)),
+        )),
+    }
+}
+
+/// Whether `proof` shows that the block `commitment` commits had not heard
+/// from `validator`.
+pub(crate) fn proves_unheard(
+    proof: &UnheardProof,
+    commitment: &BlockCommitment,
+    validator: &[u8],
+    genesis: &BlockHash,
+) -> bool {
+    if justifications_root_of(proof.justification_count, &proof.justifications_tree)
+        != commitment.justifications_root
+    {
+        return false;
+    }
+    let proven = |entry: &JustificationEntry| {
+        crypto::rust::hash::merkle::verify_proof_at(
+            &MERKLE_PARAMS,
+            &proof.justifications_tree,
+            &justification_leaf(&entry.justification),
+            &entry.proof,
+            proof.justification_count,
+        )
+    };
+    match (&proof.below, &proof.above) {
+        (Some(own), None) if own.justification.validator.as_ref() == validator => {
+            own.justification.latest_block_hash == *genesis && proven(own)
+        }
+        (below, above) => {
+            let below_holds = below.as_ref().is_none_or(|entry| {
+                entry.justification.validator.as_ref() < validator && proven(entry)
+            });
+            let above_holds = above.as_ref().is_none_or(|entry| {
+                entry.justification.validator.as_ref() > validator && proven(entry)
+            });
+            let adjacent = match (below, above) {
+                (Some(below), Some(above)) => {
+                    below.proof.index.checked_add(1) == Some(above.proof.index)
+                }
+                (None, Some(above)) => above.proof.index == 0,
+                (Some(below), None) => {
+                    below.proof.index.checked_add(1) == Some(proof.justification_count)
+                }
+                (None, None) => proof.justification_count == 0,
+            };
+            below_holds && above_holds && adjacent
+        }
+    }
+}
+
+/// The proof, from `block`'s justifications and body, of the previous block
+/// its sender names and of the statements it carries; `None` for a block that
+/// does not name its sender.
+pub fn evidence_link(block: &BlockMessage) -> Option<EvidenceLink> {
+    let previous = justification_entry(block, &block.sender)?;
+    let leaves: Vec<[u8; 32]> = block
+        .justifications
         .iter()
-        .map(|j| {
-            let mut buf = Vec::with_capacity(4 + j.validator.len() + j.latest_block_hash.len());
-            buf.extend_from_slice(&(j.validator.len() as u32).to_le_bytes());
-            buf.extend_from_slice(j.validator.as_ref());
-            buf.extend_from_slice(j.latest_block_hash.as_ref());
-            crypto::rust::hash::merkle::hash_leaf_tagged(LEAF_JUSTIFICATION, &buf)
-        })
+        .map(justification_leaf)
         .collect();
+    Some(EvidenceLink {
+        justification_count: justification_count(&block.justifications),
+        justifications_tree: crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves),
+        previous,
+        statements: block.body.statements.clone(),
+    })
+}
+
+/// The previous block `link` shows the block `commitment` commits names for
+/// its sender, when the link holds for that commitment: the entry is the
+/// sender's and in its justifications root, and the statements are the ones
+/// its statements root commits.
+pub fn linked_previous<'a>(
+    link: &'a EvidenceLink,
+    commitment: &BlockCommitment,
+) -> Option<&'a BlockHash> {
+    let entry = &link.previous;
+    let holds = justifications_root_of(link.justification_count, &link.justifications_tree)
+        == commitment.justifications_root
+        && entry.justification.validator == commitment.sender
+        && crypto::rust::hash::merkle::verify_proof_at(
+            &MERKLE_PARAMS,
+            &link.justifications_tree,
+            &justification_leaf(&entry.justification),
+            &entry.proof,
+            link.justification_count,
+        )
+        && statements_root(&link.statements) == commitment.statements_root;
+    holds.then_some(&entry.justification.latest_block_hash)
+}
+
+/// The block `entry` names, when `entry` is among the justifications of the
+/// block `commitment` commits, under the tree `link` shows for it.
+pub fn linked_justification<'a>(
+    link: &EvidenceLink,
+    commitment: &BlockCommitment,
+    entry: &'a JustificationEntry,
+) -> Option<&'a BlockHash> {
+    let holds = justifications_root_of(link.justification_count, &link.justifications_tree)
+        == commitment.justifications_root
+        && crypto::rust::hash::merkle::verify_proof_at(
+            &MERKLE_PARAMS,
+            &link.justifications_tree,
+            &justification_leaf(&entry.justification),
+            &entry.proof,
+            link.justification_count,
+        );
+    holds.then_some(&entry.justification.latest_block_hash)
+}
+
+/// The entry of `block`'s justifications for `validator`, with its proof.
+pub fn justification_entry(block: &BlockMessage, validator: &[u8]) -> Option<JustificationEntry> {
+    let justifications = &block.justifications;
+    let index = justifications
+        .iter()
+        .position(|justification| justification.validator.as_ref() == validator)?;
+    let leaves: Vec<[u8; 32]> = justifications.iter().map(justification_leaf).collect();
+    Some(JustificationEntry {
+        justification: justifications[index].clone(),
+        proof: crypto::rust::hash::merkle::build_proof(
+            &MERKLE_PARAMS,
+            &leaves,
+            u32::try_from(index).expect("an index below the justification count"),
+        )
+        .expect("an index below the justification count has a proof"),
+    })
+}
+
+/// The evidence that `a` and `b`, two blocks of one sender at one sequence
+/// number, equivocate: ordered by hash, each with its link.
+pub fn equivocation_evidence(a: &BlockMessage, b: &BlockMessage) -> Option<EquivocationEvidence> {
+    let (first, second) =
+        match commitment_hash(&block_commitment(a)) < commitment_hash(&block_commitment(b)) {
+            true => (a, b),
+            false => (b, a),
+        };
+    Some(EquivocationEvidence {
+        first: block_commitment(first),
+        second: block_commitment(second),
+        first_link: evidence_link(first)?,
+        second_link: evidence_link(second)?,
+    })
+}
+
+/// The committee handoff record a block's close-block deploy carries.
+pub fn handoff_record(block: &BlockMessage) -> Option<&HandoffRecord> {
+    block
+        .body
+        .system_deploys
+        .iter()
+        .find_map(|deploy| match deploy {
+            ProcessedSystemDeploy::Succeeded {
+                system_deploy:
+                    SystemDeployData::CloseBlockSystemDeployData {
+                        handoff_record: Some(record),
+                    },
+                ..
+            } => Some(record),
+            _ => None,
+        })
+}
+
+fn statement_leaf(statement: &Statement) -> [u8; 32] {
+    use prost::Message;
+    crypto::rust::hash::merkle::hash_leaf_tagged(
+        LEAF_STATEMENT,
+        &statement.to_proto().encode_to_vec(),
+    )
+}
+
+/// Merkle root over the statements, in body order.
+pub(crate) fn statements_root(statements: &[Statement]) -> [u8; 32] {
+    let leaves: Vec<[u8; 32]> = statements.iter().map(statement_leaf).collect();
     crypto::rust::hash::merkle::merkle_root(&MERKLE_PARAMS, &leaves)
+}
+
+/// The proof that `statement` is among `statements` under their root; `None`
+/// when it is not among them.
+pub fn statement_proof(
+    statements: &[Statement],
+    statement: &Statement,
+) -> Option<crypto::rust::hash::merkle::MerkleProof> {
+    let index = statements.iter().position(|carried| carried == statement)?;
+    let leaves: Vec<[u8; 32]> = statements.iter().map(statement_leaf).collect();
+    crypto::rust::hash::merkle::build_proof(
+        &MERKLE_PARAMS,
+        &leaves,
+        u32::try_from(index).expect("a block carries fewer than 2^32 statements"),
+    )
+}
+
+/// Whether `proof` shows `statement` among the statements `root` commits.
+pub(crate) fn proves_statement(
+    root: &[u8; 32],
+    statement: &Statement,
+    proof: &crypto::rust::hash::merkle::MerkleProof,
+) -> bool {
+    crypto::rust::hash::merkle::verify_proof(
+        &MERKLE_PARAMS,
+        root,
+        &statement_leaf(statement),
+        proof,
+    )
 }
 
 /// Build the header-side preimage.  Any change here is a hard fork —
@@ -798,6 +1061,8 @@ fn header_preimage(commitment: &BlockCommitment) -> Vec<u8> {
             + 8   // block_number
             + 32  // rejected_root
             + 32  // applied_from_scope_root
+            + 32  // statements_root
+            + 1 + 2 * (4 + 32 + 8) // floor
             + commitment.merge_base.len()
             + commitment.body_extra_bytes.len()
             + commitment.sender.len()
@@ -821,6 +1086,17 @@ fn header_preimage(commitment: &BlockCommitment) -> Vec<u8> {
     buf.extend_from_slice(&commitment.block_number.to_le_bytes());
     buf.extend_from_slice(&commitment.rejected_root);
     buf.extend_from_slice(&commitment.applied_from_scope_root);
+    buf.extend_from_slice(&commitment.statements_root);
+    match &commitment.floor {
+        Some(floor) => {
+            buf.push(1);
+            push_field(&mut buf, floor.floor_hash.as_ref());
+            buf.extend_from_slice(&floor.floor_number.to_le_bytes());
+            push_field(&mut buf, floor.frontier_hash.as_ref());
+            buf.extend_from_slice(&floor.frontier_number.to_le_bytes());
+        }
+        None => buf.push(0),
+    }
     push_field(&mut buf, commitment.merge_base.as_ref());
     push_field(&mut buf, commitment.body_extra_bytes.as_ref());
     push_field(&mut buf, commitment.sender.as_ref());
@@ -860,6 +1136,8 @@ pub fn block_commitment_with_leaves(
         block_number: state.block_number,
         rejected_root: rejected_root(block),
         applied_from_scope_root: applied_from_scope_root(block),
+        statements_root: statements_root(&block.body.statements),
+        floor: state.floor.clone(),
         merge_base: block.body.merge_base.clone(),
         body_extra_bytes: block.body.extra_bytes.clone(),
         sender: block.sender.clone(),
@@ -951,21 +1229,21 @@ pub fn dependencies_hashes_of(b: &BlockMessage) -> Vec<BlockHash> {
 /// slashes' own evidence, so creation and replay on any node produce the same
 /// map without consulting a DAG.
 pub fn slash_evidence_senders<'a>(
-    evidence: impl IntoIterator<Item = &'a EquivocationEvidence>,
+    evidence: impl IntoIterator<Item = &'a SlashEvidence>,
 ) -> std::collections::HashMap<BlockHash, Validator> {
     evidence
         .into_iter()
         .map(|evidence| {
             (
-                commitment_hash(&evidence.first),
-                evidence.first.sender.clone(),
+                commitment_hash(evidence.cited()),
+                evidence.cited().sender.clone(),
             )
         })
         .collect()
 }
 
 /// The evidence of every slash `block` carries.
-pub fn slash_evidence(block: &BlockMessage) -> impl Iterator<Item = &EquivocationEvidence> {
+pub fn slash_evidence(block: &BlockMessage) -> impl Iterator<Item = &SlashEvidence> {
     block
         .body
         .system_deploys
@@ -1074,6 +1352,9 @@ mod fork_choice_b1_repro_tests {
             carrier_index: Arc::new(parking_lot::RwLock::new(
                 block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
             )),
+            committee_handoffs:
+                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
+                ),
         }
         .build()
     }
@@ -1265,28 +1546,45 @@ mod merkle_block_hash_tests {
     fn processed_system_deploy_close() -> ProcessedSystemDeploy {
         ProcessedSystemDeploy::Succeeded {
             event_list: vec![],
-            system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+            system_deploy: SystemDeployData::create_close(None),
+        }
+    }
+
+    /// A block of `sender` naming its previous block, as every block does.
+    fn linked_block(sender: Bytes) -> BlockMessage {
+        let mut block = empty_block();
+        block.justifications = vec![Justification {
+            validator: sender.clone(),
+            latest_block_hash: Bytes::from(vec![0u8; 32]),
+        }];
+        block.sender = sender;
+        block
+    }
+
+    fn evidence_in_order(first: &BlockMessage, second: &BlockMessage) -> EquivocationEvidence {
+        EquivocationEvidence {
+            first: block_commitment(first),
+            second: block_commitment(second),
+            first_link: evidence_link(first).expect("a linked block"),
+            second_link: evidence_link(second).expect("a linked block"),
         }
     }
 
     fn slash_evidence_pair(seed: u8) -> EquivocationEvidence {
-        let commitment = |nonce: u8| {
-            let mut b = empty_block();
+        let block = |nonce: u8| {
+            let mut b = linked_block(Bytes::new());
             b.seq_num = i32::from(seed);
             b.extra_bytes = Bytes::from(vec![nonce]);
-            block_commitment(&b)
+            b
         };
-        EquivocationEvidence {
-            first: commitment(0),
-            second: commitment(1),
-        }
+        evidence_in_order(&block(0), &block(1))
     }
 
     fn processed_system_deploy_slash(seed: u8) -> ProcessedSystemDeploy {
         ProcessedSystemDeploy::Succeeded {
             event_list: vec![],
             system_deploy: SystemDeployData::create_slash(
-                slash_evidence_pair(seed),
+                SlashEvidence::Equivocation(slash_evidence_pair(seed)),
                 crypto::rust::public_key::PublicKey::from_bytes(&[seed; 33]),
             ),
         }
@@ -1315,6 +1613,7 @@ mod merkle_block_hash_tests {
                     post_state_hash: Bytes::from(vec![0u8; 32]),
                     bonds: vec![],
                     block_number: 0,
+                    floor: None,
                 },
                 deploys: vec![],
                 rejected_deploys: vec![],
@@ -1322,6 +1621,7 @@ mod merkle_block_hash_tests {
                 extra_bytes: Bytes::new(),
                 applied_from_scope: vec![],
                 merge_base: Bytes::new(),
+                statements: Vec::new(),
             },
             justifications: vec![],
             sender: Bytes::from(vec![0u8; 33]),
@@ -1394,15 +1694,11 @@ mod merkle_block_hash_tests {
 
     #[test]
     fn a_slash_cites_its_first_commitment_and_its_sender() {
-        let mut a = empty_block();
-        a.sender = Bytes::from(vec![0x04; 65]);
+        let mut a = linked_block(Bytes::from(vec![0x04; 65]));
         a.seq_num = 3;
         let mut b = a.clone();
         b.body.deploys = vec![processed_deploy(1)];
-        let evidence = models::rust::casper::protocol::casper_message::EquivocationEvidence {
-            first: block_commitment(&a),
-            second: block_commitment(&b),
-        };
+        let evidence = SlashEvidence::Equivocation(evidence_in_order(&a, &b));
 
         let senders = slash_evidence_senders([&evidence]);
 
@@ -1900,7 +2196,7 @@ mod merkle_block_hash_tests {
         b3.body.system_deploys = vec![ProcessedSystemDeploy::Succeeded {
             event_list: vec![],
             system_deploy: SystemDeployData::create_slash(
-                evidence,
+                SlashEvidence::Equivocation(evidence),
                 crypto::rust::public_key::PublicKey::from_bytes(&[0x01; 33]),
             ),
         }];
@@ -2170,7 +2466,7 @@ mod merkle_block_hash_tests {
         // pre/post state hashes, sender = 33 zero bytes, timestamp =
         // 1_700_000_000_000, version = 1, shard_id = "test-shard",
         // sig_algorithm = "secp256k1".
-        const EXPECTED: &str = "602ea568b611a2a16415363ffd358f08afa358a231094bce24b755e8a6f631f2";
+        const EXPECTED: &str = "5914bfcf3923b2063d31a7cdfc859caef43fab6626097f0b88dd4b7daab8d84f";
         assert_eq!(hex, EXPECTED, "block-hash recipe changed");
     }
 
@@ -2203,14 +2499,52 @@ mod merkle_block_hash_tests {
             validator: Bytes::from(vec![16; 65]),
             latest_block_hash: Bytes::from(vec![17; 32]),
         }];
+        b.body.statements = vec![Statement::CommitteeHandoff {
+            epoch: 18,
+            committee_root: Bytes::from(vec![19; 32]),
+        }];
+        b.body.state.floor = Some(
+            models::rust::casper::protocol::casper_message::FinalizedFloor {
+                floor_hash: Bytes::from(vec![21; 32]),
+                floor_number: 40,
+                frontier_hash: Bytes::from(vec![22; 32]),
+                frontier_number: 39,
+            },
+        );
         b
+    }
+
+    #[test]
+    fn the_block_hash_commits_to_its_floor_and_its_statements() {
+        let block = populated_block();
+        let mut other_frontier = block.clone();
+        if let Some(floor) = other_frontier.body.state.floor.as_mut() {
+            floor.frontier_number = 40;
+        }
+        let mut no_floor = block.clone();
+        no_floor.body.state.floor = None;
+        let mut other_root = block.clone();
+        other_root.body.statements = vec![Statement::CommitteeHandoff {
+            epoch: 18,
+            committee_root: Bytes::from(vec![20; 32]),
+        }];
+        let mut no_statements = block.clone();
+        no_statements.body.statements.clear();
+
+        for changed in [other_frontier, no_floor, other_root, no_statements] {
+            assert_ne!(hash_block(&block), hash_block(&changed));
+        }
+        assert_eq!(
+            commitment_hash(&block_commitment(&block)),
+            hash_block(&block)
+        );
     }
 
     /// Pins the hash of a block with every committed field set, so a field
     /// dropped from or reordered in the preimage changes it.
     #[test]
     fn hash_block_populated_golden_hex() {
-        const EXPECTED: &str = "32d5b2c9339bb446ea23c20cde55b24873ef5f03866a2545fbd8ad5ac7e38b03";
+        const EXPECTED: &str = "51754d87673458bb9fa7b3d4711333e7b4311c69106c6923ec26e7df647ee761";
         assert_eq!(
             hex::encode(hash_block(&populated_block())),
             EXPECTED,
@@ -2401,5 +2735,93 @@ mod hash_block_tests {
         ] {
             assert_ne!(hash_block(&mutated), original);
         }
+    }
+
+    /// A block justified by `justifications`, listed as signing lists them.
+    fn justified_by(mut justifications: Vec<Justification>) -> BlockMessage {
+        justifications.sort_by(|a, b| a.validator.cmp(&b.validator));
+        let mut block = get_random_block_default();
+        block.justifications = justifications;
+        block
+    }
+
+    #[test]
+    fn an_unheard_proof_holds_wherever_the_validator_would_sit() {
+        let genesis: BlockHash = vec![0; 32].into();
+        let heard = justified_by(vec![
+            justification(5, 9),
+            justification(1, 9),
+            justification(3, 0),
+        ]);
+        let empty = justified_by(Vec::new());
+        let cases = [
+            (&heard, 3u8, "its own entry names genesis"),
+            (&heard, 0, "before the first entry"),
+            (&heard, 2, "between two entries"),
+            (&heard, 4, "between two entries"),
+            (&heard, 6, "after the last entry"),
+            (&empty, 2, "no entries at all"),
+        ];
+        for (block, validator, case) in cases {
+            let validator = vec![validator; 65];
+            let proof = unheard_proof(block, &validator, &genesis).expect(case);
+            assert!(
+                proves_unheard(&proof, &block_commitment(block), &validator, &genesis),
+                "{case}"
+            );
+        }
+        for validator in [1u8, 5] {
+            assert_eq!(unheard_proof(&heard, &[validator; 65], &genesis), None);
+        }
+    }
+
+    #[test]
+    fn an_unheard_proof_cannot_be_forged() {
+        let genesis: BlockHash = vec![0; 32].into();
+        let block = justified_by(vec![
+            justification(1, 9),
+            justification(3, 9),
+            justification(5, 9),
+            justification(7, 9),
+        ]);
+        let commitment = block_commitment(&block);
+        let absent = vec![4; 65];
+        let honest = unheard_proof(&block, &absent, &genesis).expect("4 is not justified");
+        assert!(proves_unheard(&honest, &commitment, &absent, &genesis));
+
+        let first = unheard_proof(&block, &[0; 65], &genesis)
+            .and_then(|p| p.above)
+            .expect("entry of 1");
+        let skipped = UnheardProof {
+            below: Some(first),
+            ..honest.clone()
+        };
+        assert!(
+            !proves_unheard(&skipped, &commitment, &[3; 65], &genesis),
+            "entries 1 and 5 are not neighbours, so 3 may sit between them"
+        );
+
+        let mut claimed_at_genesis = honest.clone();
+        let mut own = honest.below.clone().expect("entry of 3");
+        own.justification.latest_block_hash = genesis.clone();
+        claimed_at_genesis.below = Some(own);
+        claimed_at_genesis.above = None;
+        assert!(
+            !proves_unheard(&claimed_at_genesis, &commitment, &[3; 65], &genesis),
+            "3 is justified with a block other than genesis"
+        );
+
+        let shortened = UnheardProof {
+            justification_count: 3,
+            above: None,
+            ..honest.clone()
+        };
+        assert!(
+            !proves_unheard(&shortened, &commitment, &absent, &genesis),
+            "the root commits four entries, so the entry of 3 is not the last"
+        );
+
+        let other = block_commitment(&justified_by(vec![justification(1, 9)]));
+        assert!(!proves_unheard(&honest, &other, &absent, &genesis));
     }
 }

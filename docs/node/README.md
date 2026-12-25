@@ -73,6 +73,7 @@ The following flags override HOCON configuration at startup. CLI flags always ta
 | `--log-level <EXPR>` | `logging.filter` | EnvFilter expression. `RUST_LOG` still wins if set. |
 | `--log-format <FORMAT>` | `logging.format` | `json` (default) or `pretty` for human-readable terminal output. |
 | `--log-sink <SINK>` | `logging.sink` | `stdout` (default), `file`, or `both`. File is written to `<data-dir>/logs/node.log`. |
+| `--signing-record-path <PATH>` | `casper.signing_record_path` | File recording the last block the validator key signed on each chain. Required with a validator key; keep it on a different volume from the data directory. One process holds it at a time. |
 | `--ceremony-master-mode` | `casper.genesis_ceremony.ceremony_master_mode = true` | Enable ceremony master mode (creates genesis block if none found) |
 | `--enable-mergeable-channel-gc` | `casper.enable_mergeable_channel_gc = true` | Enable mergeable channel garbage collection |
 | `--disable-mergeable-channel-gc` | `casper.enable_mergeable_channel_gc = false` | Disable mergeable channel GC (takes precedence over `--enable-mergeable-channel-gc`) |

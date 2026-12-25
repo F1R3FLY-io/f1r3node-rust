@@ -4,13 +4,13 @@
 use comm::rust::rp::protocol_helper;
 use models::casper::{
     ApprovedBlockProto, ApprovedBlockRequestProto, BlockApprovalProto, BlockHashMessageProto,
-    BlockMessageProto, BlockPrunedResponseProto, BlockRequestProto, FloorCacheRequestProto,
-    FloorCacheResponseProto, ForkChoiceTipRequestProto, GetSnapshotChunkRequestProto,
-    GetWalPayloadRequestProto, HasBlockProto, HasBlockRequestProto, HasSnapshotProto,
+    BlockMessageProto, BlockPrunedResponseProto, BlockRequestProto, ForkChoiceTipRequestProto,
+    GetSnapshotChunkRequestProto, GetWalPayloadRequestProto, HandoffRecordsRequestProto,
+    HandoffRecordsResponseProto, HasBlockProto, HasBlockRequestProto, HasSnapshotProto,
     HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
-    NoApprovedBlockAvailableProto, SnapshotChunkResponseProto, StoreItemsMessageProto,
-    StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto, UnapprovedBlockProto,
-    WalPayloadResponseProto,
+    NoApprovedBlockAvailableProto, RecoveryAnswerProto, SnapshotChunkResponseProto,
+    StoreItemsMessageProto, StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto,
+    UnapprovedBlockProto, WalPayloadResponseProto,
 };
 use models::routing::{Packet, Protocol};
 use models::rust::block_hash::BlockHash;
@@ -70,14 +70,13 @@ pub enum CasperMessageProto {
     HasBlock(HasBlockProto),
     HasBlockRequest(HasBlockRequestProto),
     ForkChoiceTipRequest(ForkChoiceTipRequestProto),
+    RecoveryAnswer(RecoveryAnswerProto),
     BlockApproval(BlockApprovalProto),
     UnapprovedBlock(UnapprovedBlockProto),
     NoApprovedBlockAvailable(NoApprovedBlockAvailableProto),
     StoreItemsMessageRequest(StoreItemsMessageRequestProto),
     StoreItemsMessage(StoreItemsMessageProto),
     StoreItemsPrunedResponse(StoreItemsPrunedResponseProto),
-    FloorCacheRequest(FloorCacheRequestProto),
-    FloorCacheResponse(FloorCacheResponseProto),
     // Snapshot chunk-fetch (Wave 3, Phase 7b-1).
     GetSnapshotChunkRequest(GetSnapshotChunkRequestProto),
     SnapshotChunkResponse(SnapshotChunkResponseProto),
@@ -88,6 +87,8 @@ pub enum CasperMessageProto {
     WalPayloadResponse(WalPayloadResponseProto),
     HasWalPayloadRequest(HasWalPayloadRequestProto),
     HasWalPayload(HasWalPayloadProto),
+    HandoffRecordsRequest(HandoffRecordsRequestProto),
+    HandoffRecordsResponse(HandoffRecordsResponseProto),
 }
 
 /// Extract a Packet from a Protocol message
@@ -107,16 +108,15 @@ pub fn to_casper_message_proto(packet: &Packet) -> PacketParseResult<CasperMessa
         "HasBlock" => convert_has_block(packet),
         "HasBlockRequest" => convert_has_block_request(packet),
         "ForkChoiceTipRequest" => convert_fork_choice_tip_request(packet),
+        "RecoveryAnswer" => {
+            parse_packet::<RecoveryAnswerProto>(packet).map(CasperMessageProto::RecoveryAnswer)
+        }
         "BlockApproval" => convert_block_approval(packet),
         "UnapprovedBlock" => convert_unapproved_block(packet),
         "NoApprovedBlockAvailable" => convert_no_approved_block_available(packet),
         "StoreItemsMessageRequest" => convert_store_items_message_request(packet),
         "StoreItemsMessage" => convert_store_items_message(packet),
         "StoreItemsPrunedResponse" => convert_store_items_pruned_response(packet),
-        "FloorCacheRequest" => parse_packet::<FloorCacheRequestProto>(packet)
-            .map(CasperMessageProto::FloorCacheRequest),
-        "FloorCacheResponse" => parse_packet::<FloorCacheResponseProto>(packet)
-            .map(CasperMessageProto::FloorCacheResponse),
         "GetSnapshotChunkRequest" => parse_packet::<GetSnapshotChunkRequestProto>(packet)
             .map(CasperMessageProto::GetSnapshotChunkRequest),
         "SnapshotChunkResponse" => parse_packet::<SnapshotChunkResponseProto>(packet)
@@ -135,6 +135,10 @@ pub fn to_casper_message_proto(packet: &Packet) -> PacketParseResult<CasperMessa
         "HasWalPayload" => {
             parse_packet::<HasWalPayloadProto>(packet).map(CasperMessageProto::HasWalPayload)
         }
+        "HandoffRecordsRequest" => parse_packet::<HandoffRecordsRequestProto>(packet)
+            .map(CasperMessageProto::HandoffRecordsRequest),
+        "HandoffRecordsResponse" => parse_packet::<HandoffRecordsResponseProto>(packet)
+            .map(CasperMessageProto::HandoffRecordsResponse),
         _ => PacketParseResult::IllegalPacket(format!("Unrecognized typeId: {}", packet.type_id)),
     }
 }
@@ -161,6 +165,7 @@ pub fn casper_message_from_proto(proto: CasperMessageProto) -> Result<CasperMess
         CasperMessageProto::ForkChoiceTipRequest(proto) => {
             Ok(CasperMessage::from_fork_choice_tip_request(proto))
         }
+        CasperMessageProto::RecoveryAnswer(proto) => CasperMessage::from_recovery_answer(proto),
         CasperMessageProto::BlockApproval(proto) => CasperMessage::from_block_approval(proto),
         CasperMessageProto::UnapprovedBlock(proto) => CasperMessage::from_unapproved_block(proto),
         CasperMessageProto::NoApprovedBlockAvailable(proto) => {
@@ -174,12 +179,6 @@ pub fn casper_message_from_proto(proto: CasperMessageProto) -> Result<CasperMess
         }
         CasperMessageProto::StoreItemsPrunedResponse(proto) => {
             CasperMessage::from_store_items_pruned_response(proto)
-        }
-        CasperMessageProto::FloorCacheRequest(proto) => {
-            Ok(CasperMessage::from_floor_cache_request(proto))
-        }
-        CasperMessageProto::FloorCacheResponse(proto) => {
-            Ok(CasperMessage::from_floor_cache_response(proto))
         }
         CasperMessageProto::GetSnapshotChunkRequest(proto) => {
             Ok(CasperMessage::from_get_snapshot_chunk_request(proto))
@@ -201,6 +200,12 @@ pub fn casper_message_from_proto(proto: CasperMessageProto) -> Result<CasperMess
             Ok(CasperMessage::from_has_wal_payload_request(proto))
         }
         CasperMessageProto::HasWalPayload(proto) => Ok(CasperMessage::from_has_wal_payload(proto)),
+        CasperMessageProto::HandoffRecordsRequest(proto) => {
+            Ok(CasperMessage::from_handoff_records_request(proto))
+        }
+        CasperMessageProto::HandoffRecordsResponse(proto) => {
+            CasperMessage::from_handoff_records_response(proto)
+        }
     }
 }
 

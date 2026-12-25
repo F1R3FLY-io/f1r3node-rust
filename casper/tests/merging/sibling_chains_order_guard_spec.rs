@@ -86,6 +86,7 @@ async fn concurrent_pos_calls_in_one_block_do_not_trip_order_guard() {
                 creator.clone(),
                 seq_num,
             ),
+            handoff_record: None,
         })];
 
         let (post_state, processed_deploys, processed_system_deploys) = runtime_manager

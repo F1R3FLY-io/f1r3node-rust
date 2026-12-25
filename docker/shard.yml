@@ -81,6 +81,7 @@ services:
       - >-
         --validator-private-key=${BOOTSTRAP_PRIVATE_KEY:?BOOTSTRAP_PRIVATE_KEY
         must be set, copy docker/.env.example to docker/.env}
+      - --signing-record-path=/var/lib/rnode-signing/record
       - --required-signatures
       - "2"
       - --ceremony-master-mode
@@ -97,6 +98,7 @@ services:
       - "40405:40405"
     volumes:
       - boot-data:/var/lib/rnode/
+      - boot-signing:/var/lib/rnode-signing/
       - ./conf/default.conf:/var/lib/rnode/rnode.conf
       - ./genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt
       - ./genesis/bonds.txt:/var/lib/rnode/genesis/bonds.txt
@@ -129,6 +131,7 @@ services:
       - >-
         --validator-private-key=${VALIDATOR1_PRIVATE_KEY:?VALIDATOR1_PRIVATE_KEY
         must be set, copy docker/.env.example to docker/.env}
+      - --signing-record-path=/var/lib/rnode-signing/record
       - --genesis-validator
       - --native-token-name=${VALIDATOR1_NATIVE_TOKEN_NAME:-${NATIVE_TOKEN_NAME:-F1R3CAP}}
       - --native-token-symbol=${VALIDATOR1_NATIVE_TOKEN_SYMBOL:-${NATIVE_TOKEN_SYMBOL:-F1R3}}
@@ -140,6 +143,7 @@ services:
       - "40415:40405"
     volumes:
       - validator1-data:/var/lib/rnode/
+      - validator1-signing:/var/lib/rnode-signing/
       - ./conf/default.conf:/var/lib/rnode/rnode.conf
       - ./genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt
       - ./genesis/bonds.txt:/var/lib/rnode/genesis/bonds.txt
@@ -162,6 +166,7 @@ services:
       - >-
         --validator-private-key=${VALIDATOR2_PRIVATE_KEY:?VALIDATOR2_PRIVATE_KEY
         must be set, copy docker/.env.example to docker/.env}
+      - --signing-record-path=/var/lib/rnode-signing/record
       - --genesis-validator
       - --native-token-name=${VALIDATOR2_NATIVE_TOKEN_NAME:-${NATIVE_TOKEN_NAME:-F1R3CAP}}
       - --native-token-symbol=${VALIDATOR2_NATIVE_TOKEN_SYMBOL:-${NATIVE_TOKEN_SYMBOL:-F1R3}}
@@ -173,6 +178,7 @@ services:
       - "40425:40405"
     volumes:
       - validator2-data:/var/lib/rnode/
+      - validator2-signing:/var/lib/rnode-signing/
       - ./conf/default.conf:/var/lib/rnode/rnode.conf
       - ./genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt
       - ./genesis/bonds.txt:/var/lib/rnode/genesis/bonds.txt
@@ -195,6 +201,7 @@ services:
       - >-
         --validator-private-key=${VALIDATOR3_PRIVATE_KEY:?VALIDATOR3_PRIVATE_KEY
         must be set, copy docker/.env.example to docker/.env}
+      - --signing-record-path=/var/lib/rnode-signing/record
       - --genesis-validator
       - --native-token-name=${VALIDATOR3_NATIVE_TOKEN_NAME:-${NATIVE_TOKEN_NAME:-F1R3CAP}}
       - --native-token-symbol=${VALIDATOR3_NATIVE_TOKEN_SYMBOL:-${NATIVE_TOKEN_SYMBOL:-F1R3}}
@@ -206,6 +213,7 @@ services:
       - "40435:40405"
     volumes:
       - validator3-data:/var/lib/rnode/
+      - validator3-signing:/var/lib/rnode-signing/
       - ./conf/default.conf:/var/lib/rnode/rnode.conf
       - ./genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt
       - ./genesis/bonds.txt:/var/lib/rnode/genesis/bonds.txt
@@ -334,6 +342,10 @@ volumes:
   validator1-data:
   validator2-data:
   validator3-data:
+  boot-signing:
+  validator1-signing:
+  validator2-signing:
+  validator3-signing:
   readonly-data:
   deploy-queue1-data:
   deploy-queue2-data:

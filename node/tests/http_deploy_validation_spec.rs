@@ -83,6 +83,7 @@ fn app_state(engine_cell: EngineCell) -> AppState {
         100,
         10,
         is_ready,
+        None,
     );
     let events = F1r3flyEvents::new();
     AppState::new(

@@ -158,6 +158,7 @@ pub fn block(
                     })
                     .collect(),
                 block_number: i64::from(seq_num),
+                floor: None,
             },
             deploys: vec![],
             rejected_deploys: vec![],
@@ -165,6 +166,7 @@ pub fn block(
             extra_bytes: Bytes::new(),
             applied_from_scope: vec![],
             merge_base: Bytes::new(),
+            statements: Vec::new(),
         },
         justifications,
         sender,

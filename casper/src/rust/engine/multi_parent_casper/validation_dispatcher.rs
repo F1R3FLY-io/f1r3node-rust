@@ -299,6 +299,13 @@ async fn run_validation_steps(
     if let Either::Left(block_error) = equivocation_result {
         return Ok(Either::Left(block_error));
     }
+    // Inserting the block decides whether it takes its sender's latest
+    // message, which walks the sender's chains down to where they meet.
+    if let Err(error) = snapshot.dag().takes_latest_slot(block) {
+        return Ok(Either::Left(BlockError::from_validation_error(
+            CasperError::from(error),
+        )));
+    }
 
     validate_contents(
         this,
@@ -311,10 +318,85 @@ async fn run_validation_steps(
     .await
 }
 
+/// Why `block`'s statements or handoff record are invalid, if they are: a
+/// block carrying either needs a finalized floor; a handoff or record must be
+/// one that floor calls for; every block keeps its sender's live recovery
+/// commitments and makes only true ones; a recovery must hold.
+async fn statement_fault(
+    this: &MultiParentCasperImpl,
+    block: &BlockMessage,
+    snapshot: &dyn BlockValidationContext,
+    floor: Option<&crate::rust::finality::floor_context::FloorContext>,
+) -> Result<Option<String>, CasperError> {
+    use models::rust::casper::protocol::casper_message::Statement;
+
+    use crate::rust::{committee_handoff, recovery};
+
+    let shard_conf = snapshot.shard_conf();
+    let record = proto_util::handoff_record(block);
+    if !block.body.statements.is_empty() || record.is_some() {
+        let Some(floor) = floor else {
+            return Ok(Some(
+                "it carries statements without a finalized floor".to_string(),
+            ));
+        };
+        let hands_off = record.is_some()
+            || block
+                .body
+                .statements
+                .iter()
+                .any(|statement| matches!(statement, Statement::CommitteeHandoff { .. }));
+        if hands_off {
+            if let Some(fault) = committee_handoff::handoff_fault(
+                block,
+                record,
+                floor,
+                snapshot.chain_id(),
+                &this.block_store,
+                shard_conf,
+                &this.runtime_manager,
+            )
+            .await?
+            {
+                return Ok(Some(fault.to_string()));
+            }
+        }
+    }
+    if let Some(fault) =
+        recovery::commitments_fault(block, snapshot.dag(), shard_conf.epoch_length)?
+    {
+        return Ok(Some(fault.to_string()));
+    }
+    if !block
+        .body
+        .statements
+        .iter()
+        .any(|statement| matches!(statement, Statement::Recovery { .. }))
+    {
+        return Ok(None);
+    }
+    let genesis = committee_handoff::Genesis::of(&committee_handoff::held_genesis(
+        &this.block_store,
+        snapshot.chain_id(),
+    )?);
+    Ok(recovery::recovery_fault(
+        block,
+        snapshot.dag(),
+        &this.block_store,
+        &genesis,
+        crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+            shard_conf.fault_tolerance_threshold_ppm,
+        ),
+        shard_conf.epoch_length,
+    )?
+    .map(|fault| fault.to_string()))
+}
+
 /// Judges everything about `block` but whether it equivocates: its deploys'
 /// phlo limits, the equivocations it builds on or cites, its summary, its
-/// replay, its bonds, the equivocations it neglects and its phlo price. `equivocation_time` is
-/// the timing of the equivocation step, for the breakdown log.
+/// statements, its replay, its bonds, the equivocations it neglects and its
+/// phlo price. `equivocation_time` is the timing of the equivocation step, for
+/// the breakdown log.
 async fn validate_contents(
     this: &MultiParentCasperImpl,
     block: &BlockMessage,
@@ -371,16 +453,34 @@ async fn validate_contents(
         return Ok(Either::Left(block_error));
     }
 
-    let (t2_opt, t3_opt) = if !skip_checkpoint_and_bonds {
-        // Reuse the floor derived by block_summary's fill; a deploy-less
-        // block never filled it, so derive here — same frozen inputs, same
-        // result, same BlockException class on failure.
-        if floor_ctx.is_none() && !block.header.parents_hash_list.is_empty() {
-            match derive_floor_context(this, block, snapshot).await {
-                Ok(ctx) => floor_ctx = Some(ctx),
-                Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
-            }
+    // Reuse the floor derived by block_summary's fill; a deploy-less block
+    // never filled it, so derive here — same frozen inputs, same result, same
+    // BlockException class on failure.
+    if floor_ctx.is_none() && !block.header.parents_hash_list.is_empty() {
+        match derive_floor_context(this, block, snapshot).await {
+            Ok(ctx) => floor_ctx = Some(ctx),
+            Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
         }
+    }
+    // Judged from the floor alone, so before the replay: a forged handoff
+    // record would otherwise surface as a post-state mismatch. A self-created
+    // block is judged too: its creator decides its statements apart from
+    // these rules, and its peers apply them.
+    match statement_fault(this, block, &*snapshot, floor_ctx.as_ref()).await {
+        Ok(None) => {}
+        Ok(Some(fault)) => {
+            tracing::warn!(
+                "Block {} is invalid: {fault}.",
+                PrettyPrinter::build_string_bytes(&block.block_hash)
+            );
+            return Ok(Either::Left(BlockError::Invalid(
+                InvalidBlock::InvalidStatement,
+            )));
+        }
+        Err(ex) => return Ok(Either::Left(BlockError::from_validation_error(ex))),
+    }
+
+    let (t2_opt, t3_opt) = if !skip_checkpoint_and_bonds {
         let (validate_block_checkpoint_result, t2) = timed_step(
             "checkpoint",
             BLOCK_VALIDATION_STEP_CHECKPOINT_TIME_METRIC,
@@ -409,14 +509,10 @@ async fn validate_contents(
             "bonds-cache",
             BLOCK_VALIDATION_STEP_BONDS_CACHE_TIME_METRIC,
             async {
-                Ok(Validate::bonds_cache_from_floor(
-                    block,
-                    &this.block_store,
-                    snapshot,
-                    &this.runtime_manager,
-                    floor_ctx.as_ref(),
+                Ok(
+                    Validate::floor_packaging(block, &this.runtime_manager, floor_ctx.as_ref())
+                        .await,
                 )
-                .await)
             },
         )
         .await?;
@@ -725,7 +821,7 @@ pub(crate) fn dispatch_handle_invalid_block(
 
     match status {
         InvalidBlock::AdmissibleEquivocation | InvalidBlock::IgnorableEquivocation => {
-            let sibling = EquivocationDetector::equivocation_of(dag, block)?.ok_or_else(|| {
+            let sibling = dag.twin_of(block)?.ok_or_else(|| {
                 CasperError::RuntimeError(format!(
                     "equivocation verdict on {} but no sibling is held in the view it was \
                      judged against",
@@ -742,6 +838,35 @@ pub(crate) fn dispatch_handle_invalid_block(
                 PrettyPrinter::build_string_bytes(&block.block_hash),
                 status
             );
+            let commits = block.body.statements.iter().any(|statement| {
+                matches!(
+                    statement,
+                    models::rust::casper::protocol::casper_message::Statement::RecoveryCommitment { .. }
+                )
+            });
+            if commits {
+                match crate::rust::recovery::lie_evidence(block, dag, &this.block_store) {
+                    Ok(Some(evidence)) => {
+                        tracing::warn!(
+                            target: "f1r3fly.slashing",
+                            offender = %PrettyPrinter::build_string_bytes(&block.sender),
+                            block = %PrettyPrinter::build_string_bytes(&block.block_hash),
+                            "Keeping evidence of a false recovery commitment"
+                        );
+                        dag.recovery_records.put_lie(&block.sender, &evidence)?;
+                        metrics::counter!(
+                            crate::rust::metrics_constants::RECOVERY_LIES_KEPT_METRIC,
+                            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                        )
+                        .increment(1);
+                    }
+                    Ok(None) => {}
+                    Err(error) => tracing::warn!(
+                        block = %PrettyPrinter::build_string_bytes(&block.block_hash),
+                        "Could not judge the recovery commitments of a refused block: {error}"
+                    ),
+                }
+            }
             Ok(dag.clone())
         }
     }

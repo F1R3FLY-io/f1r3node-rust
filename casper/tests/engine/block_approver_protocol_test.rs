@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::sync::Arc;
 
-use casper::rust::engine::block_approver_protocol::BlockApproverProtocol;
+use casper::rust::engine::block_approver_protocol::{
+    validate_candidate, BlockApproverProtocol, GenesisInputs,
+};
 use crypto::rust::public_key::PublicKey;
 use models::rust::block_implicits::get_random_block;
 use models::rust::casper::protocol::casper_message::{
@@ -21,6 +23,7 @@ const SHARD_ID: &str = "root";
 
 struct TestContext {
     protocol: BlockApproverProtocol<TransportLayerTestImpl>,
+    inputs: GenesisInputs,
     node: TestNode,
     required_sigs: i32,
 }
@@ -62,9 +65,7 @@ impl TestContext {
         // and we need an owned value. This is acceptable since networkSize=1 (only one element).
         let node = nodes.remove(0);
 
-        let protocol = BlockApproverProtocol::new(
-            node.validator_id_opt.clone().unwrap(),
-            genesis_params.timestamp,
+        let inputs = GenesisInputs::new(
             genesis_params.vaults,
             bonds,
             genesis_params.proof_of_stake.minimum_bond,
@@ -90,12 +91,17 @@ impl TestContext {
             // protocol with matching values on both sides.
             Vec::new(),
             None,
+        );
+        let protocol = BlockApproverProtocol::new(
+            node.validator_id_opt.clone().unwrap(),
+            inputs.clone(),
             node.tle.clone(),
             Arc::new(node.rp_conf.clone()),
         )?;
 
         Ok(Self {
             protocol,
+            inputs,
             node,
             required_sigs,
         })
@@ -191,6 +197,87 @@ async fn block_approver_protocol_should_log_a_warning_for_invalid_approved_block
     assert!(queue.is_empty());
 }
 
+/// With an active-validator cap below the bond count, genesis publishes the
+/// committee PoS picks. The approver sets PoS up with every bond, as the
+/// ceremony master does, approves that genesis, and refuses one that
+/// publishes every bond instead.
+#[tokio::test]
+#[serial]
+async fn the_approver_approves_a_capped_genesis_and_only_with_its_committee() {
+    let mut params = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    params.2.proof_of_stake.number_of_active_validators = 2;
+    let genesis_params = params.2.clone();
+    let genesis_context = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(params))
+        .await
+        .expect("genesis");
+    let genesis = genesis_context.genesis_block.clone();
+    let bonds: HashMap<PublicKey, TokenAmount> = genesis_params
+        .proof_of_stake
+        .validators
+        .iter()
+        .map(|v| (v.pk.clone(), v.stake.clone()))
+        .collect();
+    assert_eq!(bonds.len(), 4);
+    assert_eq!(
+        genesis.body.state.bonds.len(),
+        2,
+        "genesis publishes its committee"
+    );
+    let mut nodes = TestNode::create_network(genesis_context, 1, None, None, None, None)
+        .await
+        .expect("network");
+    let node = nodes.remove(0);
+    let inputs = GenesisInputs::new(
+        genesis_params.vaults,
+        bonds.clone(),
+        genesis_params.proof_of_stake.minimum_bond,
+        genesis_params.proof_of_stake.maximum_bond,
+        genesis_params.proof_of_stake.epoch_length,
+        genesis_params.proof_of_stake.quarantine_length,
+        genesis_params.proof_of_stake.number_of_active_validators,
+        genesis_params.proof_of_stake.fault_tolerance_threshold_ppm,
+        genesis_params.proof_of_stake.max_parent_depth,
+        genesis_params.proof_of_stake.deploy_lifespan,
+        genesis_params.proof_of_stake.min_phlo_price,
+        genesis_params.proof_of_stake.max_phlo_limit,
+        (bonds.len() - 1) as i32,
+        genesis_params.proof_of_stake.pos_multi_sig_public_keys,
+        genesis_params.proof_of_stake.pos_multi_sig_quorum,
+        genesis_params.native_token_name.clone(),
+        genesis_params.native_token_symbol.clone(),
+        genesis_params.native_token_decimals,
+        Vec::new(),
+        None,
+    );
+    let candidate = |block: &BlockMessage| {
+        TestContext::create_unapproved((bonds.len() - 1) as i32, block).candidate
+    };
+
+    assert_eq!(
+        inputs
+            .check(&node.runtime_manager, &candidate(&genesis), SHARD_ID)
+            .await,
+        Ok(())
+    );
+    let mut every_bond = genesis.clone();
+    every_bond.body.state.bonds = bonds
+        .iter()
+        .map(
+            |(pk, stake)| models::rust::casper::protocol::casper_message::Bond {
+                validator: pk.bytes.clone(),
+                stake: stake.clone(),
+            },
+        )
+        .collect();
+    assert_eq!(
+        inputs
+            .check(&node.runtime_manager, &candidate(&every_bond), SHARD_ID)
+            .await,
+        Err("Block bonds are not the committee its state picks.".to_string())
+    );
+}
+
 #[tokio::test]
 #[serial]
 async fn block_approver_protocol_should_successfully_validate_correct_candidate() {
@@ -199,31 +286,30 @@ async fn block_approver_protocol_should_successfully_validate_correct_candidate(
     let unapproved = TestContext::create_unapproved(ctx.required_sigs, &ctx.node.genesis.clone());
 
     // Scala: BlockApproverProtocol.validateCandidate[Effect](...) - static method call
-    let result = BlockApproverProtocol::<TransportLayerTestImpl>::validate_candidate(
+    let result = validate_candidate(
         &ctx.node.runtime_manager,
         &unapproved.candidate,
-        ctx.protocol.required_sigs,
-        ctx.protocol.deploy_timestamp,
-        &ctx.protocol.vaults,
-        &ctx.protocol.bonds_bytes,
-        ctx.protocol.minimum_bond,
-        ctx.protocol.maximum_bond,
-        ctx.protocol.epoch_length,
-        ctx.protocol.quarantine_length,
-        ctx.protocol.number_of_active_validators,
-        ctx.protocol.fault_tolerance_threshold_ppm,
-        ctx.protocol.max_parent_depth,
-        ctx.protocol.deploy_lifespan,
-        ctx.protocol.min_phlo_price,
-        ctx.protocol.max_phlo_limit,
+        ctx.inputs.required_sigs,
+        &ctx.inputs.vaults,
+        &ctx.inputs.bonds_bytes,
+        ctx.inputs.minimum_bond,
+        ctx.inputs.maximum_bond,
+        ctx.inputs.epoch_length,
+        ctx.inputs.quarantine_length,
+        ctx.inputs.number_of_active_validators,
+        ctx.inputs.fault_tolerance_threshold_ppm,
+        ctx.inputs.max_parent_depth,
+        ctx.inputs.deploy_lifespan,
+        ctx.inputs.min_phlo_price,
+        ctx.inputs.max_phlo_limit,
         SHARD_ID,
-        &ctx.protocol.pos_multi_sig_public_keys,
-        ctx.protocol.pos_multi_sig_quorum,
-        &ctx.protocol.native_token_name,
-        &ctx.protocol.native_token_symbol,
-        ctx.protocol.native_token_decimals,
-        &ctx.protocol.fs_bundle,
-        ctx.protocol.consensus_fs_snapshot_cadence,
+        &ctx.inputs.pos_multi_sig_public_keys,
+        ctx.inputs.pos_multi_sig_quorum,
+        &ctx.inputs.native_token_name,
+        &ctx.inputs.native_token_symbol,
+        ctx.inputs.native_token_decimals,
+        &ctx.inputs.fs_bundle,
+        ctx.inputs.consensus_fs_snapshot_cadence,
     )
     .await;
 
@@ -283,35 +369,37 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_bonds() 
     // Scala: validateCandidate with bonds = Map.empty (incorrect bonds)
     let wrong_bonds = HashMap::new();
 
-    let result = BlockApproverProtocol::<TransportLayerTestImpl>::validate_candidate(
+    let result = validate_candidate(
         &ctx.node.runtime_manager,
         &unapproved.candidate,
-        ctx.protocol.required_sigs,
-        ctx.protocol.deploy_timestamp,
-        &ctx.protocol.vaults,
+        ctx.inputs.required_sigs,
+        &ctx.inputs.vaults,
         &wrong_bonds, // bonds are incorrect (empty)
-        ctx.protocol.minimum_bond,
-        ctx.protocol.maximum_bond,
-        ctx.protocol.epoch_length,
-        ctx.protocol.quarantine_length,
-        ctx.protocol.number_of_active_validators,
-        ctx.protocol.fault_tolerance_threshold_ppm,
-        ctx.protocol.max_parent_depth,
-        ctx.protocol.deploy_lifespan,
-        ctx.protocol.min_phlo_price,
-        ctx.protocol.max_phlo_limit,
+        ctx.inputs.minimum_bond,
+        ctx.inputs.maximum_bond,
+        ctx.inputs.epoch_length,
+        ctx.inputs.quarantine_length,
+        ctx.inputs.number_of_active_validators,
+        ctx.inputs.fault_tolerance_threshold_ppm,
+        ctx.inputs.max_parent_depth,
+        ctx.inputs.deploy_lifespan,
+        ctx.inputs.min_phlo_price,
+        ctx.inputs.max_phlo_limit,
         SHARD_ID,
-        &ctx.protocol.pos_multi_sig_public_keys,
-        ctx.protocol.pos_multi_sig_quorum,
-        &ctx.protocol.native_token_name,
-        &ctx.protocol.native_token_symbol,
-        ctx.protocol.native_token_decimals,
-        &ctx.protocol.fs_bundle,
-        ctx.protocol.consensus_fs_snapshot_cadence,
+        &ctx.inputs.pos_multi_sig_public_keys,
+        ctx.inputs.pos_multi_sig_quorum,
+        &ctx.inputs.native_token_name,
+        &ctx.inputs.native_token_symbol,
+        ctx.inputs.native_token_decimals,
+        &ctx.inputs.fs_bundle,
+        ctx.inputs.consensus_fs_snapshot_cadence,
     )
     .await;
 
-    assert_eq!(result, Err("Block bonds don't match expected.".to_string()));
+    assert_eq!(
+        result,
+        Err("Block bonds are not among the configured bonds.".to_string())
+    );
 }
 
 #[tokio::test]
@@ -324,31 +412,30 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_vaults()
     // Scala: validateCandidate with vaults = Seq.empty[Vault] (incorrect vaults)
     let wrong_vaults = vec![];
 
-    let result = BlockApproverProtocol::<TransportLayerTestImpl>::validate_candidate(
+    let result = validate_candidate(
         &ctx.node.runtime_manager,
         &unapproved.candidate,
-        ctx.protocol.required_sigs,
-        ctx.protocol.deploy_timestamp,
+        ctx.inputs.required_sigs,
         &wrong_vaults, // vaults are incorrect (empty)
-        &ctx.protocol.bonds_bytes,
-        ctx.protocol.minimum_bond,
-        ctx.protocol.maximum_bond,
-        ctx.protocol.epoch_length,
-        ctx.protocol.quarantine_length,
-        ctx.protocol.number_of_active_validators,
-        ctx.protocol.fault_tolerance_threshold_ppm,
-        ctx.protocol.max_parent_depth,
-        ctx.protocol.deploy_lifespan,
-        ctx.protocol.min_phlo_price,
-        ctx.protocol.max_phlo_limit,
+        &ctx.inputs.bonds_bytes,
+        ctx.inputs.minimum_bond,
+        ctx.inputs.maximum_bond,
+        ctx.inputs.epoch_length,
+        ctx.inputs.quarantine_length,
+        ctx.inputs.number_of_active_validators,
+        ctx.inputs.fault_tolerance_threshold_ppm,
+        ctx.inputs.max_parent_depth,
+        ctx.inputs.deploy_lifespan,
+        ctx.inputs.min_phlo_price,
+        ctx.inputs.max_phlo_limit,
         SHARD_ID,
-        &ctx.protocol.pos_multi_sig_public_keys,
-        ctx.protocol.pos_multi_sig_quorum,
-        &ctx.protocol.native_token_name,
-        &ctx.protocol.native_token_symbol,
-        ctx.protocol.native_token_decimals,
-        &ctx.protocol.fs_bundle,
-        ctx.protocol.consensus_fs_snapshot_cadence,
+        &ctx.inputs.pos_multi_sig_public_keys,
+        ctx.inputs.pos_multi_sig_quorum,
+        &ctx.inputs.native_token_name,
+        &ctx.inputs.native_token_symbol,
+        ctx.inputs.native_token_decimals,
+        &ctx.inputs.fs_bundle,
+        ctx.inputs.consensus_fs_snapshot_cadence,
     )
     .await;
 
@@ -369,31 +456,30 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_blessed_
     let unapproved = TestContext::create_unapproved(ctx.required_sigs, &ctx.node.genesis.clone());
 
     // Scala: validateCandidate with incorrect genesis params (minimumBond + 1, maximumBond - 1, etc.)
-    let result = BlockApproverProtocol::<TransportLayerTestImpl>::validate_candidate(
+    let result = validate_candidate(
         &ctx.node.runtime_manager,
         &unapproved.candidate,
-        ctx.protocol.required_sigs,
-        ctx.protocol.deploy_timestamp,
-        &ctx.protocol.vaults,
-        &ctx.protocol.bonds_bytes,
-        TokenAmount::new(ctx.protocol.minimum_bond.to_bigint() + 1).unwrap(), // incorrect
-        TokenAmount::new(ctx.protocol.maximum_bond.to_bigint() - 1).unwrap(), // incorrect
-        ctx.protocol.epoch_length + 1,                                        // incorrect
-        ctx.protocol.quarantine_length + 1,                                   // incorrect
-        ctx.protocol.number_of_active_validators + 1,                         // incorrect
-        ctx.protocol.fault_tolerance_threshold_ppm + 1,                       // incorrect
-        ctx.protocol.max_parent_depth + 1,                                    // incorrect
-        ctx.protocol.deploy_lifespan + 1,                                     // incorrect
-        TokenAmount::new(ctx.protocol.min_phlo_price.to_bigint() + 1).unwrap(), // incorrect
-        ctx.protocol.max_phlo_limit + 1,                                      // incorrect
+        ctx.inputs.required_sigs,
+        &ctx.inputs.vaults,
+        &ctx.inputs.bonds_bytes,
+        TokenAmount::new(ctx.inputs.minimum_bond.to_bigint() + 1).unwrap(), // incorrect
+        TokenAmount::new(ctx.inputs.maximum_bond.to_bigint() - 1).unwrap(), // incorrect
+        ctx.inputs.epoch_length + 1,                                        // incorrect
+        ctx.inputs.quarantine_length + 1,                                   // incorrect
+        ctx.inputs.number_of_active_validators + 1,                         // incorrect
+        ctx.inputs.fault_tolerance_threshold_ppm + 1,                       // incorrect
+        ctx.inputs.max_parent_depth + 1,                                    // incorrect
+        ctx.inputs.deploy_lifespan + 1,                                     // incorrect
+        TokenAmount::new(ctx.inputs.min_phlo_price.to_bigint() + 1).unwrap(), // incorrect
+        ctx.inputs.max_phlo_limit + 1,                                      // incorrect
         SHARD_ID,
-        &ctx.protocol.pos_multi_sig_public_keys,
-        ctx.protocol.pos_multi_sig_quorum,
-        &ctx.protocol.native_token_name,
-        &ctx.protocol.native_token_symbol,
-        ctx.protocol.native_token_decimals,
-        &ctx.protocol.fs_bundle,
-        ctx.protocol.consensus_fs_snapshot_cadence,
+        &ctx.inputs.pos_multi_sig_public_keys,
+        ctx.inputs.pos_multi_sig_quorum,
+        &ctx.inputs.native_token_name,
+        &ctx.inputs.native_token_symbol,
+        ctx.inputs.native_token_decimals,
+        &ctx.inputs.fs_bundle,
+        ctx.inputs.consensus_fs_snapshot_cadence,
     )
     .await;
 
@@ -407,31 +493,30 @@ async fn block_approver_protocol_should_reject_candidate_with_a_different_phlo_c
 
     let unapproved = TestContext::create_unapproved(ctx.required_sigs, &ctx.node.genesis.clone());
 
-    let result = BlockApproverProtocol::<TransportLayerTestImpl>::validate_candidate(
+    let result = validate_candidate(
         &ctx.node.runtime_manager,
         &unapproved.candidate,
-        ctx.protocol.required_sigs,
-        ctx.protocol.deploy_timestamp,
-        &ctx.protocol.vaults,
-        &ctx.protocol.bonds_bytes,
-        ctx.protocol.minimum_bond.clone(),
-        ctx.protocol.maximum_bond.clone(),
-        ctx.protocol.epoch_length,
-        ctx.protocol.quarantine_length,
-        ctx.protocol.number_of_active_validators,
-        ctx.protocol.fault_tolerance_threshold_ppm,
-        ctx.protocol.max_parent_depth,
-        ctx.protocol.deploy_lifespan,
-        ctx.protocol.min_phlo_price.clone(),
-        ctx.protocol.max_phlo_limit + 1,
+        ctx.inputs.required_sigs,
+        &ctx.inputs.vaults,
+        &ctx.inputs.bonds_bytes,
+        ctx.inputs.minimum_bond.clone(),
+        ctx.inputs.maximum_bond.clone(),
+        ctx.inputs.epoch_length,
+        ctx.inputs.quarantine_length,
+        ctx.inputs.number_of_active_validators,
+        ctx.inputs.fault_tolerance_threshold_ppm,
+        ctx.inputs.max_parent_depth,
+        ctx.inputs.deploy_lifespan,
+        ctx.inputs.min_phlo_price.clone(),
+        ctx.inputs.max_phlo_limit + 1,
         SHARD_ID,
-        &ctx.protocol.pos_multi_sig_public_keys,
-        ctx.protocol.pos_multi_sig_quorum,
-        &ctx.protocol.native_token_name,
-        &ctx.protocol.native_token_symbol,
-        ctx.protocol.native_token_decimals,
-        &ctx.protocol.fs_bundle,
-        ctx.protocol.consensus_fs_snapshot_cadence,
+        &ctx.inputs.pos_multi_sig_public_keys,
+        ctx.inputs.pos_multi_sig_quorum,
+        &ctx.inputs.native_token_name,
+        &ctx.inputs.native_token_symbol,
+        ctx.inputs.native_token_decimals,
+        &ctx.inputs.fs_bundle,
+        ctx.inputs.consensus_fs_snapshot_cadence,
     )
     .await;
 
@@ -486,29 +571,28 @@ async fn block_approver_protocol_rejects_candidate_when_local_fs_bundle_mismatch
     )
     .expect("construct bundle entry")];
 
-    let result = BlockApproverProtocol::<TransportLayerTestImpl>::validate_candidate(
+    let result = validate_candidate(
         &ctx.node.runtime_manager,
         &unapproved.candidate,
-        ctx.protocol.required_sigs,
-        ctx.protocol.deploy_timestamp,
-        &ctx.protocol.vaults,
-        &ctx.protocol.bonds_bytes,
-        ctx.protocol.minimum_bond,
-        ctx.protocol.maximum_bond,
-        ctx.protocol.epoch_length,
-        ctx.protocol.quarantine_length,
-        ctx.protocol.number_of_active_validators,
-        ctx.protocol.fault_tolerance_threshold_ppm,
-        ctx.protocol.max_parent_depth,
-        ctx.protocol.deploy_lifespan,
-        ctx.protocol.min_phlo_price,
-        ctx.protocol.max_phlo_limit,
+        ctx.inputs.required_sigs,
+        &ctx.inputs.vaults,
+        &ctx.inputs.bonds_bytes,
+        ctx.inputs.minimum_bond,
+        ctx.inputs.maximum_bond,
+        ctx.inputs.epoch_length,
+        ctx.inputs.quarantine_length,
+        ctx.inputs.number_of_active_validators,
+        ctx.inputs.fault_tolerance_threshold_ppm,
+        ctx.inputs.max_parent_depth,
+        ctx.inputs.deploy_lifespan,
+        ctx.inputs.min_phlo_price,
+        ctx.inputs.max_phlo_limit,
         SHARD_ID,
-        &ctx.protocol.pos_multi_sig_public_keys,
-        ctx.protocol.pos_multi_sig_quorum,
-        &ctx.protocol.native_token_name,
-        &ctx.protocol.native_token_symbol,
-        ctx.protocol.native_token_decimals,
+        &ctx.inputs.pos_multi_sig_public_keys,
+        ctx.inputs.pos_multi_sig_quorum,
+        &ctx.inputs.native_token_name,
+        &ctx.inputs.native_token_symbol,
+        ctx.inputs.native_token_decimals,
         &local_bundle,
         None,
     )

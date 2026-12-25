@@ -1,39 +1,12 @@
-use std::collections::HashMap;
-
-use casper::rust::block_status::ValidBlock;
-use casper::rust::blocks::proposer::propose_result::{
-    CheckProposeConstraintsFailure, ProposeFailure, ProposeStatus,
-};
-use casper::rust::blocks::proposer::proposer::{new_proposer, ProposeReturnType};
-use crypto::rust::public_key::PublicKey;
+use casper::rust::blocks::proposer::propose_result::NotReadyReason;
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use prost::bytes::Bytes;
-use rspace_plus_plus::rspace::history::Either;
-use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
-use shared::rust::token_amount::TokenAmount;
 
+use super::restore_kit::{admit, equal_stakes, propose};
 use crate::helper::test_node::TestNode;
 use crate::util::genesis_builder::GenesisBuilder;
 
 const MAX_PARENT_DEPTH: i32 = 5;
-
-/// Every validator holds a quarter of the stake, more than the test shard's
-/// fault-tolerance threshold of 0.1 and less than a finality quorum.
-fn equal_stakes(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> {
-    validators
-        .into_iter()
-        .map(|validator| (validator, 10u64.into()))
-        .collect()
-}
-
-async fn admit(node: &mut TestNode, block: &BlockMessage) {
-    let verdict = node.add_block(block.clone()).await.expect("process");
-    assert!(
-        matches!(verdict, Either::Right(ValidBlock::Valid)),
-        "block #{} refused: {verdict:?}",
-        block.body.state.block_number
-    );
-}
 
 async fn propose_everywhere(nodes: &mut [TestNode], proposer: usize) -> BlockMessage {
     let block = nodes[proposer]
@@ -44,27 +17,6 @@ async fn propose_everywhere(nodes: &mut [TestNode], proposer: usize) -> BlockMes
         admit(node, &block).await;
     }
     block
-}
-
-async fn propose(node: &TestNode) -> ProposeReturnType {
-    let identity = node.validator_id_opt.clone().expect("validator");
-    let mut proposer = new_proposer(
-        identity,
-        None,
-        node.runtime_manager.clone(),
-        node.block_store.clone(),
-        node.deploy_storage.clone(),
-        node.rejected_deploy_buffer.clone(),
-        node.tle.clone(),
-        node.connections_cell.clone(),
-        node.rp_conf.clone(),
-        F1r3flyEvents::new(),
-        true,
-    );
-    proposer
-        .propose(node.casper.clone(), true)
-        .await
-        .expect("propose")
 }
 
 fn tip(node: &TestNode) -> i64 {
@@ -121,6 +73,8 @@ async fn network() -> (Vec<TestNode>, TestNode) {
 
 #[tokio::test]
 async fn a_restored_validator_behind_the_network_tip_does_not_propose_until_it_catches_up() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
     let (mut nodes, mut restored) = network().await;
     let mut missed = Vec::new();
     for _ in 0..4 {
@@ -139,7 +93,7 @@ async fn a_restored_validator_behind_the_network_tip_does_not_propose_until_it_c
     }
     let restored_tip = tip(&restored);
 
-    let outcome = propose(&restored).await;
+    let outcome = propose(&restored, &record).await;
     if let Some(block) = outcome.block_message_opt {
         panic!(
             "a validator whose DAG ends at height {restored_tip} proposed block #{} while a \
@@ -149,10 +103,8 @@ async fn a_restored_validator_behind_the_network_tip_does_not_propose_until_it_c
     }
     assert!(
         matches!(
-            outcome.propose_result.propose_status,
-            ProposeStatus::Failure(ProposeFailure::CheckConstraintsFailure(
-                CheckProposeConstraintsFailure::BehindNetwork { local_tip, .. }
-            )) if local_tip == restored_tip
+            outcome.propose_result.not_ready_reason(),
+            Some(NotReadyReason::BehindNetwork { local_tip, .. }) if local_tip == restored_tip
         ),
         "the proposal is held as behind the network, got {}",
         outcome.propose_result.propose_status
@@ -163,7 +115,7 @@ async fn a_restored_validator_behind_the_network_tip_does_not_propose_until_it_c
             admit(&mut restored, block).await;
         }
     }
-    let outcome = propose(&restored).await;
+    let outcome = propose(&restored, &record).await;
     assert!(
         outcome.block_message_opt.is_some(),
         "the restored validator proposes once it has caught up, got {}",
@@ -173,6 +125,8 @@ async fn a_restored_validator_behind_the_network_tip_does_not_propose_until_it_c
 
 #[tokio::test]
 async fn one_validator_forging_a_far_height_does_not_stop_a_caught_up_peer_proposing() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
     let (mut nodes, _) = network().await;
     let mut forged = nodes[3]
         .create_block_unsafe(&[])
@@ -189,7 +143,7 @@ async fn one_validator_forging_a_far_height_does_not_stop_a_caught_up_peer_propo
     deliver(&mut caught_up[0], &forged, &forger[0]).await;
 
     for _ in 0..3 {
-        let outcome = propose(&nodes[0]).await;
+        let outcome = propose(&nodes[0], &record).await;
         let block = outcome.block_message_opt.unwrap_or_else(|| {
             panic!(
                 "a caught-up validator at tip {} stopped proposing after one validator signed \

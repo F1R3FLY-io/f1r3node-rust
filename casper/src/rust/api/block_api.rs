@@ -32,7 +32,7 @@ use shared::rust::ByteString;
 
 use crate::rust::api::deploy_finalization_status::{self, DeployFinalizationState};
 use crate::rust::blocks::proposer::propose_result::{
-    CheckProposeConstraintsFailure, ProposeFailure, ProposeResult, ProposeStatus,
+    CheckProposeConstraintsFailure, NotReadyReason, ProposeFailure, ProposeResult, ProposeStatus,
 };
 use crate::rust::blocks::proposer::proposer::ProposerResult;
 use crate::rust::casper::MultiParentCasper;
@@ -628,8 +628,7 @@ pub enum ProposeRefusal {
     NotBonded,
     NotEnoughNewBlocks,
     TooFarAheadOfLastFinalized,
-    HistoryIncomplete,
-    BehindNetwork,
+    NotReady(NotReadyReason),
     MissingBlock,
     FloorDistanceHold,
 }
@@ -645,11 +644,8 @@ impl ProposeRefusal {
                 CheckProposeConstraintsFailure::TooFarAheadOfLastFinalized => {
                     ProposeRefusal::TooFarAheadOfLastFinalized
                 }
-                CheckProposeConstraintsFailure::HistoryIncomplete => {
-                    ProposeRefusal::HistoryIncomplete
-                }
-                CheckProposeConstraintsFailure::BehindNetwork { .. } => {
-                    ProposeRefusal::BehindNetwork
+                CheckProposeConstraintsFailure::NotReady(reason) => {
+                    ProposeRefusal::NotReady(*reason)
                 }
             }),
             ProposeFailure::MissingBlock(_) => Some(ProposeRefusal::MissingBlock),
@@ -2738,7 +2734,7 @@ mod tests {
         ProposeRefusedError,
     };
     use crate::rust::blocks::proposer::propose_result::{
-        CheckProposeConstraintsFailure, ProposeFailure, ProposeStatus,
+        CheckProposeConstraintsFailure, NotReadyReason, ProposeFailure, ProposeStatus,
     };
 
     struct DropSignal(Arc<AtomicBool>);
@@ -2802,11 +2798,24 @@ mod tests {
                 "Failure: Proposal failed: too far ahead of the last finalized block (seqNum 7)",
             ),
             (
-                ProposeFailure::CheckConstraintsFailure(
-                    CheckProposeConstraintsFailure::HistoryIncomplete,
-                ),
-                ProposeRefusal::HistoryIncomplete,
-                "Failure: Proposal failed: this node's history does not reach far enough to build a snapshot; it is still catching up (seqNum 7)",
+                ProposeFailure::CheckConstraintsFailure(CheckProposeConstraintsFailure::NotReady(
+                    NotReadyReason::HistoryIncomplete,
+                )),
+                ProposeRefusal::NotReady(NotReadyReason::HistoryIncomplete),
+                "Failure: Proposal held: this node's history does not reach far enough to build a snapshot; it is still catching up (seqNum 7)",
+            ),
+            (
+                ProposeFailure::CheckConstraintsFailure(CheckProposeConstraintsFailure::NotReady(
+                    NotReadyReason::BehindNetwork {
+                        local_tip: 12,
+                        network_height: 40,
+                    },
+                )),
+                ProposeRefusal::NotReady(NotReadyReason::BehindNetwork {
+                    local_tip: 12,
+                    network_height: 40,
+                }),
+                "Failure: Proposal held: this node's DAG ends at height 12 while a finality quorum of the stake has signed blocks at height 40; it is still catching up (seqNum 7)",
             ),
             (
                 ProposeFailure::MissingBlock(Bytes::from_static(&[0xab; 32])),

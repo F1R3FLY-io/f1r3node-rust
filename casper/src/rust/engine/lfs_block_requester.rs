@@ -77,6 +77,14 @@ pub enum PrunedReport {
     AskedAgain,
 }
 
+/// A received block's place in its sender's chain.
+#[derive(Debug, Clone)]
+pub struct LineStep<Key> {
+    pub sender: Validator,
+    pub seq_num: i32,
+    pub self_parent: Option<Key>,
+}
+
 /// State to control processing of requests
 #[derive(Debug, Clone)]
 pub struct ST<Key: Hash + Eq + Clone> {
@@ -87,6 +95,12 @@ pub struct ST<Key: Hash + Eq + Clone> {
     pub finished: HashSet<Key>,
     pub pruned_reports: HashMap<Key, PrunedReport>,
     pub skipped: HashMap<Key, i64>,
+    pub lines: HashMap<Key, LineStep<Key>>,
+    /// Each sender's received blocks whose previous block is not received:
+    /// each begins a chain of its own.
+    starts: HashMap<Validator, HashSet<Key>>,
+    /// The starts waiting on each previous block not yet received.
+    awaiting: HashMap<Key, Vec<Key>>,
 }
 
 impl<Key: Hash + Eq + Clone> ST<Key> {
@@ -113,6 +127,9 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
             finished: HashSet::new(),
             pruned_reports: HashMap::new(),
             skipped: HashMap::new(),
+            lines: HashMap::new(),
+            starts: HashMap::new(),
+            awaiting: HashMap::new(),
         }
     }
 
@@ -250,6 +267,93 @@ impl<Key: Hash + Eq + Clone> ST<Key> {
     }
 
     pub fn is_finished(&self) -> bool { self.latest.is_empty() && self.d.is_empty() }
+
+    /// Records received block `k`'s place in its sender's chain, and requests
+    /// the blocks still needed for the sender's received blocks to form
+    /// chains that meet, below the window included: landing compares each
+    /// block with the sender's others by walking down to where their chains
+    /// meet, and tells two lines apart only there.
+    pub fn record_line(&mut self, k: Key, step: LineStep<Key>) {
+        if self.lines.contains_key(&k) {
+            return;
+        }
+        let sender = step.sender.clone();
+        for child in self.awaiting.remove(&k).into_iter().flatten() {
+            let child_sender = &self.lines[&child].sender;
+            self.starts
+                .get_mut(child_sender)
+                .expect("a start awaiting its previous block is among its sender's starts")
+                .remove(&child);
+        }
+        let sender_starts = self.starts.entry(sender.clone()).or_default();
+        if let Some(parent) = step
+            .self_parent
+            .as_ref()
+            .filter(|parent| !self.lines.contains_key(*parent))
+        {
+            sender_starts.insert(k.clone());
+            self.awaiting
+                .entry(parent.clone())
+                .or_default()
+                .push(k.clone());
+        }
+        self.lines.insert(k, step);
+        let starts: Vec<&Key> = self.starts[&sender].iter().collect();
+        let mut gaps = HashSet::new();
+        for (index, first) in starts.iter().enumerate() {
+            for second in &starts[index + 1..] {
+                gaps.extend(self.gaps_to_meeting(first, second));
+            }
+        }
+        self.add(gaps);
+    }
+
+    /// Walks the chains of `first` and `second` down through the received
+    /// blocks as the DAG's walk does, and names the previous blocks not
+    /// received at the first step that needs one; none once the chains meet,
+    /// or when a chain begins or its sequence numbers do not fall.
+    fn gaps_to_meeting(&self, first: &Key, second: &Key) -> Vec<Key> {
+        let mut ends = [first.clone(), second.clone()];
+        while ends[0] != ends[1] {
+            let (Some(top), Some(other)) = (self.lines.get(&ends[0]), self.lines.get(&ends[1]))
+            else {
+                return Vec::new();
+            };
+            let steps = [top, other];
+            let stepping: &[usize] = match steps[0].seq_num.cmp(&steps[1].seq_num) {
+                std::cmp::Ordering::Greater => &[0],
+                std::cmp::Ordering::Less => &[1],
+                std::cmp::Ordering::Equal => &[0, 1],
+            };
+            if stepping.len() == 2
+                && steps[0].self_parent.is_some()
+                && steps[0].self_parent == steps[1].self_parent
+            {
+                return Vec::new();
+            }
+            let mut next = ends.clone();
+            let mut missing = Vec::new();
+            for &side in stepping {
+                let Some(parent) = steps[side].self_parent.clone() else {
+                    return Vec::new();
+                };
+                if parent == ends[1 - side] {
+                    next[side] = parent;
+                    continue;
+                }
+                match self.lines.get(&parent) {
+                    Some(below) if below.seq_num < steps[side].seq_num => next[side] = parent,
+                    Some(_) => return Vec::new(),
+                    None => missing.push(parent),
+                }
+            }
+            if !missing.is_empty() {
+                return missing;
+            }
+            ends = next;
+        }
+        Vec::new()
+    }
 }
 
 /// Whether the block filling a latest-message slot is the testimony of the
@@ -377,12 +481,21 @@ impl<'a, T: BlockRequesterOps> StreamProcessor<'a, T> {
 
             let lowers_bound = slot_is_own_testimony(&self.latest_messages, block);
 
-            state.received(
+            let receive_info = state.received(
                 block.block_hash.clone(),
                 block_number,
                 lm_replacement,
                 lowers_bound,
-            )
+            );
+            if receive_info.requested {
+                state.record_line(block.block_hash.clone(), LineStep {
+                    sender: block.sender.clone(),
+                    seq_num: block.seq_num,
+                    self_parent: proto_util::creator_justification_block_message(block)
+                        .map(|justification| justification.latest_block_hash),
+                });
+            }
+            receive_info
         };
 
         let ReceiveInfo {
@@ -702,10 +815,18 @@ pub async fn stream<'a, T: BlockRequesterOps>(
         set
     };
 
+    // Genesis is always fetched, by the hash every block names as its chain:
+    // it carries the first committee and the placeholder a newly bonded
+    // validator's slot names. It fills no slot, so it never lowers the window.
+    let mut latest: HashSet<BlockHash> = latest_messages.keys().cloned().collect();
+    if !block.header.chain_id.is_empty() {
+        latest.insert(block.header.chain_id.clone());
+    }
+
     // Requester state, fill with validators for required latest messages
     let st = Arc::new(Mutex::new(ST::new(
         initial_hashes,
-        Some(latest_messages.keys().cloned().collect()),
+        Some(latest),
         Some(initial_minimum_height),
     )));
 
@@ -1380,6 +1501,104 @@ mod window_tests {
         state
     }
 
+    /// x4 and r4, two blocks of one sender at sequence number 4, stand on the
+    /// stale line b2 <- x3 <- x4 and the recovery b2 <- r3 <- r4. The download
+    /// asks for each previous block until the chains meet, below its window
+    /// too, and for nothing past where they meet.
+    #[test]
+    fn two_blocks_at_one_sequence_number_are_downloaded_down_to_where_their_lines_meet() {
+        let sender = Validator::from(vec![1; 65]);
+        let step = |seq_num, parent: u8| LineStep {
+            sender: sender.clone(),
+            seq_num,
+            self_parent: Some(hash(parent)),
+        };
+        let (x3, x4, r3, r4) = (hash(3), hash(4), hash(5), hash(6));
+        let asked = |state: &ST<BlockHash>| state.d.keys().cloned().collect::<HashSet<_>>();
+
+        let mut state = ST::new(HashSet::new(), None, Some(10));
+        state.record_line(x4.clone(), step(4, 3));
+        assert!(asked(&state).is_empty(), "one chain of the sender");
+
+        state.record_line(r4, step(4, 5));
+        assert_eq!(asked(&state), HashSet::from([r3.clone(), x3.clone()]));
+        state.record_line(r3.clone(), step(3, 2));
+        state.record_line(x3.clone(), step(3, 2));
+        assert_eq!(
+            asked(&state),
+            HashSet::from([r3, x3]),
+            "x3 and r3 name one previous block, b2: the lines meet there, held or not"
+        );
+
+        let other = Validator::from(vec![2; 65]);
+        state.record_line(hash(9), LineStep {
+            sender: other,
+            seq_num: 4,
+            self_parent: Some(hash(8)),
+        });
+        assert_eq!(
+            asked(&state).len(),
+            2,
+            "another sender's block at the same sequence number pairs with none"
+        );
+    }
+
+    /// Another validator's block cites the sender's old block p5; the
+    /// sender's lowest block in the window, s9, names s8, which the download
+    /// did not reach. The download fetches down from s9 until it reaches p5,
+    /// and stops there: one line, one chain.
+    #[test]
+    fn a_sender_s_old_block_and_its_window_blocks_are_joined_into_one_chain() {
+        let sender = Validator::from(vec![1; 65]);
+        let step = |seq_num, parent: u8| LineStep {
+            sender: sender.clone(),
+            seq_num,
+            self_parent: Some(hash(parent)),
+        };
+        let asked = |state: &ST<BlockHash>| state.d.keys().cloned().collect::<HashSet<_>>();
+
+        let mut state = ST::new(HashSet::new(), None, Some(10));
+        state.record_line(hash(5), step(5, 4));
+        state.record_line(hash(9), step(9, 8));
+        state.record_line(hash(10), step(10, 9));
+        assert_eq!(asked(&state), HashSet::from([hash(8)]));
+        state.record_line(hash(8), step(8, 7));
+        state.record_line(hash(7), step(7, 6));
+        assert_eq!(asked(&state), HashSet::from([hash(8), hash(7), hash(6)]));
+        state.record_line(hash(6), step(6, 5));
+        assert_eq!(
+            asked(&state),
+            HashSet::from([hash(8), hash(7), hash(6)]),
+            "s6 names p5: the chains are one, and nothing below p5 is asked for"
+        );
+    }
+
+    /// A sender's chain received from its top down, or from its bottom up, is
+    /// one chain: it keeps a single start, so recording a block costs the same
+    /// however long the chain has grown.
+    #[test]
+    fn a_chain_received_in_either_order_keeps_one_start() {
+        let sender = Validator::from(vec![1; 65]);
+        let step = |seq_num: u8| LineStep {
+            sender: sender.clone(),
+            seq_num: seq_num.into(),
+            self_parent: Some(hash(seq_num - 1)),
+        };
+        let mut top_down = ST::new(HashSet::new(), None, Some(10));
+        let mut bottom_up = ST::new(HashSet::new(), None, Some(10));
+        for seq_num in (2..=200).rev() {
+            top_down.record_line(hash(seq_num), step(seq_num));
+            assert_eq!(top_down.starts[&sender], HashSet::from([hash(seq_num)]));
+        }
+        for seq_num in 2..=200 {
+            bottom_up.record_line(hash(seq_num), step(seq_num));
+            assert_eq!(bottom_up.starts[&sender], HashSet::from([hash(2)]));
+        }
+        assert!(top_down.d.is_empty() && bottom_up.d.is_empty());
+        assert_eq!(top_down.awaiting.len(), 1);
+        assert_eq!(bottom_up.awaiting.len(), 1);
+    }
+
     #[test]
     fn a_pruned_block_is_skipped_only_on_the_answer_to_a_repeated_request() {
         let old = hash(0x01);
@@ -1461,8 +1680,8 @@ mod window_tests {
                 },
                 required_sigs: 0,
             },
-            floor_seed: None,
             sigs: vec![],
+            anchor_proof: None,
         };
         let mut ops = ProgressBlockOps::default();
         ops.blocks.insert(block.block_hash.clone(), block);

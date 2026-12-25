@@ -131,6 +131,9 @@ pub enum WorkOutcome {
     /// No verdict: the attempt failed.
     Failed,
     BodyMissing,
+    /// No casper was attached when the work was taken: the block waits, with
+    /// no attempt counted, for the next casper.
+    Detached,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +162,14 @@ pub enum IngestInput {
     /// take the normal validation path.
     Attached {
         anchor_height: i64,
+    },
+    /// Casper stopped, to sync the finalized state again: nothing is
+    /// validated until the next casper attaches.
+    Detached,
+    /// The local lookup for `hash` was taken while no casper was attached;
+    /// it is issued again.
+    LocalDeferred {
+        hash: BlockHash,
     },
     /// Intake stored a block on disk or in the pending area.
     Received(HeldMeta),
@@ -288,6 +299,9 @@ pub struct IngestState {
     /// routes its OWN below-GC-anchor history through the
     /// settled-admission path.
     anchor_height: Option<i64>,
+    /// Casper stopped to sync the finalized state again; nothing is
+    /// dispatched until the next attaches.
+    detached: bool,
     /// The most parents a valid block lists; `None` when unlimited.
     max_parents: Option<usize>,
     /// Needed blocks the pending area keeps room for.
@@ -306,6 +320,7 @@ impl IngestState {
     pub fn new(view: IngestView) -> Self {
         Self {
             anchor_height: None,
+            detached: false,
             max_parents: None,
             reserved: HashSet::new(),
             unobtainable: HashSet::new(),
@@ -352,8 +367,14 @@ impl IngestState {
     #[cfg(test)]
     pub fn held_meta(&self, hash: &BlockHash) -> Option<&HeldMeta> { self.tracker.meta(hash) }
 
-    /// The next block for a free worker: the lowest ready block.
-    pub fn next_dispatch(&mut self) -> Option<(BlockHash, Work)> { self.tracker.next_ready() }
+    /// The next block for a free worker: the lowest ready block, while a
+    /// casper is attached to judge it.
+    pub fn next_dispatch(&mut self) -> Option<(BlockHash, Work)> {
+        if self.detached {
+            return None;
+        }
+        self.tracker.next_ready()
+    }
 
     pub fn handle(
         &mut self,
@@ -365,9 +386,15 @@ impl IngestState {
         match input {
             IngestInput::Attached { anchor_height } => {
                 self.anchor_height = Some(anchor_height);
+                self.detached = false;
                 self.unobtainable.clear();
                 self.view.clear_below_horizon();
             }
+            IngestInput::Detached => {
+                self.anchor_height = None;
+                self.detached = true;
+            }
+            IngestInput::LocalDeferred { hash } => self.scheduler.defer_local_lookup(&hash),
             IngestInput::HorizonRefuted => {
                 self.unobtainable.clear();
                 self.view.clear_below_horizon();
@@ -764,6 +791,10 @@ impl IngestState {
             self.finish_insert(hash, now_ms, stores);
             return;
         }
+        if outcome == WorkOutcome::Detached {
+            self.tracker.requeue(hash);
+            return;
+        }
         let no_verdict = matches!(
             outcome,
             WorkOutcome::AwaitingBlock(_) | WorkOutcome::AwaitingState(_) | WorkOutcome::Failed
@@ -783,6 +814,7 @@ impl IngestState {
         let facts = citation(meta);
         match outcome {
             WorkOutcome::Settled => unreachable!("a settled block finished its insert above"),
+            WorkOutcome::Detached => unreachable!("a detached attempt was requeued above"),
             WorkOutcome::Rejected { invalid_sender } => {
                 let pusher = meta.pushed_by.clone();
                 if let (true, Some(peer)) = (invalid_sender, &pusher) {

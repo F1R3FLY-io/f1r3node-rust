@@ -156,6 +156,13 @@ pub trait Casper {
     /// Defaulted to a no-op so effect mocks need no block ingest.
     async fn request_block_from_peers(&self, _hash: BlockHash) -> Result<(), CasperError> { Ok(()) }
 
+    /// Whether this node's validator must not sign from `snapshot` yet,
+    /// because its peers may hold later blocks of its than it knows of.
+    /// Defaulted to no, as on a node that asked its peers nothing.
+    async fn awaits_start_check(&self, _snapshot: &CasperSnapshot) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
 
     /// Whether this node once recorded the state at `root`, held or since
@@ -263,6 +270,51 @@ pub trait MultiParentCasper: Casper + Send + Sync {
     fn is_local_validator_bonded(&self) -> bool;
 
     fn block_store(&self) -> &KeyValueBlockStore;
+
+    /// This node's validator's signed request about its last block peers
+    /// hold: that they answer with it, until the start check is done, or that
+    /// they commit to it, while it recovers.
+    fn recovery_intent(
+        &self,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>;
+
+    /// Keeps a peer's recovery intent when it is signed, for this chain, by a
+    /// validator bonded at this node's last finalized block or in the latest
+    /// block of some validator. Returns whether it was kept.
+    fn note_recovery_intent(
+        &self,
+        intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<bool, CasperError>;
+
+    /// This node's validator's answer to a start check signed for this chain,
+    /// by a validator bonded or not; `None` without a validator.
+    fn answer_start_check(
+        &self,
+        _intent: &models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryAnswer>, CasperError>
+    {
+        Ok(None)
+    }
+
+    /// Keeps a bonded peer's answer to this node's start check.
+    fn note_start_answer(
+        &self,
+        _answer: models::rust::casper::protocol::casper_message::RecoveryAnswer,
+    ) -> Result<(), CasperError> {
+        Ok(())
+    }
+
+    /// This node's validator's pending recovery and how far it has come;
+    /// `None` while it does not recover.
+    async fn recovery_progress(
+        &self,
+    ) -> Result<
+        Option<(
+            models::rust::casper::protocol::casper_message::RecoveryState,
+            crate::rust::recovery::RecoveryProgress,
+        )>,
+        CasperError,
+    >;
 
     /// The shard's genesis block hash when this node holds or has learned it.
     fn genesis_block_hash(&self) -> Result<Option<BlockHash>, CasperError>;
@@ -389,6 +441,7 @@ pub async fn hash_set_casper(
     deploy_storage: KeyValueDeployStorage,
     rejected_deploy_buffer: Arc<Mutex<KeyValueRejectedDeployBuffer>>,
     validator_id: Option<ValidatorIdentity>,
+    signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
     mut casper_shard_conf: CasperShardConf,
     approved_block: BlockMessage,
     heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
@@ -531,7 +584,7 @@ pub async fn hash_set_casper(
         shard_conf: casper_shard_conf,
         effective_anchor: effective_anchor.clone(),
     };
-    Ok(MultiParentCasperImpl {
+    let casper = MultiParentCasperImpl {
         observer: finalization.observer.clone(),
         divergence_monitor: finalization.divergence_monitor.clone(),
         ingest,
@@ -543,6 +596,8 @@ pub async fn hash_set_casper(
         deploy_storage: finalization.deploy_storage.clone(),
         rejected_deploy_buffer,
         validator_id,
+        signing_record,
+        start_check: parking_lot::Mutex::new(None),
         finalized_bond_cache,
         casper_shard_conf: finalization.shard_conf.clone(),
         approved_block,
@@ -557,7 +612,9 @@ pub async fn hash_set_casper(
         committee_exit_proofs: Arc::new(dashmap::DashMap::new()),
         pending_deploys_view: Arc::new(parking_lot::Mutex::new(None)),
         pending_deploys_refresh: Arc::new(tokio::sync::Mutex::new(())),
-    })
+    };
+    casper.begin_start_check()?;
+    Ok(casper)
 }
 
 /**
@@ -947,6 +1004,7 @@ pub mod test_helpers {
                 carrier_index: Arc::new(RwLock::new(
                     block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
                 )),
+                committee_handoffs: block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
             }.build();
 
             CasperSnapshot::new(dag, BlockHash::from(vec![0xC1; 32]))
@@ -1055,6 +1113,34 @@ pub mod test_helpers {
 
     #[async_trait]
     impl MultiParentCasper for TestCasperWithSnapshot {
+        fn recovery_intent(
+            &self,
+        ) -> Result<
+            Option<models::rust::casper::protocol::casper_message::RecoveryIntent>,
+            CasperError,
+        > {
+            Ok(None)
+        }
+
+        fn note_recovery_intent(
+            &self,
+            _: models::rust::casper::protocol::casper_message::RecoveryIntent,
+        ) -> Result<bool, CasperError> {
+            Ok(false)
+        }
+
+        async fn recovery_progress(
+            &self,
+        ) -> Result<
+            Option<(
+                models::rust::casper::protocol::casper_message::RecoveryState,
+                crate::rust::recovery::RecoveryProgress,
+            )>,
+            CasperError,
+        > {
+            Ok(None)
+        }
+
         fn normalized_initial_fault(
             &self,
             _weights: HashMap<Validator, num_bigint::BigInt>,

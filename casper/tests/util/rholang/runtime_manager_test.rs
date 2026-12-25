@@ -1016,9 +1016,11 @@ async fn close_block_should_make_epoch_change_and_reward_validator() {
                 &genesis_block.body.state.post_state_hash,
                 &mut CloseBlockDeploy {
                     initial_rand: Blake2b512Random::create_from_bytes(&[0]),
+                    handoff_record: None,
                 },
                 &mut CloseBlockDeploy {
                     initial_rand: Blake2b512Random::create_from_bytes(&[0]),
+                    handoff_record: None,
                 },
                 |_| true,
             )
@@ -1040,9 +1042,11 @@ async fn close_block_replay_should_fail_with_different_random_seed() {
                 &genesis_block.body.state.post_state_hash,
                 &mut CloseBlockDeploy {
                     initial_rand: Blake2b512Random::create_from_bytes(&[0]),
+                    handoff_record: None,
                 },
                 &mut CloseBlockDeploy {
                     initial_rand: Blake2b512Random::create_from_bytes(&[1]),
+                    handoff_record: None,
                 },
                 |_| true,
             )
@@ -1192,6 +1196,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                                         genesis_context.validator_pks()[0].clone(),
                                         0,
                                     ),
+                                handoff_record: None,
                             },
                         ),
                     ],
@@ -1249,6 +1254,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                                         genesis_context.validator_pks()[0].clone(),
                                         0,
                                     ),
+                                handoff_record: None,
                             },
                         ),
                     ],
@@ -1582,6 +1588,7 @@ async fn compute_state_should_be_replayed_by_replay_compute_state() {
                                         block_data.sender.clone(),
                                         block_data.seq_num,
                                     ),
+                                handoff_record: None,
                             },
                         ),
                     ],
@@ -1748,6 +1755,7 @@ async fn compute_state_should_charge_deploys_separately() {
                                         block_data.sender.clone(),
                                         block_data.seq_num,
                                     ),
+                                handoff_record: None,
                             },
                         ),
                     ],
@@ -1779,6 +1787,7 @@ async fn compute_state_should_charge_deploys_separately() {
                                         block_data.sender.clone(),
                                         block_data.seq_num,
                                     ),
+                                handoff_record: None,
                             },
                         ),
                     ],
@@ -1800,6 +1809,7 @@ async fn compute_state_should_charge_deploys_separately() {
                                         block_data.sender.clone(),
                                         block_data.seq_num,
                                     ),
+                                handoff_record: None,
                             },
                         ),
                     ],
@@ -1972,6 +1982,7 @@ async fn invalid_replay(source: String) -> Result<StateHash, CasperError> {
                                         block_data.sender.clone(),
                                         block_data.seq_num,
                                     ),
+                                handoff_record: None,
                             },
                         ),
                     ],
@@ -3625,6 +3636,7 @@ async fn parallel_replay_determinism() {
                                         block_data.sender.clone(),
                                         block_data.seq_num,
                                     ),
+                                handoff_record: None,
                             },
                         ),
                     ],
@@ -4431,6 +4443,7 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
         deploy_storage,
         rejected_deploy_buffer,
         None,
+        None,
         local_conf,
         genesis_context.genesis_block.clone(),
         casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
@@ -4607,6 +4620,7 @@ async fn recompute_materializes_mergeable_entry_for_own_block() {
                 post_state_hash: post_state.clone(),
                 bonds: vec![],
                 block_number: 1,
+                floor: None,
             },
             deploys: processed_deploys,
             rejected_deploys: vec![],
@@ -4614,6 +4628,7 @@ async fn recompute_materializes_mergeable_entry_for_own_block() {
             extra_bytes: prost::bytes::Bytes::new(),
             applied_from_scope: vec![],
             merge_base: prost::bytes::Bytes::new(),
+            statements: Vec::new(),
         },
         justifications: vec![],
         sender: sender.bytes.clone(),
@@ -4756,6 +4771,7 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
                 post_state_hash: post_state.clone(),
                 bonds: vec![],
                 block_number: LAGGING_HEIGHT as i64,
+                floor: None,
             },
             deploys: processed_deploys,
             rejected_deploys: vec![],
@@ -4763,6 +4779,7 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
             extra_bytes: prost::bytes::Bytes::new(),
             applied_from_scope: vec![],
             merge_base: prost::bytes::Bytes::new(),
+            statements: Vec::new(),
         },
         justifications: vec![],
         sender: sender.bytes.clone(),
@@ -4931,6 +4948,75 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
     );
 }
 
+/// A block can carry a handoff record its parents already made. PoS keeps the
+/// first record of an epoch and adds nothing for the second, so every read of
+/// the records finds the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_handoff_recorded_twice_keeps_the_first_record() {
+    use casper::rust::util::proto_util::block_commitment;
+    use casper::rust::util::rholang::system_deploy_enum::SystemDeployEnum;
+    use models::rust::casper::protocol::casper_message::HandoffRecord;
+
+    with_runtime_manager(
+        |runtime_manager, genesis_context, genesis_block| async move {
+            let close = |record: HandoffRecord| {
+                SystemDeployEnum::Close(CloseBlockDeploy {
+                    initial_rand: Blake2b512Random::create_from_bytes(&[0]),
+                    handoff_record: Some(record),
+                })
+            };
+            let block_data = BlockData {
+                time_stamp: 1,
+                block_number: 1,
+                sender: genesis_context.validator_pks()[0].clone(),
+                seq_num: 1,
+            };
+            let first = HandoffRecord {
+                epoch: 0,
+                committee: genesis_block.body.state.bonds.clone(),
+                commitments: vec![block_commitment(&genesis_block)],
+                unheard: Vec::new(),
+                handoff_proofs: Vec::new(),
+            };
+            let second = HandoffRecord {
+                commitments: Vec::new(),
+                ..first.clone()
+            };
+            let mut state = genesis_block.body.state.post_state_hash.clone();
+            for record in [first.clone(), second] {
+                state = runtime_manager
+                    .compute_state(
+                        &state,
+                        Vec::new(),
+                        vec![close(record)],
+                        block_data.clone(),
+                        None,
+                    )
+                    .await
+                    .expect("close block")
+                    .0;
+            }
+
+            for _ in 0..20 {
+                let runtime = runtime_manager
+                    .spawn_runtime(&state)
+                    .await
+                    .expect("runtime");
+                let records = RuntimeOps::new(runtime)
+                    .handoff_records(&state, &[0])
+                    .await
+                    .expect("records");
+                assert_eq!(records.into_iter().collect::<Vec<_>>(), vec![(
+                    0,
+                    first.clone()
+                )]);
+            }
+        },
+    )
+    .await
+    .unwrap();
+}
+
 struct NoReply(CloseBlockDeploy);
 
 impl SystemDeployTrait for NoReply {
@@ -4968,6 +5054,7 @@ async fn missing_system_deploy_reply_returns_error_and_runtime_can_run_again() {
                 sender.clone(),
                 1,
             ),
+            handoff_record: None,
         });
         let mut ops = RuntimeOps::new(runtime);
         let result = ops.play_system_deploy(state, &mut no_reply).await;
@@ -4979,6 +5066,7 @@ async fn missing_system_deploy_reply_returns_error_and_runtime_can_run_again() {
         ));
         let mut close = CloseBlockDeploy {
             initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(sender, 1),
+            handoff_record: None,
         };
         let result = ops.play_system_deploy(state, &mut close).await.unwrap();
         assert!(matches!(result, SystemDeployResult::PlaySucceeded { .. }));
@@ -5000,6 +5088,7 @@ async fn missing_system_deploy_reply_still_returns_error_during_replay() {
                 genesis.validator_pks()[0].clone(),
                 1,
             ),
+            handoff_record: None,
         });
         let result = ops
             .replay_system_deploy_internal(&mut no_reply, &None)
@@ -5045,6 +5134,7 @@ async fn replay_system_deploy_without_reply_reports_leftover_replay_data() {
                     genesis_context.validator_pks()[0].clone(),
                     1,
                 ),
+                handoff_record: None,
             });
             let result = replay
                 .replay_system_deploy_internal(&mut no_reply, &None)
