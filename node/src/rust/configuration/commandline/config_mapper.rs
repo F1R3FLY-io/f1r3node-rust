@@ -905,6 +905,8 @@ mod tests {
                 max_blocks_limit: 100,
                 enable_reporting: false,
                 report_cache_retention_blocks: 0,
+                report_capture_in_validation: false,
+                report_capture_verify_every: 0,
                 exploratory_deploy_max_concurrent: 1,
                 exploratory_deploy_phlo_limit: 5_000_000,
                 exploratory_deploy_execution_timeout: Duration::from_secs(15),
@@ -1003,6 +1005,7 @@ mod tests {
                 max_user_deploys_per_block: 128,
             },
             metrics: crate::rust::configuration::model::Metrics {
+                comm_throughput: false,
                 prometheus: false,
                 influxdb: false,
                 influxdb_udp: false,

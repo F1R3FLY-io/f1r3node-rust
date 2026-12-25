@@ -3907,6 +3907,17 @@ tasks:
     acceptance:
       - "soak-in.yml gains a release trigger: one enrollment per stable release tag"
       - "The deferred parameters (soak-in period length, Anchor criteria, test net composition) are set and ratified"
+  - id: TASK-013-8
+    title: "Tag and publish CA and master images after successful 60-hour soaks"
+    status: in_progress
+    branch: ca/ci-tag-and-publish-ca-release-after-60h-soak
+    claimed_by: codex-session-ca-release
+    claimed_at: 2026-12-22T12:32:19Z
+    acceptance:
+      - "A successful 60-hour soak of the current ca-release head produces an annotated tag from the node version and soak run number."
+      - "A failed, short or superseded run cannot authorize publication. A retry never moves a tag."
+      - "Tag CI publishes the approved CA images to Docker Hub and OCIR. A ca-release push cannot publish before the soak."
+      - "A passing [60h stability soak](Glossary.md#60h-stability-soak) of a master candidate publishes the recorded index to both registries under the RC tags. Stable promotion retains all gates."
 ---
 ```
 
