@@ -426,6 +426,9 @@ where
     history_cache_cont_items: AtomicUsize,
     history_cache_data_items: AtomicUsize,
     history_cache_joins_items: AtomicUsize,
+    history_cache_cont_entries: AtomicUsize,
+    history_cache_data_entries: AtomicUsize,
+    history_cache_joins_entries: AtomicUsize,
     // Checkpoint path: acquired only by snapshot/changes/set_state/clear/to_map
     // which need a consistent view of all five maps at once. These are called at the
     // end of a deploy after all par-branches have joined, so the lock is never
@@ -918,12 +921,9 @@ where
         self.data.clear();
         self.joins.clear();
         self.installed_joins.clear();
-        self.history_cache_continuations.clear();
-        self.history_cache_datums.clear();
-        self.history_cache_joins.clear();
-        self.history_cache_cont_items.store(0, Ordering::Relaxed);
-        self.history_cache_data_items.store(0, Ordering::Relaxed);
-        self.history_cache_joins_items.store(0, Ordering::Relaxed);
+        self.clear_history_cache_continuations();
+        self.clear_history_cache_datums();
+        self.clear_history_cache_joins();
         for g in [
             HOT_STORE_HISTORY_CONT_CACHE_SIZE_METRIC,
             HOT_STORE_HISTORY_DATA_CACHE_SIZE_METRIC,
@@ -1046,53 +1046,94 @@ where
         let cont_items = store.history_cache_cont_items.load(Ordering::Relaxed);
         let data_items = store.history_cache_data_items.load(Ordering::Relaxed);
         let joins_items = store.history_cache_joins_items.load(Ordering::Relaxed);
-        metrics::gauge!(HOT_STORE_HISTORY_CONT_CACHE_SIZE_METRIC, "source" => RSPACE_METRICS_SOURCE).set(store.history_cache_continuations.len() as f64);
-        metrics::gauge!(HOT_STORE_HISTORY_DATA_CACHE_SIZE_METRIC, "source" => RSPACE_METRICS_SOURCE).set(store.history_cache_datums.len() as f64);
-        metrics::gauge!(HOT_STORE_HISTORY_JOINS_CACHE_SIZE_METRIC, "source" => RSPACE_METRICS_SOURCE).set(store.history_cache_joins.len() as f64);
+        let cont_entries = store.history_cache_cont_entries.load(Ordering::SeqCst);
+        let data_entries = store.history_cache_data_entries.load(Ordering::SeqCst);
+        let joins_entries = store.history_cache_joins_entries.load(Ordering::SeqCst);
+        metrics::gauge!(HOT_STORE_HISTORY_CONT_CACHE_SIZE_METRIC, "source" => RSPACE_METRICS_SOURCE).set(cont_entries as f64);
+        metrics::gauge!(HOT_STORE_HISTORY_DATA_CACHE_SIZE_METRIC, "source" => RSPACE_METRICS_SOURCE).set(data_entries as f64);
+        metrics::gauge!(HOT_STORE_HISTORY_JOINS_CACHE_SIZE_METRIC, "source" => RSPACE_METRICS_SOURCE).set(joins_entries as f64);
         metrics::gauge!(HOT_STORE_HISTORY_CONT_CACHE_ITEMS_METRIC, "source" => RSPACE_METRICS_SOURCE).set(cont_items as f64);
         metrics::gauge!(HOT_STORE_HISTORY_DATA_CACHE_ITEMS_METRIC, "source" => RSPACE_METRICS_SOURCE).set(data_items as f64);
         metrics::gauge!(HOT_STORE_HISTORY_JOINS_CACHE_ITEMS_METRIC, "source" => RSPACE_METRICS_SOURCE).set(joins_items as f64);
     }
 
+    fn clear_history_cache_continuations(&self) {
+        self.history_cache_continuations.retain(|_, ks| {
+            self.history_cache_cont_entries
+                .fetch_sub(1, Ordering::SeqCst);
+            self.history_cache_cont_items
+                .fetch_sub(ks.len(), Ordering::SeqCst);
+            false
+        });
+    }
+
+    fn clear_history_cache_datums(&self) {
+        self.history_cache_datums.retain(|_, datums| {
+            self.history_cache_data_entries
+                .fetch_sub(1, Ordering::SeqCst);
+            self.history_cache_data_items
+                .fetch_sub(datums.len(), Ordering::SeqCst);
+            false
+        });
+    }
+
+    fn clear_history_cache_joins(&self) {
+        self.history_cache_joins.retain(|_, joins| {
+            self.history_cache_joins_entries
+                .fetch_sub(1, Ordering::SeqCst);
+            self.history_cache_joins_items
+                .fetch_sub(joins.len(), Ordering::SeqCst);
+            false
+        });
+    }
+
     fn enforce_history_cache_bounds(&self) {
-        // O(1): read atomic counters instead of iterating DashMaps.
-        if self.history_cache_continuations.len() >= MAX_HISTORY_STORE_CACHE_ENTRIES ||
-            self.history_cache_cont_items.load(Ordering::Relaxed) >=
-                MAX_HISTORY_STORE_CACHE_CONT_ITEMS
+        if self.history_cache_cont_entries.load(Ordering::SeqCst) >= MAX_HISTORY_STORE_CACHE_ENTRIES
+            || self.history_cache_cont_items.load(Ordering::SeqCst)
+                >= MAX_HISTORY_STORE_CACHE_CONT_ITEMS
         {
             metrics::counter!(HOT_STORE_HISTORY_CACHE_BULK_CLEAR_CONT_METRIC, "source" => RSPACE_METRICS_SOURCE).increment(1);
-            self.history_cache_continuations.clear();
-            self.history_cache_cont_items.store(0, Ordering::Relaxed);
+            self.clear_history_cache_continuations();
         }
-        if self.history_cache_datums.len() >= MAX_HISTORY_STORE_CACHE_ENTRIES ||
-            self.history_cache_data_items.load(Ordering::Relaxed) >=
-                MAX_HISTORY_STORE_CACHE_DATA_ITEMS
+        if self.history_cache_data_entries.load(Ordering::SeqCst) >= MAX_HISTORY_STORE_CACHE_ENTRIES
+            || self.history_cache_data_items.load(Ordering::SeqCst)
+                >= MAX_HISTORY_STORE_CACHE_DATA_ITEMS
         {
             metrics::counter!(HOT_STORE_HISTORY_CACHE_BULK_CLEAR_DATUMS_METRIC, "source" => RSPACE_METRICS_SOURCE).increment(1);
-            self.history_cache_datums.clear();
-            self.history_cache_data_items.store(0, Ordering::Relaxed);
+            self.clear_history_cache_datums();
         }
-        if self.history_cache_joins.len() >= MAX_HISTORY_STORE_CACHE_ENTRIES ||
-            self.history_cache_joins_items.load(Ordering::Relaxed) >=
-                MAX_HISTORY_STORE_CACHE_JOIN_ITEMS
+        if self.history_cache_joins_entries.load(Ordering::SeqCst)
+            >= MAX_HISTORY_STORE_CACHE_ENTRIES
+            || self.history_cache_joins_items.load(Ordering::SeqCst)
+                >= MAX_HISTORY_STORE_CACHE_JOIN_ITEMS
         {
             metrics::counter!(HOT_STORE_HISTORY_CACHE_BULK_CLEAR_JOINS_METRIC, "source" => RSPACE_METRICS_SOURCE).increment(1);
-            self.history_cache_joins.clear();
-            self.history_cache_joins_items.store(0, Ordering::Relaxed);
+            self.clear_history_cache_joins();
         }
     }
 
     fn get_cont_from_history_store(&self, channels: &[C]) -> Vec<Arc<WaitingContinuation<P, K>>> {
         self.enforce_history_cache_bounds();
         let channels_vec = channels.to_vec();
-        let result = match self.history_cache_continuations.entry(channels_vec.clone()) {
-            dashmap::Entry::Occupied(o) => o.get().clone(),
-            dashmap::Entry::Vacant(v) => {
+        let cached = self
+            .history_cache_continuations
+            .get(&channels_vec)
+            .map(|hit| hit.value().clone());
+        let result = match cached {
+            Some(ks) => ks,
+            None => {
                 let ks = shared(self.history_reader_base.get_continuations(&channels_vec));
-                self.history_cache_cont_items
-                    .fetch_add(ks.len(), Ordering::Relaxed);
-                v.insert(ks.clone());
-                ks
+                match self.history_cache_continuations.entry(channels_vec) {
+                    dashmap::Entry::Occupied(o) => o.get().clone(),
+                    dashmap::Entry::Vacant(v) => {
+                        self.history_cache_cont_entries
+                            .fetch_add(1, Ordering::SeqCst);
+                        self.history_cache_cont_items
+                            .fetch_add(ks.len(), Ordering::SeqCst);
+                        v.insert(ks.clone());
+                        ks
+                    }
+                }
             }
         };
         Self::update_history_cache_metrics(self);
@@ -1101,14 +1142,25 @@ where
 
     fn get_data_from_history_store(&self, channel: &C) -> Vec<Arc<Datum<A>>> {
         self.enforce_history_cache_bounds();
-        let result = match self.history_cache_datums.entry(channel.clone()) {
-            dashmap::Entry::Occupied(o) => o.get().clone(),
-            dashmap::Entry::Vacant(v) => {
+        let cached = self
+            .history_cache_datums
+            .get(channel)
+            .map(|hit| hit.value().clone());
+        let result = match cached {
+            Some(datums) => datums,
+            None => {
                 let datums = shared(self.history_reader_base.get_data(channel));
-                self.history_cache_data_items
-                    .fetch_add(datums.len(), Ordering::Relaxed);
-                v.insert(datums.clone());
-                datums
+                match self.history_cache_datums.entry(channel.clone()) {
+                    dashmap::Entry::Occupied(o) => o.get().clone(),
+                    dashmap::Entry::Vacant(v) => {
+                        self.history_cache_data_entries
+                            .fetch_add(1, Ordering::SeqCst);
+                        self.history_cache_data_items
+                            .fetch_add(datums.len(), Ordering::SeqCst);
+                        v.insert(datums.clone());
+                        datums
+                    }
+                }
             }
         };
         Self::update_history_cache_metrics(self);
@@ -1117,14 +1169,25 @@ where
 
     fn get_joins_from_history_store(&self, channel: &C) -> Vec<Vec<C>> {
         self.enforce_history_cache_bounds();
-        let result = match self.history_cache_joins.entry(channel.clone()) {
-            dashmap::Entry::Occupied(o) => o.get().clone(),
-            dashmap::Entry::Vacant(v) => {
+        let cached = self
+            .history_cache_joins
+            .get(channel)
+            .map(|hit| hit.value().clone());
+        let result = match cached {
+            Some(joins) => joins,
+            None => {
                 let joins = self.history_reader_base.get_joins(channel);
-                self.history_cache_joins_items
-                    .fetch_add(joins.len(), Ordering::Relaxed);
-                v.insert(joins.clone());
-                joins
+                match self.history_cache_joins.entry(channel.clone()) {
+                    dashmap::Entry::Occupied(o) => o.get().clone(),
+                    dashmap::Entry::Vacant(v) => {
+                        self.history_cache_joins_entries
+                            .fetch_add(1, Ordering::SeqCst);
+                        self.history_cache_joins_items
+                            .fetch_add(joins.len(), Ordering::SeqCst);
+                        v.insert(joins.clone());
+                        joins
+                    }
+                }
             }
         };
         Self::update_history_cache_metrics(self);
@@ -1145,7 +1208,20 @@ impl HotStoreInstances {
         A: Default + Clone + Debug + Send + Sync + 'static,
         K: Default + Clone + Debug + Send + Sync + 'static,
     {
-        let store = InMemHotStore {
+        Box::new(Self::in_memory(cache, history_reader))
+    }
+
+    fn in_memory<C, P, A, K>(
+        cache: HotStoreState<C, P, A, K>,
+        history_reader: Box<dyn HistoryReaderBase<C, P, A, K>>,
+    ) -> InMemHotStore<C, P, A, K>
+    where
+        C: Default + Clone + Debug + Eq + Hash + Send + Sync + 'static,
+        P: Default + Clone + Debug + Send + Sync + 'static,
+        A: Default + Clone + Debug + Send + Sync + 'static,
+        K: Default + Clone + Debug + Send + Sync + 'static,
+    {
+        InMemHotStore {
             data: ShardedMap::from_shards(cache.data),
             continuations: ShardedMap::from_shards(cache.continuations),
             installed_continuations: ShardedMap::from_shards(cache.installed_continuations),
@@ -1157,10 +1233,12 @@ impl HotStoreInstances {
             history_cache_cont_items: AtomicUsize::new(0),
             history_cache_data_items: AtomicUsize::new(0),
             history_cache_joins_items: AtomicUsize::new(0),
+            history_cache_cont_entries: AtomicUsize::new(0),
+            history_cache_data_entries: AtomicUsize::new(0),
+            history_cache_joins_entries: AtomicUsize::new(0),
             checkpoint_lock: std::sync::Mutex::new(()),
             history_reader_base: history_reader,
-        };
-        Box::new(store)
+        }
     }
 
     pub fn create_from_hr<C, P, A, K>(
@@ -1376,5 +1454,190 @@ mod behavior_tests {
             assert_eq!(store.get_continuations(&[key.clone()]), vec![history_cont.clone()]);
             assert_eq!(store.get_joins(&key), vec![history_join.clone()]);
         }
+    }
+
+    struct CountedHistory {
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl HistoryReaderBase<String, String, String, String> for CountedHistory {
+        fn get_data_proj(&self, key: &String) -> Vec<Datum<String>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            vec![mk_datum(key)]
+        }
+
+        fn get_continuations_proj(
+            &self,
+            key: &Vec<String>,
+        ) -> Vec<WaitingContinuation<String, String>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            vec![mk_continuation(&key[0])]
+        }
+
+        fn get_joins_proj(&self, key: &String) -> Vec<Vec<String>> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            vec![vec![key.clone()]]
+        }
+    }
+
+    type Counted = InMemHotStore<String, String, String, String>;
+
+    fn counted_store() -> (Arc<Counted>, Arc<AtomicUsize>) {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let store = HotStoreInstances::in_memory(
+            HotStoreState::default(),
+            Box::new(CountedHistory {
+                reads: reads.clone(),
+            }),
+        );
+        (Arc::new(store), reads)
+    }
+
+    fn entries(store: &Counted) -> [(usize, usize); 3] {
+        [
+            (
+                store.history_cache_continuations.len(),
+                store.history_cache_cont_entries.load(Ordering::SeqCst),
+            ),
+            (
+                store.history_cache_datums.len(),
+                store.history_cache_data_entries.load(Ordering::SeqCst),
+            ),
+            (
+                store.history_cache_joins.len(),
+                store.history_cache_joins_entries.load(Ordering::SeqCst),
+            ),
+        ]
+    }
+
+    fn items(store: &Counted) -> [(usize, usize); 3] {
+        [
+            (
+                store
+                    .history_cache_continuations
+                    .iter()
+                    .map(|e| e.value().len())
+                    .sum(),
+                store.history_cache_cont_items.load(Ordering::SeqCst),
+            ),
+            (
+                store
+                    .history_cache_datums
+                    .iter()
+                    .map(|e| e.value().len())
+                    .sum(),
+                store.history_cache_data_items.load(Ordering::SeqCst),
+            ),
+            (
+                store
+                    .history_cache_joins
+                    .iter()
+                    .map(|e| e.value().len())
+                    .sum(),
+                store.history_cache_joins_items.load(Ordering::SeqCst),
+            ),
+        ]
+    }
+
+    fn filled(store: &Counted, key: &String) {
+        assert_eq!(store.get_data_from_history_store(key).len(), 1);
+        assert_eq!(store.get_data_from_history_store(key)[0].a, *key);
+        let conts = store.get_cont_from_history_store(std::slice::from_ref(key));
+        assert_eq!(conts[0].patterns, vec![key.clone()]);
+        assert_eq!(store.get_joins_from_history_store(key), vec![vec![key.clone()]]);
+    }
+
+    #[test]
+    fn the_entry_counters_are_the_numbers_of_entries_and_the_bound_holds() {
+        let (store, reads) = counted_store();
+        for i in 0..(3 * MAX_HISTORY_STORE_CACHE_ENTRIES + 7) {
+            filled(&store, &format!("chan-{i}"));
+            for (held, counted) in entries(&store) {
+                assert_eq!(held, counted, "after key {i}");
+                assert!(held <= MAX_HISTORY_STORE_CACHE_ENTRIES, "after key {i}");
+            }
+            for (held, counted) in items(&store) {
+                assert_eq!(held, counted, "after key {i}");
+            }
+        }
+        assert!(reads.load(Ordering::SeqCst) >= 3 * (3 * MAX_HISTORY_STORE_CACHE_ENTRIES + 7));
+    }
+
+    #[test]
+    fn a_key_that_is_cached_is_not_read_from_the_history_store_again() {
+        let (store, reads) = counted_store();
+        for _ in 0..5 {
+            filled(&store, &"chan".to_string());
+        }
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
+        assert_eq!(entries(&store), [(1, 1); 3]);
+    }
+
+    #[test]
+    fn a_second_fill_of_a_key_from_another_thread_counts_the_entry_once() {
+        let (store, reads) = counted_store();
+        let keys = MAX_HISTORY_STORE_CACHE_ENTRIES - 12;
+        let workers: Vec<_> = (0..8)
+            .map(|worker| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    for round in 0..3 {
+                        for i in 0..keys {
+                            let key = (i * 7 + worker * 31 + round) % keys;
+                            filled(&store, &format!("chan-{key}"));
+                        }
+                    }
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().expect("a worker");
+        }
+        assert_eq!(entries(&store), [(keys, keys); 3]);
+        assert_eq!(items(&store), [(keys, keys); 3]);
+        let reads = reads.load(Ordering::SeqCst);
+        assert!((3 * keys..=3 * keys * 8).contains(&reads), "{reads} reads");
+    }
+
+    #[test]
+    fn the_bound_holds_while_many_threads_fill_and_the_caches_clear() {
+        let (store, _) = counted_store();
+        let threads = 8;
+        let workers: Vec<_> = (0..threads)
+            .map(|worker| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    let mut most = 0;
+                    for i in 0..6_000 {
+                        filled(&store, &format!("chan-{worker}-{i}"));
+                        for counter in [
+                            &store.history_cache_cont_entries,
+                            &store.history_cache_data_entries,
+                            &store.history_cache_joins_entries,
+                        ] {
+                            most = most.max(counter.load(Ordering::SeqCst));
+                        }
+                    }
+                    most
+                })
+            })
+            .collect();
+        let most = workers
+            .into_iter()
+            .map(|worker| worker.join().expect("a worker"))
+            .max()
+            .unwrap();
+        assert!(
+            most < MAX_HISTORY_STORE_CACHE_ENTRIES + 2 * threads,
+            "a counter of entries reached {most}"
+        );
+        assert_eq!(
+            entries(&store).map(|(held, counted)| held == counted),
+            [true; 3]
+        );
+        assert_eq!(
+            items(&store).map(|(held, counted)| held == counted),
+            [true; 3]
+        );
     }
 }
