@@ -1,0 +1,160 @@
+diff --git a/rholang/src/rust/interpreter/accounting/membrane.rs b/rholang/src/rust/interpreter/accounting/membrane.rs
+index 0cc302867..4ec23fabe 100644
+--- a/rholang/src/rust/interpreter/accounting/membrane.rs
++++ b/rholang/src/rust/interpreter/accounting/membrane.rs
+@@ -94,7 +94,7 @@ impl MembraneMeter {
+             .lock()
+             .ok()
+             .and_then(|held| held.get(&wallet.canonical_bytes()).copied())
+-            .unwrap_or(0);
++            .unwrap_or(RevAmount::ZERO);
+         self.funding.limit(wallet).saturating_sub(held)
+     }
+ 
+diff --git a/rholang/src/rust/interpreter/guard.rs b/rholang/src/rust/interpreter/guard.rs
+index a6eb4cb89..51e01fe2e 100644
+--- a/rholang/src/rust/interpreter/guard.rs
++++ b/rholang/src/rust/interpreter/guard.rs
+@@ -16,6 +16,7 @@ use super::accounting::costs::{
+ };
+ use super::accounting::membrane::MembraneMeter;
+ use super::accounting::rev_stack::seal::{SealKind, SealRecord};
++use super::accounting::rev_stack::RevAmount;
+ use super::accounting::_cost;
+ use super::comparison::{self, Comparator};
+ use super::errors::InterpreterError;
+@@ -353,10 +354,10 @@ pub fn budget_within(
+     }
+     let phlo = seal::purse_of(&record.owner)
+         .iter()
+-        .map(|wallet| meter.available(wallet) / price)
++        .map(|wallet| meter.available(wallet).div_u64(price))
+         .min()
+-        .unwrap_or(0);
+-    Ok(Some(i64::try_from(phlo).unwrap_or(i64::MAX)))
++        .unwrap_or(RevAmount::ZERO);
++    Ok(Some(phlo.to_i64().unwrap_or(i64::MAX)))
+ }
+ 
+ tokio::task_local! {
+@@ -418,7 +419,7 @@ pub fn charge_on(
+             let owed = (phlo.max(0) as u64).saturating_mul(price);
+             let needs = seal::purse_of(&record.owner)
+                 .iter()
+-                .map(|wallet| (wallet.canonical_bytes(), owed))
++                .map(|wallet| (wallet.canonical_bytes(), RevAmount::from(owed)))
+                 .collect();
+             if !meter.hold(&needs) {
+                 return None;
+@@ -667,11 +668,11 @@ mod tests {
+             record.owner != WalletOwner::Unforgeable(vec![9; 32])
+         }
+ 
+-        fn limit(&self, wallet: &WalletOwner) -> u64 {
++        fn limit(&self, wallet: &WalletOwner) -> RevAmount {
+             self.0
+                 .iter()
+                 .find(|(owner, _)| owner == wallet)
+-                .map_or(0, |(_, limit)| *limit)
++                .map_or(RevAmount::ZERO, |(_, limit)| RevAmount::from(*limit))
+         }
+     }
+ 
+@@ -718,7 +719,7 @@ mod tests {
+     fn what_the_run_already_holds_comes_off_the_budget() {
+         let continuation = sealed_by(5, 3, equals(bound(0), int(1)));
+         let funded = meter(&[(5, 100)]);
+-        assert!(funded.hold(&[(wallet(5).canonical_bytes(), 40)].into_iter().collect()));
++        assert!(funded.hold(&[(wallet(5).canonical_bytes(), RevAmount::from(40u64))].into_iter().collect()));
+         assert_eq!(budget(&continuation, Some(&funded)), Ok(Some(20)));
+     }
+ 
+diff --git a/rholang/tests/elaboration_unwind_spec.rs b/rholang/tests/elaboration_unwind_spec.rs
+index 456ce2998..bd73ea362 100644
+--- a/rholang/tests/elaboration_unwind_spec.rs
++++ b/rholang/tests/elaboration_unwind_spec.rs
+@@ -173,8 +173,8 @@ fn a_caught_panic_in_an_elaborated_compile_leaves_no_elaboration_on_the_thread()
+         reactor.block_on(with_runtime("r17-unwind-", |runtime| async move {
+             runtime.set_seal_records(true);
+             let stacks = RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap());
+-            stacks.deposit(&owner(&ALICE), 1_000_000).unwrap();
+-            stacks.deposit(&owner(&BOB), 1_000_000).unwrap();
++            stacks.deposit(&owner(&ALICE), 1_000_000u64.into()).unwrap();
++            stacks.deposit(&owner(&BOB), 1_000_000u64.into()).unwrap();
+ 
+             let before = see(&runtime, 0).await;
+             println!("\nR17 before the panic: {before:?}");
+diff --git a/rholang/tests/guard_arrival_spec.rs b/rholang/tests/guard_arrival_spec.rs
+index 57db65ac1..f138aabe9 100644
+--- a/rholang/tests/guard_arrival_spec.rs
++++ b/rholang/tests/guard_arrival_spec.rs
+@@ -26,8 +26,8 @@ impl Funding for Limit {
+ 
+     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
+         match wallet {
+-            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
+-            _ => 1_000_000_000,
++            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed).into(),
++            _ => 1_000_000_000u64.into(),
+         }
+     }
+ }
+@@ -39,7 +39,7 @@ impl Funding for PayerOnly {
+         matches!(record.owner, WalletOwner::Unforgeable(_))
+     }
+ 
+-    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { self.0 }
++    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { self.0.into() }
+ }
+ 
+ struct Deploy {
+diff --git a/rholang/tests/guard_replay_spec.rs b/rholang/tests/guard_replay_spec.rs
+index 56ff7484e..412aa1c6f 100644
+--- a/rholang/tests/guard_replay_spec.rs
++++ b/rholang/tests/guard_replay_spec.rs
+@@ -31,8 +31,8 @@ impl Funding for Limit {
+ 
+     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
+         match wallet {
+-            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
+-            _ => 1_000_000_000,
++            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed).into(),
++            _ => 1_000_000_000u64.into(),
+         }
+     }
+ }
+@@ -44,7 +44,7 @@ impl Funding for OwnWallet {
+         matches!(record.owner, WalletOwner::Unforgeable(_))
+     }
+ 
+-    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { RICH }
++    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { RICH.into() }
+ }
+ 
+ fn limit(phlo: u64) -> Arc<Limit> { Arc::new(Limit(AtomicU64::new(phlo))) }
+diff --git a/rholang/tests/sealed_comm_admission_spec.rs b/rholang/tests/sealed_comm_admission_spec.rs
+index 504a36ccb..8db85a7f3 100644
+--- a/rholang/tests/sealed_comm_admission_spec.rs
++++ b/rholang/tests/sealed_comm_admission_spec.rs
+@@ -88,7 +88,7 @@ async fn fired(runtime: &RhoRuntimeImpl) -> usize {
+ }
+ 
+ // Both wallets hold a billion: enough for any send-side comm_need here.
+-fn funded() -> Arc<MembraneMeter> { MembraneMeter::play(Arc::new(Gate { per_wallet: 1_000_000_000 })) }
++fn funded() -> Arc<MembraneMeter> { MembraneMeter::play(Arc::new(Gate { per_wallet: 1_000_000_000u64.into() })) }
+ 
+ // A send-side bound small enough for `funded`, and a sealed-receive bound
+ // larger than any wallet, so only the receive-side need of a sealed COMM
+diff --git a/rholang/tests/sealed_continuation_spec.rs b/rholang/tests/sealed_continuation_spec.rs
+index fa400abaf..4001619a3 100644
+--- a/rholang/tests/sealed_continuation_spec.rs
++++ b/rholang/tests/sealed_continuation_spec.rs
+@@ -179,7 +179,7 @@ async fn receive_with_guard(guard: &'static str) -> Outcome {
+     let mut outcome = None;
+     let slot = &mut outcome;
+     with_runtime("sealed-guard-", |runtime| async move {
+-        stacks(&runtime).deposit(&owner(&ALICE), 1_000).unwrap();
++        stacks(&runtime).deposit(&owner(&ALICE), 1_000u64.into()).unwrap();
+         let source = format!(
+             r#"new t1 in {{
+                 t1 :: t1 :: t1 :: t1 :: t1 :: () | @"slot"!(*t1) |
