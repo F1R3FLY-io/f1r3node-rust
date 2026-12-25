@@ -143,6 +143,7 @@ fn forged_chunk(absent_root: &Blake2b256Hash, held_root: &Blake2b256Hash) -> Sto
         history_items: vec![(held_root.clone(), Bytes::from_static(b"garbage"))],
         data_items: vec![],
         page_take: 0,
+        ..Default::default()
     }
 }
 
@@ -271,6 +272,7 @@ async fn chunks_that_are_not_imported_do_not_hold_off_the_deadline() {
         history_items: vec![],
         data_items: vec![],
         page_take: 0,
+        ..Default::default()
     };
     let sender = tokio::spawn(async move {
         loop {
@@ -415,6 +417,7 @@ async fn two_empty_horizon_chunks_do_not_record_an_absent_root() {
                 history_items: vec![],
                 data_items: vec![],
                 page_take: 0,
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -609,6 +612,7 @@ async fn an_empty_answer_for_a_root_ends_the_sync() {
             history_items: vec![],
             data_items: vec![],
             page_take: 0,
+            ..Default::default()
         })
         .await
         .unwrap();
@@ -712,6 +716,7 @@ fn byte_bounded_page(store: &RSpaceStore, start_path: &StatePartPath) -> StoreIt
         history_items: bytes(page.history.items),
         data_items: bytes(page.data.items),
         page_take: page.page_take.unwrap_or(0),
+        ..Default::default()
     }
 }
 

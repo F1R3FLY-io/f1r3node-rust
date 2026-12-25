@@ -78,6 +78,7 @@ pub(crate) fn export_page(
             .map(|(k, v)| (k, Bytes::from(v)))
             .collect(),
         page_take: 0,
+        ..Default::default()
     })
 }
 
@@ -190,6 +191,7 @@ pub(crate) fn a_redirect_to_malformed_bytes(first: &StoreItemsMessage) -> [Store
         history_items: vec![(malformed_hash, malformed)],
         data_items: vec![],
         page_take: 0,
+        ..Default::default()
     };
     [redirected, malformed_chunk]
 }
@@ -330,6 +332,7 @@ async fn a_forged_chunk_does_not_overwrite_held_state_or_record_its_root() {
         history_items: vec![(held_root.clone(), Bytes::from_static(b"garbage"))],
         data_items: vec![],
         page_take: 0,
+        ..Default::default()
     };
     engine
         .handle(
@@ -448,6 +451,7 @@ async fn store_items_from_a_peer_that_was_not_asked_are_dropped() {
         history_items: vec![],
         data_items: vec![],
         page_take: 0,
+        ..Default::default()
     };
     engine
         .handle(stranger(), CasperMessage::StoreItemsMessage(chunk.clone()))

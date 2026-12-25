@@ -121,6 +121,32 @@ impl RSpaceImporterInstance {
         leaf_kind: Option<u8>,
         get_from_history: Arc<dyn RSpaceImporter>,
     ) -> Result<(), StateItemsError> {
+        Self::validate_page(
+            history_items,
+            data_items,
+            &[],
+            start_path,
+            last_path,
+            chunk_size,
+            skip,
+            leaf_kind,
+            get_from_history,
+        )
+        .map(|_| ())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn validate_page(
+        history_items: &[(Blake2b256Hash, ByteVector)],
+        data_items: &[(Blake2b256Hash, ByteVector)],
+        deferred_keys: &[Blake2b256Hash],
+        start_path: Vec<(Blake2b256Hash, Option<u8>)>,
+        last_path: &[(Blake2b256Hash, Option<u8>)],
+        chunk_size: i32,
+        skip: i32,
+        leaf_kind: Option<u8>,
+        get_from_history: Arc<dyn RSpaceImporter>,
+    ) -> Result<Vec<u8>, StateItemsError> {
         let received_history_size = history_items.len() as i32;
         let is_end = || received_history_size < chunk_size;
 
@@ -198,8 +224,12 @@ impl RSpaceImporterInstance {
             return Err(StateItemsError::HistoryItemsCorrupted);
         }
 
-        let data_item_keys: Vec<Blake2b256Hash> =
-            data_items.iter().map(|item| item.0.clone()).collect();
+        let data_item_keys: Vec<Blake2b256Hash> = data_items
+            .iter()
+            .map(|item| &item.0)
+            .chain(deferred_keys)
+            .cloned()
+            .collect();
         // TODO: This might need to check ordering too
         if !check_same_elements(data_item_keys, data_keys) {
             return Err(StateItemsError::DataItemsCorrupted);
@@ -217,40 +247,69 @@ impl RSpaceImporterInstance {
         data_items
             .par_iter()
             .try_for_each(|(hash, value_bytes)| {
-                let persisted_data: PersistedData =
-                    bincode::deserialize(value_bytes).map_err(|e| {
-                        format!(
-                            "Data item does not decode, key: {}: {}",
-                            hex::encode(hash.bytes()),
-                            e
-                        )
-                    })?;
-                let (kind, bytes) = match persisted_data {
-                    PersistedData::Joins(ref leaf) => (PREFIX_JOINS, bincode::serialize(leaf)),
-                    PersistedData::Data(ref leaf) => (PREFIX_DATUM, bincode::serialize(leaf)),
-                    PersistedData::Continuations(ref leaf) => {
-                        (PREFIX_KONT, bincode::serialize(leaf))
-                    }
-                };
-                let bytes = bytes.map_err(|e| e.to_string())?;
-                let data_hash = Blake2b256Hash::new(&bytes);
-                if *hash != data_hash {
-                    return Err(format!(
-                        "Data hash does not match decoded data, key: {}, decoded: {}.",
-                        hex::encode(hash.bytes()),
-                        hex::encode(data_hash.bytes())
-                    ));
-                }
+                let kind = data_item_kind(hash, value_bytes)?;
                 if leaf_kinds.get(hash) != Some(&HashSet::from([Some(kind)])) {
-                    return Err(format!(
-                        "Data item kind does not match its trie key prefix, key: {}.",
-                        hex::encode(hash.bytes())
-                    ));
+                    return Err(kind_mismatch(hash));
                 }
                 Ok(())
             })
-            .map_err(StateItemsError::InvalidDataItem)
+            .map_err(StateItemsError::InvalidDataItem)?;
+
+        deferred_keys
+            .iter()
+            .map(|hash| {
+                let kinds = leaf_kinds
+                    .get(hash)
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>();
+                match kinds.as_slice() {
+                    [Some(kind)] => Ok(*kind),
+                    _ => Err(StateItemsError::InvalidDataItem(kind_mismatch(hash))),
+                }
+            })
+            .collect()
     }
+
+    pub fn validate_data_item(
+        hash: &Blake2b256Hash,
+        value: &[u8],
+        kind: u8,
+    ) -> Result<(), StateItemsError> {
+        match data_item_kind(hash, value) {
+            Ok(decoded) if decoded == kind => Ok(()),
+            Ok(_) => Err(StateItemsError::InvalidDataItem(kind_mismatch(hash))),
+            Err(error) => Err(StateItemsError::InvalidDataItem(error)),
+        }
+    }
+}
+
+fn kind_mismatch(hash: &Blake2b256Hash) -> String {
+    format!(
+        "Data item kind does not match its trie key prefix, key: {}.",
+        hex::encode(hash.bytes())
+    )
+}
+
+fn data_item_kind(hash: &Blake2b256Hash, value: &[u8]) -> Result<u8, String> {
+    let persisted_data: PersistedData = bincode::deserialize(value).map_err(|e| {
+        format!("Data item does not decode, key: {}: {}", hex::encode(hash.bytes()), e)
+    })?;
+    let (kind, bytes) = match persisted_data {
+        PersistedData::Joins(ref leaf) => (PREFIX_JOINS, bincode::serialize(leaf)),
+        PersistedData::Data(ref leaf) => (PREFIX_DATUM, bincode::serialize(leaf)),
+        PersistedData::Continuations(ref leaf) => (PREFIX_KONT, bincode::serialize(leaf)),
+    };
+    let bytes = bytes.map_err(|e| e.to_string())?;
+    let data_hash = Blake2b256Hash::new(&bytes);
+    if *hash != data_hash {
+        return Err(format!(
+            "Data hash does not match decoded data, key: {}, decoded: {}.",
+            hex::encode(hash.bytes()),
+            hex::encode(data_hash.bytes())
+        ));
+    }
+    Ok(kind)
 }
 
 fn check_same_elements<T: Hash + Eq>(vec1: Vec<T>, vec2: Vec<T>) -> bool {

@@ -32,14 +32,21 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::Stream;
-use models::rust::casper::protocol::casper_message::{StoreItemsMessage, StoreItemsPrunedResponse};
+use models::rust::casper::protocol::casper_message::{
+    StoreItemsMessage, StoreItemsPrunedResponse, StoreValuePart, StoreValuePartRequest,
+};
 use rspace_plus_plus::rspace::errors::RadixTreeError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_importer::{RSpaceImporter, RSpaceImporterInstance};
 use rspace_plus_plus::rspace::state::state_walk::{StateWalk, WALK_PAGE_SIZE};
 use tokio::sync::{broadcast, mpsc};
 
-use super::lfs_tuple_space_requester::{pruned_path_error, receive_pruned_reply};
+use super::lfs_tuple_space_requester::{
+    pruned_path_error, receive_pruned_reply, value_parts_unsupported,
+};
+use crate::rust::engine::deferred_values::{
+    missing_values, DeferredValue, PartOutcome, ValueFetch,
+};
 use crate::rust::engine::lfs_tuple_space_requester::{StatePartPath, StoreItems};
 use crate::rust::errors::CasperError;
 
@@ -66,6 +73,14 @@ pub trait HorizonRequesterOps: Send + Sync {
         path: &StatePartPath,
         page_size: i32,
     ) -> Result<(), CasperError>;
+
+    async fn request_for_value_part(
+        &self,
+        _path: &StatePartPath,
+        _part: StoreValuePartRequest,
+    ) -> Result<(), CasperError> {
+        Err(value_parts_unsupported())
+    }
 }
 
 /// Closure type for "is this root already in the joiner's roots store?".
@@ -188,6 +203,12 @@ struct ValidPage {
     wanted: Wanted,
     history_items: StoreItems,
     data_items: StoreItems,
+    deferred_keys: Vec<Blake2b256Hash>,
+}
+
+struct HeldPage {
+    page: ValidPage,
+    fetch: ValueFetch,
 }
 
 fn walk_error(error: RadixTreeError) -> CasperError {
@@ -209,6 +230,7 @@ struct HorizonSync<T: HorizonRequesterOps> {
     roots: Vec<Blake2b256Hash>,
     walk: Arc<Mutex<StateWalk>>,
     requests: Requests,
+    held: HashMap<StatePartPath, HeldPage>,
     request_timeout: Duration,
     max_request_timeout: Duration,
 }
@@ -233,6 +255,8 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
 
     async fn import(&mut self, messages: Vec<StoreItemsMessage>) -> Result<bool, CasperError> {
         let mut validations = Vec::new();
+        let mut pages = Vec::new();
+        let mut progress = false;
         for message in messages {
             let StoreItemsMessage {
                 start_path,
@@ -240,13 +264,29 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                 history_items,
                 data_items,
                 page_take,
+                deferred_items,
+                value_part,
             } = message;
+            if let Some(part) = value_part {
+                let (outcome, page) = self.receive_value_part(&start_path, part).await?;
+                progress |= matches!(outcome, PartOutcome::Advanced | PartOutcome::Complete);
+                pages.extend(page);
+                continue;
+            }
+            if self.held.contains_key(&start_path) {
+                tracing::debug!(
+                    "LFS forward-horizon: ignoring a repeated chunk whose deferred values are \
+                     being requested"
+                );
+                continue;
+            }
             let Some(wanted) = self.requests.received(&start_path) else {
                 tracing::debug!("LFS forward-horizon: ignoring chunk for unknown/stale path");
                 continue;
             };
             if let Wanted::Node(node) = &wanted {
-                let empty = history_items.is_empty() && data_items.is_empty();
+                let empty =
+                    history_items.is_empty() && data_items.is_empty() && deferred_items.is_empty();
                 if empty && last_path == start_path && self.roots.contains(node) {
                     return Err(CasperError::RuntimeError(format!(
                         "LFS forward-horizon: bootstrap signalled empty/missing root {} \
@@ -273,29 +313,34 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                     wanted,
                     history_items: bytes(history_items),
                     data_items: bytes(data_items),
+                    deferred_keys: deferred_items.iter().map(|item| item.key.clone()).collect(),
                 };
-                match RSpaceImporterInstance::page_take(PAGE_SIZE, page_take).and_then(|take| {
-                    RSpaceImporterInstance::validate_subtree_items(
-                        &page.history_items,
-                        &page.data_items,
-                        page.path.clone(),
-                        &page.last_path,
-                        take,
-                        0,
-                        kind,
-                        importer,
-                    )
-                }) {
-                    Ok(()) => Ok(page),
+                let validated = RSpaceImporterInstance::page_take(PAGE_SIZE, page_take)
+                    .and_then(|take| {
+                        RSpaceImporterInstance::validate_page(
+                            &page.history_items,
+                            &page.data_items,
+                            &page.deferred_keys,
+                            page.path.clone(),
+                            &page.last_path,
+                            take,
+                            0,
+                            kind,
+                            importer.clone(),
+                        )
+                    })
+                    .map_err(|error| error.to_string())
+                    .and_then(|kinds| missing_values(deferred_items, kinds, importer.as_ref()));
+                match validated {
+                    Ok(deferred) => Ok((page, deferred)),
                     Err(error) => Err((page.path, error)),
                 }
             }));
         }
 
-        let mut pages = Vec::new();
         for validated in futures::future::join_all(validations).await {
             match validated? {
-                Ok(page) => pages.push(page),
+                Ok((page, deferred)) => self.hold_or_accept(page, deferred, &mut pages),
                 Err((path, error)) => {
                     tracing::warn!(
                         %error,
@@ -307,7 +352,7 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
             }
         }
         if pages.is_empty() {
-            return Ok(false);
+            return Ok(progress);
         }
 
         let mut history_items = Vec::new();
@@ -318,8 +363,12 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
             match page.wanted {
                 Wanted::Node(node) => nodes.push(node),
                 Wanted::Data { kind, data } => {
-                    let received: HashSet<&Blake2b256Hash> =
-                        page.data_items.iter().map(|(hash, _)| hash).collect();
+                    let received: HashSet<&Blake2b256Hash> = page
+                        .data_items
+                        .iter()
+                        .map(|(hash, _)| hash)
+                        .chain(&page.deferred_keys)
+                        .collect();
                     let absent: HashSet<Blake2b256Hash> = data
                         .into_iter()
                         .filter(|hash| !received.contains(hash))
@@ -359,6 +408,56 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
         .map_err(walk_error)?;
         self.requests.add_nodes(missing);
         Ok(true)
+    }
+
+    fn hold_or_accept(
+        &mut self,
+        page: ValidPage,
+        deferred: Vec<DeferredValue>,
+        accepted: &mut Vec<ValidPage>,
+    ) {
+        match ValueFetch::new(deferred) {
+            None => accepted.push(page),
+            Some(fetch) => {
+                self.requests.rejected(page.path.clone());
+                self.held
+                    .insert(page.path.clone(), HeldPage { page, fetch });
+            }
+        }
+    }
+
+    async fn receive_value_part(
+        &mut self,
+        path: &StatePartPath,
+        part: StoreValuePart,
+    ) -> Result<(PartOutcome, Option<ValidPage>), CasperError> {
+        let Some(held) = self.held.get_mut(path) else {
+            tracing::debug!("LFS forward-horizon: ignoring a value part for an unknown/stale path");
+            return Ok((PartOutcome::Ignored, None));
+        };
+        if !self.requests.in_flight.contains_key(path) {
+            return Ok((PartOutcome::Ignored, None));
+        }
+        let outcome = held.fetch.receive(part, &self.state_importer).await?;
+        let page = match outcome {
+            PartOutcome::Ignored => None,
+            PartOutcome::Repeated | PartOutcome::Advanced => {
+                self.requests.received(path);
+                self.requests.rejected(path.clone());
+                None
+            }
+            PartOutcome::Complete => {
+                let wanted = self.requests.received(path);
+                self.held
+                    .remove(path)
+                    .zip(wanted)
+                    .map(|(held, wanted)| ValidPage {
+                        wanted,
+                        ..held.page
+                    })
+            }
+        };
+        Ok((outcome, page))
     }
 
     async fn finish_if_complete(&mut self) -> Result<bool, CasperError> {
@@ -408,11 +507,17 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
         }
         let fresh = self.requests.next(self.request_timeout);
         let paths: Vec<StatePartPath> = expired.into_iter().chain(fresh).collect();
-        let results = futures::future::join_all(
-            paths
-                .iter()
-                .map(|path| self.request_ops.request_for_horizon_chunk(path, PAGE_SIZE)),
-        )
+        let sync = &*self;
+        let results = futures::future::join_all(paths.iter().map(|path| async move {
+            match sync.held.get(path).and_then(|held| held.fetch.next_part()) {
+                Some(part) => sync.request_ops.request_for_value_part(path, part).await,
+                None => {
+                    sync.request_ops
+                        .request_for_horizon_chunk(path, PAGE_SIZE)
+                        .await
+                }
+            }
+        }))
         .await;
         let failed = results.iter().filter(|result| result.is_err()).count();
         if failed > 0 {
@@ -490,6 +595,7 @@ pub async fn stream<T: HorizonRequesterOps>(
         state_importer,
         roots: filtered,
         requests: Requests::default(),
+        held: HashMap::new(),
         request_timeout,
         max_request_timeout: crate::rust::engine::lfs_block_requester::LFS_MAX_REQUEST_TIMEOUT,
     };

@@ -15,15 +15,14 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     self, ApprovedBlock, ApprovedBlockCandidate, BlockPrunedResponse, BlockRequest, CasperMessage,
-    FinalizedFloorSeed, HasBlock, HasBlockRequest, StoreItemsPrunedResponse,
+    DeferredItem, FinalizedFloorSeed, HasBlock, HasBlockRequest, StoreItemsMessageRequest,
+    StoreItemsPrunedResponse, StoreValuePart, StoreValuePartRequest,
 };
 use models::rust::casper::protocol::packet_type_tag::encoded_block_message_packet;
 use rspace_plus_plus::rspace::errors::RadixTreeError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::{
-    BoundedPage, RSpaceExporterItems,
-};
-use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
+use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::RSpaceExporterItems;
+use rspace_plus_plus::rspace::state::rspace_exporter::{RSpaceExporter, RSpaceExporterInstance};
 use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::mpsc;
 
@@ -556,14 +555,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                 );
 
                 if !self.disable_state_exporter {
-                    self.handle_state_items_message_request(
-                        peer,
-                        req.start_path,
-                        req.skip,
-                        req.take,
-                        req.max_bytes,
-                    )
-                    .await
+                    self.handle_state_items_message_request(peer, req).await
                 } else {
                     tracing::info!(
                         "Received StoreItemsMessage request but the node is configured to not respond to StoreItemsMessage, from {}.",
@@ -1196,13 +1188,13 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
     async fn handle_state_items_message_request(
         &self,
         peer: PeerNode,
-        start_path: Vec<(Blake2b256Hash, Option<u8>)>,
-        skip: i32,
-        take: i32,
-        max_bytes: u64,
+        request: StoreItemsMessageRequest,
     ) -> Result<(), CasperError> {
-        if !(0..=STORE_ITEMS_REQUEST_MAX_PAGE).contains(&skip)
-            || !(1..=STORE_ITEMS_REQUEST_MAX_PAGE).contains(&take)
+        let StoreItemsMessageRequest { skip, take, .. } = request;
+        let is_page = request.value_part.is_none();
+        if is_page
+            && (!(0..=STORE_ITEMS_REQUEST_MAX_PAGE).contains(&skip)
+                || !(1..=STORE_ITEMS_REQUEST_MAX_PAGE).contains(&take))
         {
             tracing::warn!(
                 skip,
@@ -1243,18 +1235,9 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         };
 
         let exporter = self.casper.get_history_exporter().await;
-        let export_path = start_path.clone();
+        let start_path = request.start_path.clone();
         let (_permit, export) = match tokio::task::spawn_blocking(move || {
-            (
-                permit,
-                RSpaceExporterItems::get_history_and_data_within(
-                    exporter,
-                    export_path,
-                    skip,
-                    take,
-                    max_bytes,
-                ),
-            )
+            (permit, export_store_items(exporter, request))
         })
         .await
         {
@@ -1269,12 +1252,8 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
             }
         };
 
-        let BoundedPage {
-            history,
-            data,
-            page_take,
-        } = match export {
-            Ok(page) => page,
+        let resp = match export {
+            Ok(resp) => resp,
             // Issue #1157: a `MissingNode` on an export walk means the
             // responder's retention sweep has deleted the trie subtree the
             // joiner's start_path descends into. Reply with an explicit
@@ -1325,21 +1304,6 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                 return Ok(());
             }
         };
-        let resp = casper_message::StoreItemsMessage {
-            start_path,
-            last_path: history.last_path,
-            history_items: history
-                .items
-                .into_iter()
-                .map(|(k, v)| (k, prost::bytes::Bytes::from(v)))
-                .collect(),
-            data_items: data
-                .items
-                .into_iter()
-                .map(|(k, v)| (k, prost::bytes::Bytes::from(v)))
-                .collect(),
-            page_take: page_take.unwrap_or(0),
-        };
         let resp_proto = resp.to_proto();
 
         self.transport
@@ -1356,4 +1320,62 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         tracing::info!("Store items sent to {}", peer);
         Ok(())
     }
+}
+
+fn export_store_items(
+    exporter: Arc<dyn RSpaceExporter>,
+    request: StoreItemsMessageRequest,
+) -> Result<casper_message::StoreItemsMessage, RadixTreeError> {
+    let StoreItemsMessageRequest {
+        start_path,
+        skip,
+        take,
+        max_bytes,
+        accepts_deferred,
+        value_part,
+    } = request;
+    if let Some(StoreValuePartRequest { key, offset }) = value_part {
+        let content =
+            RSpaceExporterItems::get_value_part(exporter, key.clone(), offset, max_bytes)?;
+        return Ok(casper_message::StoreItemsMessage {
+            start_path,
+            value_part: Some(StoreValuePart {
+                key,
+                offset,
+                content: content.into(),
+            }),
+            ..Default::default()
+        });
+    }
+
+    let mut page = RSpaceExporterItems::get_history_and_data_within(
+        exporter,
+        start_path.clone(),
+        skip,
+        take,
+        max_bytes,
+    )?;
+    let deferred = if accepts_deferred {
+        RSpaceExporterItems::defer_large_values(&mut page, max_bytes)
+    } else {
+        Vec::new()
+    };
+    let bytes = |items: Vec<(Blake2b256Hash, Vec<u8>)>| {
+        items
+            .into_iter()
+            .map(|(key, value)| (key, prost::bytes::Bytes::from(value)))
+            .collect()
+    };
+    Ok(casper_message::StoreItemsMessage {
+        start_path,
+        last_path: page.history.last_path,
+        history_items: bytes(page.history.items),
+        data_items: bytes(page.data.items),
+        page_take: page.page_take.unwrap_or(0),
+        deferred_items: deferred
+            .into_iter()
+            .map(|(key, size)| DeferredItem { key, size })
+            .collect(),
+        value_part: None,
+    })
 }

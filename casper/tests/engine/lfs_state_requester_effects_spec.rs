@@ -255,6 +255,7 @@ impl TupleSpaceRequesterOps for MockTupleSpaceRequesterOps {
         &self,
         history_items: StoreItems,
         data_items: StoreItems,
+        _deferred_items: Vec<models::rust::casper::protocol::casper_message::DeferredItem>,
         start_path: StatePartPath,
         _last_path: StatePartPath,
         _page_take: i32,
@@ -282,6 +283,7 @@ impl TupleSpaceRequesterOps for MockTupleSpaceRequesterOps {
             history_items,
             data_items,
             complete: false,
+            deferred: Vec::new(),
         })
     }
 }
@@ -763,6 +765,7 @@ mod tests {
                 history_items: history_1(),
                 data_items: data_1(),
                 page_take: 0,
+                ..Default::default()
             };
             mock.receive(&[store_message]).await?;
 
@@ -804,6 +807,7 @@ mod tests {
                 history_items: history_1(),
                 data_items: data_1(),
                 page_take: 0,
+                ..Default::default()
             };
             mock.receive(&[store_message]).await?;
 
@@ -861,6 +865,7 @@ mod tests {
                 history_items: history_2(),
                 data_items: data_2(),
                 page_take: 0,
+                ..Default::default()
             };
             mock.receive(&[unrequested_message]).await?;
 
@@ -893,6 +898,7 @@ mod tests {
                 history_items: history_2(),
                 data_items: data_2(),
                 page_take: 0,
+                ..Default::default()
             };
             mock.receive(&[unrequested_message]).await?;
 
@@ -933,6 +939,7 @@ mod tests {
                 history_items: invalid_history(),
                 data_items: data_1(),
                 page_take: 0,
+                ..Default::default()
             }])
             .await?;
 
@@ -952,6 +959,7 @@ mod tests {
                 history_items: history_1(),
                 data_items: data_1(),
                 page_take: 0,
+                ..Default::default()
             }])
             .await?;
 
@@ -1010,6 +1018,7 @@ mod tests {
                 last_path: history_path_1(), // Same as start path indicates last chunk
                 history_items: history_1(),
                 data_items: data_1(), page_take: 0,
+                ..Default::default()
             };
             mock.receive(&[last_chunk_message]).await?;
 
@@ -1222,6 +1231,7 @@ mod tests {
                     history_items: invalid_history(),
                     data_items: data_1(),
                     page_take: 0,
+                    ..Default::default()
                 };
                 for _ in 0..FLOOD {
                     mock.store_items_sender

@@ -812,6 +812,58 @@ async fn a_truncated_page_validates_only_with_its_page_take() {
 }
 
 #[tokio::test]
+async fn a_page_validates_with_exactly_its_deferred_keys() {
+    let (space1, exporter1, importer1, _, _, _) = test_setup().await;
+    let root = state_with_large_values(&space1).await;
+    let start_path = vec![(root, None)];
+    let mut page = RSpaceExporterItems::get_history_and_data_within(
+        exporter1,
+        start_path.clone(),
+        0,
+        750,
+        128 * 1024,
+    )
+    .unwrap();
+    let take = page.page_take.unwrap();
+    let max_bytes = page_bytes(&page.history.items) + page_bytes(&page.data.items);
+    assert!(RSpaceExporterItems::defer_large_values(&mut page, 0).is_empty());
+    assert!(RSpaceExporterItems::defer_large_values(&mut page, max_bytes).is_empty());
+
+    let kept_before = page.data.items.len();
+    let deferred = RSpaceExporterItems::defer_large_values(&mut page, max_bytes - 1);
+    assert_eq!(deferred.len(), 1);
+    assert_eq!(page.data.items.len(), kept_before - 1);
+    assert!(
+        page.data
+            .items
+            .iter()
+            .all(|(_, value)| value.len() as u64 <= deferred[0].1),
+        "the largest value is deferred first"
+    );
+
+    let validate = |deferred: &[Blake2b256Hash]| {
+        RSpaceImporterInstance::validate_page(
+            &page.history.items,
+            &page.data.items,
+            deferred,
+            start_path.clone(),
+            &page.history.last_path,
+            take,
+            0,
+            None,
+            importer1.clone(),
+        )
+    };
+    let key = deferred[0].0.clone();
+    assert_eq!(validate(std::slice::from_ref(&key)).unwrap().len(), 1);
+    assert_eq!(validate(&[]), Err(StateItemsError::DataItemsCorrupted));
+    assert_eq!(
+        validate(&[key, Blake2b256Hash::new(b"not in the page")]),
+        Err(StateItemsError::DataItemsCorrupted)
+    );
+}
+
+#[tokio::test]
 async fn malformed_radix_bytes_at_the_start_path_are_an_error_not_a_panic() {
     let (_, _, _, _, _, importer2) = test_setup().await;
     let malformed = vec![0x00, 0x05, 0xAA];
