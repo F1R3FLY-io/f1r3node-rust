@@ -1,5 +1,7 @@
 use models::rhoapi::expr::ExprInstance;
-use models::rhoapi::{EList, Expr};
+use models::rhoapi::{EList, EMap, ESet, Expr, Par};
+use models::rust::par_map_type_mapper::ParMapTypeMapper;
+use models::rust::par_set_type_mapper::ParSetTypeMapper;
 use models::rust::utils::union;
 
 use super::accounting::costs::{
@@ -8,6 +10,10 @@ use super::accounting::costs::{
     bigrat_negation_cost, bigrat_subtraction_cost, bigrat_sum_cost, byte_array_append_cost, division_cost, list_append_cost, modulo_cost,
     multiplication_cost, string_append_cost, subtraction_cost, sum_cost, Cost,
 };
+use super::accounting::costs::{
+    add_cost, diff_cost, interpolate_cost, match_steps_cost, op_call_cost, remove_cost, union_cost,
+};
+use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
 use super::errors::InterpreterError;
 use super::reduce::{
     add_big_rationals, add_twos_complement, divide_big_rationals, divide_fixed_points,
@@ -778,3 +784,255 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
         }),
     }
 }
+
+pub fn added_to_set(set: ESet, element: Par) -> Expr {
+    let mut set = set;
+    ParSetTypeMapper::insert(&mut set.ps, &element);
+    Expr {
+        expr_instance: Some(ExprInstance::ESetBody(ESet {
+            ps: set.ps,
+            connective_used: set.connective_used || element.connective_used,
+            locally_free: union(set.locally_free, element.locally_free),
+            remainder: None,
+        })),
+    }
+}
+
+pub fn removed_from_set(set: ESet, element: Par) -> Expr {
+    let mut set = set;
+    ParSetTypeMapper::remove(&mut set.ps, &element);
+    Expr {
+        expr_instance: Some(ExprInstance::ESetBody(ESet {
+            ps: set.ps,
+            connective_used: set.connective_used || element.connective_used,
+            locally_free: union(set.locally_free, element.locally_free),
+            remainder: None,
+        })),
+    }
+}
+
+pub fn removed_from_map(map: EMap, key: Par) -> Expr {
+    let mut map = map;
+    ParMapTypeMapper::remove(&mut map.kvs, &key);
+    Expr {
+        expr_instance: Some(ExprInstance::EMapBody(EMap {
+            kvs: map.kvs,
+            connective_used: map.connective_used || key.connective_used,
+            locally_free: union(map.locally_free, key.locally_free),
+            remainder: None,
+        })),
+    }
+}
+
+pub fn united_sets<F>(base: ESet, other: ESet, mut charge: F) -> Result<Expr, InterpreterError>
+where F: FnMut(Cost) -> Result<(), InterpreterError> {
+    charge(union_cost(other.ps.len() as i64))?;
+    Ok(Expr {
+        expr_instance: Some(ExprInstance::ESetBody(ESet {
+            ps: ParSetTypeMapper::union(base.ps, other.ps),
+            connective_used: base.connective_used || other.connective_used,
+            locally_free: union(base.locally_free, other.locally_free),
+            remainder: None,
+        })),
+    })
+}
+
+pub fn united_maps<F>(base: EMap, other: EMap, mut charge: F) -> Result<Expr, InterpreterError>
+where F: FnMut(Cost) -> Result<(), InterpreterError> {
+    charge(union_cost(other.kvs.len() as i64))?;
+    Ok(Expr {
+        expr_instance: Some(ExprInstance::EMapBody(EMap {
+            kvs: ParMapTypeMapper::union(base.kvs, other.kvs),
+            connective_used: base.connective_used || other.connective_used,
+            locally_free: union(base.locally_free, other.locally_free),
+            remainder: None,
+        })),
+    })
+}
+
+pub fn set_without<F>(base: ESet, other: ESet, mut charge: F) -> Result<Expr, InterpreterError>
+where F: FnMut(Cost) -> Result<(), InterpreterError> {
+    charge(diff_cost(other.ps.len() as i64))?;
+    Ok(Expr {
+        expr_instance: Some(ExprInstance::ESetBody(ParSetTypeMapper::canonical_eset(
+            ParSetTypeMapper::diff(base.ps, &other.ps),
+        ))),
+    })
+}
+
+fn of_value(instance: ExprInstance) -> Par {
+    Par::default().with_exprs(vec![Expr {
+        expr_instance: Some(instance),
+    }])
+}
+
+pub fn on_collections<F>(
+    operator: Operator,
+    left: ExprInstance,
+    right: ExprInstance,
+    mut charge: F,
+) -> Result<Expr, InterpreterError>
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
+    match (operator, left, right) {
+        (Operator::Plus, ExprInstance::ESetBody(set), element) => {
+            charge(op_call_cost())?;
+            charge(add_cost())?;
+            Ok(added_to_set(set, of_value(element)))
+        }
+        (Operator::Minus, ExprInstance::ESetBody(set), element) => {
+            charge(op_call_cost())?;
+            charge(remove_cost())?;
+            Ok(removed_from_set(set, of_value(element)))
+        }
+        (Operator::Minus, ExprInstance::EMapBody(map), key) => {
+            charge(op_call_cost())?;
+            charge(remove_cost())?;
+            Ok(removed_from_map(map, of_value(key)))
+        }
+        (Operator::PlusPlus, ExprInstance::ESetBody(base), ExprInstance::ESetBody(other)) => {
+            united_sets(base, other, charge)
+        }
+        (Operator::PlusPlus, ExprInstance::EMapBody(base), ExprInstance::EMapBody(other)) => {
+            united_maps(base, other, charge)
+        }
+        _ => Err(InterpreterError::BugFoundError(
+            "an operator that has no method was given to a method".to_string(),
+        )),
+    }
+}
+
+pub fn difference<F>(
+    left: ExprInstance,
+    right: ExprInstance,
+    mut charge: F,
+) -> Result<Expr, InterpreterError>
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
+    charge(op_call_cost())?;
+    match (left, right) {
+        (ExprInstance::ESetBody(base), ExprInstance::ESetBody(other)) => {
+            set_without(base, other, charge)
+        }
+        (ExprInstance::ESetBody(_), other) => Err(InterpreterError::OperatorExpectedError {
+            op: "--".to_string(),
+            expected: String::from("Set"),
+            other_type: get_type(other),
+        }),
+        (other, _) => Err(InterpreterError::OperatorNotDefined {
+            op: String::from("--"),
+            other_type: get_type(other),
+        }),
+    }
+}
+
+pub fn string_pair(key: Expr, value: Expr) -> Result<(String, String), InterpreterError> {
+    match (key.expr_instance, value.expr_instance) {
+        (Some(ExprInstance::GString(key)), Some(ExprInstance::GString(value))) => Ok((key, value)),
+        (Some(ExprInstance::GString(key)), Some(ExprInstance::GInt(value))) => {
+            Ok((key, value.to_string()))
+        }
+        (Some(ExprInstance::GString(key)), Some(ExprInstance::GBool(value))) => {
+            Ok((key, value.to_string()))
+        }
+        (Some(ExprInstance::GString(key)), Some(ExprInstance::GUri(uri))) => Ok((key, uri)),
+        (Some(ExprInstance::GString(_)), Some(value)) => Err(InterpreterError::ReduceError(
+            format!("Error: interpolation doesn't support {:?}", get_type(value),),
+        )),
+        _ => Err(InterpreterError::ReduceError(
+            "Error: interpolation Map should only contain String keys".to_string(),
+        )),
+    }
+}
+
+pub fn interpolate(string: &str, key_value_pairs: &[(String, String)]) -> String {
+    let mut result = String::new();
+    let mut current = string.to_string();
+
+    while !current.is_empty() {
+        let mut found = false;
+
+        for (k, v) in key_value_pairs {
+            if current.starts_with(&format!("${{{}}}", k)) {
+                result.push_str(v);
+                current = current.split_at(k.len() + 3).1.to_string();
+                found = true;
+
+                break;
+            }
+        }
+
+        if !found {
+            result.push(current.chars().next().unwrap());
+            current.remove(0);
+        }
+    }
+
+    result
+}
+
+pub fn interpolated<F>(
+    left: ExprInstance,
+    right: ExprInstance,
+    mut charge: F,
+) -> Result<Expr, InterpreterError>
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
+    charge(op_call_cost())?;
+    match (left, right) {
+        (ExprInstance::GString(string), ExprInstance::EMapBody(map)) => {
+            if string.is_empty() && map.kvs.is_empty() {
+                return Ok(Expr {
+                    expr_instance: Some(ExprInstance::GString(string)),
+                });
+            }
+            let single = |par: &Option<Par>| match par.as_ref().map(|par| par.exprs.as_slice()) {
+                Some([expr]) => Ok(expr.clone()),
+                _ => Err(InterpreterError::ReduceError(
+                    "Error: interpolation Map should only contain String keys".to_string(),
+                )),
+            };
+            let pairs = map
+                .kvs
+                .iter()
+                .map(|kv| string_pair(single(&kv.key)?, single(&kv.value)?))
+                .collect::<Result<Vec<_>, InterpreterError>>()?;
+            charge(interpolate_cost(string.len() as i64, map.kvs.len() as i64))?;
+            Ok(Expr {
+                expr_instance: Some(ExprInstance::GString(interpolate(&string, &pairs))),
+            })
+        }
+        (ExprInstance::GString(_), other) => Err(InterpreterError::OperatorExpectedError {
+            op: "%%".to_string(),
+            expected: String::from("Map"),
+            other_type: get_type(other),
+        }),
+        (other, _) => Err(InterpreterError::OperatorNotDefined {
+            op: String::from("%%"),
+            other_type: get_type(other),
+        }),
+    }
+}
+
+pub struct Matched {
+    pub holds: bool,
+    pub steps: usize,
+    pub exhausted: bool,
+}
+
+pub fn matched(target: &Par, pattern: Par, available: usize) -> Matched {
+    let budget = StepBudget::new(available);
+    let holds = SpatialMatcherContext::with_budget(budget.clone())
+        .match_result(target, pattern)
+        .is_some();
+    Matched {
+        holds,
+        steps: available - budget.left(),
+        exhausted: budget.exhausted(),
+    }
+}
+
+pub fn match_cost(steps: usize) -> Cost { match_steps_cost(steps) }

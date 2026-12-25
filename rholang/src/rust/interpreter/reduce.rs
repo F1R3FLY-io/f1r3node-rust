@@ -14,7 +14,7 @@ use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::var::VarInstance;
 use models::rhoapi::{
     cost_signature, BindPattern, Bundle, CostSignature, CostSignatureCompound, CostSignedTerm,
-    CostStack, EAnd, EDiv, EEq, EGt, EGte, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus,
+    CostStack, EAnd, EDiv, EEq, EGt, EGte, EList, ELt, ELte, EMatches, EMethod, EMinus,
     EMinusMinus, EMod, EMult, ENeq, EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus, ESet, ETuple,
     EVar, EZipper, Expr, GPrivate, GUnforgeable, If, KeyValuePair, ListParWithRandom, Match, New,
     Par, ParWithRandom, Receive, ReceiveBind, Send, TaggedContinuation, Var,
@@ -1397,7 +1397,11 @@ impl DebruijnInterpreter {
                 if let Some(term) = sealed {
                     self.check_guard_seal(term, &guard_env).await?;
                 }
-                Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
+                Some(
+                    self.substitute
+                        .as_guard()
+                        .substitute_and_charge(c, 0, &guard_env)?,
+                )
             }
             _ => None,
         };
@@ -2527,74 +2531,6 @@ impl DebruijnInterpreter {
                 }
 
                 ExprInstance::EPercentPercentBody(EPercentPercent { p1, p2 }) => {
-                    fn eval_to_string_pair(
-                        key_expr: Expr,
-                        value_expr: Expr,
-                    ) -> Result<(String, String), InterpreterError> {
-                        match (
-                            key_expr.expr_instance.unwrap(),
-                            value_expr.expr_instance.unwrap(),
-                        ) {
-                            (
-                                ExprInstance::GString(key_string),
-                                ExprInstance::GString(value_string),
-                            ) => Ok((key_string, value_string)),
-
-                            (ExprInstance::GString(key_string), ExprInstance::GInt(value_int)) => {
-                                Ok((key_string, value_int.to_string()))
-                            }
-
-                            (
-                                ExprInstance::GString(key_string),
-                                ExprInstance::GBool(value_bool),
-                            ) => Ok((key_string, value_bool.to_string())),
-
-                            (ExprInstance::GString(key_string), ExprInstance::GUri(uri)) => {
-                                Ok((key_string, uri))
-                            }
-
-                            // TODO: Add cases for other ground terms as well? Maybe it would be better
-                            // to implement cats.Show for all ground terms. - OLD
-                            (ExprInstance::GString(_), value) => {
-                                Err(InterpreterError::ReduceError(format!(
-                                    "Error: interpolation doesn't support {:?}",
-                                    get_type(value),
-                                )))
-                            }
-
-                            _ => Err(InterpreterError::ReduceError(
-                                "Error: interpolation Map should only contain String keys"
-                                    .to_string(),
-                            )),
-                        }
-                    }
-
-                    fn interpolate(string: &str, key_value_pairs: &[(String, String)]) -> String {
-                        let mut result = String::new();
-                        let mut current = string.to_string();
-
-                        while !current.is_empty() {
-                            let mut found = false;
-
-                            for (k, v) in key_value_pairs {
-                                if current.starts_with(&format!("${{{}}}", k)) {
-                                    result.push_str(v);
-                                    current = current.split_at(k.len() + 3).1.to_string();
-                                    found = true;
-
-                                    break;
-                                }
-                            }
-
-                            if !found {
-                                result.push(current.chars().next().unwrap());
-                                current.remove(0);
-                            }
-                        }
-
-                        result
-                    }
-
                     self.cost.charge(op_call_cost())?;
                     let v1 = self.eval_single_expr(p1.as_ref().unwrap(), env)?;
                     let v2 = self.eval_single_expr(p2.as_ref().unwrap(), env)?;
@@ -2610,7 +2546,7 @@ impl DebruijnInterpreter {
                                             .eval_single_expr(unwrap_option_ref(&kv.key)?, env)?;
                                         let value_expr = self
                                             .eval_single_expr(unwrap_option_ref(&kv.value)?, env)?;
-                                        let result = eval_to_string_pair(key_expr, value_expr)?;
+                                        let result = operation::string_pair(key_expr, value_expr)?;
                                         Ok(result)
                                     })
                                     .collect::<Result<Vec<_>, InterpreterError>>()?;
@@ -2621,10 +2557,9 @@ impl DebruijnInterpreter {
                                 ))?;
 
                                 Ok(Expr {
-                                    expr_instance: Some(ExprInstance::GString(interpolate(
-                                        &lhs,
-                                        &key_value_pairs,
-                                    ))),
+                                    expr_instance: Some(ExprInstance::GString(
+                                        operation::interpolate(&lhs, &key_value_pairs),
+                                    )),
                                 })
                             } else {
                                 Ok(Expr {
@@ -3419,34 +3354,14 @@ impl DebruijnInterpreter {
                     other_expr.expr_instance.clone().unwrap(),
                 ) {
                     (ExprInstance::ESetBody(base_set), ExprInstance::ESetBody(other_set)) => {
-                        self.outer
-                            .cost
-                            .charge(union_cost(other_set.ps.len() as i64))?;
-
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::ESetBody(ESet {
-                                ps: ParSetTypeMapper::union(base_set.ps, other_set.ps),
-                                connective_used: base_set.connective_used
-                                    || other_set.connective_used,
-                                locally_free: union(base_set.locally_free, other_set.locally_free),
-                                remainder: None,
-                            })),
+                        operation::united_sets(base_set, other_set, |cost| {
+                            self.outer.cost.charge(cost)
                         })
                     }
 
                     (ExprInstance::EMapBody(base_map), ExprInstance::EMapBody(other_map)) => {
-                        self.outer
-                            .cost
-                            .charge(union_cost(other_map.kvs.len() as i64))?;
-
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::EMapBody(EMap {
-                                kvs: ParMapTypeMapper::union(base_map.kvs, other_map.kvs),
-                                connective_used: base_map.connective_used
-                                    || other_map.connective_used,
-                                locally_free: union(base_map.locally_free, other_map.locally_free),
-                                remainder: None,
-                            })),
+                        operation::united_maps(base_map, other_map, |cost| {
+                            self.outer.cost.charge(cost)
                         })
                     }
 
@@ -3521,17 +3436,8 @@ impl DebruijnInterpreter {
                     other_expr.expr_instance.clone().unwrap(),
                 ) {
                     (ExprInstance::ESetBody(base_set), ExprInstance::ESetBody(other_set)) => {
-                        self.outer
-                            .cost
-                            .charge(diff_cost(other_set.ps.len() as i64))?;
-
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::ESetBody(
-                                ParSetTypeMapper::canonical_eset(ParSetTypeMapper::diff(
-                                    base_set.ps,
-                                    &other_set.ps,
-                                )),
-                            )),
+                        operation::set_without(base_set, other_set, |cost| {
+                            self.outer.cost.charge(cost)
                         })
                     }
 
@@ -6209,18 +6115,7 @@ impl DebruijnInterpreter {
             fn add(&self, base_expr: Expr, par: Par) -> Result<Expr, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
-                        ExprInstance::ESetBody(mut eset) => {
-                            ParSetTypeMapper::insert(&mut eset.ps, &par);
-
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::ESetBody(ESet {
-                                    ps: eset.ps,
-                                    connective_used: eset.connective_used || par.connective_used,
-                                    locally_free: union(eset.locally_free, par.locally_free),
-                                    remainder: None,
-                                })),
-                            })
-                        }
+                        ExprInstance::ESetBody(eset) => Ok(operation::added_to_set(eset, par)),
 
                         other => Err(InterpreterError::MethodNotDefined {
                             method: String::from("add"),
@@ -6271,30 +6166,12 @@ impl DebruijnInterpreter {
             fn delete(&self, base_expr: Expr, par: Par) -> Result<Expr, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
-                        ExprInstance::ESetBody(mut eset) => {
-                            ParSetTypeMapper::remove(&mut eset.ps, &par);
-
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::ESetBody(ESet {
-                                    ps: eset.ps,
-                                    connective_used: eset.connective_used || par.connective_used,
-                                    locally_free: union(eset.locally_free, par.locally_free),
-                                    remainder: None,
-                                })),
-                            })
+                        ExprInstance::ESetBody(eset) => {
+                            Ok(operation::removed_from_set(eset, par))
                         }
 
-                        ExprInstance::EMapBody(mut emap) => {
-                            ParMapTypeMapper::remove(&mut emap.kvs, &par);
-
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::EMapBody(EMap {
-                                    kvs: emap.kvs,
-                                    connective_used: emap.connective_used || par.connective_used,
-                                    locally_free: union(emap.locally_free, par.locally_free),
-                                    remainder: None,
-                                })),
-                            })
+                        ExprInstance::EMapBody(emap) => {
+                            Ok(operation::removed_from_map(emap, par))
                         }
 
                         other => Err(InterpreterError::MethodNotDefined {
@@ -7723,7 +7600,7 @@ impl DebruijnInterpreter {
             mergeable_tags,
             cost: cost.clone(),
             theory_installs: Arc::default(),
-            substitute: Substitute { cost: cost.clone() },
+            substitute: Substitute { cost: cost.clone(), matches_as_reduced: false },
             single_term_evaluations: Arc::new(AtomicU64::new(0)),
             yielded_single_term_evaluations: Arc::new(AtomicU64::new(0)),
             spawned_eval_tasks: Arc::new(AtomicU64::new(0)),

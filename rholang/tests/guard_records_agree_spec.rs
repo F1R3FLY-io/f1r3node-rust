@@ -117,6 +117,37 @@ fn rows() -> Vec<(String, String)> {
         ("variable in a list", "1, 2, 0".to_string(), "[a, b] == [1, 2]"),
         ("mixed kinds", "1, 2i32, 0".to_string(), "a < b"),
         ("mixed kinds under not", "1, 2i32, 0".to_string(), "not (a < b)"),
+        ("set plus element", "Set(1, 2), 3, Set(1, 2, 3)".to_string(), "(a + b) == r"),
+        ("set plus element, false", "Set(1, 2), 4, Set(1, 2, 3)".to_string(), "(a + b) == r"),
+        ("set minus element", "Set(1, 2), 2, Set(1)".to_string(), "(a - b) == r"),
+        ("set minus element, false", "Set(1, 2), 1, Set(1)".to_string(), "(a - b) == r"),
+        ("map minus key", "{1: 2, 3: 4}, 3, {1: 2}".to_string(), "(a - b) == r"),
+        ("map minus key, false", "{1: 2, 3: 4}, 1, {1: 2}".to_string(), "(a - b) == r"),
+        ("set union", "Set(1), Set(2), Set(1, 2)".to_string(), "(a ++ b) == r"),
+        ("set union, false", "Set(1), Set(3), Set(1, 2)".to_string(), "(a ++ b) == r"),
+        ("map union", "{1: 2}, {3: 4}, {1: 2, 3: 4}".to_string(), "(a ++ b) == r"),
+        ("map union, false", "{1: 2}, {3: 5}, {1: 2, 3: 4}".to_string(), "(a ++ b) == r"),
+        ("set difference", "Set(1, 2, 3), Set(2), Set(1, 3)".to_string(), "(a -- b) == r"),
+        ("set difference, false", "Set(1, 2, 3), Set(1), Set(1, 3)".to_string(), "(a -- b) == r"),
+        ("difference of a list", "[1], Set(1), Set()".to_string(), "(a -- b) == r"),
+        (
+            "interpolation",
+            "\"hi ${n}\", {\"n\": \"x\"}, \"hi x\"".to_string(),
+            "(a %% b) == r",
+        ),
+        (
+            "interpolation, false",
+            "\"hi ${n}\", {\"n\": \"y\"}, \"hi x\"".to_string(),
+            "(a %% b) == r",
+        ),
+        ("interpolation of a list", "\"hi\", [1], \"hi\"".to_string(), "(a %% b) == r"),
+        ("matches a wildcard", "1, 2, 0".to_string(), "a matches _"),
+        ("matches a ground", "5, 2, 0".to_string(), "a matches 5"),
+        ("matches a ground, false", "@0!(1), 2, 0".to_string(), "a matches 5"),
+        ("matches a shape", "[1, 2], 2, 0".to_string(), "a matches [_, _]"),
+        ("matches a shape, false", "[1, 2, 3], 2, 0".to_string(), "a matches [_, _]"),
+        ("matches under not", "[1, 2, 3], 2, 0".to_string(), "not (a matches [_, _])"),
+        ("matches and a comparison", "[1, 2], 2, 0".to_string(), "a matches [_, _] and b > 1"),
     ];
     for (name, values, guard) in &guards {
         rows.push((format!("receive: {name}: {guard}"), received(values, guard)));
@@ -151,6 +182,26 @@ async fn verdicts(recorded: bool) -> Vec<(String, bool, Vec<String>)> {
     })
     .await;
     out
+}
+
+#[tokio::test]
+async fn the_builtin_operators_and_matches_hold_when_true_and_do_not_when_false() {
+    for recorded in [true, false] {
+        let mut seen = 0;
+        for (name, fired, errors) in verdicts(recorded).await {
+            let operator = ["set ", "map ", "interpolation", "matches", "difference"]
+                .iter()
+                .any(|word| name.contains(word));
+            if !operator {
+                continue;
+            }
+            seen += 1;
+            assert!(errors.is_empty(), "{name}: {errors:?}");
+            let holds = !(name.contains("false") || name.contains("of a list"));
+            assert_eq!(fired, holds, "seal records {recorded}, {name}");
+        }
+        assert_eq!(seen, 46);
+    }
 }
 
 #[tokio::test]

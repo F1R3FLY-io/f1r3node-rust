@@ -466,3 +466,108 @@ The decision is escalated.
 | `guard_seal_spec`, receive, `[a, b] == [1, 2]` | does not fire | does not fire |
 
 The two tests are renamed to state the new verdicts.
+
+## Rulings of 25 December
+
+This section cites no Glossary anchors. The STE Check and the reference
+checker were not run.
+
+### One reading on both paths
+
+`guard_collections` is stored for every guarded receive, with seal
+records on and off. A guard is charged only when its continuation carries
+a seal, so with seal records off there is no payer and no charge. A guard
+is always substituted in the scope of its receive. This is the one rule
+on the line that `F-2-two-bind` also changed; `F-2-two-bind` at
+`0d1ae1774` is merged.
+
+The legacy golden root in `seal_record_spec` moved:
+
+- Old: `fecfafeb700f16095867df4095ce1e4b431b6d9a218ff7d347fc8d7f25133f32`
+- New: `9f71878e001fdb64a61ad2887574ab93e883dbb66775fdde5042d2db35892397`
+
+The stored flag alone gives
+`8ec0fdd7105a05a004bedf7a5c6bf1a3383cb69c1201cf898c14039375f88e1e`. The
+substitution in the scope of the receive gives the new root above.
+
+`guard_records_agree_spec` asserts one verdict on every row.
+
+### The builtin operators
+
+A guard computes these through the meter:
+
+| Operator | Shared function in `operation.rs` | Charge in a guard |
+| --- | --- | --- |
+| set `+` element | `added_to_set` | 10 and 3 |
+| set `-` element | `removed_from_set` | 10 and 3 |
+| map `-` key | `removed_from_map` | 10 and 3 |
+| set `++` set | `united_sets` | 3 for each element on the right |
+| map `++` map | `united_maps` | 3 for each pair on the right |
+| set `--` set | `set_without` | 10, and 3 for each element on the right |
+| `%%` | `string_pair`, `interpolate` | 10, and string length times map size |
+| `matches`, ordinary pattern | `matched` | 1 for each step of the matcher |
+
+The reducer's add, delete, union and diff methods and its `%%` arm call
+the same functions. The four method bodies were read line by line. They
+read their operands and charge. They do not use the space, a random
+state or a name.
+
+An error in an operator stops the whole guard (TD-51). `matches` takes its
+step budget from what is left of the guard budget.
+
+### Charges of the body that a guard does not make
+
+The body evaluates the operands of a collection operator again inside the
+method, and evaluates the result again. Each of these costs 10 for each
+element of the collection. The body substitutes the target and the
+pattern of a `matches` and charges for their size. A guard does not do
+this work and does not charge for it. This difference is escalated.
+
+### `matches` and substitution
+
+The substitution of a guard substitutes the pattern of a `matches` one
+level deeper than its target, as the reducer does when it evaluates a
+`matches`. This setting is used only for a receive guard. Before, a
+wildcard or a free variable in the pattern gave "Illegal Substitution".
+
+### Pins with seal records on that moved
+
+Seven rows of `guard_comparison_spec` pinned that a guard cannot compute a
+collection operator. They are replaced by `ON_COLLECTIONS`:
+
+| Guard | Old | New |
+| --- | --- | --- |
+| `Set(1) ++ Set(2)` | does not hold, 52 | holds, 137 |
+| `{1: 2} ++ {3: 4}` | does not hold, 72 | holds, 226 |
+| `Set(1) + 2` | does not hold, 32 | holds, 127 |
+| `Set(1, 2) - 2` | does not hold, 42 | holds, 109 |
+| `{1: 2, 3: 4} - 3` | does not hold, 63 | holds, 164 |
+| `Set(1, 2) -- Set(2)` | does not hold, 0 | holds, 129 |
+| `"${x}" %% {"x": 1}` | does not hold, 0 | holds, 92 |
+
+The same setting is used where the general substitution passes through
+the condition of a nested receive and the guard of a match case.
+
+### Other pins that moved
+
+| Test | Old | New |
+| --- | --- | --- |
+| `guard_comparison_spec`, match case, `Set(1) ++ Set(2)` | not taken | taken |
+| `two_bind_forms_spec`, earlier term variable, `c matches _` | "Illegal Substitution", does not fire | fires |
+| `two_bind_forms_spec`, earlier term variable, `c matches [..._]` | does not fire | fires |
+| `two_bind_forms_spec`, earlier term variable, `c matches 5` | does not fire | does not fire |
+
+The row `c matches [..._]` fires on a variable that holds a term of a
+theory. An ordinary pattern sees how the term is stored. This is
+escalated with the compile half of `matches`.
+
+### Play and replay phlo with seal records off
+
+One round. With seal records off the runtime balances: the cost of play
+equals the cost of replay plus the search work that replay computes from
+the log (617 against 607 and 10 for a receive with no guard; 671 against
+647 and 24 with a guard). The harness of `guard_comparison_spec` adds the
+work that the COMM ledger books to the cost. With seal records off the
+ledger books the search on play and not on replay, and the cost already
+holds it, so the sum of the harness differs by the search work. The
+harness is valid with seal records on only.

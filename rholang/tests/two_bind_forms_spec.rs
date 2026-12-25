@@ -1022,9 +1022,9 @@ async fn a_receive_that_reaches_back_costs_each_deploy_what_its_twin_costs() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_ordinary_pattern_on_a_term_variable_of_an_earlier_receive_compiles_and_does_not_hold() {
+async fn an_ordinary_pattern_on_a_term_variable_of_an_earlier_receive_is_evaluated() {
     let sends = "s!(W:E`a`) | t!(W:E`a`)";
-    for pattern in ["_", "5", "[..._]"] {
+    for (pattern, fires) in [("_", 1), ("5", 0), ("[..._]", 1)] {
         for receipt in [
             format!("for ({C} <- s ; {D} <- t where c matches {pattern}) {FIRE}"),
             format!("for ({C} <- s) {{ for ({D} <- t where c matches {pattern}) {FIRE} }}"),
@@ -1040,14 +1040,8 @@ async fn an_ordinary_pattern_on_a_term_variable_of_an_earlier_receive_compiles_a
                 .await;
             let on = (played.errors, pair.fired().await);
             for (errors, fired) in [off, on] {
-                assert_eq!(fired, 0, "{receipt}");
-                assert!(
-                    errors.iter().all(|error| !error.starts_with("Theory error")),
-                    "{receipt}: {errors:?}"
-                );
-                if pattern != "_" {
-                    assert_eq!(errors, Vec::<String>::new(), "{receipt}");
-                }
+                assert_eq!(fired, fires, "{receipt}");
+                assert_eq!(errors, Vec::<String>::new(), "{receipt}");
             }
         }
     }

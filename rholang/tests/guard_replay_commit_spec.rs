@@ -392,3 +392,99 @@ async fn a_guard_with_an_operator_plays_and_replays_to_the_same_root() {
         assert!(outcome.same_root, "{receive}, {does_not_hold}");
     }
 }
+
+const BUILTIN: [(&str, &str, &str); 11] = [
+    (
+        r#"for (@(a, b) <- @"c" where (a + b) == Set(1, 2)) { @"fired"!(true) }"#,
+        r#"@"c"!((Set(1), 2))"#,
+        r#"@"c"!((Set(1), 3))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a - b) == Set(1)) { @"fired"!(true) }"#,
+        r#"@"c"!((Set(1, 2), 2))"#,
+        r#"@"c"!((Set(1, 2), 1))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a - b) == {1: 2}) { @"fired"!(true) }"#,
+        r#"@"c"!(({1: 2, 3: 4}, 3))"#,
+        r#"@"c"!(({1: 2, 3: 4}, 1))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a ++ b) == Set(1, 2)) { @"fired"!(true) }"#,
+        r#"@"c"!((Set(1), Set(2)))"#,
+        r#"@"c"!((Set(1), Set(3)))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a ++ b) == {1: 2, 3: 4}) { @"fired"!(true) }"#,
+        r#"@"c"!(({1: 2}, {3: 4}))"#,
+        r#"@"c"!(({1: 2}, {3: 5}))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a -- b) == Set(1, 3)) { @"fired"!(true) }"#,
+        r#"@"c"!((Set(1, 2, 3), Set(2)))"#,
+        r#"@"c"!((Set(1, 2, 3), Set(1)))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a %% b) == "hi x") { @"fired"!(true) }"#,
+        r#"@"c"!(("hi ${n}", {"n": "x"}))"#,
+        r#"@"c"!(("hi ${n}", {"n": "y"}))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where a matches [_, _]) { @"fired"!(true) }"#,
+        r#"@"c"!(([1, 2], 0))"#,
+        r#"@"c"!(([1, 2, 3], 0))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where a matches 5) { @"fired"!(true) }"#,
+        r#"@"c"!((5, 0))"#,
+        r#"@"c"!((@0!(1), 0))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where not (a matches _)) { @"fired"!(true) }"#,
+        r#"@"c"!((5, 0))"#,
+        r#"@"c"!((5, 0))"#,
+    ),
+    (
+        r#"for (@(a, b) <- @"c" where (a -- b) == Set() or true) { @"fired"!(true) }"#,
+        r#"@"c"!((Set(1), Set(1)))"#,
+        r#"@"c"!(([1], Set(1)))"#,
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guard_with_a_builtin_operator_or_matches_plays_and_replays_in_both_seal_modes() {
+    for recorded in [true, false] {
+        for (index, (receive, holds, does_not_hold)) in BUILTIN.iter().enumerate() {
+            let always_false = index == 9;
+            if !always_false {
+                for honest_leader in [true, false] {
+                    let outcome =
+                        play_then_replay_of(honest_leader, recorded, holds, receive).await;
+                    assert_eq!(
+                        (outcome.leader_fired, outcome.follower_fired),
+                        (1, 1),
+                        "seal records {recorded}, {receive}"
+                    );
+                    assert_eq!(outcome.refusal, None, "seal records {recorded}, {receive}");
+                    assert!(outcome.same_root, "seal records {recorded}, {receive}");
+                }
+            }
+            let outcome = play_then_replay_of(true, recorded, does_not_hold, receive).await;
+            assert_eq!(
+                (outcome.leader_fired, outcome.follower_fired),
+                (0, 0),
+                "seal records {recorded}, {receive}"
+            );
+            assert_eq!(outcome.refusal, None, "seal records {recorded}, {receive}");
+            assert!(outcome.same_root, "seal records {recorded}, {receive}");
+            let outcome = play_then_replay_of(false, recorded, does_not_hold, receive).await;
+            assert_eq!(outcome.follower_fired, 0, "seal records {recorded}, {receive}");
+            let refusal = outcome.refusal.expect("replay refuses the log");
+            assert!(
+                refusal.contains("UnusedCommEvent"),
+                "seal records {recorded}, {receive}: {refusal}"
+            );
+            assert!(!outcome.same_root, "seal records {recorded}, {receive}");
+        }
+    }
+}

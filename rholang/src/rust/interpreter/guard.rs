@@ -5,8 +5,8 @@ use models::rhoapi::{
 };
 use prost::Message;
 use rho_pure_eval::{
-    Collections, Env as PureEnv, EvalError, Meter, Operated, Operation, Order, Ordered, Stopped,
-    Work,
+    Collections, Env as PureEnv, EvalError, Matched, Meter, Operated, Operation, Order, Ordered,
+    Stopped, Work,
 };
 use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardVerdict, GuardWork};
 
@@ -290,47 +290,82 @@ impl Meter for Schedule {
             return Ok(Operated::NotProvided);
         }
         let mut stopped = false;
-        let value = operation::operate(
-            operator_of(operation),
-            left.clone(),
-            right.clone(),
-            |cost| {
-                let next = self.spent.saturating_add(cost.value);
-                if next > self.budget {
-                    stopped = true;
-                    return Err(InterpreterError::OutOfPhlogistonsError);
-                }
-                self.spent = next;
-                Ok(())
-            },
-        );
-        let operator = operator_of(operation);
+        let (spent, budget) = (&mut self.spent, self.budget);
+        let value = by_the_reducer(operation, left, right, |cost| {
+            let next = spent.saturating_add(cost.value);
+            if next > budget {
+                stopped = true;
+                return Err(InterpreterError::OutOfPhlogistonsError);
+            }
+            *spent = next;
+            Ok(())
+        });
         match value {
             _ if stopped => Err(Stopped),
-            Ok(_) if operation::wraps(operator, left, right) => Ok(Operated::NotDefined),
-            Ok(by_reducer) => Ok(value_of(by_reducer)),
-            Err(_) => Ok(Operated::NotDefined),
+            Ok(_) if wraps(operation, left, right) => Ok(Operated::NotDefined),
+            Ok(Expr {
+                expr_instance: Some(instance),
+            }) => Ok(Operated::Value(instance)),
+            _ => Ok(Operated::NotDefined),
+        }
+    }
+
+    fn matched(&mut self, target: &Par, pattern: &Par) -> Result<Matched, Stopped> {
+        if self.collections == Collections::PassThrough {
+            return Ok(Matched::NotProvided);
+        }
+        let available = (self.budget - self.spent).max(0) as usize;
+        let matched = operation::matched(target, pattern.clone(), available);
+        self.spent = self
+            .spent
+            .saturating_add(operation::match_cost(matched.steps).value);
+        if !matched.holds && matched.exhausted {
+            return Err(Stopped);
+        }
+        Ok(Matched::Holds(matched.holds))
+    }
+}
+
+fn wraps(operation: Operation, left: &ExprInstance, right: &ExprInstance) -> bool {
+    operator_of(operation).is_some_and(|operator| operation::wraps(operator, left, right))
+}
+
+fn by_the_reducer<F>(
+    operation: Operation,
+    left: &ExprInstance,
+    right: &ExprInstance,
+    mut charge: F,
+) -> Result<Expr, InterpreterError>
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
+    let (left, right) = (left.clone(), right.clone());
+    match operation {
+        Operation::Difference => operation::difference(left, right, charge),
+        Operation::Interpolation => operation::interpolated(left, right, charge),
+        _ => {
+            let operator = operator_of(operation).ok_or_else(|| {
+                InterpreterError::BugFoundError("an operation with no operator".to_string())
+            })?;
+            match operation::operate(operator, left, right, &mut charge)? {
+                operation::Operated::Value(value) => Ok(value),
+                operation::Operated::ByMethod(left, right) => {
+                    operation::on_collections(operator, left, right, charge)
+                }
+            }
         }
     }
 }
 
-fn value_of(by_reducer: operation::Operated) -> Operated {
-    match by_reducer {
-        operation::Operated::Value(Expr {
-            expr_instance: Some(instance),
-        }) => Operated::Value(instance),
-        _ => Operated::NotDefined,
-    }
-}
-
-fn operator_of(operation: Operation) -> Operator {
+fn operator_of(operation: Operation) -> Option<Operator> {
     match operation {
-        Operation::Sum => Operator::Plus,
-        Operation::Subtraction => Operator::Minus,
-        Operation::Multiplication => Operator::Mult,
-        Operation::Division => Operator::Div,
-        Operation::Modulo => Operator::Mod,
-        Operation::Concatenation => Operator::PlusPlus,
+        Operation::Sum => Some(Operator::Plus),
+        Operation::Subtraction => Some(Operator::Minus),
+        Operation::Multiplication => Some(Operator::Mult),
+        Operation::Division => Some(Operator::Div),
+        Operation::Modulo => Some(Operator::Mod),
+        Operation::Concatenation => Some(Operator::PlusPlus),
+        Operation::Difference | Operation::Interpolation => None,
     }
 }
 
@@ -377,12 +412,20 @@ impl Meter for CaseGuard {
         left: &ExprInstance,
         right: &ExprInstance,
     ) -> Result<Operated, Stopped> {
-        let operator = operator_of(operation);
-        if operation::wraps(operator, left, right) {
+        if wraps(operation, left, right) {
             return Ok(Operated::NotDefined);
         }
-        let value = operation::operate(operator, left.clone(), right.clone(), |_| Ok(()));
-        Ok(value.map_or(Operated::NotDefined, value_of))
+        Ok(match by_the_reducer(operation, left, right, |_| Ok(())) {
+            Ok(Expr {
+                expr_instance: Some(instance),
+            }) => Operated::Value(instance),
+            _ => Operated::NotDefined,
+        })
+    }
+
+    fn matched(&mut self, target: &Par, pattern: &Par) -> Result<Matched, Stopped> {
+        let matched = operation::matched(target, pattern.clone(), usize::MAX);
+        Ok(Matched::Holds(matched.holds))
     }
 }
 

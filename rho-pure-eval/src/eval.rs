@@ -13,7 +13,9 @@ use models::rust::sorted_par_map::SortedParMap;
 
 use crate::env::Env;
 use crate::error::EvalError;
-use crate::meter::{Collections, Meter, Operated, Operation, Order, Ordered, Unmetered, Work};
+use crate::meter::{
+    Collections, Matched, Meter, Operated, Operation, Order, Ordered, Unmetered, Work,
+};
 
 /// Evaluates the `exprs` slot of a Par against the given environment.
 ///
@@ -275,12 +277,25 @@ fn eval_expr_to_par(
         ExprInstance::EMethodBody(_) => Err(EvalError::UnsupportedExpression {
             kind: "EMethodBody",
         }),
-        ExprInstance::EMatchesBody(_) => Err(EvalError::UnsupportedExpression {
-            kind: "EMatchesBody",
-        }),
-        ExprInstance::EPercentPercentBody(_) => Err(EvalError::UnsupportedExpression {
-            kind: "EPercentPercentBody",
-        }),
+        ExprInstance::EMatchesBody(models::rhoapi::EMatches { target, pattern }) => {
+            if !meter.concatenates()? {
+                return Err(EvalError::UnsupportedExpression {
+                    kind: "EMatchesBody",
+                });
+            }
+            let value = eval_metered(require_par(target.as_ref())?, env, meter)?;
+            match meter.matched(&value, require_par(pattern.as_ref())?)? {
+                Matched::Holds(holds) => Ok(par_with_instance(ExprInstance::GBool(holds))),
+                Matched::NotDefined | Matched::NotProvided => {
+                    Err(EvalError::UnsupportedExpression {
+                        kind: "EMatchesBody",
+                    })
+                }
+            }
+        }
+        ExprInstance::EPercentPercentBody(models::rhoapi::EPercentPercent { p1, p2 }) => {
+            provided("%%", "EPercentPercentBody", p1, p2, env, meter, Operation::Interpolation)
+        }
         ExprInstance::EPlusPlusBody(models::rhoapi::EPlusPlus { p1, p2 }) => {
             if !meter.concatenates()? {
                 return Err(EvalError::UnsupportedExpression {
@@ -296,9 +311,9 @@ fn eval_expr_to_par(
                 }
             }
         }
-        ExprInstance::EMinusMinusBody(_) => Err(EvalError::UnsupportedExpression {
-            kind: "EMinusMinusBody",
-        }),
+        ExprInstance::EMinusMinusBody(models::rhoapi::EMinusMinus { p1, p2 }) => {
+            provided("--", "EMinusMinusBody", p1, p2, env, meter, Operation::Difference)
+        }
         ExprInstance::EPathmapBody(_) => Err(EvalError::UnsupportedExpression {
             kind: "EPathmapBody",
         }),
@@ -374,6 +389,21 @@ fn expr_variable_references(expr: &Expr, collections: Collections) -> usize {
             if collections == Collections::Evaluate =>
         {
             operand(p1) + operand(p2)
+        }
+        Some(ExprInstance::EMinusMinusBody(models::rhoapi::EMinusMinus { p1, p2 }))
+            if collections == Collections::Evaluate =>
+        {
+            operand(p1) + operand(p2)
+        }
+        Some(ExprInstance::EPercentPercentBody(models::rhoapi::EPercentPercent { p1, p2 }))
+            if collections == Collections::Evaluate =>
+        {
+            operand(p1) + operand(p2)
+        }
+        Some(ExprInstance::EMatchesBody(models::rhoapi::EMatches { target, .. }))
+            if collections == Collections::Evaluate =>
+        {
+            operand(target)
         }
         Some(ExprInstance::EListBody(list)) => list.ps.iter().map(within).sum(),
         Some(ExprInstance::ETupleBody(tuple)) => tuple.ps.iter().map(within).sum(),
@@ -574,6 +604,26 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+fn provided(
+    op: &'static str,
+    kind: &'static str,
+    p1: &Option<Par>,
+    p2: &Option<Par>,
+    env: &Env<Par>,
+    meter: &mut dyn Meter,
+    operation: Operation,
+) -> Result<Par, EvalError> {
+    if !meter.concatenates()? {
+        return Err(EvalError::UnsupportedExpression { kind });
+    }
+    let v1 = single_expr_instance(&eval_metered(require_par(p1.as_ref())?, env, meter)?)?;
+    let v2 = single_expr_instance(&eval_metered(require_par(p2.as_ref())?, env, meter)?)?;
+    match meter.operated(operation, &v1, &v2)? {
+        Operated::Value(value) => Ok(par_with_instance(value)),
+        Operated::NotDefined | Operated::NotProvided => Err(operator_mismatch_binary(op, &v1, &v2)),
+    }
+}
+
 fn arithmetic<F>(
     op: &'static str,
     p1: Option<&Par>,

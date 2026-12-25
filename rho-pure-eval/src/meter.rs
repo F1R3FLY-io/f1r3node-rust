@@ -43,11 +43,20 @@ pub enum Operation {
     Division,
     Modulo,
     Concatenation,
+    Difference,
+    Interpolation,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Operated {
     Value(ExprInstance),
+    NotDefined,
+    NotProvided,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Matched {
+    Holds(bool),
     NotDefined,
     NotProvided,
 }
@@ -80,6 +89,10 @@ pub trait Meter {
     }
 
     fn refuses_not_a_number(&self) -> bool { false }
+
+    fn matched(&mut self, _target: &Par, _pattern: &Par) -> Result<Matched, Stopped> {
+        Ok(Matched::NotProvided)
+    }
 
     fn operated(
         &mut self,

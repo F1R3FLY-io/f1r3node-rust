@@ -913,14 +913,42 @@ async fn a_guard_concatenates_lists_strings_and_byte_arrays_and_nothing_else() {
         ("\"cd\", [1], 0", "(a ++ b) == (a ++ b) or true", false, 42),
         ("1, 2, 0", "(a ++ b) == (a ++ b) or true", false, 32),
         ("(1, 2), (3, 4), 0", "(a ++ b) == (a ++ b) or true", false, 72),
-        ("Set(1), Set(2), Set(1, 2)", "(a ++ b) == r", false, 52),
-        ("{1: 2}, {3: 4}, {1: 2, 3: 4}", "(a ++ b) == r", false, 72),
-        ("Set(1), 2, Set(1, 2)", "(a + b) == r", false, 32),
-        ("Set(1, 2), 2, Set(1)", "(a - b) == r", false, 42),
-        ("{1: 2, 3: 4}, 3, {1: 2}", "(a - b) == r", false, 63),
-        ("Set(1, 2), Set(2), Set(1)", "(a -- b) == r", false, 0),
-        ("\"${x}\", {\"x\": 1}, \"1\"", "(a %% b) == r", false, 0),
     ] {
+        let mut pair = Pair::new().await;
+        let done = operated(&mut pair, send, guard, 2).await;
+        assert_eq!(done.fired, fires, "{send}, {guard}");
+        assert_eq!(done.charge, charge, "{send}, {guard}");
+    }
+}
+
+const ON_COLLECTIONS: [(&str, &str, bool, i64); 22] = [
+    ("Set(1), 2, Set(1, 2)", "(a + b) == r", true, 127),
+    ("Set(1), 3, Set(1, 2)", "(a + b) == r", false, 127),
+    ("Set(1, 2), 2, Set(1)", "(a - b) == r", true, 109),
+    ("Set(1, 2), 1, Set(1)", "(a - b) == r", false, 109),
+    ("{1: 2, 3: 4}, 3, {1: 2}", "(a - b) == r", true, 164),
+    ("{1: 2, 3: 4}, 1, {1: 2}", "(a - b) == r", false, 164),
+    ("Set(1), Set(2), Set(1, 2)", "(a ++ b) == r", true, 137),
+    ("Set(1), Set(3), Set(1, 2)", "(a ++ b) == r", false, 137),
+    ("{1: 2}, {3: 4}, {1: 2, 3: 4}", "(a ++ b) == r", true, 226),
+    ("{1: 2}, {3: 5}, {1: 2, 3: 4}", "(a ++ b) == r", false, 226),
+    ("Set(1, 2), Set(2), Set(1)", "(a -- b) == r", true, 129),
+    ("Set(1, 2), Set(1), Set(1)", "(a -- b) == r", false, 129),
+    ("[1], Set(1), Set()", "(a -- b) == r or true", false, 62),
+    ("Set(1), [1], Set()", "(a -- b) == r or true", false, 62),
+    ("\"${x}\", {\"x\": 1}, \"1\"", "(a %% b) == r", true, 92),
+    ("\"${x}\", {\"x\": 2}, \"1\"", "(a %% b) == r", false, 92),
+    ("\"${x}\", {\"x\": [1]}, \"1\"", "(a %% b) == r or true", false, 72),
+    ("\"${x}\", [1], \"1\"", "(a %% b) == r or true", false, 52),
+    ("[1, 2], 0, 0", "a matches [_, _]", true, 45),
+    ("[1, 2, 3], 0, 0", "a matches [_, _]", false, 55),
+    ("5, 0, 0", "a matches 5", true, 21),
+    ("1, 0, 0", "a matches _", true, 22),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guard_computes_the_builtin_operators_on_collections_and_matches() {
+    for (send, guard, fires, charge) in ON_COLLECTIONS {
         let mut pair = Pair::new().await;
         let done = operated(&mut pair, send, guard, 2).await;
         assert_eq!(done.fired, fires, "{send}, {guard}");
@@ -965,7 +993,11 @@ async fn the_guard_of_a_match_case_concatenates_and_an_error_stops_it() {
         ("\"ab\", \"cd\", \"abcd\"", "(a ++ b) == r", true),
         ("\"ab\", \"cd\", \"abcX\"", "(a ++ b) == r", false),
         ("[1], \"cd\", 0", "(a ++ b) == (a ++ b) or true", false),
-        ("Set(1), Set(2), Set(1, 2)", "(a ++ b) == r", false),
+        ("Set(1), Set(2), Set(1, 2)", "(a ++ b) == r", true),
+        ("Set(1), Set(3), Set(1, 2)", "(a ++ b) == r", false),
+        ("Set(1, 2), Set(2), Set(1)", "(a -- b) == r", true),
+        ("[1, 2], 0, 0", "a matches [_, _]", true),
+        ("[1, 2, 3], 0, 0", "a matches [_, _]", false),
         ("1.25p2, 1.5p1, 0", "(a + b) == (a + b) or true", false),
         ("7, 0, 0", "(a / b) == a or true", false),
         ("3, 5i32, 0", "(a + b) == (a + b) or true", false),
