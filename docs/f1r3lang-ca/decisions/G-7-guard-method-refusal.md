@@ -152,3 +152,5 @@ folds, or stays refused, is not decided here.
 - Every `.rho` and `.rhox` file of the repository (211): none refused by
   these rules.
 - P's acceptance suite as above: the same 98 pass and the same 8 fail.
+- The whole rholang suite with `f1r3lang-ddl` at `f242e15d`: 3,128 pass,
+  1 fail, 72 ignored. The failure is the same test of Q's as before.
