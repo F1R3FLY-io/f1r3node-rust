@@ -1021,31 +1021,41 @@ async fn a_receive_that_reaches_back_costs_each_deploy_what_its_twin_costs() {
     assert_eq!(seen[0], seen[1]);
 }
 
+const ORDINARY: [&str; 6] = ["_", "5", "[..._]", "\"text\"", "x", "[1, 2]"];
+
+async fn both_modes(receipt: &str, sends: &str) -> [Vec<String>; 2] {
+    let (off, _) = case(receipt, sends).await;
+    let mut pair = Pair::installed().await;
+    let played = pair
+        .attempt(
+            &format!("new s : W, t : W, u : W in {{ {receipt} | {sends} }}"),
+            2,
+            &[],
+        )
+        .await;
+    [off, played.errors]
+}
+
+fn compiled(errors: &[String]) -> bool {
+    errors
+        .iter()
+        .all(|error| !error.starts_with("Theory error") && !error.starts_with("Sort error"))
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_ordinary_pattern_on_a_term_variable_of_an_earlier_receive_compiles_and_does_not_hold() {
+async fn a_matches_with_an_ordinary_pattern_compiles_wherever_its_subject_is_bound() {
     let sends = "s!(W:E`a`) | t!(W:E`a`)";
-    for pattern in ["_", "5", "[..._]"] {
+    for pattern in ORDINARY {
         for receipt in [
+            format!("for ({C} <- s where c matches {pattern}) {FIRE}"),
+            format!("for ({C} <- s & {D} <- t where c matches {pattern}) {FIRE}"),
             format!("for ({C} <- s ; {D} <- t where c matches {pattern}) {FIRE}"),
+            format!("for ({C} <- s ; {D} <- t where d matches {pattern}) {FIRE}"),
             format!("for ({C} <- s) {{ for ({D} <- t where c matches {pattern}) {FIRE} }}"),
         ] {
-            let off = case(&receipt, sends).await;
-            let mut pair = Pair::installed().await;
-            let played = pair
-                .attempt(
-                    &format!("new s : W, t : W, u : W in {{ {receipt} | {sends} }}"),
-                    2,
-                    &[],
-                )
-                .await;
-            let on = (played.errors, pair.fired().await);
-            for (errors, fired) in [off, on] {
-                assert_eq!(fired, 0, "{receipt}");
-                assert!(
-                    errors.iter().all(|error| !error.starts_with("Theory error")),
-                    "{receipt}: {errors:?}"
-                );
-                if pattern != "_" {
+            for errors in both_modes(&receipt, sends).await {
+                assert!(compiled(&errors), "{receipt}: {errors:?}");
+                if !["_", "x"].contains(&pattern) {
                     assert_eq!(errors, Vec::<String>::new(), "{receipt}");
                 }
             }
@@ -1053,18 +1063,30 @@ async fn an_ordinary_pattern_on_a_term_variable_of_an_earlier_receive_compiles_a
     }
 }
 
-#[tokio::test]
-async fn an_ordinary_pattern_on_a_term_variable_of_the_same_receive_is_refused_as_before() {
-    for pattern in ["_", "5", "[..._]"] {
-        let receipt = format!("for ({C} <- s where c matches {pattern}) {FIRE}");
-        let (errors, fired) = case(&receipt, "s!(W:E`a`)").await;
-        assert_eq!(fired, 0, "{receipt}");
-        assert_eq!(errors.len(), 1, "{receipt}: {errors:?}");
-        assert!(
-            errors[0].starts_with(
-                "Theory error: where-condition: not a condition: a condition is `true`, a template, a modality,"
-            ),
-            "{receipt}: {errors:?}"
-        );
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn not_a_condition_is_still_the_text_for_a_condition_with_a_part_that_is_none() {
+    let sends = "s!(W:E`a`) | t!(W:E`a`)";
+    for pattern in [
+        "(not (1 + 1))",
+        "(W:E`a` and 5)",
+        "(true or [1])",
+        "(5 implies W:E`a`)",
+        "(W:E`w(${_ : 5})`)",
+    ] {
+        for receipt in [
+            format!("for ({C} <- s where c matches {pattern}) {FIRE}"),
+            format!("for ({C} <- s & {D} <- t where c matches {pattern}) {FIRE}"),
+            format!("for ({C} <- s ; {D} <- t where d matches {pattern}) {FIRE}"),
+        ] {
+            let (errors, fired) = case(&receipt, sends).await;
+            assert_eq!(fired, 0, "{receipt}");
+            assert_eq!(errors.len(), 1, "{receipt}: {errors:?}");
+            assert!(
+                errors[0].starts_with(
+                    "Theory error: where-condition: not a condition: a condition is `true`, a template, a modality,"
+                ),
+                "{receipt}: {errors:?}"
+            );
+        }
     }
 }

@@ -197,13 +197,34 @@ fn subject_of<'a>(guard: &AnnProc<'a>) -> Option<&'a str> {
     }
 }
 
+fn of_the_where_surface(pattern: &AnnProc<'_>) -> bool {
+    matches!(
+        pattern.proc,
+        Proc::ForeignTerm(_)
+            | Proc::Modality(_)
+            | Proc::BoolLiteral(true)
+            | Proc::UnaryExp {
+                op: UnaryExpOp::Not,
+                ..
+            }
+            | Proc::BinaryExp {
+                op: BinaryExpOp::And | BinaryExpOp::Or | BinaryExpOp::Implies,
+                ..
+            }
+    )
+}
+
 fn holds_a_condition(proc: &AnnProc<'_>, variables: &[TermVariable]) -> bool {
     match proc.proc {
         Proc::Modality(_) => true,
         Proc::BinaryExp {
             op: BinaryExpOp::Matches,
+            right,
             ..
-        } => subject_of(proc).is_some_and(|name| variables.iter().any(|v| v.name == name)),
+        } => {
+            of_the_where_surface(right)
+                && subject_of(proc).is_some_and(|name| variables.iter().any(|v| v.name == name))
+        }
         Proc::BinaryExp {
             op: BinaryExpOp::And | BinaryExpOp::Or | BinaryExpOp::Implies,
             left,
