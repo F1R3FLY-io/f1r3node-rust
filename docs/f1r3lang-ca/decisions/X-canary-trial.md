@@ -79,10 +79,15 @@ applied on the branch and is not a proposal for the charge sites.
    read `settlement.debits` and wallet balances as `u64` and compare them
    with the guard's charge. Canary made both `RevAmount`. Six sites.
 6. **Test harnesses that fund a meter** (ours): `Funding::limit` now
-   returns `RevAmount`. Seventeen sites in eleven files, among them
-   `f1r3lang_where_e2e`, `guard_comparison_spec`,
-   `expression_guard_fixed_point_spec`, `where_guard_spelled_leaf_spec`,
-   `guard_arrival_spec`, `guard_replay_spec`.
+   returns `RevAmount`, and `deposit` and `hold` take it. The compiler
+   named ten sites in six files with the feature off (`guard.rs`'s own
+   tests, `elaboration_unwind_spec`, `guard_arrival_spec`,
+   `guard_replay_spec`, `sealed_comm_admission_spec`,
+   `sealed_continuation_spec`) and one each in four more with it on
+   (`f1r3lang_where_e2e`, `guard_comparison_spec`,
+   `expression_guard_fixed_point_spec`, `where_guard_spelled_leaf_spec`).
+   A check stops at a file's first errors, so there may be more: there are
+   21 definitions of `fn limit` outside the accounting directory.
 
 No refusal text is involved in any of these.
 
