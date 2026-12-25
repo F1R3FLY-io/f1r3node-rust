@@ -18,12 +18,28 @@ ruby -ryaml -e '
   File.write(ARGV[3], finalizer)
   File.write(ARGV[5], status)
   jobs = doc.fetch("jobs")
+  capacity = jobs.fetch("soak").fetch("steps").find { |item| item["id"] == "capacity" }
+  File.write(ARGV[7], capacity.fetch("run"))
   verdict = jobs.fetch("soak").fetch("steps").find { |item| item["id"] == "verdict" }
   File.write(ARGV[6], verdict.fetch("run").sub("/tmp/merge-recovery-soak/report/", "./"))
   puts %w[retry_within_window capture_diagnostics].map { |job| jobs.fetch(job).fetch("if") }.join(", ")
 ' "$ROOT/.github/workflows/merge-recovery-soak.yml" "$TMP/gate.sh" \
   "$TMP/pending.sh" "$TMP/finalizer.sh" \
-  "$ROOT/.github/workflows/soak-preflight-status.yml" "$TMP/status.sh" "$TMP/verdict.sh" >"$TMP/recovery.if"
+  "$ROOT/.github/workflows/soak-preflight-status.yml" "$TMP/status.sh" "$TMP/verdict.sh" "$TMP/capacity.sh" >"$TMP/recovery.if"
+
+(
+	cd "$TMP"
+	mkdir -p system-integration bin
+	printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$@"' 'exit 42' >bin/poetry
+	chmod +x bin/poetry
+	export BUDGET_SECONDS=216000 CAPACITY_OUT="$TMP/capacity.jsonl" GITHUB_OUTPUT="$TMP/capacity.out"
+	export SOAK_RSS_CEILING_MB=41001 SOAK_HOST_FREE_FLOOR_MB=8102
+	status=0
+	PATH="$TMP/bin:$PATH" bash -euo pipefail capacity.sh >capacity.args || status=$?
+	test "$status" -eq 42
+	grep -Fxq -- '--rss-ceiling-mb=41001' capacity.args
+	grep -Fxq -- '--host-free-floor-mb=8102' capacity.args
+)
 
 (
 	cd "$TMP"

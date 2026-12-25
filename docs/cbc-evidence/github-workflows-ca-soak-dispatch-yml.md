@@ -7,7 +7,7 @@
 {
   "artifact": {
     "path": ".github/workflows/ca-soak-dispatch.yml",
-    "commit": "a809a88cac4019d50294db52b7c8684a577eed35",
+    "commit": "431874d318b1290e3ef37366f656e10324568924",
     "commit_is_base": true,
     "working_tree": true
   },
@@ -17,14 +17,14 @@
   "scope": "optional-item-and-release-soak-controls",
   "evidence": {
     "kind": "bounded-script-tests",
-    "ref": "docs/cbc-evidence/formal/soak-release-gate-20261225.json"
+    "ref": "docs/cbc-evidence/formal/soak-release-gate-20261225-431874d318.json"
   },
   "soak": "pending",
   "waiver": null,
-  "verified_at": "2026-12-25T18:21:36Z",
+  "verified_at": "2026-12-25T19:25:50Z",
   "claim_id": "CLAIM-SOAK-RELEASE-GATE-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "979f66ee-cce9-43e8-b825-fbf429f81d31",
+  "verification_id": "9e890b54-d965-4d87-a29b-918a9ffb9a8c",
   "inputs": {
     "artifact": ".github/workflows/ca-soak-dispatch.yml",
     "source_sha256": "6d05acdd7ded17690e0d7e1e9f575628a6f8a24106ff01c945582d748362742c",
@@ -34,7 +34,7 @@
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/formal/soak-release-gate-20261225.json": "aae7d9c45b398f16420639b788181d5b79fc1dbbced6ef6cbfb204f0dd883f94"
+    "docs/cbc-evidence/formal/soak-release-gate-20261225-431874d318.json": "2dca60f71d7a2abb727f4f66f0c1cc12904b8f54f8042948bcce47f3a2ea58f0"
   }
 }
 ```
