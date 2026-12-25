@@ -76,7 +76,7 @@ the guard is normalized:
 | lambda | `Proc::Lambda { params, body }` | `where (y) => y` | refused |
 | application | `Proc::App { fun, args }` | `where x(1)` | refused |
 | Pi type | `Proc::Pi { params, codomain }` | `where Int -> Bool` | refused |
-| path map | `Proc::Collection(Collection::PathMap { elements, remainder })` | `where {| 1 |} == x` | compiles, does not hold |
+| path map | `Proc::Collection(Collection::PathMap { elements, remainder })` | `where {| 1 |} == x` | refused (25 December) |
 | zipper | none | `where x.readZipper() == y` | refused, as the method |
 
 A zipper has no syntax of its own. A program gets one only from a method
@@ -85,13 +85,42 @@ of a path map (`readZipper`, `writeZipper`, `readZipperAt`,
 that is refused by name. A zipper that arrives in a datum and is only
 compared (`where x == y`) has nothing in the guard's text to refuse.
 
+## A path map (25 December)
+
+Meredith, 25 December: a path map written in a guard is refused, with no
+version indicator, since it is left out by design:
+"a guard cannot hold a path map; test it in the body". The same text for
+a receive and for a case, and the same reach as the other refusals. It is
+the same walk: a path map literal anywhere in the guard is the node
+`Collection::PathMap`. A path map that arrives in a datum and is only
+compared (`where x == y`) is not in the guard's text and is not refused;
+nor is one in a pattern, in the body or in a send. Nothing is built for
+zippers.
+
+## Every text a guard can now be refused with by this check
+
+1. "a guard cannot evaluate the method `NAME`; test it in the body, or
+   match the shape in the receive pattern" (a receive)
+2. "a guard cannot evaluate the method `NAME`; test it in the case's body,
+   or match the shape in the case's pattern" (a match case)
+3. "In LANGUAGE, a guard cannot evaluate a lambda; test it in the body"
+4. "In LANGUAGE, a guard cannot evaluate an application; test it in the
+   body"
+5. "In LANGUAGE, a guard cannot evaluate a Pi type; test it in the body"
+6. "a guard cannot hold a path map; test it in the body"
+
+NAME is the method as written. LANGUAGE is the constant
+`language::NAME_AND_VERSION`. Each text is shown after
+"Normalizer error: ". Texts 3 to 6 are the same for a receive and a case.
+The guard of a typed receive has, besides these, the two texts of the kind
+check on a comparison (TD-47 and TD-49, in `where_check.rs`), which were
+there before this branch.
+
 ## What is not built, and why
 
-A path map in a guard is not refused: ruled that it does not belong in a
-condition, not yet whether it is refused or with what text. The rholang
-`matches` expression, `%%`, `--` and the cases that depend on a kind are
-not refused either: no text for them is accepted. They compile and do not
-hold.
+Ruled 25 December: no text for the rholang `matches` expression, `%%`,
+`--` or the set and map operators. A guard is to compute them, which is
+Q's work.
 
 ## To escalate
 
@@ -154,3 +183,17 @@ folds, or stays refused, is not decided here.
 - P's acceptance suite as above: the same 98 pass and the same 8 fail.
 - The whole rholang suite with `f1r3lang-ddl` at `f242e15d`: 3,128 pass,
   1 fail, 72 ignored. The failure is the same test of Q's as before.
+
+## Run with the path map (third commit, `30aac75c`)
+
+- `guard_method_refusal_spec`: 19 tests with the feature, 15 without.
+  Five guards with a path map refused on an untyped receive, a match case,
+  each form of receive and a typed receive; a path map that arrives and is
+  compared, in a pattern, in the body or in a send compiles; of a path map
+  and a method the first written is named.
+- Every `.rho` and `.rhox` file of the repository (211): none refused.
+- P's acceptance suite as above: the same 98 pass and the same 8 fail.
+- The whole rholang suite with `f1r3lang-ddl`, run on `30aac75c` with the
+  code of CA-35 (the next commit) in the tree: 3,130 pass, 3 fail, 72
+  ignored. Two of the three were the pins CA-35 moves, since corrected in
+  that commit; the third is the test of Q's.
