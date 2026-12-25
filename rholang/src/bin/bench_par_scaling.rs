@@ -1390,6 +1390,10 @@ async fn one(config: &Config, install_source: Option<&str>, source: &str) -> Mea
     }
 }
 
+#[cfg(feature = "bench-mimalloc")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let config = parse();
     #[cfg(feature = "f1r3lang-ddl")]
