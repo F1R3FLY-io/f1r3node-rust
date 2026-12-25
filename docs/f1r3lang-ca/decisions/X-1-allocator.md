@@ -42,7 +42,7 @@ Nothing in the node is changed.
 Debug build with `bench-mimalloc`: the `--counts` rows of none x number,
 behavioral x monoid3 and none x regex on distinct channels at 64 COMMs are
 equal to M-base's, the two hashes included. The binary with the feature
-holds `mi_malloc` and `mi_free`; the binary without holds neither.
+holds the symbols of mimalloc (`mi_malloc`, `mi_free`); the binary without holds none.
 
 ## To run
 
