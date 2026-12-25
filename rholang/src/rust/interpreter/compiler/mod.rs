@@ -5,6 +5,7 @@ pub mod compiler;
 pub mod exports;
 pub mod free_context;
 pub mod free_map;
+pub mod guard_check;
 pub mod id_context;
 pub mod normalize;
 pub mod normalizer;
