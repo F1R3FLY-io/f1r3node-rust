@@ -106,8 +106,6 @@ proptest = { workspace = true }
 rand = { workspace = true }
 
 [features]
-# Measuring branch only: mimalloc as the global allocator of the bench_par_scaling binary,
-# to compare its counts with the system allocator. Off by default.
 bench-mimalloc = ["dep:mimalloc"]
 # f1r3lang DDL parser and elaborator (Module/Theory declarations), the installed-language
 # table, the runtime parser backend and the reflection of a parsed term to a Par, all from
