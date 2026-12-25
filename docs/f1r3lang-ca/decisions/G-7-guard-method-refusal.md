@@ -122,16 +122,15 @@ Ruled 25 December: no text for the rholang `matches` expression, `%%`,
 `--` or the set and map operators. A guard is to compute them, which is
 Q's work.
 
-## To escalate
+## The byte array constant: ruled, closed
 
-`"ab".hexToBytes()` is how rholang writes a byte array. A guard that
-compares with one, `x == "ab".hexToBytes()`, is now refused, so a guard
-cannot compare a byte array with a constant, only with another variable.
-P's acceptance test `cmp_bytearray` writes this guard. Before this branch
-it compiled and did not hold (the test failed at "holds"); now it is
-refused at compile (the test fails at "play errors"). Whether
-`hexToBytes` of a string literal in a guard is a constant the compiler
-folds, or stays refused, is not decided here.
+Meredith, 24 December: `"ab".hexToBytes()` in a guard is refused with the
+other method calls, as built. Nothing is folded. The constant is bound
+outside the receive:
+`match "ab".hexToBytes() { k => for (@x <- ch where x == k) { P } }`.
+Q has that passing on both paths. P's `cmp_bytearray` and Q's
+`td_52_today_...` wrote the constant in the guard; they are P's and Q's to
+rewrite.
 
 ## Pinned
 
