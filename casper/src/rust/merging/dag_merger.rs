@@ -1,6 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/merging/DagMerger.scala
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
@@ -537,8 +537,8 @@ impl<'a> RejectedAncestry<'a> {
         }
         self.remaining = self.remaining.checked_sub(1)?;
         let mut seen = HashSet::from([candidate.clone()]);
-        let mut pending = vec![candidate.clone()];
-        while let Some(current) = pending.pop() {
+        let mut pending = VecDeque::from([candidate.clone()]);
+        while let Some(current) = pending.pop_front() {
             if self.dag.block_number_unsafe(&current).ok()? <= floor {
                 continue;
             }
@@ -549,7 +549,7 @@ impl<'a> RejectedAncestry<'a> {
                     return Some(false);
                 }
                 if !self.clear.contains(&parent) && seen.insert(parent.clone()) {
-                    pending.push(parent);
+                    pending.push_back(parent);
                 }
             }
         }
@@ -2482,6 +2482,51 @@ mod tests {
                     );
                 }
                 assert_eq!(ancestry.clear.contains(&hash(6)), added == 7);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_ancestry_keeps_shallow_matches_cheap_after_a_miss() {
+        let rejected = HashSet::from([hash(1), hash(2)]);
+        let mut targets = rejected.iter();
+        let high = targets.next().unwrap()[0];
+        let low = targets.next().unwrap()[0];
+        let short_link = [high];
+        for depth in [99_u8, 32, 4] {
+            let height = i64::from(depth);
+            let tip = 5 + depth;
+            let links: Vec<_> = (6..tip).map(|id| [id]).collect();
+            for parents in [[5, tip], [tip, 5]] {
+                let mut rows: Vec<(u8, i64, &[u8])> = vec![
+                    (high, height - 1, &[]),
+                    (low, 1, &[]),
+                    (3, 1, &[]),
+                    (4, height + 1, &parents),
+                    (5, height, &short_link),
+                    (6, 1, &[]),
+                ];
+                for (level, parent) in (2..=height).zip(&links) {
+                    rows.push((parent[0] + 1, level, parent));
+                }
+                let dag = ancestry_dag(&rows).await;
+                let reads = || dag.block_metadata_index.read().read_count_for_tests();
+                let mut ancestry = RejectedAncestry::new(&dag, &rejected);
+                assert_eq!(ancestry.has_strict_ancestor(&hash(3)), Ok(false));
+                assert_eq!(ancestry.min_height, Some(1));
+
+                let before = reads();
+                let expected = pairwise(&dag, &rejected, &hash(4));
+                let ordered_reads = reads() - before;
+                assert_eq!(expected, Ok(true));
+                let before = reads();
+                assert_eq!(ancestry.has_strict_ancestor(&hash(4)), expected);
+                let batch_reads = reads() - before;
+                assert!(
+                    (1..=8).contains(&ordered_reads) && batch_reads <= ordered_reads + 6,
+                    "depth {depth}, parents {parents:?}, ordered {ordered_reads}, batch {batch_reads}"
+                );
+                assert!(!ancestry.clear.contains(&hash(4)));
             }
         }
     }
