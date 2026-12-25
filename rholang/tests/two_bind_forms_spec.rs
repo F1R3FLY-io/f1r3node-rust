@@ -1020,3 +1020,25 @@ async fn a_receive_that_reaches_back_costs_each_deploy_what_its_twin_costs() {
     println!("PHLO by deploy, the twin {:?}, reaching back {:?}", seen[0], seen[1]);
     assert_eq!(seen[0], seen[1]);
 }
+
+#[tokio::test]
+async fn an_ordinary_pattern_on_a_term_variable_is_refused_wherever_the_variable_is_bound() {
+    let sends = "s!(W:E`a`) | t!(W:E`a`)";
+    for pattern in ["_", "5", "[..._]"] {
+        for receipt in [
+            format!("for ({C} <- s where c matches {pattern}) {FIRE}"),
+            format!("for ({C} <- s ; {D} <- t where c matches {pattern}) {FIRE}"),
+            format!("for ({C} <- s) {{ for ({D} <- t where c matches {pattern}) {FIRE} }}"),
+        ] {
+            let (errors, fired) = case(&receipt, sends).await;
+            assert_eq!(fired, 0, "{receipt}");
+            assert_eq!(errors.len(), 1, "{receipt}: {errors:?}");
+            assert!(
+                errors[0].starts_with(
+                    "Theory error: where-condition: not a condition: a condition is `true`, a template, a modality,"
+                ),
+                "{receipt}: {errors:?}"
+            );
+        }
+    }
+}
