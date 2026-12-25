@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use shared::rust::lock_probe::{timed_lock, Site};
 
 use super::rev_stack::seal::SealRecord;
+use super::shards;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommTally {
@@ -19,11 +20,15 @@ struct LedgerState {
     tally: CommTally,
     surfaces: BTreeMap<Option<Surface>, u64>,
     work: BTreeMap<Option<Surface>, i64>,
-    // Work counted against a record, keyed by the address of the record's
-    // shared surface. Each entry holds that surface, so an address is never
-    // reused while it is a key. Folded into `work` when the tally is taken.
-    work_of: HashMap<usize, (Arc<Surface>, i64)>,
-    work_unsealed: i64,
+}
+
+// Work counted against a record, keyed by the address of the record's
+// shared surface. Each entry holds that surface, so an address is never
+// reused while it is a key. Folded into `work` when the tally is taken.
+#[derive(Debug, Default)]
+struct WorkOf {
+    by_record: HashMap<usize, (Arc<Surface>, i64)>,
+    unsealed: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -47,9 +52,38 @@ pub fn comm_cells<'a>(
         .collect()
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct CommLedger {
     state: Arc<Mutex<LedgerState>>,
+    work_of: Arc<[shards::Padded<Mutex<WorkOf>>]>,
+}
+
+impl Default for CommLedger {
+    fn default() -> Self {
+        Self {
+            state: Arc::default(),
+            work_of: Arc::from(shards::each()),
+        }
+    }
+}
+
+fn sum(left: i64, right: i64) -> i64 {
+    let checked = left.checked_add(right);
+    debug_assert!(
+        checked.is_some(),
+        "a sum of the ledger passed the range of i64: {left} and {right}"
+    );
+    checked.unwrap_or_else(|| left.saturating_add(right))
+}
+
+fn counted(s: &mut LedgerState) {
+    s.tally.comms = s.tally.comms.saturating_add(1);
+    s.pending += 1;
+    if s.boxcar.is_some_and(|b| s.pending >= b.get()) {
+        let full = s.pending;
+        s.tally.batches.push(full);
+        s.pending = 0;
+    }
 }
 
 impl CommLedger {
@@ -58,20 +92,11 @@ impl CommLedger {
         s.boxcar = boxcar;
     }
 
-    pub fn on_comm(&self) {
-        let mut s = self.lock();
-        s.tally.comms = s.tally.comms.saturating_add(1);
-        s.pending += 1;
-        if s.boxcar.is_some_and(|b| s.pending >= b.get()) {
-            let full = s.pending;
-            s.tally.batches.push(full);
-            s.pending = 0;
-        }
-    }
+    pub fn on_comm(&self) { counted(&mut self.lock()); }
 
     pub fn on_comm_between(&self, surfaces: BTreeSet<Option<Surface>>) {
-        self.on_comm();
         let mut s = self.lock();
+        counted(&mut s);
         for surface in surfaces {
             *s.surfaces.entry(surface).or_insert(0) += 1;
         }
@@ -91,32 +116,50 @@ impl CommLedger {
     /// surface is not copied or compared: the tally is keyed by its address
     /// until it is taken.
     pub fn on_work_of(&self, record: Option<&SealRecord>, phlo: i64) {
-        let mut s = self.lock();
+        let mut s = timed_lock(Site::CommLedger, &self.work_of[shards::slot()].0)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match record {
             Some(record) => {
                 let surface = record.surface();
                 let w = s
-                    .work_of
+                    .by_record
                     .entry(Arc::as_ptr(surface) as usize)
                     .or_insert_with(|| (surface.clone(), 0));
-                w.1 = w.1.saturating_add(phlo);
+                w.1 = sum(w.1, phlo);
             }
-            None => s.work_unsealed = s.work_unsealed.saturating_add(phlo),
+            None => s.unsealed = sum(s.unsealed, phlo),
         }
+    }
+
+    fn lock_work_of(&self) -> Vec<std::sync::MutexGuard<'_, WorkOf>> {
+        self.work_of
+            .iter()
+            .map(|shard| {
+                shard
+                    .0
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+            })
+            .collect()
     }
 
     pub fn take_work(&self) -> BTreeMap<Option<Surface>, u64> {
         let mut s = self.lock();
+        let mut held = self.lock_work_of();
         let mut work = std::mem::take(&mut s.work);
-        for (_, (surface, phlo)) in std::mem::take(&mut s.work_of) {
-            let w = work.entry(Some(surface.as_ref().clone())).or_insert(0);
-            *w = w.saturating_add(phlo);
+        let mut unsealed = 0i64;
+        for shard in held.iter_mut() {
+            for (_, (surface, phlo)) in std::mem::take(&mut shard.by_record) {
+                let w = work.entry(Some(surface.as_ref().clone())).or_insert(0);
+                *w = sum(*w, phlo);
+            }
+            unsealed = sum(unsealed, std::mem::take(&mut shard.unsealed));
         }
-        let unsealed = std::mem::take(&mut s.work_unsealed);
         if unsealed != 0 {
             let w = work.entry(None).or_insert(0);
-            *w = w.saturating_add(unsealed);
+            *w = sum(*w, unsealed);
         }
+        drop(held);
         drop(s);
         work.into_iter()
             .filter_map(|(surface, phlo)| {
@@ -144,8 +187,10 @@ impl CommLedger {
         s.tally = CommTally::default();
         s.surfaces.clear();
         s.work.clear();
-        s.work_of.clear();
-        s.work_unsealed = 0;
+        for shard in self.lock_work_of().iter_mut() {
+            shard.by_record.clear();
+            shard.unsealed = 0;
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, LedgerState> {

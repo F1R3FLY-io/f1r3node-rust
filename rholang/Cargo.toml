@@ -39,6 +39,7 @@ crypto = { path = "../crypto" }
 models = { path = "../models" }
 rho-pure-eval = { path = "../rho-pure-eval" }
 shared = { path = "../shared" }
+arc-swap = { workspace = true }
 rspace_plus_plus = { path = "../rspace++" }
 itertools = { workspace = true }
 serde = { workspace = true }
