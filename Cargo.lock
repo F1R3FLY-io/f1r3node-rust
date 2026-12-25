@@ -5718,6 +5718,7 @@ dependencies = [
  "num-bigint",
  "num-rational",
  "num-traits",
+ "proptest",
  "shared",
 ]
 
