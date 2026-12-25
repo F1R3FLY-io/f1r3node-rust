@@ -229,8 +229,9 @@ Summary block responses omit deploy data, including parameters.
 
 #### `GET /api/block/{hash}/availability`
 
-Use the full 64-character hexadecimal hash. The node returns HTTP 200 with the JSON
-boolean `true` only if it can read and decode the body and the DAG contains the block.
+Only the public HTTP server exposes this route. Use the full 64-character hexadecimal hash.
+The node returns HTTP 200 with the JSON boolean `true` only if it can read and decode
+the body and the DAG contains the block.
 An unfinalized block can pass this check. A finalized block can lose its body to pruning.
 
 The probe skips block information, fault tolerance, transfer enrichment and report replay.
@@ -246,6 +247,7 @@ Failures use the [standard error response](#error-responses).
 | Status | Error | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_hash` | The hash is a prefix, has the wrong length or contains a non-hex character. |
+| 400 | `invalid_path_parameter` | The decoded path parameter contains invalid UTF-8. |
 | 404 | `block_not_found` | The node has neither the body nor DAG metadata for this hash. |
 | 410 | `block_pruned` | The body is missing at or below the prune floor. Query an archive. |
 | 503 | `block_unavailable` | The DAG knows the block above the prune floor. Retry later for the missing body. |
