@@ -63,7 +63,7 @@ pub fn normalize_p_match<'ast>(
         // No syntactic check on the guard's content (see plan §3.8) —
         // bool-ness is enforced at runtime by the matcher in Phase 6.
         if let Some(guard) = guard {
-            crate::rust::interpreter::compiler::guard_check::holds_no_method(
+            crate::rust::interpreter::compiler::guard_check::holds_what_a_guard_evaluates(
                 guard,
                 crate::rust::interpreter::compiler::guard_check::Guarded::Case,
             )?;

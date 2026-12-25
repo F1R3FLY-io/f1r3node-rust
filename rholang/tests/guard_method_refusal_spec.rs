@@ -1,5 +1,6 @@
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::compiler::guard_check::{method_refusal, Guarded};
+use rholang::rust::interpreter::language::NAME_AND_VERSION;
 
 const METHODS: [&str; 55] = [
     "nth",
@@ -182,6 +183,94 @@ fn a_method_in_the_body_or_in_the_data_of_a_send_is_not_a_guard_s() {
     }
 }
 
+fn not_yet(form: &str) -> String {
+    format!(
+        "Normalizer error: In {NAME_AND_VERSION}, a guard cannot evaluate {form}; test it in the \
+         body"
+    )
+}
+
+const NOT_YET: [(&str, &str); 12] = [
+    ("(y) => y", "a lambda"),
+    ("((y) => y) == x", "a lambda"),
+    ("x == 1 and ((y: Int) => y + 1) == x", "a lambda"),
+    ("[(y) => y] == x", "a lambda"),
+    ("x(1)", "an application"),
+    ("x(1) == 2", "an application"),
+    ("not x(1, 2)", "an application"),
+    ("((y) => y)(1) == 1", "an application"),
+    ("Int -> Bool", "a Pi type"),
+    ("x == (Int -> Bool)", "a Pi type"),
+    ("x == ((y: Int) -> Int)", "a Pi type"),
+    ("x + 1 == 2 or (Int -> Int) == x", "a Pi type"),
+];
+
+#[test]
+fn a_lambda_an_application_and_a_pi_type_are_refused_in_the_guard_of_a_receive() {
+    for (guard, form) in NOT_YET {
+        let source = format!("new c in {{ for (@x <- c where {guard}) {{ Nil }} }}");
+        assert_eq!(refusal(&source), not_yet(form), "{guard}");
+    }
+}
+
+#[test]
+fn a_lambda_an_application_and_a_pi_type_are_refused_in_the_guard_of_a_case() {
+    for (guard, form) in NOT_YET {
+        let source = format!("match 1 {{ x where {guard} => Nil _ => Nil }}");
+        assert_eq!(refusal(&source), not_yet(form), "{guard}");
+    }
+}
+
+#[test]
+fn the_three_forms_are_refused_in_the_guard_of_each_form_of_receive() {
+    for (guard, form) in [
+        ("(y) => y", "a lambda"),
+        ("x(1)", "an application"),
+        ("Int -> Bool", "a Pi type"),
+    ] {
+        for source in [
+            format!("new c in {{ for (@x <= c where {guard}) {{ Nil }} }}"),
+            format!("new c in {{ for (@x <<- c where {guard}) {{ Nil }} }}"),
+            format!("new c, d in {{ for (@x <- c & @y <- d where {guard}) {{ Nil }} }}"),
+            format!("new c, d in {{ for (@x <- c ; @y <- d where {guard}) {{ Nil }} }}"),
+            format!("new c, d in {{ for (@x <- c where {guard} ; @y <- d) {{ Nil }} }}"),
+        ] {
+            assert_eq!(refusal(&source), not_yet(form), "{source}");
+        }
+    }
+}
+
+#[test]
+fn the_first_form_written_is_the_one_named() {
+    for (guard, expected) in [
+        (
+            "x.length() == 1 and x(1)",
+            refused_with("length", Guarded::Receive),
+        ),
+        ("x(1) and x.length() == 1", not_yet("an application")),
+        ("((y) => y) == x or x(1)", not_yet("a lambda")),
+        (
+            "(Int -> Bool) == x or ((y) => y) == x",
+            not_yet("a Pi type"),
+        ),
+    ] {
+        let source = format!("new c in {{ for (@x <- c where {guard}) {{ Nil }} }}");
+        assert_eq!(refusal(&source), expected, "{guard}");
+    }
+}
+
+#[test]
+fn the_three_forms_in_the_body_or_in_a_send_are_not_a_guard_s() {
+    for source in [
+        "new c in { for (@x <- c where x == 1) { c!(((y) => y)(x)) } }",
+        "new c in { c!((y) => y) | for (@x <- c) { Nil } }",
+        "new c in { c!(Int -> Bool) | for (@x <- c where x == 1) { Nil } }",
+        "match ((y) => y)(1) { x where x == 1 => Nil _ => Nil }",
+    ] {
+        assert_eq!(refusal(source), "compiles", "{source}");
+    }
+}
+
 #[cfg(feature = "f1r3lang-ddl")]
 mod typed {
     use std::sync::Arc;
@@ -197,7 +286,7 @@ mod typed {
     use rholang::rust::interpreter::f1r3lang_holes::SortOrder;
     use rholang::rust::interpreter::f1r3lang_oslf::{stored_theory_logic, TheoryLogic};
 
-    use super::{refused_with, METHODS};
+    use super::{not_yet, refused_with, METHODS, NOT_YET};
 
     const NUMBERS: &str = r#"
 Theory Numbers() {
@@ -290,6 +379,18 @@ Theory Numbers() {
                     "{guard}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_lambda_an_application_and_a_pi_type_are_refused_in_the_guard_of_a_typed_receive() {
+        for (guard, form) in NOT_YET {
+            let guard = guard.replace('x', "n");
+            let source = format!(
+                "new s : Numbers in {{ for (@Numbers:E`leaf(${{n}})` <- s where {guard}) {{ Nil \
+                 }} }}"
+            );
+            assert_eq!(refusal(&source), not_yet(form), "{guard}");
         }
     }
 

@@ -43,13 +43,55 @@ the order written is named.
 - **Not refused:** arithmetic, `++`, unary minus, comparisons, `and`, `or`,
   `not`, and a method in the body, in a pattern or in a send.
 
+## A lambda, an application and a Pi type (TD-59)
+
+Meredith, 24 December: these three are refused in a guard for now. The
+debt is a static check that the computation is pure and leaks no effect.
+
+- The texts, the same for a receive and for a case:
+  "In f1r3lang 1.4, a guard cannot evaluate a lambda; test it in the body",
+  "... an application; ...", "... a Pi type; ...".
+- **"f1r3lang 1.4" is one constant,**
+  `rholang::rust::interpreter::language::NAME_AND_VERSION`. No text in the
+  code holds it; `not_yet_refusal` puts it in. The tests build what they
+  expect from the constant, so none of them holds it either. Only this
+  record writes it out.
+- The two method texts do not have the indicator, as ruled.
+- **One walk.** `holds_what_a_guard_evaluates` (it was `holds_no_method`)
+  walks the guard once, in the parser's pre-order, and refuses at the first
+  of the four forms it meets. A guard with two of them is refused for the
+  one written first; `((y) => y)(1)` is an application, since the
+  application is the outer node.
+- Same reach as the method refusal: the guard of a receive and of a match
+  case, plain and typed receives, every form of receive. The
+  where-condition is untouched.
+
+## Where the five forms are recognized
+
+All in the parser's tree (`rholang-parser`, `ast.rs`), by the node, before
+the guard is normalized:
+
+| Form | Node | Smallest guard | Now |
+| --- | --- | --- | --- |
+| lambda | `Proc::Lambda { params, body }` | `where (y) => y` | refused |
+| application | `Proc::App { fun, args }` | `where x(1)` | refused |
+| Pi type | `Proc::Pi { params, codomain }` | `where Int -> Bool` | refused |
+| path map | `Proc::Collection(Collection::PathMap { elements, remainder })` | `where {| 1 |} == x` | compiles, does not hold |
+| zipper | none | `where x.readZipper() == y` | refused, as the method |
+
+A zipper has no syntax of its own. A program gets one only from a method
+of a path map (`readZipper`, `writeZipper`, `readZipperAt`,
+`writeZipperAt`), so a guard cannot write one without a method call, and
+that is refused by name. A zipper that arrives in a datum and is only
+compared (`where x == y`) has nothing in the guard's text to refuse.
+
 ## What is not built, and why
 
-The other forms Q's record lists as not evaluated (`matches` as a rholang
-expression, `%%`, `--`, a path map, a zipper, a lambda, an application, a
-Pi type, and the cases that depend on a kind) are not refused. No text for
-them is accepted and the order is to add no other text. They still compile
-and do not hold.
+A path map in a guard is not refused: ruled that it does not belong in a
+condition, not yet whether it is refused or with what text. The rholang
+`matches` expression, `%%`, `--` and the cases that depend on a kind are
+not refused either: no text for them is accepted. They compile and do not
+hold.
 
 ## To escalate
 
@@ -98,3 +140,15 @@ folds, or stays refused, is not decided here.
   the two above and this branch's tests.
 - The build without the feature is clean; the 7 tests of the new file
   that need no theory pass without it.
+
+## Run with the three forms (second commit)
+
+- `guard_method_refusal_spec`: 15 tests with the feature, 12 without.
+  Twelve guards with a lambda, an application or a Pi type, at the top of
+  the guard and inside it, refused with the text built from the constant
+  on an untyped receive, a match case and a typed receive; each form of
+  receive; the first form written named; the three forms in a body or a
+  send compile.
+- Every `.rho` and `.rhox` file of the repository (211): none refused by
+  these rules.
+- P's acceptance suite as above: the same 98 pass and the same 8 fail.

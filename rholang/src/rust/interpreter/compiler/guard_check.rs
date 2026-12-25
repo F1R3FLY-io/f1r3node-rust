@@ -1,11 +1,19 @@
 use rholang_parser::ast::{AnnProc, Proc};
 
 use crate::rust::interpreter::errors::InterpreterError;
+use crate::rust::interpreter::language::NAME_AND_VERSION;
 
 #[derive(Clone, Copy)]
 pub enum Guarded {
     Receive,
     Case,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotYet {
+    Lambda,
+    Application,
+    PiType,
 }
 
 pub fn method_refusal(method: &str, guarded: Guarded) -> String {
@@ -16,16 +24,30 @@ pub fn method_refusal(method: &str, guarded: Guarded) -> String {
     format!("a guard cannot evaluate the method `{method}`; {instead}")
 }
 
-pub fn holds_no_method(guard: &AnnProc<'_>, guarded: Guarded) -> Result<(), InterpreterError> {
-    match guard
+pub fn not_yet_refusal(form: NotYet) -> String {
+    let form = match form {
+        NotYet::Lambda => "a lambda",
+        NotYet::Application => "an application",
+        NotYet::PiType => "a Pi type",
+    };
+    format!("In {NAME_AND_VERSION}, a guard cannot evaluate {form}; test it in the body")
+}
+
+pub fn holds_what_a_guard_evaluates(
+    guard: &AnnProc<'_>,
+    guarded: Guarded,
+) -> Result<(), InterpreterError> {
+    let refusal = guard
         .iter_preorder_dfs()
         .find_map(|within| match within.proc {
-            Proc::Method { name, .. } => Some(name.name),
+            Proc::Method { name, .. } => Some(method_refusal(name.name, guarded)),
+            Proc::Lambda { .. } => Some(not_yet_refusal(NotYet::Lambda)),
+            Proc::App { .. } => Some(not_yet_refusal(NotYet::Application)),
+            Proc::Pi { .. } => Some(not_yet_refusal(NotYet::PiType)),
             _ => None,
-        }) {
-        Some(method) => Err(InterpreterError::NormalizerError(method_refusal(
-            method, guarded,
-        ))),
+        });
+    match refusal {
+        Some(refusal) => Err(InterpreterError::NormalizerError(refusal)),
         None => Ok(()),
     }
 }
