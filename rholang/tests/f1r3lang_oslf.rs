@@ -18,13 +18,12 @@ use rholang::rust::interpreter::accounting::costs::{
 use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::external_services::ExternalServices;
-use rholang::rust::interpreter::f1r3lang_ground::Processes;
-use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, reflect_receive_pattern, reflect_stored_value,
-    FltHole, GroundTerm, InstalledTheory, ParserImageCache,
-    ReflectionAllowance, RuntimeTemplatePiece,
+    category, reflect_receive_pattern, reflect_stored_value, FltHole, GroundTerm, InstalledTheory,
+    ParserImageCache, ReflectionAllowance, RuntimeTemplatePiece,
 };
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
+use rholang::rust::interpreter::f1r3lang_ground::Processes;
 use rholang::rust::interpreter::f1r3lang_oslf::{
     is_where_guard, lower_where, recognise, reflect_term, stored_term, where_guard_tag,
     BoundVariable, Formulae, Guards, LogicImages, NodeEngine, NodeSchedule, Span, SurfaceCondition,
@@ -606,9 +605,13 @@ async fn verdict_and_cost_for_each_tier() {
     let target = i.stored("Computation", "nReturn(yes,nAltLeft((?!),nNil))");
     let (holds, body) = i.steps("(NReturn (BTrue) (NAltLeft (PFail) (NNil)))", &target);
     assert!(holds);
+    assert_eq!(body, 0);
     assert_eq!(
         i.decide(&guard, &candidate, AMPLE),
-        decided(Verdict::Holds, matching + len(&target) + body)
+        decided(
+            Verdict::Holds,
+            matching + len(&target) + body + len(&target)
+        )
     );
     assert_eq!(i.in_crate(&guard, &candidate, AMPLE), Verdict::Holds);
 
@@ -686,13 +689,17 @@ async fn verdict_and_cost_for_each_tier() {
     assert!(RULES[2..]
         .iter()
         .all(|(_, left, _)| !i.steps(left, &subject).0));
+    let compared = |closed: &str, with: &Par| {
+        assert_eq!(i.steps(closed, with).1, 0);
+        len(&reflect_term(i.label(), &t(closed)).expect("the template reflects")).min(len(with))
+    };
     let cost = boolean_or_cost().value
         + i.rules_tried(&subject, RULES.len())
         + len(&first)
-        + i.steps("(DoneBool (BFalse))", &first).1
+        + compared("(DoneBool (BFalse))", &first)
         + len(&second)
-        + i.steps("(DoneBool (BFalse))", &second).1
-        + i.steps("(TwinYes)", &subject).1;
+        + compared("(DoneBool (BFalse))", &second)
+        + compared("(TwinYes)", &subject);
     assert_eq!(
         i.decide(&guard, std::slice::from_ref(&subject), AMPLE),
         decided(Verdict::DoesNotHold, cost)
@@ -707,7 +714,7 @@ async fn a_guard_that_cannot_be_checked_does_not_hold_at_no_cost_and_names_its_c
     let good = i.guard(0, &[], "Computation", pat("(ForkYes)"));
     assert_eq!(
         i.decide(&good, std::slice::from_ref(&subject), AMPLE),
-        decided(Verdict::Holds, 0)
+        decided(Verdict::Holds, len(&subject))
     );
     let mut read = recognise(&good).expect("the guard reads");
     let unknown = WhereGuard {
@@ -1245,8 +1252,14 @@ async fn one_procedure_sends_each_guard_to_its_own() {
 async fn every_reduct_the_node_engine_returns_has_a_price_below_the_maximum() {
     let i = installed().await;
     let processes = Processes::default();
-    let engine = NodeEngine { label: i.label(), processes: &processes };
-    let schedule = NodeSchedule { label: i.label(), processes: &processes };
+    let engine = NodeEngine {
+        label: i.label(),
+        processes: &processes,
+    };
+    let schedule = NodeSchedule {
+        label: i.label(),
+        processes: &processes,
+    };
     let filler = t("(PAny)");
     let mut priced = 0;
     for rule in &i.logic.image.rules {
@@ -1281,4 +1294,50 @@ async fn every_reduct_the_node_engine_returns_has_a_price_below_the_maximum() {
         u64::MAX,
         "the branch exists, for a reduct that came from somewhere else"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_closed_template_is_charged_as_the_reducer_charges_an_equality() {
+    let i = installed().await;
+    let star = i.stored("Pattern", ".*");
+    let any = i.stored("Pattern", ".");
+    let eps = i.stored("Pattern", "()");
+    let eps_star = i.stored("Pattern", "()*");
+    let equality = |left: &Par, right: &Par| len(left).min(len(right));
+
+    let wild = i.guard(0, &[], "Pattern", pat("(PStar P)"));
+    let (_, walked) = i.steps("(PStar P)", &star);
+    assert!(walked > 0);
+    assert_eq!(
+        i.decide(&wild, std::slice::from_ref(&star), AMPLE),
+        decided(Verdict::Holds, walked)
+    );
+
+    let named = i.guard(0, &[("c", "Pattern", 1)], "Pattern", pat("(PStar c)"));
+    assert_eq!(
+        i.decide(&named, &[star.clone(), any.clone()], AMPLE),
+        decided(Verdict::Holds, equality(&star, &star))
+    );
+    assert_eq!(
+        i.decide(&named, &[star.clone(), eps.clone()], AMPLE),
+        decided(Verdict::DoesNotHold, equality(&star, &eps_star))
+    );
+    assert_eq!(
+        i.decide(&named, &[any.clone(), any.clone()], AMPLE),
+        decided(Verdict::DoesNotHold, equality(&any, &star))
+    );
+
+    let closed = i.guard(0, &[], "Pattern", pat("(PStar (PAny))"));
+    assert_eq!(
+        i.decide(&closed, std::slice::from_ref(&star), AMPLE),
+        decided(Verdict::Holds, equality(&star, &star))
+    );
+    assert_eq!(
+        i.decide(&closed, std::slice::from_ref(&any), AMPLE),
+        decided(Verdict::DoesNotHold, equality(&any, &star))
+    );
+
+    let short = equality(&star, &star) - 1;
+    let stopped = i.decide(&closed, std::slice::from_ref(&star), short);
+    assert_eq!(stopped, decided(Verdict::Undecided, short));
 }

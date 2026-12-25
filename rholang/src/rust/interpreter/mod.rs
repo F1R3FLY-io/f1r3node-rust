@@ -33,6 +33,7 @@ pub mod garbage;
 pub mod guard;
 pub mod host_work;
 pub mod interpreter;
+pub mod language;
 pub mod io;
 pub mod matcher;
 pub mod merging;

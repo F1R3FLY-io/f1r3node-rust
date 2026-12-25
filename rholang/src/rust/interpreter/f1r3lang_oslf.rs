@@ -28,7 +28,9 @@ use rspace_plus_plus::rspace::guard_pass::{GuardVerdict, GuardWork};
 use rspace_plus_plus::rspace::hot_store::HotStore;
 
 use super::accounting::cost_accounting::CostAccounting;
-use super::accounting::costs::{boolean_and_cost, boolean_or_cost, comparison_cost, match_steps_cost, Cost};
+use super::accounting::costs::{
+    boolean_and_cost, boolean_or_cost, comparison_cost, equality_check_cost, match_steps_cost, Cost,
+};
 use super::accounting::rev_stack::{CellStore, HotStoreCells};
 use super::env::Env;
 use super::f1r3lang_ddl::{
@@ -372,13 +374,64 @@ fn variables_of<'t>(term: &'t Term, out: &mut Vec<&'t str>) {
     }
 }
 
-impl Engine for NodeEngine<'_> {
+struct TemplateEngine<'a> {
+    node: NodeEngine<'a>,
+    templates: Vec<*const Term>,
+}
+
+fn templates_of(condition: &Sorted, templates: &mut Vec<*const Term>) {
+    match condition {
+        Sorted::True | Sorted::Compare { .. } => {}
+        Sorted::Not(inner) | Sorted::Diamond { body: inner, .. } => templates_of(inner, templates),
+        Sorted::And(left, right) | Sorted::Or(left, right) | Sorted::Implies(left, right) => {
+            templates_of(left, templates);
+            templates_of(right, templates);
+        }
+        Sorted::Construct { arguments, .. } => arguments
+            .iter()
+            .for_each(|argument| templates_of(argument, templates)),
+        Sorted::Pattern { term, .. } => templates.push(term),
+    }
+}
+
+impl Engine for TemplateEngine<'_> {
     fn match_term(
         &self,
         pattern: &Term,
         subject: &Term,
         bindings: &mut Vec<(String, Term)>,
         step_limit: u64,
+    ) -> (Matching, u64) {
+        let template = self
+            .templates
+            .iter()
+            .any(|template| std::ptr::eq(*template, pattern));
+        self.node
+            .matching(pattern, subject, bindings, step_limit, template)
+    }
+
+    fn substitute(&self, template: &Term, bindings: &[(String, Term)]) -> Option<Term> {
+        self.node.substitute(template, bindings)
+    }
+
+    fn compare(
+        &self,
+        comparator: Comparator,
+        left: &Term,
+        right: &Term,
+    ) -> mettail_oslf_image::Comparison {
+        self.node.compare(comparator, left, right)
+    }
+}
+
+impl NodeEngine<'_> {
+    fn matching(
+        &self,
+        pattern: &Term,
+        subject: &Term,
+        bindings: &mut Vec<(String, Term)>,
+        step_limit: u64,
+        template: bool,
     ) -> (Matching, u64) {
         let known = |name: &str| {
             bindings
@@ -410,10 +463,17 @@ impl Engine for NodeEngine<'_> {
             return (Matching::Unserved, 0);
         }
         let limit = usize::try_from(step_limit).unwrap_or(usize::MAX);
+        let compared = (template && !reflected.pattern.connective_used).then(|| {
+            usize::try_from(equality_check_cost(&subject, &reflected.pattern).value)
+                .unwrap_or(usize::MAX)
+        });
+        if compared.is_some_and(|compared| compared > limit) {
+            return (Matching::LimitReached, limit as u64);
+        }
         let budget = StepBudget::new(limit);
         let matched = SpatialMatcherContext::with_budget(budget.clone())
             .match_result(&subject, reflected.pattern);
-        let steps = (limit - budget.left()) as u64;
+        let steps = compared.unwrap_or(limit - budget.left()) as u64;
         let Some(captured) = matched else {
             return if budget.exhausted() {
                 (Matching::LimitReached, steps)
@@ -436,6 +496,18 @@ impl Engine for NodeEngine<'_> {
         }
         bindings.extend(found);
         (Matching::Matched, steps)
+    }
+}
+
+impl Engine for NodeEngine<'_> {
+    fn match_term(
+        &self,
+        pattern: &Term,
+        subject: &Term,
+        bindings: &mut Vec<(String, Term)>,
+        step_limit: u64,
+    ) -> (Matching, u64) {
+        self.matching(pattern, subject, bindings, step_limit, false)
     }
 
     fn substitute(&self, template: &Term, bindings: &[(String, Term)]) -> Option<Term> {
@@ -703,9 +775,14 @@ impl Formulae<'_> {
             label: &resolved.label,
             processes: &resolved.processes,
         };
-        let engine = NodeEngine {
-            label: &resolved.label,
-            processes: &resolved.processes,
+        let mut templates = Vec::new();
+        templates_of(&resolved.condition.condition, &mut templates);
+        let engine = TemplateEngine {
+            node: NodeEngine {
+                label: &resolved.label,
+                processes: &resolved.processes,
+            },
+            templates,
         };
         let checker = Checker {
             schedule: &schedule,
