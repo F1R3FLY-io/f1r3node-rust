@@ -2468,6 +2468,8 @@ jobs:
           set +e
           (cd system-integration && timeout --kill-after=60 "$limit" poetry run pytest \
             integration-tests/test/tests/custom/test_capacity.py \
+            --rss-ceiling-mb="$SOAK_RSS_CEILING_MB" \
+            --host-free-floor-mb="$SOAK_HOST_FREE_FLOOR_MB" \
             --provider=docker -v --tb=short --instafail --timeout="$limit")
           status=$?
           set -e
