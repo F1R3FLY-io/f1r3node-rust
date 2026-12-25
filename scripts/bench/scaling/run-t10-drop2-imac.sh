@@ -20,6 +20,7 @@ lock probes: M-drop2 with `f1r3lang-ddl`, M-drop2-opt with `f1r3lang-ddl bench-m
 The checkout must then be clean, and it is put back where it was.
 Output, in target/scaling/t10-<UTC time>/:
   counts.csv  the rows of the counts pass, with first column `build`
+  firing.txt  for each build, how many rows of the counts pass fire
   t10.csv     the timed rows, with first columns `build` and `round`
   load.txt    the load wait, then the load of the machine (uptime) before each round
 Environment:
@@ -133,6 +134,10 @@ for guard in none true structural behavioral scalar; do
 	done
 done
 rm -f "$out/row.M-drop2" "$out/row.M-drop2-opt"
+for label in $labels; do
+	fired="$(awk -F, -v b="$label" '$1 == b && $7 == "yes"' "$counts" | wc -l | tr -d ' ')"
+	echo "cells firing: $label $fired of $cells rows" | tee -a "$out/firing.txt" >&2
+done
 if [ "$differ" -ne 0 ]; then
 	echo "the counts pass failed; no timing was taken. See $counts" >&2
 	exit 1
