@@ -219,3 +219,84 @@ Not run in this re-cut: the wrapper's build step, any release build, the
 sampler, any kept timed run, `regex` at more than 16 COMMs, probes builds
 of M-O-1, M-O-2 and M-O-3 (M-all holds all of their probe code and was
 built), unit tests, Q's and S's own tests.
+
+## After the iMac T-5 run, 24 Dec
+
+### The passes line
+
+The sampled run used to stop a fixed time after its start, and the passes
+were counted over the whole time the sampler took. When the sampler took
+long to write its file (151 s and 910 s in the T-5 sitting) the run had
+ended long before, and the count was over a window with no run in it.
+
+Now, in `run-t3-sample-imac.sh` and `run-t5-compare-imac.sh`:
+
+- The sampled run is kept alive until the sampler returns
+  (`SAMPLE_GRACE`, 1,800 seconds by default) and is then stopped.
+- `passes` and `reduce_ms` are counted in the first `SAMPLE_SECONDS` after
+  the sampler was started. That is `window_ms`. `sampler_ms` is still the
+  whole time the sampler took.
+- `long=1` when the sampler took more than twice `SAMPLE_SECONDS`.
+  `ended_early=1` when the run had stopped before the sampler returned.
+
+This rests on the sampler taking its samples in the first `SAMPLE_SECONDS`
+and spending the rest on its report. On a busy machine it may start late
+or take fewer samples, so a row with `long=1` is to be read with care and
+best taken again. Tested with a stand-in sampler: on time (`long=0`), four
+times too long (`long=1`), and too long with the run ended
+(`ended_early=1`).
+
+### The rerun of the unstable cell
+
+`scripts/bench/scaling/run-t6-rerun-imac.sh`: none x monoid3 x distinct on
+M-O-2 and M-all, 1 and 10 threads, 15 rounds. A round is one repetition of
+each build after one warm-up, one build after the other, and the first
+changes every round. It takes the binaries of the newest `t5-*` run and
+builds only if they are not there. It writes the machine's load before
+each round to `load.txt`.
+
+### Can the compile pool and the tokio workers contend after compile?
+
+By reading M-all (`compiler/threads.rs`, `theory_check.rs`,
+`compiler/concurrent.rs`); rayon and tokio themselves not read.
+
+- **No compile work is left running when compile returns.** The pool has
+  two callers, the read-ahead of typed terms and the concurrent normalize
+  of a par, and both go through `threads::share`, which is rayon's
+  `in_place_scope`: it returns only when every helper has returned. The
+  harness's `reduce` starts after that.
+- **Reduce does not use the pool** in this cell: there is no guard, and
+  the pool's two callers are in the compiler.
+- **So what is left is idle threads.** An idle rayon worker yields a
+  bounded number of times and then sleeps until a job is given to the
+  pool (rayon-core 1.13, from its documentation). For that short tail
+  after compile, up to 10 pool threads are runnable beside the 10 tokio
+  workers that reduce has just woken: 20 threads on 10 cores. The same
+  happens the other way at the start of compile, when the pool is woken
+  while tokio workers that have just finished the last repetition's replay
+  are still looking for work.
+- **The compiled term is now allocated on up to 10 threads** and freed by
+  the tokio workers during reduce. On the base it is allocated by one
+  thread. The profile shows malloc and free at about 15%; frees of memory
+  another thread allocated are the dear ones. This is in M-O-2 as well, so
+  alone it does not explain a difference between M-O-2 and M-all.
+- **Q's meter shards do not collide with the pool.** A thread takes the
+  next of 64 slots on its first charge; 10 tokio workers, 10 pool threads
+  and the main thread are 21.
+- **Not from reading, a thing to check on the machine:** if the iMac has
+  cores of two speeds, 20 threads on 10 cores means some compile or reduce
+  work lands on the slow ones in some repetitions and not in others. That
+  would give the two-valued times of the T-5 sitting (compile 30 or 158
+  ms) and would show more on M-all only because its reduce is shorter.
+  `load.txt` and the 15 rounds are there to tell a busy machine from this.
+
+Nothing in this list is a contention that lasts through reduce. If the
+rerun is steady, the T-5 sitting was a busy machine. If M-all is again
+two-valued and M-O-2 steady, the next step is to sample M-all on this
+cell, which the T-3 mode can do with `--payload monoid3`.
+
+### The allocator experiment
+
+On its own branch, `f1r3lang-ca/X-1-allocator`, with its own log
+(`docs/f1r3lang-ca/decisions/X-1-allocator.md`). The dependency is on that
+branch only.
