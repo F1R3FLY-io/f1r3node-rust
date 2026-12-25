@@ -23,11 +23,15 @@ Pending maintainer acceptance. Regression tests give binding-tier evidence. No T
 ## Formal statement
 
 ```text
-cells(w): the amounts of the cells of wallet w
+cells(w): the multiset of the amounts of the cells of wallet w
+{a}: the multiset with one occurrence of a
+M + N: the multiset sum, which adds the multiplicities of each amount
 for each amount a > 0 and each wallet w with sum(cells(w)) + a <= 2^256 - 1:
-  Combined: cells(deposit(w, a)) = [sum(cells(w)) + a]
-  Separate: cells(deposit(w, a)) = cells(w) ++ [a]
+  Combined: cells(deposit(w, a)) = {sum(cells(w)) + a}
+  Separate: cells(deposit(w, a)) = cells(w) + {a}
 ```
+
+The claim does not specify an order of the cells. The hot store puts a new cell first, and the serializer sorts the encoded cells.
 
 ## Evidence
 

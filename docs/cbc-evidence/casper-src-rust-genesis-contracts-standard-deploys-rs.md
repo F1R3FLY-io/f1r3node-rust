@@ -67,11 +67,11 @@
     "source_sha256": "748f2071e10b934323010f37ab50ed6091ce770c771e6466ab100de73b387651",
     "claim": {
       "path": "docs/claims/rev-credit-combined-cell.md",
-      "sha256": "9f6ae8f8624dff0f49c8c85f695d0ad0316092735705dde048ee990f1229d135"
+      "sha256": "f4e30e31ceec206254f8b2843c219ea7eeb398dd879b5fa48d5c37acfaf3422e"
     }
   },
   "evidence_files": {
-    "docs/work-logs/task-1419-combined-credits-2026-12-21.md": "5c63fd98197439916019a0d1bdedf1f69d4f500b18b19c565cb3db9e9ceddc5b"
+    "docs/work-logs/task-1419-combined-credits-2026-12-21.md": "f20262f1db4e2027efeb462e732048a278c5d2be3df7bd4f637b2909ad9edbf1"
   }
 }
 ```

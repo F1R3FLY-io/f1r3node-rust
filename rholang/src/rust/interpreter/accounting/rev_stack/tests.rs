@@ -736,6 +736,37 @@ async fn a_credit_to_a_funded_wallet_needs_a_readable_rules_leaf_in_play_and_rep
     }
 }
 
+#[tokio::test]
+async fn a_wallet_leaf_that_returns_after_a_permissive_read_is_read_from_history() {
+    let mut kvm = InMemoryStoreManager::new();
+    let stores = kvm.r_space_stores().await.unwrap();
+    let cold = stores.cold.clone();
+    let (space, _replay) = RSpace::create_with_replay(stores, Arc::new(Box::new(Matcher))).unwrap();
+    let (_, alice) = key_owner();
+    let channel = wallet_channel(&alice);
+    let leaves_before: std::collections::HashSet<_> = cold.to_map().unwrap().into_keys().collect();
+    rspace_stacks(&space).deposit(&alice, rev(10)).unwrap();
+    let funded = root(&space).await;
+    let wallet_leaves: Vec<_> = cold
+        .to_map()
+        .unwrap()
+        .into_iter()
+        .filter(|(k, _)| !leaves_before.contains(k))
+        .collect();
+    assert_eq!(wallet_leaves.len(), 1);
+
+    cold.delete(wallet_leaves.iter().map(|(k, _)| k.clone()).collect())
+        .unwrap();
+    space.reset(&funded).await.unwrap();
+    let stacks = rspace_stacks(&space);
+    assert!(stacks.cells().get_data(&channel).is_empty());
+
+    cold.put(wallet_leaves).unwrap();
+    assert_eq!(stacks.balance(&alice).unwrap(), 10);
+    stacks.deposit(&alice, rev(5)).unwrap();
+    assert_eq!(stacks.balance(&alice).unwrap(), 15);
+}
+
 proptest! {
     #[test]
     fn an_amount_literal_compiles_to_the_same_canonical_amount(amount in any_amount()) {

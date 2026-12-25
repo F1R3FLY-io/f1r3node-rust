@@ -602,3 +602,47 @@ async fn genesis_refuses_negative_and_too_wide_amounts() {
     assert_eq!(bond_of(&runtime, &v1), 0);
     assert_eq!(supply(&runtime), 0);
 }
+
+#[tokio::test]
+async fn a_balance_call_on_a_wallet_with_a_missing_leaf_stops_without_a_reply() {
+    let mut kvm = InMemoryStoreManager::new();
+    let store = kvm.r_space_stores().await.unwrap();
+    let cold = store.cold.clone();
+    let (mut runtime, _, _) = create_runtimes(store, false, &mut Vec::new()).await;
+    let alice = key();
+    let leaves_before: std::collections::HashSet<_> = cold.to_map().unwrap().into_keys().collect();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(10u64))
+        .unwrap();
+    let funded = runtime.create_checkpoint().await.root;
+    let wallet_leaves: Vec<_> = cold
+        .to_map()
+        .unwrap()
+        .into_iter()
+        .filter(|(k, _)| !leaves_before.contains(k))
+        .collect();
+    assert_eq!(wallet_leaves.len(), 1);
+    let term = format!(
+        r#"new w(`rho:rev:wallet`) in {{ w!("balance", "{}", "out") }}"#,
+        alice.address
+    );
+
+    cold.delete(wallet_leaves.iter().map(|(k, _)| k.clone()).collect())
+        .unwrap();
+    runtime.reset(&funded).await.unwrap();
+    let errors = eval_as(&runtime, &alice, &term).await;
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("REV state is unavailable")),
+        "got: {errors:?}"
+    );
+    assert!(take(&runtime, "out").await.is_empty());
+
+    cold.put(wallet_leaves).unwrap();
+    runtime.reset(&funded).await.unwrap();
+    assert!(eval_as(&runtime, &alice, &term).await.is_empty());
+    let (ok, balance) = answer(&runtime, "out").await;
+    assert!(ok);
+    assert_eq!(RhoNumber::unapply(&balance), Some(10));
+}

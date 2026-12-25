@@ -106,3 +106,31 @@ The review on `ddd3436ea` asked for four changes.
 | `rholang` library tests `accounting::rev_stack` | 54 passed |
 | `rholang/tests/rev_genesis_spec.rs` | 18 passed |
 | `casper` `mod` tests `genesis::v6_genesis_wallets_spec` and `v6::gated_executor_spec` | 29 passed, 1 ignored |
+
+## Review of 2026-12-24 on #1487
+
+The review on `ded9679ae` asked for three changes.
+
+1. A storage failure of a wallet must stop the execution. Before, the native handlers of `rho:rev:wallet` and `rho:rev:bond` changed a store error into the contract reply `(false, message)`. A validator with a missing leaf could then take another contract branch than a validator with complete state. Now a handler returns a store error separately from a refusal, and the system process fails with `ReduceError` ("the REV state is unavailable"). The contract gets no reply. Refusals, such as insufficient funds, keep their reply.
+2. A checked read must use the recovered history when a permissive read cached an empty wallet. The hot store keeps the data of each history fill of `get_data` in a separate map. At the first checked read of a channel, an entry that is still the same fill (the same datum references) gets the checked history value. An entry with local writes or deletions stays. The checked read also replaces the history cache entry of the channel.
+3. The claim states the separate-credit rule as a multiset sum, without an order of the cells.
+
+### Mutation checks
+
+| Mutation | Result |
+| --- | --- |
+| A store failure becomes a contract reply | Detected by `a_balance_call_on_a_wallet_with_a_missing_leaf_stops_without_a_reply` |
+| A checked read keeps the cached history fill | Detected by `a_wallet_leaf_that_returns_after_a_permissive_read_is_read_from_history` |
+
+### Commands and results
+
+| Command | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Clean |
+| `cargo clippy -p rspace_plus_plus -p rholang -p casper --all-targets -- -D warnings` | Clean |
+| `rspace_plus_plus` library tests `hot_store` and `rspace_history_reader_impl` | 14 passed |
+| `rholang` library tests `accounting::rev_stack` and `system_processes` | 56 passed |
+| `rholang/tests/rev_genesis_spec.rs` | 19 passed |
+| `casper` `mod` tests `v6::gated_executor_spec`, `v6::exit_spec` and `genesis::v6_genesis_wallets_spec` | 41 passed, 8 ignored |
+
+The evidence binding uses the SHA-256 of this work log after this section, and of the changed claim document. The claim stays pending until the maintainer accepts it.

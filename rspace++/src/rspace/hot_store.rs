@@ -256,6 +256,10 @@ fn shared<T>(values: Vec<T>) -> Vec<Arc<T>> { values.into_iter().map(Arc::new).c
 
 fn owned<T: Clone>(values: &[Arc<T>]) -> Vec<T> { values.iter().map(|v| (**v).clone()).collect() }
 
+fn same_datums<T>(left: &[Arc<T>], right: &[Arc<T>]) -> bool {
+    left.len() == right.len() && left.iter().zip(right).all(|(l, r)| Arc::ptr_eq(l, r))
+}
+
 impl<C, P, A, K> Default for HotStoreState<C, P, A, K>
 where
     C: Eq + Hash + Clone,
@@ -424,6 +428,7 @@ where
     history_cache_datums: DashMap<C, Vec<Arc<Datum<A>>>>,
     history_cache_joins: DashMap<C, Vec<Vec<C>>>,
     history_checked_data: DashSet<C>,
+    history_filled_data: DashMap<C, Vec<Arc<Datum<A>>>>,
     // Atomic item counters for O(1) cache bounds checking.
     // Updated on every insert/evict so enforce_history_cache_bounds never
     // has to iterate the DashMaps (which was 44% of CPU per the flame graph).
@@ -592,14 +597,32 @@ where
     fn get_data(&self, channel: &C) -> Vec<Datum<A>> { owned(&self.get_data_arc(channel)) }
 
     fn get_data_checked(&self, channel: &C) -> Result<Vec<Datum<A>>, RSpaceError> {
-        if !self.history_checked_data.contains(channel) {
-            let base = shared(self.history_reader_base.get_data_checked(channel)?);
-            self.history_checked_data.insert(channel.clone());
-            return Ok(self
-                .data
-                .with_entry(channel, |map| owned(map.entry(channel.clone()).or_insert(base))));
+        if self.history_checked_data.contains(channel) {
+            return Ok(self.get_data(channel));
         }
-        Ok(self.get_data(channel))
+        let base = shared(self.history_reader_base.get_data_checked(channel)?);
+        let filled = self
+            .history_filled_data
+            .remove(channel)
+            .map(|(_, fill)| fill);
+        if let Some(mut cached) = self.history_cache_datums.get_mut(channel) {
+            let stale = std::mem::replace(&mut *cached, base.clone()).len();
+            self.history_cache_data_items
+                .fetch_add(base.len(), Ordering::Relaxed);
+            let _ = self.history_cache_data_items.fetch_update(
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+                |items| Some(items.saturating_sub(stale)),
+            );
+        }
+        self.history_checked_data.insert(channel.clone());
+        Ok(self.data.with_entry(channel, |map| {
+            let entry = map.entry(channel.clone()).or_insert_with(|| base.clone());
+            if filled.is_some_and(|fill| same_datums(entry, &fill)) {
+                *entry = base;
+            }
+            owned(entry)
+        }))
     }
 
     fn get_data_arc(&self, channel: &C) -> Vec<Arc<Datum<A>>> {
@@ -612,6 +635,10 @@ where
                 .increment(1);
             let data = self.get_data_from_history_store(channel);
             self.data.insert(channel.clone(), data.clone());
+            if !self.history_checked_data.contains(channel) {
+                self.history_filled_data
+                    .insert(channel.clone(), data.clone());
+            }
             data
         }
     }
@@ -937,6 +964,7 @@ where
         self.history_cache_datums.clear();
         self.history_cache_joins.clear();
         self.history_checked_data.clear();
+        self.history_filled_data.clear();
         self.history_cache_cont_items.store(0, Ordering::Relaxed);
         self.history_cache_data_items.store(0, Ordering::Relaxed);
         self.history_cache_joins_items.store(0, Ordering::Relaxed);
@@ -1171,6 +1199,7 @@ impl HotStoreInstances {
             history_cache_datums: DashMap::new(),
             history_cache_joins: DashMap::new(),
             history_checked_data: DashSet::new(),
+            history_filled_data: DashMap::new(),
             history_cache_cont_items: AtomicUsize::new(0),
             history_cache_data_items: AtomicUsize::new(0),
             history_cache_joins_items: AtomicUsize::new(0),
