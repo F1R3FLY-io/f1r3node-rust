@@ -813,11 +813,14 @@ mod tests {
     impl Funding for Only {
         fn gates(&self, _record: &SealRecord) -> bool { true }
 
-        fn limit(&self, wallet: &WalletOwner) -> u64 {
+        fn limit(
+            &self,
+            wallet: &WalletOwner,
+        ) -> crate::rust::interpreter::accounting::rev_stack::RevAmount {
             if *wallet == WalletOwner::Unforgeable(vec![self.0; 32]) {
-                1_000
+                1_000u64.into()
             } else {
-                0
+                0u64.into()
             }
         }
     }

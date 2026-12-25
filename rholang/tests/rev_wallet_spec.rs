@@ -6,7 +6,9 @@ use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GDeployId, GUnforgeable, Par};
 use models::rust::normalizer_env::with_deployer_id;
 use rholang::rust::interpreter::accounting::costs::Cost;
-use rholang::rust::interpreter::accounting::rev_stack::{native, RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{
+    native, RevAmount, RevStacks, WalletOwner,
+};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoNumber, RhoString, RhoTuple2};
 use rholang::rust::interpreter::system_processes::DeployData;
@@ -91,7 +93,9 @@ fn transfer_term(to: &str, amount: i64) -> String {
 async fn transfer_moves_rev_from_the_deployer_to_the_payee() {
     let (runtime, _) = runtimes().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
 
     let errors = eval_as(&runtime, &alice, &transfer_term(&bob.address, 300)).await;
     assert!(errors.is_empty(), "{errors:?}");
@@ -107,8 +111,12 @@ async fn transfer_moves_rev_from_the_deployer_to_the_payee() {
 async fn balance_reads_the_wallet_by_address() {
     let (runtime, _) = runtimes().await;
     let alice = key();
-    stacks(&runtime).deposit(&alice.owner, 40).unwrap();
-    stacks(&runtime).deposit(&alice.owner, 2).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(40u64))
+        .unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(2u64))
+        .unwrap();
 
     let term = format!(
         r#"new w(`rho:rev:wallet`) in {{ w!("balance", "{}", "out") }}"#,
@@ -123,7 +131,9 @@ async fn balance_reads_the_wallet_by_address() {
 async fn an_overdraft_is_refused_and_changes_nothing() {
     let (runtime, _) = runtimes().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 100).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(100u64))
+        .unwrap();
 
     assert!(eval_as(&runtime, &alice, &transfer_term(&bob.address, 101))
         .await
@@ -144,7 +154,9 @@ async fn an_overdraft_is_refused_and_changes_nothing() {
 async fn only_the_deployer_id_can_pay() {
     let (runtime, _) = runtimes().await;
     let (alice, mallory) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 100).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(100u64))
+        .unwrap();
 
     let term = format!(
         r#"new w(`rho:rev:wallet`) in {{ w!("transfer", ("{}", "{}", 50), "out") }}"#,
@@ -168,7 +180,9 @@ async fn only_the_deployer_id_can_pay() {
 async fn bad_amounts_are_refused() {
     let (runtime, _) = runtimes().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 100).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(100u64))
+        .unwrap();
     for amount in [0, -5] {
         assert!(
             eval_as(&runtime, &alice, &transfer_term(&bob.address, amount))
@@ -186,7 +200,9 @@ async fn bad_amounts_are_refused() {
 async fn find_returns_a_handle_that_cannot_read_or_write_the_wallet() {
     let (runtime, _) = runtimes().await;
     let alice = key();
-    stacks(&runtime).deposit(&alice.owner, 100).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(100u64))
+        .unwrap();
 
     let find = format!(
         r#"new w(`rho:rev:wallet`) in {{ w!("find", "{}", "out") }}"#,
@@ -216,8 +232,12 @@ async fn find_returns_a_handle_that_cannot_read_or_write_the_wallet() {
 async fn play_and_replay_reach_the_same_state() {
     let (mut runtime, mut replay) = runtimes().await;
     let (alice, bob, carol) = (key(), key(), key());
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
-    stacks(&runtime).deposit(&bob.owner, 500).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
+    stacks(&runtime)
+        .deposit(&bob.owner, RevAmount::from(500u64))
+        .unwrap();
     let start = runtime.create_checkpoint().await.root;
 
     let term = format!(
@@ -264,7 +284,9 @@ async fn eval_deploy(runtime: &RhoRuntimeImpl, signer: &Key, sig: &[u8], term: &
 async fn the_cli_transfer_term_pays_and_reports_on_the_deploy_id() {
     let (runtime, _) = runtimes().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
 
     let term = native::transfer_term(&bob.address, 125).unwrap();
     eval_deploy(&runtime, &alice, b"sig-1", &term).await;
@@ -278,14 +300,19 @@ async fn the_cli_transfer_term_pays_and_reports_on_the_deploy_id() {
     let query = native::balance_term(&bob.address).unwrap();
     eval_as(&runtime, &alice, &query.replace("*return", "\"bal\"")).await;
     let result = take(&runtime, "bal").await;
-    assert_eq!(native::parse_balance(&result[0]), Ok(125));
+    assert_eq!(
+        native::parse_balance(&result[0]),
+        Ok(RevAmount::from(125u64))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_vault_demo_scripts_run_on_the_native_path() {
     let (runtime, _) = runtimes().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
 
     let transfer =
         include_str!("../examples/vault_demo/3.transfer_funds.rho").replace("%TO", &bob.address);
@@ -306,7 +333,9 @@ async fn the_vault_demo_scripts_run_on_the_native_path() {
 async fn a_stored_deployer_id_cannot_pay_for_another_deployer() {
     let (runtime, _) = runtimes().await;
     let (alice, mallory) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 100).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(100u64))
+        .unwrap();
     let leak = r#"new deployerId(`rho:system:deployerId`) in { @"leak"!(*deployerId) }"#;
     assert!(eval_as(&runtime, &alice, leak).await.is_empty());
     let steal = format!(
@@ -327,7 +356,9 @@ async fn a_joint_wallet_is_read_and_funded_through_a_tuple_of_owners() {
     let (runtime, _) = runtimes().await;
     let (alice, carol) = (key(), key());
     let pair = WalletOwner::compound(vec![carol.owner.clone(), alice.owner.clone()]).unwrap();
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
     let fund = format!(
         r#"new w(`rho:rev:wallet`), d(`rho:system:deployerId`) in {{
              w!("transfer", (*d, ("{}", "{}"), 300), "out") |
