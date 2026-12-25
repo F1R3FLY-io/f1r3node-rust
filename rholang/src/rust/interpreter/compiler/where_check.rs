@@ -345,6 +345,16 @@ pub fn where_guard<'a>(
         }
         return Ok(None);
     }
+    if !holds_a_condition(guard, received) {
+        let at_the_top =
+            subject_of(guard).is_some_and(|name| variables.iter().any(|v| v.name == name));
+        if !at_the_top || where_condition(parser, guard).is_err() {
+            if !received.is_empty() {
+                comparisons_are_of_one_kind(guard, guard, received)?;
+            }
+            return Ok(None);
+        }
+    }
     if theory_check::in_skeleton() {
         return Ok(Some(theory_check::placeholder()));
     }

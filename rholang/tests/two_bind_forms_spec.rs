@@ -1021,24 +1021,50 @@ async fn a_receive_that_reaches_back_costs_each_deploy_what_its_twin_costs() {
     assert_eq!(seen[0], seen[1]);
 }
 
-#[tokio::test]
-async fn an_ordinary_pattern_on_a_term_variable_is_refused_wherever_the_variable_is_bound() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ordinary_pattern_on_a_term_variable_of_an_earlier_receive_compiles_and_does_not_hold() {
     let sends = "s!(W:E`a`) | t!(W:E`a`)";
     for pattern in ["_", "5", "[..._]"] {
         for receipt in [
-            format!("for ({C} <- s where c matches {pattern}) {FIRE}"),
             format!("for ({C} <- s ; {D} <- t where c matches {pattern}) {FIRE}"),
             format!("for ({C} <- s) {{ for ({D} <- t where c matches {pattern}) {FIRE} }}"),
         ] {
-            let (errors, fired) = case(&receipt, sends).await;
-            assert_eq!(fired, 0, "{receipt}");
-            assert_eq!(errors.len(), 1, "{receipt}: {errors:?}");
-            assert!(
-                errors[0].starts_with(
-                    "Theory error: where-condition: not a condition: a condition is `true`, a template, a modality,"
-                ),
-                "{receipt}: {errors:?}"
-            );
+            let off = case(&receipt, sends).await;
+            let mut pair = Pair::installed().await;
+            let played = pair
+                .attempt(
+                    &format!("new s : W, t : W, u : W in {{ {receipt} | {sends} }}"),
+                    2,
+                    &[],
+                )
+                .await;
+            let on = (played.errors, pair.fired().await);
+            for (errors, fired) in [off, on] {
+                assert_eq!(fired, 0, "{receipt}");
+                assert!(
+                    errors.iter().all(|error| !error.starts_with("Theory error")),
+                    "{receipt}: {errors:?}"
+                );
+                if pattern != "_" {
+                    assert_eq!(errors, Vec::<String>::new(), "{receipt}");
+                }
+            }
         }
+    }
+}
+
+#[tokio::test]
+async fn an_ordinary_pattern_on_a_term_variable_of_the_same_receive_is_refused_as_before() {
+    for pattern in ["_", "5", "[..._]"] {
+        let receipt = format!("for ({C} <- s where c matches {pattern}) {FIRE}");
+        let (errors, fired) = case(&receipt, "s!(W:E`a`)").await;
+        assert_eq!(fired, 0, "{receipt}");
+        assert_eq!(errors.len(), 1, "{receipt}: {errors:?}");
+        assert!(
+            errors[0].starts_with(
+                "Theory error: where-condition: not a condition: a condition is `true`, a template, a modality,"
+            ),
+            "{receipt}: {errors:?}"
+        );
     }
 }

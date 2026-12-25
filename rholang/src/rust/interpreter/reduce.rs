@@ -1401,11 +1401,13 @@ impl DebruijnInterpreter {
                     self.check_guard_seal(term, &guard_env).await?;
                 }
                 #[cfg(feature = "f1r3lang-ddl")]
-                let reaches_back = super::f1r3lang_oslf::recognise_reaching(&c)
-                    .is_some_and(|guard| !guard.earlier.is_empty());
+                let reaches_back = |guard: &Par| {
+                    super::f1r3lang_oslf::recognise_reaching(guard)
+                        .is_some_and(|guard| !guard.earlier.is_empty())
+                };
                 #[cfg(not(feature = "f1r3lang-ddl"))]
-                let reaches_back = false;
-                if sealed.is_some() || self.new_protocol_version() || reaches_back {
+                let reaches_back = |_: &Par| false;
+                if sealed.is_some() || self.new_protocol_version() || reaches_back(&c) {
                     Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
                 } else {
                     Some(self.substitute.substitute_and_charge(c, 1, env)?)

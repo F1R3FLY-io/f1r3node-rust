@@ -22,7 +22,9 @@ use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::rholang::implicits::GPrivateBuilder;
-use models::rust::utils::{new_boundvar_par, new_elist_par, new_etuple_expr, new_etuple_par, union};
+use models::rust::utils::{
+    new_boundvar_par, new_elist_par, new_etuple_expr, new_etuple_par, union,
+};
 use prost::Message;
 use rspace_plus_plus::rspace::guard_pass::{GuardVerdict, GuardWork};
 use rspace_plus_plus::rspace::hot_store::HotStore;
@@ -633,10 +635,9 @@ impl ReachingGuard {
                 Slot::Earlier(index) => -(index as i64) - 1,
             })
         };
-        let free = self
-            .earlier
-            .iter()
-            .fold(Vec::new(), |free, value| union(free, value.locally_free.clone()));
+        let free = self.earlier.iter().fold(Vec::new(), |free, value| {
+            union(free, value.locally_free.clone())
+        });
         let parts = vec![
             where_guard_tag(),
             RhoByteArray::create_par(self.theory.to_vec()),

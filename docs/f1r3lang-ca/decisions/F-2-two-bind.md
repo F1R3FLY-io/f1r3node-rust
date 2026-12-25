@@ -66,18 +66,26 @@ No charge was added or changed.
 A condition whose template has a named hole has a guard charge of 0 phlo.
 This occurs in the `&` form on `4a884af60` and is not changed here.
 
-## The changed reading
+## An ordinary pattern on an earlier variable
 
-A guard `c matches <ordinary pattern>`, where `c` is a term variable of an enclosing receive, is now read as a where-condition.
+Ruling from Meredith, 24 Dec: a guard that is false or unwise is never refused.
+A guard `c matches <ordinary pattern>`, where an earlier or enclosing receive binds the term variable `c`, compiles and is read as on `4a884af60`.
+The where-guard builder uses the earlier variables only when the guard parses as a where-condition.
+
 The patterns `_`, `5` and `[..._]` were run in the `;` form and the nested form, with seal records off and on.
 
-| Pattern | On `4a884af60` | Now |
-| --- | --- | --- |
-| `_` | Compiles; run-time error `Illegal Substitution`; does not fire | Refused at compile: "where-condition: not a condition" |
-| `5` | Compiles; no error; does not fire | The same refusal |
-| `[..._]` | Compiles; no error; does not fire (nested form only) | The same refusal |
+| Pattern | Result, as on `4a884af60` |
+| --- | --- |
+| `5` | Compiles; no error; does not fire |
+| `[..._]` | Compiles; no error; does not fire |
+| `_` | Compiles; run-time error `Illegal Substitution`; does not fire |
 
-The refusal is the one that `4a884af60` gives when the same receive binds `c`. No text was added.
+The error for `_` is not specific to a term variable.
+An ordinary guard `y matches _` on a nested receive with plain variables gives the same error.
+Substitution reads the pattern of `matches` at the depth of the guard and refuses the wildcard.
+This branch does not change that path.
+
+The form in which the same receive binds `c` is refused, as on `4a884af60`.
 
 ## Exit test
 
