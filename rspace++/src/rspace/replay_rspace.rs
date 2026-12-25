@@ -31,7 +31,8 @@ use super::metrics_constants::{
     REPLAY_WAITING_CONTINUATIONS_STORED_TOTAL_METRIC,
 };
 use super::rspace_interface::{
-    ContResult, ISpace, MaybeConsumeResult, MaybeProduceCandidate, MaybeProduceResult, RSpaceResult,
+    ContResult, FiredSend, ISpace, LoggedSend, MaybeConsumeResult, MaybeProduceCandidate,
+    MaybeProduceResult, RSpaceResult,
 };
 use super::search_charge::{self, GuardSize, ReceiveNote, SearchWork, TermOperations};
 use super::striped_locks::{self, ChannelLockGuard};
@@ -495,52 +496,11 @@ where
 
     async fn is_replay(&self) -> bool { true }
 
-    async fn update_produce(&self, produce_ref: Produce) -> () {
-        for event in self.event_log.lock().expect("event log lock").iter_mut() {
-            match event {
-                Event::IoEvent(IOEvent::Produce(produce)) => {
-                    if produce.hash == produce_ref.hash {
-                        *produce = produce_ref.clone();
-                    }
-                }
-
-                Event::Comm(comm) => {
-                    let COMM {
-                        produces: _produces,
-                        times_repeated: _times_repeated,
-                        ..
-                    } = comm;
-
-                    let updated_comm = COMM {
-                        produces: _produces
-                            .iter()
-                            .map(|p| {
-                                if p.hash == produce_ref.hash {
-                                    produce_ref.clone()
-                                } else {
-                                    p.clone()
-                                }
-                            })
-                            .collect(),
-                        times_repeated: _times_repeated
-                            .iter()
-                            .map(|(k, v)| {
-                                if k.hash == produce_ref.hash {
-                                    (produce_ref.clone(), v.clone())
-                                } else {
-                                    (k.clone(), v.clone())
-                                }
-                            })
-                            .collect(),
-                        ..comm.clone()
-                    };
-
-                    *comm = updated_comm;
-                }
-
-                _ => continue,
-            }
-        }
+    async fn update_produce(&self, _produce: Produce, logged: LoggedSend) {
+        panic!(
+            "replay reads non-deterministic outcomes from the rigged log and never logs a fired \
+             send, so it has no send at {logged:?} to update"
+        )
     }
 }
 
@@ -844,7 +804,7 @@ where
                         );
 
                         self.store_persistent_data(&data_candidates);
-                        self.remove_bindings_for(comm_ref);
+                        self.remove_bindings_for(comm_ref, None);
                         tracing::trace!(target: "f1r3fly.rspace.ops", channels = ?consume_ref.channel_hashes, "replay.consume OK: COMM reproduced");
                         Ok(self.wrap_result(channels, wk, data_candidates))
                     }
@@ -969,17 +929,22 @@ where
                     &comms,
                     &grouped_channels,
                 ) {
-                    Some((comm, pc)) => {
+                    Some((_, pc)) => {
                         tracing::trace!(target: "f1r3fly.rspace.ops", channel = ?produce_ref.channel_hash, "replay.produce OK: matched a recorded COMM (fired a waiting consume)");
-                        let produce = comm
+                        let (consume_result, recorded) =
+                            self.handle_match(pc, &comms, &produce_ref);
+                        let event = recorded
                             .produces
                             .iter()
                             .find(|p| p.hash == produce_ref.hash)
                             .cloned()
-                            .unwrap_or(produce_ref);
-                        Ok(self
-                            .handle_match(pc, &comms)
-                            .map(|consume_result| (consume_result.0, consume_result.1, produce)))
+                            .expect("a recorded COMM indexed under a produce lists that produce");
+                        Ok(consume_result.map(|(continuation, data)| {
+                            (continuation, data, FiredSend {
+                                event,
+                                logged: None,
+                            })
+                        }))
                     }
                     None => {
                         tracing::trace!(target: "f1r3fly.rspace.ops", channel = ?produce_ref.channel_hash, "replay.produce: stored (recorded COMM exists but no matching consume waiting yet)");
@@ -1048,11 +1013,14 @@ where
         persist || comm.times_repeated.get(source) == Some(&self.get_produce_count(source))
     }
 
+    /// Fires the receive a produce from `source` matched and returns its result
+    /// with the recorded COMM the firing consumed.
     fn handle_match(
         &self,
         pc: ProduceCandidate<C, P, A, K>,
         comms: &[Arc<COMM>],
-    ) -> MaybeConsumeResult<C, P, A, K> {
+        source: &Produce,
+    ) -> (MaybeConsumeResult<C, P, A, K>, Arc<COMM>) {
         let ProduceCandidate {
             channels,
             continuation,
@@ -1093,12 +1061,23 @@ where
         }
 
         self.remove_matched_datum_and_join(&channels, &data_candidates);
-        self.remove_bindings_for(comm_ref);
-        self.wrap_result(channels, continuation, data_candidates)
+        let recorded = self
+            .remove_bindings_for(comm_ref, Some(&source.hash))
+            .expect("a reproduced COMM is in the replay index under each produce it lists");
+        (self.wrap_result(channels, continuation, data_candidates), recorded)
     }
 
-    fn remove_bindings_for(&self, comm_ref: COMM) {
+    /// Removes `comm_ref`'s bindings. Equal COMMs are taken in trace order, so
+    /// a persistent send that fires repeatedly takes its recorded COMMs one by
+    /// one; the entry taken under produce `recorded_for` is returned, holding
+    /// the outcome play recorded for that firing.
+    fn remove_bindings_for(
+        &self,
+        comm_ref: COMM,
+        recorded_for: Option<&Blake2b256Hash>,
+    ) -> Option<Arc<COMM>> {
         let comm_ref = Arc::new(comm_ref);
+        let mut recorded = None;
         {
             let mut index = self
                 .consume_replay_index
@@ -1108,7 +1087,10 @@ where
                 for produce in &comm_ref.produces {
                     if let Some(comms) = by_produce.get_mut(&produce.hash) {
                         if let Some(pos) = comms.iter().position(|c| c == &comm_ref) {
-                            comms.remove(pos);
+                            let removed = comms.remove(pos);
+                            if recorded_for == Some(&produce.hash) {
+                                recorded = Some(removed);
+                            }
                         }
                         if comms.is_empty() {
                             by_produce.remove(&produce.hash);
@@ -1126,6 +1108,7 @@ where
         for produce_ref in comm_ref.produces.iter() {
             replay_data.remove_binding_in_place(&IOEvent::Produce(produce_ref.clone()), &comm_ref);
         }
+        recorded
     }
 
     pub fn log_comm(

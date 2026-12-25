@@ -533,6 +533,74 @@ async fn terms_whose_persistent_sends_and_receives_are_issued_again_replay_ident
     .unwrap()
 }
 
+/// A persistent send to a non-deterministic process calls it after every
+/// reply until the deploy runs out of phlo. Each call answers differently, and
+/// replay must give each call the answer play recorded for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_persistent_send_to_a_non_deterministic_process_replays_identically() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use rholang::rust::interpreter::chromadb_service::create_noop_chromadb_service;
+    use rholang::rust::interpreter::external_services::ExternalServices;
+    use rholang::rust::interpreter::ollama_service::create_disabled_ollama_service;
+    use rholang::rust::interpreter::openai_service::{
+        create_mock_openai_service, OpenAIMockConfig,
+    };
+
+    use crate::util::rholang::resources::with_runtime_manager_and_services;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let services = ExternalServices {
+        openai: create_mock_openai_service(OpenAIMockConfig::numbered_completions(
+            "completion ",
+            calls.clone(),
+        )),
+        ollama: create_disabled_ollama_service(),
+        openai_enabled: true,
+        ollama_enabled: false,
+        is_validator: true,
+        chroma: create_noop_chromadb_service(),
+    };
+    with_runtime_manager_and_services(
+        services,
+        |mut runtime_manager, genesis_context, genesis_block| async move {
+            runtime_manager.replay_cache = None;
+            let state = genesis_block.body.state.post_state_hash;
+            let term = r#"new output, gpt4(`rho:ai:gpt4`) in { gpt4!!("abc", *output) }"#;
+            for _ in 0..10 {
+                let before = calls.load(Ordering::SeqCst);
+                let deploy = construct_deploy::source_deploy_now_full(
+                    term.to_string(),
+                    Some(300_000),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let (next, processed) =
+                    compute_state(&mut runtime_manager, &genesis_context, deploy, &state).await;
+                let played = calls.load(Ordering::SeqCst);
+                assert!(processed.is_failed, "the persistent send runs out of phlo");
+                assert!(played - before > 1, "the service answers more than once");
+                let replayed =
+                    replay_compute_state(&mut runtime_manager, &genesis_context, processed, &state)
+                        .await
+                        .unwrap_or_else(|error| panic!("{error:?}"));
+                assert_eq!(replayed, next);
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    played,
+                    "replay called the service"
+                );
+            }
+        },
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_user_log_outside_the_deploy_log_fails_replay_as_a_search_mismatch() {
     with_runtime_manager(

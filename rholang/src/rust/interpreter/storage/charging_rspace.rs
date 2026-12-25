@@ -10,7 +10,7 @@ use rspace_plus_plus::rspace::errors::RSpaceError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::internal::{Datum, Row, WaitingContinuation};
 use rspace_plus_plus::rspace::rspace_interface::{
-    ContResult, ISpace, MaybeConsumeResult, MaybeProduceResult, RSpaceResult,
+    ContResult, ISpace, LoggedSend, MaybeConsumeResult, MaybeProduceResult, RSpaceResult,
 };
 use rspace_plus_plus::rspace::search_charge::{self, SearchCharger, SearchWork};
 use rspace_plus_plus::rspace::trace::event::Produce;
@@ -253,8 +253,8 @@ impl ChargingRSpace {
 
             async fn is_replay(&self) -> bool { self.space.is_replay().await }
 
-            async fn update_produce(&self, produce: Produce) -> () {
-                self.space.update_produce(produce).await
+            async fn update_produce(&self, produce: Produce, logged: LoggedSend) {
+                self.space.update_produce(produce, logged).await
             }
 
             async fn set_report_phase(

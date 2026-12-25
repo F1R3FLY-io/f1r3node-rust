@@ -17,7 +17,7 @@ use crate::rspace::metrics_constants::{
     LOCKED_PRODUCE_SPAN, PRODUCE_COMM_LABEL, RSPACE_METRICS_SOURCE,
 };
 use crate::rspace::rspace_interface::{
-    MaybeConsumeResult, MaybeProduceCandidate, MaybeProduceResult,
+    FiredSend, LoggedSend, MaybeConsumeResult, MaybeProduceCandidate, MaybeProduceResult,
 };
 use crate::rspace::search_charge::{self, SearchWork};
 use crate::rspace::space_matcher::SpaceMatcher;
@@ -46,7 +46,7 @@ where
         metrics::counter!("rspace.produce.get_joins_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t0.elapsed().as_nanos() as u64);
 
-        self.log_produce(produce_ref, persist);
+        let produce_position = self.log_produce(produce_ref, persist);
 
         let t1 = Instant::now();
         let datum = Arc::new(Datum {
@@ -62,12 +62,16 @@ where
         match extracted {
             Some(produce_candidate) => {
                 let t2 = Instant::now();
-                let result =
-                    Ok(self
-                        .process_match_found(produce_candidate)
-                        .map(|consume_result| {
-                            (consume_result.0, consume_result.1, produce_ref.clone())
-                        }));
+                let (consume_result, comm_position) = self.process_match_found(produce_candidate);
+                let result = Ok(consume_result.map(|(continuation, data)| {
+                    (continuation, data, FiredSend {
+                        event: produce_ref.clone(),
+                        logged: Some(LoggedSend {
+                            produce: produce_position,
+                            comm: comm_position,
+                        }),
+                    })
+                }));
                 metrics::counter!("rspace.produce.process_match_ns", "source" => RSPACE_METRICS_SOURCE)
                     .increment(t2.elapsed().as_nanos() as u64);
                 tracing::trace!(target: "f1r3fly.rspace.ops", mark = "finished-locked-produce", "locked_produce");
@@ -165,10 +169,12 @@ where
         work
     }
 
+    /// Fires the matched receive and returns its result with the position of
+    /// the COMM it logged.
     fn process_match_found(
         &self,
         pc: ProduceCandidate<C, P, A, K>,
-    ) -> MaybeConsumeResult<C, P, A, K> {
+    ) -> (MaybeConsumeResult<C, P, A, K>, usize) {
         let ProduceCandidate {
             channels,
             continuation,
@@ -184,7 +190,7 @@ where
         } = &continuation;
 
         let produce_counters_closure = |produces: &[Produce]| self.produce_counters(produces);
-        self.log_comm(
+        let comm_position = self.log_comm(
             COMM::new(
                 &data_candidates,
                 consume_ref.clone(),
@@ -201,7 +207,7 @@ where
 
         self.remove_matched_datum_and_join(&channels, &data_candidates);
 
-        self.wrap_result(&channels, &continuation, &data_candidates)
+        (self.wrap_result(&channels, &continuation, &data_candidates), comm_position)
     }
 
     fn store_data(&self, channel: &C, datum: Datum<A>) -> MaybeProduceResult<C, P, A, K> {
