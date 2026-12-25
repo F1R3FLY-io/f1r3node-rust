@@ -96,10 +96,12 @@ async fn under_recorded_seals_an_unsealed_guard_sees_a_captured_variable() {
 }
 
 #[tokio::test]
-async fn a_legacy_runtime_keeps_the_old_reading_of_a_captured_variable() {
-    let (errors, fired) = fires_with(CAPTURE_HOLDS, false).await;
-    assert!(errors.is_empty(), "{errors:?}");
-    assert!(!fired);
+async fn without_recorded_seals_a_guard_sees_a_captured_variable() {
+    for (source, expected) in [(CAPTURE_HOLDS, true), (CAPTURE_DOES_NOT_HOLD, false)] {
+        let (errors, fired) = fires_with(source, false).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(fired, expected);
+    }
 }
 
 fn guard_expression(expression: &str) -> Par {
@@ -355,14 +357,14 @@ const CASE_GUARD_WITH_A_VARIABLE_IN_A_LIST: &str =
     r#"match (1, 2) { (a, b) where [a, b] == [1, 2] => { @"fired"!(true) } _ => { Nil } }"#;
 
 #[tokio::test]
-async fn on_a_legacy_runtime_a_guard_with_a_variable_inside_a_collection_does_not_hold() {
-    for source in [
-        RECEIVE_GUARD_WITH_A_VARIABLE_IN_A_LIST,
-        CASE_GUARD_WITH_A_VARIABLE_IN_A_LIST,
+async fn without_recorded_seals_a_variable_inside_a_collection_holds_in_a_case_guard_only() {
+    for (source, expected) in [
+        (RECEIVE_GUARD_WITH_A_VARIABLE_IN_A_LIST, false),
+        (CASE_GUARD_WITH_A_VARIABLE_IN_A_LIST, true),
     ] {
         let (errors, fired) = fires_with(source, false).await;
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(!fired, "{source}");
+        assert_eq!(fired, expected, "{source}");
     }
 }
 

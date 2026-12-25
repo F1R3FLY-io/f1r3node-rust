@@ -134,7 +134,9 @@ fn env(extra: &[(&str, Par)]) -> HashMap<String, Par> {
 }
 
 impl Pair {
-    async fn new() -> Pair {
+    async fn new() -> Pair { Pair::recording(true).await }
+
+    async fn recording(recorded: bool) -> Pair {
         let mut kvm = InMemoryStoreManager::new();
         let stores = kvm.r_space_stores().await.unwrap();
         let (space, _) =
@@ -158,8 +160,8 @@ impl Pair {
         )
         .await
         .expect("the replay runtime starts");
-        play.set_seal_records(true);
-        replay.set_seal_records(true);
+        play.set_seal_records(recorded);
+        replay.set_seal_records(recorded);
         let mut pair = Pair {
             play: Side { runtime: play },
             replay: Side { runtime: replay },
@@ -994,20 +996,43 @@ async fn the_guard_of_a_match_case_concatenates_and_an_error_stops_it() {
     assert_eq!((example.taken, example.not_taken), (1, 0), "{source}");
 }
 
+async fn refused(source: &str) -> String {
+    let mut pair = Pair::new().await;
+    let played = pair.attempt(source, 2, &[]).await;
+    assert_eq!(played.errors.len(), 1, "{source}: {:?}", played.errors);
+    assert_eq!(pair.fired().await, 0, "{source}");
+    assert!(played.charges.is_empty(), "{source}: {:?}", played.charges);
+    played.errors[0].clone()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn td_52_today_a_method_call_in_a_guard_does_not_evaluate() {
-    let alone = today("Int", "i64", "3", "\"ab\".hexToBytes() == \"ab\".hexToBytes()").await;
-    assert!(!alone.fired, "true in the reducer, does not hold in a guard today");
-    assert_eq!(alone.charges, vec![(0, false)]);
-    let after = today(
-        "Int",
-        "i64",
-        "3",
+async fn a_method_call_in_a_guard_is_refused_at_compile() {
+    for guard in [
+        "\"ab\".hexToBytes() == \"ab\".hexToBytes()",
         "a == 3 and \"ab\".hexToBytes() == \"ab\".hexToBytes()",
-    )
-    .await;
-    assert!(!after.fired);
-    assert_eq!(after.charges, vec![(23, false)]);
+        "a == \"ab\".hexToBytes()",
+    ] {
+        let error = refused(&one_received("3", guard)).await;
+        assert!(
+            error.contains("a guard cannot evaluate the method `hexToBytes`"),
+            "{guard}: {error}"
+        );
+    }
+}
+
+const BOUND_OUTSIDE: [(&str, bool); 2] = [("\"ab\".hexToBytes()", true), ("\"cd\".hexToBytes()", false)];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_byte_array_bound_outside_the_receive_is_compared_in_the_guard() {
+    for (sent, holds) in BOUND_OUTSIDE {
+        let source = format!(
+            "new ch in {{ ch!({sent}) | \
+             match \"ab\".hexToBytes() {{ k => for (@x <- ch where x == k) {{ @\"{FIRED}\"!(true) }} }} }}"
+        );
+        let compared = alone(&source).await;
+        assert_eq!(compared.fired, holds, "sent {sent}");
+        assert_eq!(compared.charges, vec![(29, false)], "sent {sent}");
+    }
 }
 
 async fn alone(source: &str) -> Today {
@@ -1181,24 +1206,26 @@ async fn two_collections_of_one_kind_are_equal_or_not_in_a_guard() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn td_52_today_a_method_call_on_a_collection_in_a_guard_does_not_evaluate() {
-    for (value, guard) in [
-        ("[1, 2]", "a.length() == 2"),
-        ("[1, 2]", "a.nth(0) == 1"),
-        ("[1, 2, 3]", "a.slice(0, 2) == [1, 2]"),
-        ("Set(1, 2)", "a.contains(1)"),
-        ("Set(1, 2)", "a.size() == 2"),
-        ("Set(1, 2)", "a.union(Set(3)) == Set(1, 2, 3)"),
-        ("{\"k\": 1}", "a.get(\"k\") == 1"),
-        ("{\"k\": 1}", "a.contains(\"k\")"),
-        ("{\"k\": 1}", "a.size() == 1"),
-        ("(1, 2)", "a.nth(0) == 1"),
-        ("\"abc\"", "a.length() == 3"),
-        ("[1, 2]", "(a ++ [3]).length() == 3"),
+async fn a_method_call_on_a_collection_in_a_guard_is_refused_at_compile() {
+    for (value, guard, method) in [
+        ("[1, 2]", "a.length() == 2", "length"),
+        ("[1, 2]", "a.nth(0) == 1", "nth"),
+        ("[1, 2, 3]", "a.slice(0, 2) == [1, 2]", "slice"),
+        ("Set(1, 2)", "a.contains(1)", "contains"),
+        ("Set(1, 2)", "a.size() == 2", "size"),
+        ("Set(1, 2)", "a.union(Set(3)) == Set(1, 2, 3)", "union"),
+        ("{\"k\": 1}", "a.get(\"k\") == 1", "get"),
+        ("{\"k\": 1}", "a.contains(\"k\")", "contains"),
+        ("{\"k\": 1}", "a.size() == 1", "size"),
+        ("(1, 2)", "a.nth(0) == 1", "nth"),
+        ("\"abc\"", "a.length() == 3", "length"),
+        ("[1, 2]", "(a ++ [3]).length() == 3", "length"),
     ] {
-        let called = alone(&one_received(value, guard)).await;
-        assert!(!called.fired, "{guard}: true in the reducer, does not hold in a guard today");
-        assert_eq!(called.charges, vec![(0, false)], "{guard}");
+        let error = refused(&one_received(value, guard)).await;
+        assert!(
+            error.contains(&format!("a guard cannot evaluate the method `{method}`")),
+            "{guard}: {error}"
+        );
     }
 }
 

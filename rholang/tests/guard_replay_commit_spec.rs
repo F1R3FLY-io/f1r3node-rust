@@ -252,6 +252,44 @@ async fn an_honest_leader_records_no_comm_for_a_guard_that_does_not_hold() {
     }
 }
 
+const BOUND_OUTSIDE: &str =
+    r#"match "ab".hexToBytes() { k => for (@x <- @"c" where x == k) { @"fired"!(true) } }"#;
+const BOUND_OUTSIDE_HOLDS: &str = r#"@"c"!("ab".hexToBytes())"#;
+const BOUND_OUTSIDE_DOES_NOT_HOLD: &str = r#"@"c"!("cd".hexToBytes())"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_byte_array_bound_outside_the_receive_is_compared_on_play_and_on_replay() {
+    for recorded in [true, false] {
+        for honest_leader in [true, false] {
+            let outcome =
+                play_then_replay_of(honest_leader, recorded, BOUND_OUTSIDE_HOLDS, BOUND_OUTSIDE)
+                    .await;
+            assert_eq!(
+                (outcome.leader_fired, outcome.follower_fired),
+                (1, 1),
+                "seal records {recorded}"
+            );
+            assert_eq!(outcome.refusal, None, "seal records {recorded}");
+            assert!(outcome.same_root, "seal records {recorded}");
+        }
+        let outcome =
+            play_then_replay_of(true, recorded, BOUND_OUTSIDE_DOES_NOT_HOLD, BOUND_OUTSIDE).await;
+        assert_eq!(
+            (outcome.leader_fired, outcome.follower_fired),
+            (0, 0),
+            "seal records {recorded}"
+        );
+        assert_eq!(outcome.refusal, None, "seal records {recorded}");
+        assert!(outcome.same_root, "seal records {recorded}");
+        let outcome =
+            play_then_replay_of(false, recorded, BOUND_OUTSIDE_DOES_NOT_HOLD, BOUND_OUTSIDE).await;
+        assert_eq!(outcome.follower_fired, 0, "seal records {recorded}");
+        let refusal = outcome.refusal.expect("replay refuses the log");
+        assert!(refusal.contains("UnusedCommEvent"), "seal records {recorded}: {refusal}");
+        assert!(!outcome.same_root, "seal records {recorded}");
+    }
+}
+
 const THE_EXAMPLE: &str = r#"match [1, 2, 3, 4] { targetColl =>
   for (@((a, b), coll) <- @"c" where (a ++ b ++ coll) == targetColl) { @"fired"!(true) }
 }"#;

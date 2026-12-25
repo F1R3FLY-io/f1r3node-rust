@@ -1397,7 +1397,12 @@ impl DebruijnInterpreter {
                 if let Some(term) = sealed {
                     self.check_guard_seal(term, &guard_env).await?;
                 }
-                if sealed.is_some() || self.new_protocol_version() {
+                let reaches_outside = c
+                    .locally_free
+                    .iter()
+                    .skip(receive.bind_count.max(0) as usize)
+                    .any(|free| *free != 0);
+                if sealed.is_some() || self.new_protocol_version() || reaches_outside {
                     Some(self.substitute.substitute_and_charge(c, 0, &guard_env)?)
                 } else {
                     Some(self.substitute.substitute_and_charge(c, 1, env)?)
@@ -1804,11 +1809,7 @@ impl DebruijnInterpreter {
         guard: &Par,
         env: &Env<Par>,
     ) -> Result<Par, rho_pure_eval::EvalError> {
-        if self.new_protocol_version() {
-            rho_pure_eval::eval_metered(guard, env, &mut super::guard::CaseGuard)
-        } else {
-            rho_pure_eval::eval(guard, env)
-        }
+        rho_pure_eval::eval_metered(guard, env, &mut super::guard::CaseGuard)
     }
 
     fn stored_seal(&self) -> Option<models::rhoapi::SealRecordProto> {

@@ -398,3 +398,71 @@ Run on this branch after the second drop, with the feature
 - `cargo check -p rholang` with the feature off builds.
 
 Not run: the casper tests and the node.
+
+## Seal records off and on (24 December)
+
+Rulings from Meredith, 24 December: conditions are pure. A method call in
+a guard is refused at compile. A guard that is false or unwise is not
+refused.
+
+This section cites no Glossary anchors. The STE Check and the reference
+checker were not run.
+
+### Merged
+
+`f1r3lang-ca/G-7-guard-method-refusal` at `e9e86b8a7` is merged into this
+branch. The two tests that pinned a method call in a guard as "does not
+evaluate" now expect the compile refusal and its method name.
+
+### The byte array constant
+
+`"ab".hexToBytes()` in a guard is refused with the methods. The value is
+bound outside the receive:
+
+```
+match "ab".hexToBytes() { k => for (@x <- ch where x == k) { P } }
+```
+
+`guard_replay_commit_spec` runs this with seal records on and off, for a
+datum that holds and a datum that does not, on play and on replay, with
+an honest leader and with a leader that commits anything.
+`guard_comparison_spec` pins its charge with seal records on: 29.
+
+### What is built
+
+1. A receive guard that uses a value from outside its own binds is
+   substituted in the scope of the receive with seal records off, as it
+   is with seal records on. The test is the free variables of the guard:
+   an index at or above the bind count of the receive. A guard that uses
+   only its own binds is substituted as before, so its stored bytes do
+   not change.
+2. The guard of a match case uses the uncharged meter of the reducer with
+   seal records off, as it does with seal records on.
+
+Nothing on the path with seal records on is changed.
+
+### What is not built, and why
+
+With seal records off, a receive guard still has the old reading: no
+ordering on Float64, Float32, BigInt; no arithmetic or unary minus beyond
+Int; no `++`; no variable inside a collection; `!=` on NaN holds.
+
+One mechanism closes all of these rows: store `guard_collections` for
+every guarded receive, and charge only when the continuation has a seal.
+A trial of that mechanism gave one verdict on all 57 rows of
+`guard_records_agree_spec`. The trial also moved the state root that
+`seal_record_spec::a_legacy_runtime_keeps_the_golden_root` pins, because
+the flag is part of the stored continuation. The trial is not committed.
+The decision is escalated.
+
+`guard_records_agree_spec` pins the 14 receive rows that differ.
+
+### Tests whose verdict with seal records off moved
+
+| Test | Old | New |
+| --- | --- | --- |
+| `guard_seal_spec`, a captured variable, `r == lim`, values equal | does not fire | fires |
+| `guard_seal_spec`, match case, `[a, b] == [1, 2]` | does not fire | fires |
+| `guard_seal_spec`, receive, `[a, b] == [1, 2]` | does not fire | does not fire |
+
+The two tests are renamed to state the new verdicts.
