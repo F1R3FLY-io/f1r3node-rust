@@ -457,6 +457,32 @@ impl<R: ExecutionRecord> ExecutorCore<R> {
 
     fn canon_root(&self) -> StateHash { self.store.canonical_root() }
 
+    pub fn live_roots(&self, lfb: Option<&BlockHash>) -> Result<Vec<StateHash>, String> {
+        let len = self.store.canonical_len();
+        let start = lfb
+            .and_then(|block| self.store.position_of(block))
+            .unwrap_or(0);
+        let mut roots = vec![self.store.canonical_root()];
+        for index in start..len {
+            let block = self
+                .store
+                .canonical_at_checked(index)
+                .map_err(|e| format!("canonical position {index} is unreadable: {e}"))?
+                .ok_or_else(|| format!("canonical position {index} is missing"))?;
+            let root = self
+                .store
+                .executed_checked(&block)
+                .map_err(|e| format!("the root of canonical position {index} is unreadable: {e}"))?
+                .ok_or_else(|| format!("the root of canonical position {index} is missing"))?;
+            roots.push(root);
+        }
+        for record in &self.spec {
+            roots.push(record.pre_root().clone());
+            roots.push(record.post_root().clone());
+        }
+        Ok(roots)
+    }
+
     pub fn emit(&mut self, block: EmittedBlock<R>) {
         if self.is_emitted(&block.hash) {
             return;
@@ -944,6 +970,8 @@ fn register_unrun<R: ExecutionRecord>(record: &R) {
 
 #[cfg(test)]
 mod tests {
+    use shared::rust::store::key_value_store::KvStoreError;
+
     use super::*;
     use crate::rust::v6::block_record::BlockRecord;
     use crate::rust::v6::propose::pack_records;
@@ -1195,6 +1223,111 @@ mod tests {
         assert_eq!(c.next_action(), Action::Idle);
         assert!(c.take_store_error().is_some());
         assert!(c.take_store_error().is_none());
+    }
+
+    #[test]
+    fn live_roots_hold_the_canonical_suffix_from_the_lfb_and_the_speculation() {
+        let mut c = core();
+        c.emit(block("b1", "v1", vec![]));
+        c.emit(block("b2", "v2", vec![rec("b1", "r0", "r1")]));
+        c.emit(block("b3", "v3", vec![rec("b2", "r1", "r2")]));
+        for _ in 0..2 {
+            let Action::Replay {
+                target,
+                citer,
+                record,
+            } = c.next_action()
+            else {
+                panic!("expected a replay")
+            };
+            let root = record.post_root().clone();
+            c.apply_replay(&target, &citer, &record, Ok(root));
+        }
+        assert_eq!(c.canonical_len(), 3);
+        assert_eq!(c.next_action(), Action::Execute {
+            target: h("b3"),
+            pre_root: h("r2")
+        });
+        c.apply_execute(rec("b3", "r2", "r3"));
+
+        let roots = c.live_roots(Some(&h("b1"))).unwrap();
+        for root in ["r1", "r2", "r3"] {
+            assert!(roots.contains(&h(root)), "{root} is not held: {roots:?}");
+        }
+        assert!(!roots.contains(&h("r0")), "a root below the LFB is held");
+
+        let roots = c.live_roots(Some(&h("b2"))).unwrap();
+        assert!(roots.contains(&h("r2")), "the canonical root is not held");
+        assert!(!roots.contains(&h("r1")), "a root below the LFB is held");
+    }
+
+    struct LosesRoot {
+        inner: MemoryRecordStore<BlockRecord>,
+        lost: BlockHash,
+        unreadable: bool,
+    }
+
+    impl RecordStore<BlockRecord> for LosesRoot {
+        fn canonical_len(&self) -> usize { self.inner.canonical_len() }
+
+        fn canonical_root(&self) -> StateHash { self.inner.canonical_root() }
+
+        fn canonical_at(&self, index: usize) -> Option<BlockHash> { self.inner.canonical_at(index) }
+
+        fn executed(&self, block: &BlockHash) -> Option<StateHash> {
+            self.executed_checked(block).ok().flatten()
+        }
+
+        fn executed_checked(&self, block: &BlockHash) -> Result<Option<StateHash>, KvStoreError> {
+            if *block != self.lost {
+                return Ok(self.inner.executed(block));
+            }
+            if self.unreadable {
+                return Err(KvStoreError::IoError("read failed".into()));
+            }
+            Ok(None)
+        }
+
+        fn record(&self, block: &BlockHash) -> Option<BlockRecord> { self.inner.record(block) }
+
+        fn fix(
+            &mut self,
+            target: BlockHash,
+            citer: BlockHash,
+            record: BlockRecord,
+        ) -> Result<(), KvStoreError> {
+            self.inner.fix(target, citer, record)
+        }
+
+        fn position_of(&self, block: &BlockHash) -> Option<usize> { self.inner.position_of(block) }
+
+        fn reset(&mut self) -> Result<(), KvStoreError> { self.inner.reset() }
+
+        fn resident(&self) -> usize { self.inner.resident() }
+    }
+
+    #[test]
+    fn live_roots_fail_when_a_canonical_root_in_the_suffix_cannot_be_read() {
+        for unreadable in [false, true] {
+            let mut inner = MemoryRecordStore::new(h("g"), h("r0"), Retention::LastBlocks(2));
+            for (target, post) in [("b1", "r1"), ("b2", "r2"), ("b3", "r3")] {
+                inner
+                    .fix(h(target), h("c"), rec(target, "r", post))
+                    .unwrap();
+            }
+            let store = LosesRoot {
+                inner,
+                lost: h("b2"),
+                unreadable,
+            };
+            let c = ExecutorCore::with_store(CoreParams::default(), Box::new(store));
+            let error = c
+                .live_roots(Some(&h("b1")))
+                .expect_err("a lost root in the suffix must stop the enumeration");
+            assert!(error.contains("canonical position 2"), "{error}");
+            let roots = c.live_roots(Some(&h("b3"))).unwrap();
+            assert!(roots.contains(&h("r3")));
+        }
     }
 
     #[test]
