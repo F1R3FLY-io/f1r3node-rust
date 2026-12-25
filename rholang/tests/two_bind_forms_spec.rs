@@ -43,6 +43,7 @@ Theory W() {
     B . |- "b" : E;
     Wrap . e:E |- "w" "(" e ")" : E;
     Both . l:E, r:E |- "p" "(" l "," r ")" : E;
+    Num . n:Int |- "n" "(" n ")" : E;
   }
 }
 "#;
@@ -1042,8 +1043,31 @@ fn compiled(errors: &[String]) -> bool {
         .all(|error| !error.starts_with("Theory error") && !error.starts_with("Sort error"))
 }
 
+const K: &str = "@W:E`n(${k})`";
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_matches_with_an_ordinary_pattern_compiles_wherever_its_subject_is_bound() {
+async fn a_matches_with_an_ordinary_pattern_compiles_when_a_scalar_hole_binds_its_subject() {
+    let sends = "s!(W:E`n(5)`) | t!(W:E`a`)";
+    for pattern in ORDINARY {
+        for receipt in [
+            format!("for ({K} <- s where k matches {pattern}) {FIRE}"),
+            format!("for ({K} <- s & {D} <- t where k matches {pattern}) {FIRE}"),
+            format!("for ({K} <- s ; {D} <- t where k matches {pattern}) {FIRE}"),
+            format!("for ({K} <- s) {{ for ({D} <- t where k matches {pattern}) {FIRE} }}"),
+        ] {
+            for errors in both_modes(&receipt, sends).await {
+                assert!(compiled(&errors), "{receipt}: {errors:?}");
+                if !["_", "x"].contains(&pattern) {
+                    assert_eq!(errors, Vec::<String>::new(), "{receipt}");
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "waits for S's narrowing of the sort checker with where_check::is_a_condition"]
+async fn a_matches_with_an_ordinary_pattern_on_a_term_variable_is_refused_by_rule_4() {
     let sends = "s!(W:E`a`) | t!(W:E`a`)";
     for pattern in ORDINARY {
         for receipt in [
@@ -1053,12 +1077,16 @@ async fn a_matches_with_an_ordinary_pattern_compiles_wherever_its_subject_is_bou
             format!("for ({C} <- s ; {D} <- t where d matches {pattern}) {FIRE}"),
             format!("for ({C} <- s) {{ for ({D} <- t where c matches {pattern}) {FIRE} }}"),
         ] {
-            for errors in both_modes(&receipt, sends).await {
-                assert!(compiled(&errors), "{receipt}: {errors:?}");
-                if !["_", "x"].contains(&pattern) {
-                    assert_eq!(errors, Vec::<String>::new(), "{receipt}");
-                }
-            }
+            let (errors, fired) = case(&receipt, sends).await;
+            assert_eq!(fired, 0, "{receipt}");
+            assert_eq!(errors.len(), 1, "{receipt}: {errors:?}");
+            assert!(
+                errors[0].contains("Sort error (rule 4): variable `")
+                    && errors[0].contains(
+                        "` is bound to a term of theory W and is used where a rho term is required"
+                    ),
+                "{receipt}: {errors:?}"
+            );
         }
     }
 }
@@ -1077,6 +1105,8 @@ async fn not_a_condition_is_still_the_text_for_a_condition_with_a_part_that_is_n
             format!("for ({C} <- s where c matches {pattern}) {FIRE}"),
             format!("for ({C} <- s & {D} <- t where c matches {pattern}) {FIRE}"),
             format!("for ({C} <- s ; {D} <- t where d matches {pattern}) {FIRE}"),
+            format!("for ({C} <- s ; {D} <- t where c matches {pattern}) {FIRE}"),
+            format!("for ({C} <- s) {{ for ({D} <- t where c matches {pattern}) {FIRE} }}"),
         ] {
             let (errors, fired) = case(&receipt, sends).await;
             assert_eq!(fired, 0, "{receipt}");
