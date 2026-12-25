@@ -9,7 +9,8 @@ use super::theory_check::{self, TermVariable};
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ground::FormulaKind;
 use crate::rust::interpreter::f1r3lang_oslf::{
-    lower_where, BoundVariable, Span, MIXED_GUARD, SurfaceCondition, SurfaceMatches, SurfacePiece,
+    lower_where, reaching_back, BoundVariable, Span, MIXED_GUARD, SurfaceCondition, SurfaceMatches,
+    SurfacePiece,
     SurfaceTemplate, WhereTheory,
 };
 
@@ -47,10 +48,12 @@ pub fn lowered_for(proc: &AnnProc<'_>) -> Option<Par> {
 
 pub fn under_a_membrane<'a, 'p>(
     guard: &'p AnnProc<'a>,
-    variables: &[TermVariable],
+    received: &[TermVariable],
+    earlier: &[(TermVariable, Par)],
 ) -> Option<&'p AnnProc<'a>> {
+    let variables = in_scope(received, earlier);
     match guard.proc {
-        Proc::SignedTerm { proc: inner, .. } if holds_a_condition(inner, variables) => Some(inner),
+        Proc::SignedTerm { proc: inner, .. } if holds_a_condition(inner, &variables) => Some(inner),
         _ => None,
     }
 }
@@ -194,13 +197,34 @@ fn subject_of<'a>(guard: &AnnProc<'a>) -> Option<&'a str> {
     }
 }
 
+fn of_the_where_surface(pattern: &AnnProc<'_>) -> bool {
+    matches!(
+        pattern.proc,
+        Proc::ForeignTerm(_)
+            | Proc::Modality(_)
+            | Proc::BoolLiteral(true)
+            | Proc::UnaryExp {
+                op: UnaryExpOp::Not,
+                ..
+            }
+            | Proc::BinaryExp {
+                op: BinaryExpOp::And | BinaryExpOp::Or | BinaryExpOp::Implies,
+                ..
+            }
+    )
+}
+
 fn holds_a_condition(proc: &AnnProc<'_>, variables: &[TermVariable]) -> bool {
     match proc.proc {
         Proc::Modality(_) => true,
         Proc::BinaryExp {
             op: BinaryExpOp::Matches,
+            right,
             ..
-        } => subject_of(proc).is_some_and(|name| variables.iter().any(|v| v.name == name)),
+        } => {
+            of_the_where_surface(right)
+                && subject_of(proc).is_some_and(|name| variables.iter().any(|v| v.name == name))
+        }
         Proc::BinaryExp {
             op: BinaryExpOp::And | BinaryExpOp::Or | BinaryExpOp::Implies,
             left,
@@ -328,15 +352,29 @@ impl Spans<'_> {
 pub fn where_guard<'a>(
     parser: &'a RholangParser<'a>,
     guard: &AnnProc<'a>,
-    variables: &[TermVariable],
+    received: &[TermVariable],
     level: impl Fn(&str) -> Option<usize>,
     repeated_hole: bool,
+    arity: usize,
+    earlier: &[(TermVariable, Par)],
 ) -> Result<Option<Par>, InterpreterError> {
+    let in_scope = in_scope(received, earlier);
+    let variables = in_scope.as_slice();
     if !holds_a_condition(guard, variables) {
-        if !variables.is_empty() {
-            comparisons_are_of_one_kind(guard, guard, variables)?;
+        if !received.is_empty() {
+            comparisons_are_of_one_kind(guard, guard, received)?;
         }
         return Ok(None);
+    }
+    if !holds_a_condition(guard, received) {
+        let at_the_top =
+            subject_of(guard).is_some_and(|name| variables.iter().any(|v| v.name == name));
+        if !at_the_top || where_condition(parser, guard).is_err() {
+            if !received.is_empty() {
+                comparisons_are_of_one_kind(guard, guard, received)?;
+            }
+            return Ok(None);
+        }
     }
     if theory_check::in_skeleton() {
         return Ok(Some(theory_check::placeholder()));
@@ -426,7 +464,7 @@ pub fn where_guard<'a>(
             )
         })?;
     let mut bound = Vec::new();
-    for variable in variables {
+    for variable in received {
         if variable.theory != theory {
             continue;
         }
@@ -438,6 +476,21 @@ pub fn where_guard<'a>(
             sort,
             index,
         });
+    }
+    let mut values = Vec::new();
+    for (variable, value) in earlier {
+        if variable.theory != theory || bound.iter().any(|known| known.name == variable.name) {
+            continue;
+        }
+        let Some(sort) = variable.sort.clone() else {
+            continue;
+        };
+        bound.push(BoundVariable {
+            name: variable.name.clone(),
+            sort,
+            index: arity + values.len(),
+        });
+        values.push(value.clone());
     }
     let Some(source) = theory_check::source() else {
         return Err(InterpreterError::BugFoundError(
@@ -465,7 +518,22 @@ pub fn where_guard<'a>(
     })?;
     let charged = vec![0u8; lowered.written.len()];
     (context.charge)(std::str::from_utf8(&charged).unwrap_or_default())?;
-    Ok(Some(lowered.guard))
+    let Some(guard) = reaching_back(&lowered.guard, arity, &values) else {
+        return Err(InterpreterError::BugFoundError(
+            "a lowered where-condition is not read back as a where-guard".to_string(),
+        ));
+    };
+    Ok(Some(guard))
+}
+
+fn in_scope(received: &[TermVariable], earlier: &[(TermVariable, Par)]) -> Vec<TermVariable> {
+    let mut variables = received.to_vec();
+    for (variable, _) in earlier {
+        if !variables.iter().any(|known| known.name == variable.name) {
+            variables.push(variable.clone());
+        }
+    }
+    variables
 }
 
 #[cfg(test)]
