@@ -49,7 +49,7 @@ No library sets a global allocator.
 | `cargo tree -p node -e normal` | mimalloc present |
 | the same with `--no-default-features`, with and without `f1r3lang-ddl` | 0 lines with mimalloc |
 | `cargo tree --workspace -i mimalloc` | only `node` depends on it |
-| 25 distinct cells, 1 and 2 threads, 64 COMMs (regex 16), harness with each allocator | all 50 rows fire; counts, event-log hash and ledger hash equal in every row |
+| 25 distinct cells, 1 and 2 threads, 64 COMMs (regex 16), harness with each allocator | all 50 rows equal: counts, event-log hash, ledger hash. 42 rows fire; the other 8 are the 4 cells that do not fire on base |
 
 Not run: a release build, a node that serves a shard, the Docker build, a cross build, cargo-deny,
 the supply-chain scanner, the pre-push gate, rustfmt, any timing.
