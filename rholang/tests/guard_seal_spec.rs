@@ -357,14 +357,14 @@ const CASE_GUARD_WITH_A_VARIABLE_IN_A_LIST: &str =
     r#"match (1, 2) { (a, b) where [a, b] == [1, 2] => { @"fired"!(true) } _ => { Nil } }"#;
 
 #[tokio::test]
-async fn without_recorded_seals_a_variable_inside_a_collection_holds_in_a_case_guard_only() {
-    for (source, expected) in [
-        (RECEIVE_GUARD_WITH_A_VARIABLE_IN_A_LIST, false),
-        (CASE_GUARD_WITH_A_VARIABLE_IN_A_LIST, true),
+async fn without_recorded_seals_a_guard_with_a_variable_inside_a_collection_holds() {
+    for source in [
+        RECEIVE_GUARD_WITH_A_VARIABLE_IN_A_LIST,
+        CASE_GUARD_WITH_A_VARIABLE_IN_A_LIST,
     ] {
         let (errors, fired) = fires_with(source, false).await;
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(fired, expected, "{source}");
+        assert!(fired, "{source}");
     }
 }
 

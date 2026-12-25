@@ -554,7 +554,9 @@ pub fn charge_on(
 }
 
 pub fn charges(continuation: &TaggedContinuation) -> bool {
-    continuation.guard_collections && of_continuation(continuation).is_some()
+    continuation.guard_collections
+        && continuation.seal.is_some()
+        && of_continuation(continuation).is_some()
 }
 
 pub fn work(

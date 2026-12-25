@@ -906,7 +906,7 @@ impl DebruijnInterpreter {
         if let Some(firing) = membrane::firing() {
             let continuation = TaggedContinuation {
                 tagged_cont: Some(TaggedCont::ParBody(body.clone())),
-                guard_collections: guard.is_some() && self.new_protocol_version(),
+                guard_collections: guard.is_some(),
                 starved: false,
                 guard: guard.clone(),
                 seal: self.continuation_seal(&body)?,
@@ -958,7 +958,7 @@ impl DebruijnInterpreter {
             TaggedContinuation {
                 seal: self.continuation_seal(&body)?,
                 tagged_cont: Some(TaggedCont::ParBody(body)),
-                guard_collections: guard.is_some() && self.new_protocol_version(),
+                guard_collections: guard.is_some(),
                 starved: false,
                 guard,
             },

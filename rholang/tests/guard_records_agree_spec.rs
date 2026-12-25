@@ -153,37 +153,16 @@ async fn verdicts(recorded: bool) -> Vec<(String, bool, Vec<String>)> {
     out
 }
 
-const RECEIVE_ROWS_THAT_DIFFER: [&str; 14] = [
-    "receive: Float64 order: a < b",
-    "receive: Float64 order under not: not (a > b)",
-    "receive: Float32 order: a < b",
-    "receive: BigInt order: a < b",
-    "receive: Int32 plus: (a + b) == r",
-    "receive: UInt8 plus: (a + b) == r",
-    "receive: BigInt times: (a * b) == r",
-    "receive: Float64 plus: (a + b) == r",
-    "receive: list concatenation: (a ++ b) == r",
-    "receive: string concatenation: (a ++ b) == r",
-    "receive: Int32 minus: (-a) == r",
-    "receive: Float64 minus: (-a) == r",
-    "receive: NaN not equal: a != a",
-    "receive: variable in a list: [a, b] == [1, 2]",
-];
-
 #[tokio::test]
-async fn a_guard_gives_one_verdict_with_seal_records_on_and_off_but_for_the_pinned_receive_rows() {
+async fn a_guard_gives_one_verdict_with_seal_records_on_and_off() {
     let on = verdicts(true).await;
     let off = verdicts(false).await;
     assert_eq!(on.len(), off.len());
-    let mut differ = Vec::new();
     for ((name, with, errors_with), (_, without, errors_without)) in on.iter().zip(off.iter()) {
         assert!(errors_with.is_empty(), "{name}: {errors_with:?}");
         assert!(errors_without.is_empty(), "{name}: {errors_without:?}");
-        if with != without {
-            differ.push(name.as_str());
-        }
+        assert_eq!(with, without, "{name}");
     }
-    assert_eq!(differ, RECEIVE_ROWS_THAT_DIFFER);
 }
 
 #[tokio::test]
