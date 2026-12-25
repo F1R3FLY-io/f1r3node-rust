@@ -368,3 +368,58 @@ async fn system_reply_registers_joined_bitmask_channels() {
         "the joined bitmask channel must be reported by the deploy whose system reply fired the join"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn persistent_send_to_a_non_deterministic_process_is_an_error_in_play_and_replay() {
+    let body_ref = BodyRefs::OLLAMA_MODELS;
+    let term = r#"new svc(`rho:ollama:models`) in { svc!!("reply") }"#;
+    let mut manager = InMemoryStoreManager::new();
+    let store = manager.r_space_stores().await.unwrap();
+    let (mut runtime, mut replay, _) = create_runtimes(store, false, &mut Vec::new()).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    install_recorded_service(&runtime, body_ref, calls.clone()).await;
+    install_recorded_service(&replay, body_ref, calls.clone()).await;
+    let phlo = Cost::create(200_000, "persistent send");
+    let rand = Blake2b512Random::create_from_bytes(&[0]);
+    let played = runtime
+        .evaluate(term, phlo.clone(), HashMap::new(), rand.clone())
+        .await
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "service called");
+    assert_eq!(played.errors, vec![
+        InterpreterError::PersistentSendToNonDeterministicProcess
+    ]);
+    replay.rig(runtime.take_event_log().await).await.unwrap();
+    let replayed = replay
+        .evaluate(term, phlo, HashMap::new(), rand)
+        .await
+        .unwrap();
+    assert_eq!(replayed.errors, played.errors);
+    assert_eq!(replayed.cost, played.cost);
+    replay.check_replay_data().await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "service called in replay");
+    assert_eq!(
+        runtime.create_checkpoint().await.root,
+        replay.create_checkpoint().await.root
+    );
+
+    // The rejection must not take the listener with it: a linear send to the
+    // same channel still reaches the service and reports no error.
+    let linear = r#"new svc(`rho:ollama:models`) in { svc!("reply") }"#;
+    let linear_rand = Blake2b512Random::create_from_bytes(&[1]);
+    let sent = runtime
+        .evaluate(
+            linear,
+            Cost::create(200_000, "linear send"),
+            HashMap::new(),
+            linear_rand,
+        )
+        .await
+        .unwrap();
+    assert!(sent.errors.is_empty(), "{:?}", sent.errors);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "linear send must reach the service"
+    );
+}
