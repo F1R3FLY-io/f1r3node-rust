@@ -177,6 +177,31 @@ thread_local! {
     static CONTEXT: RefCell<Option<TheoryContext>> = const { RefCell::new(None) };
     static SOURCE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
     static TERM_VARIABLES: RefCell<Option<Vec<TermVariable>>> = const { RefCell::new(None) };
+    static ENCLOSING: RefCell<Vec<Earlier>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Earlier {
+    pub variable: TermVariable,
+    pub bound_at: SourceSpan,
+}
+
+pub fn within_a_receive<R>(variables: Vec<Earlier>, f: impl FnOnce() -> R) -> R {
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) { ENCLOSING.with(|cell| cell.borrow_mut().truncate(self.0)); }
+    }
+    let _restore = Restore(ENCLOSING.with(|cell| {
+        let mut enclosing = cell.borrow_mut();
+        let mark = enclosing.len();
+        enclosing.extend(variables);
+        mark
+    }));
+    f()
+}
+
+pub fn enclosing() -> Vec<Earlier> {
+    ENCLOSING.with(|cell| cell.borrow().iter().rev().cloned().collect())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

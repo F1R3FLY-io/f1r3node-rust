@@ -22,7 +22,9 @@ use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use models::rust::rholang::implicits::GPrivateBuilder;
-use models::rust::utils::{new_boundvar_par, new_etuple_par};
+use models::rust::utils::{
+    new_boundvar_par, new_elist_par, new_etuple_expr, new_etuple_par, union,
+};
 use prost::Message;
 use rspace_plus_plus::rspace::guard_pass::{GuardVerdict, GuardWork};
 use rspace_plus_plus::rspace::hot_store::HotStore;
@@ -681,6 +683,160 @@ pub fn recognise(guard: &Par) -> Option<WhereGuard> {
     (&read.to_par() == guard).then_some(read)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Arrival(usize),
+    Earlier(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReachingGuard {
+    pub theory: [u8; 32],
+    pub image: [u8; 32],
+    pub subject: Slot,
+    pub captures: Vec<(String, Slot)>,
+    pub written: Vec<u8>,
+    pub earlier: Vec<Par>,
+}
+
+impl ReachingGuard {
+    pub fn to_par(&self) -> Par {
+        let slot = |slot: Slot| {
+            RhoNumber::create_par(match slot {
+                Slot::Arrival(index) => index as i64,
+                Slot::Earlier(index) => -(index as i64) - 1,
+            })
+        };
+        let free = self.earlier.iter().fold(Vec::new(), |free, value| {
+            union(free, value.locally_free.clone())
+        });
+        let parts = vec![
+            where_guard_tag(),
+            RhoByteArray::create_par(self.theory.to_vec()),
+            RhoByteArray::create_par(self.image.to_vec()),
+            slot(self.subject),
+            RhoList::create_par(
+                self.captures
+                    .iter()
+                    .map(|(name, at)| {
+                        new_etuple_par(vec![RhoString::create_par(name.clone()), slot(*at)])
+                    })
+                    .collect(),
+            ),
+            RhoByteArray::create_par(self.written.clone()),
+            new_elist_par(
+                self.earlier.clone(),
+                free.clone(),
+                false,
+                None,
+                free.clone(),
+                false,
+            ),
+        ];
+        Par {
+            locally_free: free.clone(),
+            exprs: vec![new_etuple_expr(parts, free, false)],
+            ..Par::default()
+        }
+    }
+}
+
+fn slot_of(par: &Par) -> Option<Slot> {
+    let number = RhoNumber::unapply(par)?;
+    Some(if number >= 0 {
+        Slot::Arrival(usize::try_from(number).ok()?)
+    } else {
+        Slot::Earlier(usize::try_from(-(number + 1)).ok()?)
+    })
+}
+
+pub fn recognise_reaching(guard: &Par) -> Option<ReachingGuard> {
+    if let Some(plain) = recognise(guard) {
+        return Some(ReachingGuard {
+            theory: plain.theory,
+            image: plain.image,
+            subject: Slot::Arrival(plain.subject),
+            captures: plain
+                .captures
+                .into_iter()
+                .map(|(name, index)| (name, Slot::Arrival(index)))
+                .collect(),
+            written: plain.written,
+            earlier: Vec::new(),
+        });
+    }
+    let [tag, theory, image, subject, captures, written, earlier] = tuple(guard)? else {
+        return None;
+    };
+    if tag != &where_guard_tag() {
+        return None;
+    }
+    let earlier = match only_expr(earlier)? {
+        ExprInstance::EListBody(list) if list.remainder.is_none() => list.ps.clone(),
+        _ => return None,
+    };
+    let captures = RhoList::unapply(captures)?
+        .iter()
+        .map(|capture| match tuple(capture)? {
+            [name, at] => Some((RhoString::unapply(name)?, slot_of(at)?)),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let read = ReachingGuard {
+        theory: RhoByteArray::unapply(theory)?.try_into().ok()?,
+        image: RhoByteArray::unapply(image)?.try_into().ok()?,
+        subject: slot_of(subject)?,
+        captures,
+        written: RhoByteArray::unapply(written)?,
+        earlier,
+    };
+    let within = |slot: &Slot| match slot {
+        Slot::Arrival(_) => true,
+        Slot::Earlier(index) => *index < read.earlier.len(),
+    };
+    let placed = within(&read.subject) && read.captures.iter().all(|(_, slot)| within(slot));
+    (placed && !read.earlier.is_empty()).then_some(read)
+}
+
+pub fn reaching_back(guard: &Par, arity: usize, earlier: &[Par]) -> Option<Par> {
+    let plain = recognise(guard)?;
+    let mut used: Vec<usize> = Vec::new();
+    let mut slot = |index: usize| {
+        if index < arity {
+            return Slot::Arrival(index);
+        }
+        let at = index - arity;
+        Slot::Earlier(used.iter().position(|seen| *seen == at).unwrap_or_else(|| {
+            used.push(at);
+            used.len() - 1
+        }))
+    };
+    let subject = slot(plain.subject);
+    let captures = plain
+        .captures
+        .into_iter()
+        .map(|(name, index)| (name, slot(index)))
+        .collect();
+    if used.is_empty() {
+        return Some(guard.clone());
+    }
+    let earlier = used
+        .iter()
+        .map(|at| earlier.get(*at).cloned())
+        .collect::<Option<Vec<_>>>()?;
+    Some(
+        ReachingGuard {
+            theory: plain.theory,
+            image: plain.image,
+            subject,
+            captures,
+            written: plain.written,
+            earlier,
+        }
+        .to_par(),
+    )
+}
+
 pub struct Formulae<'a> {
     pub store: &'a dyn CellStore,
     pub images: &'a LogicImages,
@@ -720,7 +876,7 @@ pub struct Resolved {
 
 impl Formulae<'_> {
     pub fn resolve(&self, guard: &Par, candidate: &[Par]) -> Result<Resolved, Unresolved> {
-        let guard = recognise(guard).ok_or(Unresolved::Guard)?;
+        let guard = recognise_reaching(guard).ok_or(Unresolved::Guard)?;
         let logic = self
             .images
             .logic_by_hash(self.store, &guard.theory)
@@ -739,11 +895,13 @@ impl Formulae<'_> {
         }
         let label = theory_tag_label(&guard.theory);
         let processes = Processes::default();
-        let term = |index: usize| {
-            candidate
-                .get(index)
-                .and_then(|par| stored_term_with(&label, par, &processes))
-                .ok_or(Unresolved::Candidate)
+        let term = |slot: Slot| {
+            match slot {
+                Slot::Arrival(index) => candidate.get(index),
+                Slot::Earlier(index) => guard.earlier.get(index),
+            }
+            .and_then(|par| stored_term_with(&label, par, &processes))
+            .ok_or(Unresolved::Candidate)
         };
         let subject = term(guard.subject)?;
         let captures = guard
