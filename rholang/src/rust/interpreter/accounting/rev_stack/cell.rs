@@ -2,8 +2,9 @@ use models::rhoapi::{ListParWithRandom, Par};
 use rspace_plus_plus::rspace::internal::Datum;
 use rspace_plus_plus::rspace::trace::event::Produce;
 
-use super::{RevAmount, RevStackError, MAX_AMOUNT};
-use crate::rust::interpreter::rho_type::{RhoNumber, RhoString, RhoTuple2};
+use super::amount::{amount_par, stored_amount};
+use super::{RevAmount, RevStackError};
+use crate::rust::interpreter::rho_type::{RhoString, RhoTuple2};
 
 pub const CELL_TAG: &str = "rev";
 
@@ -11,13 +12,13 @@ pub fn make_cell(
     channel: &Par,
     amount: RevAmount,
 ) -> Result<Datum<ListParWithRandom>, RevStackError> {
-    if amount == 0 || amount > MAX_AMOUNT {
+    if amount.is_zero() {
         return Err(RevStackError::InvalidAmount(amount));
     }
     let a = ListParWithRandom {
         pars: vec![RhoTuple2::create_par((
             RhoString::create_par(CELL_TAG.to_string()),
-            RhoNumber::create_par(amount as i64),
+            amount_par(amount),
         ))],
         random_state: Vec::new(),
         seal: None,
@@ -43,9 +44,5 @@ pub fn cell_amount(datum: &Datum<ListParWithRandom>) -> Option<RevAmount> {
     if RhoString::unapply(&tag)?.as_str() != CELL_TAG {
         return None;
     }
-    let amount = RhoNumber::unapply(&amount)?;
-    if amount <= 0 {
-        return None;
-    }
-    Some(amount as RevAmount)
+    stored_amount(&amount).filter(|amount| !amount.is_zero())
 }

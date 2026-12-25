@@ -200,7 +200,7 @@ to run deletes it. Chart SVGs are the one exception: they ride
 SVGs it produced, and the publishers iterate that manifest — so adding a chart
 is a renderer change only.
 
-Every chart on the dashboard is a pre-rendered SVG pair
+The trend charts and CPU and failure maps use pre-rendered SVG pairs
 (`…-<series>-{light,dark}.svg`) from the standalone `scripts/soak-charts` crate
 (charton; deliberately not a workspace member — CI runs a dedicated cargo-deny
 pass for it, and its committed `Cargo.lock` pins the publisher builds via
@@ -221,7 +221,9 @@ the too-far-ahead counter is suppressed while it is all-zero — the page shows 
 no-data suppression: its stable eighth slot remains visible with an awaiting-data
 message until the harness emits its first sample, preventing a missing upstream
 contract from masquerading as a seven-chart layout.
-The two cost accounting panels also stay visible with an awaiting-data message until a soak records their first sample.
+Each [cost accounting](Glossary.md#cost-accounting) panel appears when the
+series contains a numeric sample for that panel. A measured zero counts as a
+sample. If the chart image is unavailable, the latest readings stay visible.
 
 Dashboard deep links use `?series=weekend`, `?series=daily` or `?series=ca-release`; chart permalinks
 add a stable fragment such as `#chart-weekend-lfb-spread`. The README badges use
@@ -250,6 +252,34 @@ cell-wise: a node with per-core data in any iteration gets real core ids, and
 a node with none anywhere — pre-emission history, or a provider without the
 per-core hook — keeps a single `"all"` fallback row, so the same chart simply
 grows taller as real core data appears.
+
+### COMM throughput
+
+The `ca-item` and `ca-release` gates and targets that default to protocol 7
+enable `metrics.comm-throughput = true` in the temporary harness configuration
+and set `SOAK_COMM_THROUGHPUT=1` for the collector. Both settings default to
+off. For a local Linux soak,
+use both settings and leave Prometheus enabled. The gate selects collection
+independently of the [soak profile](Glossary.md#soak-profile).
+
+The node counts each [atomic COMM](Glossary.md#atomic-comm) on the logical
+CPU that records it. The `rspace_comm_events` counter has `cpu` and `phase`
+labels. Execution and replay have separate counts. Replay can repeat work
+that execution already counted.
+
+The driver keeps the last sampled counters and clocks for each Docker or
+subprocess node instance. A restart starts a new sample. Events after the
+last successful scrape are outside the measurement. For each node role,
+`passive.comm_throughput` reports the counts by CPU and divides total events
+in each phase by the sum of the sampled wall seconds and by the sum of the
+node process CPU seconds. The CPU denominator covers all threads and both
+phases. It measures a different quantity from [peak node CPU](Glossary.md#peak-node-cpu).
+A zero CPU duration leaves the normalized rate unavailable.
+
+The dashboard builds a table for each phase with recorded events in the
+latest completed run. Each cell shows the event count for one logical CPU
+and node. Shading scales to the largest count in that table. The figures
+do not affect the soak verdict.
 
 The two publishers whose output can change history re-render every series; the
 checkpoint publisher only carries the SVGs forward, since a checkpoint never
@@ -302,8 +332,11 @@ The [design](designs/ca-release-soak-dashboard-series.md) gives the decisions.
 - The series publishes checkpoints and the final result. The history has no length limit.
 - A `ca-item` gate soak publishes no series.
 
-The series is temporary.
-When the release train merges into `master`, the `ca-release` history becomes the 60h baseline and the third tab is removed.
+The series is temporary. The dashboard removes the third tab when the
+weekend history contains a completed run targeting `master` with an overhead
+or audit failure measurement. Links to the former tab then open the weekend
+series. The dashboard keeps the CA files intact. The [baseline migration](designs/ca-release-soak-dashboard-series.md)
+remains a separate release operation.
 
 ## Mid-run checkpoints
 
@@ -343,34 +376,28 @@ fails, and the soak continues — the run's real result still publishes at the e
 
 ## Restarting a failed soak
 
-An infrastructure failure — no OCI capacity at launch, or a runner lost
-mid-run — used to forfeit the entire night, because the next launch is a day
-away. A soak can instead be restarted **within its original window**: the
-restarted run ends at the instant the original would have, so it can never
-overlap the next scheduled slot, and it publishes what it did cover rather
-than nothing at all.
-
 ### Automatic
 
-The `retry_within_window` job re-dispatches the workflow once, for the
-remainder of the window, when the run died of infrastructure rather than
-results:
+The `retry_within_window` job can restart a soak once after an infrastructure failure.
+A scheduled restart uses the time left in the original window and requires at least two hours.
+A release gate needs a continuous run on the same commit.
+The workflow starts a new 22-hour run for `ca-item` or a full [60h stability soak](Glossary.md#60h-stability-soak) for `ca-release`.
 
-| Outcome | Restarts? |
+| Outcome | Automatic restart |
 |---|---|
-| Runner launch failed | yes |
-| Soak job failed without reaching its completion marker (VM preempted, reaped, frozen) | yes |
-| Soak completed with failing iterations (red verdict) | no — that is a real result, not a lost run |
-| Run cancelled by hand | no — an operator calling the night off is a decision, not a fault |
-| Job timeout, or next slot's concurrency cancel | no |
-| A restart that itself fails | no — the chain caps at one |
+| Runner launch failed | Yes |
+| GitHub reported `abandoned`, even if cleanup set `completed=true` | Yes, if the checks below permit it |
+| Soak job failed before it set `completed=true` | Yes, if the checks below permit it |
+| Soak job reported `failure` and set `completed=true` | No |
+| GitHub cancelled the run or the soak job | No |
+| The restart failed | No |
 
-A lost runner surfaces as job *failure*, not cancellation, which is what lets
-"never restart a cancellation" and "always restart a lost VM" coexist. The cap
-is one attempt: a second failure in the same window is a pattern worth
-investigating, and OCI capacity shortages — the common launch failure — rarely
-clear within the night. Below a **2h floor** the restart is skipped entirely;
-bring-up alone costs ~20 minutes, and a shorter remainder is not worth a VM.
+After runner loss, the workflow collects diagnostics even if it cannot restart the soak.
+A failed preflight or a final `pass` or `regress` verdict blocks a restart.
+The workflow can retry when the [soak harness](Glossary.md#soak-harness) produced no verdict.
+For an `incomplete` verdict, the report must contain an empty `failures` array.
+This preserves failures that the harness recorded before the interruption.
+The original run stays red. Runs with `canary=true` or `preflight_only=true` never restart automatically.
 
 ### By hand
 
@@ -415,13 +442,31 @@ the bar a real 60h weekend is judged against.
 Checkpoints still work — the shortened window is enumerated for the 07:30 and
 13:00 Pacific instants that remain inside it.
 
+### Test a soak workflow change on dev
+
+For normal runs of **Merge Recovery Soak**, leave **Use workflow from** set to `master`.
+Set `target_ref` to the branch, tag, or commit that the [soak harness](Glossary.md#soak-harness) must test.
+To test node code from `dev`, set `target_ref` to `dev` without changing the workflow branch.
+
+To test the workflow itself before promotion, select `dev` under **Use workflow from** and select `test_dev_workflow`.
+For example, this command runs only the integration preflight:
+
+```bash
+gh workflow run merge-recovery-soak.yml --ref dev \
+  -f test_dev_workflow=true -f target_ref=dev -f preflight_only=true
+```
+
+The test can start an OCI runner.
+A manual test and its retry do not publish to the dashboard.
+Scheduled runs, release gates, candidate runs, and campaigns require the `master` workflow.
+
 ### Running a soak without the integration preflight
 
 A manual dispatch can set `skip_integration_preflight=true` to start the soak
 segments without the full integration preflight, for any duration:
 
 ```bash
-gh workflow run merge-recovery-soak.yml --ref dev \
+gh workflow run merge-recovery-soak.yml --ref master \
   -f target_ref=master -f duration=weekend-60h -f skip_integration_preflight=true
 ```
 
@@ -434,8 +479,8 @@ restart carries the flag forward, so a restarted run skips the preflight too.
 integration preflight commit status is written for it, and the published
 summary and verdict carry `integration_preflight: "skipped"` and
 `gate_qualifying: false` (also stamped into `run.integration_preflight` in
-the history entry). The soak numbers are real and stay in the series. The
-candidate is not promotable on that run.
+the report). The manual run keeps its metrics in the results artifact.
+The run does not qualify the candidate for promotion.
 
 ## Previewing the dashboard locally
 
@@ -484,11 +529,18 @@ peak RSS. See `scripts/bench/run-bench-segment.sh`.
 
 ### Cost accounting metrics (2026-12-12)
 
-The [cost accounting](Glossary.md#cost-accounting) release train adds node metrics that `dev` and `master` code does not have.
-The soak runner reads them from the `/metrics` response that it already gets for the memory gauges.
+The soak segment checks the target node's `defaults.conf`. When the node
+defaults to protocol 7, the segment sets protocol 7 in both temporary
+harness configs and in `F1R3FLY_PROTOCOL_VERSION`. The load test uses the
+harness base protocol. Setting only the environment variable would deselect
+that test. This applies to `dev` and `master` after activation. The earlier
+integration preflight and capacity test keep their existing configuration.
+
+The runner reads [cost accounting](Glossary.md#cost-accounting) metrics from
+the Docker node's `/metrics` response and from subprocess nodes during COMM
+collection. It accepts the v6 and v7 names for envelope times and audit counters.
 It writes `SOAK_METRIC` lines to `cost-accounting-metrics.log` in the iteration directory, and the registry collector reads that file.
-A node without these metrics writes no line, so the two panels stay empty for that soak.
-The scrape works only for the Docker provider.
+A node without these metrics writes no line.
 
 - **[Cost accounting overhead](Glossary.md#cost-accounting-overhead)** uses the keys `ca_envelope_mean_us` and `ca_seal_attribution_mean_us`.
   The node exports the envelope time and the seal attribution time as bucket histograms with a smallest bucket of 1 ms.

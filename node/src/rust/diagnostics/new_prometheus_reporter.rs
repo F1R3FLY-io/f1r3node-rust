@@ -123,7 +123,11 @@ impl NewPrometheusReporter {
         })
     }
 
-    pub fn scrape_data(&self) -> String { self.prometheus_handle.render() }
+    pub fn scrape_data(&self) -> String {
+        #[cfg(target_os = "linux")]
+        rspace_plus_plus::rspace::comm_throughput::sample_clocks();
+        self.prometheus_handle.render()
+    }
 }
 
 #[cfg(test)]

@@ -17,9 +17,78 @@ ruby -ryaml -e '
   File.write(ARGV[2], pending)
   File.write(ARGV[3], finalizer)
   File.write(ARGV[5], status)
+  jobs = doc.fetch("jobs")
+  verdict = jobs.fetch("soak").fetch("steps").find { |item| item["id"] == "verdict" }
+  File.write(ARGV[6], verdict.fetch("run").sub("/tmp/merge-recovery-soak/report/", "./"))
+  puts %w[retry_within_window capture_diagnostics].map { |job| jobs.fetch(job).fetch("if") }.join(", ")
 ' "$ROOT/.github/workflows/merge-recovery-soak.yml" "$TMP/gate.sh" \
   "$TMP/pending.sh" "$TMP/finalizer.sh" \
-  "$ROOT/.github/workflows/soak-preflight-status.yml" "$TMP/status.sh"
+  "$ROOT/.github/workflows/soak-preflight-status.yml" "$TMP/status.sh" "$TMP/verdict.sh" >"$TMP/recovery.if"
+
+(
+	cd "$TMP"
+	ruby -ryaml -e '
+	  step = YAML.load_file(ARGV[0]).dig("runs", "steps").find { |s| s["name"].start_with?("Soak (") }
+	  puts step.fetch("run")
+	' "$ROOT/.github/actions/soak-segment/action.yml" >segment.sh
+	mkdir -p ci-control/scripts harness/conf
+	printf '%s\n' '#!/usr/bin/env bash' 'echo "${F1R3FLY_PROTOCOL_VERSION:-1} $SOAK_COMM_THROUGHPUT"' >ci-control/scripts/run-merge-recovery-soak.sh
+	chmod +x ci-control/scripts/run-merge-recovery-soak.sh
+	export SYSTEM_INTEGRATION_DIR="$TMP/harness" F1R3FLY_NODE_DEFAULTS_CONF="$TMP/defaults.conf"
+	unset F1R3FLY_PROTOCOL_VERSION
+	for file in harness/conf/{rust,standalone-dev}.conf; do
+		printf '  protocol-version = 1\n' >"$file"
+	done
+	printf '# protocol-version = 7\n' >defaults.conf
+	export SOAK_COMM_THROUGHPUT=0
+	test "$(bash -euo pipefail segment.sh)" = '1 0'
+	! grep -q 'comm-throughput' harness/conf/rust.conf || exit 1
+	printf '  protocol-version = 7\n' >defaults.conf
+	test "$(bash -euo pipefail segment.sh)" = '7 1'
+	SOAK_COMM_THROUGHPUT=1
+	test "$(bash -euo pipefail segment.sh)" = '7 1'
+	test "$(grep -c '^metrics.comm-throughput = true$' harness/conf/rust.conf)" = 1
+	for file in harness/conf/{rust,standalone-dev}.conf; do
+		grep -q 'protocol-version = 7$' "$file"
+	done
+)
+
+for failures in '[]' '["capacity escalation failed"]' 'null'; do
+	printf '{"verdict":"incomplete","failures":%s}\n' "$failures" >"$TMP/verdict.json"
+	: >"$TMP/verdict.out"
+	if (cd "$TMP" && GITHUB_OUTPUT=verdict.out bash -euo pipefail verdict.sh >/dev/null); then
+		echo "An incomplete verdict must fail the original soak." >&2
+		exit 1
+	fi
+	expected='verdict=incomplete'
+	if [ "$failures" = '[]' ]; then expected+=$'\ninterrupted_only=true'; fi
+	diff -u - "$TMP/verdict.out" <<<"$expected"
+done
+
+conditions="$(sed -e "s/'/\"/g" -e 's/needs\././g' -e 's/!cancelled()/.active/g' \
+	-e 's/always()/true/g' -e 's/&&/ and /g' -e 's/||/ or /g' "$TMP/recovery.if")"
+jq -n '
+	def expect($retry; $diagnostics):
+		['"$conditions"'] as $actual |
+		if $actual == [$retry, $diagnostics] then empty
+		else error("Expected retry=\($retry), diagnostics=\($diagnostics), got \($actual) for \(.)") end;
+	{active:true, schedule_gate:{outputs:{should_run:"true",retry_attempt:"0",canary:"false",preflight_only:"false"}},
+	 launch_runner:{result:"success"},
+	 soak:{result:"abandoned",outputs:{completed:"true",verdict:"incomplete",interrupted_only:"true",preflight:"passed"}}} |
+	expect(true; true),
+	(.soak.result = ("abandoned","failure") | .soak.outputs = {verdict:""} | expect(true; true)),
+	(.soak.result = "failure" | .soak.outputs = {verdict:"regress"} | expect(false; true)),
+	(.launch_runner.result = "failure" | .soak.result = "skipped" | expect(true; false)),
+	(.soak.result = ("cancelled","success","failure") | expect(false; false)),
+	(.soak.outputs.verdict = ("pass","regress") | expect(false; true)),
+	(.soak.outputs.interrupted_only = "" | expect(false; true)),
+	(.soak.outputs.preflight = "failed" | expect(false; true)),
+	(.active = false | expect(false; true)),
+	(.schedule_gate.outputs.retry_attempt = "1" | expect(false; true)),
+	(.schedule_gate.outputs.preflight_only = "true" | expect(false; true)),
+	(.schedule_gate.outputs.canary = "true" | expect(false; true)),
+	(.schedule_gate.outputs.should_run = "false" | expect(false; false))
+'
 
 mkdir -p "$TMP/bin"
 cat >"$TMP/bin/date" <<'SH'
@@ -137,6 +206,11 @@ check_dispatch() {
 		"$@" bash -euo pipefail "$TMP/gate.sh" >"$TMP/gate.log"
 	grep -qx "manual_group=$expected" "$TMP/dispatch"
 	grep -qx 'should_run=true' "$TMP/dispatch"
+	if [ -z "$expected" ] && grep -qx 'gate=' "$TMP/dispatch"; then
+		grep -qx 'trigger_source=scheduled-retry' "$TMP/dispatch"
+	else
+		grep -qx 'trigger_source=manual' "$TMP/dispatch"
+	fi
 	: >"$TMP/dispatch"
 }
 
@@ -168,8 +242,12 @@ check_dispatch manual-518 518 "${restart[@]}" FAKE_WINDOW=weekend:1785889800 \
 	FAKE_PARENT="$(jq '.display_title="Merge Recovery Soak [scheduled:1785810600]"' <<<"$parent")"
 check_dispatch '' 519 "${restart[@]}" FAKE_PARENT="$cron_parent" FAKE_JOB_STATUS=completed FAKE_JOB_CONCLUSION='"success"'
 check_dispatch manual-520 520 "${restart[@]}" FAKE_PARENT="$cron_parent" FAKE_JOB_STATUS=completed FAKE_JOB_CONCLUSION='"failure"'
+check_dispatch manual-521 521 GITHUB_REF_NAME=dev INPUT_TARGET_REF=master
+check_dispatch manual-522 522 "${restart[@]}" GITHUB_REF_NAME=dev FAKE_PARENT="$(jq '.head_branch="dev"' <<<"$cron_parent")"
 
 workflow="$ROOT/.github/workflows/merge-recovery-soak.yml"
+grep -Fq "interrupted_only: \${{ steps.verdict.outputs.interrupted_only }}" "$workflow"
+grep -Fq "needs.soak.result == 'abandoned' || contains(needs.*.result, 'failure')" "$workflow"
 grep -Fq "name: Restart Failed Soak In Window [\${{ needs.schedule_gate.outputs.kind }}:\${{ needs.schedule_gate.outputs.end_epoch }}]" "$workflow"
 test "$(grep -Fc '|| needs.schedule_gate.outputs.manual_group || needs.schedule_gate.outputs.kind }}' "$workflow")" -eq 2
 grep -Fq "SOAK_LABEL: \${{ needs.schedule_gate.outputs.manual_group && format('f1r3fly-rust-soak-{0}', needs.schedule_gate.outputs.manual_group)" "$workflow"

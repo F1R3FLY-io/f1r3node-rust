@@ -20,11 +20,13 @@ use models::rust::casper::protocol::casper_message::{
 };
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::accounting::rev_stack::compute::compute_wallet_owner;
-use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
+use rholang::rust::interpreter::accounting::rev_stack::journal::Source;
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_runtime_manager;
+use crate::util::small;
 
 const FUNDS: u64 = 20_000_000;
 
@@ -149,7 +151,11 @@ async fn run_record(
 }
 
 async fn balance(rm: &RuntimeManager, root: &StateHash, owner: &WalletOwner) -> u64 {
-    read_wallet_balance(rm, root, owner).await.unwrap()
+    read_wallet_balance(rm, root, owner)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap()
 }
 
 struct Close {
@@ -166,9 +172,9 @@ async fn close(
     let settlement = record.settlement().unwrap();
     let post = record.post_root();
     let proposer_after_settlement =
-        balance(rm, pre, &proposer.owner).await + settlement.proposer_credit;
+        balance(rm, pre, &proposer.owner).await + small(settlement.proposer_credit);
     let compute_after_settlement =
-        balance(rm, pre, &compute_wallet_owner()).await + settlement.compute_credit;
+        balance(rm, pre, &compute_wallet_owner()).await + small(settlement.compute_credit);
     Close {
         proposer: proposer_after_settlement - balance(rm, post, &proposer.owner).await,
         compute: balance(rm, post, &compute_wallet_owner()).await - compute_after_settlement,
@@ -256,6 +262,52 @@ async fn a_record_with_another_close_cost_does_not_replay() {
 }
 
 #[tokio::test]
+async fn a_record_whose_close_events_are_reordered_replays_with_the_same_close_cost() {
+    use models::rust::casper::protocol::casper_message::ProcessedSystemDeploy;
+    let (alice, proposer) = (party(), party());
+    let (rm, genesis) = shard(&[&alice, &proposer]).await;
+    let executor = charging(&rm, &genesis);
+    let b = block(
+        1,
+        vec![envelope("new x in { x!(1) }", 1, &alice)],
+        &proposer,
+    );
+    let record = run_record(&executor, &genesis, &b).await;
+    let [ProcessedSystemDeploy::Succeeded {
+        event_list,
+        system_deploy,
+    }] = record.system_deploys()
+    else {
+        panic!("a record carries its close");
+    };
+    assert!(event_list.len() > 1, "the close logs more than one event");
+    let mut reordered_list = event_list.clone();
+    reordered_list.reverse();
+    assert_ne!(&reordered_list, event_list);
+    let reordered = BlockRecord::new(
+        record.target().clone(),
+        record.pre_root().clone(),
+        record.mid_root().clone(),
+        record.post_root().clone(),
+        record.entries().to_vec(),
+        vec![ProcessedSystemDeploy::Succeeded {
+            event_list: reordered_list,
+            system_deploy: system_deploy.clone(),
+        }],
+    )
+    .unwrap()
+    .with_gate(record.gate().to_vec())
+    .unwrap()
+    .with_settlement(record.settlement().cloned().unwrap())
+    .with_close_phlo(record.close_phlo());
+    assert_ne!(reordered.digest(), record.digest());
+    assert_eq!(
+        executor.replay(&reordered, &b).await.unwrap(),
+        *record.post_root()
+    );
+}
+
+#[tokio::test]
 async fn a_continuation_fired_in_the_close_charges_its_installer() {
     let (alice, proposer) = (party(), party());
     let (rm, genesis) = shard(&[&alice, &proposer]).await;
@@ -286,6 +338,105 @@ async fn a_continuation_fired_in_the_close_charges_its_installer() {
         loaded_left < light_left,
         "the installer pays more for the heavier continuation"
     );
+}
+
+async fn wide_shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
+    let rm = mk_runtime_manager(
+        "v6-close-charge-wide",
+        Some(Genesis::default_mergeable_tags_arc()),
+    )
+    .await;
+    let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
+    genesis.version = PROTOCOL_V7;
+    genesis.proof_of_stake.epoch_length = 1;
+    genesis.proof_of_stake.quarantine_length = 10;
+    genesis.vaults = funded
+        .iter()
+        .map(|(p, balance)| Vault {
+            vault_address: VaultAddress::from_public_key(&p.pk).unwrap(),
+            initial_balance: shared::rust::token_amount::TokenAmount::new((*balance).into())
+                .unwrap(),
+        })
+        .collect();
+    let block = Genesis::create_genesis_block_with_policy(
+        &rm,
+        &genesis,
+        Some(&ShardResourcePolicy::default()),
+    )
+    .await
+    .unwrap();
+    (Arc::new(rm), block.body.state.post_state_hash.clone())
+}
+
+async fn wide_balance(rm: &RuntimeManager, root: &StateHash, owner: &WalletOwner) -> RevAmount {
+    read_wallet_balance(rm, root, owner).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_close_charge_above_u64_moves_the_exact_amount_and_replays() {
+    let (alice, proposer) = (party(), party());
+    let (rm, genesis) = wide_shard(&[(&alice, 1 << 100), (&proposer, FUNDS as u128)]).await;
+    let executor = charging(&rm, &genesis);
+    let limit = 80_000i64;
+    let price = (u64::MAX / limit as u64) as i64;
+    let looping =
+        "new loop in { contract loop(@n) = { if (n > 0) { loop!(n - 1) } } | loop!(600) }";
+    let deploy = ProcessedDeploy::empty(
+        construct_deploy::source_deploy(
+            bond_term(looping),
+            1,
+            Some(limit),
+            Some(shared::rust::token_amount::TokenAmount::new(price.into()).unwrap()),
+            Some(alice.sk.clone()),
+            None,
+            Some("root".to_string()),
+        )
+        .unwrap(),
+    );
+    let b = block(1, vec![deploy], &proposer);
+    let record = executor.execute(&genesis, &b).await.unwrap();
+    assert_eq!(record.void_reason(), None, "{:?}", record.system_deploys());
+    assert_eq!(record.executed()[0].outcome, EnvelopeOutcome::Completed);
+    let settlement = record.settlement().unwrap();
+    let alice_id =
+        rholang::rust::interpreter::accounting::rev_stack::wallet_channel_id(&alice.owner);
+    let mut alice_settled = wide_balance(&rm, &genesis, &alice.owner)
+        .await
+        .checked_sub(
+            settlement
+                .debits
+                .get(&alice_id)
+                .copied()
+                .unwrap_or_default(),
+        )
+        .unwrap();
+    for t in &settlement.transfers {
+        if t.from == Source::Wallet(alice.owner.clone()) {
+            alice_settled = alice_settled.checked_sub(t.amount).unwrap();
+        }
+        if t.to == alice.owner {
+            alice_settled = alice_settled.checked_add(t.amount).unwrap();
+        }
+    }
+    let installer_paid = alice_settled
+        .checked_sub(wide_balance(&rm, record.post_root(), &alice.owner).await)
+        .unwrap();
+    let compute_settled = wide_balance(&rm, &genesis, &compute_wallet_owner())
+        .await
+        .checked_add(settlement.compute_credit)
+        .unwrap();
+    let compute_received = wide_balance(&rm, record.post_root(), &compute_wallet_owner())
+        .await
+        .checked_sub(compute_settled)
+        .unwrap();
+    assert_eq!(installer_paid, compute_received);
+    assert!(compute_received > RevAmount::from(u64::MAX));
+    for workers in [1, 2, 4] {
+        let replayed = BlockExecutor::new(rm.clone(), workers)
+            .replay(&BlockRecord::decode(&record.encode()).unwrap(), &b)
+            .await;
+        assert_eq!(&replayed.unwrap(), record.post_root(), "{workers} workers");
+    }
 }
 
 #[tokio::test]
@@ -419,7 +570,7 @@ async fn a_proposer_with_no_funds_closes_its_block_and_reason_a_stays_reserved()
     assert!(record.close_phlo() > 0);
     assert_eq!(
         balance(&rm, record.post_root(), &proposer.owner).await,
-        record.settlement().unwrap().proposer_credit
+        small(record.settlement().unwrap().proposer_credit)
     );
     assert!(VoidReason::from_tag(casper::rust::v6::record::RESERVED_CLOSE_UNCOVERED).is_err());
 }
@@ -708,14 +859,13 @@ async fn replay_recomputes_the_cost_of_each_firing_and_rejects_a_changed_one() {
             let mut changed = settlement.clone();
             let sc = &mut changed.surface_charges[firing];
             sc.compute = sc.compute.checked_add_signed(delta).unwrap();
-            sc.owed = sc
-                .owed
-                .checked_add_signed(delta * sc.phlo_price as i64)
-                .unwrap();
-            sc.drawn = sc
-                .drawn
-                .checked_add_signed(delta * sc.phlo_price as i64)
-                .unwrap();
+            let moved = |amount| {
+                small(amount)
+                    .checked_add_signed(delta * sc.phlo_price as i64)
+                    .unwrap()
+                    .into()
+            };
+            (sc.owed, sc.drawn) = (moved(sc.owed), moved(sc.drawn));
             let forged = record.clone().with_settlement(changed);
             assert!(
                 executor.replay(&forged, &b).await.is_err(),

@@ -2021,9 +2021,10 @@ impl DebruijnInterpreter {
                 .map_err(|e| refused(e.to_string()))?
                 .held
         } else {
-            0
+            RevAmount::ZERO
         };
-        let total: RevAmount = payees.iter().map(|(_, units)| units).sum();
+        let total = RevAmount::checked_sum(payees.iter().map(|(_, units)| *units))
+            .ok_or_else(|| refused("the stack total overflows".to_string()))?;
         let balance = wallets
             .balance(&writer)
             .map_err(|e| refused(e.to_string()))?;
@@ -2094,8 +2095,8 @@ impl DebruijnInterpreter {
                 .substitute_cost_signature(cell.clone(), 0, env)?;
             let owner = signature_owner(&signature).map_err(|e| refused(e.to_string()))?;
             match payees.iter_mut().find(|(payee, _)| *payee == owner) {
-                Some((_, units)) => *units += 1,
-                None => payees.push((owner, 1)),
+                Some((_, units)) => *units = units.saturating_add(RevAmount::from(1u64)),
+                None => payees.push((owner, RevAmount::from(1u64))),
             }
         }
         Ok(payees)
