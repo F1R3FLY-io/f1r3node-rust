@@ -5772,6 +5772,7 @@ dependencies = [
  "mettail-lalr",
  "mettail-lalr-driver",
  "mettail-oslf-image",
+ "mimalloc",
  "models",
  "num-bigint",
  "num-integer",
