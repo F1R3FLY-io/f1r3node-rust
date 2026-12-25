@@ -319,3 +319,8 @@ and without elaboration. Four threads give the serial bytes and charges,
 and three quarters of the branches are normalized off the compile's own
 state. With the carry taken out (not committed) the same test fails with
 the refusal above.
+
+Run at `c6487774`: the whole rholang suite with `f1r3lang-ddl`, in the
+normal setting, 3,138 pass, 0 fail, 72 ignored (the 3,123 of `0f56f733`,
+R's 14, and the new test). The exit test against `4a884af60` was not run
+again: F-2 changes the bytes of a guard that reaches back, by design.
