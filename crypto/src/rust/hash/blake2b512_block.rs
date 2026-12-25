@@ -52,24 +52,19 @@ impl Blake2b512Block {
     }
 
     pub fn new_from_src(src: Blake2b512Block) -> Blake2b512Block {
-        let mut result = Blake2b512Block {
-            chain_value: vec![0; Self::CHAIN_VALUE_LENGTH],
-            t0: 0,
-            t1: 0,
-        };
-
-        result
-            .chain_value
-            .copy_from_slice(&src.chain_value[0..Self::CHAIN_VALUE_LENGTH]);
-        result.t0 = src.t0;
-        result.t1 = src.t1;
-        result
+        let _ = &src.chain_value[0..Self::CHAIN_VALUE_LENGTH];
+        let mut chain_value = src.chain_value;
+        chain_value.truncate(Self::CHAIN_VALUE_LENGTH);
+        Blake2b512Block {
+            chain_value,
+            t0: src.t0,
+            t1: src.t1,
+        }
     }
 
     // block must be 128 bytes long
     pub fn update(&mut self, block: &[i8], offset: usize) {
-        let cv = &mut self.chain_value.clone();
-        self.compress(block, offset, cv, false, false, false);
+        self.compress_into(block, offset, &mut [], false, false, false);
     }
 
     // gives the output as if block were the last block processed, but does not
@@ -81,8 +76,8 @@ impl Blake2b512Block {
         output: &mut [i8],
         out_offset: usize,
     ) {
-        let mut temp_chain_value = vec![0i64; 8];
-        self.compress(block, in_offset, &mut temp_chain_value, true, true, true);
+        let mut temp_chain_value = [0i64; 8];
+        self.compress_into(block, in_offset, &mut temp_chain_value, true, true, true);
         self.long_vec_to_little_endian(&temp_chain_value, output, out_offset);
     }
 
@@ -93,8 +88,8 @@ impl Blake2b512Block {
         output: &mut [i8],
         out_offset: usize,
     ) {
-        let mut temp_chain_value = vec![0i64; 8];
-        self.compress(block, in_offset, &mut temp_chain_value, true, true, false);
+        let mut temp_chain_value = [0i64; 8];
+        self.compress_into(block, in_offset, &mut temp_chain_value, true, true, false);
         for i in 0..4 {
             self.long_to_little_endian(temp_chain_value[i], output, out_offset + i * 8);
         }
@@ -117,6 +112,25 @@ impl Blake2b512Block {
         msg: &[i8],
         offset: usize,
         new_chain_value: &mut Vec<i64>,
+        peek: bool,
+        finalize: bool,
+        root_finalize: bool,
+    ) {
+        self.compress_into(
+            msg,
+            offset,
+            new_chain_value.as_mut_slice(),
+            peek,
+            finalize,
+            root_finalize,
+        );
+    }
+
+    fn compress_into(
+        &mut self,
+        msg: &[i8],
+        offset: usize,
+        new_chain_value: &mut [i64],
         peek: bool,
         finalize: bool,
         root_finalize: bool,
@@ -149,15 +163,14 @@ impl Blake2b512Block {
 
         for i in 0..Self::BLOCK_LENGTH_LONGS {
             if offset + i * 8 + 8 <= msg.len() {
-                m[i] = i64::from_le_bytes(
-                    msg[offset + i * 8..offset + (i + 1) * 8]
-                        .iter()
-                        .map(|&b| b as u8)
-                        .collect::<Vec<u8>>()
-                        .as_slice()
-                        .try_into()
-                        .unwrap(),
-                );
+                let mut word = [0u8; 8];
+                for (to, &from) in word
+                    .iter_mut()
+                    .zip(&msg[offset + i * 8..offset + (i + 1) * 8])
+                {
+                    *to = from as u8;
+                }
+                m[i] = i64::from_le_bytes(word);
             } else {
                 m[i] = 0; // Ensure uninitialized values are set to 0
             }
@@ -333,12 +346,16 @@ impl Blake2b512Block {
 
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(8 * 8 + 2 * 8); // 8 i64 for chain_value, 2 i64 for t0 and t1
+        self.write_bytes(&mut bytes);
+        bytes
+    }
+
+    pub(super) fn write_bytes(&self, bytes: &mut Vec<u8>) {
         for &value in &self.chain_value {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&self.t0.to_le_bytes());
         bytes.extend_from_slice(&self.t1.to_le_bytes());
-        bytes
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Blake2b512Block {
