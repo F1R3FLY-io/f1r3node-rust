@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use axum::extract::State;
+use axum::middleware::map_response;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use axum::Router;
@@ -68,6 +69,10 @@ impl WebApiRoutes {
             )
             .route("/last-finalized-block", get(last_finalized_block_handler))
             .route("/block/{hash}", get(shared_handlers::get_block_handler))
+            .route(
+                "/block/{hash}/availability",
+                get(block_availability_handler).layer(map_response(no_store)),
+            )
             .route("/blocks", get(shared_handlers::get_blocks_handler))
             .route("/blocks/{start}/{end}", get(get_blocks_by_heights_handler))
             .route("/blocks/{depth}", get(get_blocks_by_depth_handler))
@@ -318,6 +323,37 @@ pub async fn find_deploy_handler(
     let web_api = app_state.web_api.clone();
     match offload(move || async move { web_api.find_deploy(deploy_id, view).await }).await {
         Ok(response) => Json(response).into_response(),
+        Err(e) => AppError(e).into_response(),
+    }
+}
+
+async fn no_store(response: Response) -> impl IntoResponse {
+    ([(axum::http::header::CACHE_CONTROL, "no-store")], response)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/block/{hash}/availability",
+    params(
+        ("hash" = String, Path, description = "Full 64-character hex block hash"),
+    ),
+    responses(
+        (status = 200, description = "`true` when the node can read the block body and the DAG contains the block, regardless of finality", body = bool),
+        (status = 400, description = "Invalid full hash (`invalid_hash`) or invalid UTF-8 in the path (`invalid_path_parameter`)", body = ApiErrorResponse),
+        (status = 404, description = "Unknown block (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "Missing body at or below the prune floor (`block_pruned`)", body = ApiErrorResponse),
+        (status = 500, description = "Storage or node failure, or block awaiting DAG admission", body = ApiErrorResponse),
+        (status = 503, description = "Missing body above the prune floor (`block_unavailable`)", body = ApiErrorResponse),
+    ),
+    tag = "Blocks"
+)]
+pub async fn block_availability_handler(
+    State(app_state): State<AppState>,
+    AppPath(hash): AppPath<String>,
+) -> Response {
+    let web_api = app_state.web_api;
+    match offload(move || async move { web_api.check_block_availability(hash).await }).await {
+        Ok(()) => Json(true).into_response(),
         Err(e) => AppError(e).into_response(),
     }
 }
@@ -783,6 +819,7 @@ mod tests {
         ) -> eyre::Result<crate::rust::api::serde_types::block_info::BlockInfoSerde> {
             unimplemented!()
         }
+        async fn check_block_availability(&self, _: String) -> eyre::Result<()> { unimplemented!() }
         async fn get_blocks(
             &self,
             _: i32,
@@ -1277,6 +1314,8 @@ mod router_tests {
             Ok(block_info())
         }
 
+        async fn check_block_availability(&self, _: String) -> eyre::Result<()> { Ok(()) }
+
         async fn get_blocks(&self, depth: i32, _: ViewMode) -> eyre::Result<Vec<BlockInfoSerde>> {
             Ok((0..depth.min(3)).map(|_| block_info()).collect())
         }
@@ -1602,16 +1641,19 @@ mod router_tests {
         assert!(limiter.try_acquire().is_ok());
     }
 
-    async fn get_response(uri: &str) -> (StatusCode, serde_json::Value) {
-        let response = router()
+    async fn get_json(app: Router, uri: &str) -> (axum::http::response::Parts, serde_json::Value) {
+        let response = app
             .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
             .await
             .unwrap();
-        let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap())
+        let (parts, body) = response.into_parts();
+        let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        (parts, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    async fn get_response(uri: &str) -> (StatusCode, serde_json::Value) {
+        let (parts, json) = get_json(router(), uri).await;
+        (parts.status, json)
     }
 
     async fn post_response(uri: &str, body: &str) -> (StatusCode, serde_json::Value) {
@@ -1864,6 +1906,44 @@ mod router_tests {
         assert!(json["pruned"].as_array().unwrap().is_empty());
         assert!(json["unavailable"].as_array().unwrap().is_empty());
         assert_eq!(json["pruneFloor"].as_i64().unwrap(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn block_availability_is_advertised_and_served_only_on_the_public_router() {
+        use crate::rust::web::routes::Routes;
+
+        let public = Routes::create_main_routes(false, 1024).with_state(app_state());
+        let admin = Routes::create_admin_routes(1024).with_state(app_state());
+        let path = "/api/block/{hash}/availability";
+        let uri = path.replace("{hash}", &"ab".repeat(32));
+
+        let (response, spec) = get_json(public.clone(), "/api-docs/openapi.json").await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert!(spec["paths"][path]["get"].is_object());
+        let (response, body) = get_json(public, &uri).await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(body, true);
+
+        let (response, spec) = get_json(admin.clone(), "/api-docs/openapi.json").await;
+        assert_eq!(response.status, StatusCode::OK);
+        assert!(!spec["paths"].as_object().unwrap().contains_key(path));
+        let (response, body) = get_json(admin, &uri).await;
+        assert_eq!(response.status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"], "endpoint_not_found");
+    }
+
+    #[tokio::test]
+    async fn block_availability_disables_caching_on_path_rejection() {
+        use crate::rust::web::routes::Routes;
+
+        let public = Routes::create_main_routes(false, 1024).with_state(app_state());
+        let (response, body) = get_json(public, "/api/block/%FF/availability").await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"], "invalid_path_parameter");
+        assert_eq!(
+            response.headers[axum::http::header::CACHE_CONTROL],
+            "no-store"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

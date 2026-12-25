@@ -196,7 +196,7 @@ A node running the genesis ceremony (minutes to hours) reports `unhealthy` for t
 
 ### Block Endpoints
 
-All block endpoints support `?view=full|summary`. Single-item endpoints default to **full** (includes deploys). List endpoints default to **summary** (block headers only, deploys omitted).
+Block information endpoints support `?view=full|summary`. Single-item endpoints default to **full** (includes deploys). List endpoints default to **summary** (block headers only, deploys omitted).
 
 #### `GET /api/block/{hash}`
 
@@ -226,6 +226,32 @@ Summary block responses omit deploy data, including parameters.
 | `400` | Hash shorter than 6 chars or contains non-hex characters (`invalid_hash`) |
 | `404` | No block matching the hash or prefix (`block_not_found`) |
 | `500` | Node-side failure |
+
+#### `GET /api/block/{hash}/availability`
+
+Only the public HTTP server exposes this route. Use the full 64-character hexadecimal hash.
+The node returns HTTP 200 with the JSON boolean `true` only if it can read and decode
+the body and the DAG contains the block.
+An unfinalized block can pass this check. A finalized block can lose its body to pruning.
+
+The probe skips block information, fault tolerance, transfer enrichment and report replay.
+It has no response views. Each response carries `Cache-Control: no-store` because
+availability can change between requests.
+
+```bash
+curl "http://localhost:40403/api/block/${BLOCK_HASH}/availability"
+```
+
+Failures use the [standard error response](#error-responses).
+
+| Status | Error | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_hash` | The hash is a prefix, has the wrong length or contains a non-hex character. |
+| 400 | `invalid_path_parameter` | The decoded path parameter contains invalid UTF-8. |
+| 404 | `block_not_found` | The node has neither the body nor DAG metadata for this hash. |
+| 410 | `block_pruned` | The body is missing at or below the prune floor. Query an archive. |
+| 503 | `block_unavailable` | The DAG knows the block above the prune floor. Retry later for the missing body. |
+| 500 | Node error, including `unknown_error` | The engine is unavailable, the body is unreadable or has the wrong hash, or the DAG has yet to admit the block. |
 
 #### `GET /api/last-finalized-block`
 

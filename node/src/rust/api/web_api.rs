@@ -105,6 +105,8 @@ pub trait WebApi {
     /// Get a specific block by hash
     async fn get_block(&self, hash: String, view: ViewMode) -> Result<BlockInfoSerde>;
 
+    async fn check_block_availability(&self, hash: String) -> Result<()>;
+
     /// Get blocks with specified depth
     async fn get_blocks(&self, depth: i32, view: ViewMode) -> Result<Vec<BlockInfoSerde>>;
 
@@ -271,6 +273,11 @@ fn deploy_state_json_label(
     }
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TRANSFER_ENRICHMENT_CALLS: std::cell::Cell<usize>;
+}
+
 /// Web API implementation
 pub struct WebApiImpl {
     api_max_blocks_limit: i32,
@@ -371,6 +378,8 @@ impl WebApiImpl {
     /// with another replay, pruned pre-state, or a store failure — gives `None`,
     /// which omits the field rather than claiming the deploy had no transfers.
     async fn enrich_transfers(&self, serde: &mut BlockInfoSerde, block_hash_hex: String) {
+        #[cfg(test)]
+        let _ = TRANSFER_ENRICHMENT_CALLS.try_with(|calls| calls.set(calls.get() + 1));
         let deploys = match serde.deploys.as_mut() {
             Some(deploys) => deploys,
             None => return,
@@ -623,6 +632,10 @@ impl WebApi for WebApiImpl {
         let block_hash = serde.block_info.block_hash.clone();
         self.enrich_transfers(&mut serde, block_hash).await;
         Ok(serde)
+    }
+
+    async fn check_block_availability(&self, hash: String) -> Result<()> {
+        BlockAPI::check_block_availability(&self.engine_cell, &hash).await
     }
 
     async fn get_blocks(&self, depth: i32, view: ViewMode) -> Result<Vec<BlockInfoSerde>> {
