@@ -291,3 +291,31 @@ serial.
   with and without elaboration) and 12 compiles started inside the pool.
 - Not rerun: the whole suite with every par divided. It was run before the
   pool, at the code of `7f02fd1f`.
+
+## 5. O-2b: with F-2-two-bind
+
+Branch `f1r3lang-ca/O-2b`, from `O-2-compile` at `30d84a91a`, with R's
+`F-2-two-bind` at `f5be7f211` merged. The merge had no textual conflict.
+
+F-2 keeps the term variables of the enclosing receives in thread state in
+`theory_check` (`ENCLOSING`), so a where-condition in a receive's body can
+use them. A run of a par normalized off the compile's own state starts
+with fresh thread state. Without the stack a condition there that reaches
+back is refused, "c is not bound by the receive", where one thread
+compiles it.
+
+- `theory_check::carry` copies the stack as it stands where the par is
+  divided; `theory_check::carried` puts it in place for the run and puts
+  back what was there, with the rest of the thread state.
+- The stack is only read by a run: a receive inside the run pushes its
+  own variables on the copy and takes them off again.
+- A template that uses an earlier variable is not read ahead (part 4); it
+  is read where the walk reaches it.
+
+Pinned in `compile_concurrent_spec`: a receive whose body is a par of 16
+and of 64 receives, each with a condition that reaches back (the earlier
+variable as the subject, in the template, both, and under a `new`), with
+and without elaboration. Four threads give the serial bytes and charges,
+and three quarters of the branches are normalized off the compile's own
+state. With the carry taken out (not committed) the same test fails with
+the refusal above.

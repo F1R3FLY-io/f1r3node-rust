@@ -224,6 +224,31 @@ thread_local! {
     static MEMO: RefCell<Option<Arc<OncePerDeploy>>> = const { RefCell::new(None) };
     static SOURCE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
     static TERM_VARIABLES: RefCell<Option<Vec<TermVariable>>> = const { RefCell::new(None) };
+    static ENCLOSING: RefCell<Vec<Earlier>> = const { RefCell::new(Vec::new()) };
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Earlier {
+    pub variable: TermVariable,
+    pub bound_at: SourceSpan,
+}
+
+pub fn within_a_receive<R>(variables: Vec<Earlier>, f: impl FnOnce() -> R) -> R {
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) { ENCLOSING.with(|cell| cell.borrow_mut().truncate(self.0)); }
+    }
+    let _restore = Restore(ENCLOSING.with(|cell| {
+        let mut enclosing = cell.borrow_mut();
+        let mark = enclosing.len();
+        enclosing.extend(variables);
+        mark
+    }));
+    f()
+}
+
+pub fn enclosing() -> Vec<Earlier> {
+    ENCLOSING.with(|cell| cell.borrow().iter().rev().cloned().collect())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -877,6 +902,7 @@ pub(super) struct Carried {
     skeleton: bool,
     read_ahead: Option<Arc<ReadAhead>>,
     templates: Option<Arc<crate::rust::interpreter::f1r3lang_oslf::TemplateReadings>>,
+    enclosing: Vec<Earlier>,
 }
 
 #[derive(Default)]
@@ -946,6 +972,7 @@ pub(super) fn carry() -> Option<Carried> {
         skeleton: in_skeleton(),
         read_ahead: READ_AHEAD.with(|cell| cell.borrow().clone()),
         templates: crate::rust::interpreter::f1r3lang_oslf::template_readings(),
+        enclosing: ENCLOSING.with(|cell| cell.borrow().clone()),
     })
 }
 
@@ -958,6 +985,7 @@ pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effect
         read_ahead: Option<Arc<ReadAhead>>,
         variables: Option<Vec<TermVariable>>,
         equal: Option<Vec<(String, String)>>,
+        enclosing: Vec<Earlier>,
         taken: usize,
     }
     impl Drop for Restore {
@@ -969,6 +997,7 @@ pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effect
             READ_AHEAD.with(|cell| cell.replace(self.read_ahead.take()));
             TERM_VARIABLES.with(|cell| cell.replace(self.variables.take()));
             MUST_BE_EQUAL.with(|cell| cell.replace(self.equal.take()));
+            ENCLOSING.with(|cell| cell.replace(std::mem::take(&mut self.enclosing)));
             TAKEN.with(|cell| cell.set(self.taken));
         }
     }
@@ -998,6 +1027,7 @@ pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effect
         read_ahead: READ_AHEAD.with(|cell| cell.replace(carried.read_ahead.clone())),
         variables: TERM_VARIABLES.with(|cell| cell.replace(None)),
         equal: MUST_BE_EQUAL.with(|cell| cell.replace(None)),
+        enclosing: ENCLOSING.with(|cell| cell.replace(carried.enclosing.clone())),
         taken: TAKEN.with(|cell| cell.replace(0)),
     };
     let result = crate::rust::interpreter::f1r3lang_oslf::with_template_readings(
