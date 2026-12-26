@@ -2,17 +2,14 @@
 
 // OPT-T item 6 — executable acceptance for the 22 rholang ground types in a
 // f1r3lang theory term. One test per row of
-// docs/f1r3lang-ca/throughput/builtin-types-acceptance.md. Every test asserts
-// the EXPECTED (target) behaviour and is #[ignore]d with the gate that blocks
-// it today, so the suite goes green row by row as R, B, S and D land their
-// parts. Run the whole acceptance sweep with:
-//   cargo test -p rholang --features f1r3lang-ddl --test f1r3lang_ground_acceptance -- --ignored
+// docs/f1r3lang-ca/throughput/builtin-types-acceptance.md. On f1r3lang-ca/
+// second-drop the parts R, B, S, D and Q land are wired, so every row runs in
+// the normal suite (no row is ignored). Run the whole acceptance sweep with:
+//   cargo test -p rholang --features f1r3lang-ddl --test f1r3lang_ground_acceptance
 //
-// Expected values follow Session D's ground-types.md / collections-in-terms.md
-// (f1r3lang-ca/N-1-collections-note @ 6eda60175). Today's baseline (candidate
-// 2c7679ef, R @ 1bd3114c9): no ground type is usable on any route. Collection
-// and process expr assertions are provisional and may be tightened by the
-// owner as the part lands.
+// Expected values follow Session D's ground-types.md / collections-in-terms.md.
+// Charge rows pin the second drop's CA-35 behaviour (a where-condition's own
+// templates are charged at the reducer's == charge).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -106,7 +103,6 @@ fn has(par: &Par, f: &dyn Fn(&ExprInstance) -> bool) -> bool {
 macro_rules! stores {
     ($name:ident, $types:expr, $sort:expr, $elem:expr, $pat:pat, $gate:literal) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = $gate]
         async fn $name() {
             let par = reflect_at($types, $sort, $elem)
                 .await
@@ -129,7 +125,6 @@ macro_rules! stores {
 macro_rules! refused {
     ($name:ident, $types:expr, $sort:expr, $elem:expr, $gate:literal) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = $gate]
         async fn $name() {
             let e = reflect_at($types, $sort, $elem).await.expect_err("expected a refusal, got a stored value");
             assert!(
@@ -187,7 +182,6 @@ stores!(a_float32, "noadmit N = f32;", "N", "1.5f32", ExprInstance::GFloat32(_),
 // The alias and the ground sort store the SAME bytes: "ab" at Scalar(=String)
 // equals "ab" at String.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B: lexer + conversion for the 15 scalars"]
 async fn a_scalar_string_match() {
     let alias = reflect_at("Scalar = String;", "Scalar", "\"ab\"").await.expect("alias stores");
     let ground = reflect_at("", "String", "\"ab\"").await.expect("ground stores");
@@ -207,7 +201,6 @@ stores!(c18_set, "", "F1r3langTerm", "Set(2, 1)", ExprInstance::ESetBody(_), "B:
 stores!(c19_map, "", "F1r3langTerm", "{\"a\": 1}", ExprInstance::EMapBody(_), "B: collection literal lexing + conversion");
 // PathMap stores a path-map value; assert it parses+stores (expr tightened on landing).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B: collection literal lexing + conversion"]
 async fn c20_pathmap() {
     let par = reflect_at("", "F1r3langTerm", "{| [1], [2] |}").await.expect("pathmap stores");
     assert!(!par.exprs.is_empty() || !par.unforgeables.is_empty(), "pathmap stored something: {par:?}");
@@ -237,7 +230,6 @@ fn ground_refusal(types: &str, terms: &str) -> String {
 
 // A ground type's name redeclared with its own constructors: text (c).
 #[test]
-#[ignore = "D: install refusal for a ground-name redeclaration with its own constructors"]
 fn e_redeclare_ground_name_refused() {
     let e = ground_refusal(
         "noadmit Bool = bool;",
@@ -248,7 +240,6 @@ fn e_redeclare_ground_name_refused() {
 
 // A carrier alias given its own constructor: text (c), naming the ground type.
 #[test]
-#[ignore = "D: install refusal for constructors on a carrier sort"]
 fn a_carrier_sort_with_constructors_refused() {
     let e = ground_refusal("noadmit Nat = BigInt;", "    Zero . |- \"zero\" : Nat;\n");
     assert_eq!(e, "ground-sort-redeclared: sort Nat is the ground type BigInt; production Zero constructs it");
@@ -256,7 +247,6 @@ fn a_carrier_sort_with_constructors_refused() {
 
 // A ground type's name given another carrier: text (b).
 #[test]
-#[ignore = "D: install refusal for a ground name with another carrier"]
 fn e_ground_name_another_carrier_refused() {
     let e = ground_refusal("noadmit Bool = String;", "");
     assert_eq!(e, "ground-sort-redeclared: sort Bool has the name of a ground type and another carrier");
@@ -264,22 +254,23 @@ fn e_ground_name_another_carrier_refused() {
 
 // A reserved ground-type name: text (a). `Int64` reads as `Int`.
 #[test]
-#[ignore = "D: install refusal for a reserved ground-type name (Int64 reads as Int)"]
 fn e_reserved_name_int64_refused() {
     let e = ground_refusal("noadmit Int64;", "");
     assert_eq!(e, "ground-sort-redeclared: sort Int64 is reserved for a ground type");
 }
 
-// A wrong-typed value in a ground-sorted hole fails the deploy with an error
-// that NAMES the expected and found kinds (TD-43/44, gate Q). A bool literal
-// at an Int position: the refusal must name both Int and Bool, and must not be
-// the sort-unavailable or lexer error.
+// A wrong-typed value in a ground-sorted hole fails the deploy (TD-43/44, gate
+// Q). Meredith ruled (25 Dec) the text stays as it is on the second drop: a
+// bool literal at an Int position is refused by a parse error that names the
+// PLACE (the byte in the body where parsing stops) and the expected sort Int,
+// and does NOT name the found kind Bool.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "Q: wrong-typed value in a ground-sorted hole names expected and found kinds"]
-async fn e_wrong_type_in_int_hole_names_kinds() {
+async fn e_wrong_type_in_int_hole_names_place_and_int_not_bool() {
     let e = reflect_at("", "Int", "true").await.expect_err("a wrong-typed value must be refused");
     assert!(!e.contains("undeclared-category") && !e.contains("Parse(Lex"), "wrong reason: {e}");
-    assert!(e.contains("Int") && e.contains("Bool"), "the refusal must name expected Int and found Bool; got {e}");
+    assert!(e.contains("does not parse") && e.contains("byte"), "the refusal must name the place; got {e}");
+    assert!(e.contains("Int"), "the refusal must name the expected sort Int; got {e}");
+    assert!(!e.contains("Bool"), "the refusal must not name the found kind Bool; got {e}");
 }
 
 // ---- rule-number refusals (source_to_adt), gate S --------------------------
@@ -290,29 +281,72 @@ fn rule(source: &str) -> Option<u8> {
     }
 }
 
+fn rule_text(source: &str) -> Option<(u8, String)> {
+    match Compiler::source_to_adt(source) {
+        Err(InterpreterError::SortError { rule, problem, .. }) => Some((rule, problem)),
+        _ => None,
+    }
+}
+
 // CA-29 (gate S): a process mentioning a typed channel, bound by match or by
 // let and then sent on an untyped channel, is refused under rule 5. Mirrors S's
 // two failing cases on f1r3lang-ca/F-typed-channel-leaves c3276875.
 #[test]
-#[ignore = "S: CA-29 rule-5 for a match-bound process mentioning a typed channel"]
 fn ca29_match_bound_process_refused_rule5() {
     assert_eq!(rule("new s : T, c in { match {s!(T:X`a`)} { p => c!(p) } }"), Some(5));
 }
 #[test]
-#[ignore = "S: CA-29 rule-5 for a let-bound process mentioning a typed channel"]
 fn ca29_let_bound_process_refused_rule5() {
     assert_eq!(rule("new s : T, c in { let p = { s!(T:X`a`) } in { c!(p) } }"), Some(5));
 }
 
-// TD-42 (gate S): an element taken out of a collection, sent on an untyped
-// channel, is refused under rule 5 (it is a theory term; it may only fill a
-// hole or travel on a typed channel).
+// TD-42 (gate S), as corrected by Meredith (25 Dec). The original program here
+// binds its hole with `L:List` at the top of a term on a typed channel: that
+// names the ground sort List as the constructor, so the node refuses it under
+// RULE 4, not rule 5. That is correct; the row is kept as a rule-4 row, renamed.
 #[test]
-#[ignore = "S: TD-42 rule-5 for a collection element sent on an untyped channel"]
-fn td42_element_on_untyped_channel_refused_rule5() {
+fn td42_list_ground_sort_at_term_top_refused_rule4() {
     assert_eq!(
         rule("new s : L, c in { for (@L:List`[${x}]` <- s) { c!(x) } }"),
-        Some(5)
+        Some(4)
+    );
+}
+
+// The rule-5 leak is reached when the hole is bound to an ELEMENT taken out of a
+// term (a declared element sort F1r3langTerm, or the whole List via its sort)
+// inside a box production, and then sent on the untyped channel `c`. Both forms
+// from S are refused under rule 5 with the same text.
+#[test]
+fn td42_f1r3langterm_element_on_untyped_channel_refused_rule5() {
+    let (rule, text) = rule_text("new s : L, c in { for (@L:E`box([${x:F1r3langTerm}])` <- s) { c!(x) } }")
+        .expect("a sort error");
+    assert_eq!(rule, 5, "{text}");
+    assert!(
+        text.contains("variable `x` is bound to an element taken out of a term")
+            && text.contains("the payload of a send on the untyped channel `c`"),
+        "rule-5 text: {text}"
+    );
+}
+#[test]
+fn td42_list_element_on_untyped_channel_refused_rule5() {
+    let (rule, text) = rule_text("new s : L, c in { for (@L:E`box(${x:List})` <- s) { c!(x) } }")
+        .expect("a sort error");
+    assert_eq!(rule, 5, "{text}");
+    assert!(
+        text.contains("variable `x` is bound to an element taken out of a term")
+            && text.contains("the payload of a send on the untyped channel `c`"),
+        "rule-5 text: {text}"
+    );
+}
+
+// With the hole's sort left unwritten (`box([${x}])`), the node cannot see it as
+// an element; it reads `x` as a term of theory L used where a rho term is
+// required, and refuses it under rule 4.
+#[test]
+fn td42_unwritten_sort_hole_refused_rule4() {
+    assert_eq!(
+        rule("new s : L, c in { for (@L:E`box([${x}])` <- s) { c!(x) } }"),
+        Some(4)
     );
 }
 
@@ -336,7 +370,6 @@ refused!(td41_signed_with_space_not_literal, "", "Int", "- 7", "B: the sign rule
 // A number inside a binder's body survives: a small lambda theory with an Int
 // position stores the GInt that is written under the binder.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B,R: a scalar under a binder stores the same bytes as through a hole"]
 async fn s_scalar_under_binder() {
     let src = "Theory T() { Types { E; } Exports { E; } \
                Terms { Num . v:Int |- v : E; Lam . ^x.b:[E -> E] |- \"lam\" x \".\" b : E; } }";
@@ -392,7 +425,6 @@ async fn install_in_runtime(rt: &RhoRuntimeImpl, name: &str, src: &str, seed: u8
 // it is refused by name — the intended behaviour (ground-types / collections
 // rulings), recorded as an expected refusal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S: bare-ground refusal"]
 async fn e_bare_ground_value_whole_term_refused() {
     let name = "BareN";
     let theory = "Theory BareN() {\n  Types { noadmit N = BigInt; }\n  Exports { N; }\n}\n";
@@ -501,7 +533,6 @@ async fn ints_in(theory_src: &str, text: &str) -> Vec<i64> {
 // Infix minus: `7-1`, `7 -1`, `7 - 1` all subtract — the operand `1` is a
 // positive literal, the `-` is Sub.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B: the sign rule (TD-41), infix subtract"]
 async fn td41_infix_subtracts() {
     for text in ["7-1", "7 -1", "7 - 1"] {
         let ints = ints_in(LITS, text).await;
@@ -511,14 +542,12 @@ async fn td41_infix_subtracts() {
 
 // Infix minus with grouping: `7 (-1)` gives the literal -1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B: the sign rule (TD-41), grouped negative literal"]
 async fn td41_infix_grouped_negative_literal() {
     assert!(ints_in(LITS, "7 (-1)").await.contains(&-1));
 }
 
 // `int(-7)` is the literal -7 (the token carries the sign).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B: the sign rule (TD-41), int(-7) is the literal"]
 async fn td41_int_literal_negative() {
     assert!(ints_in(LITS, "int(-7)").await.contains(&-7));
 }
@@ -526,7 +555,6 @@ async fn td41_int_literal_negative() {
 // Prefix minus: `-7` and `(-7)` are the operator applied to 7 (operand
 // positive); `int(-7)` is the literal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B: the sign rule (TD-41), prefix operator vs literal"]
 async fn td41_prefix_operator_vs_literal() {
     assert!(ints_in(NEG, "-7").await.contains(&7) && !ints_in(NEG, "-7").await.contains(&-7), "-7");
     assert!(ints_in(NEG, "(-7)").await.contains(&7) && !ints_in(NEG, "(-7)").await.contains(&-7), "(-7)");
@@ -547,7 +575,6 @@ const NO_GROUPING: &str = r#"Theory NoGroup() {
 }"#;
 
 #[test]
-#[ignore = "S: a parenthesised term in a theory with no grouping production is refused (exact text pending S)"]
 fn grouping_must_be_declared() {
     match reflect_in(NO_GROUPING, "(7)") {
         Ok(p) => panic!("a theory with no grouping production must refuse `(7)`, got {p:?}"),
@@ -656,7 +683,6 @@ async fn td54_program_errors(program: &str) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S: a where-condition template containing a collection is not first-order, refused (TD-54)"]
 async fn td54_where_collection_pattern_refused() {
     let program = "new s : T in { s!(T:E`box([1, 2])`) | \
                    for (@T:E`${c}` <- s where c matches (T:E`box([${_}, ${_}])`)) { Nil } }";
@@ -668,7 +694,6 @@ async fn td54_where_collection_pattern_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S: receive pattern destructuring a collection via holes is accepted and binds both (TD-54)"]
 async fn td54_receive_pattern_holes_accepted() {
     let program = "new s : T in { s!(T:E`box([1, 2])`) | \
                    for (@T:E`box([${x}, ${y}])` <- s) { Nil } }";
@@ -677,7 +702,6 @@ async fn td54_receive_pattern_holes_accepted() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S: a where-condition wrapping a single hole is accepted (TD-54)"]
 async fn td54_where_wrap_hole_accepted() {
     let program = "new s : T in { s!(T:E`wrap(1)`) | \
                    for (@T:E`${c}` <- s where c matches (T:E`wrap(${_})`)) { Nil } }";
@@ -709,7 +733,6 @@ const MARKED_GROUPING: &str = r#"Theory MarkedGroup() {
 }"#;
 
 #[test]
-#[ignore = "D,B,S: a marked grouping production leaves no node, (t) and t store the same bytes"]
 fn marked_grouping_leaves_no_node() {
     let grouped = reflect_in(MARKED_GROUPING, "(7)").expect("marked grouping parses `(7)`");
     let bare = reflect_in(MARKED_GROUPING, "7").expect("bare `7` parses");
@@ -717,71 +740,41 @@ fn marked_grouping_leaves_no_node() {
 }
 
 // ======================================================================
-// Element-ground-check charges (TD-43/44, gate B,D,Q). The check is the
-// `^elementGround` method (10) plus one `match steps` (1) per value visited
-// below the top (Q, G-4-element-check 20606d01). Pinned via the cost log,
-// keyed on those two operation labels — no dependence on Q's element_ground
-// module, so this compiles on opt-T and is red until B+D+Q land. A send-only
-// program (no COMM) so `match steps` counts only the check's visits.
+// Where-condition template charges (TD-43/44, gate B,D,Q), as corrected by
+// Meredith (25 Dec). On the first drop these rows pinned the send-path
+// element-ground check (`^scalarOfKind`/`^elementGround`). The second drop's
+// CA-35 fix removed that compile-time check and instead charges a where-
+// condition's own templates at the reducer's `==` charge. These rows now pin
+// that reducer `==` charge for each shape, measured through `guard_charge`
+// (the GuardCharge.phlo of a firing `where x == <template>`). Figures taken
+// from the run; the old send-path figures are noted for the hand-off report.
 // ======================================================================
 
-// The cost-log labels, taken from Q's branch (G-4-element-check 43dba20e):
-// a method dispatch charges `method_call_cost() = Cost::create(10, "method
-// call")` and the ground walk charges `match_steps_cost = "match steps"` (1
-// per value visited below the top). The method NAME (^scalarOfKind for the
-// scalar kind check, scalar_kind.rs; ^elementGround for the collection walk,
-// element_ground.rs) is in the program's EMethod, not the cost operation, so
-// the cost is keyed generically and the method is asserted separately.
-async fn check_charge(src: &str) -> Result<i64, String> {
-    let rt = runtime().await;
-    rt.clear_cost_log();
-    eval(&rt, src, 7).await?;
-    let total: i64 = rt
-        .get_cost_log()
-        .iter()
-        .filter(|c| c.operation == "method call" || c.operation == "match steps")
-        .map(|c| c.value)
-        .sum();
-    Ok(total)
-}
-
-// The method a normalized source invokes (by name, from its EMethod).
-fn invokes_method(src: &str, method: &str) -> bool {
-    match Compiler::source_to_adt(src) {
-        Ok(par) => format!("{par:?}").contains(method),
-        Err(_) => false,
-    }
-}
-
-// A ground scalar in a ground-sorted hole: the `^scalarOfKind` method (10) +
-// one kind match (1) = 11.
+// A ground scalar template `42`: the reducer's Int `==` charge.
+// Old send-path figure (^scalarOfKind): 11.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B,D,Q: ^scalarOfKind ground-hole check costs 11 phlo (10 method + 1 match)"]
-async fn charge_scalar_hole_is_11() {
-    let src = "new s : T in { s!(T:Val`lit(42)`) }";
-    assert!(invokes_method(src, "^scalarOfKind"), "the scalar hole check is ^scalarOfKind");
-    let c = check_charge(src).await.expect("evaluates");
-    assert_eq!(c, 11, "a ^scalarOfKind ground-hole check is 11 phlo");
+async fn charge_scalar_template_is_23() {
+    assert!(guard_fires("42", "==", "42").await, "the scalar template matches");
+    let c = guard_charge("42", "==", "42").await;
+    assert_eq!(c, 23, "a scalar where-template is the reducer's Int == charge, 23 phlo (was 11)");
 }
 
-// A flat list of 3 scalars `[1,2,3]`: 10 + 3 visits = 13.
+// A flat list of 3 scalars template `[1, 2, 3]`: the reducer's list `==` charge.
+// Old send-path figure (^elementGround): 13.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B,D,Q: ^elementGround check on [1,2,3] costs 13 phlo (10 + 3 visits)"]
-async fn charge_flat_list_of_three_is_13() {
-    let src = "new s : L in { s!(L:List`[1, 2, 3]`) }";
-    assert!(invokes_method(src, "^elementGround"), "the collection check is ^elementGround");
-    let c = check_charge(src).await.expect("evaluates");
-    assert_eq!(c, 13, "[1,2,3] element check is 13 phlo");
+async fn charge_flat_list_of_three_template_is_140() {
+    assert!(guard_fires("[1, 2, 3]", "==", "[1, 2, 3]").await, "the flat-list template matches");
+    let c = guard_charge("[1, 2, 3]", "==", "[1, 2, 3]").await;
+    assert_eq!(c, 140, "a [1,2,3] where-template is the reducer's == charge, 140 phlo (was 13)");
 }
 
-// A list holding one nested list of 2 `[[1,2]]`: 10 + (nested list + 2 scalars = 3) = 13.
+// A list holding one nested list `[[1, 2]]`: the reducer's nested-list `==` charge.
+// Old send-path figure (^elementGround): 13.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "B,D,Q: ^elementGround check on [[1,2]] costs 13 phlo (10 + 3 visits)"]
-async fn charge_nested_list_is_13() {
-    let src = "new s : L in { s!(L:List`[[1, 2]]`) }";
-    assert!(invokes_method(src, "^elementGround"), "the collection check is ^elementGround");
-    let c = check_charge(src).await.expect("evaluates");
-    assert_eq!(c, 13, "[[1,2]] element check is 13 phlo");
+async fn charge_nested_list_template_is_143() {
+    assert!(guard_fires("[[1, 2]]", "==", "[[1, 2]]").await, "the nested-list template matches");
+    let c = guard_charge("[[1, 2]]", "==", "[[1, 2]]").await;
+    assert_eq!(c, 143, "a [[1,2]] where-template is the reducer's == charge, 143 phlo (was 13)");
 }
 
 // ---------------------------------------------------------------------------
@@ -967,6 +960,23 @@ async fn guard_charge(sent: &str, cmp: &str, rhs: &str) -> i64 {
         .sum()
 }
 
+// The errors from evaluating a program on the play side (funded, seals on, v6
+// storage rule), for a program expected to be refused at compile.
+async fn plain_guard_errors(program: &str) -> Vec<String> {
+    let mut p = GuardPair::new().await;
+    p.play.set_deploy_data(deploy_data(2)).await;
+    p.play.set_funding(Some(MembraneMeter::play(glimit(1_000_000))));
+    p.play.cost.charge_storage_left_in_space();
+    p.play
+        .evaluate(program, big_phlo(), deployer_env(), Blake2b512Random::create_from_bytes(&[3; 32]))
+        .await
+        .expect("play runs")
+        .errors
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .collect()
+}
+
 // All six comparators on an ordered kind, lo < hi: each fires when true and
 // not when false. The sent value and the rhs are chosen per comparator so the
 // true case holds and the false case does not.
@@ -996,7 +1006,6 @@ async fn eq_only_kind(lo: &str, hi: &str) {
 macro_rules! ordered_row {
     ($name:ident, $lo:expr, $hi:expr, $gate:literal) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = $gate]
         async fn $name() {
             ordered_kind($lo, $hi).await;
         }
@@ -1006,7 +1015,6 @@ macro_rules! ordered_row {
 macro_rules! eq_only_row {
     ($name:ident, $lo:expr, $hi:expr, $gate:literal) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = $gate]
         async fn $name() {
             eq_only_kind($lo, $hi).await;
         }
@@ -1031,7 +1039,27 @@ ordered_row!(cmp_bigrat, "3r", "5r", "Q (CA-32): guard evaluator orders only Int
 ordered_row!(cmp_fixedpoint, "3.0p2", "5.0p2", "Q (CA-32): guard evaluator orders only Int/Bool/String; Q is extending it");
 
 eq_only_row!(cmp_uri, "`rho:a`", "`rho:b`", "CA-32: Uri == / != via the guard evaluator (passes on opt-T)");
-eq_only_row!(cmp_bytearray, "\"ab\".hexToBytes()", "\"cd\".hexToBytes()", "Q: ByteArray == through hexToBytes(), under test by Q");
+// ByteArray compares on equality only. Meredith ruled (25 Dec) that on the
+// second drop a method call in a guard — here `"ab".hexToBytes()` written inline
+// in the where-condition — is refused at compile, by name. The accepted form
+// binds the bytearray with a match OUTSIDE the guard and compares the bound
+// name: match "ab".hexToBytes() { k => for (@x <- ch where x == k) { P } }.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cmp_bytearray() {
+    let inline = "new t1 in { @\"gch\"!(\"ab\".hexToBytes()) | \
+                  for (@x <- @\"gch\" where {% x == \"ab\".hexToBytes() %}[t1]) { @\"gfired\"!(1) } }";
+    let errs = plain_guard_errors(inline).await;
+    assert!(
+        errs.iter().any(|e| e.contains("a guard cannot evaluate the method `hexToBytes`")),
+        "inline hexToBytes() in a guard must be refused with the method-call text; got {errs:?}"
+    );
+    let bound = "new t1, ch in { ch!(\"ab\".hexToBytes()) | \
+                 match \"ab\".hexToBytes() { k => for (@x <- ch where {% x == k %}[t1]) { @\"gfired\"!(1) } } }";
+    assert!(
+        GuardPair::new().await.fires(bound, 11).await,
+        "the match-bound bytearray compares x == k and fires"
+    );
+}
 
 // ---- guard-comparison charges (Q, G-5-guard-comparison 59317acd) -----------
 // The phlo for `x <cmp> <literal>`: ordering (< <= > >=) is 14 for every kind
@@ -1040,7 +1068,6 @@ eq_only_row!(cmp_bytearray, "\"ab\".hexToBytes()", "\"cd\".hexToBytes()", "Q: By
 macro_rules! charge_row {
     ($name:ident, $lo:expr, $hi:expr, $ord:expr, $eq:expr) => {
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        #[ignore = "Q (G-5): guard charge for x OP literal (G-5-guard-comparison 59317acd)"]
         async fn $name() {
             assert_eq!(guard_charge($lo, "<", $hi).await, $ord, "ordering charge for `{}`", $lo);
             assert_eq!(guard_charge($lo, "==", $lo).await, $eq, "equality charge for `{}`", $lo);
@@ -1066,7 +1093,6 @@ charge_row!(charge_float32, "3.0f32", "5.0f32", 14, 35);
 // FixedPoint equality is 41 or 42 at scale 1 (it is 44 at scale >= 2, like
 // BigRat); ordering is 14 like the others and is scale-independent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "Q (G-5): guard charge for FixedPoint x OP literal (G-5-guard-comparison 59317acd)"]
 async fn charge_fixedpoint() {
     assert_eq!(guard_charge("3.0p1", "<", "5.0p1").await, 14, "FixedPoint ordering charge");
     let eq = guard_charge("5.0p1", "==", "5.0p1").await;
@@ -1086,13 +1112,11 @@ async fn nan_orderings_all_false(nan: &str, lo: &str, hi: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "Q (CA-32): NaN false for every ordering comparator, Float64 (needs float ordering, Q)"]
 async fn cmp_float64_nan() {
     nan_orderings_all_false("0.0f64 / 0.0f64", "3.0f64", "5.0f64").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "Q (CA-32): NaN false for every ordering comparator, Float32 (needs float ordering, Q)"]
 async fn cmp_float32_nan() {
     nan_orderings_all_false("0.0f32 / 0.0f32", "3.0f32", "5.0f32").await;
 }
@@ -1101,7 +1125,6 @@ async fn cmp_float32_nan() {
 // 16:42), so arithmetic in a guard is allowed: `x + 1 < 5` fires when it holds.
 // x = 3 holds (4 < 5), x = 5 does not (6 < 5); played and replayed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S,R,B: arithmetic in an expression guard, x + 1 < 5 fires when true"]
 async fn guard_arithmetic_fires() {
     let holds = "new t1 in { @\"gch\"!(3) | \
                  for (@x <- @\"gch\" where {% x + 1 < 5 %}[t1]) { @\"gfired\"!(1) } }";
@@ -1114,7 +1137,6 @@ async fn guard_arithmetic_fires() {
 // 06:51 drop. The guard gets the reducer's arithmetic on the extended numerics
 // too: x + 1 < 5 fires when true for Int32, BigInt and Float64. Gate Q.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "Q (CA): arithmetic in a guard fires on Int32, BigInt, Float64"]
 async fn guard_arithmetic_extended_kinds() {
     for (three, one, five) in [("3i32", "1i32", "5i32"), ("3n", "1n", "5n"), ("3.0f64", "1.0f64", "5.0f64")] {
         let src = format!(
@@ -1130,7 +1152,6 @@ async fn guard_arithmetic_extended_kinds() {
 // fires when the equality is true, stays when false; lists and strings; played
 // and replayed. Gate Q.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "Q (CA): guard gets ++, Meredith's example, lists and strings, played and replayed"]
 async fn guard_concat_fires() {
     let prog = |sent: &str, target: &str| {
         format!(
@@ -1150,7 +1171,6 @@ async fn guard_concat_fires() {
 // 06:51 drop. A guard with a method call on a collection is refused at compile
 // by name. Gate S, text pending: assert refused (not a parse/other wrong reason).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S: a guard with a method call on a collection is refused at compile (text pending S)"]
 async fn guard_method_call_on_collection_refused() {
     let errs = typed_where_errors("F1r3langTerm", "[1, 2]", "x.nth(0) == 1").await;
     assert!(!errs.is_empty(), "a method call in a guard must be refused; got {errs:?}");
@@ -1164,7 +1184,6 @@ async fn guard_method_call_on_collection_refused() {
 // scales are refused at compile, by name, like mixed kinds. S's text follows
 // S's form with R's scale display (gate S); red until S's branch lands.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S: two-scale FixedPoint literals refused at compile with S's text"]
 async fn fixedpoint_two_scale_literals_refused() {
     // Two FixedPoint LITERALS of different scales, both known at compile, are
     // refused with S's text. (A bound variable of another scale is instead a
@@ -1190,7 +1209,6 @@ async fn fixedpoint_two_scale_literals_refused() {
 // compare errors and is mapped to does-not-hold. guard_fires asserts the play
 // is clean and that replay reproduces it; false here is "no COMM".
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "R,S,B: bound FixedPoint of another scale, no COMM, deploy clean, play=replay (TD-51)"]
 async fn fixedpoint_other_scale_bound_variable_no_comm() {
     assert!(
         guard_fires("3.00p2", "<", "5.00p2").await,
@@ -1209,7 +1227,6 @@ async fn fixedpoint_other_scale_bound_variable_no_comm() {
 // Mixed kinds are refused on a typed receive binding a variable from a term
 // pattern (S's refusal, gate S): x (Int, from c(7)) compared to an Int32 literal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S: mixed-kind comparison on a typed receive is refused with S's text"]
 async fn mixed_kind_comparison_refused() {
     let errs = typed_where_errors("Int", "7", "x == 7i32").await;
     assert!(
@@ -1225,7 +1242,6 @@ async fn mixed_kind_comparison_refused() {
 // An ordering comparator on a kind rholang does not order (Uri) is refused by
 // name (TD-49, gate S), on a typed receive binding a Uri variable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "S: an ordering comparator on Uri is refused by name with S's text (TD-49)"]
 async fn ordering_on_uri_refused() {
     let errs = typed_where_errors("Uri", "`rho:a`", "x <= `rho:b`").await;
     assert!(
