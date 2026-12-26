@@ -100,6 +100,21 @@ type Priority = (Reverse<bool>, i64, u64);
 enum Stage {
     LocalLookup { issued: bool },
     Network,
+    WaitingForRoom { size: usize },
+    Retrying { size: usize },
+    ReservedRetry,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct RetryState {
+    attempts: u32,
+    first_requested_ms: Option<u64>,
+    last_requested_ms: Option<u64>,
+    candidates: VecDeque<PeerNode>,
+    asked: Vec<PeerNode>,
+    requery_cursor: usize,
+    announced: bool,
+    pushed_by: Option<PeerNode>,
 }
 
 #[derive(Debug)]
@@ -139,7 +154,9 @@ impl BlockNeed {
     }
 
     fn is_outstanding(&self, now_ms: u64) -> bool {
-        self.stage == Stage::Network && self.attempts > 0 && now_ms < self.next_due_ms
+        matches!(self.stage, Stage::Network | Stage::Retrying { .. })
+            && self.attempts > 0
+            && now_ms < self.next_due_ms
     }
 
     /// Ask again as soon as one base interval has passed since the last
@@ -299,10 +316,72 @@ impl FetchScheduler {
     /// last request.
     pub fn hasten(&mut self, hash: &BlockHash, now_ms: u64) {
         if let Some(need) = self.blocks.get_mut(hash) {
-            if need.stage == Stage::Network {
-                need.hasten(now_ms);
+            match need.stage {
+                Stage::WaitingForRoom { .. } | Stage::Retrying { .. } => {
+                    need.stage = Stage::Network;
+                    need.hasten(now_ms);
+                }
+                Stage::Network | Stage::ReservedRetry => need.hasten(now_ms),
+                Stage::LocalLookup { .. } => {}
             }
         }
+    }
+
+    pub(super) fn retry_state(&self, hash: &BlockHash) -> Option<RetryState> {
+        let need = self.blocks.get(hash)?;
+        Some(RetryState {
+            attempts: need.attempts,
+            first_requested_ms: need.first_requested_ms,
+            last_requested_ms: need.last_requested_ms,
+            candidates: need.candidates.clone(),
+            asked: need.asked.clone(),
+            requery_cursor: need.requery_cursor,
+            announced: need.announced,
+            pushed_by: need.pushed_by.clone(),
+        })
+    }
+
+    pub(super) fn restore_retry_state(&mut self, hash: &BlockHash, state: RetryState) {
+        let Some(need) = self.blocks.get_mut(hash) else {
+            return;
+        };
+        need.attempts = state.attempts;
+        need.first_requested_ms = state.first_requested_ms;
+        need.last_requested_ms = state.last_requested_ms;
+        need.candidates = state.candidates;
+        need.asked = state.asked;
+        need.requery_cursor = state.requery_cursor;
+        need.announced = state.announced;
+        need.pushed_by = state.pushed_by;
+    }
+
+    pub(super) fn mark_reserved_retry(&mut self, hash: &BlockHash, now_ms: u64) {
+        let Some(need) = self.blocks.get_mut(hash) else {
+            return;
+        };
+        let earliest = need.last_requested_ms.map_or(now_ms, |last| {
+            now_ms.max(last.saturating_add(UNRESOLVED_REREQUEST_ANCHOR_MS))
+        });
+        need.next_due_ms = earliest;
+        need.stage = Stage::ReservedRetry;
+    }
+
+    pub(super) fn wait_for_room(&mut self, hash: &BlockHash, size: usize) {
+        let Some(need) = self.blocks.get_mut(hash) else {
+            return;
+        };
+        if matches!(need.stage, Stage::ReservedRetry) {
+            return;
+        }
+        let Some(last) = need.last_requested_ms else {
+            return;
+        };
+        let interval = unresolved_rerequest_interval_ms(
+            need.attempts.saturating_sub(1),
+            UNRESOLVED_REREQUEST_ANCHOR_MS,
+        );
+        need.next_due_ms = need.next_due_ms.max(last.saturating_add(interval));
+        need.stage = Stage::WaitingForRoom { size };
     }
 
     /// The local lookup for `hash` could not be issued; issue it again.
@@ -317,6 +396,12 @@ impl FetchScheduler {
     /// The local block store does not hold `hash`; ask the network.
     pub fn local_miss(&mut self, hash: &BlockHash, now_ms: u64) {
         if let Some(need) = self.blocks.get_mut(hash) {
+            if matches!(
+                need.stage,
+                Stage::WaitingForRoom { .. } | Stage::Retrying { .. } | Stage::ReservedRetry
+            ) {
+                return;
+            }
             need.stage = Stage::Network;
             need.next_due_ms = now_ms;
         }
@@ -336,7 +421,7 @@ impl FetchScheduler {
         if let Some(need) = self.blocks.get_mut(hash) {
             need.candidates.retain(|p| p != peer);
             need.asked.retain(|p| p != peer);
-            if need.stage == Stage::Network {
+            if matches!(need.stage, Stage::Network | Stage::Retrying { .. }) {
                 need.next_due_ms = now_ms;
             }
         }
@@ -438,6 +523,17 @@ impl FetchScheduler {
         connected: &[PeerNode],
         local_budget: usize,
     ) -> Vec<FetchAction> {
+        self.due_with_room(now_ms, connected, local_budget, 0, 0)
+    }
+
+    pub(super) fn due_with_room(
+        &mut self,
+        now_ms: u64,
+        connected: &[PeerNode],
+        local_budget: usize,
+        mut slots: usize,
+        mut bytes: usize,
+    ) -> Vec<FetchAction> {
         let mut actions = Vec::new();
 
         let mut local: Vec<(u64, BlockHash)> = self
@@ -469,14 +565,35 @@ impl FetchScheduler {
             }
         }
 
-        let mut window = MAX_OUTSTANDING_FETCHES.saturating_sub(self.outstanding(now_ms));
+        let mut window = MAX_OUTSTANDING_FETCHES;
+        for need in self.blocks.values().filter(|n| n.is_outstanding(now_ms)) {
+            window = window.saturating_sub(1);
+            if let Stage::Retrying { size } = need.stage {
+                if slots > 0 && size <= bytes {
+                    slots = slots.saturating_sub(1);
+                    bytes = bytes.saturating_sub(size);
+                }
+            }
+        }
         if window == 0 {
             return actions;
         }
         let mut due: Vec<(Priority, BlockHash)> = self
             .blocks
             .iter()
-            .filter(|(_, need)| need.stage == Stage::Network && now_ms >= need.next_due_ms)
+            .filter(|(_, need)| match need.stage {
+                Stage::LocalLookup { .. } => false,
+                Stage::Network | Stage::Retrying { .. } => now_ms >= need.next_due_ms,
+                Stage::WaitingForRoom { size } => {
+                    now_ms >= need.next_due_ms
+                        || (slots > 0
+                            && size <= bytes
+                            && need.last_requested_ms.is_some_and(|last| {
+                                now_ms.saturating_sub(last) >= UNRESOLVED_REREQUEST_ANCHOR_MS
+                            }))
+                }
+                Stage::ReservedRetry => now_ms >= need.next_due_ms,
+            })
             .map(|(hash, need)| (need.priority(), hash.clone()))
             .collect();
         due.sort_unstable();
@@ -488,6 +605,12 @@ impl FetchScheduler {
                 .blocks
                 .get_mut(&hash)
                 .expect("the hash was collected from the needs map above");
+            let stage = need.stage;
+            if let Stage::WaitingForRoom { size } = stage {
+                if now_ms < need.next_due_ms && !(slots > 0 && size <= bytes) {
+                    continue;
+                }
+            }
             let metric = match need.attempts {
                 0 => BLOCK_REQUESTS_TOTAL_METRIC,
                 _ => BLOCK_REQUESTS_RETRIES_METRIC,
@@ -496,6 +619,26 @@ impl FetchScheduler {
             let first_requested_ms = *need.first_requested_ms.get_or_insert(now_ms);
             need.last_requested_ms = Some(now_ms);
             let attempt = need.next_attempt(&hash, connected);
+            let body_request = attempt
+                .iter()
+                .any(|action| matches!(action, FetchAction::RequestBlock { .. }));
+            match stage {
+                Stage::WaitingForRoom { size } | Stage::Retrying { size } => {
+                    if body_request {
+                        if slots > 0 && size <= bytes {
+                            slots = slots.saturating_sub(1);
+                            bytes = bytes.saturating_sub(size);
+                        }
+                        need.stage = Stage::Retrying { size };
+                    } else {
+                        need.stage = Stage::Network;
+                    }
+                }
+                Stage::ReservedRetry => {
+                    need.stage = Stage::Network;
+                }
+                Stage::LocalLookup { .. } | Stage::Network => {}
+            }
             for action in &attempt {
                 match action {
                     FetchAction::RequestBlock { peer, .. } => tracing::debug!(
