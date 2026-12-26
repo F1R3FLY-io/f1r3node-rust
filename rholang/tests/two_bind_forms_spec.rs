@@ -1090,27 +1090,99 @@ async fn a_matches_with_an_ordinary_pattern_on_a_term_variable_is_refused_by_rul
     }
 }
 
+async fn both_seal_modes(receipt: &str, sends: &str) -> [(Vec<String>, usize); 2] {
+    let off = case(receipt, sends).await;
+    let mut pair = Pair::installed().await;
+    let played = pair
+        .attempt(
+            &format!("new s : W, t : W, u : W in {{ {receipt} | {sends} }}"),
+            2,
+            &[],
+        )
+        .await;
+    [off, (played.errors, pair.fired().await)]
+}
+
+fn refused_by(rule: usize, text: &str, errors: &[String]) -> bool {
+    errors.len() == 1
+        && errors[0].contains(&format!("Sort error (rule {rule}): "))
+        && errors[0].contains(text)
+}
+
+const USED_AS_A_RHO_TERM: &str =
+    "is bound to a term of theory W and is used where a rho term is required";
+const NOT_A_TERM_PATTERN: &str =
+    "a term of theory W is matched against a pattern that is not a term pattern";
+const SENT_UNTYPED: &str = "term is sent on the untyped channel";
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_ordinary_pattern_on_a_term_variable_of_an_earlier_receive_is_evaluated() {
+async fn an_ordinary_pattern_on_a_term_variable_of_an_earlier_receive_is_refused_by_rule_4() {
     let sends = "s!(W:E`a`) | t!(W:E`a`)";
-    for (pattern, fires) in [("_", 1), ("5", 0), ("[..._]", 1)] {
+    for pattern in ["_", "5", "[..._]"] {
         for receipt in [
             format!("for ({C} <- s ; {D} <- t where c matches {pattern}) {FIRE}"),
             format!("for ({C} <- s) {{ for ({D} <- t where c matches {pattern}) {FIRE} }}"),
         ] {
-            let off = case(&receipt, sends).await;
-            let mut pair = Pair::installed().await;
-            let played = pair
-                .attempt(
-                    &format!("new s : W, t : W, u : W in {{ {receipt} | {sends} }}"),
-                    2,
-                    &[],
-                )
-                .await;
-            let on = (played.errors, pair.fired().await);
-            for (errors, fired) in [off, on] {
-                assert_eq!(fired, fires, "{receipt}");
-                assert_eq!(errors, Vec::<String>::new(), "{receipt}");
+            for (errors, fired) in both_seal_modes(&receipt, sends).await {
+                assert_eq!(fired, 0, "{receipt}");
+                assert!(
+                    refused_by(4, USED_AS_A_RHO_TERM, &errors),
+                    "{receipt}: {errors:?}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ordinary_pattern_on_a_scalar_hole_variable_is_computed() {
+    for (sent, pattern, fires) in [
+        ("5", "5", 1),
+        ("6", "5", 0),
+        ("5", "_", 1),
+        ("5", "[..._]", 0),
+    ] {
+        let sends = format!("s!(W:E`n({sent})`) | t!(W:E`a`)");
+        for receipt in [
+            format!("for ({K} <- s where k matches {pattern}) {FIRE}"),
+            format!("for ({K} <- s ; {D} <- t where k matches {pattern}) {FIRE}"),
+            format!("for ({K} <- s) {{ for ({D} <- t where k matches {pattern}) {FIRE} }}"),
+        ] {
+            for (errors, fired) in both_seal_modes(&receipt, &sends).await {
+                assert_eq!(errors, Vec::<String>::new(), "{receipt}, sent {sent}");
+                assert_eq!(fired, fires, "{receipt}, sent {sent}");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_body_does_not_see_a_stored_term_through_an_ordinary_pattern() {
+    for term in ["a", "p(a,b)"] {
+        let sends = format!("s!(W:E`{term}`)");
+        for (body, rule, text) in [
+            ("match c { [..._] => { @\"fired\"!(true) } _ => { Nil } }", 3, NOT_A_TERM_PATTERN),
+            ("match c { _ => { @\"fired\"!(true) } }", 3, NOT_A_TERM_PATTERN),
+            ("@\"fired\"!(c matches [..._])", 4, USED_AS_A_RHO_TERM),
+            ("if (c matches [..._]) { @\"fired\"!(true) } else { Nil }", 4, USED_AS_A_RHO_TERM),
+            ("@\"fired\"!(c)", 4, USED_AS_A_RHO_TERM),
+            ("@\"fired\"!([c])", 4, USED_AS_A_RHO_TERM),
+            ("match [c] { [[..._]] => { @\"fired\"!(true) } _ => { Nil } }", 4, USED_AS_A_RHO_TERM),
+            ("@\"fired\"!(c == c)", 4, USED_AS_A_RHO_TERM),
+        ] {
+            let receipt = format!("for ({C} <- s) {{ {body} }}");
+            for (errors, fired) in both_seal_modes(&receipt, &sends).await {
+                assert_eq!(fired, 0, "{term}: {body}");
+                assert!(refused_by(rule, text, &errors), "{term}: {body}: {errors:?}");
+            }
+        }
+        for receipt in [
+            format!("new v in {{ v!(W:E`{term}`) | for (@[..._] <- v) {FIRE} }}"),
+            format!("@\"plain\"!(W:E`{term}`) | for (@[..._] <- @\"plain\") {FIRE}"),
+        ] {
+            for (errors, fired) in both_seal_modes(&receipt, "Nil").await {
+                assert_eq!(fired, 0, "{receipt}");
+                assert!(refused_by(1, SENT_UNTYPED, &errors), "{receipt}: {errors:?}");
             }
         }
     }
