@@ -412,25 +412,17 @@ With this threshold:
 - Byzantine validators control < 1/3 stake → Cannot prevent finalization
 - Byzantine validators control < 1/3 stake → Cannot create conflicting finalized blocks
 
-### FT as a Finalization Certificate
+### Finalization evidence and reported fault tolerance
 
-The FT value at finalization time is a **permanent safety certificate**, not a transient measurement. Once the clique oracle proves that a clique with FT > threshold agrees on block B, this proof holds forever — "never eventually see disagreement" guarantees that no future honest message can break the clique.
+The clique oracle checks a candidate against the fault tolerance threshold for a specific view of validator messages.
+The block API cannot reconstruct that decision from the stored fault tolerance alone.
 
-However, the clique oracle's `normalized_fault_tolerance` function computes FT from the **current** DAG state using each validator's `latest_message_hash`. This creates two problems:
+A node can assign a descendant's value to an ancestor it finalizes.
+Later rounds can also raise the [cached value](CONSENSUS_PROTOCOL.md#ft-caching) of a finalized block outside the new last finalized block's ancestry.
+Such an update does not establish that the same clique agreed on both blocks.
 
-1. **Cross-node inconsistency**: Different nodes have different DAG states due to block propagation delays. The same finalized block can report FT=1.0 on one node and FT=-1.0 on another, because each node sees different "latest messages" for validators.
-
-2. **Multi-parent DAG instability**: In a multi-parent DAG, each block designates a "main parent" (first entry in `parents_hash_list`). `is_in_main_chain` only follows main parent pointers. When a validator creates a merge block, the main parent selection determines which branch is "main" — blocks on non-main branches are not counted as agreeing. A validator can lose agreement on their own block if a later merge block selects a different branch as main.
-
-**Solution**: The node caches the FT value in `BlockMetadata.fault_tolerance_value` when a block is finalized. The block API returns this cached value for finalized blocks instead of recomputing via the oracle. For non-finalized blocks, the oracle continues to provide live FT computation.
-
-**FT assignment has two mechanisms with different theoretical justifications:**
-
-1. **Ancestors** (via `record_finalized`): Indirectly finalized blocks — ancestors of the directly finalized block — receive the descendant's FT as their cached value. This is a provably correct lower bound: in CBC Casper, the agreeing clique for a block is always a subset of the agreeing set for its ancestors (every validator in the clique has the ancestors in their main-parent chain by construction), so ancestor FT >= descendant FT.
-
-2. **All finalized blocks** (via `propagate_ft_to_finalized_blocks`): On each finalization round, all previously-finalized blocks whose cached FT is lower than the new LFB's FT are updated — including blocks on orphaned branches that are NOT ancestors of the new LFB. This is not a strict clique oracle proof (the clique that agrees on the new LFB may not have the orphaned block in their main-parent chain). It is a convergence heuristic: the orphaned block was already independently proven irreversible by its own finalization, and the network's overall agreement has grown. Displaying the higher FT reflects the network's actual coordination level rather than a stale proof from an earlier round.
-
-**Convergence**: Cached FT is monotonically non-decreasing — it only increases, never decreases. With all validators active, cached FT converges toward 1.0 across all nodes as later rounds produce higher agreement.
+The API also accounts for [equivocations](../Glossary.md#equivocation) known to the node at query time.
+Use [`isFinalized`](../node/api-reference.md#block-finality-and-fault-tolerance) to check the node's finality decision for a block.
 
 ---
 

@@ -19,7 +19,7 @@ F1r3fly uses **CBC Casper** (Correct-by-Construction Casper), a proof-of-stake c
 5. Self-validate, broadcast to peers
 6. Receivers: check equivocations, replay deploys, verify state hash
 7. Valid → insert into DAG → trigger finalization
-8. Finalizer: clique oracle computes fault tolerance → if FT > threshold, block finalized
+8. The finalizer derives the finalized floor with the clique oracle and checks containment before it advances the last finalized block.
 
 **Abstraction boundaries** — what is consensus-specific vs reusable:
 
@@ -27,7 +27,7 @@ F1r3fly uses **CBC Casper** (Correct-by-Construction Casper), a proof-of-stake c
 |---|---|
 | Fork choice — LMD GHOST (`estimator.rs`) | DAG storage (`BlockDagKeyValueStorage`) |
 | Safety oracle — Clique Oracle (`clique_oracle.rs`) | Block persistence (`KeyValueBlockStore`) |
-| Finalization — FT threshold (`finalizer.rs`) | Deploy pool (`KeyValueDeployStorage`) |
+| Finalization — FT threshold (`floor.rs`) | Deploy pool (`KeyValueDeployStorage`) |
 | Synchrony constraint (`synchrony_constraint_checker.rs`) | Contract execution (`RhoRuntime` / `ReplayRSpace`) |
 | Equivocation detection (`equivocation_detector.rs`) | P2P transport (`TransportLayer`) |
 | Pre-proposal constraint checks | Engine trait (`Arc<dyn MultiParentCasper>`) |
@@ -418,49 +418,39 @@ The finalizer operates under time budgets to avoid blocking the proposer. Cooper
 
 ### Fault Tolerance Values
 
-| FT Value | Meaning | Finalized at FTT=0.0? | FTT=0.33? |
-|----------|---------|----------------------|-----------|
-| 1.0 | All stake agrees | Yes | Yes |
-| 0.67 | 5/6 of stake | Yes | Yes |
-| 0.33 | 2/3 of stake | Yes | No (strict >) |
-| 0.0 | Exactly 50% | No | No |
-| -1.0 | No majority | No | No |
+The clique oracle computes a normalized fault tolerance (FT) for a given view.
+When more than half the stake agrees, the formula is `(2 × clique weight − total stake) / total stake`.
+The table shows values before the API applies its correction.
+
+| Maximum clique's share of stake | Normalized FT |
+| --- | --- |
+| All | 1.0 |
+| 5/6 | 2/3 |
+| 3/4 | 0.5 |
+| 2/3 | 1/3 |
+| No majority agreement | -1.0 |
 
 ### FT Caching
 
-The FT value computed by the clique oracle at finalization time is a mathematical proof of irreversibility — it certifies the fraction of total stake that would need to be Byzantine to revert the block. This proof is permanent: once the clique is established, no future honest message can break it.
+The finalizer uses exact integer arithmetic to decide whether a candidate meets the threshold.
+The floating-point value in `BlockMetadata.fault_tolerance_value` serves a separate purpose.
+It lets the node answer block queries without running the clique oracle again for each finalized block.
 
-**Why caching is necessary:** The clique oracle's `normalized_fault_tolerance` function uses `latest_message_hash` to determine which validators agree on a block. This is a live DAG query — different nodes have different DAG states (due to propagation delays), so the same finalized block returns different FT values on different nodes. In a multi-parent DAG, the instability is worse because merge blocks can shift which branch is "main parent," causing validators to lose agreement through non-main parent paths.
+1. For a new last finalized block (LFB), [`adopt`](../../casper/src/rust/engine/multi_parent_casper/finalization_runner.rs) computes normalized FT from the latest validator messages in the local DAG view.
+2. [`record_directly_finalized`](../../block-storage/src/rust/dag/block_dag_key_value_storage.rs) records the higher of the existing value and the new FT for the LFB and the ancestors it finalizes.
+3. `propagate_ft_locked` can raise the values of earlier finalized blocks that the node still tracks in memory.
+   This can include blocks outside the new LFB's ancestry.
+   A block that has left the in-memory finalized set keeps its stored value during that pass.
 
-**Implementation:**
-1. `Finalizer::run` returns `(BlockHash, f32)` — the LFB hash and its computed FT
-2. `record_directly_finalized` stores the FT in `BlockMetadata.fault_tolerance_value` for:
-   - The **directly finalized block** — receives its own computed FT
-   - **Indirectly finalized ancestors** — receive the descendant's FT as a conservative lower bound (CBC Casper guarantees ancestor FT >= descendant FT)
-3. `propagate_ft_to_finalized_blocks` updates ALL previously-finalized blocks whose cached FT is lower than the new LFB's FT. This covers orphaned branches in the multi-parent DAG that are not reachable via the new LFB's ancestor chain.
-4. `block_api.rs` returns the cached FT for finalized blocks, bypassing the clique oracle
-5. Non-finalized blocks continue using the live oracle
+Two nodes can see different validator messages when they finalize a block.
+They can also propagate different values in later rounds.
+The cache does not guarantee that the nodes will converge on the same value.
 
-**FT convergence:** Cached FT is monotonically non-decreasing. It only increases — never decreases. As later finalization rounds compute higher FT (more validators agree), the propagation pass updates all finalized blocks. With all validators active, FT converges toward 1.0 across all nodes.
-
-**Data flow:**
-```
-Finalizer → compute FT via clique oracle
-         → if FT > threshold:
-              store (block_hash, ft_value) in BlockMetadata
-              mark block + ancestors as finalized
-              propagate ft_value to all finalized blocks with lower cached FT
-         
-Block API → is_finalized?
-              yes → return BlockMetadata.fault_tolerance_value
-              no  → compute via clique oracle (live DAG)
-```
-
-**Code locations:**
-- `casper/src/rust/finality/finalizer.rs` — FT computed and returned alongside LFB hash
-- `block-storage/src/rust/dag/block_dag_key_value_storage.rs` — `record_directly_finalized` stores FT and runs propagation
-- `block-storage/src/rust/dag/block_metadata_store.rs` — `record_finalized(directly, indirectly, ft_value)` persists FT, `update_ft_if_higher` for propagation
-- `casper/src/rust/api/block_api.rs` — `get_block_info_with_dag` reads cached FT for finalized blocks
+At query time, [`block_info_from_metadata`](../../casper/src/rust/api/block_api.rs) uses the cached value if the metadata marks the block as finalized.
+Otherwise, it queries the live oracle.
+In both cases the API subtracts the [normalized initial fault](../../casper/src/rust/safety/initial_fault.rs).
+The [node](../../casper/src/rust/engine/multi_parent_casper/dispatch.rs) calculates this correction from the block's validator weights and the [equivocations](../Glossary.md#equivocation) it currently holds.
+The reported [`faultTolerance`](../node/api-reference.md#block-finality-and-fault-tolerance) can decrease even when the cached value stays the same.
 
 ---
 
