@@ -1,10 +1,14 @@
 # OPT-T item 6: can theories use the rholang builtin types?
 
-Measure only — nothing here fixes anything. Probes in
-`rholang/tests/opt_t_p1_builtin_literal_spec.rs`
-(`probe_builtin_types_across_routes` and `probe_typed_channels_bcd`, run
-`--ignored --nocapture`), on the candidate `f1r3lang-ca/integration`
-`2c7679ef`. Each builtin type is a theory `Ty<T> { Types { Val; noadmit N = <carrier>; }
+Measure only — nothing here fixes anything. These findings come from two
+measure-only probes (`probe_builtin_types_across_routes` and
+`probe_typed_channels_bcd`) that lived in
+`rholang/tests/opt_t_p1_builtin_literal_spec.rs`, run `--ignored --nocapture`
+on the candidate `f1r3lang-ca/integration` `2c7679ef`. The probes only
+printed — they pinned nothing the acceptance suite
+(`rholang/tests/f1r3lang_ground_acceptance.rs`) does not — so they have been
+removed; the same picture was re-confirmed on `f1r3lang-ca/second-drop`
+`73f4d7e35`. Each builtin type is a theory `Ty<T> { Types { Val; noadmit N = <carrier>; }
 Exports { Val; } Terms { Lit . n:N |- "lit" "(" n ")" : Val; } }`, exercised
 across the four routes. Routes B/C/D use a **typed** channel
 (`new s : Ty<T> in { s!(Ty<T>:Val`…`) | for (@Ty<T>:Val`lit(${y})` <- s) { … } }`),
