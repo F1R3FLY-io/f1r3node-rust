@@ -4548,6 +4548,21 @@ tasks:
       - "The dashboard distinguishes unavailable history from an empty list of published reports."
       - "Soak and promotion inputs identify master as the workflow branch. Only an explicit manual soak test can use the dev workflow."
       - "The workflow branch does not select the soak target. Tests on dev cannot publish a dashboard series or release evidence."
+  - id: TASK-012-42
+    title: "Use Casper fork choice for the main chain API"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/1462-main-chain-tip
+    pull_request: 1463
+    claimed_by: codex-session-1462
+    claimed_at: 2026-12-21T10:12:00Z
+    finding: "Issue #1462. The API selected the first [latest message](casper/GLOSSARY.md#latest-message) from an unordered set."
+    notes: "The [main chain tests](casper/theory/fork-choice/fork-choice-verification.md#55-main-chain-api) cover head selection and both listening queries. Before the fix, the API methods selected different blocks at the same height."
+    acceptance:
+      - "The API selects the descendant on a single chain and the heavier branch at a fork."
+      - "Equal weights give the same head in both insertion orders on each [test node](Glossary.md#test-node)."
+      - "An empty set of eligible messages gives the approved block."
+      - "The data and continuation queries use the same head as show_main_chain, including after a new block changes the winning branch."
 ---
 ```
 

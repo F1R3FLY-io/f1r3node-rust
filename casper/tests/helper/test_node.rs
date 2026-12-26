@@ -1163,6 +1163,7 @@ impl TestNode {
             event_publisher: event_publisher.clone(),
             runtime_manager: finalization.runtime_manager.clone(),
             estimator: estimator.clone(),
+            main_chain_tips: Default::default(),
             block_store: block_store.clone(),
             block_dag_storage: block_dag_storage.clone(),
             deploy_storage: deploy_storage.clone(),

@@ -548,16 +548,13 @@ async fn dense_regime_scores(heights: usize) -> DenseRegimeScores {
             .await
             .expect("fork choice from the floor");
 
-        let floor_parent = floor.parents.first().expect("floor has a main parent");
         for scored in from_floor.scores.keys() {
             assert!(
-                scored == floor_parent
-                    || dag
-                        .lookup_unsafe(scored)
-                        .expect("scored block")
-                        .block_number
-                        >= floor.block_number,
-                "nothing below the floor is scored except the floor's own main parent"
+                dag.lookup_unsafe(scored)
+                    .expect("scored block")
+                    .block_number
+                    > floor.block_number,
+                "scoring a block at or below this floor would need metadata below the floor"
             );
         }
 

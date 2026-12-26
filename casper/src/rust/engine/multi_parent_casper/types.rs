@@ -68,6 +68,13 @@ pub struct PendingDeploysView {
     pub rejected_in_scope: Arc<dashmap::DashSet<Bytes>>,
 }
 
+pub struct MainChainTips {
+    pub(super) sequence: u64,
+    pub(super) floor: BlockHash,
+    pub(super) latest: HashMap<Validator, BlockHash>,
+    pub(super) tips: Vec<BlockHash>,
+}
+
 pub struct MultiParentCasperImpl {
     pub observer: Arc<std::sync::OnceLock<crate::rust::soak_observer::ObserverBinding>>,
     pub ingest: IngestHandle,
@@ -86,6 +93,7 @@ pub struct MultiParentCasperImpl {
     /// merge time. Callers reach the manager by cloning the `Arc` directly.
     pub runtime_manager: Arc<RuntimeManager>,
     pub estimator: Estimator,
+    pub main_chain_tips: tokio::sync::Mutex<Option<MainChainTips>>,
     pub block_store: KeyValueBlockStore,
     pub block_dag_storage: BlockDagKeyValueStorage,
     pub deploy_storage: Arc<KeyValueDeployStorage>,
