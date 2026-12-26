@@ -740,41 +740,112 @@ fn marked_grouping_leaves_no_node() {
 }
 
 // ======================================================================
-// Where-condition template charges (TD-43/44, gate B,D,Q), as corrected by
-// Meredith (25 Dec). On the first drop these rows pinned the send-path
-// element-ground check (`^scalarOfKind`/`^elementGround`). The second drop's
-// CA-35 fix removed that compile-time check and instead charges a where-
-// condition's own templates at the reducer's `==` charge. These rows now pin
-// that reducer `==` charge for each shape, measured through `guard_charge`
-// (the GuardCharge.phlo of a firing `where x == <template>`). Figures taken
-// from the run; the old send-path figures are noted for the hand-off report.
+// Charges around ground values (TD-43/44, gate B,D,Q). The scalar-kind /
+// element-ground check (scalar_kind.rs, element_ground.rs; dispatched by
+// reduce.rs) is NOT changed by the second drop. Pinned here, all from the run:
+//  (a) the reducer's `==` guard charge, literal on the right, untyped channel
+//      (what the three renamed rows below actually are);
+//  (b) a ground-sorted hole filled by a LITERAL written in the source: checked
+//      at compile, no run-time dispatch, zero run-time charge;
+//  (c) the same value arriving at RUN TIME (a real hole, delivered by a
+//      receive): the check is dispatched and charged, 11 / 13 / 13.
+// The original Val`lit(..)` / List`[..]` surface does not evaluate standalone
+// (no theory installed; `List` at the top of a typed-channel term is a ground
+// sort), so (b)/(c) use the installed one-production theory
+// `C . x:<sort> |- "c(" x ")" : E` the suite uses throughout, same shapes.
 // ======================================================================
 
-// A ground scalar template `42`: the reducer's Int `==` charge.
-// Old send-path figure (^scalarOfKind): 11.
+// (a) The reducer's `==` guard charge, literal on the right, untyped channel.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn charge_scalar_template_is_23() {
-    assert!(guard_fires("42", "==", "42").await, "the scalar template matches");
-    let c = guard_charge("42", "==", "42").await;
-    assert_eq!(c, 23, "a scalar where-template is the reducer's Int == charge, 23 phlo (was 11)");
+async fn charge_eq_guard_scalar_is_23() {
+    assert!(guard_fires("42", "==", "42").await, "the scalar guard matches");
+    assert_eq!(guard_charge("42", "==", "42").await, 23, "Int == guard charge is 23 phlo");
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn charge_eq_guard_flat_list_is_140() {
+    assert!(guard_fires("[1, 2, 3]", "==", "[1, 2, 3]").await, "the flat-list guard matches");
+    assert_eq!(guard_charge("[1, 2, 3]", "==", "[1, 2, 3]").await, 140, "[1,2,3] == guard charge is 140 phlo");
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn charge_eq_guard_nested_list_is_143() {
+    assert!(guard_fires("[[1, 2]]", "==", "[[1, 2]]").await, "the nested-list guard matches");
+    assert_eq!(guard_charge("[[1, 2]]", "==", "[[1, 2]]").await, 143, "[[1,2]] == guard charge is 143 phlo");
 }
 
-// A flat list of 3 scalars template `[1, 2, 3]`: the reducer's list `==` charge.
-// Old send-path figure (^elementGround): 13.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn charge_flat_list_of_three_template_is_140() {
-    assert!(guard_fires("[1, 2, 3]", "==", "[1, 2, 3]").await, "the flat-list template matches");
-    let c = guard_charge("[1, 2, 3]", "==", "[1, 2, 3]").await;
-    assert_eq!(c, 140, "a [1,2,3] where-template is the reducer's == charge, 140 phlo (was 13)");
+// Install `C . x:<sort> |- "c(" x ")" : E` and evaluate `send`; return whether
+// the element-ground check was dispatched at run time (a "method call" op, cost
+// 10 — the method NAME ^scalarOfKind/^elementGround lives in the reducer, not
+// the cost operation) and the phlo it charged (method call + "match steps", 1
+// per value walked).
+async fn element_check(sort: &str, send: &str) -> (bool, i64) {
+    let rt = runtime().await;
+    let theory = format!(
+        "Theory T() {{ Types {{ E; }} Exports {{ E; }} Terms {{ C . x:{sort} |- \"c(\" x \")\" : E; }} }}"
+    );
+    install_in_runtime(&rt, "T", &theory, 1).await.expect("theory installs");
+    rt.clear_cost_log();
+    eval(&rt, send, 2).await.expect("the send evaluates");
+    let log = rt.get_cost_log();
+    let dispatched = log.iter().any(|c| c.operation == "method call");
+    let charge: i64 = log
+        .iter()
+        .filter(|c| c.operation == "method call" || c.operation == "match steps")
+        .map(|c| c.value)
+        .sum();
+    (dispatched, charge)
 }
 
-// A list holding one nested list `[[1, 2]]`: the reducer's nested-list `==` charge.
-// Old send-path figure (^elementGround): 13.
+// (b) A LITERAL written in the source: checked at compile, no run-time dispatch,
+// zero run-time element-check charge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn charge_nested_list_template_is_143() {
-    assert!(guard_fires("[[1, 2]]", "==", "[[1, 2]]").await, "the nested-list template matches");
-    let c = guard_charge("[[1, 2]]", "==", "[[1, 2]]").await;
-    assert_eq!(c, 143, "a [[1,2]] where-template is the reducer's == charge, 143 phlo (was 13)");
+async fn charge_scalar_literal_in_source_is_0() {
+    let (dispatched, charge) = element_check("Int", "new s : T in { s!(T:E`c(42)`) }").await;
+    assert!(!dispatched, "a source scalar literal is not checked by a run-time method dispatch");
+    assert_eq!(charge, 0, "a source scalar literal carries no run-time element-check charge");
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn charge_flat_list_literal_in_source_is_0() {
+    let (dispatched, charge) = element_check("F1r3langTerm", "new s : T in { s!(T:E`c([1, 2, 3])`) }").await;
+    assert!(!dispatched, "a source list literal is not checked by a run-time method dispatch");
+    assert_eq!(charge, 0, "a source [1,2,3] literal carries no run-time element-check charge");
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn charge_nested_list_literal_in_source_is_0() {
+    let (dispatched, charge) = element_check("F1r3langTerm", "new s : T in { s!(T:E`c([[1, 2]])`) }").await;
+    assert!(!dispatched, "a source nested-list literal is not checked by a run-time method dispatch");
+    assert_eq!(charge, 0, "a source [[1,2]] literal carries no run-time element-check charge");
+}
+
+// (c) The value arrives at RUN TIME (a real hole, delivered by a receive): the
+// element-ground check is dispatched and charged. Figures are the originals
+// (11, 13, 13): method call (10) + 1 "match steps" per value walked — 1 for a
+// scalar, 3 for a flat list of three, 3 for a list holding one pair.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn charge_scalar_hole_at_runtime_is_11() {
+    let (dispatched, charge) =
+        element_check("Int", "new s : T, ch in { ch!(42) | for (@v <- ch) { s!(T:E`c(${v})`) } }").await;
+    assert!(dispatched, "a run-time scalar dispatches the scalar-kind check");
+    assert_eq!(charge, 11, "^scalarOfKind on a run-time scalar is 11 phlo (10 method + 1 match)");
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn charge_flat_list_hole_at_runtime_is_13() {
+    let (dispatched, charge) = element_check(
+        "F1r3langTerm",
+        "new s : T, ch in { ch!([1, 2, 3]) | for (@v <- ch) { s!(T:E`c(${v})`) } }",
+    )
+    .await;
+    assert!(dispatched, "a run-time list dispatches the element-ground check");
+    assert_eq!(charge, 13, "^elementGround on [1,2,3] is 13 phlo (10 method + 3 walked)");
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn charge_nested_list_hole_at_runtime_is_13() {
+    let (dispatched, charge) = element_check(
+        "F1r3langTerm",
+        "new s : T, ch in { ch!([[1, 2]]) | for (@v <- ch) { s!(T:E`c(${v})`) } }",
+    )
+    .await;
+    assert!(dispatched, "a run-time nested list dispatches the element-ground check");
+    assert_eq!(charge, 13, "^elementGround on [[1,2]] is 13 phlo (10 method + 3 walked)");
 }
 
 // ---------------------------------------------------------------------------
