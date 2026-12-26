@@ -2,7 +2,7 @@
 
 ```yaml
 claim_id: CLAIM-CASPER-SOAK-009
-status: pending
+status: discharged
 adapter: embedded
 scope: harness-profile
 profile_implementation: capacity-evidence
@@ -19,7 +19,7 @@ artifacts:
 refutation: controlled-fixtures-pass
 construction: not-applicable
 construction_assumptions: null
-binding: pending
+binding: passed
 soak: pending
 registry: standalone
 ```
@@ -201,7 +201,7 @@ That file is an artifact of the discharged harness claim, and a change to it nee
 ## Verification review
 
 The [current report](../casper/cbc-evidence/runs/casper-replay-pressure-20261226-02/report.json) records the controlled checks for six artifacts after the review fixes.
-Maintainer acceptance of this revision is pending.
+The [signed acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261226-01/report.json) links the review to the source and evidence digests.
 The [previous report](../casper/cbc-evidence/runs/casper-replay-pressure-20261211-01/report.json) covers the earlier four artifacts.
 
 ## Phase obligations
@@ -214,6 +214,12 @@ Passing harness verification does not convert that result into a passing soak.
 
 ## Human acceptance
 
+On 2026-12-26 (UTC), jltatbeach approved the [binding](../Glossary.md#binding) for all six artifacts in [PR #1533](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1533#pullrequestreview-6516887109) at revision `ad26fe7c3e`.
+The signature covers the claim, the six sources, the six pending ledgers, and the review package `casper-replay-pressure-20261226-02`.
+The 38 controlled tests cover evidence capture and classification. The decision to use a fresh shard for each stage remains open in issue #1532.
+
+### Earlier reviews
+
 On 2026-12-12 (UTC), jltatbeach accepted the bounded binding in a PR #1351 comment at revision `7ac21f8c87`:
 
 > I accept the bounded replay-pressure harness binding of CLAIM-CASPER-SOAK-009, including the seal-interning mode and the v7 series names, as recorded in review package casper-replay-pressure-20261211-01 at 7ac21f8c87f1eb5f6d87b1dcd356a053e81239db.
@@ -225,6 +231,8 @@ The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-accep
 The acceptance of 2026-12-11 in a PR #1327 comment applied to revision `f8d0faea03` and to package `casper-replay-pressure-acceptance-20261210-02`.
 The profile then changed to read the series `v7.linearizer.alin-holds`.
 The December 12 acceptance replaced the earlier acceptance for that revision.
+
+## Limits of discharge
 
 This discharge covers only the controlled harness binding.
 Node correctness, the suite adapters, the system-integration seal deploy kind, live execution, and the paired comparison stay outside this discharge.

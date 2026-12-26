@@ -1,0 +1,59 @@
+{
+  "schema": "casper-claim-acceptance/v1",
+  "signature_namespace": "cbc-acceptance",
+  "claim_ids": [
+    "CLAIM-CASPER-SOAK-009"
+  ],
+  "decision": "accept-bounded-binding",
+  "statement": "I accept the bounded replay-pressure harness binding of CLAIM-CASPER-SOAK-009 for the six artifacts in review package casper-replay-pressure-20261226-02 at revision ad26fe7c3e26670bf24e255064cfa04aaf84c491. This acceptance covers the controlled fixtures for evidence capture and classification, including seal interning.",
+  "scope": "controlled-replay-pressure-profile",
+  "phase": "pre_task_032_4",
+  "repository": "F1R3FLY-io/f1r3node-rust",
+  "pull_request": 1533,
+  "reviewed_revision": "ad26fe7c3e26670bf24e255064cfa04aaf84c491",
+  "review_package": {
+    "id": "casper-replay-pressure-20261226-02",
+    "report": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261226-02/report.json",
+    "sha256": "3cfebbacdc4cd87b051a8a14db02e41b856fe2611827c61105a41cd5ed51ef06",
+    "check_manifest_sha256": "9b316083f1503ca5631ef2cf9c40722e5372ebb6c2596b3e7672034bb3f4f69a"
+  },
+  "claim_digests": {
+    "docs/claims/casper-soak-replay-pressure.md": "1953c5b6db317d1bed35ca1b05ea394737655fc373a41eb729d48930a25f13cc"
+  },
+  "source_digests": {
+    "scripts/casper-soak/check-replay-pressure.sh": "e240516ef251a57dd7c3977735934993b34ea6062434e085d9842d1741201ff5",
+    "scripts/casper-soak/run-replay-pressure.sh": "ffb77a8096710d4b095aa785bf0b82f3b98fb19dc1225a6ab122cbcbc155124e",
+    "scripts/casper-soak/src/bin/replay_capture/mod.rs": "8251214437bb2c12871e4451af966a9eea4d11c7e05118560a8adaf3659316b5",
+    "scripts/casper-soak/src/bin/casper-replay-pressure.rs": "b89f6d59427368e17f5ad11f325388723de3f31c21424714b01f83aac0849e0b",
+    "scripts/casper-soak/src/profiles/replay_pressure.rs": "a8645fb54952df0a9cdb870c4fd4ebd79c63efe5b747464b2a61149d6e0a09fb",
+    "scripts/casper-soak/tests/replay_pressure.rs": "d74e58b4e7d81a643b66dd6134c53095dbf521bae1a985dcc58f110cefbd71a9"
+  },
+  "ledger_digests": {
+    "docs/casper/cbc-evidence/scripts-casper-soak-check-replay-pressure-sh.md": "b36b569c3b8a7fe0560f5a47977ca678edbca1c7b4a5c99114cd12b74f4d430f",
+    "docs/casper/cbc-evidence/scripts-casper-soak-run-replay-pressure-sh.md": "ad9f43ea60042a294bca3f76386c0ec11344a9e205e647e11b2e9328b39cc937",
+    "docs/casper/cbc-evidence/scripts-casper-soak-src-bin-casper-replay-pressure-rs.md": "5b8f7d43eddc5878e8665e318cdcc8944b9538cb9eae2ef17e7237c1ae3354fb",
+    "docs/casper/cbc-evidence/scripts-casper-soak-src-bin-replay-capture-mod-rs.md": "defc1a84ab324e06b9f91ec8f7f102031d8c9946aa8ba91b0843fe0614e1b71a",
+    "docs/casper/cbc-evidence/scripts-casper-soak-src-profiles-replay-pressure-rs.md": "b56175af98a28810971e965a36a61a92f203e62afadf01dbb76676bb81c6ef8e",
+    "docs/casper/cbc-evidence/scripts-casper-soak-tests-replay-pressure-rs.md": "c3f0e070a8ae99f889b0f237d97f527a8beb69cddf2810fd4ce8125957f4caae"
+  },
+  "limits": [
+    "The 38 controlled tests exercise the harness against synthetic transcripts. No model explores all possible transcripts.",
+    "The signature covers only the reviewed harness binding. Live campaigns and performance measurements remain pending."
+  ],
+  "excluded": [
+    "node correctness",
+    "external suite behavior",
+    "live execution and soak qualification",
+    "fresh-shard design ratification (#1532)",
+    "paired measurements and scaling slopes (#1213 and #24)"
+  ],
+  "accepted_by": "jltatbeach",
+  "approved_at": "2026-12-26T20:23:28Z",
+  "approval_ref": "https://github.com/F1R3FLY-io/f1r3node-rust/pull/1533",
+  "supersedes": {
+    "package": "casper-replay-pressure-acceptance-20261211-01",
+    "payload_sha256": "a8c7f64a6cf729f874a06db3dca24ccc12213e551e8b8ad25ca0a7ef08cf8f36",
+    "signature_sha256": "f115b0f732e380c9ecec7b78cabc42827a15d3b6f6bb32b8a0377133512ea25a",
+    "reason": "The runner and collector extend the previous four-artifact harness. The changes require a new review."
+  }
+}
