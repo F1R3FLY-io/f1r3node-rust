@@ -8,7 +8,9 @@ use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::reserve::{
     clear_reservation, reservation, set_reservation, Reservation,
 };
-use rholang::rust::interpreter::accounting::rev_stack::{HotStoreCells, RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{
+    HotStoreCells, RevAmount, RevStacks, WalletOwner,
+};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoNumber, RhoString, RhoTuple2};
 use rholang::rust::interpreter::system_processes::DeployData;
@@ -101,10 +103,12 @@ fn cells(runtime: &RhoRuntimeImpl) -> HotStoreCells {
 async fn a_run_sees_its_visible_balance_and_cannot_spend_held_rev() {
     let (runtime, _) = runtimes().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
     set_reservation(&cells(&runtime), &alice.owner, Reservation {
-        visible: 300,
-        held: 500,
+        visible: RevAmount::from(300u64),
+        held: RevAmount::from(500u64),
     })
     .unwrap();
 
@@ -144,11 +148,13 @@ async fn a_run_sees_its_visible_balance_and_cannot_spend_held_rev() {
 async fn a_cleared_reservation_leaves_no_trace_in_the_state() {
     let (mut runtime, _) = runtimes().await;
     let alice = key();
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
     let before = runtime.create_checkpoint().await.root;
     set_reservation(&cells(&runtime), &alice.owner, Reservation {
-        visible: 10,
-        held: 20,
+        visible: RevAmount::from(10u64),
+        held: RevAmount::from(20u64),
     })
     .unwrap();
     assert_eq!(
@@ -170,7 +176,9 @@ async fn an_open_journal_holds_transfers_out_of_the_state() {
     };
     let (mut runtime, _) = runtimes().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
     let before = runtime.create_checkpoint().await.root;
     open_journal(&cells(&runtime)).unwrap();
     assert!(journal_open(&cells(&runtime)));
@@ -233,8 +241,16 @@ async fn an_open_journal_holds_transfers_out_of_the_state() {
 
     let journal = close_journal(&cells(&runtime)).unwrap();
     assert_eq!(journal, vec![
-        JournalEntry::transfer(alice.owner.clone(), bob.owner.clone(), 401),
-        JournalEntry::transfer(alice.owner.clone(), bob.owner.clone(), 600),
+        JournalEntry::transfer(
+            alice.owner.clone(),
+            bob.owner.clone(),
+            RevAmount::from(401u64)
+        ),
+        JournalEntry::transfer(
+            alice.owner.clone(),
+            bob.owner.clone(),
+            RevAmount::from(600u64)
+        ),
     ]);
     assert!(!journal_open(&cells(&runtime)));
     let _ = before;
@@ -249,19 +265,31 @@ async fn a_journal_closes_to_the_same_entries_in_any_recording_order() {
     let (play, replay) = runtimes().await;
     let (alice, bob, carol) = (key(), key(), key());
     let moves = [
-        JournalEntry::transfer(alice.owner.clone(), bob.owner.clone(), 300),
-        JournalEntry::transfer(alice.owner.clone(), carol.owner.clone(), 200),
-        JournalEntry::transfer(alice.owner.clone(), bob.owner.clone(), 100),
+        JournalEntry::transfer(
+            alice.owner.clone(),
+            bob.owner.clone(),
+            RevAmount::from(300u64),
+        ),
+        JournalEntry::transfer(
+            alice.owner.clone(),
+            carol.owner.clone(),
+            RevAmount::from(200u64),
+        ),
+        JournalEntry::transfer(
+            alice.owner.clone(),
+            bob.owner.clone(),
+            RevAmount::from(100u64),
+        ),
         JournalEntry::transfer_of(
             TokenKind::from_name(vec![7; 32]).unwrap(),
             alice.owner.clone(),
             bob.owner.clone(),
-            100,
+            RevAmount::from(100u64),
         ),
         JournalEntry::mint(
             TokenKind::from_name(vec![7; 32]).unwrap(),
             carol.owner.clone(),
-            5,
+            RevAmount::from(5u64),
         )
         .unwrap(),
     ];

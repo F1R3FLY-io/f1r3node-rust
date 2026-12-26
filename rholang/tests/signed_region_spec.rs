@@ -6,7 +6,7 @@ use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GDeployerId, GUnforgeable, Par};
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::region::named_owners;
-use rholang::rust::interpreter::accounting::rev_stack::{RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, RevStacks, WalletOwner};
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
@@ -183,7 +183,9 @@ async fn take(runtime: &RhoRuntimeImpl, channel: &str) -> Vec<Par> {
 #[tokio::test]
 async fn each_stack_cell_moves_one_unit_from_the_writer_to_the_wallet_at_its_signature() {
     with_runtime("signed-region-", |runtime| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 1_000).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(1_000u64))
+            .unwrap();
         let source = r#"new w(`rho:rev:wallet`), slot in {
             slot :: slot :: slot :: () | w!("balance", *slot, "slot")
         }"#;
@@ -201,7 +203,9 @@ async fn each_stack_cell_moves_one_unit_from_the_writer_to_the_wallet_at_its_sig
 #[tokio::test]
 async fn a_stack_to_the_writers_own_signature_conserves_the_writers_balance() {
     with_runtime("signed-region-", |runtime| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 10).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(10u64))
+            .unwrap();
         let source = r#"new d(`rho:system:deployerId`) in { d :: d :: () }"#;
         assert!(run_as(&runtime, &ALICE, source).await.is_empty());
         assert_eq!(stacks(&runtime).balance(&owner(&ALICE)).unwrap(), 10);
@@ -212,7 +216,9 @@ async fn a_stack_to_the_writers_own_signature_conserves_the_writers_balance() {
 #[tokio::test]
 async fn a_stack_the_writer_cannot_pay_moves_nothing() {
     with_runtime("signed-region-", |runtime| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 1).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(1u64))
+            .unwrap();
         let errors = run_as(&runtime, &ALICE, "new s, t in { s :: t :: () }").await;
         assert!(refused(&errors, "cannot be paid"), "{errors:?}");
         assert_eq!(stacks(&runtime).balance(&owner(&ALICE)).unwrap(), 1);
@@ -266,7 +272,9 @@ async fn kind_balance(runtime: &RhoRuntimeImpl, key: &[u8], owner: &str) -> i64 
 #[tokio::test]
 async fn an_issuer_mints_a_kind_and_holders_move_it_without_touching_rev() {
     with_runtime("signed-region-", |runtime| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 1_000).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(1_000u64))
+            .unwrap();
         let mint = r#"new k, d(`rho:system:deployerId`) in {
             {% d :: d :: d :: () %}[k] | @"pub"!(bundle0{*k})
         }"#;
@@ -337,7 +345,9 @@ async fn tokens_of_a_kind_never_pay_where_rev_is_required() {
 #[tokio::test]
 async fn no_term_can_mint_rev() {
     with_runtime("signed-region-", |runtime| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 10).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(10u64))
+            .unwrap();
         for source in [
             r#"new k, d(`rho:system:deployerId`) in { {% d :: d :: () %}[k] }"#,
             r#"new k, d(`rho:system:deployerId`) in { {% d :: () %}[bundle0{*k}] }"#,

@@ -8,7 +8,9 @@ use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GDeployId, GUnforgeable, Par};
-use rholang::rust::interpreter::accounting::rev_stack::{native, RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{
+    native, RevAmount, RevStacks, WalletOwner,
+};
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoString, RhoTuple2};
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
@@ -71,7 +73,7 @@ async fn a_cli_transfer_deploy_runs_on_the_node_runtime() {
         .await
         .unwrap();
     let stacks = RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap());
-    stacks.deposit(&payer, 100).unwrap();
+    stacks.deposit(&payer, RevAmount::from(100u64)).unwrap();
 
     let mut ops = RuntimeOps::new(runtime);
     let result = ops.evaluate(&signed).await.unwrap();

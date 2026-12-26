@@ -1435,6 +1435,109 @@ async fn repeat_deploy_certified_index_still_flags_a_repeated_deploy() {
     .await
 }
 
+fn genesis_and_child_with(
+    block_store: &mut KeyValueBlockStore,
+    block_dag_storage: &mut IndexedBlockDagStorage,
+    deploys: Option<Vec<ProcessedDeploy>>,
+) -> (BlockMessage, BlockMessage) {
+    let genesis = create_genesis_block(
+        block_store,
+        block_dag_storage,
+        None,
+        None,
+        None,
+        deploys.clone(),
+        None,
+        None,
+        None,
+        None,
+    );
+    let child = create_block(
+        block_store,
+        block_dag_storage,
+        vec![genesis.block_hash.clone()],
+        &genesis,
+        None,
+        None,
+        None,
+        deploys,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    (genesis, child)
+}
+
+fn is_undecidable_on(result: &Either<BlockError, ValidBlock>, missing: &Bytes) -> bool {
+    matches!(result, Either::Left(BlockError::Undecidable(hash, _)) if hash == missing)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn repeat_deploy_defers_when_the_repeating_block_body_is_gone() {
+    with_storage(|mut block_store, mut block_dag_storage| async move {
+        let deploy = construct_deploy::basic_processed_deploy(0, None).unwrap();
+        let (genesis, child) =
+            genesis_and_child_with(&mut block_store, &mut block_dag_storage, Some(vec![deploy]));
+        let dag = block_dag_storage
+            .get_representation()
+            .expect("dag representation");
+        dag.carrier_index
+            .write()
+            .set_watermark_if_absent(0)
+            .expect("certify");
+        let mut casper_snapshot = mk_casper_snapshot(dag);
+        assert!(block_store
+            .discard_stored(&genesis.block_hash)
+            .expect("discard"));
+
+        let result = Validate::repeat_deploy(&child, &mut casper_snapshot, &block_store, 50, None);
+        assert!(
+            is_undecidable_on(&result, &genesis.block_hash),
+            "{result:?}"
+        );
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn timestamp_defers_when_a_parent_body_is_gone() {
+    with_storage(|mut block_store, mut block_dag_storage| async move {
+        let (genesis, child) =
+            genesis_and_child_with(&mut block_store, &mut block_dag_storage, None);
+        assert!(block_store
+            .discard_stored(&genesis.block_hash)
+            .expect("discard"));
+
+        let result = Validate::timestamp(&child, &block_store);
+        assert!(
+            is_undecidable_on(&result, &genesis.block_hash),
+            "{result:?}"
+        );
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn justification_follows_defers_when_the_main_parent_body_is_gone() {
+    with_storage(|mut block_store, mut block_dag_storage| async move {
+        let (genesis, child) =
+            genesis_and_child_with(&mut block_store, &mut block_dag_storage, None);
+        assert!(block_store
+            .discard_stored(&genesis.block_hash)
+            .expect("discard"));
+
+        let result = Validate::justification_follows(&child, &block_store);
+        assert!(
+            is_undecidable_on(&result, &genesis.block_hash),
+            "{result:?}"
+        );
+    })
+    .await
+}
+
 /// Fast-path equivalence, fresh case: with the carrier index certified
 /// complete, a fresh sig's absence proof skips the ancestor scan and the
 /// verdict stays Valid — identical to the uncertified path.
@@ -1787,10 +1890,9 @@ async fn repeat_deploy_certified_index_engagement_skips_the_scan() {
 /// The scan reads each ancestor's body to test it for the deploy signature, and
 /// an ancestor the DAG knows about may not be in the block store — that is the
 /// normal shape after an LFS restore, which fills the DAG from the sync window.
-/// Killing the validator thread on that read turns a recoverable storage gap
-/// into a crash; it belongs in the same typed failure as the walk itself.
+/// The block is not judged: it defers on the unheld ancestor.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn repeat_deploy_validation_should_surface_an_unreadable_ancestor_body() {
+async fn repeat_deploy_validation_defers_on_an_unreadable_ancestor_body() {
     with_storage(|mut block_store, mut block_dag_storage| async move {
         let deploy = construct_deploy::basic_processed_deploy(0, None).unwrap();
         let genesis = create_genesis_block(
@@ -1852,8 +1954,8 @@ async fn repeat_deploy_validation_should_surface_an_unreadable_ancestor_body() {
 
         let result = Validate::repeat_deploy(&head, &mut casper_snapshot, &block_store, 50, None);
         assert!(
-            matches!(result, Either::Left(BlockError::BlockException(_))),
-            "an ancestor whose body is missing must be a typed failure, not a panic; got {:?}",
+            is_undecidable_on(&result, &ghost.block_hash),
+            "an ancestor whose body is missing defers the block; got {:?}",
             result
         );
     })
@@ -2573,6 +2675,107 @@ async fn parent_validation_progress_verdict_is_independent_of_finality_markers()
              finalized on THIS node. A walk bounded by finality stops at b2, \
              never sees b1, and calls the block Valid; the verdict then differs \
              between nodes holding different markers",
+        );
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parent_validation_allows_an_empty_protocol_7_block_on_the_proposers_own_block() {
+    with_storage(|mut block_store, mut block_dag_storage| async move {
+        let v0 = generate_validator(Some("Validator0"));
+        let v1 = generate_validator(Some("Validator1"));
+        let bonds = vec![
+            Bond {
+                validator: v0.clone(),
+                stake: 10.into(),
+            },
+            Bond {
+                validator: v1.clone(),
+                stake: 10.into(),
+            },
+        ];
+        let genesis = create_genesis_block(
+            &mut block_store,
+            &mut block_dag_storage,
+            None,
+            Some(bonds.clone()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        let b1 = create_block(
+            &mut block_store,
+            &mut block_dag_storage,
+            vec![genesis.block_hash.clone()],
+            &genesis,
+            Some(v0.clone()),
+            Some(bonds.clone()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(1),
+            None,
+            None,
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        let candidate = |v6: Option<casper_message::V6Body>| {
+            let mut block = build_block(
+                vec![b1.block_hash.clone()],
+                Some(v0.clone()),
+                now,
+                Some(bonds.clone()),
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(2),
+            );
+            block.body.v6 = v6;
+            block
+        };
+        let dag = block_dag_storage
+            .get_representation()
+            .expect("dag representation");
+        let mut casper_snapshot = mk_casper_snapshot(dag);
+
+        let protocol_7 = candidate(Some(casper_message::V6Body::default()));
+        assert!(protocol_7.body.deploys.is_empty() && protocol_7.body.system_deploys.is_empty());
+        assert_eq!(
+            Validate::parents(
+                &protocol_7,
+                &genesis,
+                &mut casper_snapshot,
+                -1,
+                i32::MAX,
+                false
+            ),
+            Either::Right(ValidBlock::Valid),
+            "a protocol 7 body has no system deploys, so its empty block is the heartbeat \
+             empty block of that protocol",
+        );
+
+        let without_close_block = candidate(None);
+        assert_eq!(
+            Validate::parents(
+                &without_close_block,
+                &genesis,
+                &mut casper_snapshot,
+                -1,
+                i32::MAX,
+                false,
+            ),
+            Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents)),
+            "an earlier-protocol empty block without CloseBlock still needs a new parent",
         );
     })
     .await

@@ -19,3 +19,4 @@ mod v6_lag_gate;
 mod twin_arrival_order_spec;
 mod restored_validator_catch_up_spec;
 mod validation_reads_below_block_store_gc_spec;
+mod parents_bound_to_justifications_spec;
