@@ -5,7 +5,7 @@ claim_id: CLAIM-CASPER-SOAK-009
 status: discharged
 adapter: embedded
 scope: harness-profile
-profile_implementation: controlled-transcript
+profile_implementation: capacity-evidence
 decisions: [EPIC-032]
 pre_run_tasks: [TASK-032-2, TASK-032-3]
 run_tasks: [TASK-032-4]
@@ -14,6 +14,8 @@ artifacts:
   - scripts/casper-soak/src/bin/casper-replay-pressure.rs
   - scripts/casper-soak/tests/replay_pressure.rs
   - scripts/casper-soak/check-replay-pressure.sh
+  - scripts/casper-soak/run-replay-pressure.sh
+  - scripts/casper-soak/src/bin/replay_capture/mod.rs
 refutation: controlled-fixtures-pass
 construction: not-applicable
 construction_assumptions: null
@@ -44,7 +46,8 @@ The plan pins two roles: the candidate and the baseline.
 Each role pins its node revision, node binary, deploy-queue binary, configuration, and, for Docker, its image digest.
 The plan also pins the system-integration suite revision and the digest of its stock `conf/rust.conf`.
 
-The candidate configuration is the stock file with one change: `casper.genesis-block-data.protocol-version` changes from 1 to 7.
+The candidate overlay sets `casper.genesis-block-data.protocol-version` to 7.
+The evidence suite also requires `allow-pending-protocol = true` in that section.
 The baseline configuration is the stock file.
 
 The plan must match the ratified values:
@@ -122,6 +125,11 @@ Each ceremony, identity, and smoke record names its stage.
 The profile checks each node identity against the genesis of the ceremony in the same session.
 This rule follows the proposed Amendment 3 of the [design](../designs/replay-pressure-soak.md#amendment-3-proposed-2026-12-09).
 
+The [local runner](../designs/replay-pressure-soak.md#local-comparison) pins suite revision `407bf1ed` for evidence collection.
+The `capture` subcommand checks the adapter, ceremony, identities, and smoke evidence for each session.
+It converts the capacity rows, deploy records, A-LIN counters, and timed log events into observations for the existing classifier.
+The earlier suite pin remains valid for legacy plans and the seal-interning mode.
+
 ## Seal-interning mode
 
 The [seal-interning design](../designs/seal-interning-throughput-soak.md) adds a same-protocol mode to this profile.
@@ -150,12 +158,15 @@ The run adapter does not support this mode yet. TASK-032-9 adds that support.
 ## Controlled implementation
 
 The standalone `casper-replay-pressure` binary calls the profile plan checks, the generator, the collector, and the classifier.
-Shared compiled sources and accepted claims stay unchanged.
 
-The 34 fixture tests use synthetic transcripts with known slopes and known gains.
+The 38 fixture tests use synthetic transcripts with known slopes and known gains.
 They cover:
 
 - A complete pair with a `better` verdict, R² of 1, and no flags.
+- Eight synthetic capacity sessions, missing counter evidence, an incorrect hold time, and exclusions at the scaling window boundary.
+- Numeric finality changes, retry errors, reproducible identity order, and a pytest failure without a capacity failure.
+- A candidate stall, a failed baseline convergence check, an interrupted ramp, and a missing scaling log.
+- A-LIN events at the measurement boundaries and counter increases without matching events.
 - The report binding of the profile identity, the plan digest, and the retained sources.
 - Plan values that differ from the ratified pins, and a changed profile digest.
 - A workload above a shard limit, a wrong or missing identity, a failed ceremony, and a failed smoke.
@@ -189,7 +200,9 @@ That file is an artifact of the discharged harness claim, and a change to it nee
 
 ## Verification review
 
-The [review report](../casper/cbc-evidence/runs/casper-replay-pressure-20261211-01/report.json) binds the four artifacts, this specification, and the check result.
+The [current report](../casper/cbc-evidence/runs/casper-replay-pressure-20261226-02/report.json) records the controlled checks for six artifacts after the review fixes.
+The [signed acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261226-01/report.json) links the review to the source and evidence digests.
+The [previous report](../casper/cbc-evidence/runs/casper-replay-pressure-20261211-01/report.json) covers the earlier four artifacts.
 
 ## Phase obligations
 
@@ -201,6 +214,12 @@ Passing harness verification does not convert that result into a passing soak.
 
 ## Human acceptance
 
+On 2026-12-26 (UTC), jltatbeach approved the [binding](../Glossary.md#binding) for all six artifacts in [PR #1533](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1533#pullrequestreview-6516887109) at revision `ad26fe7c3e`.
+The signature covers the claim, the six sources, the six pending ledgers, and the review package `casper-replay-pressure-20261226-02`.
+The 38 controlled tests cover evidence capture and classification. The decision to use a fresh shard for each stage remains open in issue #1532.
+
+### Earlier reviews
+
 On 2026-12-12 (UTC), jltatbeach accepted the bounded binding in a PR #1351 comment at revision `7ac21f8c87`:
 
 > I accept the bounded replay-pressure harness binding of CLAIM-CASPER-SOAK-009, including the seal-interning mode and the v7 series names, as recorded in review package casper-replay-pressure-20261211-01 at 7ac21f8c87f1eb5f6d87b1dcd356a053e81239db.
@@ -211,7 +230,9 @@ The [acceptance report](../casper/cbc-evidence/runs/casper-replay-pressure-accep
 
 The acceptance of 2026-12-11 in a PR #1327 comment applied to revision `f8d0faea03` and to package `casper-replay-pressure-acceptance-20261210-02`.
 The profile then changed to read the series `v7.linearizer.alin-holds`.
-This acceptance replaces the earlier acceptance for the current revision.
+The December 12 acceptance replaced the earlier acceptance for that revision.
+
+## Limits of discharge
 
 This discharge covers only the controlled harness binding.
 Node correctness, the suite adapters, the system-integration seal deploy kind, live execution, and the paired comparison stay outside this discharge.

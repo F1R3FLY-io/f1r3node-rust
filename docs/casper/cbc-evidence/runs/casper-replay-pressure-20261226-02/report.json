@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "status": "controlled-checks-passed-awaiting-human-binding-review",
+  "claim_discharge": "pending",
+  "claim_ids": [
+    "CLAIM-CASPER-SOAK-009"
+  ],
+  "phase": "pre_task_032_4",
+  "scope": "harness-profile",
+  "registry": "standalone",
+  "base_commit": "88677e4a69d9070b10be0d8b4a68a86b0049c29d",
+  "working_tree": true,
+  "recorded_at": "2026-12-26T20:18:44Z",
+  "source_digests": {
+    "scripts/casper-soak/check-replay-pressure.sh": "e240516ef251a57dd7c3977735934993b34ea6062434e085d9842d1741201ff5",
+    "scripts/casper-soak/run-replay-pressure.sh": "ffb77a8096710d4b095aa785bf0b82f3b98fb19dc1225a6ab122cbcbc155124e",
+    "scripts/casper-soak/src/bin/replay_capture/mod.rs": "8251214437bb2c12871e4451af966a9eea4d11c7e05118560a8adaf3659316b5",
+    "scripts/casper-soak/src/bin/casper-replay-pressure.rs": "b89f6d59427368e17f5ad11f325388723de3f31c21424714b01f83aac0849e0b",
+    "scripts/casper-soak/src/profiles/replay_pressure.rs": "a8645fb54952df0a9cdb870c4fd4ebd79c63efe5b747464b2a61149d6e0a09fb",
+    "scripts/casper-soak/tests/replay_pressure.rs": "d74e58b4e7d81a643b66dd6134c53095dbf521bae1a985dcc58f110cefbd71a9",
+    "scripts/casper-soak/src/lib.rs": "32ebeb08bd6fe94b5ee1c1811019db4595ceb21e61d39156dacfa08c7c79e9de",
+    "scripts/casper-soak/src/manifest.rs": "d9606d542cfb9bc058f691196244ae2e6055e6c84c02b5c2581ee07e70c03000",
+    "scripts/casper-soak/Cargo.toml": "a7fc5d8c922138c04e4ac7ad6207b74f5a36a51f4a7d536ece18f77143dbefd8",
+    "Cargo.toml": "73f4620627ecf232ee33d7890eb4562564f6b9fad664450b784e136c08146de4",
+    "Cargo.lock": "b258c2bc2b273b95b6be96f7d425a7e1bd21a178da0c083ddf2683cc2db756dd",
+    "rust-toolchain.toml": "cef5cc010fbd237ab34a4d07129372406e11ff8595c2efc1126d9c93e039aed4",
+    ".cargo/config.toml": "da7e626941c437575405e8eade493a1994483236d0f775c39800b2b2e93f230f",
+    "docs/designs/replay-pressure-soak.md": "3bd1d1a6e7a327fc9ab3462225de5b63c0e73b4e0bb374d18598eef3fc79b501",
+    "docs/designs/seal-interning-throughput-soak.md": "9ea47b35a5c9c9ca30a02647371526e75aaf05b1d8642cc1597ca2f7437c4d00"
+  },
+  "claim_digests": {
+    "docs/claims/casper-soak-replay-pressure.md": "1953c5b6db317d1bed35ca1b05ea394737655fc373a41eb729d48930a25f13cc"
+  },
+  "tools": [
+    "rustc 1.95.0-nightly (6efa357bf 2026-02-08)",
+    "cargo 1.95.0-nightly (fe2f314ae 2026-01-30)"
+  ],
+  "command": "bash scripts/casper-soak/check-replay-pressure.sh OUTPUT",
+  "check": {
+    "scope": "controlled-replay-pressure-profile",
+    "checks": "passed",
+    "exit": 0,
+    "claim_discharge": "pending",
+    "node_execution": false,
+    "required_rust_tests": 38
+  },
+  "fixture_log_sha256": "b1029e4566684cea37d08d855b6bc97745a45483a65e89a41d0d8fb3e85dbe98",
+  "profile_digest": "a8645fb54952df0a9cdb870c4fd4ebd79c63efe5b747464b2a61149d6e0a09fb",
+  "tiers": {
+    "refutation": "controlled-fixtures-pass",
+    "construction": "not-applicable",
+    "binding": "pending"
+  },
+  "pending": [
+    "Maintainer review of the six harness artifacts"
+  ],
+  "soak": "pending",
+  "live_measurements": false
+}
