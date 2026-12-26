@@ -49,6 +49,7 @@ impl IndexedBlockDagStorage {
     where
         V: FnOnce(
             &KeyValueDagRepresentation,
+            Result<&HashSet<BlockHash>, &KvStoreError>,
         ) -> Result<(), crate::rust::dag::finalization_commit::CommitRefusal>,
     {
         self.underlying.commit_lfb(directly, ft_value, validate)
