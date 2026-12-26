@@ -576,3 +576,39 @@ fn compiles_started_inside_the_pool_finish_and_give_the_bytes_one_thread_gives()
         assert_eq!(compiled.charged, serial.charged);
     }
 }
+
+#[test]
+fn a_par_in_the_body_of_a_receive_keeps_its_reach_back_conditions_on_pool_threads() {
+    let inner = [
+        "for (@RegexNullable:Pattern`${d}` <- t where d matches (RegexNullable:Pattern`${c}*`)) \
+         { Nil }",
+        "for (@RegexNullable:Pattern`${d}` <- t where c matches (RegexNullable:Pattern`${_}*`)) \
+         { Nil }",
+        "for (@RegexNullable:Pattern`${d}` <- t where c matches (RegexNullable:Pattern`${d}*`)) \
+         { Nil }",
+        "new x in { for (@RegexNullable:Pattern`${d}` <- t where d matches \
+         (RegexNullable:Pattern`${c}`)) { Nil } }",
+    ];
+    for elaborated in [false, true] {
+        for width in [16, 64] {
+            let body = (0..width)
+                .map(|index| inner[index % inner.len()])
+                .collect::<Vec<_>>()
+                .join(" |\n");
+            let source = format!(
+                "new s : RegexNullable, t : RegexNullable in {{ for \
+                 (@RegexNullable:Pattern`${{c}}` <- s) {{\n{body}\n}} }}"
+            );
+            let serial = threads::with(1, || compile_regex(&source, elaborated));
+            let before = threads::branches_normalized_on_other_threads();
+            let concurrent = threads::with(4, || {
+                threads::with_each(2, || compile_regex(&source, elaborated))
+            });
+            let elsewhere = threads::branches_normalized_on_other_threads() - before;
+            assert!(serial.0.is_ok(), "{:?}", serial.0);
+            assert_eq!(concurrent.0, serial.0);
+            assert_eq!(concurrent.1, serial.1);
+            assert_eq!(elsewhere, width - width / 4, "{width}");
+        }
+    }
+}

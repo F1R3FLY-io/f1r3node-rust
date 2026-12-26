@@ -902,6 +902,7 @@ pub(super) struct Carried {
     skeleton: bool,
     read_ahead: Option<Arc<ReadAhead>>,
     templates: Option<Arc<crate::rust::interpreter::f1r3lang_oslf::TemplateReadings>>,
+    enclosing: Vec<Earlier>,
 }
 
 #[derive(Default)]
@@ -971,6 +972,7 @@ pub(super) fn carry() -> Option<Carried> {
         skeleton: in_skeleton(),
         read_ahead: READ_AHEAD.with(|cell| cell.borrow().clone()),
         templates: crate::rust::interpreter::f1r3lang_oslf::template_readings(),
+        enclosing: ENCLOSING.with(|cell| cell.borrow().clone()),
     })
 }
 
@@ -983,6 +985,7 @@ pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effect
         read_ahead: Option<Arc<ReadAhead>>,
         variables: Option<Vec<TermVariable>>,
         equal: Option<Vec<(String, String)>>,
+        enclosing: Vec<Earlier>,
         taken: usize,
     }
     impl Drop for Restore {
@@ -994,6 +997,7 @@ pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effect
             READ_AHEAD.with(|cell| cell.replace(self.read_ahead.take()));
             TERM_VARIABLES.with(|cell| cell.replace(self.variables.take()));
             MUST_BE_EQUAL.with(|cell| cell.replace(self.equal.take()));
+            ENCLOSING.with(|cell| cell.replace(std::mem::take(&mut self.enclosing)));
             TAKEN.with(|cell| cell.set(self.taken));
         }
     }
@@ -1023,6 +1027,7 @@ pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effect
         read_ahead: READ_AHEAD.with(|cell| cell.replace(carried.read_ahead.clone())),
         variables: TERM_VARIABLES.with(|cell| cell.replace(None)),
         equal: MUST_BE_EQUAL.with(|cell| cell.replace(None)),
+        enclosing: ENCLOSING.with(|cell| cell.replace(carried.enclosing.clone())),
         taken: TAKEN.with(|cell| cell.replace(0)),
     };
     let result = crate::rust::interpreter::f1r3lang_oslf::with_template_readings(
