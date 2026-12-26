@@ -76,22 +76,30 @@ The compiler reads the right-hand side as a where-condition when its top node is
 a term template, a modality, `true`, `not`, `and`, `or`, `implies`.
 Any other right-hand side is an ordinary pattern, and the guard compiles as an ordinary expression.
 
-The text "where-condition: not a condition" is not changed. It applies in these cases only:
+Whether `true`, `not`, `and`, `or` and `implies` stay on this list is not ruled. They stay as built.
 
-- The subject is bound by the receive that carries the guard, or by another bind of the same join.
-- The right-hand side has one of the top nodes above.
+Rulings from Meredith, 25 Dec, later the same day:
+
+1. A malformed where-condition is refused in every position.
+2. Rule 4 covers an ordinary `matches` on a variable bound to a term, as it covers `==` (TD-60).
+
+The text "where-condition: not a condition" is not changed. It applies when both of these hold:
+
+- The right-hand side has one of the top nodes above, and a term binds the subject: in the same receive, in another bind of the same join, in an earlier bind, or in an enclosing receive.
 - A part of the right-hand side is not a condition: an operand of `not`, `and`, `or` or `implies`, the body of a modality, or the condition of a wildcard hole `${_ : cond}`.
 
 Examples that give the text: `c matches (not (1 + 1))`, ``c matches (W:E`a` and 5)``, `c matches (true or [1])`.
+For an earlier or enclosing subject this is a refusal that `4a884af60` did not give.
 
-If an earlier or enclosing receive binds the subject, a guard with such a right-hand side compiles as an ordinary expression, as on `4a884af60`.
+`where_check::is_a_condition(guard, bound_to_a_term)` is the one test for "is a condition".
+The where-guard builder uses it. The sort checker is to use it, so that the two cannot disagree; that change is S's.
+On this branch the sort checker still skips a guard whose subject is a term variable, so an ordinary `matches` on a term variable compiles.
+With the sort checker narrowed, each such guard gives the rule 4 text; the test for this is in the exit test and is ignored until S's change.
 
-The patterns `_`, `5`, `[..._]`, `"text"`, `x` and `[1, 2]` were run with the subject bound by the same receive, a join, an earlier bind and an enclosing receive, with seal records off and on.
-All compile. `5`, `[..._]`, `"text"` and `[1, 2]` give no error.
+A variable that a hole at a ground sort binds is a rho value. An ordinary `matches` on it compiles in every position.
+The patterns `_`, `5`, `[..._]`, `"text"`, `x` and `[1, 2]` were run with seal records off and on.
 `_` and `x` give the run-time error `Illegal Substitution` in the `;` and nested forms, and with seal records on in the other forms.
 That error is in the ordinary substitution of a guard, which this branch does not change.
-
-The sort checker (`sort_check.rs`) does not check a guard whose subject is a term variable. This branch does not change that.
 
 ## Exit test
 

@@ -214,28 +214,29 @@ fn of_the_where_surface(pattern: &AnnProc<'_>) -> bool {
     )
 }
 
-fn holds_a_condition(proc: &AnnProc<'_>, variables: &[TermVariable]) -> bool {
+pub fn is_a_condition(proc: &AnnProc<'_>, bound_to_a_term: &dyn Fn(&str) -> bool) -> bool {
     match proc.proc {
         Proc::Modality(_) => true,
         Proc::BinaryExp {
             op: BinaryExpOp::Matches,
             right,
             ..
-        } => {
-            of_the_where_surface(right)
-                && subject_of(proc).is_some_and(|name| variables.iter().any(|v| v.name == name))
-        }
+        } => of_the_where_surface(right) && subject_of(proc).is_some_and(bound_to_a_term),
         Proc::BinaryExp {
             op: BinaryExpOp::And | BinaryExpOp::Or | BinaryExpOp::Implies,
             left,
             right,
-        } => holds_a_condition(left, variables) || holds_a_condition(right, variables),
+        } => is_a_condition(left, bound_to_a_term) || is_a_condition(right, bound_to_a_term),
         Proc::UnaryExp {
             op: UnaryExpOp::Not,
             arg,
-        } => holds_a_condition(arg, variables),
+        } => is_a_condition(arg, bound_to_a_term),
         _ => false,
     }
+}
+
+fn holds_a_condition(proc: &AnnProc<'_>, variables: &[TermVariable]) -> bool {
+    is_a_condition(proc, &|name| variables.iter().any(|v| v.name == name))
 }
 
 pub fn is_where_condition(guard: &AnnProc<'_>, variables: &[TermVariable]) -> bool {
@@ -365,16 +366,6 @@ pub fn where_guard<'a>(
             comparisons_are_of_one_kind(guard, guard, received)?;
         }
         return Ok(None);
-    }
-    if !holds_a_condition(guard, received) {
-        let at_the_top =
-            subject_of(guard).is_some_and(|name| variables.iter().any(|v| v.name == name));
-        if !at_the_top || where_condition(parser, guard).is_err() {
-            if !received.is_empty() {
-                comparisons_are_of_one_kind(guard, guard, received)?;
-            }
-            return Ok(None);
-        }
     }
     if theory_check::in_skeleton() {
         return Ok(Some(theory_check::placeholder()));
