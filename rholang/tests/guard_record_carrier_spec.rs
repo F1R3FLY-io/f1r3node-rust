@@ -241,13 +241,21 @@ struct Played {
     fired: usize,
     cost: i64,
     ledger: Ledger,
+    charges: BTreeMap<String, (usize, i64)>,
 }
 
 async fn play(term: String) -> Played {
     let (mut leader, _) = leader_and_follower().await;
     leader.cost.comm_ledger().reset();
+    leader.cost.clear_log();
     let (errors, cost) = run(&leader, &term).await;
     assert!(errors.is_empty(), "{errors:?}");
+    let mut charges: BTreeMap<String, (usize, i64)> = BTreeMap::new();
+    for charge in leader.cost.get_log() {
+        let entry = charges.entry(charge.operation.to_string()).or_default();
+        entry.0 += 1;
+        entry.1 += charge.value;
+    }
     let ledger = ledger(&leader);
     let fired = fired(&leader).await;
     let checkpoint = leader.create_checkpoint().await;
@@ -257,6 +265,7 @@ async fn play(term: String) -> Played {
         fired,
         cost,
         ledger,
+        charges,
     }
 }
 
@@ -429,5 +438,174 @@ fn every_log_that_eight_threads_play_replays_to_its_own_play() {
         }
         let roots: Vec<_> = seen.values().map(|(played, _)| played.root.clone()).collect();
         assert!(roots.windows(2).all(|pair| pair[0] == pair[1]), "{term}");
+    }
+}
+
+const TWO_DATA_NO_GUARD: &str =
+    r#"new ch in { ch!(1) | ch!(5) | for (@r <- ch) { @"fired"!(r) } }"#;
+
+fn differing(a: &Played, b: &Played) -> Vec<(String, (usize, i64), (usize, i64))> {
+    let names: std::collections::BTreeSet<&String> =
+        a.charges.keys().chain(b.charges.keys()).collect();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let of_a = a.charges.get(name).copied().unwrap_or_default();
+            let of_b = b.charges.get(name).copied().unwrap_or_default();
+            (of_a != of_b).then(|| (name.clone(), of_a, of_b))
+        })
+        .collect()
+}
+
+#[test]
+fn the_cost_of_play_differs_by_arrival_order_in_the_search_entries_alone() {
+    let a = forced(TWO_DATA, Arrival::SendFirst);
+    let b = forced(TWO_DATA, Arrival::ReceiveFirst);
+    assert_eq!((a.cost, b.cost), (929, 953));
+    assert_eq!(
+        differing(&a, &b),
+        [("search".to_string(), (1, 54), (3, 78))]
+    );
+
+    let a = forced(TWO_DATA_NO_GUARD, Arrival::SendFirst);
+    let b = forced(TWO_DATA_NO_GUARD, Arrival::ReceiveFirst);
+    assert_eq!((a.cost, b.cost), (855, 846));
+    assert_eq!(
+        differing(&a, &b),
+        [("search".to_string(), (1, 19), (2, 10))]
+    );
+    assert_eq!(carriers(&a.log), Vec::<String>::new());
+    assert_eq!(carriers(&b.log), Vec::<String>::new());
+
+    let a = forced(ONE_DATUM, Arrival::SendFirst);
+    let b = forced(ONE_DATUM, Arrival::ReceiveFirst);
+    assert_eq!((a.cost, b.cost), (719, 719));
+    assert_eq!(
+        differing(&a, &b),
+        [("search".to_string(), (1, 24), (2, 24))]
+    );
+}
+
+const JOIN: &str = r#"new a, b in {
+  a!(5) | b!(1) | for (@x <- a & @y <- b where x > y) { @"fired"!(x) }
+}"#;
+const JOIN_WITH_A_FAILURE: &str = r#"new a, b in {
+  a!(5) | a!(0) | b!(1) | for (@x <- a & @y <- b where x > y) { @"fired"!(x) }
+}"#;
+const PERSISTENT: &str =
+    r#"new ch in { ch!(5) | ch!(1) | ch!(7) | for (@r <= ch where r > 2) { @"fired"!(r) } }"#;
+const TWO_RECEIVES: &str = r#"new ch in {
+  ch!(5)
+  | for (@r <- ch where r > 2) { @"fired"!(r) }
+  | for (@r <- ch where r > 4) { @"fired"!(r + 100) }
+}"#;
+
+fn replays_in_every_way(term: &str) -> Vec<(Vec<String>, usize, i64)> {
+    for (arrival, name) in [(Arrival::SendFirst, "sends first"), (Arrival::ReceiveFirst, "last spawned first")] {
+        let played = forced(term, arrival);
+        replays_under_every_arrival(term, &played, name);
+    }
+    let eight = scheduler(Arrival::EightThreads);
+    let mut seen: BTreeMap<(Vec<String>, Vec<String>), (Played, usize)> = BTreeMap::new();
+    for _ in 0..200 {
+        let played = on(&eight, play(term.to_string()));
+        let key = (carriers(&played.log), shown(&played.log));
+        seen.entry(key).or_insert((played, 0)).1 += 1;
+    }
+    let mut kinds: BTreeMap<(Vec<String>, i64), usize> = BTreeMap::new();
+    for ((carriers, _), (played, times)) in &seen {
+        *kinds.entry((carriers.clone(), played.cost)).or_default() += times;
+        for under in [Arrival::SendFirst, Arrival::ReceiveFirst, Arrival::EightThreads] {
+            let scheduler = scheduler(under);
+            for round in 0..3 {
+                let replayed = on(&scheduler, replay(term.to_string(), played.log.clone()));
+                agrees(played, &replayed, &format!("{carriers:?} under {under:?}, round {round}"));
+            }
+        }
+    }
+    println!("LOGS {} distinct of 200 plays", seen.len());
+    kinds
+        .into_iter()
+        .map(|((carriers, cost), times)| (carriers, times, cost))
+        .collect()
+}
+
+#[test]
+fn replay_follows_the_log_of_a_guarded_join() {
+    for term in [JOIN, JOIN_WITH_A_FAILURE] {
+        for (carriers, times, cost) in replays_in_every_way(term) {
+            println!("KIND join | {carriers:?} | {times} of 200 | cost {cost}");
+        }
+    }
+}
+
+#[test]
+fn replay_follows_the_log_of_a_guarded_persistent_receive() {
+    for (carriers, times, cost) in replays_in_every_way(PERSISTENT) {
+        println!("KIND persistent | {carriers:?} | {times} of 200 | cost {cost}");
+    }
+}
+
+#[test]
+fn replay_follows_the_log_of_two_guarded_receives_on_one_channel() {
+    for (carriers, times, cost) in replays_in_every_way(TWO_RECEIVES) {
+        println!("KIND two receives | {carriers:?} | {times} of 200 | cost {cost}");
+    }
+}
+
+fn moved(log: &[Event]) -> Vec<Event> {
+    let mut record = Vec::new();
+    let mut log = log.to_vec();
+    for event in &mut log {
+        if let Event::IoEvent(IOEvent::Consume(consume)) = event {
+            record.append(&mut consume.guard_charges);
+        }
+    }
+    for event in &mut log {
+        if let Event::IoEvent(IOEvent::Produce(produce)) = event {
+            produce.guard_charges.append(&mut record);
+        }
+    }
+    log
+}
+
+fn with_phlo(log: &[Event], phlo: i64) -> Vec<Event> {
+    let mut log = log.to_vec();
+    for event in &mut log {
+        match event {
+            Event::IoEvent(IOEvent::Produce(produce)) => {
+                produce.guard_charges.iter_mut().for_each(|charge| charge.phlo = phlo)
+            }
+            Event::IoEvent(IOEvent::Consume(consume)) => {
+                consume.guard_charges.iter_mut().for_each(|charge| charge.phlo = phlo)
+            }
+            Event::Comm(_) => {}
+        }
+    }
+    log
+}
+
+#[test]
+fn replay_refuses_a_log_whose_record_is_moved_changed_or_removed() {
+    let a = forced(ONE_DATUM, Arrival::SendFirst);
+    assert_eq!(carriers(&a.log), ["receive [(14, false)]"]);
+    let on_the_send = moved(&a.log);
+    assert_eq!(carriers(&on_the_send), ["send [(14, false)]"]);
+    for (name, log) in [
+        ("moved to the send", on_the_send),
+        ("phlo 15", with_phlo(&a.log, 15)),
+        ("phlo 13", with_phlo(&a.log, 13)),
+        ("removed", without_records(&a.log)),
+    ] {
+        for under in [Arrival::SendFirst, Arrival::ReceiveFirst] {
+            let replayed = on(&scheduler(under), replay(ONE_DATUM.to_string(), log.clone()));
+            assert_eq!(replayed.errors.len(), 1, "{name} under {under:?}");
+            assert!(
+                replayed.errors[0].contains("SearchMismatch"),
+                "{name} under {under:?}: {:?}",
+                replayed.errors
+            );
+            println!("REFUSED {name} under {under:?}: {}", &replayed.errors[0][..replayed.errors[0].len().min(230)]);
+        }
     }
 }

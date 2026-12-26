@@ -87,3 +87,59 @@ of these logs under each scheduler and gave the cost of its own play.
   the field.
 - The block message carries the records:
   `models/src/rust/casper/protocol/casper_message.rs` lines 1852 and 1885.
+
+## Follow-ups of 26 December
+
+Meredith's requirement, 25 December: the log records every test, also the
+failed ones, and replay charges what the log records. She accepts that two
+plays of one deploy can charge differently when a candidate fails.
+
+### The block hash binds the records
+
+- A deploy's leaf is the hash of the whole encoded `ProcessedDeploy`,
+  which holds the deploy log with its records:
+  `casper/src/rust/util/proto_util.rs` lines 647 to 651,
+  `hash_processed_deploy_leaf`. The leaves go into the deploys root at
+  line 691 and into the block hash at line 904, `hash_block`.
+- Validation computes the hash again: `casper/src/rust/validate.rs` line
+  1404, `block_hash`, and line 258, `block_hash_and_signature`.
+
+`casper/tests/guard_record_block_hash_spec.rs` builds a block with one
+deploy whose log holds a record on the receive. A change of the phlo, of
+the carrier, of the starved mark, or the removal of the record each
+changes the block hash, and both validation functions refuse the block
+that keeps the old hash. The record and its carrier pass through the block
+message and back to the events of the space unchanged.
+
+Replay also refuses such a log on its own. In
+`guard_record_carrier_spec`, the log with the record moved to the send,
+with a phlo of 13 or 15, or with the record removed is refused by the
+guard walk under each arrival order.
+
+### Where the cost of play differs
+
+For the program with a datum that fails, the two forced orders differ in
+the cost-log entries named `search` and in no other entry:
+
+| Program | Sends first | Receive first |
+| --- | --- | --- |
+| guard, two data | 929; search 1 entry, 54 | 953; search 3 entries, 78 |
+| no guard, two data | 855; search 1 entry, 19 | 846; search 2 entries, 10 |
+| guard, one datum | 719; search 1 entry, 24 | 719; search 2 entries, 24 |
+
+The cost log has no entry for the guard charge alone. The cost of play
+differs by arrival order with no guard too.
+
+### More shapes
+
+Each program was replayed as before: both forced logs under both orders
+and 200 times at eight threads, and each distinct log of 200 plays at
+eight threads three times under each scheduler. Every replay accepted its
+log and gave the root, cost, COMMs and fired bodies of its own play.
+
+| Program | Distinct logs in 200 plays | Costs of play seen |
+| --- | --- | --- |
+| join of two channels, one datum each | 6 | 1087, 1097 |
+| join, one channel with a datum that fails | 25 | 1266 to 1359 |
+| persistent receive, three data, one fails | 117 | 1463 to 1557 |
+| two guarded receives, one datum | 12 | 1179 to 1213 |
