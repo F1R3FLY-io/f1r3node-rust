@@ -45,8 +45,36 @@ This is not from the optimizations. For true x number at 4 threads and 128 COMMs
 
 The ledger hash was one value in all 48 runs. With no guard the event-log hash was one value in 12 runs at 4 threads.
 At 2 threads and 64 COMMs it was one value in 16 runs of each of the two builds, and in 12 runs of base.
-So on a guarded distinct cell the event-log hash can change from run to run when threads are many, on base also. I did not find which event changes.
-The wrapper keeps its rule, stop on any difference, and now says when a row differs in the event-log hash only.
-Its counts pass runs at 1 and 2 threads by default.
+So on a guarded distinct cell the event-log hash can change from run to run when threads are many, on base also.
+
+### Which event varies
+
+Found on `M-base` with a scratch dump of the play event log, not committed: each event's `Debug` text, sorted, so that order is removed.
+true x number x distinct, 4 threads, 128 COMMs; 14 runs gave four hashes. Each log has 384 events.
+
+Two logs with different hashes differ in 2 events for each COMM whose order of arrival differed (2 or 4 events in the pairs compared).
+The events are the `IoEvent` of a produce and of a consume on one channel. The field is `guard_charges`. One pair:
+
+| Run | `Consume` (hash `7fb946a6a3..`) | `Produce` (hash `ea294fe1d8..`) |
+| --- | --- | --- |
+| A | `guard_charges: []` | `guard_charges: [GuardCharge { receive: 7fb946a6a3.., phlo: 0, starved: false }]` |
+| B | `guard_charges: [GuardCharge { receive: 7fb946a6a3.., phlo: 0, starved: false }]` | `guard_charges: []` |
+
+The guard charge is the same in both runs. It is carried by the one of the two that arrives second and so runs the guard.
+Every other field of the two events is equal, and the `COMM` events are equal. The counts and the ledger hash do not see this.
+With no guard there is no guard charge, and the hash does not vary.
+
+### The shared-channel variation at 1 thread
+
+It is a different thing. none x number x shared, 1 thread, 16 COMMs: six runs gave six hashes.
+In two of them the produce and consume events are the same sets; 14 of the 16 `COMM` events differ.
+Each differing `COMM` has the same consume in both runs and a different produce: which datum a receive takes changes.
+By reading, the space shuffles the candidates with a random generator (`shuffle_with_index` in `rspace++/src/rspace/rspace/ops_produce.rs`), so the pairing is not fixed even at 1 thread.
+
+### The wrapper's rule, as ruled
+
+At 1 thread a row must be equal in full. At more than 1 thread the counts and the ledger hash must be equal;
+a row that differs in the event-log hash only is printed with that label and counted, and does not stop the run. Overlapping sets of hashes are not accepted as equal.
+The counts pass runs at 1 and 2 threads by default.
 
 Not run: the wrapper's build step, any release build, any timing, the harness unit tests, the pre-push gate, rustfmt.
