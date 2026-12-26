@@ -6,8 +6,12 @@ usage() {
 usage: scripts/bench/scaling/run-t10-drop2-imac.sh [--bins DIR] DROP2 DROP2_OPT
 Compares the builds M-drop2 and M-drop2-opt.
 First a counts pass: on every T-1 distinct cell (5 guards x 5 payloads) at each thread
-count of COUNT_THREADS, the rows of `--counts`, with both hashes, must be equal on the
-two builds. On any difference the run stops with status 1 before any timing.
+count of COUNT_THREADS, the rows of `--counts`, with both hashes, are compared on the two
+builds. At 1 thread a row must be equal in full. At more than 1 thread the counts and the
+ledger hash must be equal; a row that differs in the event-log hash only is printed and
+counted, and does not stop the run, because which of a produce and a consume carries a
+guard charge follows their order of arrival. Any other difference stops the run with
+status 1 before any timing.
 Then it waits until the 1-minute load average is under LOAD_MAX, for at most LOAD_WAIT
 seconds, and records the load and the wait. It goes on when the wait ends, met or not.
 Then the rounds, on the three T-2 cells (none x number x distinct, none x monoid3 x
@@ -113,6 +117,7 @@ echo "binaries: $bins" >&2
 counts="$out/counts.csv"
 echo "build,$("$bins/M-drop2-opt.plain" --counts --header)" >"$counts"
 differ=0
+noted=0
 cells=0
 for guard in none true structural behavioral scalar; do
 	for payload in number builtin-term monoid3 wide31 regex; do
@@ -133,7 +138,11 @@ for guard in none true structural behavioral scalar; do
 					what="the event-log hash only"
 				fi
 				echo "COUNTS DIFFER: $guard x $payload x distinct, $t threads: $what" >&2
-				differ=1
+				if [ "$what" = counts ] || [ "$t" -eq 1 ]; then
+					differ=1
+				else
+					noted="$((noted + 1))"
+				fi
 			fi
 		done
 	done
@@ -147,7 +156,8 @@ if [ "$differ" -ne 0 ]; then
 	echo "the counts pass failed; no timing was taken. See $counts" >&2
 	exit 1
 fi
-echo "counts pass: $cells rows equal on both builds" >&2
+echo "counts pass: $cells rows; none stops the run;" \
+	"$noted differ in the event-log hash only at more than 1 thread" | tee -a "$out/firing.txt" >&2
 
 waited=0
 first="$(load_now)"
