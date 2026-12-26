@@ -1,11 +1,13 @@
 # Claim: Soak Release Gates
 
 ```yaml
-claim_id: CLAIM-SOAK-GATE-001
+claim_id: CLAIM-SOAK-RELEASE-GATE-001
 status: pending
 artifacts:
   - .github/scripts/report-soak-gate.sh
   - .github/scripts/ca-soak-dispatch.sh
+  - .github/scripts/test-soak-gate.sh
+  - .github/scripts/test-ca-soak-dispatch.sh
   - .github/workflows/ca-soak-dispatch.yml
   - .github/workflows/merge-recovery-soak.yml
 tests:
@@ -21,10 +23,16 @@ references:
   - .github/actions/soak-segment/action.yml
   - docs/cbc-evidence/github-scripts-report-soak-gate-sh.md
   - docs/cbc-evidence/github-scripts-ca-soak-dispatch-sh.md
+  - docs/cbc-evidence/github-scripts-test-soak-gate-sh.md
+  - docs/cbc-evidence/github-scripts-test-ca-soak-dispatch-sh.md
   - docs/cbc-evidence/github-workflows-ca-soak-dispatch-yml.md
 ```
 
 ## Claim
+
+Earlier release reports used the identifier of the [formal CI gate](soak-formal-gate.md).
+The release [claim](../Glossary.md#claim) now has a separate identifier. Historical approvals retain their original scope.
+The release checks cover workflow routing. The [cleanup manifest](../casper/soak-cleanup.json) governs [cleanup admission](../Glossary.md#cleanup-admission) for the shared workflow.
 
 This claim covers optional item soaks and required release soak results for the cost-accounting release train. Merges into `ca-canary` require no soak status or label. `just ca-tag` tags a `ca-release` commit only when it has a successful `Soak Gate (60h)` status.
 

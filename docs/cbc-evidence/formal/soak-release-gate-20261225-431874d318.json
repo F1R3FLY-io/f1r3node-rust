@@ -1,0 +1,90 @@
+{
+  "schema": "cbc-bounded-policy-checks/v1",
+  "claim": "CLAIM-SOAK-RELEASE-GATE-001",
+  "result": "passed",
+  "verified_at": "2026-12-25T19:25:50Z",
+  "base_revision": "431874d318b1290e3ef37366f656e10324568924",
+  "migration": {
+    "previous_release_id": "CLAIM-SOAK-GATE-001",
+    "release_specification": "docs/claims/soak-release-gates.md",
+    "unchanged_formal_specification": "docs/claims/soak-formal-gate.md"
+  },
+  "inputs": {
+    ".github/actions/soak-segment/action.yml": "27c08d8aa7b69919158785aa37632b8599e44d7ffb85abbb84bc682455d94163",
+    ".github/scripts/ca-soak-dispatch.sh": "68e8ae11a78955dc58d6079fc6d353e55d9d219e6c4bdbe13b25863ec129f3de",
+    ".github/scripts/check-workflow-invariants.sh": "06fda01ec54c77a6ed7f5e313ea6b28fb4f267b3fa9d0c9798683d14ae34a5f5",
+    ".github/scripts/report-soak-gate.sh": "b50dce7ce5d7c48663b5b98f53676057e17d18e5862fa3ea48f206fc35d3fd55",
+    ".github/scripts/tag-ca-release.sh": "207bfeace20bf0bc286267bc1764d5a91d8a23ea8ced647b23f525741c4744a1",
+    ".github/scripts/test-ca-soak-dispatch.sh": "2655ad6f2fc610cbf4682592879dea496363e89bb3477a50e176ceaf1d00c0b2",
+    ".github/scripts/test-soak-gate.sh": "7fe1ed64834467ed95c900ebdf3cfee10039b766cc8ec20545819647958dd50f",
+    ".github/scripts/test-soak-schedule-routing.sh": "c66e6a4b88d1c9ff38d35fb63ca7fc277db10d1fbebdce7834836f0915b90c38",
+    ".github/workflows/_integration-pipeline.yml": "2adec0ef42d7c7f408b68ce2520a3d35d6f5fb495b053eac7a3fa8492a56591f",
+    ".github/workflows/ca-daily-provenance.yml": "eb18edacc5cd33258b85b4759498d5fa9927e517c9af4d2c307966f18e6f190e",
+    ".github/workflows/ca-daily-sync.yml": "4b932b68052f9ff6ba6a2ad7a503ebd65bc4854fcb5492bd2c2a176db4ad0f21",
+    ".github/workflows/ca-soak-dispatch.yml": "6d05acdd7ded17690e0d7e1e9f575628a6f8a24106ff01c945582d748362742c",
+    ".github/workflows/canary-publish.yml": "a8341de683a16c1f4e58e0c2274b10dd2b44ab2af72c4ab857d391d18778fc6f",
+    ".github/workflows/casper-authority-adapter.yml": "2004f50535c623b79d13ae367c51609bb28cfbb275324605fc142a9594cc419d",
+    ".github/workflows/casper-authority-finality.yml": "e4ae8673e683c21628bbb9d4b159cdd6dd41e2e6e1774793e5ef2d01f521c9c1",
+    ".github/workflows/casper-campaign-control.yml": "1229b3a91d4ff91f55da363913196af72d2fdc1583876b99c340cd6e5fb756c2",
+    ".github/workflows/casper-carrier-index.yml": "91215fdd0f86d321d10ee7f496c5d361af13e7e2ffe449cb6b821c146b833883",
+    ".github/workflows/casper-merge-accounting.yml": "36d4b339cee219f8fb798ccdd9bb82bac7cac2706467bfc60d9599f056e44402",
+    ".github/workflows/casper-publication.yml": "e8789552da5e982e6d01df684f23aba23f5cb2dd341f31e3cb7cbd2e68b07ab9",
+    ".github/workflows/casper-recovery.yml": "b1f16d34161db3d198df771927baad6f367f626aff1bbc12ec351b7734a2fce1",
+    ".github/workflows/casper-slashing.yml": "99d58b578284114f6e88c6ea9cc3b188d273438df66445dfb44162ca195520fc",
+    ".github/workflows/casper-version-phlo.yml": "7e40e4f0ed4983ad3553d8125095d980511a12b74b83f9c97f0a1312f000156d",
+    ".github/workflows/ci-fork-pr.yml": "f3e68e2e732cea16b40e1fed2e9f9b41c0bde9e761649a42bfeb2c574d4c43a9",
+    ".github/workflows/ci-heavy-label.yml": "d6f78bf2a5092f0af7a63338f96808abca33bdf34958ad2c424b32370944e7df",
+    ".github/workflows/ci-runner-reaper.yml": "199fee41dc7272a46a77d97f9febb84d49911deb5d6200ccd0051e054e0b4eb0",
+    ".github/workflows/ci-runner-reclaim.yml": "537ef4340949c69d0d999768fc160745f50bc78f06e63dad77bfacbd3fc6811e",
+    ".github/workflows/ci.yml": "607eda5484ec9f64c3a193d6587f18881a3cadaf75c6c7e46efc6aff8d3cc0af",
+    ".github/workflows/commit-policy-team.yml": "fabbbe018093ee81a1ea6dc553774a9185203f2e205f138f9ed73a653cc1a847",
+    ".github/workflows/deny-schedule.yml": "00d69c099c045745cd44b3fb635987c294bb4948cb11ecfde63aae5f94307c4c",
+    ".github/workflows/deployment-train.yml": "2d60e4a06daed50e2ed5f2b32dd8de5a6789100eb8fe5e201e3cb21e76dcdb60",
+    ".github/workflows/heartbeat-timing.yml": "24a7299e033d0da0d7fe98a173382492592928b92f1b061a3dc945e6d77b8b1e",
+    ".github/workflows/merge-recovery-soak.yml": "a3f5b1021d271e854cd1106f0a974431eb550858fd69316f57fd72a266d05369",
+    ".github/workflows/oci-validation.yml": "6dfcbd0f3cf9a51f47761d8be87131891f16395b0bad6f0e8ed4ed17b11ace23",
+    ".github/workflows/promote-and-backmerge.yml": "f1b32daf03a44469f8fb6e5a8fbb4cb213b7b48e308d5aa769ec648d8329335e",
+    ".github/workflows/protected-head-guard.yml": "a16b55dd2d0d85ce82c309eba57384a1a82ac815e23dba3765aa615b4b55e15d",
+    ".github/workflows/release-evidence.yml": "54b4e7cf713527ab216d5021e712f30ee7b04ac678edfd375e7c102f606798dc",
+    ".github/workflows/release.yml": "3c9d444d71b4fc1f2e3c015f7138a50c837926f45f8ebf41de9df434ec373519",
+    ".github/workflows/reusable-oci-validation.yml": "d4af2514615ba223c36e3e1a5fe60bb1c3c01438c051a1f4bf4bfa2d4a19f086",
+    ".github/workflows/slashing-tests.yml": "cfc5fe0d837df600f312bca71775a0eba309d82fb8b97ed7ffebf22627c434b0",
+    ".github/workflows/soak-checkpoint-publish.yml": "6c936cedb556803676be5584dc8dfda49bb5ad5197d4ae2b01629c5f9a38f616",
+    ".github/workflows/soak-dashboard-pages.yml": "50d9ad5a976cfdf101c4086543d79d445c4227e754a124b0c7bd9cd839a3c776",
+    ".github/workflows/soak-in.yml": "6fd534f1a41e17054098ea072e84b7270ab0934d25ba86487b79c8e4560efff7",
+    ".github/workflows/soak-obligation.yml": "623c36a9ade3dc939cd5f4affb4c1f13b32090510c136403c99a84277c700f0a",
+    ".github/workflows/soak-preflight-status.yml": "7a1dd44854fd6649222f1f54c073aa45bc27ce815c2293187733d508813c7705",
+    ".github/workflows/soak-signal.yml": "ba4d359e87f6dc634b6da8d3b34467663fd2de3cddcab3053267e13b3b635552",
+    ".github/workflows/testbed-quality-gate.yml": "bfcec460118727cd5426b8c84c42cfca4bf513a602b02ee7de863b02f706866a",
+    ".mergify.yml": "a28dd5ff8d61cb87d522a95f873c7b36f9757b71137e95e66d2e0aec6437d28b",
+    "docs/claims/soak-formal-gate.md": "8a4ea8738cdeb6e100d475c4f18eb33992a0dbeed56b929f69047ef3b7140b8a",
+    "docs/claims/soak-release-gates.md": "59be6487f98a3787bc7c7c4c256026d094f48c93bdbb1862990db46ecbbb3ec1",
+    "oci/soak-checkpoint-dispatch/handler.sh": "62ea7822e8b5c4f55b63e9e89411a07e421581d23303c3f4920a10e55e149eb6",
+    "oci/soak-checkpoint-dispatch/test-handler.sh": "fce12a6d239fdc11e025ecbc089372b97863c1a8c319cb0e7c8d53396c602de2",
+    "scripts/run-integration-preflight.sh": "fcae72a5bf9c708a7fa62623e00aa63cc3158d43d51bf32b2804721c32db5050"
+  },
+  "checks": [
+    {
+      "command": "bash .github/scripts/test-soak-gate.sh",
+      "exit_code": 0,
+      "output_sha256": "a83a3739e3f021598b0fa172e1c0cb7b0432055bbbbbf32b06bb3e96e8fa80eb"
+    },
+    {
+      "command": "bash .github/scripts/test-ca-soak-dispatch.sh",
+      "exit_code": 0,
+      "output_sha256": "a67f43dcfe32925c825808308362f160b0807d13880ab39e86ce294f3d185fcf"
+    },
+    {
+      "command": "bash .github/scripts/test-soak-schedule-routing.sh",
+      "exit_code": 0,
+      "output_sha256": "1955dd886f80818ea810640cf0c8122041c240f071db44e781c71c8735980889"
+    },
+    {
+      "command": "bash .github/scripts/check-workflow-invariants.sh",
+      "exit_code": 0,
+      "output_sha256": "5c76a119778988a23884dddd00653251f532e077d1dc8b2e1f4a8f061b906dd5"
+    }
+  ],
+  "limitations": "Local script fixtures and workflow checks only. Hosted verification, live soaks and maintainer approval remain separate.",
+  "claim_revision": "2741f2da8514b50c9e823c60495e7b56549a1044"
+}
