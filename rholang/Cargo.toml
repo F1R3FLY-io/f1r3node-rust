@@ -27,6 +27,7 @@ path = "src/bin/scaling_report.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+mimalloc = { version = "=0.1.52", optional = true, default-features = false }
 mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
 mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
 mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
@@ -106,6 +107,7 @@ proptest = { workspace = true }
 rand = { workspace = true }
 
 [features]
+bench-mimalloc = ["dep:mimalloc"]
 # f1r3lang DDL parser and elaborator (Module/Theory declarations), the installed-language
 # table, the runtime parser backend and the reflection of a parsed term to a Par, all from
 # mettail-rust, and the rho:f1r3lang:theory:install system process. Off by default. No charging.
