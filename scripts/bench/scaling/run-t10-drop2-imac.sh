@@ -127,7 +127,12 @@ for guard in none true structural behavioral scalar; do
 			done
 			cells="$((cells + 1))"
 			if ! cmp -s "$out/row.M-drop2" "$out/row.M-drop2-opt"; then
-				echo "COUNTS DIFFER: $guard x $payload x distinct, $t threads" >&2
+				what="counts"
+				if cmp -s <(sed -E 's/,[0-9a-f]{64}(,[0-9a-f]{64})$/\1/' "$out/row.M-drop2") \
+					<(sed -E 's/,[0-9a-f]{64}(,[0-9a-f]{64})$/\1/' "$out/row.M-drop2-opt"); then
+					what="the event-log hash only"
+				fi
+				echo "COUNTS DIFFER: $guard x $payload x distinct, $t threads: $what" >&2
 				differ=1
 			fi
 		done
