@@ -32,7 +32,7 @@ Claim:
   "evidence": {
     "kind": "accepted-controlled-fixtures",
     "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261226-01/report.json",
-    "sha256": "7a51d4324128cfdc3c3632265eacd74f0ca4aad35cdf82056c3e9685365dab8d"
+    "sha256": "0ae30bf76de342dc6fc37024342026984671382f2d97c4869ac37244dc37fde9"
   },
   "tiers": {
     "refutation": "controlled-fixtures-pass",
@@ -53,7 +53,7 @@ Claim:
     "path": "docs/casper/cbc-evidence/scripts-casper-soak-tests-replay-pressure-rs.md",
     "sha256": "c3f0e070a8ae99f889b0f237d97f527a8beb69cddf2810fd4ce8125957f4caae"
   },
-  "verification_id": "ed27202e-4d85-4314-8df6-9610e8f02803",
+  "verification_id": "fa34fb94-f9cb-446c-bad8-2a42891796d8",
   "inputs": {
     "artifact": "scripts/casper-soak/tests/replay_pressure.rs",
     "source_sha256": "d74e58b4e7d81a643b66dd6134c53095dbf521bae1a985dcc58f110cefbd71a9",
@@ -63,7 +63,7 @@ Claim:
     }
   },
   "evidence_files": {
-    "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261226-01/report.json": "7a51d4324128cfdc3c3632265eacd74f0ca4aad35cdf82056c3e9685365dab8d"
+    "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261226-01/report.json": "0ae30bf76de342dc6fc37024342026984671382f2d97c4869ac37244dc37fde9"
   }
 }
 ```
