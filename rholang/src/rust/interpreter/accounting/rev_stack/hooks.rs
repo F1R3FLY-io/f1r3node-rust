@@ -239,7 +239,7 @@ pub(super) fn read_single(
     channel: &Par,
     tag: &str,
 ) -> Result<Option<Par>, RevStackError> {
-    let data = store.get_data(channel);
+    let data = store.get_data_checked(channel)?;
     let malformed = || RevStackError::CorruptWallet(format!("the {tag} datum is malformed"));
     match data.as_slice() {
         [] => Ok(None),

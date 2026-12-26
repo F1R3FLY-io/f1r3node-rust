@@ -8,10 +8,17 @@ use super::cell::{cell_amount, make_cell};
 use super::channel::{wallet_channel_id_of, wallet_channel_of};
 use super::kind::TokenKind;
 use super::owner::WalletOwner;
+use super::rules::CreditRules;
 use super::{RevAmount, RevStackError};
 
 pub trait CellStore: Send + Sync {
     fn get_data(&self, channel: &Par) -> Vec<Datum<ListParWithRandom>>;
+    fn get_data_checked(
+        &self,
+        channel: &Par,
+    ) -> Result<Vec<Datum<ListParWithRandom>>, RevStackError> {
+        Ok(self.get_data(channel))
+    }
     fn put_datum(&self, channel: &Par, datum: Datum<ListParWithRandom>);
     fn remove_datum(&self, channel: &Par, index: i32) -> Result<(), RevStackError>;
 }
@@ -22,6 +29,15 @@ pub struct HotStoreCells(
 
 impl CellStore for HotStoreCells {
     fn get_data(&self, channel: &Par) -> Vec<Datum<ListParWithRandom>> { self.0.get_data(channel) }
+
+    fn get_data_checked(
+        &self,
+        channel: &Par,
+    ) -> Result<Vec<Datum<ListParWithRandom>>, RevStackError> {
+        self.0
+            .get_data_checked(channel)
+            .map_err(|e| RevStackError::Store(format!("the state read failed: {e}")))
+    }
 
     fn put_datum(&self, channel: &Par, datum: Datum<ListParWithRandom>) {
         self.0.put_datum(channel, datum)
@@ -73,10 +89,33 @@ impl RevStacks {
         if amount.is_zero() {
             return Ok(());
         }
+        let rules = CreditRules::at(self.store.as_ref())?;
+        self.deposit_under(rules, owner, amount)
+    }
+
+    fn deposit_under(
+        &self,
+        rules: CreditRules,
+        owner: &WalletOwner,
+        amount: RevAmount,
+    ) -> Result<(), RevStackError> {
         let (channel, id) = self.locate(owner);
-        let cell = make_cell(&channel, amount)?;
         let _guard = self.lock(&id);
-        self.store.put_datum(&channel, cell);
+        self.deposit_locked(rules, &channel, amount)
+    }
+
+    fn deposit_locked(
+        &self,
+        rules: CreditRules,
+        channel: &Par,
+        amount: RevAmount,
+    ) -> Result<(), RevStackError> {
+        if rules == CreditRules::Combined {
+            let (count, total) = self.read_cells(channel)?;
+            let total = total.checked_add(amount).ok_or(RevStackError::Overflow)?;
+            return self.rewrite(channel, count, total);
+        }
+        self.store.put_datum(channel, make_cell(channel, amount)?);
         Ok(())
     }
 
@@ -139,7 +178,16 @@ impl RevStacks {
     ) -> Result<RevAmount, RevStackError> {
         let (channel, id) = self.locate(owner);
         let _guard = self.lock(&id);
-        let (count, total) = self.read_cells(&channel)?;
+        self.spend_locked(&channel, amount, keep)
+    }
+
+    fn spend_locked(
+        &self,
+        channel: &Par,
+        amount: RevAmount,
+        keep: RevAmount,
+    ) -> Result<RevAmount, RevStackError> {
+        let (count, total) = self.read_cells(channel)?;
         let remaining = total.checked_sub(amount).filter(|r| *r >= keep).ok_or(
             RevStackError::InsufficientFunds {
                 balance: total,
@@ -147,7 +195,7 @@ impl RevStacks {
             },
         )?;
         if count > 1 || remaining != total {
-            self.rewrite(&channel, count, remaining)?;
+            self.rewrite(channel, count, remaining)?;
         }
         Ok(remaining)
     }
@@ -171,8 +219,18 @@ impl RevStacks {
         if amount.is_zero() {
             return Err(RevStackError::InvalidAmount(amount));
         }
-        let remaining = self.spend_keeping(from, amount, keep)?;
-        self.deposit(to, amount)?;
+        let rules = CreditRules::at(self.store.as_ref())?;
+        let (from_channel, from_id) = self.locate(from);
+        let (to_channel, to_id) = self.locate(to);
+        let _guards = self.lock_both(&from_id, &to_id);
+        if to_channel != from_channel {
+            let (_, total) = self.read_cells(&to_channel)?;
+            if rules == CreditRules::Combined {
+                total.checked_add(amount).ok_or(RevStackError::Overflow)?;
+            }
+        }
+        let remaining = self.spend_locked(&from_channel, amount, keep)?;
+        self.deposit_locked(rules, &to_channel, amount)?;
         Ok(remaining)
     }
 
@@ -183,15 +241,25 @@ impl RevStacks {
         )
     }
 
-    fn lock(&self, id: &[u8]) -> MutexGuard<'_, ()> {
-        let stripe = id.first().copied().unwrap_or(0) as usize % LOCK_STRIPES;
+    fn stripe(id: &[u8]) -> usize { id.first().copied().unwrap_or(0) as usize % LOCK_STRIPES }
+
+    fn lock_stripe(stripe: usize) -> MutexGuard<'static, ()> {
         WALLET_LOCKS[stripe]
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn lock(&self, id: &[u8]) -> MutexGuard<'static, ()> { Self::lock_stripe(Self::stripe(id)) }
+
+    fn lock_both(&self, first: &[u8], second: &[u8]) -> Vec<MutexGuard<'static, ()>> {
+        let mut stripes = vec![Self::stripe(first), Self::stripe(second)];
+        stripes.sort_unstable();
+        stripes.dedup();
+        stripes.into_iter().map(Self::lock_stripe).collect()
+    }
+
     fn read_cells(&self, channel: &Par) -> Result<(usize, RevAmount), RevStackError> {
-        let data = self.store.get_data(channel);
+        let data = self.store.get_data_checked(channel)?;
         let mut total = RevAmount::ZERO;
         for datum in &data {
             let amount = cell_amount(datum).ok_or_else(|| {

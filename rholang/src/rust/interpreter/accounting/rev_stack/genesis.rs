@@ -13,7 +13,9 @@ use super::hooks::{install_genesis_hooks, HookAuthority};
 use super::native::RhoHotStore;
 use super::ops::{CellStore, HotStoreCells, RevStacks};
 use super::owner::WalletOwner;
-use super::rules::{install_wide_amounts, WIDE_AMOUNT_BITS};
+use super::rules::{
+    install_combined_credits, install_wide_amounts, COMBINED_CREDITS, WIDE_AMOUNT_BITS,
+};
 use super::{AmountRules, RevAmount, RevStackError};
 use crate::rust::interpreter::rho_type::{
     RhoBoolean, RhoByteArray, RhoList, RhoNumber, RhoString, RhoTuple2,
@@ -159,6 +161,14 @@ pub fn handle(store: Option<RhoHotStore>, command: &str, arg: &Par) -> Option<Pa
                 return Err(format!("amounts expects {WIDE_AMOUNT_BITS}"));
             }
             install_wide_amounts(cells.as_ref())
+                .map(|_| Par::default())
+                .map_err(|e| e.to_string())
+        }),
+        "credits" => cells().and_then(|cells| {
+            if RhoString::unapply(arg).as_deref() != Some(COMBINED_CREDITS) {
+                return Err(format!("credits expects \"{COMBINED_CREDITS}\""));
+            }
+            install_combined_credits(cells.as_ref())
                 .map(|_| Par::default())
                 .map_err(|e| e.to_string())
         }),

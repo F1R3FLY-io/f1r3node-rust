@@ -8,15 +8,13 @@ use models::rust::rholang::implicits::single_expr;
 use super::amount::amount_par;
 use super::compute::compute_wallet_owner;
 use super::journal::{journal_open, journaled_transfer, JournalEntry};
-use super::native::{amount_of, RhoHotStore};
+use super::native::{amount_of, refuse, reply, Refusal, RhoHotStore};
 use super::ops::{CellStore, HotStoreCells, RevStacks};
 use super::owner::WalletOwner;
 use super::region::admissible;
 use super::reserve::reservation;
 use super::{RevAmount, RevStackError};
-use crate::rust::interpreter::rho_type::{
-    RhoBoolean, RhoByteArray, RhoDeployerId, RhoName, RhoString, RhoTuple2,
-};
+use crate::rust::interpreter::rho_type::{RhoByteArray, RhoDeployerId, RhoName};
 
 pub const REV_BOND_URN: &str = "rho:rev:bond";
 pub const REV_BOND_ADMIN_URN: &str = "rho:rev:bondAdmin";
@@ -107,30 +105,26 @@ pub fn handle(
     arg: &Par,
     authority: &[WalletOwner],
     random_state: &[u8],
-) -> Option<Par> {
-    let cells = || -> Result<Arc<dyn CellStore>, String> {
-        let store = store
-            .clone()
-            .ok_or_else(|| "native REV layer unavailable".to_string())?;
+) -> Option<Result<Par, RevStackError>> {
+    let cells = || -> Result<Arc<dyn CellStore>, Refusal> {
+        let store = store.clone().ok_or("native REV layer unavailable")?;
         Ok(Arc::new(HotStoreCells(store)))
     };
     let result = match command {
-        "bond" => tuple(arg, 2).and_then(|t| {
+        "bond" => tuple(arg, 2).map_err(Refusal::from).and_then(|t| {
             let pk = RhoDeployerId::unapply(&t[0])
                 .ok_or_else(|| "the bonder must be the deployer's own deployer id".to_string())?;
-            let bonder = WalletOwner::from_deployer_id(&pk).map_err(|e| e.to_string())?;
+            let bonder = WalletOwner::from_deployer_id(&pk)?;
             if !admissible(&bonder, authority) {
-                return Err("the bonder must hold the enclosing seal".to_string());
+                return refuse("the bonder must hold the enclosing seal");
             }
             let cells = cells()?;
             let amount = amount_of(cells.as_ref(), &t[1])?;
             if journal_open(cells.as_ref()) {
-                let from = WalletOwner::from_deployer_id(&pk).map_err(|e| e.to_string())?;
+                let from = WalletOwner::from_deployer_id(&pk)?;
                 let stacks = RevStacks::new(cells.clone());
-                let balance = stacks.balance(&from).map_err(|e| e.to_string())?;
-                let held = reservation(cells.as_ref(), &from)
-                    .map_err(|e| e.to_string())?
-                    .held;
+                let balance = stacks.balance(&from)?;
+                let held = reservation(cells.as_ref(), &from)?.held;
                 return journaled_transfer(
                     cells.as_ref(),
                     balance,
@@ -146,29 +140,23 @@ pub fn handle(
         }),
         "handle" => {
             let pk = RhoDeployerId::unapply(arg)
-                .ok_or_else(|| "expected the validator's deployer id".to_string());
+                .ok_or_else(|| Refusal::from("expected the validator's deployer id"));
             pk.and_then(|pk| {
-                let validator = WalletOwner::from_deployer_id(&pk).map_err(|e| e.to_string())?;
+                let validator = WalletOwner::from_deployer_id(&pk)?;
                 if !admissible(&validator, authority) {
-                    return Err("the validator must hold the enclosing seal".to_string());
+                    return refuse("the validator must hold the enclosing seal");
                 }
                 Ok(validator_handle(&pk))
             })
         }
-        "balance" => bytes(arg).and_then(|pk| {
+        "balance" => bytes(arg).map_err(Refusal::from).and_then(|pk| {
             bond_balance(cells()?, &pk)
                 .map(amount_par)
-                .map_err(|e| e.to_string())
+                .map_err(Refusal::from)
         }),
         _ => return None,
     };
-    Some(match result {
-        Ok(value) => RhoTuple2::create_par((RhoBoolean::create_par(true), value)),
-        Err(message) => RhoTuple2::create_par((
-            RhoBoolean::create_par(false),
-            RhoString::create_par(message),
-        )),
-    })
+    Some(reply(result))
 }
 
 fn tuple(arg: &Par, n: usize) -> Result<Vec<Par>, String> {
@@ -182,22 +170,24 @@ fn bytes(par: &Par) -> Result<Vec<u8>, String> {
     RhoByteArray::unapply(par).ok_or_else(|| "expected a public key as bytes".to_string())
 }
 
-fn funds_error(e: RevStackError) -> String {
+fn funds_error(e: RevStackError) -> Refusal {
     match e {
-        RevStackError::InsufficientFunds { .. } => "Insufficient funds".to_string(),
-        other => other.to_string(),
+        RevStackError::InsufficientFunds { .. } => Refusal::from("Insufficient funds"),
+        other => Refusal::from(other),
     }
 }
 
-pub fn admin_handle(store: Option<RhoHotStore>, command: &str, arg: &Par) -> Option<Par> {
-    let cells = || -> Result<Arc<dyn CellStore>, String> {
-        let store = store
-            .clone()
-            .ok_or_else(|| "native REV layer unavailable".to_string())?;
+pub fn admin_handle(
+    store: Option<RhoHotStore>,
+    command: &str,
+    arg: &Par,
+) -> Option<Result<Par, RevStackError>> {
+    let cells = || -> Result<Arc<dyn CellStore>, Refusal> {
+        let store = store.clone().ok_or("native REV layer unavailable")?;
         Ok(Arc::new(HotStoreCells(store)))
     };
     let result = match command {
-        "release" => tuple(arg, 2).and_then(|t| {
+        "release" => tuple(arg, 2).map_err(Refusal::from).and_then(|t| {
             let pk = bytes(&t[0])?;
             let cells = cells()?;
             let amount = amount_of(cells.as_ref(), &t[1])?;
@@ -205,21 +195,19 @@ pub fn admin_handle(store: Option<RhoHotStore>, command: &str, arg: &Par) -> Opt
                 .map(|_| Par::default())
                 .map_err(funds_error)
         }),
-        "receipt" => receipt_key(arg).map(|pk| RhoByteArray::create_par(pk)),
-        "handleKey" => handle_key(arg).map(|pk| RhoByteArray::create_par(pk)),
-        "handleOf" => bytes(arg).map(|pk| validator_handle(&pk)),
-        "slash" => bytes(arg).and_then(|pk| {
-            slash(cells()?, &pk)
-                .map(amount_par)
-                .map_err(|e| e.to_string())
-        }),
+        "receipt" => receipt_key(arg)
+            .map(|pk| RhoByteArray::create_par(pk))
+            .map_err(Refusal::from),
+        "handleKey" => handle_key(arg)
+            .map(|pk| RhoByteArray::create_par(pk))
+            .map_err(Refusal::from),
+        "handleOf" => bytes(arg)
+            .map(|pk| validator_handle(&pk))
+            .map_err(Refusal::from),
+        "slash" => bytes(arg)
+            .map_err(Refusal::from)
+            .and_then(|pk| slash(cells()?, &pk).map(amount_par).map_err(Refusal::from)),
         _ => return None,
     };
-    Some(match result {
-        Ok(value) => RhoTuple2::create_par((RhoBoolean::create_par(true), value)),
-        Err(message) => RhoTuple2::create_par((
-            RhoBoolean::create_par(false),
-            RhoString::create_par(message),
-        )),
-    })
+    Some(reply(result))
 }

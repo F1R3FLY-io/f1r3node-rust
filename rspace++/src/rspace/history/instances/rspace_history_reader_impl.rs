@@ -53,6 +53,15 @@ impl<C, P, A, K> RSpaceHistoryReaderImpl<C, P, A, K> {
         prefix: u8,
         key: &Blake2b256Hash,
     ) -> Result<Option<PersistedData>, HistoryError> {
+        self.fetch_data_with(prefix, key, self.strict_missing_leaf)
+    }
+
+    fn fetch_data_with(
+        &self,
+        prefix: u8,
+        key: &Blake2b256Hash,
+        strict_missing_leaf: bool,
+    ) -> Result<Option<PersistedData>, HistoryError> {
         let __fetch_start = std::time::Instant::now();
         metrics::counter!(HISTORY_FETCH_DATA_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
@@ -94,7 +103,7 @@ impl<C, P, A, K> RSpaceHistoryReaderImpl<C, P, A, K> {
                         // reject each other's blocks. Flag-gated
                         // because joiner / LFS-bootstrap paths may
                         // legitimately have trie-ahead-of-cold state.
-                        if self.strict_missing_leaf {
+                        if strict_missing_leaf {
                             Err(HistoryError::ActionError(format!(
                                 "RSpace History Reader Impl: cold store is missing leaf \
                                  referenced by history trie (prefix=0x{:02x}, trie_key={}, \
@@ -117,6 +126,34 @@ impl<C, P, A, K> RSpaceHistoryReaderImpl<C, P, A, K> {
     }
 }
 
+impl<C, P, A, K> RSpaceHistoryReaderImpl<C, P, A, K>
+where A: Clone + for<'a> Deserialize<'a>
+{
+    fn data_at(
+        &self,
+        key: &Blake2b256Hash,
+        strict_missing_leaf: bool,
+    ) -> Result<Vec<Datum<A>>, HistoryError> {
+        match self.fetch_data_with(PREFIX_DATUM, key, strict_missing_leaf)? {
+            Some(PersistedData::Data(data_leaf)) => Ok(decode_datums(&data_leaf.bytes)),
+            Some(p) => {
+                panic!(
+                    "Found unexpected leaf while looking for data at key {:?}, data: {:?}",
+                    key, p
+                );
+            }
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn get_data_proj_checked(
+        &self,
+        key: &Blake2b256Hash,
+    ) -> Result<Vec<Datum<A>>, HistoryError> {
+        self.data_at(key, true)
+    }
+}
+
 impl<C, P, A, K> HistoryReader<Blake2b256Hash, C, P, A, K> for RSpaceHistoryReaderImpl<C, P, A, K>
 where
     C: Clone + for<'a> Deserialize<'a> + Serialize + 'static + Sync + Send,
@@ -127,16 +164,7 @@ where
     fn root(&self) -> Blake2b256Hash { self.target_history.root() }
 
     fn get_data_proj(&self, key: &Blake2b256Hash) -> Result<Vec<Datum<A>>, HistoryError> {
-        match self.fetch_data(PREFIX_DATUM, key)? {
-            Some(PersistedData::Data(data_leaf)) => Ok(decode_datums(&data_leaf.bytes)),
-            Some(p) => {
-                panic!(
-                    "Found unexpected leaf while looking for data at key {:?}, data: {:?}",
-                    key, p
-                );
-            }
-            None => Ok(Vec::new()),
-        }
+        self.data_at(key, self.strict_missing_leaf)
     }
 
     fn get_data_proj_binary(&self, key: &Blake2b256Hash) -> Result<Vec<Vec<u8>>, HistoryError> {
@@ -233,6 +261,10 @@ where
                 self.outer
                     .get_data_proj(&hash(key))
                     .expect("Failed to get data proj")
+            }
+
+            fn get_data_checked(&self, key: &C) -> Result<Vec<Datum<A>>, HistoryError> {
+                self.outer.get_data_proj_checked(&hash(key))
             }
 
             fn get_continuations_proj(&self, key: &Vec<C>) -> Vec<WaitingContinuation<P, K>> {
@@ -371,5 +403,52 @@ mod strict_missing_leaf_tests {
             .get_data_proj(&channel)
             .expect("strict mode must not error when trie has no entry at this channel");
         assert!(result.is_empty());
+    }
+
+    fn permissive_reader_with_dangling_leaf(
+        channel: &String,
+    ) -> RSpaceHistoryReaderImpl<String, String, String, String> {
+        let cold_key = Blake2b256Hash::from_bytes(vec![0x66; 32]);
+        let (history, cold_store) = trie_with_dangling_leaf(&hash(channel), &cold_key);
+        RSpaceHistoryReaderImpl::new(history, cold_store, false)
+    }
+
+    #[test]
+    fn a_checked_read_errors_on_a_missing_cold_leaf_when_the_reader_is_permissive() {
+        let channel = "rules".to_string();
+        let base = permissive_reader_with_dangling_leaf(&channel).base();
+        assert!(base.get_data(&channel).is_empty());
+        let err = base
+            .get_data_checked(&channel)
+            .expect_err("a checked read must not hide a missing cold leaf");
+        assert!(format!("{err:?}").contains("missing leaf"), "got: {err:?}");
+        assert!(
+            base.get_data_checked(&"absent".to_string())
+                .expect("a channel without a trie entry is empty")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_hot_store_reports_a_missing_cold_leaf_on_a_checked_read() {
+        use crate::rspace::hot_store::HotStoreInstances;
+
+        let channel = "rules".to_string();
+        let store = HotStoreInstances::create_from_hr(
+            permissive_reader_with_dangling_leaf(&channel).base(),
+        );
+        assert!(store.get_data(&channel).is_empty());
+        assert!(store.get_data_checked(&channel).is_err());
+        assert!(store.get_data_checked(&channel).is_err());
+        assert!(
+            store
+                .get_data_checked(&"absent".to_string())
+                .expect("a channel without a trie entry is empty")
+                .is_empty()
+        );
+
+        let other = "written".to_string();
+        store.put_datum(&other, Datum::create(&other, "v".to_string(), false, 0));
+        assert_eq!(store.get_data_checked(&other).unwrap().len(), 1);
     }
 }
