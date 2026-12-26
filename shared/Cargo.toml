@@ -39,6 +39,9 @@ tempfile = { workspace = true }
 libc = "0.2"
 signal-hook-registry = "1.4"
 
+[features]
+scaling-probes = []
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 

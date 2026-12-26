@@ -213,6 +213,8 @@ where
 
     async fn get_data(&self, channel: &C) -> Vec<Datum<A>> { self.get_store().get_data(channel) }
 
+    fn hot_store(&self) -> Option<Arc<Box<dyn HotStore<C, P, A, K>>>> { Some(self.get_store()) }
+
     async fn get_data_at(
         &self,
         checkpoint: &SoftCheckpoint<C, P, A, K>,
@@ -1120,7 +1122,11 @@ where
                 }
             }
         }
-        let replay_data = self.replay_data.lock().expect("replay data lock");
+        let replay_data = shared::rust::lock_probe::timed_lock(
+            shared::rust::lock_probe::Site::ReplayData,
+            &self.replay_data,
+        )
+        .expect("replay data lock");
         replay_data.remove_binding_in_place(&IOEvent::Consume(comm_ref.consume.clone()), &comm_ref);
 
         for produce_ref in comm_ref.produces.iter() {
