@@ -41,6 +41,7 @@ const KINDS: &[&str] = &[
     "ceremony",
     "identity",
     "smoke",
+    "capacity_failure",
     "ramp_step",
     "fixed_run",
     "alin",
@@ -463,6 +464,23 @@ fn payload(p: &Value, role: &str, kind: &str, node: &str, v: &Value) -> Result<(
             ids(&v["lfb_advanced_nodes"])?;
             ids(&v["telemetry_nodes"])?;
         }
+        "capacity_failure" => {
+            ensure!(
+                p["suite"]["revision"] == EVIDENCE_SUITE
+                    && matches!(
+                        text(&v["stage"])?,
+                        "rate_ramp" | "fixed_rate" | "scaling_ramp"
+                    ),
+                "Unexpected capacity failure stage"
+            );
+            ensure!(
+                !array(&v["failed_steps"])?.is_empty()
+                    || v["state_problems"].as_u64().is_some_and(|n| n > 0)
+                    || flag(&v["drain_stalled"])?
+                    || !flag(&v["converged"])?,
+                "Empty capacity failure"
+            );
+        }
         "ramp_step" => {
             ensure!(
                 RAMP_RATES.contains(&dec(&v["rate"])?),
@@ -477,6 +495,13 @@ fn payload(p: &Value, role: &str, kind: &str, node: &str, v: &Value) -> Result<(
                 dec(&v[field])?;
             }
             for field in FIXED_COUNTS {
+                if p["suite"]["revision"] == EVIDENCE_SUITE
+                    && v[*field].is_null()
+                    && (*field == "lfb_stalls"
+                        || (*field == "finalization_p95_ms" && v["finalization_samples"] == "0"))
+                {
+                    continue;
+                }
                 dec(&v[*field])?;
             }
             flag(&v["drain_converged"])?;
@@ -875,6 +900,21 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
     };
     let required = required_nodes(p)?;
     let nodes = all_nodes(p)?;
+    let ramp_failed = |role: &str| {
+        get(role, "capacity_failure")
+            .iter()
+            .any(|r| r["payload"]["stage"] == "rate_ramp")
+    };
+    let stopped_after_ramp = p["suite"]["revision"] == EVIDENCE_SUITE
+        && ROLES.iter().any(|role| {
+            let steps = get(role, "ramp_step");
+            ramp_failed(role)
+                || (steps.len() == RAMP_RATES.len()
+                    && !steps.iter().any(|r| {
+                        r["payload"]["submitter_on_target"] == true
+                            && r["payload"]["pressure"] == false
+                    }))
+        });
     for role in ROLES {
         let pins = &p["roles"][*role];
         for stage in sessions(p)? {
@@ -885,6 +925,14 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
                     .collect()
             };
             let ceremony = in_stage("ceremony");
+            if stopped_after_ramp
+                && matches!(*stage, "fixed_rate" | "scaling_ramp")
+                && ceremony.is_empty()
+                && in_stage("identity").is_empty()
+                && in_stage("smoke").is_empty()
+            {
+                continue;
+            }
             let genesis = match ceremony.as_slice() {
                 [one] if one["payload"]["status"] == "completed" => {
                     Some(one["payload"]["genesis_hash"].clone())
@@ -995,7 +1043,7 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
                 [one] => {
                     let v = &one["payload"];
                     let valid = flag(&v["submitter_on_target"])?;
-                    let held = valid && !flag(&v["pressure"])?;
+                    let held = valid && !flag(&v["pressure"])? && v["ok"] != false;
                     if held {
                         best = Some(*rate);
                     }
@@ -1012,6 +1060,7 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
         if complete && best.is_none() {
             missing.push(format!("ramp:{role}:no_sustained_step"));
         }
+        let complete = complete && !ramp_failed(role);
         sustained.insert(role, if complete { best } else { None });
         out["roles"][*role] =
             json!({"ramp":table,"sustained_rate":if complete {json!(best)} else {Value::Null}});
@@ -1022,6 +1071,11 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
     };
     out["shared_rate"] = json!(shared);
     for role in ROLES {
+        let role_failures = if *role == "candidate" {
+            &mut failures
+        } else {
+            &mut baseline_failures
+        };
         match get(role, "fixed_run").as_slice() {
             [one] => {
                 let v = &one["payload"];
@@ -1035,7 +1089,9 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
                     rejected.push(json!({"source":one["raw_artifact"],"fatal":true,"reason":"The fixed-rate phases differ from the plan."}));
                 }
                 let mut failure = Vec::new();
-                if dec(&v["lfb_stalls"])? > 0 {
+                if v["lfb_stalls"].is_null() {
+                    missing.push(format!("fixed_run:{role}:lfb_stalls"));
+                } else if dec(&v["lfb_stalls"])? > 0 {
                     failure.push("lfb_stall");
                 }
                 if !flag(&v["drain_converged"])? {
@@ -1045,17 +1101,24 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
                     missing.push(format!("fixed_run:{role}:finalization_samples"));
                 }
                 for f in failure {
-                    let item = json!({"kind":f,"role":role,"source":one["raw_artifact"]});
-                    if *role == "candidate" {
-                        failures.push(item);
-                    } else {
-                        baseline_failures.push(item);
-                    }
+                    role_failures.push(json!({"kind":f,"role":role,"source":one["raw_artifact"]}));
                 }
                 out["roles"][*role]["fixed_run"] = v.clone();
             }
             [] => missing.push(format!("fixed_run:{role}")),
             _ => rejected.push(json!({"fatal":true,"reason":format!("The {role} fixed-rate run has more than one record.")})),
+        }
+        let fixed_failures = role_failures.len();
+        for record in get(role, "capacity_failure") {
+            let details = &record["payload"];
+            if details["stage"] == "fixed_rate" && fixed_failures > 0 {
+                for item in &mut role_failures[..fixed_failures] {
+                    item["details"] = details.clone();
+                    item["capacity_source"] = record["raw_artifact"].clone();
+                }
+            } else {
+                role_failures.push(json!({"kind":"capacity_failure","role":role,"details":details,"source":record["raw_artifact"]}));
+            }
         }
     }
     let mut alin_out = Vec::new();
@@ -1087,6 +1150,11 @@ pub fn classify(p: &Value, c: &Value) -> Result<Value> {
                         }
                     }
                     let mut entry = json!({"node_id":node,"series":series,"samples":v["samples"],"increase":v["increase"],"resets":v["resets"]});
+                    if p["suite"]["revision"] == EVIDENCE_SUITE {
+                        for field in ["window_start","window_end","window_values","values","event_times"] {
+                            entry[field] = v[field].clone();
+                        }
+                    }
                     if seal {
                         entry["role"] = json!(role);
                     }

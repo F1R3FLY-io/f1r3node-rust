@@ -89,8 +89,11 @@ fn session_nodes(
     let plan = inv.plan;
     let role = inv.role;
     let pins = &plan["roles"][role];
-    for file in fs::read_dir(raw.join("identity"))? {
-        let path = file?.path();
+    let mut paths = fs::read_dir(raw.join("identity"))?
+        .map(|file| file.map(|entry| entry.path()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    paths.sort();
+    for path in paths {
         let v = record(&path)?;
         let full = text(&v["node"])?;
         let node = full.rsplit('.').next().unwrap_or_default();
@@ -173,6 +176,12 @@ fn fixed(
     let rate = seconds(&row["rate_target"])? as u64;
     let start = seconds(&row["started"])? + profile::WARMUP_SECONDS as f64;
     let end = start + profile::MEASURED_SECONDS as f64;
+    let finality = &row["health"]["finality"];
+    let advanced = finality["advanced"].as_i64();
+    ensure!(
+        advanced.is_some() || finality["advanced"].is_null(),
+        "Invalid finality delta"
+    );
     let mut latencies = Vec::new();
     let mut count = 0;
     for v in json_lines(&dir.join("capacity-deploys.jsonl"))? {
@@ -194,14 +203,15 @@ fn fixed(
         latencies.push(((last - submit) * 1000.).round() as u64);
     }
     ensure!(
-        count == uint(&summary["accepted"])? && !latencies.is_empty(),
-        "Missing fixed-window finalization evidence"
+        count == uint(&summary["accepted"])?,
+        "Missing fixed-window deploy records"
     );
     latencies.sort_unstable();
-    let p95 = latencies[(95 * latencies.len()).div_ceil(100) - 1];
+    let p95 = (!latencies.is_empty())
+        .then(|| latencies[(95 * latencies.len()).div_ceil(100) - 1].to_string());
     let mut payload = json!({"rate":rate.to_string(),"warmup_seconds":"600","measured_seconds":"3600","drain_seconds":"600",
-        "window_start":start,"window_end":end,"count_scope":"whole-stage","finalization_p95_ms":p95.to_string(),
-        "finalization_samples":latencies.len().to_string(),"lfb_stalls":if row["health"]["finality"]["advanced"]==true {"0"}else{"1"},
+        "window_start":start,"window_end":end,"count_scope":"whole-stage","finalization_p95_ms":p95,
+        "finalization_samples":latencies.len().to_string(),"lfb_stalls":advanced.map(|n| if n > 0 {"0"} else {"1"}), "finality":finality,
         "drain_converged":summary["converged_lfbs"]==true && summary["drain_stall"].is_null() && seconds(&summary["drain_seconds"])?<=600.});
     for k in [
         "accepted",
@@ -213,19 +223,31 @@ fn fixed(
     ] {
         payload[k] = uint(&summary[k])?.to_string().into();
     }
-    let attempts = match row["resubmitted"].get("attempts") {
-        Some(v) => uint(v)?,
-        None if summary["refused"] == 0 => 0,
-        _ => eyre::bail!("Missing retry count"),
+    let retry = &row["resubmitted"];
+    let refused = uint(&summary["refused"])?;
+    let (attempts, accepted, errors) = if object(retry)?.is_empty() && refused == 0 {
+        (0, 0, 0)
+    } else {
+        (
+            uint(&retry["attempts"])?,
+            uint(&retry["accepted"])?,
+            uint(&retry["error"])?,
+        )
     };
+    let retry_refusals = attempts
+        .checked_sub(accepted)
+        .and_then(|n| n.checked_sub(errors))
+        .ok_or_else(|| eyre!("More retry outcomes than attempts"))?;
     payload["resubmissions"] = attempts.to_string().into();
-    payload["refusal_attempts"] = (uint(&summary["refused"])?
-        + attempts.saturating_sub(row["resubmitted"]["accepted"].as_u64().unwrap_or(0)))
-    .to_string()
-    .into();
+    payload["resubmission_errors"] = errors.to_string().into();
+    payload["refusal_attempts"] = refused
+        .checked_add(retry_refusals)
+        .ok_or_else(|| eyre!("Refusal count overflow"))?
+        .to_string()
+        .into();
     inv.add("harness", "fixed_run", payload)?;
     if inv.role == "candidate" {
-        for node in profile::required_nodes(inv.plan)? {
+        'node: for node in profile::required_nodes(inv.plan)? {
             let mut samples = Vec::new();
             for label in [
                 "ready".to_owned(),
@@ -234,25 +256,93 @@ fn fixed(
                 "drained".to_owned(),
             ] {
                 let path = dir.join(format!("evidence/metrics/{label}/{}.prom", nodes[&node]));
-                samples.push(fs::read_to_string(&path)?);
+                match fs::read_to_string(&path) {
+                    Ok(contents) => samples.push(contents),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue 'node,
+                    Err(e) => return Err(e.into()),
+                }
             }
-            for series in profile::ALIN_SERIES {
-                let values = samples
+            let mut events: Option<[Vec<f64>; 2]> = None;
+            for (idx, series) in profile::ALIN_SERIES.iter().enumerate() {
+                let Ok(values) = samples
                     .iter()
                     .map(|s| counter(s, series))
-                    .collect::<Result<Vec<_>>>()?;
-                let resets = values.windows(2).filter(|v| v[1] < v[0]).count();
-                ensure!(
-                    resets == 0,
-                    "A-LIN counter reset on {node}, cannot establish zero increases"
-                );
+                    .collect::<Result<Vec<_>>>()
+                else {
+                    continue;
+                };
+                if values.windows(2).any(|v| v[1] < v[0]) {
+                    continue;
+                }
+                let first = values[0];
+                let last = values[3];
+                let (bounds, times) = if first == last {
+                    ([first, last], &[][..])
+                } else {
+                    let log = match &mut events {
+                        Some(log) => log,
+                        None => events.insert(alin_events(
+                            &dir.join(format!("evidence/logs/{}.log", nodes[&node])),
+                        )?),
+                    };
+                    let times = log[idx].as_slice();
+                    if times.len() as u64 != last {
+                        continue;
+                    }
+                    let bounds = [start, end]
+                        .map(|boundary| times.iter().filter(|&&t| t < boundary).count() as u64);
+                    if bounds[0] < first {
+                        continue;
+                    }
+                    (bounds, times)
+                };
                 inv.add(&node,"alin",json!({"series":series,"samples":values.len().to_string(),
-                    "increase":(values[values.len()-1]-values[0]).to_string(),"resets":"0","values":values}))?;
+                    "increase":(bounds[1]-bounds[0]).to_string(),"resets":"0","values":values,
+                    "window_start":start,"window_end":end,"window_values":bounds,"event_times":times}))?;
             }
         }
     }
     Ok(())
 }
+
+fn alin_events(path: &Path) -> Result<[Vec<f64>; 2]> {
+    let mut events = [Vec::new(), Vec::new()];
+    let Some(lines) = log_lines(path)? else {
+        return Ok(events);
+    };
+    let clock = log_clock()?;
+    for line in lines {
+        let line = line?;
+        if !line.contains("A-LIN violation") {
+            continue;
+        }
+        let index = if line.contains("f1r3fly.v6") && line.contains("holding the linearizer") {
+            0
+        } else if line.contains("f1r3fly.finalizer")
+            && (line.contains("A-LIN violation at commit")
+                || line.contains("commit refused: A-LIN violation"))
+        {
+            1
+        } else {
+            continue;
+        };
+        let stamp = clock
+            .find(&line)
+            .ok_or_else(|| eyre!("Missing A-LIN event timestamp"))?;
+        events[index].push(event_time(stamp.as_str())?);
+    }
+    Ok(events)
+}
+
+fn log_lines(path: &Path) -> Result<Option<std::io::Lines<BufReader<File>>>> {
+    match File::open(path) {
+        Ok(file) => Ok(Some(BufReader::new(file).lines())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn log_clock() -> Result<Regex> { Ok(Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z")?) }
 
 fn event_time(stamp: &str) -> Result<f64> {
     let (day, clock) = stamp
@@ -371,32 +461,27 @@ fn scaling(
     steps: &[(u64, f64, f64)],
 ) -> Result<()> {
     let fields = Regex::new(r"(\w+)=([^\s,]+)")?;
-    let clock = Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z")?;
+    let clock = log_clock()?;
     for node in profile::required_nodes(inv.plan)? {
         let path = raw.join(format!("logs/{}.log", nodes[&node]));
-        let mut counts = vec![0; steps.len()];
-        for (i, line) in BufReader::new(File::open(&path)?).lines().enumerate() {
+        let Some(lines) = log_lines(&path)? else {
+            continue;
+        };
+        for (i, line) in lines.enumerate() {
             let Some((ts, mut payload)) = timing(inv.role, &line?, &fields, &clock)
                 .wrap_err_with(|| format!("{node} line {}", i + 1))?
             else {
                 continue;
             };
-            if let Some((idx, (rate, _, _))) = steps
+            if let Some((rate, _, _)) = steps
                 .iter()
-                .enumerate()
-                .find(|(_, (_, start, end))| *start <= ts && ts < *end)
+                .find(|(_, start, end)| *start <= ts && ts < *end)
             {
                 payload["rate"] = rate.to_string().into();
                 payload["position"] = (i + 1).to_string().into();
                 inv.add(&node, "scaling_sample", payload)?;
-                counts[idx] += 1;
             }
         }
-        ensure!(
-            !counts.contains(&0),
-            "No in-window {} samples for {node} at one or more rates",
-            inv.role
-        );
     }
     Ok(())
 }
@@ -470,6 +555,15 @@ pub fn capture(plan_path: &Path, dir: &Path, output: &Path) -> Result<Value> {
     let raw = dir.join("evidence");
     let nodes = session_nodes(&mut inv, &raw, stage)?;
     let mut sustained = None;
+    let pytest_exit = match fs::read_to_string(dir.join("pytest.exit")) {
+        Ok(code) => code.trim().parse::<u8>()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e.into()),
+    };
+    ensure!(
+        pytest_exit == 0 || (pytest_exit == 1 && stage != "setup_smoke"),
+        "Unexpected pytest exit {pytest_exit} for {role} {stage}"
+    );
     if stage != "setup_smoke" {
         let rows = json_lines(&dir.join("capacity.jsonl"))?.collect::<Result<Vec<_>>>()?;
         let finals = rows
@@ -483,14 +577,35 @@ pub fn capture(plan_path: &Path, dir: &Path, output: &Path) -> Result<Value> {
         let [summary] = summaries[..] else {
             eyre::bail!("Expected exactly one capacity summary")
         };
+        let problems = array(&summary["state_problems"])?.len();
+        let converged = summary["converged_lfbs"]
+            .as_bool()
+            .ok_or_else(|| eyre!("Missing convergence result"))?;
+        let failed = finals
+            .iter()
+            .filter(|r| r["ok"] == false)
+            .map(|r| &r["phase"])
+            .collect::<Vec<_>>();
+        let stalled = !summary["drain_stall"].is_null();
+        let broken = !failed.is_empty() || stalled || !converged;
         ensure!(
-            summary["stalled_or_broken"] == false
-                && array(&summary["state_problems"])?.is_empty()
-                && summary["converged_lfbs"] == true,
-            "Capacity session did not complete cleanly"
+            summary["stalled_or_broken"] == broken,
+            "Inconsistent capacity summary"
         );
+        let product_failure = broken || problems > 0;
         ensure!(
-            finals.len() == rates.len() && !rates.is_empty(),
+            pytest_exit == 0 || product_failure,
+            "Pytest failed without a capacity failure"
+        );
+        if product_failure {
+            inv.add("harness", "capacity_failure", json!({"stage":stage,"pytest_exit":pytest_exit,
+                "failed_steps":failed,"state_problems":problems,"drain_stalled":stalled,"converged":converged}))?;
+        }
+        ensure!(
+            !finals.is_empty()
+                && (finals.len() == rates.len()
+                    || (finals.len() < rates.len()
+                        && finals.last().is_some_and(|row| row["ok"] == false))),
             "Missing or extra capacity steps"
         );
         let mut windows = Vec::new();
@@ -503,29 +618,31 @@ pub fn capture(plan_path: &Path, dir: &Path, output: &Path) -> Result<Value> {
             ensure!(
                 row["phase"] == format!("mix@{rate}")
                     && seconds(&row["rate_target"])? == rate as f64
-                    && row["ok"] == true
+                    && row["ok"].is_boolean()
                     && seconds(&row["hold_seconds"])? == hold
                     && start >= prev
                     && end - start >= hold - 1.0,
                 "Invalid step at {rate}/s"
             );
             prev = end;
-            windows.push((rate, start, end.min(start + hold)));
             let valid = row["valid"]
                 .as_bool()
                 .ok_or_else(|| eyre!("Step validity unknown"))?;
             if stage == "rate_ramp" {
                 let pressure = !array(&row["pressure"])?.is_empty();
-                inv.add("harness","ramp_step",json!({"rate":rate.to_string(),"pressure":pressure,"submitter_on_target":valid}))?;
-                if valid && !pressure {
+                inv.add("harness","ramp_step",json!({"rate":rate.to_string(),"pressure":pressure,"submitter_on_target":valid,"ok":row["ok"]}))?;
+                if valid && !pressure && !product_failure {
                     sustained = Some(rate);
                 }
             } else {
-                ensure!(valid, "Submitter behind at {rate}/s");
+                ensure!(valid || product_failure, "Submitter behind at {rate}/s");
+                if valid {
+                    windows.push((rate, start, end.min(start + hold)));
+                }
             }
         }
         match stage {
-            "rate_ramp" => ensure!(sustained.is_some(), "No sustained rate for {role}"),
+            "rate_ramp" => (),
             "fixed_rate" => fixed(&mut inv, dir, &nodes, finals[0], summary)?,
             "scaling_ramp" => scaling(&mut inv, &raw, &nodes, &windows)?,
             _ => unreachable!(),

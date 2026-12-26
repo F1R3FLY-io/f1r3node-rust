@@ -2,8 +2,8 @@
 
 - **Status:** pending
 - **Adapter:** embedded
-- **Commit:** fc2d2a2526a720fa5249f9b4711634c6513a2a2b
-- **Verified:** 2026-12-26T19:55:27Z
+- **Commit:** 88677e4a69d9070b10be0d8b4a68a86b0049c29d
+- **Verified:** 2026-12-26T20:18:44Z
 
 Claim:
 
@@ -14,25 +14,25 @@ Claim:
   "artifact": {
     "path": "scripts/casper-soak/tests/replay_pressure.rs",
     "id": "scripts-casper-soak-tests-replay-pressure-rs",
-    "commit": "fc2d2a2526a720fa5249f9b4711634c6513a2a2b",
+    "commit": "88677e4a69d9070b10be0d8b4a68a86b0049c29d",
     "commit_is_base": true,
     "working_tree": true,
-    "sha256": "9bae30312837e6e2695d076ff3da64d2c650546f85d606318cdde045bc666f7c"
+    "sha256": "d74e58b4e7d81a643b66dd6134c53095dbf521bae1a985dcc58f110cefbd71a9"
   },
   "claim": "docs/claims/casper-soak-replay-pressure.md",
   "claim_ids": [
     "CLAIM-CASPER-SOAK-009"
   ],
   "claim_digests": {
-    "docs/claims/casper-soak-replay-pressure.md": "f885f2cddb7829761bbc2558b2c31fbf26f1ea4b6abf4ae7abd7df10991b86be"
+    "docs/claims/casper-soak-replay-pressure.md": "1953c5b6db317d1bed35ca1b05ea394737655fc373a41eb729d48930a25f13cc"
   },
   "adapter": "embedded",
   "status": "pending",
   "scope": "controlled-replay-pressure-profile",
   "evidence": {
     "kind": "controlled-fixtures",
-    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261226-01/report.json",
-    "sha256": "6d41947d531c146edbf28c0378f2b8317e3e84eaed13aedab028864885b31546"
+    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261226-02/report.json",
+    "sha256": "3cfebbacdc4cd87b051a8a14db02e41b856fe2611827c61105a41cd5ed51ef06"
   },
   "tiers": {
     "refutation": "controlled-fixtures-pass",
@@ -44,21 +44,21 @@ Claim:
   },
   "soak": "pending",
   "waiver": null,
-  "verified_at": "2026-12-26T19:55:27Z",
+  "verified_at": "2026-12-26T20:18:44Z",
   "pending": [
     "Maintainer review of the six harness artifacts"
   ],
-  "verification_id": "d27e3aca-62dc-47b8-8aa4-da67d8692f80",
+  "verification_id": "1a24e4f9-93e4-40b8-8222-d03325fc9504",
   "inputs": {
     "artifact": "scripts/casper-soak/tests/replay_pressure.rs",
-    "source_sha256": "9bae30312837e6e2695d076ff3da64d2c650546f85d606318cdde045bc666f7c",
+    "source_sha256": "d74e58b4e7d81a643b66dd6134c53095dbf521bae1a985dcc58f110cefbd71a9",
     "claim": {
       "path": "docs/claims/casper-soak-replay-pressure.md",
-      "sha256": "f885f2cddb7829761bbc2558b2c31fbf26f1ea4b6abf4ae7abd7df10991b86be"
+      "sha256": "1953c5b6db317d1bed35ca1b05ea394737655fc373a41eb729d48930a25f13cc"
     }
   },
   "evidence_files": {
-    "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261226-01/report.json": "6d41947d531c146edbf28c0378f2b8317e3e84eaed13aedab028864885b31546"
+    "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261226-02/report.json": "3cfebbacdc4cd87b051a8a14db02e41b856fe2611827c61105a41cd5ed51ef06"
   }
 }
 ```

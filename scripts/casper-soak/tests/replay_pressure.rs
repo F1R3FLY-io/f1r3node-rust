@@ -1136,8 +1136,18 @@ fn the_bootstrap_is_deterministic_for_one_seed() {
     assert!(profile::bootstrap(7, &c, &zero, 0).is_none());
 }
 
-#[test]
-fn captured_capacity_sessions_supply_a_paired_fit() {
+#[derive(Clone, Copy, PartialEq)]
+enum SessionCase {
+    Healthy,
+    CandidateStall,
+    BaselineDivergence,
+    MissingSamples,
+    WindowViolation,
+    UnmatchedCounter,
+    InterruptedRamp,
+}
+
+fn captured_pair(case: SessionCase) -> (i32, Value) {
     let mut f = Fixture::new();
     f.records.clear();
     f.plan["suite"]["revision"] = profile::EVIDENCE_SUITE.into();
@@ -1151,6 +1161,11 @@ fn captured_capacity_sessions_supply_a_paired_fit() {
     for role in ["candidate", "baseline"] {
         let ca = role == "candidate";
         for stage in profile::SESSIONS {
+            if case == SessionCase::InterruptedRamp
+                && matches!(*stage, "fixed_rate" | "scaling_ramp")
+            {
+                continue;
+            }
             let dir = f.root.join(format!("{role}-{stage}"));
             let raw = dir.join("evidence");
             let out = dir.join("observations");
@@ -1211,7 +1226,31 @@ fn captured_capacity_sessions_supply_a_paired_fit() {
                     )
                     .unwrap();
                 }
+                if ca && *stage == "fixed_rate" && node == "readonly" {
+                    let time = if case == SessionCase::WindowViolation {
+                        "00:10:00"
+                    } else {
+                        "00:09:59"
+                    };
+                    fs::create_dir_all(raw.join("logs")).unwrap();
+                    let lines = format!("2026-01-01T{time}Z ERROR f1r3fly.v6: A-LIN violation: holding the linearizer\n{}\n",
+                        json!({"timestamp":"2026-01-01T01:10:00Z","target":"f1r3fly.finalizer",
+                                "message":"commit refused: A-LIN violation"}));
+                    fs::write(raw.join(format!("logs/{name}.log")), lines).unwrap();
+                    let holds = if case == SessionCase::UnmatchedCounter {
+                        2
+                    } else {
+                        1
+                    };
+                    for (label, commits) in [("mix@1-end", 0), ("drained", 1)] {
+                        fs::write(raw.join(format!("metrics/{label}/{name}.prom")),
+                            format!("v7_linearizer_alin_holds {holds}\nfinalizer_commit_alin_violations {commits}\n")).unwrap();
+                    }
+                }
                 if *stage == "scaling_ramp" {
+                    if case == SessionCase::MissingSamples && !ca && node == "validator-4" {
+                        continue;
+                    }
                     fs::create_dir_all(raw.join("logs")).unwrap();
                     let mut log = String::new();
                     for n in [0, 1, 2, 4, 8, 16] {
@@ -1241,17 +1280,27 @@ fn captured_capacity_sessions_supply_a_paired_fit() {
             }
             write("evidence/smoke.json", smoke);
             let mut lines = String::new();
+            let stop = ca && case == SessionCase::InterruptedRamp && *stage == "rate_ramp";
+            let stall =
+                stop || (ca && case == SessionCase::CandidateStall && *stage == "fixed_rate");
+            let diverged = !ca && case == SessionCase::BaselineDivergence && *stage == "fixed_rate";
+            let exit = u8::from(stall || diverged);
+            fs::write(dir.join("pytest.exit"), exit.to_string()).unwrap();
             for (idx, rate) in rates.iter().enumerate() {
                 let t = start + idx as u64 * hold;
                 lines += &format!(
                     "{}\n",
                     json!({"stage":"final","phase":format!("mix@{rate}"),"started":t,"ended":t+hold,"hold_seconds":hold,
-                    "rate_target":rate,"pressure":if *rate>1{json!(["growing"])}else{json!([])},"valid":true,"ok":true,
-                    "health":{"finality":{"advanced":true}},"resubmitted":{}})
+                    "rate_target":rate,"pressure":if *rate>1{json!(["growing"])}else{json!([])},"valid":true,"ok":!stall,
+                    "health":{"finality":{"advanced":if stall {0} else {42}}},
+                    "resubmitted":{"attempts":4,"accepted":1,"error":1,"abandoned":0}})
                 );
+                if stop {
+                    break;
+                }
             }
-            lines+=&json!({"stage":"summary","stalled_or_broken":false,"state_problems":[],"converged_lfbs":true,
-                "drain_stall":null,"drain_seconds":10,"accepted":1,"finalized":1,"refused":0,"abandoned":0,"expired":0,"unsettled":0}).to_string();
+            lines+=&json!({"stage":"summary","stalled_or_broken":stall || diverged,"state_problems":[],"converged_lfbs":!diverged,
+                "drain_stall":null,"drain_seconds":10,"accepted":1,"finalized":1,"refused":2,"abandoned":0,"expired":0,"unsettled":0}).to_string();
             fs::write(dir.join("capacity.jsonl"), lines).unwrap();
             write(
                 "capacity-deploys.jsonl",
@@ -1261,17 +1310,22 @@ fn captured_capacity_sessions_supply_a_paired_fit() {
             assert!(
                 result.status.success(),
                 "{}",
-                String::from_utf8_lossy(&result.stdout)
+                String::from_utf8_lossy(&result.stderr)
             );
+            let mut identity = Vec::new();
             for item in record(&out.join("index.json")).unwrap()["records"]
                 .as_array()
                 .unwrap()
             {
                 let v = record(&out.join(item["path"].as_str().unwrap())).unwrap();
                 assert_ne!(v["payload"]["n"], "77");
+                if v["event_kind"] == "identity" {
+                    identity.push(v["node_id"].as_str().unwrap().to_owned());
+                }
                 f.records.push(v);
             }
-            if ca && *stage == "fixed_rate" {
+            assert!(identity.is_sorted());
+            if case == SessionCase::Healthy && ca && *stage == "fixed_rate" {
                 fs::rename(&out, dir.join("saved")).unwrap();
                 let mut adapter = record(&dir.join("adapter.json")).unwrap();
                 adapter["hold_seconds"] = 1.into();
@@ -1279,15 +1333,100 @@ fn captured_capacity_sessions_supply_a_paired_fit() {
                 assert!(!capture().status.success());
                 adapter["hold_seconds"] = hold.into();
                 write("adapter.json", adapter);
-                fs::remove_dir_all(raw.join("metrics/drained")).unwrap();
+                fs::write(dir.join("pytest.exit"), "1").unwrap();
                 assert!(!capture().status.success());
+                fs::remove_dir_all(&out).unwrap();
+                fs::write(dir.join("pytest.exit"), "0").unwrap();
+                fs::remove_dir_all(raw.join("metrics/drained")).unwrap();
+                assert!(capture().status.success());
+                assert_eq!(
+                    record(&out.join("index.json")).unwrap()["records"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    9
+                );
             }
         }
     }
-    let (exit, report) = f.run();
-    assert_eq!(exit, 0, "{}", report["rejected_observations"]);
+    f.run()
+}
+
+#[test]
+fn captured_capacity_sessions_supply_a_paired_fit() {
+    let (exit, report) = captured_pair(SessionCase::Healthy);
+    assert_eq!(exit, 0, "{report}");
+    let fixed = &report["roles"]["candidate"]["fixed_run"];
+    assert_eq!(fixed["lfb_stalls"], "0");
+    assert_eq!(fixed["refusal_attempts"], "4");
+    assert_eq!(fixed["resubmissions"], "4");
+    assert_eq!(fixed["resubmission_errors"], "1");
+    assert_eq!(report["candidate_qualification"], "qualified");
     assert_eq!(report["scaling"]["verdict"], "better");
+    for entry in report["alin"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["node_id"] == "readonly")
+    {
+        let bounds = if entry["series"] == profile::ALIN_SERIES[0] {
+            json!([1, 1])
+        } else {
+            json!([0, 0])
+        };
+        assert_eq!(entry["window_values"], bounds);
+    }
     for (role, expected) in [("candidate", 1.), ("baseline", 2.)] {
         assert!((report["scaling"][role]["slope"].as_f64().unwrap() - expected).abs() < 1e-6);
     }
+}
+
+#[test]
+fn capture_preserves_capacity_failures_for_each_role() {
+    let (exit, report) = captured_pair(SessionCase::CandidateStall);
+    assert_eq!(exit, 1);
+    assert_eq!(report["outcome"], "non-passing");
+    assert_eq!(report["roles"]["candidate"]["fixed_run"]["lfb_stalls"], "1");
+    assert_eq!(report["product_failures"].as_array().unwrap().len(), 1);
+    assert_eq!(report["product_failures"][0]["kind"], "lfb_stall");
+    let (exit, report) = captured_pair(SessionCase::BaselineDivergence);
+    assert_eq!(exit, 0);
+    assert_eq!(report["outcome"], "comparison");
+    assert_eq!(report["candidate_qualification"], "qualified");
+    assert_eq!(report["baseline_failures"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        report["baseline_failures"][0]["kind"],
+        "drain_not_converged"
+    );
+    assert_eq!(
+        report["baseline_failures"][0]["details"]["converged"],
+        false
+    );
+    let (_, report) = captured_pair(SessionCase::InterruptedRamp);
+    assert_eq!(report["outcome"], "non-passing");
+    assert!(report["shared_rate"].is_null());
+}
+
+#[test]
+fn capture_retains_other_nodes_when_a_scaling_log_is_missing() {
+    let (exit, report) = captured_pair(SessionCase::MissingSamples);
+    assert_eq!(exit, 1);
+    assert_eq!(report["outcome"], "incomplete");
+    assert_eq!(report["scaling"]["verdict"], "incomplete");
+    assert_eq!(missing(&report), vec![
+        "scaling_sample:baseline:1:validator-4"
+    ]);
+}
+
+#[test]
+fn capture_checks_measured_violations_against_counter_deltas() {
+    let (_, report) = captured_pair(SessionCase::WindowViolation);
+    assert_eq!(report["candidate_qualification"], "non-passing");
+    assert_eq!(
+        report["product_failures"][0]["series"],
+        "v7.linearizer.alin-holds"
+    );
+    let (_, report) = captured_pair(SessionCase::UnmatchedCounter);
+    assert_eq!(report["candidate_qualification"], "incomplete");
+    assert!(missing(&report).contains(&"alin:readonly:v7.linearizer.alin-holds".to_owned()));
 }

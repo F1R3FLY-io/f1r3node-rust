@@ -373,10 +373,22 @@ The subprocess provider builds each source archive in its own Cargo target direc
 For the Docker pair, select `docker` and set `CANDIDATE_IMAGE` and `BASELINE_IMAGE` to the corresponding image references with `@sha256:` digests.
 Verify the image provenance against each revision before the run.
 
-Keep the output private. Each session retains the suite evidence, logs, and a `raw.sha256` manifest.
-The collector checks A-LIN from readiness through drain, including warmup.
-It reports stage totals and computes finalization latency for deploys submitted in the measured window.
+Keep the output private. Each session retains the suite evidence, logs, pytest exit code, and a `raw.sha256` manifest.
+The collector assigns identity records in filename order.
+It reports the change in finalized height and counts retry errors separately from queue refusals.
+It computes finalization latency for deploys submitted in the measured window.
+
+The suite takes counter snapshots at readiness, step start, step end, and drain.
+If the A-LIN counters change, the collector uses the timestamped node events to reconstruct the counter values at the start and end of the measured hour.
+It counts events at the start and excludes events at the end. Setup, warmup, and drain events remain available for review.
+A counter reset, missing measurement, or mismatch between event counts and counter values leaves the series incomplete.
+
+The runner retains a failed capacity test when the suite reports a failed step, a stall during drain, a convergence failure, or a state problem.
+A candidate failure gives a `non-passing` verdict. The report lists baseline failures separately.
+If either ramp cannot supply a sustained rate, the runner classifies the available evidence and skips the fixed and scaling stages.
+An unexplained pytest failure stops the run.
 The scaling fit uses timed events inside each step. It excludes partial and catch-up steps on the candidate.
+Missing samples leave the scaling verdict incomplete. The report identifies each affected role, node, and rate.
 Check `status.json` for the failed stage or verdict and `report.json` for the slopes, spread, and sensitivity flags.
 The runner does not close issues.
 

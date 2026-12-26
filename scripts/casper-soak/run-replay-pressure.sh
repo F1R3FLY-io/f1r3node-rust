@@ -121,11 +121,13 @@ for stage in smoke ramp fixed scaling; do
             cd "$session/suite"
             while IFS= read -r setting; do export "${setting?}"; done < <(jq -r 'to_entries[] | .key+"="+.value' "$session/env.json")
             export CAPACITY_EVIDENCE_DIR="$session/evidence" CAPACITY_OUT="$session/capacity.jsonl"
+            pytest_exit=0
             "$pytest" "$testfile" --provider="$provider" --protocol-version="$protocol" -v --tb=short --timeout=9000 \
-                --rss-ceiling-mb="${SOAK_RSS_CEILING_MB:-45056}" --host-free-floor-mb="${SOAK_HOST_FREE_FLOOR_MB:-8192}"
+                --rss-ceiling-mb="${SOAK_RSS_CEILING_MB:-45056}" --host-free-floor-mb="${SOAK_HOST_FREE_FLOOR_MB:-8192}" || pytest_exit=$?
+            printf '%s\n' "$pytest_exit" >"$session/pytest.exit"
         ) >"$session/pytest.log" 2>&1
         cmp "$session/rust.conf" "$session/suite/conf/rust.conf"
-        (cd "$session" && find evidence -type f -exec shasum -a 256 {} + && shasum -a 256 adapter.json env.json rust.conf && find . -maxdepth 1 -name "*.jsonl" -exec shasum -a 256 {} +) >"$session/raw.sha256"
+        (cd "$session" && find evidence -type f -exec shasum -a 256 {} + && shasum -a 256 adapter.json env.json rust.conf pytest.exit && find . -maxdepth 1 -name "*.jsonl" -exec shasum -a 256 {} +) >"$session/raw.sha256"
         "$bin" capture --plan "$plan" --session "$session" --output "$out/records/$role-$stage" | tee "$session/result.json"
     done
     if [[ $mode == smoke ]]; then
@@ -133,7 +135,8 @@ for stage in smoke ramp fixed scaling; do
         exit 0
     fi
     if [[ $stage == ramp ]]; then
-        jq -se 'map(.sustained) | min | select(. > 0)' "$out"/{candidate,baseline}/ramp/result.json >"$out/shared-rate"
+        jq -s 'map(.sustained) | min' "$out"/{candidate,baseline}/ramp/result.json >"$out/shared-rate"
+        if [[ $(cat "$out/shared-rate") == null ]]; then break; fi
         rate_args=(--rate "$(cat "$out/shared-rate")")
     fi
 done

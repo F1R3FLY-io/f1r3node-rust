@@ -159,11 +159,14 @@ The run adapter does not support this mode yet. TASK-032-9 adds that support.
 
 The standalone `casper-replay-pressure` binary calls the profile plan checks, the generator, the collector, and the classifier.
 
-The 35 fixture tests use synthetic transcripts with known slopes and known gains.
+The 38 fixture tests use synthetic transcripts with known slopes and known gains.
 They cover:
 
 - A complete pair with a `better` verdict, R² of 1, and no flags.
 - Eight synthetic capacity sessions, missing counter evidence, an incorrect hold time, and exclusions at the scaling window boundary.
+- Numeric finality changes, retry errors, reproducible identity order, and a pytest failure without a capacity failure.
+- A candidate stall, a failed baseline convergence check, an interrupted ramp, and a missing scaling log.
+- A-LIN events at the measurement boundaries and counter increases without matching events.
 - The report binding of the profile identity, the plan digest, and the retained sources.
 - Plan values that differ from the ratified pins, and a changed profile digest.
 - A workload above a shard limit, a wrong or missing identity, a failed ceremony, and a failed smoke.
@@ -197,7 +200,7 @@ That file is an artifact of the discharged harness claim, and a change to it nee
 
 ## Verification review
 
-The [current report](../casper/cbc-evidence/runs/casper-replay-pressure-20261226-01/report.json) records the controlled checks for six artifacts.
+The [current report](../casper/cbc-evidence/runs/casper-replay-pressure-20261226-02/report.json) records the controlled checks for six artifacts after the review fixes.
 Maintainer acceptance of this revision is pending.
 The [previous report](../casper/cbc-evidence/runs/casper-replay-pressure-20261211-01/report.json) covers the earlier four artifacts.
 
