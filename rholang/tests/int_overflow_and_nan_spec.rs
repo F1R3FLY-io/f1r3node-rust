@@ -110,9 +110,48 @@ async fn fires(runtime: &RhoRuntimeImpl, a: &str, guard: &str, seed: u8) -> bool
 
 const NAN: &str = "0.0f64 / 0.0f64";
 
+const ORDERINGS_OF_NUMBERS: [bool; 10] = [
+    false, false, true, true, true, true, false, false, false, true,
+];
+
+async fn ruled(runtime: &RhoRuntimeImpl) {
+    let mut seed = 0u8;
+    let mut next = || {
+        seed += 1;
+        seed
+    };
+    for ordering in ORDERINGS {
+        assert!(!fires(runtime, NAN, ordering, next()).await, "{ordering}");
+        let under_not = format!("not ({ordering})");
+        assert!(!fires(runtime, NAN, &under_not, next()).await, "{under_not}");
+    }
+    for equality in ["a == b", "a != b", "a == a", "a != a"] {
+        assert!(!fires(runtime, NAN, equality, next()).await, "{equality}");
+        let under_not = format!("not ({equality})");
+        assert!(!fires(runtime, NAN, &under_not, next()).await, "{under_not}");
+    }
+    for (ordering, holds) in ORDERINGS.iter().zip(ORDERINGS_OF_NUMBERS) {
+        assert_eq!(fires(runtime, "2.5f64", ordering, next()).await, holds, "a number, {ordering}");
+        let under_not = format!("not ({ordering})");
+        assert_eq!(
+            fires(runtime, "2.5f64", &under_not, next()).await,
+            !holds,
+            "a number, {under_not}"
+        );
+    }
+    for (guard, holds) in [
+        ("a == a", true),
+        ("not (a == a)", false),
+        ("a != a", false),
+        ("not (a != a)", true),
+    ] {
+        assert_eq!(fires(runtime, "2.5f64", guard, next()).await, holds, "a number, {guard}");
+    }
+}
+
 #[tokio::test]
-async fn today_a_guard_that_compares_a_float64_with_nan_does_not_hold_and_holds_under_not() {
-    with_runtime("nan-guard-today-", |runtime| async move {
+async fn a_guard_that_compares_a_float64_with_nan_does_not_hold_also_under_not() {
+    with_runtime("nan-guard-ruled-", |runtime| async move {
         runtime.set_seal_records(true);
         runtime
             .set_deploy_data(DeployData {
@@ -124,56 +163,15 @@ async fn today_a_guard_that_compares_a_float64_with_nan_does_not_hold_and_holds_
                 phlo_limit: 1_000_000,
             })
             .await;
-        let mut seed = 0u8;
-        let mut next = || {
-            seed += 1;
-            seed
-        };
-        for ordering in ORDERINGS {
-            assert!(!fires(&runtime, NAN, ordering, next()).await, "{ordering}");
-            let under_not = format!("not ({ordering})");
-            assert!(fires(&runtime, NAN, &under_not, next()).await, "{under_not}");
-        }
-        for (equality, holds) in [
-            ("a == b", false),
-            ("a != b", true),
-            ("a == a", false),
-            ("a != a", true),
-        ] {
-            assert_eq!(fires(&runtime, NAN, equality, next()).await, holds, "{equality}");
-            let under_not = format!("not ({equality})");
-            assert_eq!(fires(&runtime, NAN, &under_not, next()).await, !holds, "{under_not}");
-        }
-        for (guard, holds) in [("a > b", true), ("not (a > b)", false), ("a == a", true)] {
-            assert_eq!(fires(&runtime, "2.5f64", guard, next()).await, holds, "a number, {guard}");
-        }
+        ruled(&runtime).await;
     })
     .await
 }
 
 #[tokio::test]
-async fn today_without_recorded_seals_a_guard_orders_no_float64_and_not_does_not_change_that() {
-    with_runtime("nan-guard-old-reading-", |runtime| async move {
-        let mut seed = 0u8;
-        let mut next = || {
-            seed += 1;
-            seed
-        };
-        for a in [NAN, "2.5f64"] {
-            for ordering in ORDERINGS {
-                assert!(!fires(&runtime, a, ordering, next()).await, "{a}, {ordering}");
-                let under_not = format!("not ({ordering})");
-                assert!(!fires(&runtime, a, &under_not, next()).await, "{a}, {under_not}");
-            }
-        }
-        for (guard, holds) in [
-            ("a == a", false),
-            ("not (a == a)", true),
-            ("a != a", true),
-            ("not (a != a)", false),
-        ] {
-            assert_eq!(fires(&runtime, NAN, guard, next()).await, holds, "{guard}");
-        }
+async fn without_recorded_seals_a_guard_on_float64_gives_the_verdicts_it_gives_with_them() {
+    with_runtime("nan-guard-no-records-", |runtime| async move {
+        ruled(&runtime).await;
     })
     .await
 }

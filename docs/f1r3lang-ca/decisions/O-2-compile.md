@@ -291,3 +291,29 @@ serial.
   with and without elaboration) and 12 compiles started inside the pool.
 - Not rerun: the whole suite with every par divided. It was run before the
   pool, at the code of `7f02fd1f`.
+
+## Part 6: the enclosing term variables go to the pool threads (second-drop-opt)
+
+On `f1r3lang-ca/second-drop-opt` at `2ad80a3e6` the second drop's where
+conditions may reach back to a variable an enclosing receive binds.
+`theory_check` keeps those variables in a thread-local stack (`ENCLOSING`,
+filled by `within_a_receive`). O-2-compile divides the branches of a par
+among the pool threads and carries the thread's state to them in `Carried`;
+it was written before that stack existed and did not carry it. A par in the
+body of a receive, wide enough to be divided, therefore lost the enclosing
+variables on every branch that ran on another thread, and a condition that
+reached back was refused there with "where-condition: c is not bound by the
+receive" while one thread compiled it.
+
+The commit adds the stack to `Carried`: `carry()` copies it, `carried()`
+installs the copy on the thread that runs the branch and puts back what the
+thread had when the branch is done, as it does for the other carried state.
+No refusal text and no charge is touched.
+
+The test is `a_par_in_the_body_of_a_receive_keeps_its_reach_back_conditions_on_pool_threads`
+in `compile_concurrent_spec.rs`: pars 16 and 64 wide in the body of a
+receive, four shapes of reach-back condition, with and without elaboration,
+compared with the bytes and the charges of one thread. It is the test of
+`f1r3lang-ca/O-2b` and compiled against the second drop's code unchanged.
+Without the carry it fails with the refusal quoted above; with it, it
+passes. `O-2b` is not merged here and is superseded by this commit.
