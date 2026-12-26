@@ -776,7 +776,7 @@ fn adapter_inputs(dir: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf, Value) {
     plan["suite"]["stock_conf_sha256"] = hash(stock.as_bytes()).into();
     plan["roles"]["baseline"]["configuration_sha256"] = hash(stock.as_bytes()).into();
     plan["roles"]["candidate"]["configuration_sha256"] =
-        hash(profile::overlay(stock).unwrap().as_bytes()).into();
+        hash(profile::overlay(stock, false).unwrap().as_bytes()).into();
     for role in ["candidate", "baseline"] {
         plan["roles"][role]["node_binary_sha256"] = hash(b"node binary").into();
         plan["roles"][role]["deploy_queue_binary_sha256"] = hash(b"queue binary").into();
@@ -862,21 +862,30 @@ fn the_adapter_supplies_the_overlay_and_pinned_binaries() {
 #[test]
 fn the_overlay_changes_only_the_genesis_protocol_version() {
     let stock = "# protocol-version = 3 in a comment\ncasper {\n  genesis-block-data {\n    protocol-version = 1\n  }\n}\n";
-    let out = profile::overlay(stock).unwrap();
+    let out = profile::overlay(stock, false).unwrap();
+    assert_eq!(
+        profile::overlay(stock, true).unwrap(),
+        out.replace(
+            "protocol-version = 7",
+            "protocol-version = 7\n    allow-pending-protocol = true"
+        )
+    );
     assert_eq!(
         out,
         stock.replace("    protocol-version = 1", "    protocol-version = 7")
     );
-    assert!(profile::overlay("casper {\n  protocol-version = 1\n}\n").is_err());
+    assert!(profile::overlay("casper {\n  protocol-version = 1\n}\n", false).is_err());
     assert!(profile::overlay(
-        "casper {\n  genesis-block-data {\n    protocol-version = 2\n  }\n}\n"
+        "casper {\n  genesis-block-data {\n    protocol-version = 2\n  }\n}\n",
+        false
     )
     .is_err());
-    assert!(profile::overlay("casper {\n  genesis-block-data {\n  }\n}\n").is_err());
-    assert!(
-        profile::overlay("casper {\n  genesis-block-data {\n    protocol-version = 1\n  }\n")
-            .is_err()
-    );
+    assert!(profile::overlay("casper {\n  genesis-block-data {\n  }\n}\n", false).is_err());
+    assert!(profile::overlay(
+        "casper {\n  genesis-block-data {\n    protocol-version = 1\n  }\n",
+        false
+    )
+    .is_err());
 }
 #[test]
 fn the_fit_recovers_known_slopes() {
@@ -1125,4 +1134,160 @@ fn the_bootstrap_is_deterministic_for_one_seed() {
     assert!(profile::bootstrap(7, &c, &[], 0).is_none());
     let zero: Vec<[f64; 3]> = (0..5).map(|_| [0.0, 1.0, 1.0]).collect();
     assert!(profile::bootstrap(7, &c, &zero, 0).is_none());
+}
+
+#[test]
+fn captured_capacity_sessions_supply_a_paired_fit() {
+    let mut f = Fixture::new();
+    f.records.clear();
+    f.plan["suite"]["revision"] = profile::EVIDENCE_SUITE.into();
+    f.plan["suite"]["stock_conf_sha256"] = hash(b"baseline").into();
+    for role in profile::ROLES {
+        f.plan["roles"][*role]["configuration_sha256"] = hash(role.as_bytes()).into();
+    }
+    let plan = encoded(&f.plan).unwrap();
+    fs::write(f.root.join("plan.json"), &plan).unwrap();
+    let start = 1_767_225_600_u64;
+    for role in ["candidate", "baseline"] {
+        let ca = role == "candidate";
+        for stage in profile::SESSIONS {
+            let dir = f.root.join(format!("{role}-{stage}"));
+            let raw = dir.join("evidence");
+            let out = dir.join("observations");
+            let write = |file: &str, v: Value| {
+                let p = dir.join(file);
+                fs::create_dir_all(p.parent().unwrap()).unwrap();
+                fs::write(p, encoded(&v).unwrap()).unwrap();
+            };
+            let capture = || {
+                Command::new(binary())
+                    .args(["capture", "--plan"])
+                    .arg(f.root.join("plan.json"))
+                    .arg("--session")
+                    .arg(&dir)
+                    .arg("--output")
+                    .arg(&out)
+                    .output()
+                    .unwrap()
+            };
+            let (rates, hold) = match *stage {
+                "rate_ramp" => (profile::RAMP_RATES, 600),
+                "fixed_rate" => (&[1][..], 4200),
+                "scaling_ramp" => (&[1][..], 900),
+                _ => (&[1][..], 600),
+            };
+            write(
+                "adapter.json",
+                json!({"stage":stage,"role":role,"rates":rates,"hold_seconds":hold,
+                "plan_sha256":hash(&plan),"suite_revision":profile::EVIDENCE_SUITE,
+                "stock_conf_sha256":hash(b"baseline"),
+                "configuration_sha256":hash(role.as_bytes()),"node_binary_sha256":f.plan["roles"][role]["node_binary_sha256"],
+                "deploy_queue_binary_sha256":hex("d")}),
+            );
+            fs::write(dir.join("rust.conf"), role).unwrap();
+            write(
+                "evidence/ceremony.json",
+                json!({"status":"completed","genesis_hash":hex("a")}),
+            );
+            let mut smoke = json!({"deploys_terminal":true,"lfb_start":{},"lfb_end":{}});
+            let mut times = json!({});
+            for node in ALL {
+                let name = format!("rnode.test.s1.{node}");
+                smoke["lfb_start"][&name] = 1.into();
+                smoke["lfb_end"][&name] = 2.into();
+                times[&name] = (start + 602).into();
+                write(
+                    &format!("evidence/identity/{name}.json"),
+                    json!({"node":name,
+                    "genesis_hash":hex("a"),"ready_status":200,"status":{"casperProtocolVersion":if ca{7}else{1},
+                    "accountingAuthorityVersion":8,"maxPhloLimit":f.plan["shard_policies"][role]["max_phlo_limit"],"minPhloPrice":"1"}}),
+                );
+                for label in ["ready", "mix@1-start", "mix@1-end", "drained"] {
+                    let folder = raw.join("metrics").join(label);
+                    fs::create_dir_all(&folder).unwrap();
+                    fs::write(
+                        folder.join(format!("{name}.prom")),
+                        "v7_linearizer_alin_holds 0\nfinalizer_commit_alin_violations 0\n",
+                    )
+                    .unwrap();
+                }
+                if *stage == "scaling_ramp" {
+                    fs::create_dir_all(raw.join("logs")).unwrap();
+                    let mut log = String::new();
+                    for n in [0, 1, 2, 4, 8, 16] {
+                        if ca {
+                            log+=&format!("2026-01-01T00:01:00Z INFO f1r3fly.v6: linearized blocks n={n} elapsed_seconds={} catch_up=false partial=false\n",(n as f64).max(1.)/1000.);
+                        } else {
+                            log += &format!(
+                                "{}\n",
+                                json!({"timestamp":"2026-01-01T00:01:00Z","target":"f1r3fly.merge.sample",
+                                "message":"merge sample","n":n,"scope_anchor":hex("3"),"scope_blocks":2,
+                                "branches_seconds":if n==0 {0.000001} else {(n*n) as f64/1000.},
+                                "conflicts_map_seconds":0,"rejection_options_seconds":0})
+                            );
+                        }
+                    }
+                    if ca {
+                        for (t, flags) in [
+                            ("00:15:00", "catch_up=false partial=false"),
+                            ("00:02:00", "catch_up=true partial=false"),
+                            ("00:02:00", "catch_up=false partial=true"),
+                        ] {
+                            log+=&format!("2026-01-01T{t}Z INFO f1r3fly.v6: linearized blocks n=77 elapsed_seconds=2 {flags}\n");
+                        }
+                    }
+                    fs::write(raw.join(format!("logs/{name}.log")), log).unwrap();
+                }
+            }
+            write("evidence/smoke.json", smoke);
+            let mut lines = String::new();
+            for (idx, rate) in rates.iter().enumerate() {
+                let t = start + idx as u64 * hold;
+                lines += &format!(
+                    "{}\n",
+                    json!({"stage":"final","phase":format!("mix@{rate}"),"started":t,"ended":t+hold,"hold_seconds":hold,
+                    "rate_target":rate,"pressure":if *rate>1{json!(["growing"])}else{json!([])},"valid":true,"ok":true,
+                    "health":{"finality":{"advanced":true}},"resubmitted":{}})
+                );
+            }
+            lines+=&json!({"stage":"summary","stalled_or_broken":false,"state_problems":[],"converged_lfbs":true,
+                "drain_stall":null,"drain_seconds":10,"accepted":1,"finalized":1,"refused":0,"abandoned":0,"expired":0,"unsettled":0}).to_string();
+            fs::write(dir.join("capacity.jsonl"), lines).unwrap();
+            write(
+                "capacity-deploys.jsonl",
+                json!({"phase":"mix@1","submit":start+601,"node_finalized":times}),
+            );
+            let result = capture();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            for item in record(&out.join("index.json")).unwrap()["records"]
+                .as_array()
+                .unwrap()
+            {
+                let v = record(&out.join(item["path"].as_str().unwrap())).unwrap();
+                assert_ne!(v["payload"]["n"], "77");
+                f.records.push(v);
+            }
+            if ca && *stage == "fixed_rate" {
+                fs::rename(&out, dir.join("saved")).unwrap();
+                let mut adapter = record(&dir.join("adapter.json")).unwrap();
+                adapter["hold_seconds"] = 1.into();
+                write("adapter.json", adapter.clone());
+                assert!(!capture().status.success());
+                adapter["hold_seconds"] = hold.into();
+                write("adapter.json", adapter);
+                fs::remove_dir_all(raw.join("metrics/drained")).unwrap();
+                assert!(!capture().status.success());
+            }
+        }
+    }
+    let (exit, report) = f.run();
+    assert_eq!(exit, 0, "{}", report["rejected_observations"]);
+    assert_eq!(report["scaling"]["verdict"], "better");
+    for (role, expected) in [("candidate", 1.), ("baseline", 2.)] {
+        assert!((report["scaling"][role]["slope"].as_f64().unwrap() - expected).abs() < 1e-6);
+    }
 }

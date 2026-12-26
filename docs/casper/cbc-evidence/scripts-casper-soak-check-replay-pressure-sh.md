@@ -1,49 +1,64 @@
 # CbC Evidence: scripts/casper-soak/check-replay-pressure.sh
 
-jltatbeach accepted this bounded binding in PR #1351 comment 7644300892 and signed the acceptance payload. Node correctness and live execution are outside this discharge.
+- **Status:** pending
+- **Adapter:** embedded
+- **Commit:** fc2d2a2526a720fa5249f9b4711634c6513a2a2b
+- **Verified:** 2026-12-26T19:55:27Z
+
+Claim:
+
+> docs/claims/casper-soak-replay-pressure.md
 
 ```json
 {
   "artifact": {
     "path": "scripts/casper-soak/check-replay-pressure.sh",
     "id": "scripts-casper-soak-check-replay-pressure-sh",
-    "commit": "3dd58ad32e5338af58a2c643dd81ffa848867406",
+    "commit": "fc2d2a2526a720fa5249f9b4711634c6513a2a2b",
     "commit_is_base": true,
-    "working_tree": false,
-    "sha256": "c4c3d01641615644bf397533a287844a4f56caab60aab3299ffa72db5841a2e8"
+    "working_tree": true,
+    "sha256": "da2457b6c26c482405379ff753481bcb7cd5164fa69aa081e4275880e78cd635"
   },
   "claim": "docs/claims/casper-soak-replay-pressure.md",
   "claim_ids": [
     "CLAIM-CASPER-SOAK-009"
   ],
   "claim_digests": {
-    "docs/claims/casper-soak-replay-pressure.md": "7bb55cd165bad83c2951b0bddd67552e34d80ffc8d98203171491780fb0a9d5f"
+    "docs/claims/casper-soak-replay-pressure.md": "f885f2cddb7829761bbc2558b2c31fbf26f1ea4b6abf4ae7abd7df10991b86be"
   },
   "adapter": "embedded",
-  "status": "discharged",
+  "status": "pending",
   "scope": "controlled-replay-pressure-profile",
   "evidence": {
-    "kind": "accepted-controlled-fixtures",
-    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261211-01/report.json",
-    "sha256": "4a004c490382917631e709d81bdeb542b69636e1d51d2cad4192d3e5ec18700c"
+    "kind": "controlled-fixtures",
+    "ref": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261226-01/report.json",
+    "sha256": "6d41947d531c146edbf28c0378f2b8317e3e84eaed13aedab028864885b31546"
   },
   "tiers": {
     "refutation": "controlled-fixtures-pass",
     "construction": "not-applicable",
-    "binding": "passed"
+    "binding": "pending"
   },
   "phase_status": {
-    "pre_task_032_4": "discharged"
+    "pre_task_032_4": "pending"
   },
   "soak": "pending",
   "waiver": null,
-  "verified_at": "2026-12-12T04:25:04Z",
-  "pending": [],
-  "accepted_by": "jltatbeach",
-  "previous_ledger": {
-    "commit": "7ac21f8c87f1eb5f6d87b1dcd356a053e81239db",
-    "path": "docs/casper/cbc-evidence/scripts-casper-soak-check-replay-pressure-sh.md",
-    "sha256": "9442be2b294a108cd71d05d5daae548d172625371311dad95aa12e1afd71fcf9"
+  "verified_at": "2026-12-26T19:55:27Z",
+  "pending": [
+    "Maintainer review of the six harness artifacts"
+  ],
+  "verification_id": "cfee5e44-bb4d-4cfd-930d-700d988882e3",
+  "inputs": {
+    "artifact": "scripts/casper-soak/check-replay-pressure.sh",
+    "source_sha256": "da2457b6c26c482405379ff753481bcb7cd5164fa69aa081e4275880e78cd635",
+    "claim": {
+      "path": "docs/claims/casper-soak-replay-pressure.md",
+      "sha256": "f885f2cddb7829761bbc2558b2c31fbf26f1ea4b6abf4ae7abd7df10991b86be"
+    }
+  },
+  "evidence_files": {
+    "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261226-01/report.json": "6d41947d531c146edbf28c0378f2b8317e3e84eaed13aedab028864885b31546"
   }
 }
 ```

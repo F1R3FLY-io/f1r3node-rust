@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 pub const PROFILE: &str = "replay-pressure";
 pub const SUITE_REVISION: &str = "54f89b684fb64aa0357e23d266d734782f17cb62";
+pub const EVIDENCE_SUITE: &str = "407bf1ed5da795ffe20b4031a8a6f49fcdedc58b";
 pub const RAMP_RATES: &[u64] = &[1, 2, 3, 4, 6, 8];
 pub const RAMP_STEP_SECONDS: u64 = 600;
 pub const SCALING_STEP_SECONDS: u64 = 900;
@@ -65,6 +66,14 @@ const STAGES: &[&str] = &["branches_ns", "conflicts_map_ns", "rejection_options_
 
 pub fn identity() -> Value {
     let sources = [
+        (
+            "scripts/casper-soak/src/bin/replay_capture/mod.rs",
+            include_bytes!("../bin/replay_capture/mod.rs").as_slice(),
+        ),
+        (
+            "scripts/casper-soak/run-replay-pressure.sh",
+            include_bytes!("../../run-replay-pressure.sh").as_slice(),
+        ),
         (
             "scripts/casper-soak/src/profiles/replay_pressure.rs",
             include_bytes!("replay_pressure.rs").as_slice(),
@@ -164,8 +173,9 @@ pub fn plan(p: &Value) -> Result<()> {
         manifest::hex(digest, 64)?;
     }
     ensure!(
-        p["suite"]["revision"] == SUITE_REVISION,
-        "The integration suite revision differs from the ratified pin."
+        p["suite"]["revision"] == SUITE_REVISION
+            || (!seal_mode(p)? && p["suite"]["revision"] == EVIDENCE_SUITE),
+        "The integration suite revision is unsupported."
     );
     manifest::hex(&p["suite"]["stock_conf_sha256"], 64)?;
     let roles = object(&p["roles"])?;
@@ -1352,7 +1362,7 @@ pub fn bootstrap(
         |q: f64| ratios[((q * ratios.len() as f64).ceil() as usize).clamp(1, ratios.len()) - 1];
     Some((at(0.025), at(0.975)))
 }
-pub fn overlay(stock: &str) -> Result<String> {
+pub fn overlay(stock: &str, opt_in: bool) -> Result<String> {
     let mut stack: Vec<String> = Vec::new();
     let mut hits = Vec::new();
     let mut lines: Vec<String> = Vec::new();
@@ -1382,6 +1392,16 @@ pub fn overlay(stock: &str) -> Result<String> {
                     .ok_or_else(|| eyre!("The protocol line is malformed."))?;
                 let ending = if line.ends_with('\n') { "\n" } else { "" };
                 lines.push(format!("{}protocol-version = 7{ending}", &line[..at]));
+                if opt_in {
+                    ensure!(
+                        !stock.contains("allow-pending-protocol"),
+                        "Unexpected existing protocol override"
+                    );
+                    lines.push(format!(
+                        "{}allow-pending-protocol = true{ending}",
+                        &line[..at]
+                    ));
+                }
                 continue;
             }
         }

@@ -5,21 +5,21 @@ cross_references:
   - purpose: evidence
     repository: https://github.com/F1R3FLY-io/system-integration
     checkout: ../../../system-integration
-    revision: 54f89b684fb64aa0357e23d266d734782f17cb62
+    revision: 407bf1ed5da795ffe20b4031a8a6f49fcdedc58b
     path: integration-tests/test/tests/custom/test_capacity.py
-    url: https://github.com/F1R3FLY-io/system-integration/blob/54f89b684fb64aa0357e23d266d734782f17cb62/integration-tests/test/tests/custom/test_capacity.py
+    url: https://github.com/F1R3FLY-io/system-integration/blob/407bf1ed5da795ffe20b4031a8a6f49fcdedc58b/integration-tests/test/tests/custom/test_capacity.py
   - purpose: evidence
     repository: https://github.com/F1R3FLY-io/system-integration
     checkout: ../../../system-integration
-    revision: 54f89b684fb64aa0357e23d266d734782f17cb62
+    revision: 407bf1ed5da795ffe20b4031a8a6f49fcdedc58b
     path: integration-tests/test/infra/workloads.py
-    url: https://github.com/F1R3FLY-io/system-integration/blob/54f89b684fb64aa0357e23d266d734782f17cb62/integration-tests/test/infra/workloads.py
+    url: https://github.com/F1R3FLY-io/system-integration/blob/407bf1ed5da795ffe20b4031a8a6f49fcdedc58b/integration-tests/test/infra/workloads.py
   - purpose: evidence
     repository: https://github.com/F1R3FLY-io/system-integration
     checkout: ../../../system-integration
-    revision: 54f89b684fb64aa0357e23d266d734782f17cb62
+    revision: 407bf1ed5da795ffe20b4031a8a6f49fcdedc58b
     path: conf/rust.conf
-    url: https://github.com/F1R3FLY-io/system-integration/blob/54f89b684fb64aa0357e23d266d734782f17cb62/conf/rust.conf
+    url: https://github.com/F1R3FLY-io/system-integration/blob/407bf1ed5da795ffe20b4031a8a6f49fcdedc58b/conf/rust.conf
 ---
 
 # Protocol 7 Replay-Pressure Soak
@@ -57,9 +57,8 @@ Amendment 3 (proposed on 2026-12-09, not ratified) gives each run stage its own 
 
 Amendment 4 renamed the linearizer series on 2026-12-11. See [Amendment 4](#amendment-4-2026-12-11).
 
-The branch `ca/feature-protocol-7-replay-pressure-soak` targets `ca-canary`.
-It merges after [PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118).
-Before the merge, the maintainer back-merges and runs `ca-sync`.
+Track the paired measurements in [#1213](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1213).
+Keep [#24](https://github.com/F1R3FLY-io/f1r3node-rust/issues/24) open until the comparison supports the scaling verdict and a maintainer accepts any flags.
 
 ## Roles and pins
 
@@ -67,7 +66,7 @@ Before the merge, the maintainer back-merges and runs `ca-sync`.
 | --- | --- | --- |
 | Accounting candidate | A `ca-canary` commit with the Protocol 7 runtime from [PR #1118](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1118) and candidate telemetry from [PR #1234](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1234) | Fresh genesis, `protocol-version = 7` through a candidate-only overlay |
 | Regular-train baseline | The stock `master` head after promotion brings in the merge samples from [PR #1236](https://github.com/F1R3FLY-io/f1r3node-rust/pull/1236) | The stock suite configuration |
-| Integration suite | system-integration `54f89b68` | The same revision for both roles |
+| Integration suite | system-integration `407bf1ed` | The same revision for both roles |
 
 The run records these values for each role:
 
@@ -105,7 +104,8 @@ flowchart TD
 ### Preflight
 
 The stock suite configuration selects Protocol 1.
-The candidate run therefore uses a candidate-only overlay of `conf/rust.conf` that sets `protocol-version = 7`.
+The candidate overlay sets `protocol-version = 7` and `allow-pending-protocol = true` in `conf/rust.conf`.
+The suite checks that `conf/standalone-dev.conf` has the same protocol. The runner applies both settings to that copy too.
 The run keeps the overlay and its digest with the evidence.
 The baseline uses the stock configuration.
 
@@ -343,13 +343,42 @@ PR #1234 targets this design branch and adds the candidate telemetry.
 - It registers `v7.linearizer.alin-holds` and `finalizer.commit.alin-violations` with the value 0 at node start.
 - It adds the `v7.linearizer.advance.time` timer, with one sample for each emitting linearization step.
 
-The paired run waits for both telemetry changes to reach the release branches specified in [Roles and pins](#roles-and-pins).
+The runner checks the ancestry of both revisions for the telemetry changes in [Roles and pins](#roles-and-pins).
 
 The new claim is under the existing harness contract.
 The [harness claim](../claims/casper-soak-harness.md) supplies the identity, evidence completeness, and verdict rules.
 The [version and phlo claim](../claims/casper-soak-version-phlo.md) and the [merge and accounting claim](../claims/casper-soak-merge-accounting.md) supply related interface contracts.
 The profile source is CbC-mandatory, like the other profile sources.
 See [CbC verification tiers](../cbc-verification-tiers.md).
+
+### Local comparison
+
+Run the [profile](../Glossary.md#soak-profile) from the repository root on a dedicated host.
+Use a new output directory for each command.
+The suite checkout must have the pinned commit, a matching `poetry.lock`, and a test environment in `.venv`.
+Set `PYTEST_BIN` to select a different pytest executable.
+
+```bash
+bash scripts/casper-soak/run-replay-pressure.sh preflight subprocess ../system-integration target/replay-preflight
+bash scripts/casper-soak/run-replay-pressure.sh smoke subprocess ../system-integration target/replay-smoke
+bash scripts/casper-soak/run-replay-pressure.sh run subprocess ../system-integration target/replay-pair
+```
+
+`preflight` checks test discovery for both protocols without starting nodes.
+`smoke` checks setup on both revisions.
+`run` repeats setup before the ramps and fixed windows.
+By default, the runner resolves local `ca-canary` and `origin/master` once per invocation.
+Set `CANDIDATE_REF` and `BASELINE_REF` to the commit IDs in `pins.json` to repeat a pair.
+The subprocess provider builds each source archive in its own Cargo target directory.
+For the Docker pair, select `docker` and set `CANDIDATE_IMAGE` and `BASELINE_IMAGE` to the corresponding image references with `@sha256:` digests.
+Verify the image provenance against each revision before the run.
+
+Keep the output private. Each session retains the suite evidence, logs, and a `raw.sha256` manifest.
+The collector checks A-LIN from readiness through drain, including warmup.
+It reports stage totals and computes finalization latency for deploys submitted in the measured window.
+The scaling fit uses timed events inside each step. It excludes partial and catch-up steps on the candidate.
+Check `status.json` for the failed stage or verdict and `report.json` for the slopes, spread, and sensitivity flags.
+The runner does not close issues.
 
 ## CI and release routing
 
@@ -418,7 +447,7 @@ This amendment changes the run stages and the evidence source. It is not ratifie
 
 1. **Shard for each stage.** Each `test_capacity_ramp` session builds a new shard with a fresh genesis ceremony. The run therefore has one session, and one shard, for each role and each stage: `setup_smoke`, `rate_ramp`, `fixed_rate`, and `scaling_ramp`.
 2. **Gates for each stage.** Each session has its own ceremony, identity, and smoke records. Each record names its stage. The identity of a node must match the genesis of the ceremony in the same session. A failed, missing, or wrong record in any session gives the outcome `blocked`. The reason names the role and the stage.
-3. **Evidence source.** The pinned suite does not save the node status, the genesis hash, or the `/metrics` text. A system-integration change adds `CAPACITY_EVIDENCE_DIR`. With it, each session writes its ceremony, node identities, smoke result, node logs, and the `/metrics` text at each phase boundary. After that change reaches `main`, this design and the profile pin the new suite revision. Until then, the paired run cannot pass identity capture.
+3. **Evidence source.** The suite at `407bf1ed` uses `CAPACITY_EVIDENCE_DIR` to save the ceremony, node identities, smoke result, node logs, and the `/metrics` text at each phase boundary.
 4. **Baseline sample fields.** The `f1r3fly.merge.sample` line gives the stage times in seconds and the block count as `scope_blocks`. The record producer converts each time to whole nanoseconds, rounded to the nearest value, and records `scope_blocks` as `block_count`.
 
 ### Amendment 4 (2026-12-11)
