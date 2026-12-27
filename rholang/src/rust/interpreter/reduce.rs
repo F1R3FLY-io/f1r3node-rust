@@ -1406,15 +1406,18 @@ impl DebruijnInterpreter {
             self.check_region_signature(signature, None, env).await?;
         }
 
-        // Optional `where`-clause guard. Substituted at depth=1 so any
-        // variables in scope at the receive site (but not pattern-bound)
-        // get replaced with their values, while pattern-bound free vars
-        // stay as free vars for the matcher to fill in. Stored once on
-        // the TaggedContinuation so it sees every bound variable across
-        // every bind. Plan §7.12.
+        // Optional `where`-clause guard. The normalizer gives it the scope
+        // of the body, so the first substitution replaces the variables
+        // around the receive with their values and leaves pattern-bound
+        // variables for the matcher to fill in. The second one gives the
+        // stored form and its charge. Stored once on the TaggedContinuation
+        // so it sees every bound variable across every bind. Plan §7.12.
         let subst_guard = match receive.condition {
             Some(c) if c != Par::default() => {
-                Some(self.substitute.substitute_and_charge(c, 1, env)?)
+                let scoped = self
+                    .substitute
+                    .substitute(c, 0, &env.shift(receive.bind_count))?;
+                Some(self.substitute.substitute_and_charge(scoped, 1, env)?)
             }
             _ => None,
         };
