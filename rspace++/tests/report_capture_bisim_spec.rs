@@ -514,3 +514,87 @@ async fn a_report_beyond_its_limit_is_discarded_and_stays_stopped() {
     produce("small once more".to_string()).await.unwrap();
     assert!(matches!(space.get_report(), Err(RSpaceError::ReportingError(_))));
 }
+
+#[tokio::test]
+async fn a_report_that_omits_continuations_keeps_and_charges_none() {
+    let mut kvm = InMemoryStoreManager::new();
+    let store = kvm.r_space_stores().await.unwrap();
+    let history_repo = Arc::new(
+        HistoryRepositoryInstances::<String, Pattern, String, String>::lmdb_repository(
+            store.history.clone(),
+            store.roots.clone(),
+            store.cold.clone(),
+        )
+        .unwrap(),
+    );
+    let root = history_repo.root();
+    let history_reader = history_repo.get_history_reader(&root).unwrap();
+    let play = RSpace::apply(
+        history_repo.clone(),
+        HotStoreInstances::create_from_hs_and_hr(
+            HotStoreState::<String, Pattern, String, String>::default(),
+            history_reader.base(),
+        ),
+        Arc::new(Box::new(StringMatch)),
+    );
+    let node_replay_space: ReplayRSpace<String, Pattern, String, String> = ReplayRSpace::apply(
+        history_repo.clone(),
+        Arc::new(HotStoreInstances::create_from_hr(history_reader.base())),
+        Arc::new(Box::new(StringMatch)),
+    );
+
+    let continuation = "k".repeat(4096);
+    play.consume(
+        vec!["a".to_string()],
+        vec![Pattern::Wildcard],
+        continuation.clone(),
+        false,
+        BTreeSet::new(),
+    )
+    .await
+    .unwrap();
+    play.produce("a".to_string(), "x".to_string(), false)
+        .await
+        .unwrap();
+    let played = play.create_checkpoint().await.unwrap();
+
+    let keeping = ReportingRspace::spawn_from(&node_replay_space, &root, 4096).unwrap();
+    let omitting = ReportingRspace::spawn_from(&node_replay_space, &root, 4096)
+        .unwrap()
+        .omit_continuations();
+    for space in [&keeping, &omitting] {
+        space.rig(played.log.clone()).await.unwrap();
+        space
+            .consume(
+                vec!["a".to_string()],
+                vec![Pattern::Wildcard],
+                continuation.clone(),
+                false,
+                BTreeSet::new(),
+            )
+            .await
+            .unwrap();
+        space
+            .produce("a".to_string(), "x".to_string(), false)
+            .await
+            .unwrap();
+    }
+
+    assert!(matches!(keeping.get_report(), Err(RSpaceError::ReportingError(_))));
+    let report: Report = omitting.get_report().unwrap();
+    let events: Vec<_> = report.into_iter().flat_map(|batch| batch.events).collect();
+    let consumes: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ReportingEvent::ReportingConsume(consume) => Some(consume),
+            ReportingEvent::ReportingComm(comm) => Some(&comm.consume),
+            ReportingEvent::ReportingProduce(_) => None,
+        })
+        .collect();
+    assert_eq!(consumes.len(), 2, "one consume and one comm: {events:?}");
+    for consume in consumes {
+        assert_eq!(consume.channels, vec!["a".to_string()]);
+        assert_eq!(consume.patterns, vec![Pattern::Wildcard]);
+        assert!(consume.continuation.is_empty());
+    }
+}

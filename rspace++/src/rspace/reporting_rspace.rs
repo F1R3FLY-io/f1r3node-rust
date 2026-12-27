@@ -164,6 +164,9 @@ where
     /// a phase) stay `Unspecified` end to end.
     current_phase: Arc<Mutex<ReportPhase>>,
     limit: Option<Arc<ReportLimit>>,
+    /// Whether consume and comm events keep the waiting continuation. The
+    /// logger reads the same flag.
+    record_continuations: Arc<AtomicBool>,
 }
 
 impl<C, P, A, K> ReportingRspace<C, P, A, K>
@@ -192,11 +195,13 @@ where
         let report = Arc::new(Mutex::new(Vec::new()));
         let soft_report = Arc::new(Mutex::new(Vec::new()));
         let current_phase = Arc::new(Mutex::new(ReportPhase::Unspecified));
+        let record_continuations = Arc::new(AtomicBool::new(true));
 
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
             limit: None,
+            record_continuations: record_continuations.clone(),
         });
 
         let replay_rspace =
@@ -208,6 +213,7 @@ where
             soft_report,
             current_phase,
             limit: None,
+            record_continuations,
         }
     }
 
@@ -220,10 +226,12 @@ where
         let soft_report = Arc::new(Mutex::new(Vec::new()));
         let current_phase = Arc::new(Mutex::new(ReportPhase::Unspecified));
         let limit = Arc::new(ReportLimit::new(max_report_bytes));
+        let record_continuations = Arc::new(AtomicBool::new(true));
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
             limit: Some(limit.clone()),
+            record_continuations: record_continuations.clone(),
         });
         let replay_rspace = source.spawn_with_logger(root, logger)?;
         Ok(ReportingRspace {
@@ -232,7 +240,18 @@ where
             soft_report,
             current_phase,
             limit: Some(limit),
+            record_continuations,
         })
+    }
+
+    /// Records consume and comm events without the waiting continuation, and
+    /// charges no report bytes for it. The continuation is the largest part
+    /// of most events. Use this when the report is written in a format that
+    /// does not carry the continuation, such as the protobuf `BlockEventInfo`.
+    /// Call it before the replay starts.
+    pub fn omit_continuations(self) -> Self {
+        self.record_continuations.store(false, Ordering::Release);
+        self
     }
 
     /// Creates [[ReportingRspace]] from [[KeyValueStore]]'s
@@ -530,6 +549,7 @@ where
     pub report: Arc<Mutex<Vec<ReportBatch<C, P, A, K>>>>,
     pub soft_report: Arc<Mutex<Vec<ReportingEvent<C, P, A, K>>>>,
     pub limit: Option<Arc<ReportLimit>>,
+    pub record_continuations: Arc<AtomicBool>,
 }
 
 impl<C, P, A, K> ReportingLogger<C, P, A, K>
@@ -563,6 +583,8 @@ where
         reserved
     }
 
+    fn records_continuations(&self) -> bool { self.record_continuations.load(Ordering::Acquire) }
+
     fn record(&self, event: ReportingEvent<C, P, A, K>) {
         if let Ok(mut soft_report_guard) = self.soft_report.lock() {
             if !self.limit.as_ref().is_some_and(|limit| limit.is_reached()) {
@@ -577,7 +599,7 @@ where
     C: Clone + Debug + Send + Serialize,
     P: Clone + Debug + Send + Serialize,
     A: Clone + Debug + Send + Serialize,
-    K: Clone + Debug + Send + Serialize,
+    K: Clone + Debug + Default + Send + Serialize,
 {
     fn log_comm(
         &self,
@@ -587,9 +609,13 @@ where
         _comm: &COMM,
         _label: &str,
     ) {
+        let with_continuation = self.records_continuations();
         let admitted = self.reserve(|| {
-            let consume =
-                bincode::serialized_size(&(channels, &wk.patterns, &wk.continuation, &wk.peeks))?;
+            let consume = if with_continuation {
+                bincode::serialized_size(&(channels, &wk.patterns, &wk.continuation, &wk.peeks))?
+            } else {
+                bincode::serialized_size(&(channels, &wk.patterns, &wk.peeks))?
+            };
             data_candidates.iter().try_fold(consume, |total, dc| {
                 Ok(total + bincode::serialized_size(&(&dc.channel, &dc.datum.a))?)
             })
@@ -601,7 +627,11 @@ where
         let reporting_consume = ReportingConsume {
             channels: channels.to_vec(),
             patterns: wk.patterns.clone(),
-            continuation: wk.continuation.clone(),
+            continuation: if with_continuation {
+                wk.continuation.clone()
+            } else {
+                K::default()
+            },
             peeks: wk.peeks.iter().copied().collect(),
         };
 
@@ -628,11 +658,23 @@ where
         _persist: bool,
         peeks: &BTreeSet<i32>,
     ) -> Consume {
-        if self.reserve(|| bincode::serialized_size(&(channels, patterns, continuation, peeks))) {
+        let with_continuation = self.records_continuations();
+        let admitted = self.reserve(|| {
+            if with_continuation {
+                bincode::serialized_size(&(channels, patterns, continuation, peeks))
+            } else {
+                bincode::serialized_size(&(channels, patterns, peeks))
+            }
+        });
+        if admitted {
             self.record(ReportingEvent::ReportingConsume(ReportingConsume {
                 channels: channels.clone(),
                 patterns: patterns.clone(),
-                continuation: continuation.clone(),
+                continuation: if with_continuation {
+                    continuation.clone()
+                } else {
+                    K::default()
+                },
                 peeks: peeks.iter().copied().collect(),
             }));
         }
