@@ -747,7 +747,9 @@ impl ReportingRuntime {
         let matcher: Arc<Box<dyn Match<BindPattern, ListParWithRandom, TaggedContinuation>>> =
             Arc::new(Box::new(Matcher));
 
-        RhoReportingRspace::create(store, matcher)
+        // Reports are written as `BlockEventInfo`, which has no continuation.
+        // Omitting it keeps a replayed report the same as a captured one.
+        RhoReportingRspace::create(store, matcher).map(RhoReportingRspace::omit_continuations)
     }
 
     /// Create a ReportingRuntime from a ReportingRspace

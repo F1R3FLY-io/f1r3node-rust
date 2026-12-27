@@ -318,6 +318,74 @@ async fn report_captured_during_validation_is_equivalent_to_report_replay() {
     assert_encoding_round_trip(&captured);
 }
 
+/// Counts the consume events of a report, and those that keep a continuation.
+fn continuation_counts(report: &ReplayResult) -> (usize, usize) {
+    use models::rhoapi::TaggedContinuation;
+    use rspace_plus_plus::rspace::reporting_rspace::ReportingEvent;
+
+    let consumes: Vec<_> = report
+        .deploy_report_result
+        .iter()
+        .flat_map(|deploy| deploy.events.iter())
+        .chain(
+            report
+                .system_deploy_report_result
+                .iter()
+                .flat_map(|deploy| deploy.events.iter()),
+        )
+        .flat_map(|batch| batch.events.iter())
+        .filter_map(|event| match event {
+            ReportingEvent::ReportingConsume(consume) => Some(consume),
+            ReportingEvent::ReportingComm(comm) => Some(&comm.consume),
+            ReportingEvent::ReportingProduce(_) => None,
+        })
+        .collect();
+    let kept = consumes
+        .iter()
+        .filter(|consume| consume.continuation != TaggedContinuation::default())
+        .count();
+    (consumes.len(), kept)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn captured_and_replayed_reports_keep_no_continuation() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
+    node.runtime_manager.replay_cache = None;
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let deploys: Vec<_> = (0..2)
+        .map(|index| {
+            construct_deploy::source_deploy(
+                TRANSFER_TERM.to_string(),
+                1 + index,
+                Some(5_000_000),
+                Some(1u64.into()),
+                Some(construct_deploy::DEFAULT_SEC.clone()),
+                None,
+                Some(shard_id.clone()),
+            )
+            .unwrap()
+        })
+        .collect();
+    let block = node.add_block_from_deploys(&deploys).await.unwrap();
+
+    let captured = capture_during_validation(&node, &block).await;
+    let replayed = replay_for_report(&node, genesis.rspace_scope_id.clone(), &block).await;
+    for (source, report) in [("captured", &captured), ("replayed", &replayed)] {
+        let (consumes, kept) = continuation_counts(report);
+        assert!(consumes > 0, "the {source} report has consume events");
+        assert_eq!(
+            kept, 0,
+            "the {source} report keeps {kept} of {consumes} continuations"
+        );
+    }
+    assert_equivalent_reports(&replayed, &captured);
+    assert_encoding_round_trip(&captured);
+}
+
 struct ReplayOutcome {
     post_state: Result<prost::bytes::Bytes, String>,
     mergeable: Option<String>,

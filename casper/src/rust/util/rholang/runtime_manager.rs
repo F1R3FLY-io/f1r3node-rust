@@ -694,8 +694,11 @@ impl RuntimeManager {
         } else {
             Blake2b256Hash::from_bytes_prost(root)
         };
+        // The captured report is encoded as `BlockEventInfo`, which has no
+        // continuation, so the trace does not keep or charge for one.
         let reporting_space =
             RhoReportingRspace::spawn_from(&self.replay_space, &spawn_root, max_trace_bytes)
+                .map(RhoReportingRspace::omit_continuations)
                 .map_err(InterpreterError::from)?;
 
         let runtime = rho_runtime::create_replay_rho_runtime(
