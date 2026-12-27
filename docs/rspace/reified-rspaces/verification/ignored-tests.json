@@ -931,7 +931,7 @@
       ],
       "origin": "base",
       "reason_source": "context",
-      "reason": "A timing guard of hash_block and hash_block_with_leaves. The comment at casper/src/rust/util/proto_util.rs:2262-2267 says that it runs only when it is called by name, and that it prints wall-clock timings."
+      "reason": "A timing guard of hash_block and hash_block_with_leaves. The comment at casper/src/rust/util/proto_util.rs:2280-2285 says that it runs only when it is called by name, and that it prints wall-clock timings."
     },
     {
       "crate": "casper",

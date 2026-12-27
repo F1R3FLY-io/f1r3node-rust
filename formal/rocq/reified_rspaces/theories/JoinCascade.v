@@ -155,7 +155,7 @@
    at_head, heads_ok,         (KeyedSource::at_head, at_head_incoming) and
    park_view                  2940-2959 (Engine::all_at_head)
    gle, gpairs, gorder        spaces/join.rs:409-424 (group_order, FR-1')
-   restore, in_bind_order     spaces/record.rs:1371-1397 (restore_bind_order) and
+   restore, in_bind_order     spaces/record.rs:1382-1408 (restore_bind_order) and
                               spaces/join.rs:3222-3281 (admits: the values
                               in the bind order of the slots)
    guard_ok                   spaces/join.rs:3222-3281 (admits: the guard

@@ -149,3 +149,23 @@ Proof.
   assert (Hle : x <= Nat.max x (merge_max l)) by apply Nat.le_max_l.
   rewrite H in Hle. exact Hle.
 Qed.
+
+Section ParentStateCache.
+  Context {Hash Snapshot : Type}.
+  Variable sort_secondary : list Hash -> list Hash.
+  Hypothesis sort_perm : forall xs, Permutation xs (sort_secondary xs).
+
+  Definition parent_state_key (main : Hash) (rest : list Hash) (ctx : Snapshot) :=
+    (main, sort_secondary rest, ctx).
+
+  Theorem parent_state_key_sound : forall m xs c n ys d,
+    parent_state_key m xs c = parent_state_key n ys d ->
+    m = n /\ Permutation xs ys /\ c = d.
+  Proof.
+    intros m xs c n ys d E. unfold parent_state_key in E.
+    injection E as Hmain Hrest Hctx.
+    split; [exact Hmain |]. split; [|exact Hctx].
+    eapply Permutation_trans; [apply sort_perm |].
+    rewrite Hrest. apply Permutation_sym. apply sort_perm.
+  Qed.
+End ParentStateCache.

@@ -41,14 +41,14 @@
    leaf_of, action_of,       rs/hot_store.rs changes() (an empty list
      changes                 becomes a delete action, any other list an
                              insert action of its sorted encodings),
-                             rs/history/history_repository_impl.rs:254-389
+                             rs/history/history_repository_impl.rs:261-396
                              (calculate_storage_actions)
    Trie, tlookup, tinsert,   rs/history/radix_tree.rs (the key-to-leaf map
      tdelete, make_actions   of the radix tree), rs/history/
-                             history_repository_impl.rs:443-466 (checkpoint)
+                             history_repository_impl.rs:450-473 (checkpoint)
    History, lookup_root      the content-addressed store of the history: a
                              root names the trie that it was computed from
-                             (history_repository_impl.rs:624, reset)
+                             (history_repository_impl.rs:623, reset)
    HotStore, touch, view     rs/hot_store.rs (a first access caches the key;
                              an uncached key reads through to the history)
    reset_view, reset         rs/rspace/ispace_impl.rs:80-92 (reset:

@@ -78,7 +78,7 @@ fn explore(name: &str, model: impl Fn() + Sync + Send + 'static) -> usize {
 /// three stripes, the lock keys of two spaces and of a host channel collide.
 const STRIPES: usize = 3;
 
-/// The stripes of one RSpace: phase A and phase B (`rspace.rs:92-93`).
+/// The stripes of one RSpace: phase A and phase B (`rspace.rs:101-102`).
 struct Stripes {
     phase_a: Vec<Mutex<()>>,
     phase_b: Vec<Mutex<()>>,

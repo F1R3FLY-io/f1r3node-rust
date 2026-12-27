@@ -67,7 +67,7 @@ The test `reified_space_txn_host_bounds_hold_for_par_hosts` builds a handle over
 The substrate adds no method to `ISpace`, and it changes no `ISpace` implementor.
 `RSpace` implements `SpaceTxnHost` in the child module `space_play`, and `ReplayRSpace` and `ReportingRspace` implement it in the child module `space_replay` (`rspace++/src/rspace/replay_rspace.rs:47`).
 A child module can use the private items of its parent module, so no host item changes its visibility ([M-4](decision-register.md#m-4)).
-The one exception is the field `replay_rspace` of `ReportingRspace`, which became `pub(crate)` (`rspace++/src/rspace/reporting_rspace.rs:116`), so that the reporting host can delegate to its inner replay space.
+The one exception is the field `replay_rspace` of `ReportingRspace`, which became `pub(crate)` (`rspace++/src/rspace/reporting_rspace.rs:145`), so that the reporting host can delegate to its inner replay space.
 
 *Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): the module `space_replay` compiles again, and it holds the rigged replay host. Before, since [decision 90](decision-register.md#decision-90), its module line was a comment, so the implementations for the replay hosts did not compile. No compiled code outside `reporting_rspace.rs` read the field.*
 
@@ -193,7 +193,7 @@ Table S3.1 gives the play steps of `PlayBackend` in `rspace/space_play.rs`, over
 | Step | Produce | Consume | Host code |
 |---|---|---|---|
 | 1 | The issue charge of the row, unless the job charged it before the transaction. | The same. | `check_nesting`, then `produce_issue` or `consume_issue` with `charge_reserving` (`rholang/src/rust/interpreter/storage/charging_rspace.rs:168-177`, `100-111`) |
-| 2 | `log_produce`, which logs the event and steps the counter of a non-persistent produce. | `log_consume`. | `rspace/ops_produce.rs:49`, `rspace/ops_consume.rs:43`, `rspace/trace_log.rs:122-146` |
+| 2 | `log_produce`, which logs the event and steps the counter of a non-persistent produce. | `log_consume`. | `rspace/ops_produce.rs:49`, `rspace/ops_consume.rs:43`, `rspace/trace_log.rs:123-145` |
 | 3 | The search charges of the walk works of the operation, when the transaction prices its searches (`search_charge::charge`). | The same. | `search_charge::charge` in the scope of `search_charge::charged` (`rspace/ops_produce.rs:274-282`, `rspace/ops_consume.rs:79`) |
 | 4, Store or Park | `store_data`, which calls `put_datum`. | `store_waiting_continuation`: `put_continuation`, and then `put_join` for each channel. | `rspace/ops_produce.rs:207-210`, `rspace/ops_consume.rs:164-175` |
 | 5, Fire | `log_comm` with `PRODUCE_COMM_LABEL`. The counter of the COMM counts the logged produce ([S4](#s4-counter-timing)). | `log_comm` with `CONSUME_COMM_LABEL`. | `rspace/ops_produce.rs:186-195`, `rspace/ops_consume.rs:118-126` |
@@ -216,15 +216,15 @@ Rigged replay makes no search charge, because legacy replay prices the searches 
 |---|---|---|---|
 | 1 | The check of the slot: `check_outcome` and `check_row` ([S5.2](#s52-commit)). | The same. | None. Host replay decides the outcome from the log, at the moment of the operation. |
 | 2 | The issue charge, as in Table S3.1. | The same. | `ChargingRSpace` over the replay space, as in Table S3.1 |
-| 3 | `log_produce` to the logger, which steps the counter of a non-persistent produce. Then the walk notes of the produce. | `log_consume` to the logger, then the walk notes of the consume. | `replay_rspace.rs:947`, `1188-1199`, `740`, `1173-1186` |
+| 3 | `log_produce` to the logger, which steps the counter of a non-persistent produce. Then the walk notes of the produce. | `log_consume` to the logger, then the walk notes of the consume. | `replay_rspace.rs:947`, `1193-1204`, `740`, `1178-1191` |
 | 4 | COMMIT-ROW of the IO position of the row. | The same. | None. The order state is new ([CA5](#ca5-base-edit-register)). |
-| 5, Store or Park | `store_data`. | `store_waiting_continuation`, which also raises the estimate of waiting continuations. | `replay_rspace.rs:1247-1250`, `1234-1245` |
-| 6, Fire | `log_comm` with the label `comm.produce`. | `log_comm` with the label `comm.consume`. | `replay_rspace.rs:1091`, `848`, `1144-1171` |
+| 5, Store or Park | `store_data`. | `store_waiting_continuation`, which also raises the estimate of waiting continuations. | `replay_rspace.rs:1271-1274`, `1258-1269` |
+| 6, Fire | `log_comm` with the label `comm.produce`. | `log_comm` with the label `comm.consume`. | `replay_rspace.rs:1091`, `848`, `1148-1176` |
 | 7, Fire | Remove a non-persistent continuation. In both cases, call `mark_replay_waiting_continuation_match`. | None. | `replay_rspace.rs:1100-1106` |
-| 8, Fire | `remove_matched_datum_and_join`, also for a peek fire. | `store_persistent_data`, also for a peek fire. | `replay_rspace.rs:1108`, `1372-1392`, `859`, `1252-1262` |
-| 9, Fire | `remove_bindings_for` the COMM. | The same. | `replay_rspace.rs:1109`, `860`, `1113-1142` |
+| 8, Fire | `remove_matched_datum_and_join`, also for a peek fire. | `store_persistent_data`, also for a peek fire. | `replay_rspace.rs:1108`, `1396-1416`, `859`, `1276-1286` |
+| 9, Fire | `remove_bindings_for` the COMM. | The same. | `replay_rspace.rs:1109`, `860`, `1113-1146` |
 | 10, Fire | COMMIT-ROW of the COMM position of the row. | The same. | None |
-| 11, Fire | The receipt from `wrap_result`. Its produce is the copy that the recorded COMM holds. | The receipt from `wrap_result`. | `replay_rspace.rs:987-995`, `1345-1370` |
+| 11, Fire | The receipt from `wrap_result`. Its produce is the copy that the recorded COMM holds. | The receipt from `wrap_result`. | `replay_rspace.rs:987-995`, `1369-1394` |
 | 12 | The result charge, as in Table S3.1. | The same. | As in Table S3.1 |
 
 Host replay decides the outcome of an operation from the log.
@@ -241,9 +241,9 @@ Table S3.3 gives the reporting steps.
 
 | Step | Reporting | Host code |
 |---|---|---|
-| Host | `ReportingRspace` implements `SpaceTxnHost` with the mode `Reporting`. It delegates `matcher`, `begin_phase_a`, `root_leaf_record_count`, `sweep_volatile`, and `park` to its inner replay space, the field `replay_rspace`. | `reporting_rspace.rs:116`, `replay_rspace/space_replay.rs:1080-1118` |
+| Host | `ReportingRspace` implements `SpaceTxnHost` with the mode `Reporting`. It delegates `matcher`, `begin_phase_a`, `root_leaf_record_count`, `sweep_volatile`, and `park` to its inner replay space, the field `replay_rspace`. | `reporting_rspace.rs:145`, `replay_rspace/space_replay.rs:1080-1118` |
 | Steps | `ReportingRspace` runs the steps of Table S3.2 through `ReplayBackend`. | `replay_rspace.rs`, as Table S3.2 cites it |
-| Report | The inner replay space carries the `ReportingLogger`. So the calls `log_produce`, `log_consume`, and `log_comm` of steps 3 and 6 add the events `ReportingProduce`, `ReportingConsume`, and `ReportingComm` to the report, in commit order. | `reporting_rspace.rs:465-551` |
+| Report | The inner replay space carries the `ReportingLogger`. So the calls `log_produce`, `log_consume`, and `log_comm` of steps 3 and 6 add the events `ReportingProduce`, `ReportingConsume`, and `ReportingComm` to the report, in commit order. | `reporting_rspace.rs:527-657` |
 
 *Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): the mode `Reporting` exists again, and its implementation compiles. Before, decision 90 had retired the mode, and `SpaceMode` had only `Play` and `NativeReplay`.*
 
@@ -919,7 +919,7 @@ After the removals, every swept data list must be empty.
 **Why the root does not change for the swept data.** The swept data keys end as empty lists in the hot store.
 At the next checkpoint, `changes` emits a delete action for each of them (`hot_store.rs:785-838`).
 None of these keys has a leaf in the trie, because validation refused any key with a leaf.
-A radix delete of an absent key returns "not found" (`history/radix_tree.rs:1115-1139`), and `clearing_delete_actions` drops such actions (`history/radix_tree.rs:1177-1194`).
+A radix delete of an absent key returns "not found" (`history/radix_tree.rs:1257-1281`), and `clearing_delete_actions` drops such actions (`history/radix_tree.rs:1319-1336`).
 So the new root equals the root of the checkpoint without the swept data keys (headline H15).
 
 The kept continuations and join entries of the volatile channels are part of that root.
@@ -1197,7 +1197,7 @@ The re-offer registers no authority, because `ca-canary` has no registry of intr
 **The re-store.** A peek fire removes each stored non-persistent record that it binds, and the agent stores each one again in the same transaction ([re-store](glossary.md#re-store)).
 The re-store is a `SpaceProduce` of the same record bytes, with the outcome Store and `persist = false`.
 So it has the produce identity of the first send, and the record keeps its envelope and its order.
-It charges as `produce_peeks` restores a datum, in the row class `Restore` (`rholang/src/rust/interpreter/reified/charges.rs:77-82`).
+It charges as `produce_peeks` restores a datum, in the row class `Restore` (`rholang/src/rust/interpreter/reified/charges.rs:80-85`).
 The re-store steps the produce counter by one, as the second send of the host does, and it bumps no collection counter.
 
 *Changed by the base change to `ca-canary` ([decision 157](decision-register.md#decision-157)): the re-store charges as the restore of the host. Before, its `before_observe` callback registered the cost authority of the record, because `produce_peeks` sent each result with its own authority.*
@@ -1226,7 +1226,7 @@ Both second sends have the same identity, the same counter step, and the same ch
 Every failure of the substrate is a typed `SpaceTxnError`, and the substrate does not panic on any input.
 Its only `expect` calls take mutexes, which fail only when another thread panicked while it held one.
 `From<SpaceTxnError>` for `RSpaceError` maps `Host(e)` back to `e`, and every other variant to `InterpreterError` with its display text.
-A charge error reaches the substrate as `Host(e)` (`host_error`, `rholang/src/rust/interpreter/reified/charges.rs:450`).
+A charge error reaches the substrate as `Host(e)` (`host_error`, `rholang/src/rust/interpreter/reified/charges.rs:513`).
 So the reducer keeps the classification of a charge error, for example `OutOfPhlogistons`.
 
 *Changed by the base change to `ca-canary` ([decision 157](decision-register.md#decision-157)): the errors of the charges of [CA4](#ca4-cost-mapping) keep their class. Before, the reducer kept the classification of `OutOfPhlogistons` and `HostWorkRejected` of the observer calls.*
@@ -1330,7 +1330,7 @@ So its sub-orders extend its own parent path, which is not $`p`$ within one eval
 Headline H8 (`sub_order_between`) proves this result in Rocq for paths of this form.
 
 `ca-canary` has no ordered event log, so the orders do not arrange the log.
-The host pushes each event to one event log at the moment of its operation (`rspace/trace_log.rs:110-146`).
+The host pushes each event to one event log at the moment of its operation (`rspace/trace_log.rs:111-145`).
 A transaction holds the stripes of its lock keys until its commit ends.
 So no other event of its lock-key channels comes between its events, and replay finds them in commit order ([CA2](#ca2-rigged-replay-order)).
 
@@ -1594,8 +1594,8 @@ An honest log always holds this event, because a consume-side fire logs its cons
 The row of the fire is then a stored row, so the staging ends the record, and the commit cuts the job ([S5.2](#s52-commit)).
 `check_replay_data` reports the cut ticket as `UnusedCommEvent` (`replay_rspace.rs:487-505`).
 
-Casper accepts that error only when the replayed evaluation failed (`casper/src/rust/rholang/replay_runtime.rs:854-892`).
-It also compares the failed flag and the cost of each deploy (`casper/src/rust/rholang/replay_runtime.rs:536-549`), and the post-state hash of the block (`casper/src/rust/util/rholang/interpreter_util.rs:647`).
+Casper accepts that error only when the replayed evaluation failed (`casper/src/rust/rholang/replay_runtime.rs:958-996`).
+It also compares the failed flag and the cost of each deploy (`casper/src/rust/rholang/replay_runtime.rs:622-635`), and the post-state hash of the block (`casper/src/rust/util/rholang/interpreter_util.rs:664`).
 Host replay stores the datum or parks the continuation of an omitted host COMM instead (`replay_rspace.rs:974-977`).
 
 *Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): the cut ticket fails the replay of a successful deploy. Before, replay failed the deploy with `ReplayDivergence`. Validators accepted such a block when the failed flag and the cost matched, both before and after [decision 36](decision-register.md#decision-36).*
@@ -1696,8 +1696,8 @@ The paths of the rows are relative to `rholang/src/rust/interpreter/`, except th
 | Receive | `reduce.rs:1470` | `eval_receive` calls `reified_consume`. |
 | `new` | `reduce.rs:1775` | `eval_new` draws every name and calls `reified_new`. In the context of a native space, the hook moves the plain binders into the space (`plan_allocation`, `new_in_spaces`). In the context of a user agent, it runs the translation T_new (P8 step 4). |
 | H4 | `reduce.rs:1783` | `unbundle_receive` calls `reject_query_source` before its bundle check. |
-| Detached runtime | `reduce.rs:8327-8328` | `DebruijnInterpreter::new` starts without a use context and with a detached runtime. |
-| Hook module | `reduce.rs:8833-8834` | `reified/reducer_hooks.rs` is the child module `reified_hooks`. |
+| Detached runtime | `reduce.rs:8357-8358` | `DebruijnInterpreter::new` starts without a use context and with a detached runtime. |
+| Hook module | `reduce.rs:8889-8890` | `reified/reducer_hooks.rs` is the child module `reified_hooks`. |
 | Scheduler module | None | Retired by [decision 90](decision-register.md#decision-90): `reified/schedule.rs` and the scheduler are gone, and a space job runs inline in the task of its caller. |
 | Space intents | None | Retired by [decision 90](decision-register.md#decision-90), with the scheduler. |
 | Footprint and execution | None | Retired by [decision 90](decision-register.md#decision-90). Rigged replay orders the jobs of a space by the rigged log ([CA2](#ca2-rigged-replay-order)). |
@@ -1835,7 +1835,7 @@ Each read of a config record also requires that its `spaceId` is the space id of
 
 **Seals.** Each stored record carries a seal, the field `seal` of `ListParWithRandom` and of `TaggedContinuation`.
 `ca-canary` reads the seal of a stored record for its payer (`spaces/record.rs:17-20`).
-The reducer takes the seal of an operation from `stored_seal`, and the seal of a continuation from `continuation_seal` (`reduce.rs:1812-1838`).
+The reducer takes the seal of an operation from `stored_seal`, and the seal of a continuation from `continuation_seal` (`reduce.rs:1812-1841`).
 Table N2.4 gives the seal of each record.
 
 *Table N2.4. The seals of the records.*
@@ -2151,7 +2151,7 @@ Its COMM removes a non-persistent head record, as the host COMM does.
 `RE-STORE` then stages a produce of the same record bytes with the outcome Store, right after the fire (`Cx::restore`).
 So the record keeps its identity, its envelope and its order, and it stays the head.
 The re-store keeps the seal of the record, and it bumps no counter.
-Its row charges as `produce_peeks` restores a datum, under `membrane::settling` (`spaces/generic.rs:1856-1864`, `reified/charges.rs:77-82`).
+Its row charges as `produce_peeks` restores a datum, under `membrane::settling` (`spaces/generic.rs:1856-1864`, `reified/charges.rs:80-85`).
 
 *Changed by the base change to `ca-canary` ([decision 157](decision-register.md#decision-157)): the re-store charges as the host restore of a peeked datum. Before, it registered the cost authority of the record (`Introduction::for_record`).*
 A peek of a persistent record removes nothing, so it stages no re-store.
@@ -2197,7 +2197,7 @@ The host reducer repeats such a pair forever with its re-produce. So the agent r
 The pair then stops only when the phlo of the deploy runs out, as on the baseline host.
 
 A re-issued persistent element keeps its record, so every round repeats its identity ([decision 43](decision-register.md#decision-43)).
-Each own row of the element after its first fire charges as a host re-issue of a persistent record, under `membrane::settling` (`reified/charges.rs:71-76`).
+Each own row of the element after its first fire charges as a host re-issue of a persistent record, under `membrane::settling` (`reified/charges.rs:74-79`).
 A divergent pair repeats one COMM identity too, and the counter bump of each round charges as a host operation.
 
 *Changed by the base change to `ca-canary` ([decision 157](decision-register.md#decision-157)): a re-issued row charges as the host re-issue. Before, the introduction of the element was charged once in each deploy, so each later round of a divergent pair paid only its counter bump.*
@@ -2601,7 +2601,7 @@ A later commit under that order would fail with `ParentOrderReused`.
 The job awaits between its first lock and its commit only to take the stripes of phase B ([decision 94](decision-register.md#decision-94)), and matching is synchronous.
 
 **The evaluation scope.** `inj` calls `begin_root_evaluation` before it opens its dispatch scope (`reduce.rs:649-653`).
-A call inside no dispatch scope is a root evaluation, and it calls `begin_evaluation_scope` (`reified/reducer_hooks.rs:309-315`, `reified/runtime.rs:90-98`).
+A call inside no dispatch scope is a root evaluation, and it calls `begin_evaluation_scope` (`reified/reducer_hooks.rs:309-315`, `reified/runtime.rs:91-99`).
 The interpreter entry `inj_attempt` reaches the reducer through `inj` (`interpreter.rs:227`).
 
 *Changed by the base change to `ca-canary` ([decision 153](decision-register.md#decision-153)): `inj` calls the hooks of the root evaluation. Before, `inj` ran through `inj_with_observation`, and the entries `inj_attempt` and `inj_attempt_with_native_phlo` reached the reducer through it.*
@@ -2616,13 +2616,13 @@ The rules are QF-8 and QF-9 of the [specification](specification.md#42-temp).
 
 *Changed by the base change to `ca-canary` ([decision 159](decision-register.md#decision-159)): the sweep removes data rows only, and `end_root_evaluation` runs it. Before, the sweep removed every row of each volatile channel, the join records included, and `inj_with_observation` ran it ([decision 90](decision-register.md#decision-90)).*
 
-**Search charges.** A space job runs in the scope of the search charger of its environment (`reified/runtime.rs:322-332`).
+**Search charges.** A space job runs in the scope of the search charger of its environment (`reified/runtime.rs:327-338`).
 So each search of its transactions charges as a host search of `ChargingRSpace`, and each produce or consume row charges as one host operation ([CA4](#ca4-cost-mapping)).
 [Decision 96](decision-register.md#decision-96) deleted the Rocq model `AgentReadCoverage.v` of the retired scan meter `ScanMeter`.
 
 *Changed by the base change to `ca-canary` ([decision 157](decision-register.md#decision-157)): a search of a space job charges as a host search. Before, [decision 89](decision-register.md#decision-89) had retired the host-work meter `ScanMeter`, because the old base removed its host-work metering (DR-131). A space job metered only its COMMs and its stored bytes, through the observer calls of its host operation.*
 
-**The runtime of a reducer.** `ReifiedRuntime` (`reified/runtime.rs:71-75`) has two modes (`reified/runtime.rs:43-49`). The host mode runs space jobs.
+**The runtime of a reducer.** `ReifiedRuntime` (`reified/runtime.rs:72-76`) has two modes (`reified/runtime.rs:44-50`). The host mode runs space jobs.
 
 *Table N6.1. The modes of the runtime.*
 
@@ -2631,7 +2631,7 @@ So each search of its transactions charges as a host search of `ChargingRSpace`,
 | `Host` | `for_host`, in `create_runtime` before `create_rho_env` | runs one space job over the handle of the play, replay, or reporting space of the runtime |
 | `Detached` | `unavailable`, in `DebruijnInterpreter::new` | fails with `RuntimeUnavailable` |
 
-Every space entry point checks the runtime first (`ensure_available` and `space_env`, `reified/runtime.rs:170-180`, `226-237`).
+Every space entry point checks the runtime first (`ensure_available` and `space_env`, `reified/runtime.rs:171-181`, `227-238`).
 `run_op`, `create_space`, and `read_config` check it first, so a failing check charges nothing.
 Play, rigged replay, and reporting run the same space entry over their own space, so replay reproduces play (headline `host_runtime_runs_spaces`, `SpaceRefs.v:1540`).
 [Decision 46](decision-register.md#decision-46) made both modes reject a space deploy before any space work.
@@ -3511,10 +3511,10 @@ A join waiter parks with version 2 of the continuation envelope, with one [join 
 A slot holds the order of the waiter in the collection of its position and the index of its bind.
 It also holds the lane policy of a priority-queue bind.
 The bind indices are a permutation of the binds.
-So `restore_bind_order` puts the results of a fire, which follow the group order, back into the bind order of the receive (`spaces/record.rs:1371-1397`).
+So `restore_bind_order` puts the results of a fire, which follow the group order, back into the bind order of the receive (`spaces/record.rs:1382-1408`).
 
 A waiter with one bind keeps the version 1 record, and the decoders of each version reject the other version.
-After the commit, the outcome decodes the envelope of a fired join record once and moves its parts out of the record (`spaces/record.rs:1330-1365`, `spaces/generic.rs:2944-2960`).
+After the commit, the outcome decodes the envelope of a fired join record once and moves its parts out of the record (`spaces/record.rs:1341-1376`, `spaces/generic.rs:2944-2960`).
 
 *Changed by the base change to `ca-canary` ([decision 157](decision-register.md#decision-157)): no charge of the engine prepays the unwrap. Before, the text stated that the engine prepaid the unwrap of a fired join record at staging.*
 
@@ -3526,7 +3526,7 @@ After the commit, the outcome decodes the envelope of a fired join record once a
 
 [Decision 90](decision-register.md#decision-90) retired the legacy charges of Option P, and [decision 89](decision-register.md#decision-89) retired the reservations of the engine.
 Each produce or consume row that the engine stages now charges as one host operation, and `FIRE_ROUND_CAP` bounds each transaction ([I-21](decision-register.md#i-21), [CA4](#ca4-cost-mapping)).
-Table N12.9 gives the class of each staged row, which selects the host form of its charge (`RowClass`, `reified/charges.rs:62-83`).
+Table N12.9 gives the class of each staged row, which selects the host form of its charge (`RowClass`, `reified/charges.rs:65-86`).
 
 *Table N12.9. The charge classes of the rows of the join engine.*
 
@@ -4082,7 +4082,7 @@ Table N16.2 lists the functions of the seam and their callers.
 | `CommitCapture::store(index, channel, record, persistent)` | The store of a record by the plan (`spaces/generic.rs:1767-1781`) | It notes the store of a record at its staged index. |
 | `CommitCapture::restart()` | `Plan::restart` (`spaces/generic.rs:1059-1075`) | It forgets the noted stores, because the plan stages its operation again. |
 | `CommitCapture::effect(receipt)` | The finish of the transaction, after the commit (`spaces/generic.rs:3556-3558`) | It gives the effect of the committed transaction, or `None`. The receipt tells what each noted row did. |
-| `CommitEffect::publish()` | `ReifiedRuntime::run_op`, in play only (`reified/runtime.rs:256-259`) | The kind applies the effect outside the host. |
+| `CommitEffect::publish()` | `ReifiedRuntime::run_op`, in play only (`reified/runtime.rs:257-260`) | The kind applies the effect outside the host. |
 | `CommitEffect::same(other)` | The equality of two outcomes (`spaces/agent.rs:474-476`) | It is true when `other` is an effect of the same type with an equal value. |
 
 *Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): only the store of a record notes it. Before, a plan also noted the datum of a fire, because a fire whose row deviated could store its datum (decision 124).*
@@ -4122,7 +4122,7 @@ So a failed deploy, a dry run and the play of a block that consensus does not ke
 The File I/O processes of `ca-canary` follow the same rule for their external writes: nothing undoes a write after a rejection or an orphaned block.
 A mirror write gives no reply to the program, so nothing is recorded, as with a print.
 
-Rigged replay and reporting derive the effect of each commit, and the runtime never publishes it (`reified/runtime.rs:256-259`).
+Rigged replay and reporting derive the effect of each commit, and the runtime never publishes it (`reified/runtime.rs:257-260`).
 An effect is a derived value outside consensus, and a replay repeats no external write of its play, as for the non-deterministic processes of `ca-canary`.
 So the mirror of a node holds only the writes of the deploys that the node plays.
 The test `a_commit_publishes_once_in_play_and_never_in_rigged_replay` checks both modes with a capture of a test kind (`rholang/tests/reified_query_kind_plugin.rs:1574`).
@@ -4187,8 +4187,8 @@ Figure N16.4 shows a call in play and in replay.
 
 #### N16.5 The node and the docker environment
 
-The node installs the services of each space kind with one call in `setup.rs` (`node/src/rust/runtime/setup.rs:983`, [decision 109](decision-register.md#decision-109)), and the VectorDB kind installs its services (`vectordb_services.rs:464-473`).
-A node with a validator key installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:453`).
+The node installs the services of each space kind with one call in `setup.rs` (`node/src/rust/runtime/setup.rs:985`, [decision 109](decision-register.md#decision-109)), and the VectorDB kind installs its services (`vectordb_services.rs:464-473`).
+A node with a validator key installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:465`).
 The base chooses its external services by the validator key in the same way (`ExternalServices::for_node_type`, `external_services.rs:69-81`).
 The writer is the only task of the mirror, and `node_services()` spawns it when the environment names a valid endpoint.
 Decision 114 retired the reconciler with its spawn, and the module line of `mirror_reconciler.rs` is commented out with its reason.
@@ -4226,7 +4226,7 @@ The registry is node bookkeeping, not consensus state, and Table N17.1 lists how
 | The claim of a channel of a seq space | A program job, after its commit | `SeqClaims` (`spaces/ephemeral.rs:281`) |
 
 A root evaluation is a call of the reducer that runs outside every dispatch scope (`begin_root_evaluation`, `reified/reducer_hooks.rs:309`).
-`begin_evaluation_scope` (`reified/runtime.rs:90`) clears the registry at the start of each root evaluation.
+`begin_evaluation_scope` (`reified/runtime.rs:91`) clears the registry at the start of each root evaluation.
 A nested call neither clears the registry nor sweeps it.
 [Decision 90](decision-register.md#decision-90) retired the scheduling windows, and a mutex guards the registry (`VolatileRegistry`).
 
@@ -4236,7 +4236,7 @@ The reducer sweeps the registry at the end of each root evaluation (`end_root_ev
 `inj` calls it after the drain (`reduce.rs:679-680`).
 So the sweep runs after every task of the evaluation, in play, in rigged replay, and in reporting.
 
-`sweep_volatile` (`reified/runtime.rs:154`) takes the volatile channels of the registry.
+`sweep_volatile` (`reified/runtime.rs:155`) takes the volatile channels of the registry.
 It removes their data rows from the hot store through `SpaceTxnHost::sweep_volatile` ([S5.4](#s54-sweep)), as the sweep of `ca-canary` does ([decision 159](decision-register.md#decision-159)).
 Their waiting continuations and join entries stay in the trie as dead entries, which no name reaches.
 With no volatile channel, it does nothing, so ordinary execution does not change.
@@ -4256,8 +4256,8 @@ The entry points check the registry before any job, so the check costs nothing b
 
 | Entry point | Code | Error |
 |---|---|---|
-| A send or a receive on a channel of an ended space | `check_live` (`reified/runtime.rs:125`), called by `check_route_live` (`reified/reducer_hooks.rs:591`) | `DanglingName` for a name, and `DanglingHandle` for every other id |
-| A `use` block on an ended space | `check_live_space` (`reified/runtime.rs:111`), called by `eval_use` (`reified/reducer_hooks.rs:388`) | `DanglingHandle` |
+| A send or a receive on a channel of an ended space | `check_live` (`reified/runtime.rs:126`), called by `check_route_live` (`reified/reducer_hooks.rs:591`) | `DanglingName` for a name, and `DanglingHandle` for every other id |
+| A `use` block on an ended space | `check_live_space` (`reified/runtime.rs:112`), called by `eval_use` (`reified/reducer_hooks.rs:388`) | `DanglingHandle` |
 | A `new x : s` on an ended space | `check_live_space`, called by `allocate_in_spaces` (`reified/reducer_hooks.rs:1203`) before any job | `DanglingHandle` |
 | `getSpaceAgent` on an ended space | `reified/system_processes.rs:423` | The typed reply `DanglingHandle` |
 
@@ -4605,7 +4605,7 @@ Table N21.2 lists these rows.
 | Derived config entries | `Discipline::config_entries` (`spaces/generic.rs:775-777`) | The derived entries of the `config` reply of a space | The handle method `config` adds them to the entries of its reply, and the stored config record does not change (`reified/handle.rs:702-731`). |
 | [Kind prelude](glossary.md#kind-prelude) | The module `spaces/kind.rs` (`spaces/kind.rs:38-64`) | One import | The module exports the names that the declaration of a kind uses. It names no built-in store and no built-in discipline. |
 
-The node checks the registry once at its start, before it opens a store (`node/src/rust/runtime/setup.rs:339-341`).
+The node checks the registry once at its start, before it opens a store (`node/src/rust/runtime/setup.rs:350-352`).
 `check_space_kinds` names each broken entry, and a broken registry stops the start (`spaces/families.rs:701`, `706-797`).
 The check refuses six faults:
 
@@ -4848,7 +4848,7 @@ The terms below hold in CA2 and in CA3, and [CA3.2](#ca32-definitions) adds the 
   A position is used when a committed replay row of a space job consumed it.
   Host operations use no position.
 - The replay data is the table `replay_data` of the base.
-  `rig` binds each COMM of the log to its IO events, and a fire removes the bindings of its COMM (`rspace++/src/rspace/replay_rspace.rs:416-421` and `rspace++/src/rspace/replay_rspace.rs:1113-1142`).
+  `rig` binds each COMM of the log to its IO events, and a fire removes the bindings of its COMM (`rspace++/src/rspace/replay_rspace.rs:416-421` and `rspace++/src/rspace/replay_rspace.rs:1113-1146`).
   So the replay data holds the COMMs that replay has not fired yet.
 
 **Phlo and meters.**
@@ -4858,7 +4858,7 @@ The terms below hold in CA2 and in CA3, and [CA3.2](#ca32-definitions) adds the 
 - A deploy runs out of phlo when a charge of its cost manager fails with `OutOfPhlogistonsError` (fact F19 of [CA3.4](#ca34-facts)).
 - The legacy meter charges the search work of each operation in play, inline.
   Legacy replay charges no search inline, and it prices the searches of play from the log after the evaluation.
-- The v6 meter makes searches free, so it neither charges them nor walks them (`casper/src/rust/v6/executor.rs:256-267`).
+- The v6 meter makes searches free, so it neither charges them nor walks them (`casper/src/rust/v6/executor.rs:259-270`).
 - The search walk is that walk of legacy replay over the log of play (`search_work`, `rspace++/src/rspace/replay_rspace.rs:447-485`).
   The walk notes of an IO event are the values that the walk reads for it (`rspace++/src/rspace/search_charge.rs:183-205`).
   They are the channel and the data sizes of a produce, or the receive of a consume.
@@ -4955,7 +4955,7 @@ Rules R0, R6 and R7 are the only changes of the events of play, and [CA2.8](#ca2
   Lemma L2 ([CA3.7](#ca37-lemma-l2-coverage)) proves the order that this gives.
 - **R5 Admission.** Rigged replay stages a fire only when the recorded row of its trigger holds that COMM (`Cx::excludes`, `rholang/src/rust/interpreter/spaces/generic.rs:1348-1373`).
   A plan whose fire is excluded stores or parks instead (`rholang/src/rust/interpreter/spaces/generic.rs:48-61`).
-  Rigged replay never refuses a COMM for funding (`play_meter`, `rholang/src/rust/interpreter/reified/charges.rs:249-254`).
+  Rigged replay never refuses a COMM for funding (`play_meter`, `rholang/src/rust/interpreter/reified/charges.rs:252-257`).
 - **R6 Failure trace, as [decision 158](decision-register.md#decision-158) revises it.** A job whose staging raises an error after CHECK-READY commits the operations that it staged before the error, as play staged them.
   Then it raises the error.
   - A job that staged nothing stores its first row with no COMM: its declared operation, or else its anchor (`stage_first_stored`, `rholang/src/rust/interpreter/spaces/generic.rs:3501-3521`).
@@ -5222,11 +5222,11 @@ Steps 3 and 4 run in rigged replay only.
 5. The plan stages the transaction, with rule R0 for its first operation. In rigged replay, each stage call takes its row (ROW).
 6. Rules R6 and R7 decide what the transaction commits (`hold_staging`). In play under the v6 meter, the job holds the needs of the staged COMMs.
 7. The commit applies the operations of the transaction in order (`commit_staged`, `rspace++/src/rspace/space_store_handle.rs:3794-3917`). An operation is a produce or a consume, with the COMM that it triggered. For each operation $`i`$:
-   1. Step 7.1 runs its nesting checks and charges its issue. Operation 0 skips both, because step 1 made them (`HostCharges::issue`, `rholang/src/rust/interpreter/reified/charges.rs:202-218`).
+   1. Step 7.1 runs its nesting checks and charges its issue. Operation 0 skips both, because step 1 made them (`HostCharges::issue`, `rholang/src/rust/interpreter/reified/charges.rs:205-221`).
    2. Step 7.2 logs its event. In rigged replay, it uses its IO row through COMMIT-ROW and records its walk notes.
    3. Step 7.3 charges its search work in play through the charger, when searches are not free ([CA4](#ca4-cost-mapping)).
    4. Step 7.4 applies its COMM or its store. In rigged replay, it uses its COMM row through COMMIT-ROW.
-   5. Step 7.5 charges its result (`HostCharges::result`, `rholang/src/rust/interpreter/reified/charges.rs:220-234`).
+   5. Step 7.5 charges its result (`HostCharges::result`, `rholang/src/rust/interpreter/reified/charges.rs:223-237`).
 
 Step 7 keeps the order of one host operation of `ca-canary`.
 That order is the issue charge, the log of the event, the search charge, the effect and the result charge.
@@ -5235,7 +5235,7 @@ Rigged replay follows it without the search charge (`rspace++/src/rspace/replay_
 The rigged modes give no search work to the commit, because legacy replay prices the searches of play from the log after the evaluation (`rspace++/src/rspace/space_store_handle.rs:2331-2343`).
 
 A parked job wakes into its step, and the step runs the whole job again from step 1 (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:1293`).
-Step 1 charges nothing the second time, because `JobCharges::charge_first` keeps the first charge of the job (`rholang/src/rust/interpreter/reified/charges.rs:128-144`).
+Step 1 charges nothing the second time, because `JobCharges::charge_first` keeps the first charge of the job (`rholang/src/rust/interpreter/reified/charges.rs:131-147`).
 Step 2 repeats its checks, which read only the config and the input.
 Rigged replay stages each job once, in its passing attempt.
 No meter refuses a hold in replay, and the restage of R-A runs in play only (`rholang/src/rust/interpreter/spaces/generic.rs:1039-1051`).
@@ -5255,10 +5255,10 @@ The commit then decides as follows (`rspace++/src/rspace/space_store_handle.rs:3
   That row applies no store and no fire, and it charges no result.
   Then the job keeps a cut ticket, and the commit fails with `RecordCut`.
 - The issue of operation $`k`$ is charged with the class of its row.
-  A row past the classes of the plan is a host row (`rholang/src/rust/interpreter/reified/charges.rs:181-183`).
-  For $`k = 0`$ the issue reuses the charge of step 1 and charges nothing more (`rholang/src/rust/interpreter/reified/charges.rs:185-198`).
+  A row past the classes of the plan is a host row (`rholang/src/rust/interpreter/reified/charges.rs:184-186`).
+  For $`k = 0`$ the issue reuses the charge of step 1 and charges nothing more (`rholang/src/rust/interpreter/reified/charges.rs:188-201`).
 - An issue charge that fails keeps its error, so the job fails with `OutOfPhlogistonsError` at that charge.
-- A cut job dispatches nothing, and its job ends with no error (`rholang/src/rust/interpreter/reified/runtime.rs:317-332`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:1282-1285`).
+- A cut job dispatches nothing, and its job ends with no error (`rholang/src/rust/interpreter/reified/runtime.rs:318-338`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:1282-1285`).
 
 Here is an example of a record that ends at a COMM row on an honest log.
 Play logged the event of a counter take, and then it ran out of phlo at its search charge.
@@ -5304,7 +5304,7 @@ Figure CA2.1 shows the steps of a job in play and in rigged replay, with the par
 A parked job is not a task.
 Its ticket holds a waker, and the waker holds the step that runs the job again.
 
-- At step 3, `run_job` maps `NotReady` to `JobEnd::NotReady` (`rholang/src/rust/interpreter/reified/runtime.rs:317-332`).
+- At step 3, `run_job` maps `NotReady` to `JobEnd::NotReady` (`rholang/src/rust/interpreter/reified/runtime.rs:318-338`).
   The hook then parks the step of the job (`park_space_step`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:1301-1335`).
 - The step runs the whole job again with the same environment (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:1293`).
   The job keeps the charge of its first row, so step 1 charges nothing more.
@@ -5316,7 +5316,7 @@ Its ticket holds a waker, and the waker holds the step that runs the job again.
   A waker runs before its committing task ends, so the drain never misses a woken step.
 - When the drain finds no handle, no commit can follow.
   `check_replay_data` then reports each parked, woken, dormant or cut ticket as `UnusedCommEvent` (base edit E4).
-  Casper accepts `UnusedCommEvent` only for a failed deploy (`casper/src/rust/rholang/replay_runtime.rs:854-892`).
+  Casper accepts `UnusedCommEvent` only for a failed deploy (`casper/src/rust/rholang/replay_runtime.rs:958-996`).
 - Without E4, a proposer could drop the whole record of a space operation from a successful deploy.
   Rigged replay would leave the job dormant and accept the block.
   A host operation cannot vanish that way, because host replay runs it whatever the log holds.
@@ -5362,7 +5362,7 @@ Six edits of `ca-canary` files carry the order state.
 | E2 | `rspace++/src/rspace/replay_rspace.rs:82`, and the constructors at `rspace++/src/rspace/replay_rspace.rs:592` and `rspace++/src/rspace/replay_rspace.rs:626` | A field `order` that holds the order state behind a `RwLock` | The order state lives next to the rigged log, and `Clone` shares it |
 | E3 | `rig`, `rspace++/src/rspace/replay_rspace.rs:437-440` | `rig` builds the order state again | A pooled runtime starts each deploy with a clean order state |
 | E4 | `check_replay_data`, `rspace++/src/rspace/replay_rspace.rs:489-501` | The leftover tickets join the report of `UnusedCommEvent` | A proposer cannot drop the record of a space job from a successful deploy |
-| E5 | `rspace++/src/rspace/reporting_rspace.rs:116` | The field `replay_rspace` becomes `pub(crate)` | The reporting host delegates to its replay space |
+| E5 | `rspace++/src/rspace/reporting_rspace.rs:145` | The field `replay_rspace` becomes `pub(crate)` | The reporting host delegates to its replay space |
 | E6 | `rspace++/src/rspace/rspace.rs:43` | The module line of `space_play` | The play host of spaces compiles |
 
 The diff against `4ae48140c` is this, with three lines of context:
@@ -5553,11 +5553,11 @@ Several statements of the plan outline need a condition or a correction, and [CA
 - **Out of phlo inline.** Replay runs out of phlo inline when a charge of its evaluation fails, before the search walk.
 - **Verdict and cost.** The verdict of an evaluation is failed when its result holds an error, and successful otherwise.
   Its cost is the cost that its `EvaluateResult` reports.
-  Casper compares both with the values of play (`casper/src/rust/rholang/replay_runtime.rs:536-549`).
+  Casper compares both with the values of play (`casper/src/rust/rholang/replay_runtime.rs:622-635`).
 - **Accepted.** Casper accepts the replay of a deploy when three conditions hold.
   Its walk raises no `SearchMismatch`.
   Its verdict and its cost equal those of play.
-  The check `check_replay_data_with_fix` returns no failure (`casper/src/rust/rholang/replay_runtime.rs:854-892`).
+  The check `check_replay_data_with_fix` returns no failure (`casper/src/rust/rholang/replay_runtime.rs:958-996`).
 
 #### CA3.3 Premises
 
@@ -5574,7 +5574,7 @@ The proofs rest on these premises.
 | P7 | A job outside a re-issue chain re-offers or restores a record with the source of that chain only after a member of the chain stored the record. A member that stores the record ends the chain | `rholang/src/rust/interpreter/spaces/anchor.rs:115-130`, and the head driver at `rholang/src/rust/interpreter/spaces/generic.rs:48-61` |
 | P8 | Under the legacy meter, the search walk prices each IO event of the log with the amount of the search charge of play for that event, whether play deducted it or not | [CA4](#ca4-cost-mapping), [decision 157](decision-register.md#decision-157), and `rspace++/src/rspace/search_charge.rs:220-275` |
 | P9 | The evaluation of one deploy runs finitely many jobs and reductions, and each attempt of a job ends | Each reduction and each first row charges phlo, the phlo limit is finite, and the fire rounds of a plan are capped (`rholang/src/rust/interpreter/spaces/generic.rs:70-71`) |
-| P10 | Under the v6 meter, the cost of an evaluation, and whether it runs out of phlo, depend only on the multiset of its charges with their firings. More or larger positive charges never avoid running out of phlo, and the host row of an operation charges at least as much as a re-issued or restored row of it | The gated path of the cost manager (`rholang/src/rust/interpreter/accounting/mod.rs:130-148`), and the v6 membrane of the base |
+| P10 | Under the v6 meter, the cost of an evaluation, and whether it runs out of phlo, depend only on the multiset of its charges with their firings. More or larger positive charges never avoid running out of phlo, and the host row of an operation charges at least as much as a re-issued or restored row of it | The gated path of the cost manager (`rholang/src/rust/interpreter/accounting/mod.rs:140-157`), and the v6 membrane of the base |
 | P11 | No host event names a channel of a lock-key set, except a handle channel $`H(\mathit{sid})`$ after the creation of its space commits | A program cannot forge a `GPrivate` id (`rholang/src/rust/interpreter/spaces/namespace.rs:3-4`). The program learns the handle from the outcome of the creation (`rholang/src/rust/interpreter/spaces/generic.rs:4128-4138`). The [storage channel](glossary.md#storage-channel) entry routes the KINDs H and C as default-space objects |
 | P12 | When a charge of play fails: (a) ROW finds no row for an operation that a job stages after the end of its record. (b) Each late job whose record does not start with its anchor commits in replay once its CHECK-READY passes, and that commit uses exactly the positions of its record. (c) A late job $`U`$ that commits in replay before an early job $`T`$ with $`T \rightsquigarrow^{+} U`$ changes no readable state of a channel of $`F(T)`$ | Lemma L5.2 limits the record of a late job to stored rows. For a late job whose record starts with its anchor, the proof of L6.1 shows the claims of (b) and (c). The scenarios `oop` and `fail` of the TLA+ module meet (a). The model has no late job, so (b) and (c) have no case there. The tests of [CA3.15](#ca315-lemma-l9-verdict-agreement) meet P12. [CA3.18](#ca318-corrected-statements-and-open-points) gives the logs that could break it |
 | P13 | A space job or a host operation starts only inside a send or a receive of the reducer, after that reduction charged phlo, or in the dispatch of a space job after its commit | `eval_send` and `eval_receive` charge first (`rholang/src/rust/interpreter/reduce.rs:1349` and `rholang/src/rust/interpreter/reduce.rs:1399`), and F26 |
@@ -5591,7 +5591,7 @@ Each fact holds by the code that it cites.
 | F4 | A stripe is a mutex chosen by the hash of a channel. A call takes its stripes sorted and without repeats | `rspace++/src/rspace/striped_locks.rs:14-29`, `rspace++/src/rspace/striped_locks.rs:39-47` |
 | F5 | A collection transaction locks $`C(\mathit{sid})`$, $`S(\mathit{sid})`$, $`S(\mathit{sid},k)`$ and $`D(\mathit{sid},k)`$, and every job of a space locks $`C(\mathit{sid})`$. Only the creation locks $`H(\mathit{sid})`$. A join stays in one space, and the id of a storage channel holds the id of its space | `rholang/src/rust/interpreter/spaces/generic.rs:9-19`, `rholang/src/rust/interpreter/spaces/generic.rs:3028-3035`, `rholang/src/rust/interpreter/spaces/generic.rs:4128-4138`, `rholang/src/rust/interpreter/spaces/generic.rs:3573-3607`, `rholang/src/rust/interpreter/spaces/namespace.rs:6-19` |
 | F6 | The bag, set and VectorDB disciplines use no counter, and the declared first operations of their plans name only the data channel | `rholang/src/rust/interpreter/spaces/disciplines/bag.rs:40`, `rholang/src/rust/interpreter/spaces/disciplines/set.rs:83`, `rholang/src/rust/interpreter/spaces/disciplines/vectordb.rs:242`, `rholang/src/rust/interpreter/spaces/disciplines/scan.rs:174-204` |
-| F7 | The event log only grows: each event goes to its end | `rspace++/src/rspace/rspace/trace_log.rs:110-133` |
+| F7 | The event log only grows: each event goes to its end | `rspace++/src/rspace/rspace/trace_log.rs:111-132` |
 | F8 | Each change of the readable state that a commit applies is covered by an event of the same commit that names the changed channel | `rspace++/src/rspace/space_store_handle.rs:2018-2100` |
 | F9 | BUILD indexes every position, and it gives each COMM the trigger of `walk.comm` | `rspace++/src/rspace/replay_rspace/space_replay.rs:166-230` |
 | F10 | CHECK-READY runs after phase B, before any staging, over the keys of the coverage. A job that is not ready returns before it stages, and its transaction drops | `rspace++/src/rspace/space_store_handle.rs:4195-4234`, `rholang/src/rust/interpreter/spaces/generic.rs:3234-3236` |
@@ -5603,18 +5603,18 @@ Each fact holds by the code that it cites.
 | F16 | The wakers run after the stripes drop, also after a failed commit. Each waker spawns its step into the deferred-dispatch scope and pushes its handle | `rspace++/src/rspace/space_store_handle.rs:3952-3959`, `rspace++/src/rspace/space_store_handle.rs:4343-4368`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:1301-1335` |
 | F17 | `inj` awaits the handles of its scope until none is left. An error cancels no other task, and the result aggregates all errors | `rholang/src/rust/interpreter/reduce.rs:640-681` |
 | F18 | The aggregation gives `UserAbortError` precedence over `OutOfPhlogistonsError`, and both precedence over the other errors | `rholang/src/rust/interpreter/reduce.rs:333-370` |
-| F19 | Outside a gated record, a charge fails when the phlo left is below 0 before it or after its deduction. A negative amount goes to the credits. So the deducted charges are exactly the charges up to the first failing one | `rholang/src/rust/interpreter/accounting/mod.rs:87-121` |
+| F19 | Outside a gated record, a charge fails when the phlo left is below 0 before it or after its deduction. A negative amount goes to the credits. So the deducted charges are exactly the charges up to the first failing one | `rholang/src/rust/interpreter/accounting/mod.rs:88-131` |
 | F20 | A successful evaluation reports its net cost: the sum of its deducted charges less its credits. The value is an `i64`, so `saturating_sub` gives no floor at 0. `handle_error` reports the parsing cost, the limit, or the net cost by the class of the error | `rholang/src/rust/interpreter/interpreter.rs:239-243`, `rholang/src/rust/interpreter/interpreter.rs:261-267`, `rholang/src/rust/interpreter/accounting/costs.rs:14-17`, `rholang/src/rust/interpreter/interpreter.rs:269-347`, `rholang/src/rust/interpreter/interpreter.rs:350-362` |
-| F21 | Casper walks the log of play when `pays_for_search` holds and searches are not free. A missing note fails with `SearchMismatch`. `charge_search` clamps a sum above the limit to out of phlo at the limit | `casper/src/rust/rholang/replay_runtime.rs:477-552`, `rholang/src/rust/interpreter/interpreter.rs:33-68` |
-| F22 | `check_replay_data_with_fix` accepts `UnusedCommEvent` only for a failed evaluation, and then it rigs an empty log | `casper/src/rust/rholang/replay_runtime.rs:854-892`, `rspace++/src/rspace/replay_rspace.rs:487-505` |
+| F21 | Casper walks the log of play when `pays_for_search` holds and searches are not free. A missing note fails with `SearchMismatch`. `charge_search` clamps a sum above the limit to out of phlo at the limit | `casper/src/rust/rholang/replay_runtime.rs:563-638`, `rholang/src/rust/interpreter/interpreter.rs:33-68` |
+| F22 | `check_replay_data_with_fix` accepts `UnusedCommEvent` only for a failed evaluation, and then it rigs an empty log | `casper/src/rust/rholang/replay_runtime.rs:958-996`, `rspace++/src/rspace/replay_rspace.rs:487-505` |
 | F23 | Play charges the issue, logs the event, charges the search, applies the effect and charges the result, in that order | `rspace++/src/rspace/rspace/space_play.rs:148-182`, `rspace++/src/rspace/rspace/space_play.rs:218-265` |
-| F24 | Step 1 charges the first row before CHECK-READY, once for each job. The commit uses that charge for the first row, and it charges the issue of each other operation with the class of its row | `rholang/src/rust/interpreter/spaces/generic.rs:3042-3067`, `rholang/src/rust/interpreter/spaces/generic.rs:2487-2503`, `rholang/src/rust/interpreter/reified/charges.rs:128-144`, `rholang/src/rust/interpreter/reified/charges.rs:181-218` |
+| F24 | Step 1 charges the first row before CHECK-READY, once for each job. The commit uses that charge for the first row, and it charges the issue of each other operation with the class of its row | `rholang/src/rust/interpreter/spaces/generic.rs:3042-3067`, `rholang/src/rust/interpreter/spaces/generic.rs:2487-2503`, `rholang/src/rust/interpreter/reified/charges.rs:131-147`, `rholang/src/rust/interpreter/reified/charges.rs:184-221` |
 | F25 | A failed charge of a space job surfaces as `OutOfPhlogistonsError`. Another space error surfaces as `ReduceError` or as `BugFoundError` | `rholang/src/rust/interpreter/spaces/errors.rs:310-338`, `rholang/src/rust/interpreter/errors.rs:391-418` |
-| F26 | `RecordCut` ends a job with no error and no dispatch. A job dispatches its outcome only after a commit that returned its receipts, so a failed charge of the commit stops the dispatch. An error of the staging before the commit fails the job | `rholang/src/rust/interpreter/reified/runtime.rs:317-332`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:1265-1299` |
-| F27 | Rigged replay stages each job once: no meter refuses a hold, and the restage of R-A runs in play only | `rholang/src/rust/interpreter/spaces/generic.rs:1039-1051`, `rholang/src/rust/interpreter/reified/charges.rs:249-254`, `rholang/src/rust/interpreter/spaces/generic.rs:3286-3302` |
+| F26 | `RecordCut` ends a job with no error and no dispatch. A job dispatches its outcome only after a commit that returned its receipts, so a failed charge of the commit stops the dispatch. An error of the staging before the commit fails the job | `rholang/src/rust/interpreter/reified/runtime.rs:318-338`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:1265-1299` |
+| F27 | Rigged replay stages each job once: no meter refuses a hold, and the restage of R-A runs in play only | `rholang/src/rust/interpreter/spaces/generic.rs:1039-1051`, `rholang/src/rust/interpreter/reified/charges.rs:252-257`, `rholang/src/rust/interpreter/spaces/generic.rs:3286-3302` |
 | F28 | In rigged replay, a plan stages a fire only when the recorded row of its trigger holds that COMM, and an excluded fire becomes a store or a park. A counter take stages its fire without that test | `rholang/src/rust/interpreter/spaces/generic.rs:1348-1373`, `rholang/src/rust/interpreter/spaces/generic.rs:48-61`, `rholang/src/rust/interpreter/spaces/counter.rs:220-240` |
 | F29 | In rigged replay, the anchor parks on a stored row and fires on a matched row. A stored leading anchor makes the cursor `Free`, and a record that starts with the anchor stages it first | `rholang/src/rust/interpreter/spaces/anchor.rs:340-395`, `rspace++/src/rspace/space_store_handle.rs:4302-4334`, `rholang/src/rust/interpreter/spaces/generic.rs:3252-3257` |
-| F30 | A record end inside `hold_staging` is an error of the job before any commit, not a cut | `rholang/src/rust/interpreter/spaces/generic.rs:3407-3414`, `rholang/src/rust/interpreter/reified/runtime.rs:317-332` |
+| F30 | A record end inside `hold_staging` is an error of the job before any commit, not a cut | `rholang/src/rust/interpreter/spaces/generic.rs:3407-3414`, `rholang/src/rust/interpreter/reified/runtime.rs:318-338` |
 | F31 | The rigged modes give no search work to the commit, so replay makes no search charge inline | `rspace++/src/rspace/space_store_handle.rs:2331-2343` |
 
 #### CA3.5 How the lemmas depend on each other
@@ -6228,7 +6228,7 @@ On an honest log with $`H`$ for its commits, a job $`J`$ makes at most $`2 + g_J
 5. Only the passing attempt stages, because CHECK-READY runs before any staging (F10), and rigged replay does not stage again (F27).
 6. P9 bounds the jobs, so the tasks are finite.
    When no task is left, no commit can follow, so no waker runs, and the drain finds no handle and ends.
-   Casper then runs `check_replay_data` (`casper/src/rust/rholang/replay_runtime.rs:854-892`). ∎
+   Casper then runs `check_replay_data` (`casper/src/rust/rholang/replay_runtime.rs:958-996`). ∎
 
 **Model check.**
 `Termination` holds by three checked facts and the fairness of `Spec`.
@@ -6267,10 +6267,10 @@ The cases follow the kinds of charge.
 3. The issue of operation $`i \ge 1`$ of an early job $`T`$.
    Play deducted it, so play logged operation $`i`$, or this charge is $`c^{*}`$ and play logged nothing of $`i`$ (F23).
    By L5.1, the replay commit of $`T`$ charges the issue of $`i`$, in step 7.1 or in the cut rule (F15).
-   - The class of a staged row depends on its operation and on the fires of the earlier operations of the transaction (`rholang/src/rust/interpreter/reified/charges.rs:62-83`).
+   - The class of a staged row depends on its operation and on the fires of the earlier operations of the transaction (`rholang/src/rust/interpreter/reified/charges.rs:65-86`).
      Both agree with play (L5, P3), so a staged row charges with the class of play.
-   - A row past the classes of the plan charges as a host row (`rholang/src/rust/interpreter/reified/charges.rs:181-183`).
-     Under the legacy meter a host row charges at least the amount of each class (`rholang/src/rust/interpreter/reified/charges.rs:307-369`).
+   - A row past the classes of the plan charges as a host row (`rholang/src/rust/interpreter/reified/charges.rs:184-186`).
+     Under the legacy meter a host row charges at least the amount of each class (`rholang/src/rust/interpreter/reified/charges.rs:367-429`).
      A re-issued row skips its issue, and a restored row charges the same amount as a host row.
      Under the v6 meter, P10 gives the same comparison.
 4. The result of operation $`i`$ of an early job $`T`$.
@@ -6389,7 +6389,7 @@ Under the v6 meter no walk runs, but the same race reports the net cost for `Use
 1. A deploy evaluates `@"x"!(true + 1)` in one branch, and it runs search-heavy work in another.
    Its charges without searches fit the limit, and its searches pass it.
 2. In play, the search charges pass $`\Lambda`$, so play reports out of phlo at $`\Lambda`$ (F18).
-3. In replay, no charge fails inline, and the only error is `OperatorNotDefined` (`rholang/src/rust/interpreter/reduce.rs:2862-2865`).
+3. In replay, no charge fails inline, and the only error is `OperatorNotDefined` (`rholang/src/rust/interpreter/reduce.rs:2892-2895`).
 4. No walk runs, and replay reports failure at the parsing cost, so Casper raises `ReplayCostMismatch` for every schedule.
 
 Both counterexamples come from base code of `ca-canary`, and ruling B8 keeps the metering of the base, so this design does not change them.
@@ -6448,7 +6448,7 @@ L6 gives every space position used and no ticket left.
 A COMM of the log is the fire of a space job or of a host operation of play.
 A space COMM position is used by its fire, which removes the bindings of the COMM (F12).
 
-Replay runs every host operation of play (L6.2), and host replay fires each host COMM of play and removes its bindings (P2, `rspace++/src/rspace/replay_rspace.rs:1113-1142`).
+Replay runs every host operation of play (L6.2), and host replay fires each host COMM of play and removes its bindings (P2, `rspace++/src/rspace/replay_rspace.rs:1113-1146`).
 So the replay data is empty.
 L9 gives the verdict and the cost of play, so Casper accepts the replay. ∎
 
@@ -6610,16 +6610,16 @@ The [glossary](glossary.md) defines the general terms, for example [phlo](glossa
 | [Space transaction](glossary.md#space-transaction) | The staged operations of one space job that commit together under the locks of their channels |
 | Space job | The work of one space operation: its first-row charge, its readiness check, its plan, its staging and its commit (`run_plan`, `rholang/src/rust/interpreter/spaces/generic.rs:3217`) |
 | Row | One produce or one consume that a space transaction commits. A COMM row is the fire that a row triggers, and it charges as the result of that row |
-| Row class | The host form in which a row charges (`RowClass`, `rholang/src/rust/interpreter/reified/charges.rs:65-83`). `Host` is a plain host operation. `Reissue` charges as `reissue_produce` or `reissue_consume`, and `Restore` charges as `produce_peeks` restores a datum |
+| Row class | The host form in which a row charges (`RowClass`, `rholang/src/rust/interpreter/reified/charges.rs:68-86`). `Host` is a plain host operation. `Reissue` charges as `reissue_produce` or `reissue_consume`, and `Restore` charges as `produce_peeks` restores a datum |
 | Schedule charge | A charge of the cost schedule for the evaluation of a term, for example `send_eval_cost` (`rholang/src/rust/interpreter/accounting/costs.rs:362`) |
-| Issue charge | The storage charge of `produce_issue` or `consume_issue`, which a host operation makes with `charge_reserving` before it logs its event (`rholang/src/rust/interpreter/storage/charging_rspace.rs:526`, `533`) |
+| Issue charge | The storage charge of `produce_issue` or `consume_issue`, which a host operation makes with `charge_reserving` before it logs its event (`rholang/src/rust/interpreter/storage/charging_rspace.rs:538`, `545`) |
 | Search charge | `search_cost` of the search work of an operation (`rholang/src/rust/interpreter/accounting/costs.rs:119`), charged in the scope of `search_charge::charged` (`rspace++/src/rspace/search_charge.rs:145`) |
 | Result charge | The charges after the operation applied: `handle_result` in the legacy mode, and `left_in_space_match` or the `None` arms of the rule under `LeftInSpace` |
-| `LeftInSpace` | The storage rule of `ca-canary` that books the payer of each record that a deploy leaves in the space (`rholang/src/rust/interpreter/accounting/storage_rule.rs:8`). The v6 executor turns it on for each deploy (`casper/src/rust/v6/executor.rs:262`) |
+| `LeftInSpace` | The storage rule of `ca-canary` that books the payer of each record that a deploy leaves in the space (`rholang/src/rust/interpreter/accounting/storage_rule.rs:8`). The v6 executor turns it on for each deploy (`casper/src/rust/v6/executor.rs:265`) |
 | Legacy mode | The storage rule of a cost manager without a `LeftInSpace` book. `handle_result` then refunds the storage of what a COMM removes |
-| v6 meter | The `MembraneMeter` of the v6 executor. It holds the needs of each COMM against the limit of each wallet, and it never releases a hold (`rholang/src/rust/interpreter/accounting/membrane.rs:95-118`) |
-| Firing | The bound of one fired body under the v6 meter (`membrane::firing`, `rholang/src/rust/interpreter/accounting/membrane.rs:232`). A produce or a consume inside a firing runs later, as a deferred operation of the firing (`Firing::defer`, `rholang/src/rust/interpreter/accounting/membrane.rs:203`) |
-| Settling | The scope `membrane::settling` (`rholang/src/rust/interpreter/accounting/membrane.rs:258`). In it, a gated charge does not count as an unbounded charge, and its amount does not change (`rholang/src/rust/interpreter/accounting/mod.rs:139-141`) |
+| v6 meter | The `MembraneMeter` of the v6 executor. It holds the needs of each COMM against the limit of each wallet, and it never releases a hold (`rholang/src/rust/interpreter/accounting/membrane.rs:131-154`) |
+| Firing | The bound of one fired body under the v6 meter (`membrane::firing`, `rholang/src/rust/interpreter/accounting/membrane.rs:268`). A produce or a consume inside a firing runs later, as a deferred operation of the firing (`Firing::defer`, `rholang/src/rust/interpreter/accounting/membrane.rs:239`) |
+| Settling | The scope `membrane::settling` (`rholang/src/rust/interpreter/accounting/membrane.rs:294`). In it, a gated charge does not count as an unbounded charge, and its amount does not change (`rholang/src/rust/interpreter/accounting/mod.rs:149-151`) |
 | Space syntax | A `use` block, a space annotation `new x : s`, the params of a send, the query of a receive bind, `EFree` or `EParams` ([decision 112](decision-register.md#decision-112)) |
 | Ordinary deploy | A [deploy](glossary.md#deploy) that names no Reified URN and whose terms hold no space syntax ([decision 161](decision-register.md#decision-161)) |
 
@@ -6655,7 +6655,7 @@ For a term $`t`$ that runs one space operation, the phlo of its evaluation is it
 Each summand is a charge that `ca-canary` makes for a host operation, through the same function.
 So the phlo of a space operation equals the phlo of its rows as host operations, and the check C5.1 tests this equality.
 The issue charge of the first row of a job counts once, although the job charges it before its commit.
-Under the v6 executor, searches are free, so $`\sigma(r) = 0`$ for each row (`casper/src/rust/v6/executor.rs:264`).
+Under the v6 executor, searches are free, so $`\sigma(r) = 0`$ for each row (`casper/src/rust/v6/executor.rs:267`).
 
 A host send of `ca-canary` first charges its schedule charges in `eval_send` (`rholang/src/rust/interpreter/reduce.rs:1349`).
 Its produce then charges in five steps.
@@ -6750,10 +6750,10 @@ The code of each step is the following:
 
 - **Routing.** The hooks of base edit E9 run after the schedule charges of the term (`rholang/src/rust/interpreter/reduce.rs:1349`, `1399`). A route to the default space reaches `produce` or `consume` of the base. Without a use-context, the hook passes the arguments of the base unchanged (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:583`, `749-756`).
 - **Deferral.** `space_op_from` charges the first row and defers the job under a firing (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:1243-1263`). `produce_inner` and `consume_inner` defer a host operation at the same point (`rholang/src/rust/interpreter/reduce.rs:792-815`, `910-942`).
-- **Job.** `run_job` runs the job in the scope of the search charger (`rholang/src/rust/interpreter/reified/runtime.rs:322-332`). `charge_first_row` is CHARGE-FIRST, and `prepare_collection_op` calls it (`rholang/src/rust/interpreter/spaces/generic.rs:2487-2503`, `3055`).
+- **Job.** `run_job` runs the job in the scope of the search charger (`rholang/src/rust/interpreter/reified/runtime.rs:327-338`). `charge_first_row` is CHARGE-FIRST, and `prepare_collection_op` calls it (`rholang/src/rust/interpreter/spaces/generic.rs:2487-2503`, `3055`).
 - **Plan.** `run_plan` runs CHECK-READY, the readiness check of [CA2.6](#ca26-the-steps-of-a-job). Then it stages, holds and sets the charges (`rholang/src/rust/interpreter/spaces/generic.rs:3236`, `3287`, `3397-3443` and `3335`).
 - **Commit.** The commit computes the search works only when `prices_searches` holds (`rspace++/src/rspace/space_store_handle.rs:3842-3857`). The play host runs steps 1 to 5 for each row (`rspace++/src/rspace/rspace/space_play.rs:151-182`, `222-265`).
-- **Charges.** `HostCharges::issue` is ISSUE, and `HostCharges::result` is RESULT (`rholang/src/rust/interpreter/reified/charges.rs:202-234`). Both run in settling for the classes `Reissue` and `Restore` (`settle_if`, `rholang/src/rust/interpreter/reified/charges.rs:300-305`).
+- **Charges.** `HostCharges::issue` is ISSUE, and `HostCharges::result` is RESULT (`rholang/src/rust/interpreter/reified/charges.rs:205-237`). Both run in settling for the classes `Reissue` and `Restore` (`settle_if`, `rholang/src/rust/interpreter/reified/charges.rs:360-365`).
 
 ![A sequence diagram with seven participants: the reducer, ChargingRSpace, RSpace and the cost manager with the v6 meter, all host code of ca-canary, then the space job, the commit of a space transaction and HostCharges, which are Reified code. The first section shows the host produce of ca-canary: the reducer charges send_eval_cost and the substitution, ChargingRSpace runs step 1, the nesting check and the issue charge unless precharged, RSpace runs step 2, the log of the event, step 3, the search charge, and step 4, the store or the COMM, and ChargingRSpace runs step 5, handle_result or left_in_space_match. The second section shows one space operation: the same schedule charges, the routing to a space, a note that under a firing the hook charges the first row and defers the job, the first-row charge of the job, the readiness check and the staging with a guard-only search, the v6 hold of the sum of the needs of all COMMs of the transaction, and a group in which a refused hold excludes the last program fire and stages again or stores the anchor alone. The commit then runs inside the search charger, walks the store only when prices_searches holds, and charges each row with the same steps 1 to 5 through HostCharges. A note says that a row that issues a stored record again charges under settling. The third section shows replay: play_meter gives no meter, so no hold is refused, HostCharges and handle_result hold each recorded COMM, and legacy replay prices the search of each row from the log of play. A legend gives the colors of host code, Reified rholang code and the Reified substrate, and the arrows for a call or charge, an effect on the store or the log, a read or return, and a refused hold.](diagrams/63-space-operation-charges.svg)
 
@@ -6781,7 +6781,7 @@ When they fit, both forms end with the amount $`h_w + N_w(T)`$ held for each wal
 *Proof.*
 Take an index $`j`$, and suppose that the host holds of $`c_1`$ to $`c_{j-1}`$ fit.
 Then the meter holds $`h_w + \sum_{i<j} n_w(c_i)`$ for each wallet $`w`$.
-The host hold of $`c_j`$ then needs three conditions (`rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:97-117`, `rholang/src/rust/interpreter/accounting/membrane.rs:95-118`).
+The host hold of $`c_j`$ then needs three conditions (`rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:283-304`, `rholang/src/rust/interpreter/accounting/membrane.rs:131-154`).
 The seal records of $`c_j`$ decode, and each wallet of its needs decodes.
 Each such wallet $`w`$ meets this bound:
 
@@ -6790,7 +6790,7 @@ h_w + \sum_{i < j} n_w(c_i) + n_w(c_j) \;\le\; \ell_w .
 ```
 
 *Decoding.*
-A COMM whose seal records do not decode refuses its host hold and the joint hold (`rholang/src/rust/interpreter/reified/charges.rs:261-288`).
+A COMM whose seal records do not decode refuses its host hold and the joint hold (`rholang/src/rust/interpreter/reified/charges.rs:264-293`).
 The joint hold tests the wallets of the needs of $`c_1`$ to $`c_k`$, and these are the wallets that the host holds test.
 So a failure to decode refuses the joint hold if and only if it refuses a host hold.
 
@@ -6830,24 +6830,25 @@ A function of `ca-canary` that a rule calls keeps its code, and base edits E7 an
 ##### C1.1 One charging code path
 
 1. **Rule.** Each produce or consume row of a space transaction charges as one host operation. It calls the functions of `ChargingRSpace` for that operation, in their order. A COMM row is the result of the row that triggered it.
-2. **Seam.** The commit of the substrate calls `issue` before a row logs its event, and `result` after the row applied (`SpaceOpCharges`, `rspace++/src/rspace/space_store_handle.rs:473-490`). `HostCharges` implements the two calls in `rholang` (`rholang/src/rust/interpreter/reified/charges.rs:202-234`). `ca-canary` has no seam to reuse, so the trait lives in a new module of the substrate.
-3. **Issue.** `issue_charges` runs the nesting checks and the issue charge of the host operation (`rholang/src/rust/interpreter/reified/charges.rs:309-369`). It skips the issue where `ChargingRSpace` skips it (`rholang/src/rust/interpreter/storage/charging_rspace.rs:103-111`, `168-178` and `211-215`). These cases are a precharged operation, a datum that `LeftInSpace` restores, and a re-issue in the legacy mode. The row class `Reissue` takes the place of the test `is_reissue` of `ChargingRSpace`.
-4. **Result.** `result_charges` calls `handle_result` in the legacy mode and `left_in_space_match` under `LeftInSpace` (`rholang/src/rust/interpreter/reified/charges.rs:373-447`). A row without a COMM takes the `None` arms of `ChargingRSpace`, with `with_rule` and `refund`. So the replay hold, the COMM ledger, the refunds, the copies and the storage of the events come from the code of a host row.
+2. **Seam.** The commit of the substrate calls `issue` before a row logs its event, and `result` after the row applied (`SpaceOpCharges`, `rspace++/src/rspace/space_store_handle.rs:473-490`). `HostCharges` implements the two calls in `rholang` (`rholang/src/rust/interpreter/reified/charges.rs:205-237`). `ca-canary` has no seam to reuse, so the trait lives in a new module of the substrate.
+3. **Issue.** `issue_charges` runs the nesting checks and the issue charge of the host operation (`rholang/src/rust/interpreter/reified/charges.rs:369-429`). It skips the issue where `ChargingRSpace` skips it (`rholang/src/rust/interpreter/storage/charging_rspace.rs:103-111`, `168-178` and `211-215`). These cases are a precharged operation, a datum that `LeftInSpace` restores, and a re-issue in the legacy mode. The row class `Reissue` takes the place of the test `is_reissue` of `ChargingRSpace`.
+4. **Result.** `result_charges` calls `handle_result` in the legacy mode and `left_in_space_match` under `LeftInSpace` (`rholang/src/rust/interpreter/reified/charges.rs:433-510`). A row without a COMM takes the `None` arms of `ChargingRSpace`, with `with_rule` and `refund`. So the replay hold, the COMM ledger, the refunds, the copies and the storage of the events come from the code of a host row.
 5. **Trigger identity.** A consume trigger takes its identity from `consume_id_bytes`, and a produce trigger takes the random state of its datum, as in `ChargingRSpace` (`rholang/src/rust/interpreter/storage/charging_rspace.rs:113`, `217`). Base edit E7 makes the six private items visible, and no code moves.
-6. **Re-issue rows.** A row that issues a stored record again charges in the host form of that re-issue, in settling (`settle_if`, `rholang/src/rust/interpreter/reified/charges.rs:300-305`). `first_class` gives the class of the first own row of a job (`rholang/src/rust/interpreter/spaces/generic.rs:2470-2479`). A persistent produce, a consume or a join issued again charges as `reissue_produce` and `reissue_consume` charge (`rholang/src/rust/interpreter/reduce.rs:780-790`, `896-908`). A produce that is not persistent charges as `produce_peeks` restores a datum, in the settled scope of `restore_scope` (`rholang/src/rust/interpreter/reduce.rs:1149-1170`, `259-261`). Settling only skips a count of unbounded charges, so the amounts stay the amounts of the host.
-7. **First row.** The first row of a job charges its issue before the readiness check (`charge_first_row`, `rholang/src/rust/interpreter/spaces/generic.rs:2487-2503`). The commit then skips the issue of that row once (`first_row`, `rholang/src/rust/interpreter/reified/charges.rs:188-198`). A job that parks keeps this charge, so it charges nothing more when it resumes. When no commit used the charge, the job issues its operation again under `membrane::precharged`, as a deferred host operation does (`rholang/src/rust/interpreter/reified/charges.rs:163-165`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:1398-1404`).
+6. **Re-issue rows.** A row that issues a stored record again charges in the host form of that re-issue, in settling (`settle_if`, `rholang/src/rust/interpreter/reified/charges.rs:360-365`). `first_class` gives the class of the first own row of a job (`rholang/src/rust/interpreter/spaces/generic.rs:2470-2479`). A persistent produce, a consume or a join issued again charges as `reissue_produce` and `reissue_consume` charge (`rholang/src/rust/interpreter/reduce.rs:780-790`, `896-908`). A produce that is not persistent charges as `produce_peeks` restores a datum, in the settled scope of `restore_scope` (`rholang/src/rust/interpreter/reduce.rs:1149-1170`, `259-261`). Settling only skips a count of unbounded charges, so the amounts stay the amounts of the host.
+7. **First row.** The first row of a job charges its issue before the readiness check (`charge_first_row`, `rholang/src/rust/interpreter/spaces/generic.rs:2487-2503`). The commit then skips the issue of that row once (`first_row`, `rholang/src/rust/interpreter/reified/charges.rs:191-201`). A job that parks keeps this charge, so it charges nothing more when it resumes. When no commit used the charge, the job issues its operation again under `membrane::precharged`, as a deferred host operation does (`rholang/src/rust/interpreter/reified/charges.rs:166-168`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:1398-1404`).
 8. **Payers.** The payers follow `handle_result`. The trigger of a row pays under `seal::current()`, and each stored record pays under its own seal.
 9. **Nesting.** `wrap_datum` pushes the envelope as a sibling `Par` before the payload, so the envelope adds no nesting depth (`rholang/src/rust/interpreter/spaces/record.rs:270-279`). So the nesting check of a space row reads the depth of the payload, as the check of a host send does (`rholang/src/rust/interpreter/nesting.rs:12`). The test `space_set_discipline_deep_term_is_a_member` stores a payload of `MAX_NESTING_DEPTH` levels, and a payload one level deeper fails with `NestingLimitExceeded` (`rholang/tests/reified_set.rs:2179`). The base test `a_value_passes_up_to_the_nesting_limit_and_not_beyond_it` checks the same limit for a host value (`rholang/tests/nesting_limit_spec.rs:154`). The plan stated that the envelope adds depth, and the code shows that it adds none.
-10. **Schedule charges of the new terms.** The values of params and queries charge their substitution, as the data of a send does (`evaluated_value`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:494-497`). `EFree` and `EParams` charge `collection_eval_cost`, the entry of the collection terms (`rholang/src/rust/interpreter/reduce.rs:3422`, `3441-3443`). A `use` block takes no entry of its own (`eval_use`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:379-396`). Its space reference charges its substitution, as the channel of a send does (`space_ref`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:475-490`).
+10. **Schedule charges of the new terms.** The values of params and queries charge their substitution, as the data of a send does (`evaluated_value`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:494-497`). `EFree` and `EParams` charge `collection_eval_cost`, the entry of the collection terms (`rholang/src/rust/interpreter/reduce.rs:3452`, `3471-3473`). A `use` block takes no entry of its own (`eval_use`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:379-396`). Its space reference charges its substitution, as the channel of a send does (`space_ref`, `rholang/src/rust/interpreter/reified/reducer_hooks.rs:475-490`).
 
 ##### C1.2 Meter holds
 
 1. **Rule.** In play under the v6 meter, the commit holds the needs of all COMMs of a transaction in one hold, all or nothing. A refused hold applies rule R7 of [decision 156](decision-register.md#decision-156).
-2. **Search.** The search of a space tests only the guard, with `guard_holds` (`rholang/src/rust/interpreter/spaces/matching.rs:56`, `68`). `Matcher::check_commit` of `ca-canary` tests the guard and then calls `seal::admits_comm`, which holds the needs of the COMM in play (`rholang/src/rust/interpreter/matcher/match.rs:97-100`, `rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:147-163`). No code releases a hold, and the planner can drop a fire and stage again. So a hold in the search could outlive its fire, and the space search takes no hold. Base edit E8 makes `guard_holds` visible.
-3. **Needs.** `hold_comms` computes the needs of each staged COMM as `seal::holds_comm` computes them, with `comm_records`, `firing_owners` and `MembraneMeter::comm_needs` (`rholang/src/rust/interpreter/reified/charges.rs:261-288`, `rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:97-117`). It sums the needs for each wallet, and one call of `MembraneMeter::hold` holds the sums (`rholang/src/rust/interpreter/accounting/membrane.rs:95-118`). A COMM whose seal records do not decode refuses the hold, and so does a sum that overflows. Base edit E8 makes `comm_records` visible.
-4. **Sites.** The plan of a job holds after its staging and before `set_charges` (`hold_staging`, `rholang/src/rust/interpreter/spaces/generic.rs:3397-3443`). On a refused hold, the plan excludes the last program fire and stages again. With no program fire left, it stores the anchor alone (`rholang/src/rust/interpreter/spaces/generic.rs:3434-3440`). An allocation job holds at the same point, and on a refused hold it stores its anchor alone (`rholang/src/rust/interpreter/spaces/generic.rs:3955-3965`).
-5. **Replay.** `play_meter` gives no meter in replay, so replay never refuses a hold (`rholang/src/rust/interpreter/reified/charges.rs:252-254`). `handle_result` and `left_in_space_match` hold each recorded COMM with `hold_replayed_comm`, as for a host COMM (`rholang/src/rust/interpreter/storage/charging_rspace.rs:440`, `605`).
-6. **Proof.** Lemma CA4.1 shows that a joint hold that fits holds what the host holds of each COMM hold.
+2. **Search.** The search of a space tests only the guard, with `guard_holds` (`rholang/src/rust/interpreter/spaces/matching.rs:56`, `68`). `Matcher::check_commit` of `ca-canary` tests the guard and then calls `seal::admits_comm`, which holds the needs of the COMM in play (`rholang/src/rust/interpreter/matcher/match.rs:97-100`, `rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:318-335`). No code releases a hold, and the planner can drop a fire and stage again. So a hold in the search could outlive its fire, and the space search takes no hold. Base edit E8 makes `guard_holds` visible.
+3. **Needs.** `hold_comms` computes the needs of each staged COMM as `seal::holds_comm` computes them, with `comm_records`, `firing_owners` and `MembraneMeter::comm_needs` (`rholang/src/rust/interpreter/reified/charges.rs:264-293`, `rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:283-304`). It sums the needs for each wallet, and one call of `MembraneMeter::hold` holds the sums (`rholang/src/rust/interpreter/accounting/membrane.rs:131-154`). A COMM whose seal records do not decode refuses the hold, and so does a sum that overflows. Base edit E8 makes `comm_records` visible.
+4. **Owners.** A parked waiter holds the body of the program inside an envelope. So the owners come from the body, as the bound of the firing does (`rholang/src/rust/interpreter/reified/charges.rs:301-310`, `rholang/src/rust/interpreter/spaces/record.rs:1334-1339`).
+5. **Sites.** The plan of a job holds after its staging and before `set_charges` (`hold_staging`, `rholang/src/rust/interpreter/spaces/generic.rs:3397-3443`). On a refused hold, the plan excludes the last program fire and stages again. With no program fire left, it stores the anchor alone (`rholang/src/rust/interpreter/spaces/generic.rs:3434-3440`). An allocation job holds at the same point, and on a refused hold it stores its anchor alone (`rholang/src/rust/interpreter/spaces/generic.rs:3955-3965`).
+6. **Replay.** `play_meter` gives no meter in replay, so replay never refuses a hold (`rholang/src/rust/interpreter/reified/charges.rs:255-257`). `handle_result` and `left_in_space_match` hold each recorded COMM with `hold_replayed_comm`, as for a host COMM (`rholang/src/rust/interpreter/storage/charging_rspace.rs:455`, `617`). That function reads the owners of the envelope. So `hold_replayed_body` first holds the needs that only the body shows (`rholang/src/rust/interpreter/reified/charges.rs:316-348`), and replay holds what play held.
+7. **Proof.** Lemma CA4.1 shows that a joint hold that fits holds what the host holds of each COMM hold.
 
 ##### C1.3 Envelopes
 
@@ -6870,11 +6871,11 @@ A function of `ca-canary` that a rule calls keeps its code, and base edits E7 an
 ##### C1.5 Search charge
 
 1. **Rule.** A space operation pays the search charge of its host operations (ruling B5 of [decision 157](decision-register.md#decision-157)). Legacy replay computes the search costs again from the log of play, and the space rows are in that log.
-2. **Play.** When `prices_searches` holds, the commit computes the works with `search_charge::walk_work` over the store before the transaction (`rspace++/src/rspace/rspace/space_play.rs:91-111`, `rspace++/src/rspace/space_store_handle.rs:3842-3857`). `prices_searches` is true when searches are not free (`rholang/src/rust/interpreter/reified/charges.rs:238`).
+2. **Play.** When `prices_searches` holds, the commit computes the works with `search_charge::walk_work` over the store before the transaction (`rspace++/src/rspace/rspace/space_play.rs:91-111`, `rspace++/src/rspace/space_store_handle.rs:3842-3857`). `prices_searches` is true when searches are not free (`rholang/src/rust/interpreter/reified/charges.rs:241`).
 3. **Charge.** The play host charges the work of each row after the row logs its event (`charge_searches`, `rspace++/src/rspace/rspace/space_play.rs:140-146`, called at `165` and `234`). It passes `search_charging_required` of `RSpace`, as `RSpace` does for a host row (`rspace++/src/rspace/rspace/ops_consume.rs:79`). So a search charge that runs out of phlo leaves its event in the log of play, and legacy replay prices that event too.
-4. **Replay.** The rigged replay computes no work in its commit (`rspace++/src/rspace/space_store_handle.rs:2329-2343`). Legacy replay prices the searches from the log of play when the deploy pays for its search and searches are not free (`casper/src/rust/rholang/replay_runtime.rs:500-517`, `rholang/src/rust/interpreter/interpreter.rs:38-42`). The replay host records the walk notes of each event that it commits, as `ReplayRSpace` records them for a host row (`rspace++/src/rspace/replay_rspace/space_replay.rs:738`, `748`).
+4. **Replay.** The rigged replay computes no work in its commit (`rspace++/src/rspace/space_store_handle.rs:2329-2343`). Legacy replay prices the searches from the log of play when the deploy pays for its search and searches are not free (`casper/src/rust/rholang/replay_runtime.rs:586-603`, `rholang/src/rust/interpreter/interpreter.rs:38-42`). The replay host records the walk notes of each event that it commits, as `ReplayRSpace` records them for a host row (`rspace++/src/rspace/replay_rspace/space_replay.rs:738`, `748`).
 5. **Agreement.** The two walks agree on the channels of a transaction, because the transaction locks them and its events are contiguous on them ([lemma L1](#ca36-lemma-l1-contiguity)).
-6. **v6.** Under the v6 executor, searches are free (`casper/src/rust/v6/executor.rs:264`, `337`). The charger then charges nothing, and the commit computes no work, as for host operations.
+6. **v6.** Under the v6 executor, searches are free (`casper/src/rust/v6/executor.rs:267`, `340`). The charger then charges nothing, and the commit computes no work, as for host operations.
 
 ##### C1.6 Failures
 
@@ -6887,14 +6888,14 @@ A function of `ca-canary` that a rule calls keeps its code, and base edits E7 an
 ##### C1.7 Recorded processes
 
 1. **Rule.** `embed` and `ann` are non-deterministic system processes, as the GPT-4 process `gpt4` is (`rholang/src/rust/interpreter/system_processes.rs:1660`). Play records their output, and replay produces it again.
-2. **Registration.** `non_deterministic_ops` lists their body refs and the processes of each registered kind whose handler records its reply (`rholang/src/rust/interpreter/system_processes.rs:615-672`, `rholang/src/rust/interpreter/reified/system_processes.rs:242`). The dispatcher reads the set for each process call (`rholang/src/rust/interpreter/dispatch.rs:123`). This is base edit E11.
+2. **Registration.** `non_deterministic_ops` lists their body refs and the processes of each registered kind whose handler records its reply (`rholang/src/rust/interpreter/system_processes.rs:615-672`, `rholang/src/rust/interpreter/reified/system_processes.rs:242`). The dispatcher reads the set for each process call (`rholang/src/rust/interpreter/dispatch.rs:127`). This is base edit E11.
 3. **Replay.** In replay, each process produces `previous_output` on its return channel (`rholang/src/rust/interpreter/reified/system_processes.rs:541-547`, `637`).
 4. **Failures.** A failure of the service is an ordinary output in the form of `io::response::err` (`failure_reply`, `rholang/src/rust/interpreter/reified/system_processes.rs:520-522`). So play records it, and replay produces it again.
 5. **Builds.** The two processes exist only in a build with the feature `chromadb` ([decision 113](decision-register.md#decision-113)).
 
 ##### C1.8 Estimate
 
-1. **Rule.** The v6 executor uses the estimate `DeltaEstimate::of_source(…).bound()` for consensus (`casper/src/rust/v6/executor.rs:809`). So the estimate `delta_sigma` fails closed on the new terms, as it does on `cost_stacks`.
+1. **Rule.** The v6 executor uses the estimate `DeltaEstimate::of_source(…).bound()` for consensus (`casper/src/rust/v6/executor.rs:831`). So the estimate `delta_sigma` fails closed on the new terms, as it does on `cost_stacks`.
 2. **Arms.** `par_bound` and the walker `par` return no bound for `use_blocks` (`rholang/src/rust/interpreter/accounting/delta_sigma.rs:50`, `256`). The same holds for `space_types` in `new_bound`, for `params` in `send_bound` and for `query_spec` in `receive_bound` (`rholang/src/rust/interpreter/accounting/delta_sigma.rs:101-103`, `113` and `124`). `is_private` is false for a channel with a use block (`rholang/src/rust/interpreter/accounting/delta_sigma.rs:143-144`). The wildcard arm of `expr` of `ca-canary` already returns no bound for `EFree` and `EParams` (`rholang/src/rust/interpreter/accounting/delta_sigma.rs:372`). This is base edit E12.
 3. **Effect.** `BoundDemand` then reserves the full phlo limit of such a deploy (`casper/src/rust/v6/gate.rs:290-295`). The bound of an ordinary deploy does not change, because each arm tests a field that is empty in its terms.
 4. **Tests.** `estimate_treats_reified_constructs_as_unmodeled_demand`, `estimate_treats_space_routes_as_non_fresh_channels` and `estimate_has_no_bound_for_params_and_queries` check the arms (`rholang/tests/reified_marker_recognition.rs:1620`, `1658` and `1712`).
@@ -6902,9 +6903,9 @@ A function of `ca-canary` that a rule calls keeps its code, and base edits E7 an
 ##### C1.9 Runtime wiring
 
 1. **Rule.** Each play, replay and reporting runtime gets a space runtime over its own space. The native gate of the old base does not move.
-2. **Construction.** `create_runtime` builds the space runtime with `for_host(rspace.clone(), cost.clone())` (`rholang/src/rust/interpreter/rho_runtime.rs:2002`). Then `create_rho_env` wraps the space in `ChargingRSpace` (`rholang/src/rust/interpreter/rho_runtime.rs:1924`). `for_host` wraps the host in a store handle and an empty book, and it writes nothing (`rholang/src/rust/interpreter/reified/runtime.rs:336-345`).
-3. **Reducer.** `create_rho_env` registers the Reified system processes, and `setup_reducer` gives the reducer the space runtime (`rholang/src/rust/interpreter/rho_runtime.rs:1898`, `1725-1726`). `DebruijnInterpreter::new` gives a reducer the detached runtime `unavailable()` (`rholang/src/rust/interpreter/reduce.rs:8327-8328`).
-4. **Hosts.** `create_runtime` takes a space that implements `SpaceTxnHost` (`rholang/src/rust/interpreter/rho_runtime.rs:1995`). Play and replay call it, and reporting builds its runtime with the replay function (`rholang/src/rust/interpreter/rho_runtime.rs:2082`, `2125`, `casper/src/rust/reporting_casper.rs:396`). So `RSpace`, `ReplayRSpace` and `ReportingRspace` each implement `SpaceTxnHost` (`rspace++/src/rspace/rspace/space_play.rs:269`, `rspace++/src/rspace/replay_rspace/space_replay.rs:1039`, `1080`). Casper needs no change. This is base edit E10.
+2. **Construction.** `create_runtime` builds the space runtime with `for_host(rspace.clone(), cost.clone())` (`rholang/src/rust/interpreter/rho_runtime.rs:2002`). Then `create_rho_env` wraps the space in `ChargingRSpace` (`rholang/src/rust/interpreter/rho_runtime.rs:1924`). `for_host` wraps the host in a store handle and an empty book, and it writes nothing (`rholang/src/rust/interpreter/reified/runtime.rs:342-351`).
+3. **Reducer.** `create_rho_env` registers the Reified system processes, and `setup_reducer` gives the reducer the space runtime (`rholang/src/rust/interpreter/rho_runtime.rs:1898`, `1725-1726`). `DebruijnInterpreter::new` gives a reducer the detached runtime `unavailable()` (`rholang/src/rust/interpreter/reduce.rs:8357-8358`).
+4. **Hosts.** `create_runtime` takes a space that implements `SpaceTxnHost` (`rholang/src/rust/interpreter/rho_runtime.rs:1995`). Play and replay call it, and reporting builds its runtime with the replay function (`rholang/src/rust/interpreter/rho_runtime.rs:2082`, `2125`, `casper/src/rust/reporting_casper.rs:782`). So `RSpace`, `ReplayRSpace` and `ReportingRspace` each implement `SpaceTxnHost` (`rspace++/src/rspace/rspace/space_play.rs:269`, `rspace++/src/rspace/replay_rspace/space_replay.rs:1039`, `1080`). Casper needs no change. This is base edit E10.
 
 #### CA4.4 Items of the old base that do not move (C2)
 
@@ -6976,11 +6977,12 @@ Each production edit also has its argument that an ordinary deploy keeps its byt
 
 #### CA5.1 Method and notation
 
-The register covers the 89 files of `git diff 4ae48140c` on the branch `ca/feature-reified-rspaces`, with the uncommitted work of the checkout.
+The register covers the 89 files of `git diff 3cf8b5eb4` on the branch `ca/feature-reified-rspaces`, without the files that the branch adds.
+Before the merge of [decision 167](decision-register.md#decision-167), the base of the register was `4ae48140c`. The merge adds no base edit.
 They are 65 production files, 12 test files, 2 test support files and 10 documents.
 A new file is not a base edit, so the register does not list it.
 
-The hunks come from `git diff -U0 4ae48140c`, with the blank lines at the ends of each hunk removed.
+The hunks come from `git diff -U0 3cf8b5eb4`, with the blank lines at the ends of each hunk removed.
 The tables use these marks:
 
 - A range of lines is a range of the file on the branch.
@@ -7027,7 +7029,7 @@ This register adds E16 to E25 for the edits that the plan did not list. It keeps
 | E1 | Declaration | `mod space_replay;` in `replay_rspace.rs` | The replay host of spaces updates the private replay state of `ReplayRSpace`, so `check_replay_data` and `walk_work` see space rows as host rows ([CA2](#ca2-rigged-replay-order)) |
 | E2 | Field | The field `order` of `ReplayRSpace`, an `Arc` of a `std::sync::RwLock` of the order state | The order state lives next to the rigged log, and `Clone` shares it. The plan names a `Mutex`, and the branch uses a `RwLock` so that readers share it |
 | E3 | Call | `rig` builds the order state again from the log | A pooled runtime starts each deploy with a clean order state |
-| E4 | Call | `check_replay_data` reports each parked, dormant or cut ticket as `UnusedCommEvent` | Without it, replay accepts a successful deploy whose proposer dropped the record of a space job. Casper already accepts `UnusedCommEvent` for a failed deploy (`casper/src/rust/rholang/replay_runtime.rs:868-869`) |
+| E4 | Call | `check_replay_data` reports each parked, dormant or cut ticket as `UnusedCommEvent` | Without it, replay accepts a successful deploy whose proposer dropped the record of a space job. Casper already accepts `UnusedCommEvent` for a failed deploy (`casper/src/rust/rholang/replay_runtime.rs:972-973`) |
 | E5 | Visibility | `pub(crate)` on the field `replay_rspace` of `ReportingRspace` | The reporting host delegates to its replay space, so block reports replay space operations |
 | E6 | Declaration | `mod space_play;` in `rspace.rs` | The play host applies rows with the store, the event log and the produce counter of `RSpace`, as a host operation does |
 | E7 | Visibility | `pub(crate)` on six items of `charging_rspace.rs` | A row charges through the functions of a host operation, with no copy of the metering code (C1.1) |
@@ -7060,18 +7062,18 @@ A test is listed where one exists.
 
 | Id | Argument | Tests |
 |---|---|---|
-| N1 | **Empty field.** An ordinary term holds each new field empty. An empty field adds no `prost` byte and sets no bincode flag. The sorters add no score node for it, because each score of a new field joins its node as an empty list or as `None` (`models/src/rust/rholang/sorter/par_sort_matcher.rs:194`, `models/src/rust/rholang/sorter/send_sort_matcher.rs:25-28` and `52`, `models/src/rust/rholang/sorter/receive_sort_matcher.rs:40-43` and `63`, `models/src/rust/rholang/sorter/reified_sorter.rs:86`, `models/src/rust/rholang/sorter/new_sort_matcher.rs:68`). So the term keeps its bytes, its sort order and each state root | `a_par_without_cost_terms_encodes_as_before`, `a_receive_bind_without_a_signature_encodes_as_before`, `a_send_without_params_keeps_the_legacy_bytes` and `a_new_without_space_types_keeps_the_legacy_bytes` (`models/src/rust/par_serde.rs:913`, `924`, `1059` and `1164`). `empty_state_hash_should_be_the_same_as_hard_coded_cached_value` checks the hash of `ca-canary` (`casper/tests/util/rholang/runtime_spec.rs:18`). r5 and r7 |
+| N1 | **Empty field.** An ordinary term holds each new field empty. An empty field adds no `prost` byte and sets no bincode flag. The sorters add no score node for it, because each score of a new field joins its node as an empty list or as `None` (`models/src/rust/rholang/sorter/par_sort_matcher.rs:194`, `models/src/rust/rholang/sorter/send_sort_matcher.rs:28-31` and `55`, `models/src/rust/rholang/sorter/receive_sort_matcher.rs:44-47` and `63`, `models/src/rust/rholang/sorter/reified_sorter.rs:86`, `models/src/rust/rholang/sorter/new_sort_matcher.rs:66`). So the term keeps its bytes, its sort order and each state root | `a_par_without_cost_terms_encodes_as_before`, `a_receive_bind_without_a_signature_encodes_as_before`, `a_send_without_params_keeps_the_legacy_bytes` and `a_new_without_space_types_keeps_the_legacy_bytes` (`models/src/rust/par_serde.rs:913`, `924`, `1059` and `1164`). `empty_state_hash_should_be_the_same_as_hard_coded_cached_value` checks the hash of `ca-canary` (`casper/tests/util/rholang/runtime_spec.rs:18`). r5 and r7 |
 | N2 | **Inert arm.** The arm reads a new field or a new variant only. An ordinary term holds the field empty and holds no such variant, so the function returns what the base returns. An empty list spends no step of the match budget, because only `match_function` spends steps (`rholang/src/rust/interpreter/matcher/list_match.rs:77-78`, `186`). The substitution charge reads the encoded length of the term, which N1 keeps (`rholang/src/rust/interpreter/substitute.rs:91-108`) | r6, r8 and r9 |
-| N3 | **Default route.** Each channel of an ordinary deploy routes to the default space (C1.4). The checks of a send route read only Reified ids and the books of ephemeral and seq spaces, so they pass for an ordinary deploy (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:637-648`, `rholang/src/rust/interpreter/reified/system_channels.rs:143-158`, `rholang/src/rust/interpreter/reified/runtime.rs:125-138`). The hook then calls the host function of the base with the same arguments | `reducer_space_routing_ordinary_unchanged` (`rholang/tests/reified_routing.rs:700`), `reducer_space_routing_baseline_job_makes_no_event_and_charges_no_phlo` (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:4216`), r6 and r9 |
+| N3 | **Default route.** Each channel of an ordinary deploy routes to the default space (C1.4). The checks of a send route read only Reified ids and the books of ephemeral and seq spaces, so they pass for an ordinary deploy (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:637-648`, `rholang/src/rust/interpreter/reified/system_channels.rs:143-158`, `rholang/src/rust/interpreter/reified/runtime.rs:126-139`). The hook then calls the host function of the base with the same arguments | `reducer_space_routing_ordinary_unchanged` (`rholang/tests/reified_routing.rs:700`), `reducer_space_routing_baseline_job_makes_no_event_and_charges_no_phlo` (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:4216`), r6 and r9 |
 | N4 | **Visibility only.** The edit widens the visibility of an item, and the item keeps its code | No test is needed, because no code that runs changes |
 | N5 | **Declaration only.** The edit declares a module, re-exports names, or adds a manifest entry that only Reified code or tests use. No base code reads it | No test is needed |
 | N6 | **Empty literal.** The literal names each new field with its empty value. It builds the term of the base, so N1 applies | r7 |
 | N7 | **Empty order state.** The log of an ordinary deploy holds no space job, so its order state holds no ticket. Then `rig` builds an empty state, and `check_replay_data` gives the result of the base: its condition, its first eight leftovers and their count are the values of the base | `replay_order_pooled_replay_starts_clean_after_rig` (`rspace++/tests/reified_space_replay_order.rs:517`), r9 |
-| N8 | **Empty book.** The root evaluation of an ordinary deploy opens and closes an empty book of ephemeral spaces under an empty causal history. The calls reset memory only, the sweep returns at once, and no history wraps a body (`rholang/src/rust/interpreter/reified/runtime.rs:90-98`, `154-157`, `186-200` and `206-211`). They make no event, no charge and no random draw | r6, r8 and r9 |
+| N8 | **Empty book.** The root evaluation of an ordinary deploy opens and closes an empty book of ephemeral spaces under an empty causal history. The calls reset memory only, the sweep returns at once, and no history wraps a body (`rholang/src/rust/interpreter/reified/runtime.rs:91-99`, `155-158`, `187-201` and `207-212`). They make no event, no charge and no random draw | r6, r8 and r9 |
 | N9 | **Disjoint registration.** The new processes have body refs from 200 (`rholang/src/rust/interpreter/reified/system_channels.rs:32`, `35`). The body refs of `ca-canary` are at most 108 in production code and 109 in a test helper (`rholang/src/rust/interpreter/system_processes.rs:490`, `2527`, `2627`, `casper/tests/helper/rho_spec.rs:334`). So each process of the base keeps its entry, its dispatch and its record rule. G2 gives the one change of behavior | `empty_state_hash_should_be_the_same_as_hard_coded_cached_value` (`casper/tests/util/rholang/runtime_spec.rs:18`) shows that the installs of the new processes do not reach the state root |
 | N10 | **Node start.** The edit runs once when the node starts. It reads the static registry of space kinds, or it installs the services that only space operations call. It writes no state, and a deploy without space syntax calls no such service | No test is needed |
 | N11 | **Same parse.** The parser commit `9b98463` gives each program of `00708d18` the abstract syntax tree (AST) of `00708d18`. The designed limit of G3 affects only text that `00708d18` rejects ([decision 154](decision-register.md#decision-154)) | The measurement of decision 154: equal ASTs for 211 normalization programs. The four texts of G3 |
-| N12 | **Memory hash only.** The `Hash` of a term with fixed keys feeds only the shard of the hot store and the stripe of a channel lock (`rspace++/src/rspace/hot_store.rs:59-64`, `rspace++/src/rspace/striped_locks.rs:24-29`). Neither choice reaches a byte, a cost, a verdict or an event. The trie groups its actions in a `BTreeMap` and refuses duplicates, so the root does not depend on their order (`rspace++/src/rspace/history/radix_tree.rs:1280-1297`, `rspace++/src/rspace/history/instances/radix_history.rs:76-81`) | r8 and r9 |
+| N12 | **Memory hash only.** The `Hash` of a term with fixed keys feeds only the shard of the hot store and the stripe of a channel lock (`rspace++/src/rspace/hot_store.rs:59-64`, `rspace++/src/rspace/striped_locks.rs:24-29`). Neither choice reaches a byte, a cost, a verdict or an event. The trie groups its actions in a `BTreeMap` and refuses duplicates, so the root does not depend on their order (`rspace++/src/rspace/history/radix_tree.rs:1422-1439`, `rspace++/src/rspace/history/instances/radix_history.rs:76-81`) | r8 and r9 |
 | N13 | **Test module only.** The hunk is inside a `#[cfg(test)]` module, which no build of the node compiles | No test is needed |
 
 ![A map of the edited base files in packages, colored by edit kind. The top row has the packages rspace++, workspace, models, node, rho-pure-eval, and base tests and documents. A blue column of new Reified modules stands at the right. In rspace++, replay_rspace.rs has E1 to E4 in the color of the order state, reporting_rspace.rs has E5 in the color of visibility, and rspace.rs with E6 and mod.rs with E14 have the grey of a declaration. In models, the protobuf file, build.rs, lib.rs and par_serde.rs have E13, and score_tree.rs and the five sort matchers have E13, both in the color of the data model. utils.rs and implicits.rs have E16, E18 and E19 in the color of a soundness arm, par_to_sexpr.rs has E19 in a test module only, in the green of a struct literal, and rust/mod.rs and sorter/mod.rs have E14 in grey. In node, web_api.rs has E16 and E23 in the color of a soundness arm, and setup.rs has E22 in the red of a node service. In workspace, Cargo.toml, Cargo.lock and fuzz/Cargo.lock have E14 and the mark G3 in grey. In rho-pure-eval, eval.rs has E16 and E24 in the color of a soundness arm. The package of base tests and documents holds a box for 12 test files and 2 test support modules and a box for 10 documents, both amber. The blue column names space_replay.rs, which needs E1 to E4, space_play.rs, which needs E6, charges.rs, which needs E7 and E8, reducer_hooks.rs, which needs E9, E20 and E21, runtime.rs, which needs E10, and reified/system_processes.rs, which needs E11 and has the mark G2. The bottom row shows the rholang crate in four packages. Storage and accounting holds charging_rspace.rs with E7 and seal.rs with E8 in the color of visibility, delta_sigma.rs with E12 and the four shape files kind.rs, process.rs, region.rs and garbage.rs with E16 in the color of a soundness arm, and storage_printer.rs with E19 in green. Reducer and runtime holds reduce.rs with E9, E10, E14, E16, E18 and E20, util/mod.rs with E9, rho_runtime.rs with E10 and the mark G2, dispatch.rs with E20 and contract_call.rs with E21, all in the color of a hook or wiring. It also holds system_processes.rs with E11 in the color of a registration, pretty_printer.rs with E16 and E18 in the color of a soundness arm, typechecker/mod.rs with E13 in the color of the data model, substitute.rs with E18 in the color of a term arm, registry_bootstrap.rs with E19 in green, and interpreter/mod.rs and rholang/Cargo.toml with E14 in grey. Matcher holds match.rs with E8 and E16 in the color of visibility, a box of spatial_matcher.rs, has_locally_free.rs and match_pars.rs with E18 and a box of sub_pars.rs with E18, both in the color of a term arm, and exports.rs with E14 in grey. Compiler holds recognize.rs with E16 in the color of a soundness arm, then normalize.rs with pattern_guard.rs, the normalizers p_input, p_new, p_send and p_send_sync, and receive_binds_sort_matcher.rs, all with E17 in the color of the data model. It also holds the p_contr and p_let normalizers with E19 and the p_if, p_match and p_var_ref normalizers with E19 in test modules only, both in green, and normalizer/processes/mod.rs with E14 in grey. A legend lists the ten edit kinds in their order of precedence with their colors and ids, the amber tests and documents, the blue new modules, and the marks G2 and G3, which name the edits with a ruling of the user or more evidence.](diagrams/64-base-edit-map.svg)
@@ -7091,7 +7093,7 @@ The column "Argument" names the argument of Table CA5.3 and any test of the row.
 | `rspace++/src/rspace/replay_rspace.rs` | 82, 591, 625 | Field | E2 | The field `order` and its value in the two constructors | N7 |
 | `rspace++/src/rspace/replay_rspace.rs` | 437-439 | Call | E3 | `rig` builds the order state again from the log | N7. `replay_order_pooled_replay_starts_clean_after_rig` |
 | `rspace++/src/rspace/replay_rspace.rs` | **488-489**, deletion after 494, 496-497, **500** | Call | E4 | `check_replay_data` adds the leftover tickets to the condition, to the list of leftovers and to their count. The limit of eight leftovers moves after the tickets | N7. r9 |
-| `rspace++/src/rspace/reporting_rspace.rs` | **116** | Visibility | E5 | `pub(crate)` on the field `replay_rspace` | N4 |
+| `rspace++/src/rspace/reporting_rspace.rs` | **145** | Visibility | E5 | `pub(crate)` on the field `replay_rspace` | N4 |
 | `rspace++/src/rspace/rspace.rs` | 43 | Declaration | E6 | `mod space_play;`, the play host of spaces | N5 |
 | `rspace++/src/rspace/mod.rs` | 30 | Declaration | E14 | `pub mod space_store_handle;`, the substrate of spaces | N5 |
 
@@ -7109,13 +7111,13 @@ The column "Argument" names the argument of Table CA5.3 and any test of the row.
 | `models/src/rust/rholang/implicits.rs` | 26 | Struct literal | E19 | `vector_par` names `use_blocks` as empty | N6 |
 | `models/src/rust/rholang/implicits.rs` | 56, 75, 94 | Soundness arm | E16 | `single_expr`, `single_bundle` and `single_unforgeable` find no single term in a term with a use block | N2 |
 | `models/src/rust/rholang/implicits.rs` | 117 | Term arm | E18 | `concatenate_pars` keeps the use blocks of both terms | N2 |
-| `models/src/rust/rholang/sorter/expr_sort_matcher.rs` | 15, 923-925 | Data model | E13 | The sorter cases of `EFree` and `EParams` | N2 |
+| `models/src/rust/rholang/sorter/expr_sort_matcher.rs` | 15, 943-945 | Data model | E13 | The sorter cases of `EFree` and `EParams` | N2 |
 | `models/src/rust/rholang/sorter/mod.rs` | 11 | Declaration | E14 | The new module `reified_sorter` | N5 |
-| `models/src/rust/rholang/sorter/new_sort_matcher.rs` | 4, 49, 58, 68 | Data model | E13 | The sorter case of `New.space_types` | N1 |
+| `models/src/rust/rholang/sorter/new_sort_matcher.rs` | 4, 47, 56, 66 | Data model | E13 | The sorter case of `New.space_types` | N1 |
 | `models/src/rust/rholang/sorter/par_sort_matcher.rs` | **10**, 20, 141-143, 157, 171, 194 | Data model | E13 | The sorter case of `Par.use_blocks` | N1 |
-| `models/src/rust/rholang/sorter/receive_sort_matcher.rs` | 5, 40-43, 55, 63 | Data model | E13 | The sorter case of `ReceiveBind.query_spec` | N1 |
+| `models/src/rust/rholang/sorter/receive_sort_matcher.rs` | 5, 44-47, 55, 63 | Data model | E13 | The sorter case of `ReceiveBind.query_spec` | N1 |
 | `models/src/rust/rholang/sorter/score_tree.rs` | 254-255, 301-304 | Data model | E13 | The scores `EFREE`, `EPARAMS`, `USE_BLOCK`, `SEND_PARAMS`, `QUERY_SPEC` and `SPACE_ANNOTATION`, with the values of decision 155 | N1, because no score node of an ordinary term uses them |
-| `models/src/rust/rholang/sorter/send_sort_matcher.rs` | 4, 25-28, 36, 52 | Data model | E13 | The sorter case of `Send.params` | N1 |
+| `models/src/rust/rholang/sorter/send_sort_matcher.rs` | 4, 28-31, 39, 55 | Data model | E13 | The sorter case of `Send.params` | N1 |
 | `models/src/rust/utils.rs` | 62, 78 | Term arm | E18 | `clone_with_exprs` keeps the use blocks of the term | N2 |
 | `models/src/rust/utils.rs` | 170, 182, 193, 209 | Soundness arm | E16 | `is_empty`, `is_nil`, `single_connective` and `single_bundle` treat a use block as a process | N2 |
 | `models/src/rust/utils.rs` | 233 | Term arm | E18 | `append` keeps the use blocks of both terms | N2 |
@@ -7125,10 +7127,10 @@ The column "Argument" names the argument of Table CA5.3 and any test of the row.
 
 | File | Hunks of the branch | Kind | Id | Reason | Argument |
 |---|---|---|---|---|---|
-| `node/src/rust/api/web_api.rs` | 2394 | Soundness arm | E16 | `expr_from_par_proto` finds no single expression in a term with a use block | N2 |
-| `node/src/rust/api/web_api.rs` | 2477-2491 | Term arm | E23 | `expr_from_expr_proto` shows `EFree` and `EParams` as tuples of their values | N2. The web API reads data and writes no state |
-| `node/src/rust/runtime/setup.rs` | 339-341 | Node service | E22 | `check_space_kinds` stops the start of the node when the registry of space kinds is broken | N10 |
-| `node/src/rust/runtime/setup.rs` | 983 | Node service | E22 | `install_space_services` installs the services of each registered kind once. A validator installs the services of its build, and an observer installs the unavailable services | N10 |
+| `node/src/rust/api/web_api.rs` | 2377 | Soundness arm | E16 | `expr_from_par_proto` finds no single expression in a term with a use block | N2 |
+| `node/src/rust/api/web_api.rs` | 2460-2474 | Term arm | E23 | `expr_from_expr_proto` shows `EFree` and `EParams` as tuples of their values | N2. The web API reads data and writes no state |
+| `node/src/rust/runtime/setup.rs` | 350-352 | Node service | E22 | `check_space_kinds` stops the start of the node when the registry of space kinds is broken | N10 |
+| `node/src/rust/runtime/setup.rs` | 985 | Node service | E22 | `install_space_services` installs the services of each registered kind once. A validator installs the services of its build, and an observer installs the unavailable services | N10 |
 
 *Table CA5.7. The production file of `rho-pure-eval`.*
 
@@ -7142,16 +7144,16 @@ The column "Argument" names the argument of Table CA5.3 and any test of the row.
 | File | Hunks of the branch | Kind | Id | Reason | Argument |
 |---|---|---|---|---|---|
 | `Cargo.toml` | **86** | Declaration | E14 | The parser pin moves from `00708d18` to `9b98463`, which carries the Reified syntax onto `00708d18` (decision 154) | N11. G3 |
-| `Cargo.lock` | 5360, 5373 | Declaration | E14 | The dev dependencies `criterion` and `loom` of `rholang` | N5, because no build of the node links a dev dependency |
-| `Cargo.lock` | **5414**, **5429**, **5438** | Declaration | E14 | The lock of the parser pin | N11. G3 |
+| `Cargo.lock` | 5363, 5376 | Declaration | E14 | The dev dependencies `criterion` and `loom` of `rholang` | N5, because no build of the node links a dev dependency |
+| `Cargo.lock` | **5417**, **5432**, **5441** | Declaration | E14 | The lock of the parser pin | N11. G3 |
 | `fuzz/Cargo.lock` | **3278**, **3293**, **3302** | Declaration | E14 | The lock of the parser pin in the fuzz workspace | N11. G3 |
 
 *Table CA5.9. The production files of `rholang`: storage and accounting.*
 
 | File | Hunks of the branch | Kind | Id | Reason | Argument |
 |---|---|---|---|---|---|
-| `rholang/src/rust/interpreter/storage/charging_rspace.rs` | **49**, **394**, **571**, **576**, **586**, **593** | Visibility | E7 | `pub(crate)` on `consume_id_bytes`, `handle_result`, `Trigger`, `with_rule`, `refund` and `left_in_space_match` | N4 |
-| `rholang/src/rust/interpreter/accounting/rev_stack/seal.rs` | **84** | Visibility | E8 | `pub(crate)` on `comm_records` | N4 |
+| `rholang/src/rust/interpreter/storage/charging_rspace.rs` | **49**, **394**, **583**, **588**, **598**, **605** | Visibility | E7 | `pub(crate)` on `consume_id_bytes`, `handle_result`, `Trigger`, `with_rule`, `refund` and `left_in_space_match` | N4 |
+| `rholang/src/rust/interpreter/accounting/rev_stack/seal.rs` | **270** | Visibility | E8 | `pub(crate)` on `comm_records` | N4 |
 | `rholang/src/rust/interpreter/accounting/delta_sigma.rs` | **50**, 101-103, **113**, **124**, **143-144**, **256** | Soundness arm | E12 | The estimate gives no bound for the new fields (C1.8) | N2, because each arm tests a new field. `estimate_has_no_bound_for_params_and_queries` and the two other estimate tests of C1.8 |
 | `rholang/src/rust/interpreter/accounting/rev_stack/kind.rs` | 45 | Soundness arm | E16 | `is_stack_body` is false for a body with a use block | N2 |
 | `rholang/src/rust/interpreter/accounting/rev_stack/process.rs` | 99-101 | Soundness arm | E16 | `has_bare_stack` also walks the space and the body of each use block | N2 |
@@ -7163,17 +7165,17 @@ The column "Argument" names the argument of Table CA5.3 and any test of the row.
 
 | File | Hunks of the branch | Kind | Id | Reason | Argument |
 |---|---|---|---|---|---|
-| `rholang/src/rust/interpreter/reduce.rs` | 536-539, 1266, 1373-1377, **1379**, 1387, **1422**, 1432-1436, **1439-1447**, **1450-1452**, **1470**, 1479, **1775**, 1783, 3421-3466 | Hook | E9 | The hooks of `eval_send`, `eval_receive` and `eval_new`, the use blocks in `eval_inner`, the check of the query of a bind in `unbundle_receive`, and `EFree` and `EParams` with `collection_eval_cost` | N3 for the hooks. N2 for the arms, the params and the queries. `reducer_space_routing_ordinary_unchanged`, r6 and r9 |
-| `rholang/src/rust/interpreter/reduce.rs` | 394-395, 8327-8328 | Wiring | E10 | The fields `space_ctx` and `reified` of the reducer, and their values in `DebruijnInterpreter::new` | N8 |
+| `rholang/src/rust/interpreter/reduce.rs` | 536-539, 1266, 1373-1377, **1379**, 1387, **1422**, 1432-1436, **1439-1447**, **1450-1452**, **1470**, 1479, **1775**, 1783, 3451-3496 | Hook | E9 | The hooks of `eval_send`, `eval_receive` and `eval_new`, the use blocks in `eval_inner`, the check of the query of a bind in `unbundle_receive`, and `EFree` and `EParams` with `collection_eval_cost` | N3 for the hooks. N2 for the arms, the params and the queries. `reducer_space_routing_ordinary_unchanged`, r6 and r9 |
+| `rholang/src/rust/interpreter/reduce.rs` | 394-395, 8357-8358 | Wiring | E10 | The fields `space_ctx` and `reified` of the reducer, and their values in `DebruijnInterpreter::new` | N8 |
 | `rholang/src/rust/interpreter/reduce.rs` | 252, 653, **661-664**, **679-680** | Wiring | E20 | The root evaluation opens and closes the book of ephemeral spaces under an empty causal history, and a deferred dispatch inherits that history | N8 |
-| `rholang/src/rust/interpreter/reduce.rs` | 8057, 8083, 8106, 8156, 8530-8535, 8726, 8747, **8795-8796** | Soundness arm | E16 | `eval_single_expr`, `eval_single_unforgeable`, `eval_to_i64`, `eval_to_bool`, `extract_bool`, `describe_par_type` and `solely_term` treat a use block as a process. `par_contains_nan_double` reads the arguments of `EFree` and `EParams` | N2 |
-| `rholang/src/rust/interpreter/reduce.rs` | 8250-8258, 8379-8380 | Term arm | E18 | The free variables of a use block in `update_locally_free_par`, and the type names of `EFree` and `EParams` | N2 |
-| `rholang/src/rust/interpreter/reduce.rs` | 8833-8834 | Declaration | E14 | The module `reified_hooks` from its file | N5 |
-| `rholang/src/rust/interpreter/reduce.rs` | 8974-9032 | Test module | E16 | `each_reducer_predicate_treats_a_use_block_as_a_process` | N13 |
+| `rholang/src/rust/interpreter/reduce.rs` | 8087, 8113, 8136, 8186, 8560-8565, 8756, 8777, **8825-8826** | Soundness arm | E16 | `eval_single_expr`, `eval_single_unforgeable`, `eval_to_i64`, `eval_to_bool`, `extract_bool`, `describe_par_type` and `solely_term` treat a use block as a process. `par_contains_nan_double` reads the arguments of `EFree` and `EParams` | N2 |
+| `rholang/src/rust/interpreter/reduce.rs` | 8280-8288, 8409-8410 | Term arm | E18 | The free variables of a use block in `update_locally_free_par`, and the type names of `EFree` and `EParams` | N2 |
+| `rholang/src/rust/interpreter/reduce.rs` | 8889-8890 | Declaration | E14 | The module `reified_hooks` from its file | N5 |
+| `rholang/src/rust/interpreter/reduce.rs` | 9030-9088 | Test module | E16 | `each_reducer_predicate_treats_a_use_block_as_a_process` | N13 |
 | `rholang/src/rust/interpreter/util/mod.rs` | **2**, 25 | Hook | E9 | The variant `GeneratedMessage::UseBlock` and its import | N2, because an ordinary term generates no such message |
 | `rholang/src/rust/interpreter/rho_runtime.rs` | 27, 45, 1668, 1725-1726, 1875, 1947, 1995, 2002, 2014, 2076, 2119, 2145, 2151 | Wiring | E10 | Each play, replay and reporting runtime gets a space runtime over its own space (C1.9) | N8, because the space runtime starts empty and writes nothing |
 | `rholang/src/rust/interpreter/rho_runtime.rs` | 1898 | Wiring | E10 | `create_rho_env` registers the Reified system processes | N9. G2 |
-| `rholang/src/rust/interpreter/dispatch.rs` | 75-78, deletion after 80, 90-100 | Wiring | E20 | A fired body runs under the causal history of its continuation and its data. The call `reducer()` moves before `build_env`, which makes no charge and no draw | N8, because `fired_body_history` gives `None` without an item history |
+| `rholang/src/rust/interpreter/dispatch.rs` | 72-75, deletion after 77, 93-103 | Wiring | E20 | A fired body runs under the causal history of its continuation and its data. The call `reducer()` moves before `build_env`, which makes no charge and no draw | N8, because `fired_body_history` gives `None` without an item history |
 | `rholang/src/rust/interpreter/contract_call.rs` | **64**, deletion after 70 | Wiring | E21 | The reply of a system process goes through `produce_reply` (`rholang/src/rust/interpreter/reified/execution.rs:34-60`) | N3, because a reply on a channel of the default space calls `produce` with `persist` false, as the base does (`rholang/src/rust/interpreter/reified/execution.rs:41-42`) |
 | `rholang/src/rust/interpreter/system_processes.rs` | **616**, **663-671** | Registration | E11 | `embed`, `ann` and the recorded processes of each registered kind join `non_deterministic_ops` (C1.7) | N9 |
 | `rholang/src/rust/interpreter/pretty_printer.rs` | 372-392, 1000-1021, 1180-1191 | Term arm | E18 | The printer writes `EFree`, `EParams` and use blocks | N2 |
@@ -7184,7 +7186,7 @@ The column "Argument" names the argument of Table CA5.3 and any test of the row.
 | `rholang/src/rust/interpreter/substitute.rs` | 2061, 2086 | Test module | E19 | Test literals name the new fields as empty | N13 |
 | `rholang/src/rust/interpreter/registry/registry_bootstrap.rs` | 43, 52, 72, 77 | Struct literal | E19 | The bootstrap term of the registry names the new fields as empty | N6. `empty_state_hash_should_be_the_same_as_hard_coded_cached_value` |
 | `rholang/src/rust/interpreter/mod.rs` | 29, 33, 37 | Declaration | E14 | The new modules `reified`, `spaces` and `tensor` | N5 |
-| `rholang/Cargo.toml` | 90-91, **101-109** | Declaration | E14 | The dev dependencies `criterion` and `loom`, and the benches `reified_spaces` and `reified_persistence`. Line 101 replaces a line that held only white space | N5 |
+| `rholang/Cargo.toml` | 98-99, **110-118** | Declaration | E14 | The dev dependencies `criterion` and `loom`, and the benches `reified_spaces` and `reified_persistence`. Line 101 replaces a line that held only white space | N5 |
 
 *Table CA5.11. The production files of `rholang`: matcher.*
 
@@ -7319,7 +7321,7 @@ The verification dossier records the measurements ([verification](verification.m
    The join engine still supports such a join ([decision 103](decision-register.md#decision-103)), and only its unit tests reach that code.
    The property generators give each join distinct collections, and the agent tests of a repeated collection stay on the old branch (class E).
 2. **The host removes the records of one COMM in ascending order of their index.**
-   `ca-canary` sorts the candidates by ascending `datum_index` before it removes them (`rspace++/src/rspace/rspace/ops_consume.rs:179`, `rspace++/src/rspace/rspace/ops_produce.rs:218`, `rspace++/src/rspace/replay_rspace.rs:1254` and `1378`).
+   `ca-canary` sorts the candidates by ascending `datum_index` before it removes them (`rspace++/src/rspace/rspace/ops_consume.rs:179`, `rspace++/src/rspace/rspace/ops_produce.rs:218`, `rspace++/src/rspace/replay_rspace.rs:1278` and `1402`).
    When one COMM binds two non-persistent records of one channel, the first removal shifts the index of the second record.
    Only a join that names one channel twice binds two records of one channel, so item 1 makes this case unreachable from Rholang.
    The substrate removes the highest index first (`rspace++/src/rspace/space_store_handle.rs:3662` and `3705`), as the old base did after its commit `3107eef0d`.
@@ -7358,7 +7360,7 @@ The verification dossier records the measurements ([verification](verification.m
    `inj` awaits the fired bodies in their order of registration (`rholang/src/rust/interpreter/reduce.rs:649-681`), but `spawn_deferred_dispatch` starts the task of a body before its registration (`rholang/src/rust/interpreter/reduce.rs:687-705`).
    So a body that a running body fires can register first, and its error then comes first.
    In 400 plays, a host deploy with no space syntax gave its two errors in both orders.
-   Casper compares only the failure and the cost of a replayed deploy (`casper/src/rust/rholang/replay_runtime.rs:536-549`).
+   Casper compares only the failure and the cost of a replayed deploy (`casper/src/rust/rholang/replay_runtime.rs:622-635`).
    So the test harness compares the error codes of play and replay as a multiset ([decision 164](decision-register.md#decision-164)).
 10. **Replay refuses a recorded call that failed in play.**
     When a recorded process fails, play marks the produce of its call as failed (`rholang/src/rust/interpreter/reduce.rs:853-866`).
@@ -7371,7 +7373,7 @@ The verification dossier records the measurements ([verification](verification.m
 
 1. **Under the v6 meter, a counter record charges the wallet of the last job on its collection.**
    Each take and put of a counter carries the stored seal of its job (`rholang/src/rust/interpreter/spaces/counter.rs:340-366`).
-   The meter takes the price of each gated record from the purse of its seal (`rholang/src/rust/interpreter/accounting/membrane.rs:87-91`).
+   The meter takes the price of each gated record from the purse of its seal (`rholang/src/rust/interpreter/accounting/membrane.rs:119-127`).
    When the wallet of the last job cannot pay, the meter refuses the hold of an operation of another deployer, and rule R7 applies.
    The tests `refused_hold_with_a_program_fire_stores_the_send` and `racing_jobs_hold_one_wallet_once` pin this behavior (`rholang/tests/reified_refused_hold.rs`).
    Ruling B8 keeps it, because it follows the seal rule C1.3 and the meter of `ca-canary`.
@@ -7430,11 +7432,11 @@ The verification dossier records the measurements ([verification](verification.m
    It needs the release profile and an idle core, so it has a test target of its own, and the default test run skips it.
    The final verification runs it, and [CA7.7](#ca77-measurements) gives the runs.
 6. **The protocol 7 network row of N4 shares one RSpace store between its validators.**
-   On a genesis-rooted node, the ingest of `ca-canary` turns a missing state root into an error (`guard_deferral`, `casper/src/rust/blocks/ingest/validation_worker.rs:57-79`).
+   On a genesis-rooted node, the ingest of `ca-canary` turns a missing state root into an error (`guard_deferral`, `casper/src/rust/blocks/ingest/validation_worker.rs:57-80`).
    With one store for each node, a validator rejected a block whose attested root was not in its own store.
    So the row runs on one store, as every network test of protocol 7 in `ca-canary` does (`TestNode::create_v6_network`).
    Each validator still has its own runtime manager and engine (`casper/tests/helper/test_node.rs:1135`).
-   Its engine keeps its records in the DAG storage of its node (`casper/src/rust/v6/engine.rs:94-99`), so it executes or replays each block itself.
+   Its engine keeps its records in the DAG storage of its node (`casper/src/rust/v6/engine.rs:104-109`), so it executes or replays each block itself.
 
 ### CA7. The staged view on `ca-canary`
 

@@ -1,0 +1,11 @@
+{
+  "schema": "cbc-history-index/v1",
+  "entries": [
+    {
+      "file": "formal/tlaplus/heartbeat_wake/history/925efffc5914b988249cfeee7de9b41ca3c05a0d61496a37f0a9ca88816a570a-README.md",
+      "original_path": "formal/tlaplus/heartbeat_wake/README.md",
+      "commit": "86e5d22949de73c910ab503d6c6e408c6fa1645e",
+      "sha256": "925efffc5914b988249cfeee7de9b41ca3c05a0d61496a37f0a9ca88816a570a"
+    }
+  ]
+}

@@ -43,7 +43,7 @@ const SEAL_LIMIT: u64 = 1_000;
 /// The need of one sealed datum in the meter. A COMM that removes a datum needs the phlo price of
 /// the seal of the datum from each wallet of its purse. [`configure`] sets the phlo price of each
 /// deploy to 1.
-const DATUM_PRICE: RevAmount = 1;
+const DATUM_PRICE: RevAmount = RevAmount::from_u64(1);
 
 /// The runs of the race check. Each run plays the race on a fresh session.
 const RACE_RUNS: usize = 4;
@@ -60,7 +60,7 @@ fn held_of(metered: &Metered, key: &[u8; 65]) -> RevAmount {
         .held
         .get(&owner(key).canonical_bytes())
         .copied()
-        .unwrap_or(0)
+        .unwrap_or(RevAmount::ZERO)
 }
 
 /// The funding of a sealed deploy. Every seal gates its COMMs. The wallet in `limited` has its own
@@ -375,7 +375,7 @@ async fn refused_hold_with_a_program_fire_stores_the_send() {
                 assert!(stored.is_empty(), "the fired send stores nothing");
                 assert_eq!(delivered, vec![vec![int(1)]], "the body runs");
                 assert!(
-                    alice > DATUM_PRICE + SEAL_LIMIT,
+                    alice > DATUM_PRICE.saturating_add(RevAmount::from_u64(SEAL_LIMIT)),
                     "the fire holds the phlo limit of the waiter of ALICE: {alice}"
                 );
             }
@@ -400,7 +400,7 @@ async fn refused_hold_without_a_program_fire_stores_the_anchor_alone() {
     for refused in [true, false] {
         let (mut session, space, injections) = queue_session().await;
         let funding: Arc<dyn Funding> = match refused {
-            true => Arc::new(Wallets::limited(owner(&ALICE), 0)),
+            true => Arc::new(Wallets::limited(owner(&ALICE), RevAmount::ZERO)),
             false => Arc::new(Wallets::open()),
         };
         let (played, replayed) = run_sealed(&mut session, &deploy, &injections, funding).await;
@@ -496,11 +496,12 @@ async fn racing_jobs_hold_one_wallet_once() {
         .checked_sub(one)
         .expect("a second fire holds more of the wallet of ALICE");
     assert!(fire > 0, "a fire holds the wallet of ALICE");
+    let one_and_half = one.saturating_add(fire.div_u64(2));
     let race_offer = &offers[1];
     for run in 0..RACE_RUNS {
         let (mut session, space, injections) = queue_session().await;
         run_sealed(&mut session, &park, &injections, Arc::new(Wallets::open())).await;
-        let funding: Arc<dyn Funding> = Arc::new(Wallets::limited(owner(&ALICE), one + fire / 2));
+        let funding: Arc<dyn Funding> = Arc::new(Wallets::limited(owner(&ALICE), one_and_half));
         let (raced, replayed) = run_sealed(&mut session, race_offer, &injections, funding).await;
         assert!(
             raced.result.errors.is_empty(),

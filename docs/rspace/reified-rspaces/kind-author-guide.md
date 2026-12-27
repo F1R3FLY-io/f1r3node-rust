@@ -372,10 +372,10 @@ Its implementation calls the functions with which `ChargingRSpace` and `RSpace` 
 3. The search charge, which the play host makes after the log, as `RSpace` does (`rspace++/src/rspace/rspace/space_play.rs:3-19`).
 4. The result charge of `handle_result`, or of `left_in_space_match` under the rule `LeftInSpace`.
 
-The class of a row selects the host form of its charge (`rholang/src/rust/interpreter/reified/charges.rs:62-83`).
+The class of a row selects the host form of its charge (`rholang/src/rust/interpreter/reified/charges.rs:65-86`).
 A row that issues a stored record again charges as the host re-issue or re-store of that record, under `membrane::settling`.
 The staging functions of `Cx` give each row its class, from the issuer of its record (`rholang/src/rust/interpreter/spaces/generic.rs:1152-1161`).
-In play under the v6 meter, the job holds the needs of all COMMs of a transaction in one hold, all or nothing (`rholang/src/rust/interpreter/reified/charges.rs:256-261`).
+In play under the v6 meter, the job holds the needs of all COMMs of a transaction in one hold, all or nothing (`rholang/src/rust/interpreter/reified/charges.rs:259-264`).
 A refused hold applies rule R7 of [decision 156](decision-register.md#decision-156): the plan excludes the last fire of the program and stages again (section 3.2).
 
 The charges are code of the host, so equal rows give equal costs in play and in replay, with no code of a kind.
@@ -424,7 +424,7 @@ Table 7 lists each place where consensus meets a space, and what a kind gives th
 *Changed by the base change to `ca-canary` ([decision 157](decision-register.md#decision-157)): the commit charges each row as a host operation. Before, the row "Cost" said that the commit made the observer calls of each row.*
 
 The crates `casper` and `node` hold no code for one kind.
-The node calls only the two functions of the last row (`node/src/rust/runtime/setup.rs:339-341` and line 1020 of the same file).
+The node calls only the two functions of the last row (`node/src/rust/runtime/setup.rs:350-352` and line 1020 of the same file).
 
 ### 2.5 The form of the FIPS and the form of the code
 
@@ -499,9 +499,9 @@ Table 9 lists the seams, and Table 10 lists the shared layers that call them.
 | Generic space | `rholang/src/rust/interpreter/spaces/generic.rs` | `OuterStore`, `Discipline` and the commit capture |
 | Join engine | `rholang/src/rust/interpreter/spaces/join.rs` | The steps of the window of the discipline |
 | Dispatch of system processes | `rholang/src/rust/interpreter/reified/system_processes.rs:848-901` | The handler of a kind process |
-| Runtime | `ReifiedRuntime::run_op`, `rholang/src/rust/interpreter/reified/runtime.rs:247-266` | The [commit effect](glossary.md#commit-effect) |
+| Runtime | `ReifiedRuntime::run_op`, `rholang/src/rust/interpreter/reified/runtime.rs:248-267` | The [commit effect](glossary.md#commit-effect) |
 | [Handle](glossary.md#handle) | `config_reply` of `rholang/src/rust/interpreter/reified/handle.rs` | The config entries |
-| Node start | `node/src/rust/runtime/setup.rs:339-341` | `check_space_kinds`, and later `install_space_services` |
+| Node start | `node/src/rust/runtime/setup.rs:350-352` | `check_space_kinds`, and later `install_space_services` |
 
 ### 3.2 The path of one operation
 
@@ -864,7 +864,7 @@ The function `Discipline::commit_capture(config)` gives the capture of a space, 
 
 **How the shared code calls it.**
 The last step of section 3.2 gives the order of the calls.
-The function `ReifiedRuntime::run_op` publishes the effect in play, before the transaction releases its [lock stripes](glossary.md#lock-stripe) (`rholang/src/rust/interpreter/reified/runtime.rs:256-260`).
+The function `ReifiedRuntime::run_op` publishes the effect in play, before the transaction releases its [lock stripes](glossary.md#lock-stripe) (`rholang/src/rust/interpreter/reified/runtime.rs:257-261`).
 So the effects of one space leave in commit order.
 Rigged replay and reporting derive an effect and never publish it.
 
@@ -3378,7 +3378,7 @@ Table 49 lists them.
 
 | Test | Location | Fixed value |
 |---|---|---|
-| `empty_state_hash_should_be_the_same_as_hard_coded_cached_value` | `casper/tests/util/rholang/runtime_spec.rs:18` | The root of the empty state (`casper/src/rust/util/rholang/runtime_manager.rs:1729-1736`) |
+| `empty_state_hash_should_be_the_same_as_hard_coded_cached_value` | `casper/tests/util/rholang/runtime_spec.rs:18` | The root of the empty state (`casper/src/rust/util/rholang/runtime_manager.rs:1860-1867`) |
 | `state_hash_after_fixed_rholang_term_execution_should_be_hash_fixed_without_hard_fork` | `casper/tests/util/rholang/runtime_spec.rs:43` | The root after one fixed program |
 
 ### KR-7: Ship a kind as consensus code
@@ -3396,7 +3396,7 @@ The node has no flag that turns a kind on or off, because such a flag lets two v
 Three things protect it.
 
 - A kind is present exactly when the node binary links it, so one binary gives one set of kinds.
-- The node calls `check_space_kinds` at its start, and a broken registry stops the start (`node/src/rust/runtime/setup.rs:339-341`).
+- The node calls `check_space_kinds` at its start, and a broken registry stops the start (`node/src/rust/runtime/setup.rs:350-352`).
 - The release procedure of section 9 names the items that a release fixes.
 
 ### KR-8: Keep each op byte and each name stable

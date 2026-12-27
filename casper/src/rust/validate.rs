@@ -37,6 +37,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::signatures::secp256k1::Secp256k1;
@@ -50,7 +51,8 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, BlockCommitment, BlockMessage, ProcessedSystemDeploy, SystemDeployData,
+    ApprovedBlock, BlockCommitment, BlockMessage, Justification, ProcessedSystemDeploy,
+    SystemDeployData,
 };
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
@@ -61,7 +63,7 @@ use shared::rust::dag::dag_ops;
 use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
-use crate::rust::casper::CasperSnapshot;
+use crate::rust::casper::BlockValidationContext;
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{
     CASPER_METRICS_SOURCE, REPEAT_DEPLOY_ANCESTOR_BODY_READS_METRIC,
@@ -99,6 +101,18 @@ const DRIFT: i64 = 15000; // 15 seconds
 /// 78 call sites gain no readability from the rename. The unit struct
 /// stays.
 pub struct Validate;
+
+/// Whether a block's justifications cite one of its parents. A parent is cited
+/// when it is the block the block justifies for its sender, or, for a sender
+/// the block does not justify, when its sender's chain leads back to the block
+/// one of its justified blocks cites for that sender. A placeholder for a
+/// sender that never proposed cites nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ParentCitation {
+    Cited,
+    Uncited(String),
+    Unknown(BlockHash, &'static str),
+}
 
 impl Validate {
     /// Verify a single signature with the named algorithm.
@@ -374,7 +388,7 @@ impl Validate {
     pub async fn block_summary(
         block: &BlockMessage,
         genesis: &BlockMessage,
-        s: &mut CasperSnapshot,
+        s: &mut dyn BlockValidationContext,
         shard_id: &str,
         expiration_threshold: i32,
         max_number_of_parents: i32,
@@ -438,12 +452,12 @@ impl Validate {
                 .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
                 .collect();
             match crate::rust::finality::floor_context::FloorContext::derive(
-                &s.dag,
+                s.dag(),
                 block_store,
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.on_chain_state.shard_conf.fault_tolerance_threshold_ppm,
+                    s.shard_conf().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -521,12 +535,12 @@ impl Validate {
                 .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
                 .collect();
             match crate::rust::finality::floor_context::FloorContext::derive(
-                &s.dag,
+                s.dag(),
                 block_store,
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.on_chain_state.shard_conf.fault_tolerance_threshold_ppm,
+                    s.shard_conf().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -637,7 +651,7 @@ impl Validate {
     /// ancestor scan unchanged.
     pub fn repeat_deploy(
         block: &BlockMessage,
-        s: &mut CasperSnapshot,
+        s: &mut dyn BlockValidationContext,
         block_store: &KeyValueBlockStore,
         expiration_threshold: i32,
         floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
@@ -650,7 +664,7 @@ impl Validate {
 
         tracing::debug!(target: "f1r3fly.casper", "before-repeat-deploy-get-parents");
         let parents_start = Instant::now();
-        let parents_result = proto_util::get_parents_metadata(&s.dag, &block_metadata);
+        let parents_result = proto_util::get_parents_metadata(s.dag(), &block_metadata);
         metrics::histogram!(REPEAT_DEPLOY_PARENTS_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(parents_start.elapsed().as_secs_f64());
         let init_parents = match parents_result {
@@ -704,7 +718,7 @@ impl Validate {
                 }
                 let retry_start = Instant::now();
                 let retry_result =
-                    ctx.retry_gate_open(&s.dag, block_store, earliest_block_number, sig);
+                    ctx.retry_gate_open(s.dag(), block_store, earliest_block_number, sig);
                 metrics::histogram!(REPEAT_DEPLOY_RETRY_GATE_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                     .record(retry_start.elapsed().as_secs_f64());
                 match retry_result {
@@ -770,9 +784,9 @@ impl Validate {
         let covers_window = |cutoff: Option<i64>| cutoff.is_none_or(|c| c <= index_start);
         let watermark_start = Instant::now();
         let index_bounds = s
-            .dag
+            .dag()
             .carrier_index_watermark()
-            .and_then(|w| Ok((w, s.dag.carrier_index_prune_cutoff()?)));
+            .and_then(|w| Ok((w, s.dag().carrier_index_prune_cutoff()?)));
         metrics::histogram!(REPEAT_DEPLOY_CARRIER_WATERMARK_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
             .record(watermark_start.elapsed().as_secs_f64());
         let deploy_key_set: HashSet<Vec<u8>> = match index_bounds {
@@ -800,7 +814,7 @@ impl Validate {
                             return true;
                         }
                         row_reads.increment(1);
-                        match s.dag.carrier_index_proves_absence(sig) {
+                        match s.dag().carrier_index_proves_absence(sig) {
                             Ok(true) => {
                                 index_absences.increment(1);
                                 false
@@ -826,7 +840,7 @@ impl Validate {
                     .collect();
                 metrics::histogram!(REPEAT_DEPLOY_CARRIER_PROBES_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                     .record(probes_start.elapsed().as_secs_f64());
-                match s.dag.carrier_index_prune_cutoff() {
+                match s.dag().carrier_index_prune_cutoff() {
                     Ok(cutoff) if covers_window(cutoff) => scan_set,
                     Ok(cutoff) => {
                         tracing::debug!(
@@ -887,7 +901,7 @@ impl Validate {
         );
         let scan_start = Instant::now();
         let scan_result = proto_util::walk_blocks_in_scope(
-            &s.dag,
+            s.dag(),
             init_parents,
             earliest_block_number,
             proto_util::UnheldParent::Surface,
@@ -911,7 +925,16 @@ impl Validate {
 
         tracing::debug!(target: "f1r3fly.casper", "before-repeat-deploy-duplicate-block-log");
         let maybe_error = maybe_duplicated_block_hash.map(|duplicated_block_hash| {
-      let duplicated_block = block_store.get_unsafe(&duplicated_block_hash);
+      let duplicated_block = match block_store.get(&duplicated_block_hash) {
+        Ok(Some(duplicated_block)) => duplicated_block,
+        Ok(None) => {
+          return BlockError::Undecidable(
+            duplicated_block_hash.clone(),
+            MissingBlockContext::new("repeat_deploy: duplicate carrier"),
+          )
+        }
+        Err(error) => return BlockError::from(error),
+      };
       let current_block_hash_string = PrettyPrinter::build_string_bytes(&block.block_hash);
       let block_hash_string = PrettyPrinter::build_string_bytes(&duplicated_block.block_hash);
 
@@ -973,7 +996,7 @@ impl Validate {
     /// walk stops there too; a deploy below it fails the expiry check.
     pub fn deploy_seed_reuse(
         block: &BlockMessage,
-        s: &CasperSnapshot,
+        s: &dyn BlockValidationContext,
         block_store: &KeyValueBlockStore,
         floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
         deploy_lifespan: i64,
@@ -1020,7 +1043,7 @@ impl Validate {
         };
 
         let needing_scan = match proto_util::seeds_needing_scan(
-            &s.dag,
+            s.dag(),
             block_seeds.iter().map(|(seed, sig)| (seed, sig.as_ref())),
             scan_start,
         ) {
@@ -1046,13 +1069,13 @@ impl Validate {
         };
 
         let block_metadata = BlockMetadata::from_block(block, None, None, None);
-        let parents = match proto_util::get_parents_metadata(&s.dag, &block_metadata) {
+        let parents = match proto_util::get_parents_metadata(s.dag(), &block_metadata) {
             Ok(parents) => parents,
             Err(e) => return Either::Left(BlockError::from_validation_error(e)),
         };
         let mut reused: Option<(Bytes, Bytes)> = None;
         let scan = proto_util::walk_blocks_in_scope(
-            &s.dag,
+            s.dag(),
             parents,
             scan_start,
             proto_util::UnheldParent::Surface,
@@ -1128,14 +1151,21 @@ impl Validate {
             None => false,
         };
 
-        let latest_parent_timestamp =
-            proto_util::parent_hashes(b)
-                .iter()
-                .fold(0i64, |latest_timestamp, parent_hash| {
-                    let parent = block_store.get_unsafe(parent_hash);
-                    let timestamp = parent.header.timestamp;
-                    latest_timestamp.max(timestamp)
-                });
+        let mut latest_parent_timestamp = 0i64;
+        for parent_hash in &b.header.parents_hash_list {
+            match block_store.get(parent_hash) {
+                Ok(Some(parent)) => {
+                    latest_parent_timestamp = latest_parent_timestamp.max(parent.header.timestamp)
+                }
+                Ok(None) => {
+                    return Either::Left(BlockError::Undecidable(
+                        parent_hash.clone(),
+                        MissingBlockContext::new("timestamp: parent"),
+                    ))
+                }
+                Err(error) => return Either::Left(BlockError::from(error)),
+            }
+        }
         let after_latest_parent = timestamp >= latest_parent_timestamp;
 
         if before_future && after_latest_parent {
@@ -1156,10 +1186,13 @@ impl Validate {
     }
 
     /// Agnostic of non-parent justifications
-    pub fn block_number(b: &BlockMessage, s: &mut CasperSnapshot) -> ValidBlockProcessing {
+    pub fn block_number(
+        b: &BlockMessage,
+        s: &mut dyn BlockValidationContext,
+    ) -> ValidBlockProcessing {
         let parents: Vec<BlockMetadata> = match proto_util::parent_hashes(b)
             .iter()
-            .map(|parent_hash| match s.dag.lookup(parent_hash) {
+            .map(|parent_hash| match s.dag().lookup(parent_hash) {
                 Ok(Some(parent_metadata)) => Ok(parent_metadata),
                 Ok(None) => Err(KvStoreError::KeyNotFound(format!(
                     "Block dag store was missing {}",
@@ -1298,10 +1331,13 @@ impl Validate {
     /// Specifically, with efficient justifications, if a block B doesn't update its
     /// creator justification, this check will fail as expected. The exception is when
     /// B's creator justification is the genesis block.
-    pub fn sequence_number(b: &BlockMessage, s: &mut CasperSnapshot) -> ValidBlockProcessing {
+    pub fn sequence_number(
+        b: &BlockMessage,
+        s: &mut dyn BlockValidationContext,
+    ) -> ValidBlockProcessing {
         let creator_justification_seq_number =
             match proto_util::creator_justification_block_message(b) {
-                Some(justification) => match s.dag.lookup(&justification.latest_block_hash) {
+                Some(justification) => match s.dag().lookup(&justification.latest_block_hash) {
                     Ok(Some(block_metadata)) => block_metadata.sequence_number as i64,
                     Ok(None) => {
                         return Either::Left(BlockError::from_validation_error(CasperError::from(
@@ -1416,6 +1452,141 @@ impl Validate {
         }
     }
 
+    /// Judges `parent` of a block citing `justifications` from DAG metadata
+    /// alone, so a node that pruned the parent's body reaches the same verdict
+    /// as one that kept it. `root` and parentless blocks are always cited.
+    pub(crate) fn parent_citation(
+        dag: &KeyValueDagRepresentation,
+        root: &BlockHash,
+        parent: &BlockHash,
+        justifications: &[Justification],
+    ) -> Result<ParentCitation, KvStoreError> {
+        if parent == root {
+            return Ok(ParentCitation::Cited);
+        }
+        let Some(parent_meta) = dag.lookup(parent)? else {
+            return Ok(ParentCitation::Unknown(parent.clone(), "cited parent"));
+        };
+        if parent_meta.parents.is_empty() {
+            return Ok(ParentCitation::Cited);
+        }
+        let sender = &parent_meta.sender;
+        let describe = || {
+            format!(
+                "parent {} at sequence {} by {}",
+                PrettyPrinter::build_string_bytes(parent),
+                parent_meta.sequence_number,
+                PrettyPrinter::build_string_bytes(sender)
+            )
+        };
+
+        if let Some(own) = justifications.iter().find(|j| j.validator == *sender) {
+            return Ok(if own.latest_block_hash == *parent {
+                ParentCitation::Cited
+            } else {
+                ParentCitation::Uncited(format!(
+                    "{} is not {}, the block the block justifies for that sender",
+                    describe(),
+                    PrettyPrinter::build_string_bytes(&own.latest_block_hash)
+                ))
+            });
+        }
+
+        let mut unknown = None;
+        for justification in justifications {
+            let Some(justified) = dag.lookup(&justification.latest_block_hash)? else {
+                unknown.get_or_insert(justification.latest_block_hash.clone());
+                continue;
+            };
+            for inner in justified
+                .justifications
+                .iter()
+                .filter(|inner| inner.validator == *sender)
+            {
+                match Self::sender_chain_reaches(dag, &parent_meta, &inner.latest_block_hash)? {
+                    Ok(true) => return Ok(ParentCitation::Cited),
+                    Ok(false) => {}
+                    Err(missing) => {
+                        unknown.get_or_insert(missing);
+                    }
+                }
+            }
+        }
+        Ok(match unknown {
+            Some(hash) => ParentCitation::Unknown(hash, "block on a parent's citation path"),
+            None => ParentCitation::Uncited(format!(
+                "{} is cited neither by the block nor by any block it justifies",
+                describe()
+            )),
+        })
+    }
+
+    /// Whether `cited` is `from` or lies on the chain `from`'s sender built to
+    /// it, following each block's justification of its sender. A placeholder
+    /// or a twin of the cited block is not on that chain. `Err` names a block
+    /// on the path this node holds no metadata for.
+    fn sender_chain_reaches(
+        dag: &KeyValueDagRepresentation,
+        from: &BlockMetadata,
+        cited: &BlockHash,
+    ) -> Result<Result<bool, BlockHash>, KvStoreError> {
+        let Some(cited_meta) = dag.lookup(cited)? else {
+            return Ok(Err(cited.clone()));
+        };
+        if cited_meta.sender != from.sender {
+            return Ok(Ok(false));
+        }
+        let mut current = from.clone();
+        loop {
+            if current.block_hash == *cited {
+                return Ok(Ok(true));
+            }
+            if current.sequence_number <= cited_meta.sequence_number {
+                return Ok(Ok(false));
+            }
+            let Some(previous) = current
+                .justifications
+                .iter()
+                .find(|j| j.validator == from.sender)
+                .map(|j| j.latest_block_hash.clone())
+            else {
+                return Ok(Ok(false));
+            };
+            match dag.lookup(&previous)? {
+                Some(meta) if meta.sender == from.sender => current = meta,
+                Some(_) => return Ok(Ok(false)),
+                None => return Ok(Err(previous)),
+            }
+        }
+    }
+
+    /// The main parent of `b` must be cited by its justifications
+    /// ([`Self::parent_citation`]). Judging a block reads its main parent's
+    /// body and state, which nodes that pruned an uncited one no longer hold;
+    /// the other parents lie within `max_parent_depth` of it, inside the
+    /// margin block-store GC keeps below every cited block.
+    pub fn main_parent_cited_by_justifications(
+        b: &BlockMessage,
+        root: &BlockHash,
+        dag: &KeyValueDagRepresentation,
+    ) -> ValidBlockProcessing {
+        let Some(main_parent) = b.header.parents_hash_list.first() else {
+            return Either::Right(ValidBlock::Valid);
+        };
+        match Self::parent_citation(dag, root, main_parent, &b.justifications) {
+            Ok(ParentCitation::Cited) => Either::Right(ValidBlock::Valid),
+            Ok(ParentCitation::Uncited(reason)) => {
+                tracing::warn!("{}", Self::ignore(b, &reason));
+                Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents))
+            }
+            Ok(ParentCitation::Unknown(hash, accessor)) => Either::Left(BlockError::Undecidable(
+                hash,
+                MissingBlockContext::new(accessor),
+            )),
+            Err(error) => Either::Left(BlockError::from(error)),
+        }
+    }
+
     /// Validates that a validator has made progress since their previous block.
     ///
     /// Rule: If validator V produced block B_prev, then V's next block B_new must have
@@ -1429,7 +1600,7 @@ impl Validate {
     pub fn parents(
         b: &BlockMessage,
         genesis: &BlockMessage,
-        s: &mut CasperSnapshot,
+        s: &mut dyn BlockValidationContext,
         max_number_of_parents: i32,
         max_parent_depth: i32,
         disable_validator_progress_check: bool,
@@ -1504,7 +1675,7 @@ impl Validate {
             let mut parent_numbers: Vec<(BlockHash, i64)> = Vec::with_capacity(parent_hashes.len());
             let mut frontier_known = true;
             for parent_hash in &parent_hashes {
-                match s.dag.lookup(parent_hash) {
+                match s.dag().lookup(parent_hash) {
                     Ok(Some(meta)) => parent_numbers.push((parent_hash.clone(), meta.block_number)),
                     // A parent with no metadata leaves the frontier unknown, and
                     // an anchor derived from a partial parent set could reject a
@@ -1554,7 +1725,7 @@ impl Validate {
         let validator = &b.sender;
 
         // Get validator's previous block (if any)
-        let prev_block_hash_opt = s.dag.latest_message_hash(validator);
+        let prev_block_hash_opt = s.dag().latest_message_hash(validator);
 
         match prev_block_hash_opt {
             // First block from this validator - always valid
@@ -1563,7 +1734,7 @@ impl Validate {
             // Validator has previous blocks - check progress requirement
             Some(prev_block_hash) => {
                 // Get previous block metadata
-                let prev_block_meta = match s.dag.lookup(&prev_block_hash) {
+                let prev_block_meta = match s.dag().lookup(&prev_block_hash) {
                     Ok(Some(meta)) => meta,
                     Ok(None) => {
                         return Either::Left(BlockError::from_validation_error(CasperError::from(
@@ -1607,7 +1778,7 @@ impl Validate {
                 // and no default.
                 let mut lowest_parent_height = b.body.state.block_number;
                 for parent_hash in &parent_hashes {
-                    match s.dag.lookup(parent_hash) {
+                    match s.dag().lookup(parent_hash) {
                         Ok(Some(meta)) => {
                             lowest_parent_height = lowest_parent_height.min(meta.block_number)
                         }
@@ -1620,7 +1791,7 @@ impl Validate {
                 let ancestor_hashes: Vec<BlockHash> =
                     match dag_ops::try_bf_traverse(vec![prev_block_hash.clone()], |hash| {
                         Ok::<_, shared::rust::store::key_value_store::KvStoreError>(
-                            match s.dag.lookup(hash)? {
+                            match s.dag().lookup(hash)? {
                                 Some(meta) if meta.block_number >= lowest_parent_height => {
                                     meta.parents.clone()
                                 }
@@ -1637,10 +1808,10 @@ impl Validate {
 
                 // Check if at least one parent is new (not in ancestor closure)
                 let has_new_parent = parent_hashes.iter().any(|p| !ancestor_set.contains(p));
-                // Heartbeat-empty block: no user deploys and only CloseBlock system deploy.
+                // Heartbeat-empty block: no user deploys and only the CloseBlock system
+                // deploy, or no user deploys and no system deploys in a protocol 7 body.
                 // Allow these to keep liveness when cluster is stale and parent frontier does not move.
-                let is_heartbeat_empty_block = !has_user_deploys
-                    && b.body.system_deploys.len() == 1
+                let closes_block_only = b.body.system_deploys.len() == 1
                     && matches!(
                         &b.body.system_deploys[0],
                         ProcessedSystemDeploy::Succeeded {
@@ -1648,6 +1819,9 @@ impl Validate {
                             ..
                         }
                     );
+                let empty_v6_body = b.body.v6.is_some() && b.body.system_deploys.is_empty();
+                let is_heartbeat_empty_block =
+                    !has_user_deploys && (closes_block_only || empty_v6_body);
 
                 // Validation logic:
                 // - Blocks with user deploys: always valid (users are paying for service)
@@ -1721,7 +1895,16 @@ impl Validate {
             None => return Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents)),
         };
 
-        let main_parent = block_store.get_unsafe(main_parent_hash);
+        let main_parent = match block_store.get(main_parent_hash) {
+            Ok(Some(main_parent)) => main_parent,
+            Ok(None) => {
+                return Either::Left(BlockError::Undecidable(
+                    main_parent_hash.clone(),
+                    MissingBlockContext::new("justification_follows: main parent"),
+                ))
+            }
+            Err(error) => return Either::Left(BlockError::from(error)),
+        };
         let bonded_validators: HashSet<Bytes> = proto_util::bonds(&main_parent)
             .iter()
             .map(|bond| bond.validator.clone())
@@ -1755,7 +1938,7 @@ impl Validate {
     /// verdict; a block without parents slashes nobody.
     pub async fn slash_deploy_authorization(
         block: &BlockMessage,
-        s: &CasperSnapshot,
+        s: &dyn BlockValidationContext,
         block_store: &KeyValueBlockStore,
         runtime_manager: &RuntimeManager,
         floor_ctx_slot: &mut Option<crate::rust::finality::floor_context::FloorContext>,
@@ -1776,12 +1959,12 @@ impl Validate {
                 .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
                 .collect();
             match crate::rust::finality::floor_context::FloorContext::derive(
-                &s.dag,
+                s.dag(),
                 block_store,
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.on_chain_state.shard_conf.fault_tolerance_threshold_ppm,
+                    s.shard_conf().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -1802,8 +1985,8 @@ impl Validate {
             validate_received_slash_deploys(
                 block,
                 &slashable,
-                &s.on_chain_state.shard_conf.shard_name,
-                &s.chain_id,
+                &s.shard_conf().shard_name,
+                s.chain_id(),
             ),
         )
     }
@@ -1851,14 +2034,17 @@ impl Validate {
     /// A missing previous block or witness returns `Undecidable` with its hash.
     pub fn justification_regressions(
         b: &BlockMessage,
-        s: &mut CasperSnapshot,
+        s: &mut dyn BlockValidationContext,
     ) -> ValidBlockProcessing {
         let predecessor_hash = match proto_util::creator_justification_block_message(b) {
             Some(justification) => justification.latest_block_hash,
             None => return Either::Right(ValidBlock::Valid),
         };
-        match s.dag.lookup(&predecessor_hash) {
-            Ok(None) => Either::Left(BlockError::Undecidable(predecessor_hash)),
+        match s.dag().lookup(&predecessor_hash) {
+            Ok(None) => Either::Left(BlockError::Undecidable(
+                predecessor_hash,
+                MissingBlockContext::new("justification regression predecessor"),
+            )),
             Ok(Some(cur_senders_block)) => {
                 let new_sender_block = b;
                 let new_lms =
@@ -1889,11 +2075,12 @@ impl Validate {
                         continue;
                     };
 
-                    let new_justification = match s.dag.lookup(new_justification_hash) {
+                    let new_justification = match s.dag().lookup(new_justification_hash) {
                         Ok(Some(metadata)) => metadata,
                         Ok(None) => {
                             return Either::Left(BlockError::Undecidable(
                                 new_justification_hash.clone(),
+                                MissingBlockContext::new("justification regression new witness"),
                             ))
                         }
                         Err(e) => {
@@ -1902,11 +2089,12 @@ impl Validate {
                             ))
                         }
                     };
-                    let cur_justification = match s.dag.lookup(cur_justification_hash) {
+                    let cur_justification = match s.dag().lookup(cur_justification_hash) {
                         Ok(Some(metadata)) => metadata,
                         Ok(None) => {
                             return Either::Left(BlockError::Undecidable(
                                 cur_justification_hash.clone(),
+                                MissingBlockContext::new("justification regression prior witness"),
                             ))
                         }
                         Err(e) => {
@@ -1933,7 +2121,7 @@ impl Validate {
     pub async fn bonds_cache_from_floor(
         b: &BlockMessage,
         block_store: &KeyValueBlockStore,
-        snapshot: &CasperSnapshot,
+        snapshot: &dyn BlockValidationContext,
         runtime_manager: &RuntimeManager,
         floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
     ) -> ValidBlockProcessing {
@@ -1951,15 +2139,12 @@ impl Validate {
                     .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
                     .collect();
                 let floor = match crate::rust::finality::floor::finalized_floor(
-                    &snapshot.dag,
+                    snapshot.dag(),
                     block_store,
                     &parent_hashes,
                     &latest_messages,
                     crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                        snapshot
-                            .on_chain_state
-                            .shard_conf
-                            .fault_tolerance_threshold_ppm,
+                        snapshot.shard_conf().fault_tolerance_threshold_ppm,
                     ),
                 )
                 .await
@@ -2275,5 +2460,253 @@ mod historical_block_tests {
         genesis.sig_algorithm = String::new();
         genesis.block_hash = proto_util::hash_block(&genesis);
         assert!(Validate::historical_block(&genesis));
+    }
+}
+
+#[cfg(test)]
+mod parent_citation_tests {
+    use block_storage::rust::dag::block_dag_key_value_storage::{
+        BlockDagKeyValueStorage, InsertMode,
+    };
+    use models::rust::block_implicits::get_random_block;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    use super::*;
+
+    fn validator(id: u8) -> Validator { Bytes::from(vec![id; models::rust::validator::LENGTH]) }
+
+    fn cite(validator: &Validator, block: &BlockMessage) -> Justification {
+        Justification {
+            validator: validator.clone(),
+            latest_block_hash: block.block_hash.clone(),
+        }
+    }
+
+    fn block(
+        sender: &Validator,
+        seq: i32,
+        number: i64,
+        parent: &BlockMessage,
+        justifications: Vec<Justification>,
+    ) -> BlockMessage {
+        get_random_block(
+            Some(number),
+            Some(seq),
+            None,
+            None,
+            Some(sender.clone()),
+            None,
+            Some(number),
+            Some(vec![parent.block_hash.clone()]),
+            Some(justifications),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some("test".to_string()),
+            None,
+        )
+    }
+
+    struct Fixture {
+        dag: KeyValueDagRepresentation,
+        genesis: BlockMessage,
+        a: Validator,
+        b: Validator,
+        c: Validator,
+        d: Validator,
+        a1: BlockMessage,
+        a2: BlockMessage,
+        a2_twin: BlockMessage,
+        a3: BlockMessage,
+        b1: BlockMessage,
+        c1: BlockMessage,
+        d1: BlockMessage,
+    }
+
+    async fn fixture() -> Fixture {
+        let mut kvm = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new(&mut kvm)
+            .await
+            .expect("dag storage");
+        let (a, b, c, d) = (validator(1), validator(2), validator(3), validator(4));
+        let genesis = get_random_block(
+            Some(0),
+            Some(0),
+            None,
+            None,
+            Some(validator(9)),
+            None,
+            Some(0),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some("test".to_string()),
+            None,
+        );
+        let a1 = block(&a, 1, 1, &genesis, Vec::new());
+        let a2 = block(&a, 2, 2, &a1, vec![cite(&a, &a1)]);
+        let a2_twin = block(&a, 2, 2, &a1, vec![cite(&a, &a1)]);
+        let a3 = block(&a, 3, 3, &a2, vec![cite(&a, &a2)]);
+        let b1 = block(&b, 1, 3, &a2, vec![cite(&a, &a2)]);
+        let c1 = block(&c, 1, 1, &genesis, Vec::new());
+        let d1 = block(&d, 1, 1, &genesis, vec![cite(&a, &genesis)]);
+        storage
+            .insert(&genesis, InsertMode::Approved)
+            .expect("insert genesis");
+        for held in [&a1, &a2, &a3, &b1, &c1, &d1] {
+            storage.insert(held, InsertMode::Normal).expect("insert");
+        }
+        storage
+            .insert(&a2_twin, InsertMode::Equivocation {
+                sibling: a2.block_hash.clone(),
+            })
+            .expect("insert twin");
+        Fixture {
+            dag: storage.get_representation().expect("dag"),
+            genesis,
+            a,
+            b,
+            c,
+            d,
+            a1,
+            a2,
+            a2_twin,
+            a3,
+            b1,
+            c1,
+            d1,
+        }
+    }
+
+    fn citation(
+        f: &Fixture,
+        parent: &BlockHash,
+        justifications: &[Justification],
+    ) -> ParentCitation {
+        Validate::parent_citation(&f.dag, &f.genesis.block_hash, parent, justifications)
+            .expect("metadata reads")
+    }
+
+    #[tokio::test]
+    async fn a_parent_the_block_justifies_for_its_sender_is_cited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.a, &f.a2), cite(&f.b, &f.b1)];
+        assert_eq!(
+            citation(&f, &f.a2.block_hash, &justifications),
+            ParentCitation::Cited
+        );
+    }
+
+    #[tokio::test]
+    async fn a_parent_older_than_the_block_justified_for_its_sender_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.a, &f.a2), cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a1.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_whose_sender_the_block_does_not_justify_is_cited_through_a_justified_block() {
+        let f = fixture().await;
+        let justifications = [cite(&f.b, &f.b1)];
+        assert_eq!(
+            citation(&f, &f.a2.block_hash, &justifications),
+            ParentCitation::Cited
+        );
+        assert!(matches!(
+            citation(&f, &f.a1.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_whose_sender_nothing_cites_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.c, &f.c1)];
+        assert!(matches!(
+            citation(&f, &f.a2.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_from_a_sender_the_block_justifies_as_never_having_proposed_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.a, &f.genesis), cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a2.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_whose_sender_a_justified_block_holds_as_never_having_proposed_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.d, &f.d1)];
+        assert!(matches!(
+            citation(&f, &f.a1.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_twin_of_the_block_justified_for_its_sender_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.a, &f.a2), cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a2_twin.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_parent_whose_chain_reaches_what_a_justified_block_cites_for_its_sender_is_cited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.b, &f.b1)];
+        assert_eq!(
+            citation(&f, &f.a3.block_hash, &justifications),
+            ParentCitation::Cited
+        );
+    }
+
+    #[tokio::test]
+    async fn a_twin_of_what_a_justified_block_cites_for_its_sender_is_uncited() {
+        let f = fixture().await;
+        let justifications = [cite(&f.b, &f.b1)];
+        assert!(matches!(
+            citation(&f, &f.a2_twin.block_hash, &justifications),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_root_is_always_cited() {
+        let f = fixture().await;
+        assert_eq!(
+            citation(&f, &f.genesis.block_hash, &[cite(&f.c, &f.c1)]),
+            ParentCitation::Cited
+        );
+    }
+
+    #[tokio::test]
+    async fn a_parent_or_citation_this_node_holds_no_metadata_for_is_unknown() {
+        let f = fixture().await;
+        let missing = Bytes::from(vec![7u8; 32]);
+        assert_eq!(
+            citation(&f, &missing, &[cite(&f.a, &f.a2)]),
+            ParentCitation::Unknown(missing.clone(), "cited parent")
+        );
+        let unheld = Justification {
+            validator: f.c.clone(),
+            latest_block_hash: missing.clone(),
+        };
+        assert!(matches!(
+            citation(&f, &f.a2.block_hash, &[unheld]),
+            ParentCitation::Unknown(hash, _) if hash == missing
+        ));
     }
 }

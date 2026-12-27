@@ -126,6 +126,14 @@ impl CasperError {
                 | CasperError::InterpreterError(InterpreterError::RSpaceError(
                     RSpaceError::RadixTreeError(RadixTreeError::MissingNode { .. }),
                 ))
+                // Issue #1304: the merging path opens a history reader
+                // directly, so a missing pre-state surfaces as a direct
+                // `CasperError::HistoryError` — same availability class as
+                // the nested variants above.
+                | CasperError::HistoryError(HistoryError::RootError(RootError::RootNotFound(_)))
+                | CasperError::HistoryError(HistoryError::RadixTreeError(
+                    RadixTreeError::MissingNode { .. },
+                ))
         )
     }
 }

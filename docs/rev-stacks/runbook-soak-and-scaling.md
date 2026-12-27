@@ -120,7 +120,7 @@ If the merge or the settlement is more than half of the execution time, the limi
 | The finalizer limits | P0-07, decision 5 | No cycle reaches `finalizer-timeout-reruns` (3) or `finalizer-cursor-max-invalidations` (4). |
 | The deploy pool cap and the proposal pacing | P0-09, decision 3 | The pool never holds more than `deploy-pool-blocks-of-backlog` × `max-user-deploys-per-block` deploys. |
 | The pool read time on LMDB | P0-10 | The prepare time stays bounded when the pool is at its cap. |
-| Conservation on v6 | P2-09, Decision 57 | The counter `v6.conservation.audit.failures` stays at 0. |
+| Conservation on v6 | P2-09, Decision 57 | The counter `v7.conservation.audit.failures` stays at 0. |
 | Record replay on v6 | P1-04 | No log line contains `v6 record replay mismatch`. |
 | A-LIN on v6 | P1-10 | No log line contains `A-LIN violation`. |
 
@@ -180,7 +180,7 @@ Put the results in `docs/rev-stacks/decisions/P0-07.md`, in a new section "Isola
 - the LFB height of each node at each hourly sample
 - the largest deploy pool size
 - the prepare time at the largest pool size
-- the final values of `v6.conservation.audit.runs` and `v6.conservation.audit.failures` (protocol 6 only)
+- the final values of `v7.conservation.audit.runs` and `v7.conservation.audit.failures` (protocol 6 only)
 - each log line that matches a text in table 3.1.
 
 ### 3.6 If a criterion fails

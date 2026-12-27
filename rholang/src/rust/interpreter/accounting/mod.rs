@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use costs::Cost;
+use shared::rust::lock_probe::{timed_lock, Site};
 
 use super::errors::InterpreterError;
 
@@ -85,35 +86,44 @@ impl CostManager {
     }
 
     pub fn charge(&self, amount: Cost) -> Result<(), InterpreterError> {
-        let mut current_cost = self
-            .state
-            .lock()
-            .map_err(|_| InterpreterError::SetupError("Failed to lock cost state".to_string()))?;
-
-        if current_cost.value < 0 {
-            return Err(InterpreterError::OutOfPhlogistonsError);
-        }
-
-        if let Some(record) = gated_record() {
-            drop(current_cost);
-            return self.charge_gated(&record, amount, 0);
-        }
-
-        if amount.value < 0 {
-            let mut credits = self.credits.lock().map_err(|_| {
-                InterpreterError::SetupError("Failed to lock cost credits".to_string())
+        let record = rev_stack::seal::current();
+        let gated = match &record {
+            Some(record) => rev_stack::seal::meter().is_some_and(|meter| meter.gates(record)),
+            None => false,
+        };
+        let exhausted = {
+            let mut current_cost = timed_lock(Site::CostState, &self.state).map_err(|_| {
+                InterpreterError::SetupError("Failed to lock cost state".to_string())
             })?;
-            *credits = credits.saturating_sub(amount.value);
-        } else {
-            current_cost.value = current_cost.value.saturating_sub(amount.value);
-        }
-        self.comms.on_work(
-            rev_stack::seal::current().map(|record| comm_ledger::Surface::of(&record)),
-            amount.value,
-        );
+
+            if current_cost.value < 0 {
+                return Err(InterpreterError::OutOfPhlogistonsError);
+            }
+
+            if gated {
+                None
+            } else {
+                if amount.value < 0 {
+                    let mut credits = self.credits.lock().map_err(|_| {
+                        InterpreterError::SetupError("Failed to lock cost credits".to_string())
+                    })?;
+                    *credits = credits.saturating_sub(amount.value);
+                } else {
+                    current_cost.value = current_cost.value.saturating_sub(amount.value);
+                }
+                Some(current_cost.value < 0)
+            }
+        };
+
+        let Some(exhausted) = exhausted else {
+            let record = record.expect("a gated charge has a seal record");
+            return self.charge_gated(&record, amount, 0);
+        };
+
+        self.comms.on_work_of(record.as_ref(), amount.value);
         self.push_log(amount);
 
-        if current_cost.value < 0 {
+        if exhausted {
             return Err(InterpreterError::OutOfPhlogistonsError);
         }
 
@@ -139,8 +149,7 @@ impl CostManager {
                 if amount.value > 0 && !membrane::is_settling() {
                     membrane::count_unbounded();
                 }
-                self.comms
-                    .on_work(Some(comm_ledger::Surface::of(record)), amount.value);
+                self.comms.on_work_of(Some(record), amount.value);
             }
         }
         self.push_log(amount);
@@ -149,7 +158,7 @@ impl CostManager {
 
     fn push_log(&self, amount: Cost) {
         if self.max_log_entries > 0 {
-            let mut log = self.log.lock().unwrap();
+            let mut log = timed_lock(Site::CostLog, &self.log).unwrap();
             if log.len() >= self.max_log_entries {
                 let _ = log.pop_front();
             }

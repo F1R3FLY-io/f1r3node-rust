@@ -20,6 +20,7 @@
 //! | `n4_space_merge_with_empty_sibling` | Node 0 proposes eight space blocks, one creation of each family. Node 1 proposes an empty block on genesis. Node 2 proposes the merge block, with the empty block as its main parent and no rejected deploy. Node 0 then touches each space on the merge. Each other node replays and accepts each space block, and every node accepts the empty block and the merge block. At the last touch, every node reads the config, a take and a fired waiter of each family. |
 //! | `n4_concurrent_space_blocks_agree` | Node 0 creates a queue space and node 1 creates a set space, in sibling blocks on genesis. A different genesis vault key pays each sibling. Each other node replays and accepts each sibling. Node 2 proposes the merge block, which has both siblings as parents and rejects no deploy. Nodes 0 and 1 accept the merge block. |
 //! | `n4_tampered_space_block_rejected` | Node 0 creates a block with the queue creation and signs two forgeries of it. The first forgery has a changed post-state hash. The second forgery lacks the first COMM of its user log that reads the config record of a space. Node 1 rejects each forgery as `InvalidTransaction`, does not add it to its DAG and keeps its DAG heads. Node 1 then accepts the true block. A time limit stops a validation that hangs. |
+//! | `n4_report_capture_replays_space_blocks` | Node 0 proposes the sixteen space blocks of the first test. The replay of each block with report capture, which runs on `ReportingRspace`, and its replay without report capture both give the post-state hash of the block. Each replay checks the failure status and the cost that the block records. Both replays refuse the last block without one COMM of a space row. |
 //!
 //! The eight families of `support::FAMILIES` cover every collection kind: the seven disciplines
 //! on the HashMap store, and the bag on the PathMap store. The deploys of a test alternate between
@@ -29,8 +30,13 @@ use std::collections::BTreeSet;
 
 use casper::rust::block_status::{BlockError, InvalidBlock};
 use casper::rust::casper::MultiParentCasper;
+use casper::rust::errors::CasperError;
+use casper::rust::reporting_casper::ReportCaptureBuffer;
+use casper::rust::util::proto_util;
 use crypto::rust::signatures::signed::Signed;
+use models::rust::block::state_hash::StateHash;
 use models::rust::casper::protocol::casper_message::{BlockMessage, DeployData};
+use rholang::rust::interpreter::system_processes::BlockData;
 
 use super::support::{
     accept, create, network, payer, propose, reads_config_record, rejection, replay, space_deploy,
@@ -322,4 +328,83 @@ async fn n4_tampered_space_block_rejected() {
 
     accept(&mut nodes[0], &block).await;
     accept(&mut nodes[1], &block).await;
+}
+
+/// The post-state hashes that `node` computes for `block`: the replay without report capture, and
+/// then the replay with it. A replay with report capture also gives a report of each deploy.
+async fn replays_of(node: &TestNode, block: &BlockMessage) -> [Result<StateHash, CasperError>; 2] {
+    let pre_state = proto_util::pre_state_hash(block);
+    let deploys = block.body.deploys.clone();
+    let system_deploys = block.body.system_deploys.clone();
+    let block_data = BlockData::from_block(block);
+    let plain = node
+        .runtime_manager
+        .replay_compute_state(
+            &pre_state,
+            deploys.clone(),
+            system_deploys.clone(),
+            &block_data,
+            Some(Default::default()),
+            false,
+        )
+        .await;
+    let captured = node
+        .runtime_manager
+        .replay_compute_state_capturing_report(
+            &ReportCaptureBuffer::new(1, 1 << 30),
+            &pre_state,
+            deploys,
+            system_deploys,
+            &block_data,
+            Some(Default::default()),
+            false,
+        )
+        .await
+        .map(|(post_state, captured)| {
+            let report = captured
+                .expect("the replay with report capture gives a report")
+                .report;
+            assert_eq!(report.deploy_report_result.len(), block.body.deploys.len());
+            post_state
+        });
+    [plain, captured]
+}
+
+/// N4: the validation of a space block gives one verdict with report capture and without it.
+#[serial_test::serial]
+#[tokio::test]
+async fn n4_report_capture_replays_space_blocks() {
+    let (genesis, mut nodes) = network(1).await;
+    nodes[0].runtime_manager.replay_cache = None;
+    let creations = FAMILIES
+        .iter()
+        .map(|family| (family, family.creation("capture")));
+    let touches = FAMILIES
+        .iter()
+        .map(|family| (family, family.touching("capture")));
+    let mut last = None;
+    for (index, (stamp, (family, term))) in (1i64..).zip(creations.chain(touches)).enumerate() {
+        let label = format!("block {stamp} {}", family.label);
+        let deploy = space_deploy(&genesis, payer(&genesis, index), &term, stamp);
+        let block = propose(&mut nodes, 0, std::slice::from_ref(&deploy)).await;
+        assert_space_deploy(&block, &deploy, &label);
+        for replayed in replays_of(&nodes[0], &block).await {
+            assert_eq!(
+                replayed.unwrap_or_else(|error| panic!("{label}: the block replays: {error:?}")),
+                proto_util::post_state_hash(&block),
+                "{label}: the replay gives the post-state hash of the block"
+            );
+        }
+        last = Some(block);
+    }
+    let altered = without_space_comm(&last.expect("the chain has blocks"));
+    let replayed = tokio::time::timeout(VALIDATION_TIMEOUT, replays_of(&nodes[0], &altered))
+        .await
+        .expect("the replays of the altered block complete");
+    for (mode, replayed) in ["without capture", "with capture"].iter().zip(replayed) {
+        assert!(
+            replayed.is_err(),
+            "{mode}: the altered block replays to {replayed:?}"
+        );
+    }
 }

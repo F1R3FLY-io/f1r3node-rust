@@ -497,7 +497,7 @@ The FIPS qualifiers are default, temp, and seq [[FIPS-RRS](#ref-fips-rrs)].
 
 In this campaign, temp and seq spaces live for one deploy ([decision I-4](decision-register.md#i-4)).
 A seq space runs in play, in [rigged replay](#rigged-replay) and in [reporting](#reporting), as every space does ([decision 156](decision-register.md#decision-156)).
-Only a reducer without a host store fails each space operation, with `RuntimeUnavailable` (`rholang/src/rust/interpreter/reified/runtime.rs:42-49`).
+Only a reducer without a host store fails each space operation, with `RuntimeUnavailable` (`rholang/src/rust/interpreter/reified/runtime.rs:43-50`).
 
 *Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): a seq space runs in play, in rigged replay and in reporting. Before, a seq space ran only in native execution, because every factory call outside native execution aborted with `RuntimeUnavailable` ([decision 90](decision-register.md#decision-90)).*
 
@@ -962,7 +962,7 @@ A join waiter holds version 2 of the continuation envelope, with one [join slot]
 
 ### Seal
 
-A seal is the record of `ca-canary` that names the payer of a stored [datum](#datum) or a stored [continuation](#continuation) (`SealRecord`, `rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:68-73`).
+A seal is the record of `ca-canary` that names the payer of a stored [datum](#datum) or a stored [continuation](#continuation) (`SealRecord`, `rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:73-78`).
 It holds a wallet owner, the kind of the seal, and the origin of the deploy.
 The origin holds the envelope, the signers, the phlo price and the phlo limit of the deploy.
 A datum carries its seal in the field `seal` of `ListParWithRandom`, and a continuation carries it in the field `seal` of `TaggedContinuation` (`models/src/main/protobuf/RhoTypes.proto:94-120`).
@@ -1338,7 +1338,7 @@ A re-offer is the second produce of a datum that a peek fire did not store ([dec
 A non-persistent send can fire a waiter that peeks and is not persistent.
 Then the space agent stages the same produce again, as the next operation of the transaction.
 The re-offer has the identity, the counter step, and the [seal](#seal) of the re-produce of the host reducer.
-Its row charges as `produce_peeks` restores a datum (`RowClass::Restore`, `rholang/src/rust/interpreter/reified/charges.rs:77-82`).
+Its row charges as `produce_peeks` restores a datum (`RowClass::Restore`, `rholang/src/rust/interpreter/reified/charges.rs:80-85`).
 It fires the next matching waiter, or it stores the datum when no waiter matches.
 
 *Changed by the base change to `ca-canary` ([decision 157](decision-register.md#decision-157)): the re-offer charges as the host restore of a datum. Before, the re-offer had the observer calls and the authority of the re-produce of the host reducer.*
@@ -1957,7 +1957,7 @@ A commit effect is the value that a [commit capture](#commit-capture) derives fr
 An effect is a derived value outside consensus.
 [Play](#play) publishes the effect one time after the commit, before the transaction releases its [lock stripes](#lock-stripe).
 So the effects of one space leave in commit order.
-[Rigged replay](#rigged-replay) and [reporting](#reporting) publish nothing (`rholang/src/rust/interpreter/reified/runtime.rs:256-259`).
+[Rigged replay](#rigged-replay) and [reporting](#reporting) publish nothing (`rholang/src/rust/interpreter/reified/runtime.rs:257-260`).
 
 *Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): rigged replay and reporting publish nothing. Before, native replay published nothing.*
 

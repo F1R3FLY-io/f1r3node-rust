@@ -119,7 +119,11 @@ fn intake_error_response(error: IntakeError) -> Response {
 
 /// Takes a deploy in the node's `/api/deploy` shape and answers as the node
 /// would: the deploy id on success, the node's error envelope otherwise.
-async fn deploy_handler(State(state): State<HttpState>, body: Bytes) -> Response {
+async fn deploy_handler(
+    State(state): State<HttpState>,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    body: Bytes,
+) -> Response {
     let request: DeployRequest = match serde_json::from_slice(&body) {
         Ok(request) => request,
         Err(e) => {
@@ -135,7 +139,11 @@ async fn deploy_handler(State(state): State<HttpState>, body: Bytes) -> Response
         Ok(deploy) => deploy,
         Err(e) => return intake_error_response(IntakeError::IllegalArgument(e.to_string())),
     };
-    match state.engine.intake(deploy).await {
+    match state
+        .engine
+        .intake(deploy, peer.map(|peer| peer.0 .0.ip()))
+        .await
+    {
         Ok(sig) => Json(format!("Success!\nDeployId is: {}", hex::encode(sig))).into_response(),
         Err(e) => intake_error_response(e),
     }
@@ -144,6 +152,8 @@ async fn deploy_handler(State(state): State<HttpState>, body: Bytes) -> Response
 /// The node's deploy-status body, plus the queue's own state and detail.
 #[derive(Debug, Serialize)]
 struct QueueDeployStatus {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phlo_refused_at_ms: Option<i64>,
     state: &'static str,
     rejection_count: u32,
     latest_block_hash: Option<String>,
@@ -154,6 +164,7 @@ struct QueueDeployStatus {
 impl From<DeployView> for QueueDeployStatus {
     fn from(view: DeployView) -> Self {
         Self {
+            phlo_refused_at_ms: view.phlo_refused_at_ms,
             state: view.state.status_label(),
             rejection_count: view.rejection_count,
             latest_block_hash: view.latest_block_hash.map(hex::encode),
@@ -276,11 +287,15 @@ async fn watch(mut socket: WebSocket, engine: EngineHandle, sigs: Vec<Sig>) {
     while !open.is_empty() {
         match updates.recv().await {
             Ok(transition) if open.contains(&transition.sig) => {
-                if transition.view.state.is_terminal() {
+                if transition
+                    .view
+                    .as_ref()
+                    .is_none_or(|view| view.state.is_terminal())
+                {
                     open.remove(&transition.sig);
                 }
                 if socket
-                    .send(transition_message(&transition.sig, Some(transition.view)))
+                    .send(transition_message(&transition.sig, transition.view))
                     .await
                     .is_err()
                 {
@@ -459,6 +474,7 @@ mod tests {
     #[test]
     fn queue_status_speaks_the_node_vocabulary() {
         let status = QueueDeployStatus::from(DeployView {
+            phlo_refused_at_ms: None,
             state: crate::record::QueueState::Rejected,
             rejection_count: 0,
             latest_block_hash: None,

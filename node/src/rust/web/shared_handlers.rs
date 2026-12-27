@@ -207,6 +207,18 @@ impl IntoResponse for AppError {
         )
             .into_response();
 
+        if self.0.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref::<DeployError>(),
+                Some(DeployError::PhloLimitAboveCap { .. })
+            )
+        }) {
+            response.headers_mut().insert(
+                "x-deploy-refusal",
+                HeaderValue::from_static("phlo_limit_above_cap"),
+            );
+        }
+
         if let Some(secs) = retry_after {
             response
                 .headers_mut()
@@ -386,6 +398,9 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
             Some(DeployError::DuplicateDeploy(_)) => {
                 return (StatusCode::CONFLICT, "duplicate_deploy", cause.to_string());
             }
+            Some(DeployError::Evicted) => {
+                return (StatusCode::GONE, "deploy_evicted", cause.to_string());
+            }
             Some(DeployError::SeedReuse(_)) => {
                 return (StatusCode::CONFLICT, "seed_reuse", cause.to_string());
             }
@@ -542,6 +557,9 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
                 }
                 ProposeRefusal::HistoryIncomplete => {
                     (StatusCode::SERVICE_UNAVAILABLE, "history_incomplete")
+                }
+                ProposeRefusal::BehindNetwork => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "behind_network")
                 }
                 ProposeRefusal::MissingBlock => (StatusCode::SERVICE_UNAVAILABLE, "missing_block"),
                 ProposeRefusal::FloorDistanceHold => {
@@ -749,12 +767,23 @@ pub async fn status_handler(State(app_state): State<AppState>) -> Response {
 )]
 pub async fn deploy_handler(
     State(app_state): State<AppState>,
+    headers: axum::http::HeaderMap,
     DeployJson(request, permit): DeployJson,
 ) -> Response {
+    let owner = match headers.get("x-queue-admission") {
+        Some(value) => {
+            let mut proof = [0; 32];
+            if hex::decode_to_slice(value.as_bytes(), &mut proof).is_err() {
+                return StatusCode::BAD_REQUEST.into_response();
+            }
+            Some(proof)
+        }
+        None => None,
+    };
     let web_api = app_state.web_api.clone();
     match offload(move || async move {
         let _permit = permit;
-        web_api.deploy(request).await
+        web_api.deploy(request, owner).await
     })
     .await
     {
@@ -826,14 +855,14 @@ pub async fn explore_deploy_handler(
     request_body = ExploreDeployRequest,
     responses(
         (status = 200, description = "Exploratory deploy executed against the specified block; returns channel data", body = RhoDataResponse),
-        (status = 400, description = "Malformed request body, invalid Rholang term, invalid block hash, or node is not read-only (`invalid_request_body`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
-        (status = 404, description = "Specified block not found (`block_not_found`)", body = ApiErrorResponse),
-        (status = 410, description = "Target state swept past this node's rspace-history retention floor (`pruned_state`); consult an archive", body = PrunedStateErrorResponse),
+        (status = 400, description = "Malformed request body, invalid Rholang term, a block hash shorter than 6 characters or with non-hex characters, or node is not read-only (`invalid_request_body`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`)", body = ApiErrorResponse),
+        (status = 404, description = "No block matches the hash or prefix (`block_not_found`)", body = ApiErrorResponse),
+        (status = 410, description = "Target state swept past this node's rspace-history retention floor (`pruned_state`, this body), or the block's body deleted by the retention sweep (`block_pruned`, the `error`/`message` envelope only); consult an archive", body = PrunedStateErrorResponse),
         (status = 415, description = "Unsupported content type (`invalid_request_body`)", body = ApiErrorResponse),
         (status = 422, description = "Invalid JSON field type or value (`invalid_request_body`), or execution failed (`rholang_execution_error`, `out_of_phlogistons`, `user_abort`)", body = ApiErrorResponse),
         (status = 500, description = "Node-side failure (`interpreter_internal_error`)", body = ApiErrorResponse),
         (status = 502, description = "External service failure (`external_service_error`)", body = ApiErrorResponse),
-        (status = 503, description = "Observer query capacity is occupied (`observer_busy`); carries `Retry-After`", body = ApiErrorResponse),
+        (status = 503, description = "The block's body is not held yet (`block_unavailable`), or observer query capacity is occupied (`observer_busy`, carries `Retry-After`)", body = ApiErrorResponse),
         (status = 504, description = "Exploratory execution exceeded its deadline (`exploratory_timeout`)", body = ApiErrorResponse),
     ),
     tag = "Deployment"

@@ -44,8 +44,8 @@ use serde_json::Value;
 
 const PROPERTY_SEED: u64 = 0x0E0D_2026_1004_0002;
 const ORDINARY_CORPUS: &str = "test-vectors/ordinary-execution-v1.json";
-const SCHEMA_PINS: &str = "test-vectors/protobuf-schema-reified-4ae48140c.json";
-const SCHEMA_BASE: &str = "4ae48140c with the Reified fields";
+const SCHEMA_PINS: &str = "test-vectors/protobuf-schema-reified-3cf8b5eb4.json";
+const SCHEMA_BASE: &str = "3cf8b5eb4 with the Reified fields";
 
 /// The 46 keywords of grammar `00708d18`: its word-shaped string tokens (plan decision 27).
 ///

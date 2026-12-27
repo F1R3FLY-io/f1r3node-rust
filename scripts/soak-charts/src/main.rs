@@ -1,6 +1,7 @@
 //! Publish-time chart renderer for the soak dashboard.
 //!
-//! Reads a soak history series (history.json / history-daily.json) and emits
+//! Reads a soak history series (history.json / history-daily.json /
+//! history-ca-release.json) and emits
 //! static SVG charts into the Pages site tree, one light and one dark variant
 //! per chart — colors are baked at render time, and the page swaps variants
 //! with the same theme logic as the rest of the dashboard. Run by the
@@ -83,6 +84,15 @@ struct Passive {
 #[derive(Deserialize)]
 struct TrackedMetrics {
     lfb_spread: Option<LfbSpread>,
+    ca_envelope_mean_us: Option<TrackedValue>,
+    ca_seal_attribution_mean_us: Option<TrackedValue>,
+    ca_conservation_audit_failures: Option<TrackedValue>,
+}
+
+#[derive(Deserialize)]
+struct TrackedValue {
+    p95: Option<f64>,
+    max: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -203,8 +213,9 @@ struct PanelDef {
 fn p(e: &Entry) -> Option<&Passive> { e.passive.as_ref() }
 fn a(e: &Entry) -> Option<&Active> { e.active.as_ref() }
 fn lfb(e: &Entry) -> Option<&LfbSpread> { p(e)?.tracked_metrics.as_ref()?.lfb_spread.as_ref() }
+fn tracked(e: &Entry) -> Option<&TrackedMetrics> { p(e)?.tracked_metrics.as_ref() }
 
-const PANELS: [PanelDef; 7] = [
+const PANELS: [PanelDef; 9] = [
     PanelDef {
         slug: "throughput",
         y_title: "iterations / hour",
@@ -314,6 +325,35 @@ const PANELS: [PanelDef; 7] = [
         ],
         area_under_first: false,
         skip_if_all_zero: false,
+    },
+    PanelDef {
+        slug: "ca-overhead",
+        y_title: "µs / envelope",
+        series: &[
+            SeriesDef {
+                name: "envelope p95",
+                color: 0,
+                get: |e| tracked(e)?.ca_envelope_mean_us.as_ref()?.p95,
+            },
+            SeriesDef {
+                name: "seal attribution p95",
+                color: 1,
+                get: |e| tracked(e)?.ca_seal_attribution_mean_us.as_ref()?.p95,
+            },
+        ],
+        area_under_first: false,
+        skip_if_all_zero: false,
+    },
+    PanelDef {
+        slug: "ca-audit-failures",
+        y_title: "failures / node",
+        series: &[SeriesDef {
+            name: "max",
+            color: 2,
+            get: |e| tracked(e)?.ca_conservation_audit_failures.as_ref()?.max,
+        }],
+        area_under_first: false,
+        skip_if_all_zero: true,
     },
 ];
 
@@ -1185,7 +1225,7 @@ fn render_heatmap(cells: &[HeatCell], theme: &Theme, out: &str) -> Result<(), Bo
     let svg = fs::read_to_string(out)?;
     fs::write(
         out,
-        label_heat_columns(&title_heat_cells(&svg, cells), cells),
+        trim_heat_width(&label_heat_columns(&title_heat_cells(&svg, cells), cells)),
     )?;
     if max_rate == 0.0 {
         let svg = fs::read_to_string(out)?;
@@ -1202,15 +1242,15 @@ fn render_heatmap(cells: &[HeatCell], theme: &Theme, out: &str) -> Result<(), Bo
 
 const HEATMAP_MIN_COLUMN: f64 = 20.0;
 const HEATMAP_AXIS_ALLOWANCE: f64 = 160.0;
-const HEATMAP_PLOT_FRACTION: f64 = 0.91;
+const HEATMAP_SIDE_MARGIN: f64 = 24.0;
 const HEATMAP_CELL_FONT: f64 = 10.0;
 const HEATMAP_CELL_PADDING: f64 = 4.0;
 
 fn heatmap_size(columns: usize, widest_cell_text: usize) -> (u32, u32) {
     let text = widest_cell_text as f64 * HEATMAP_CELL_FONT * 0.6 + HEATMAP_CELL_PADDING;
     let column = HEATMAP_MIN_COLUMN.max(text);
-    let plot = columns as f64 * column + HEATMAP_AXIS_ALLOWANCE;
-    let width = (plot / HEATMAP_PLOT_FRACTION).ceil().max(500.0);
+    let plot = columns as f64 * column + HEATMAP_AXIS_ALLOWANCE + 2.0 * HEATMAP_SIDE_MARGIN;
+    let width = plot.ceil().max(500.0);
     (width as u32, 400)
 }
 
@@ -1238,8 +1278,73 @@ fn label_heat_columns(svg: &str, cells: &[HeatCell]) -> String {
     out
 }
 
+fn svg_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    let end = tag[start..].find('"')? + start;
+    Some(&tag[start..end])
+}
+
+fn svg_number(tag: &str, name: &str) -> Option<f64> { svg_attr(tag, name)?.parse().ok() }
+
+fn trim_heat_width(svg: &str) -> String {
+    try_trim_heat_width(svg).unwrap_or_else(|| svg.to_string())
+}
+
+fn try_trim_heat_width(svg: &str) -> Option<String> {
+    let (head, _) = svg.split_once('>')?;
+    let root_width = svg_attr(head, "width")?;
+    let width: f64 = root_width.parse().ok()?;
+    let view_box = svg_attr(head, "viewBox")?;
+    let view: Vec<&str> = view_box.split_whitespace().collect();
+    if view.len() != 4 || view[2].parse::<f64>().ok()? != width {
+        return None;
+    }
+    let rest = &svg[head.len()..];
+    let bg_start = rest.find("<rect")?;
+    let bg_end = bg_start + rest[bg_start..].find('>')?;
+    let bg = &rest[bg_start..bg_end];
+    let bg_width = svg_attr(bg, "width")?;
+    if bg_width.parse::<f64>().ok()? != width {
+        return None;
+    }
+    let last = rest
+        .split("<rect")
+        .skip(1)
+        .filter_map(|part| part.split_once('>').map(|(tag, _)| tag))
+        .filter(|tag| tag.contains(HEAT_CELL_STROKE))
+        .filter_map(|tag| Some(svg_number(tag, "x")? + svg_number(tag, "width")?))
+        .fold(0.0, f64::max);
+    let trimmed = (last + HEATMAP_SIDE_MARGIN).ceil();
+    if last <= 0.0 || trimmed >= width {
+        return None;
+    }
+    let t = format!("{}", trimmed as u64);
+    let new_head = head
+        .replacen(
+            &format!(" width=\"{root_width}\""),
+            &format!(" width=\"{t}\""),
+            1,
+        )
+        .replacen(
+            &format!(" viewBox=\"{view_box}\""),
+            &format!(" viewBox=\"{} {} {t} {}\"", view[0], view[1], view[3]),
+            1,
+        );
+    let new_bg = bg.replacen(
+        &format!(" width=\"{bg_width}\""),
+        &format!(" width=\"{t}\""),
+        1,
+    );
+    Some(format!(
+        "{new_head}{}{new_bg}{}",
+        &rest[..bg_start],
+        &rest[bg_end..]
+    ))
+}
+
+const HEAT_CELL_STROKE: &str = "stroke=\"rgba(255,255,255,1.000)\"";
+
 fn title_heat_cells(svg: &str, cells: &[HeatCell]) -> String {
-    const CELL_RECT: &str = "stroke=\"rgba(255,255,255,1.000)\"";
     let parts: Vec<&str> = svg.split("<rect").collect();
     let cell_rects = parts
         .iter()
@@ -1247,7 +1352,7 @@ fn title_heat_cells(svg: &str, cells: &[HeatCell]) -> String {
         .filter(|p| {
             p.split('>')
                 .next()
-                .is_some_and(|tag| tag.contains(CELL_RECT))
+                .is_some_and(|tag| tag.contains(HEAT_CELL_STROKE))
         })
         .count();
     if cell_rects != cells.len() {
@@ -1258,7 +1363,7 @@ fn title_heat_cells(svg: &str, cells: &[HeatCell]) -> String {
     for part in &parts[1..] {
         out.push_str("<rect");
         match part.split_once("/>") {
-            Some((tag, rest)) if tag.contains(CELL_RECT) => {
+            Some((tag, rest)) if tag.contains(HEAT_CELL_STROKE) => {
                 let title = titles.next().unwrap_or_default();
                 out.push_str(&format!(
                     "{tag}><title>{}</title></rect>{rest}",
@@ -1301,7 +1406,10 @@ fn save_layers(
         .fold(first, |acc, layer| acc.and(layer))
         .with_x_label("");
     let layered = match size {
-        Some((w, h)) => layered.with_size(w, h),
+        Some((w, h)) => layered
+            .with_size(w, h)
+            .with_left_margin(HEATMAP_SIDE_MARGIN / f64::from(w))
+            .with_right_margin(HEATMAP_SIDE_MARGIN / f64::from(w)),
         None => layered,
     };
     layered.save(out)?;
@@ -1359,8 +1467,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     let history_path = history_path.ok_or("--history is required")?;
     let out_dir = out_dir.ok_or("--out-dir is required")?;
     let series = series.ok_or("--series is required")?;
-    if series != "weekend" && series != "daily" {
-        return Err(format!("--series must be weekend or daily, got {series}").into());
+    if !["weekend", "daily", "ca-release"].contains(&series.as_str()) {
+        return Err(format!("--series must be weekend, daily, or ca-release, got {series}").into());
     }
 
     let raw = fs::read_to_string(&history_path)?;

@@ -108,7 +108,7 @@ The defect was only that the check at staging stopped the transaction before tha
 
 ### 4.3 The parity requirement
 
-Casper accepts a replayed deploy only when its failed flag and its cost equal the values of play (`casper/src/rust/rholang/replay_runtime.rs:536-549`):
+Casper accepts a replayed deploy only when its failed flag and its cost equal the values of play (`casper/src/rust/rholang/replay_runtime.rs:622-635`):
 
 ```math
 (\mathit{failed}_r,\ c_r) = (\mathit{failed}_p,\ c_p).

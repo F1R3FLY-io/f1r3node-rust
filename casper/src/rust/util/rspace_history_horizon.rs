@@ -49,13 +49,14 @@ use shared::rust::store::key_value_store::KvStoreError;
 
 use crate::rust::casper::CasperShardConf;
 use crate::rust::util::bounded_cache::BoundedCache;
+use crate::rust::util::proto_util;
 
 pub(crate) type StateRootsCache = BoundedCache<BlockHash, [Blake2b256Hash; 2]>;
 
 fn state_roots(block: &BlockMessage) -> [Blake2b256Hash; 2] {
     [
         Blake2b256Hash::from_bytes_prost(&block.body.state.post_state_hash),
-        Blake2b256Hash::from_bytes_prost(&block.body.state.pre_state_hash),
+        Blake2b256Hash::from_bytes_prost(&proto_util::pre_state_hash(block)),
     ]
 }
 
@@ -329,7 +330,7 @@ pub fn compute_gc_retention_roots(
             if seen.insert(post.clone()) {
                 roots.push(post);
             }
-            let pre = Blake2b256Hash::from_bytes_prost(&block.body.state.pre_state_hash);
+            let pre = Blake2b256Hash::from_bytes_prost(&proto_util::pre_state_hash(&block));
             if seen.insert(pre.clone()) {
                 roots.push(pre);
             }

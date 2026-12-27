@@ -1327,6 +1327,17 @@ pub fn unwrap_join_continuation(
     })
 }
 
+/// The body of the program inside the continuation record `continuation`, of version 1 with any
+/// policy or of a join. It is `None` for a continuation that is not such a record: the
+/// continuations of the job itself (the anchor, a counter take, a lift and a retirement) hold a
+/// number, bytes or a send, and no record tag.
+pub fn program_body(continuation: &TaggedContinuation) -> Option<&Par> {
+    policy_continuation_parts(continuation)
+        .map(|(_, _, original, _)| original)
+        .or_else(|_| join_continuation_parts(continuation).map(|(_, original, _)| original))
+        .ok()
+}
+
 /// Decodes an owned continuation record of a join. It moves the original body, the random
 /// state, the guard and the seal out of the record, as [`into_continuation`] does.
 pub fn into_join_continuation(

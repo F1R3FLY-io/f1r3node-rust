@@ -3,7 +3,7 @@
   "phase": "P10",
   "title": "P10: the checkpoint model of the host RSpace (Checkpoint.v, the successor of the legacy Checkpoint.v, leaf rrs-fv-port-checkpoint). The items are the host code that writes the hot store into the history, resets the hot store to a root, takes and reverts a soft checkpoint, encodes the records of a key, applies the store steps of the space transaction, sweeps the volatile channels, and rigs a replay with the log of play.",
   "design": "P10 design v2 (.reified-rspaces-work/p10/design-v2.md), section 2.2, and plan decision 85. The headline ids are the ids of the P10 phase of formal/reified-rspaces-invariant-map.json.",
-  "code_base": "The items are host code of the ca-canary base 4ae48140c and the P1 substrate of this repository. The line numbers are informative. The checker finds each item by its scope and name. Changed by the base change to ca-canary (decision 153): the host code is the code of the base 4ae48140c. Before, it was the code of the base 4d67b5ccc.",
+  "code_base": "The items are host code of the ca-canary base 3cf8b5eb4 and the P1 substrate of this repository. The line numbers are informative. The checker finds each item by its scope and name. Changed by the base change to ca-canary (decision 153): the host code is the code of the base 4ae48140c. Before, it was the code of the base 4d67b5ccc.",
   "checker": "scripts/verify-reified/check-model-map.py",
   "formal_files": {
     "rocq": [

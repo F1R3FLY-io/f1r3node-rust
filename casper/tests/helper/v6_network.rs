@@ -27,7 +27,7 @@ pub async fn propose(node: &TestNode, deploys: &[Signed<DeployData>]) -> BlockMe
     for deploy in deploys {
         let admitted = node
             .casper
-            .deploy(deploy.clone())
+            .deploy(deploy.clone(), None)
             .expect("deploy admission");
         assert!(
             matches!(admitted, Either::Right(_)),

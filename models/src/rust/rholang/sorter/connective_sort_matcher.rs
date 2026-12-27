@@ -12,46 +12,42 @@ impl Sortable<Connective> for ConnectiveSortMatcher {
     fn sort_match(c: &Connective) -> ScoredTerm<Connective> {
         match &c.connective_instance {
             Some(ConnectiveInstance::ConnAndBody(cb)) => {
-                let pars: Vec<ScoredTerm<Par>> = cb
+                let (terms, scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = cb
                     .ps
                     .iter()
-                    .map(|p| ParSortMatcher::sort_match(p))
-                    .collect();
+                    .map(|p| {
+                        let s = ParSortMatcher::sort_match(p);
+                        (s.term, s.score)
+                    })
+                    .unzip();
 
                 ScoredTerm {
                     term: Connective {
-                        connective_instance: Some(ConnectiveInstance::ConnAndBody({
-                            let mut cb_cloned = cb.clone();
-                            cb_cloned.ps = pars.clone().into_iter().map(|p| p.term).collect();
-                            cb_cloned
-                        })),
+                        connective_instance: Some(ConnectiveInstance::ConnAndBody(
+                            crate::rhoapi::ConnectiveBody { ps: terms },
+                        )),
                     },
-                    score: Tree::<ScoreAtom>::create_node_from_i32(
-                        Score::CONNECTIVE_AND,
-                        pars.into_iter().map(|p| p.score).collect(),
-                    ),
+                    score: Tree::<ScoreAtom>::create_node_from_i32(Score::CONNECTIVE_AND, scores),
                 }
             }
 
             Some(ConnectiveInstance::ConnOrBody(cb)) => {
-                let pars: Vec<ScoredTerm<Par>> = cb
+                let (terms, scores): (Vec<Par>, Vec<Tree<ScoreAtom>>) = cb
                     .ps
                     .iter()
-                    .map(|p| ParSortMatcher::sort_match(p))
-                    .collect();
+                    .map(|p| {
+                        let s = ParSortMatcher::sort_match(p);
+                        (s.term, s.score)
+                    })
+                    .unzip();
 
                 ScoredTerm {
                     term: Connective {
-                        connective_instance: Some(ConnectiveInstance::ConnOrBody({
-                            let mut cb_cloned = cb.clone();
-                            cb_cloned.ps = pars.clone().into_iter().map(|p| p.term).collect();
-                            cb_cloned
-                        })),
+                        connective_instance: Some(ConnectiveInstance::ConnOrBody(
+                            crate::rhoapi::ConnectiveBody { ps: terms },
+                        )),
                     },
-                    score: Tree::<ScoreAtom>::create_node_from_i32(
-                        Score::CONNECTIVE_OR,
-                        pars.into_iter().map(|p| p.score).collect(),
-                    ),
+                    score: Tree::<ScoreAtom>::create_node_from_i32(Score::CONNECTIVE_OR, scores),
                 }
             }
 

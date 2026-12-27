@@ -1,6 +1,6 @@
 {
-  "capture_command": "two identical runs, debug test binary, RRS_CAPTURE_SOURCES_OUT, in the checkout; entries restricted to the 211 sources that origin/ca-canary 4ae48140c tracks",
-  "captured_at_revision": "ca/feature-reified-rspaces on 4ae48140c (origin/ca-canary), plan phase M6",
+  "capture_command": "two identical runs, debug test binary, RRS_CAPTURE_SOURCES_OUT, in the checkout; entries restricted to the 211 sources that origin/ca-canary 4ae48140c tracks; the three sources of decision 167 in an export of origin/ca-canary 3cf8b5eb4 with its own parser",
+  "captured_at_revision": "ca/feature-reified-rspaces on 4ae48140c (origin/ca-canary), plan phase M6; Dir.rho, Fs.rho and PoSV6.rhox on origin/ca-canary 3cf8b5eb4 (decision 167)",
   "entries": {
     "casper/src/main/resources/AuthKey.rho": {
       "outcome": "ok",
@@ -16,7 +16,7 @@
     },
     "casper/src/main/resources/Dir.rho": {
       "outcome": "error",
-      "source_blake2b256": "d8230d3557c7e12db6c327678171e320917bb8a5c76fd0b8df1d17ad85a4d62c"
+      "source_blake2b256": "e6b37e30b77c487cc0c2aef7a37dd05c6ed52dfc5eaedf97f4acb2a29105d986"
     },
     "casper/src/main/resources/Either.rho": {
       "outcome": "ok",
@@ -30,7 +30,7 @@
     },
     "casper/src/main/resources/Fs.rho": {
       "outcome": "error",
-      "source_blake2b256": "d767c54beb88ccd2ff2f5fc93599fd4a7618cbeb97d645138e4930b943cc2499"
+      "source_blake2b256": "441f39d44be4d79290bed5794e5051a002f85293e3bb26d8102078b9f52b3c8b"
     },
     "casper/src/main/resources/ListOps.rho": {
       "outcome": "ok",
@@ -64,9 +64,9 @@
     },
     "casper/src/main/resources/PoSV6.rhox": {
       "outcome": "ok",
-      "prost_blake2b256": "b90632f4bdf7d904731abc2db59d77bb80da5f39e83b427497568714453cb00a",
-      "source_blake2b256": "f11abfef8908445fba45bb79b2a572eb832d70f55abca9682e28d72dfe20ef77",
-      "stable_hash": "fa10478e0624c99c017858592e3ee81bca63319b09d67db01a78f6c09c65c620"
+      "prost_blake2b256": "e36bbdf906c72352b6f95526961185f3eaaf1f741a1ddbebaf3435493e64049b",
+      "source_blake2b256": "13955458d46d63e692fcdd5269a7c1ec4d10a01a53cf6327eeda892e1e0f0051",
+      "stable_hash": "f253aed97ac967944627eb0fb270ca6839ebae597ae4b99a1d22326047990d7c"
     },
     "casper/src/main/resources/Registry.rho": {
       "outcome": "ok",

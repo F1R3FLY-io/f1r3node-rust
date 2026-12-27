@@ -5,6 +5,7 @@ use std::fmt::Debug;
 use std::hash::Hash;
 
 use serde::Serialize;
+use shared::rust::lock_probe::{Site, timed_lock};
 
 use super::RSpace;
 use crate::rspace::metrics_constants::RSPACE_METRICS_SOURCE;
@@ -111,24 +112,22 @@ where
         // Increment counter FIRST (matching Scala) using constants to avoid
         // memory leaks. The label is CONSUME_COMM_LABEL or PRODUCE_COMM_LABEL.
         metrics::counter!(comm_metric_label, "source" => RSPACE_METRICS_SOURCE).increment(1);
+        crate::rspace::comm_throughput::record("execution");
 
         // Then update event log (RSpace-specific behavior)
-        self.event_log
-            .lock()
+        timed_lock(Site::EventLog, &self.event_log)
             .expect("event log lock")
             .push(Event::Comm(comm));
     }
 
     pub(super) fn log_consume(&self, consume_ref: &Consume) {
-        self.event_log
-            .lock()
+        timed_lock(Site::EventLog, &self.event_log)
             .expect("event log lock")
             .push(Event::IoEvent(IOEvent::Consume(consume_ref.clone())));
     }
 
     pub(super) fn log_produce(&self, produce_ref: &Produce, persist: bool) {
-        self.event_log
-            .lock()
+        timed_lock(Site::EventLog, &self.event_log)
             .expect("event log lock")
             .push(Event::IoEvent(IOEvent::Produce(produce_ref.clone())));
         if !persist {

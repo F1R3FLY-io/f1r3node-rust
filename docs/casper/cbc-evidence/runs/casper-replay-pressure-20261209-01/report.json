@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "status": "controlled-checks-passed-awaiting-human-binding-review",
+  "claim_discharge": "pending",
+  "claim_ids": [
+    "CLAIM-CASPER-SOAK-009"
+  ],
+  "phase": "pre_task_032_4",
+  "scope": "harness-profile",
+  "registry": "standalone",
+  "base_commit": "a26b74e9e52ce00efc0a36af60af042f0afad77c",
+  "working_tree": false,
+  "recorded_at": "2026-12-09T16:55:08Z",
+  "source_digests": {
+    "scripts/casper-soak/check-replay-pressure.sh": "4bf4890dfc5454426cf042dfabb97e32fa131908710a5947ebb86b18d73062ce",
+    "scripts/casper-soak/src/bin/casper-replay-pressure.rs": "dabed1a839bf0bf13866e437dbfda8b10622efb23b98b6949939f5209ce71740",
+    "scripts/casper-soak/src/profiles/replay_pressure.rs": "0a6ffb752bfe7b49066f545a282e80bf9badf5861e5e0259c11456d55792b81d",
+    "scripts/casper-soak/tests/replay_pressure.rs": "67d64c89bd8b5d20cf0b7bf8c4948f794bc21e54cd633a988ab8c042d33fa58b",
+    "scripts/casper-soak/src/lib.rs": "32ebeb08bd6fe94b5ee1c1811019db4595ceb21e61d39156dacfa08c7c79e9de",
+    "scripts/casper-soak/src/manifest.rs": "d9606d542cfb9bc058f691196244ae2e6055e6c84c02b5c2581ee07e70c03000",
+    "scripts/casper-soak/Cargo.toml": "a7fc5d8c922138c04e4ac7ad6207b74f5a36a51f4a7d536ece18f77143dbefd8",
+    "Cargo.toml": "73f4620627ecf232ee33d7890eb4562564f6b9fad664450b784e136c08146de4",
+    "Cargo.lock": "bae125483e713e529c94384c813df60877b06ae5ee91b206f1bd57186659b288",
+    "rust-toolchain.toml": "cef5cc010fbd237ab34a4d07129372406e11ff8595c2efc1126d9c93e039aed4",
+    ".cargo/config.toml": "da7e626941c437575405e8eade493a1994483236d0f775c39800b2b2e93f230f",
+    "docs/designs/replay-pressure-soak.md": "27c668032a972761e36a5bec8d9ec411772a17823147ee621ebaa8cf10d9f649"
+  },
+  "claim_digests": {
+    "docs/claims/casper-soak-replay-pressure.md": "8aeac6f107ae5062ed490eb775ff4b9dd62f4cebb53764e0b7656c1e7bb26ef0"
+  },
+  "artifact_inventory": [
+    "scripts/casper-soak/src/profiles/replay_pressure.rs",
+    "scripts/casper-soak/src/bin/casper-replay-pressure.rs",
+    "scripts/casper-soak/tests/replay_pressure.rs",
+    "scripts/casper-soak/check-replay-pressure.sh"
+  ],
+  "tiers": {
+    "refutation": "controlled-fixtures-pass",
+    "construction": "not-applicable",
+    "binding": "pending"
+  },
+  "check": {
+    "script": "scripts/casper-soak/check-replay-pressure.sh",
+    "exit": 0,
+    "platform": "macos-aarch64",
+    "tools": [
+      "rustc 1.95.0-nightly (6efa357bf 2026-02-08)",
+      "cargo 1.95.0-nightly (fe2f314ae 2026-01-30)"
+    ],
+    "tests": 23,
+    "test_names": [
+      "a_baseline_product_failure_is_comparison_evidence",
+      "a_changed_profile_digest_is_rejected_before_classification",
+      "a_complete_pair_is_a_comparison_with_a_better_verdict",
+      "a_constant_log_time_reports_an_undefined_r_squared",
+      "a_failed_ceremony_or_smoke_blocks_the_run",
+      "a_fixed_run_must_use_the_shared_rate_and_planned_phases",
+      "a_missing_alin_series_is_unknown_not_zero",
+      "a_narrow_spread_of_n_is_incomplete",
+      "a_null_or_wrong_candidate_identity_blocks_the_run",
+      "a_step_without_samples_on_a_required_node_is_incomplete",
+      "a_workload_above_a_shard_limit_blocks_before_launch",
+      "an_alin_increase_is_a_non_passing_candidate",
+      "an_omission_that_crosses_the_limit_flags_a_better_verdict_for_review",
+      "plan_values_must_match_the_ratified_design",
+      "the_adapter_supplies_the_overlay_and_pinned_binaries",
+      "the_baseline_has_no_alin_verdict",
+      "the_baseline_needs_zero_n_control_samples",
+      "the_fit_recovers_known_slopes",
+      "the_fixed_cost_rule_moves_the_fit_start",
+      "the_overlay_changes_only_the_genesis_protocol_version",
+      "the_report_binds_the_profile_identity_and_plan",
+      "the_shared_rate_is_the_lower_sustained_rate_of_valid_steps",
+      "transport_defects_are_rejected"
+    ],
+    "profile_identity": {
+      "executable_sha256": "424664544779724343a665bde3158ee5c2b61677164a473a77b2099824acac7f",
+      "profile_digest": "0a6ffb752bfe7b49066f545a282e80bf9badf5861e5e0259c11456d55792b81d",
+      "profile_id": "replay-pressure",
+      "source_digests": {
+        "scripts/casper-soak/src/bin/casper-replay-pressure.rs": "dabed1a839bf0bf13866e437dbfda8b10622efb23b98b6949939f5209ce71740",
+        "scripts/casper-soak/src/lib.rs": "32ebeb08bd6fe94b5ee1c1811019db4595ceb21e61d39156dacfa08c7c79e9de",
+        "scripts/casper-soak/src/manifest.rs": "d9606d542cfb9bc058f691196244ae2e6055e6c84c02b5c2581ee07e70c03000",
+        "scripts/casper-soak/src/profiles/replay_pressure.rs": "0a6ffb752bfe7b49066f545a282e80bf9badf5861e5e0259c11456d55792b81d"
+      },
+      "version": "0.1.0"
+    },
+    "sources_unchanged": true,
+    "retained": {
+      "check/exit.txt": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+      "check/fixtures.txt": "a3c5cc1ec87f90c264c056eaee8abdd236fb0118b5e4d548e8eb201678161103",
+      "check/identity.json": "88cb7a1498c965ea402e663bc544d625e79c1bdee2b3e060cd6c3dcaae4368c4",
+      "check/source-after.sha256": "a05e6597afe09b634cd774f848589a352810fe23e71469b57e5f6fdcc0aff228",
+      "check/source-before.sha256": "a05e6597afe09b634cd774f848589a352810fe23e71469b57e5f6fdcc0aff228",
+      "check/summary.json": "bc54480e40a1c08f7e1b58d11eb03118c800a564bc686591325366d471e6e31d",
+      "check/tools.txt": "98372daac145f389831ad567afe3b608a9eaa5bf8e90d0e204c5fcab54bba937"
+    }
+  },
+  "model": {
+    "status": "not-applicable",
+    "reason": "On 2026-12-09 the user chose the design scope with a check script and no TLA+ model."
+  },
+  "privacy": {
+    "workstation_path_scan_matches": 0,
+    "personal_email_pattern_matches": 0
+  },
+  "limits": [
+    "Only controlled-transcript profile behavior is verified.",
+    "The fixtures show the classifier rules on the tested transcripts only. No bounded model explores other transcripts.",
+    "The check ran on one macOS aarch64 workstation. CI runs the same tests in the workspace test job, but no workflow runs the check script.",
+    "Node correctness, the suite adapters, live execution, and the paired comparison are excluded."
+  ],
+  "pending": [
+    "human-binding-acceptance"
+  ],
+  "soak": "pending",
+  "node_execution": false,
+  "waiver": null
+}

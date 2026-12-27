@@ -37,9 +37,10 @@ All HTTP endpoints return errors as structured JSON. Every non-2xx response body
 | `415` | Unsupported JSON content type | `invalid_request_body` |
 | `422` | Invalid JSON fields or execution failure | `invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`, `aggregate_error` |
 | `409` | Expected state conflict (empty mempool, propose refused) | `no_new_deploys`, `validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized` |
+| `410` | The retention sweep deleted the requested block or state; consult an archive | `block_pruned`, `pruned_state` |
 | `500` | Node-side failure | `interpreter_internal_error`, `runtime_error`, `replay_failure`, `signing_error`, `kv_store_error`, `history_error`, `system_runtime_error`, `stream_error`, `lock_error`, `other_error`, `unknown_error` |
 | `502` | Upstream or peer communication failure | `comm_error`, `external_service_error` |
-| `503` | Node cannot serve the request yet, retry later | `observer_busy`, `block_not_held`, `history_incomplete`, `missing_block`, `deploy_pool_busy`, `deploy_admission_busy`, `validator_not_bonded` (a deploy; a refused propose answers `409`) |
+| `503` | Node cannot serve the request yet, retry later | `observer_busy`, `block_unavailable`, `block_not_held`, `history_incomplete`, `missing_block`, `deploy_pool_busy`, `deploy_admission_busy`, `validator_not_bonded` (a deploy; a refused propose answers `409`) |
 
 ### JSON request validation
 
@@ -341,6 +342,7 @@ curl -X POST http://localhost:40413/api/deploy \
 | `200` | Deploy accepted; body is the deploy ID (hex string) |
 | `400` | Malformed JSON causes `invalid_request_body`. Invalid amounts after decoding, hexadecimal values, public keys, algorithms, and signatures cause `illegal_argument`. An invalid term causes `rholang_bad_term`. Admission failures cause `illegal_argument`: read-only node, shard ID mismatch, forbidden key, phlo price below minimum, or phlo limit above `maxPhloLimit`. A closed validity window or a past expiration timestamp causes `deploy_expired`. A `validAfterBlockNumber` above `latestBlockNumber + maxParentDepth` causes `invalid_deploy_window`. |
 | `409` | The node already holds the signature (`duplicate_deploy`) |
+| `410` | A local operator evicted this signed deploy (`deploy_evicted`) |
 | `413` | The deploy record is larger than `casper.deploy-admission.max-bytes` (`deploy_too_large`); do not retry |
 | `415` | Unsupported content type (`invalid_request_body`) |
 | `422` | Invalid JSON field type or value, including deploy parameter names and values, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`) |
@@ -349,6 +351,13 @@ curl -X POST http://localhost:40413/api/deploy \
 | `503` | The deploy pool is at its record or byte limit (`deploy_pool_busy`), admission changed during its attempts or the submission limit is reached (`deploy_admission_busy`), or the node's validator is not bonded (`validator_not_bonded`). Retry the same signed deploy later, or send it to another validator |
 
 Deploy admission checks the node's validator against the last finalized block's committee. Proposal checks the selected parent's committee. These sets can differ during the finality gap after a bond change.
+
+##### Deploy admission headers
+
+| Header | Direction | Description |
+|--------|-----------|-------------|
+| `x-queue-admission` | request | Optional 64-digit hexadecimal admission receipt from a deploy queue. The validator stores the receipt with the newly admitted deploy, and a later `evict-owned` request on the local mempool socket compares against it. A value that is not 64 hexadecimal digits returns `400 Bad Request`. A duplicate submission keeps the receipt stored with the first admission. |
+| `x-deploy-refusal` | response | Set to `phlo_limit_above_cap` on a `400` response when `data.phloLimit` is above the node's `maxPhloLimit`. |
 
 ##### Deploy parameters
 
@@ -622,7 +631,7 @@ curl http://localhost:40403/api/pending-deploys?deployer=04abc...
 | `totalAvailable` | int | Count before cap truncation. If `totalAvailable > deploys.length`, more entries exist than returned |
 | `deploys[].isRejected` | bool | `true` = rejected-recovery buffer (merge conflict), `false` = fresh in deploy_storage |
 
-Responses are capped at 1000 entries; compare `totalAvailable` with the array length to detect truncation.
+Each response contains at most 100 entries. Compare `totalAvailable` with the array length to detect truncation.
 
 | Status | Condition |
 |--------|-----------|
@@ -724,8 +733,10 @@ Execute against a specific block's post-state.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `term` | string | yes | Rholang source code |
-| `blockHash` | string | yes | Block hash to execute against (must not be empty) |
+| `blockHash` | string | yes | Full 64-char hex block hash, or a hex prefix of at least 6 characters |
 | `usePreStateHash` | bool | no | Use pre-state instead of post-state (default: false) |
+
+The node resolves `blockHash` before it takes exploratory capacity, so a target error answers before `observer_busy`.
 
 ```bash
 curl -X POST http://localhost:40453/api/explore-deploy-by-block-hash \
@@ -736,13 +747,14 @@ curl -X POST http://localhost:40453/api/explore-deploy-by-block-hash \
 | Status | Condition |
 |--------|-----------|
 | `200` | Execution succeeded; returns channel data |
-| `400` | Malformed body, invalid Rholang, invalid block hash, or node is not read-only (`invalid_request_body`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`) |
+| `400` | Malformed body, invalid Rholang, a block hash shorter than 6 characters or with non-hex characters, or node is not read-only (`invalid_request_body`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`) |
 | `415` | Unsupported content type (`invalid_request_body`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`); consult an archive |
 | `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`, `user_abort`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
 | `502` | External service failure (`external_service_error`) |
-| `503` | Exploratory capacity is occupied (`observer_busy`); carries `Retry-After` |
+| `503` | The node knows the block but does not hold its body yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`, carries `Retry-After`) |
 | `504` | Execution exceeded the configured deadline (`exploratory_timeout`) |
 
 ---
@@ -820,11 +832,34 @@ curl "http://localhost:40453/reporting/trace?blockHash=3bfdf56f...&forceReplay=f
 | `500` | Node-side failure (`replay_failure`, `kv_store_error`, `lock_error`, `unknown_error`) |
 | `501` | The block is a protocol 7 block other than genesis. A protocol 7 block does not execute its own deploys: a later block applies them, so the node has no replay report for the block. The node does not retry the report |
 
+**Event counts.** The order of parallel Rholang branches depends on thread scheduling. A persistent receive, for example a contract, that fires at once is installed again, and the report then contains a second, identical `consume` event. Two reports of the same block can therefore differ in the number of `consume` and `produce` events. The `COMM` events and the post-state are always the same. To compare two reports, compare their `COMM` events.
+
+#### Block report capture metrics
+
+The node exports these metrics on `/metrics` of the HTTP API port.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `block_report_capture_stored` | counter | Validated blocks whose events the node kept |
+| `block_report_capture_used` | counter | Reports built from kept events |
+| `block_report_capture_rejected` | counter | Kept events that the node did not use (decode failure or different post-state); the node replayed the block |
+| `block_report_capture_evicted` | counter | Kept events removed before finalization because the buffer reached its block or byte limit |
+| `block_report_capture_skipped` | counter | Validated blocks whose events the node did not keep: label `reason` is `oversized` (the encoded report is larger than the byte limit of the buffer), `capture_backlog` (four captures were in progress), or `trace_oversized` (the collected events reached 256 MiB) |
+| `block_report_capture_buffered`, `block_report_capture_buffered_bytes` | gauge | Blocks and bytes in the buffer |
+| `block_report_capture_encode_seconds` | histogram | Time to encode the kept events of one block |
+| `block_report_capture_verify_match` | counter | Comparisons with equivalent reports (`api-server.report-capture-verify-every`) |
+| `block_report_capture_verify_repeated_install` | counter | Of these, comparisons that differ only in repeated `consume` or `produce` events |
+| `block_report_capture_verify_mismatch` | counter | Comparisons with different reports; the node logs the difference |
+| `block_report_capture_verify_failed` | counter | Comparisons where the second replay failed |
+| `block_report_capture_verify_skipped` | counter | Comparisons that the node did not do because the pre-state of the block was pruned or not available |
+
 ---
 
 ### High-Level Query Endpoints
 
 Convenience endpoints wrapping exploratory deploy or genesis config. Unless noted, **read-only nodes only**.
+
+Balance, registry, validators, validator, epoch rewards and estimate cost take an optional `block_hash`: a full 64-char hex block hash, or a hex prefix of at least 6 characters. Without it, they use the last finalized block (LFB). The node resolves the target before it takes exploratory capacity, so a target error answers before `observer_busy`. The response `blockHash` is the full hash of the block the query ran against.
 
 #### `GET /api/balance/{address}`
 
@@ -833,7 +868,7 @@ Vault balance for a wallet address.
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
 | `address` | path | yes | REV wallet address (Base58-encoded, starts with `1111`) |
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/balance/11112BpS5mG8...
@@ -847,9 +882,11 @@ curl http://localhost:40453/api/balance/11112BpS5mG8...
 |--------|-----------|
 | `200` | Balance returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `GET /api/registry/{uri}`
 
@@ -858,7 +895,7 @@ Registry lookup. Returns the registered data unwrapped from the registry's `(tru
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
 | `uri` | path | yes | Registry URI (e.g. `rho:id:abc...`) |
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/registry/rho:id:abc...
@@ -872,9 +909,11 @@ curl http://localhost:40453/api/registry/rho:id:abc...
 |--------|-----------|
 | `200` | Data returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Exploratory deploy execution failed (`rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `GET /api/validators`
 
@@ -882,7 +921,7 @@ Active validator set from the PoS contract (`getBonds`).
 
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/validators
@@ -905,9 +944,11 @@ curl http://localhost:40453/api/validators
 |--------|-----------|
 | `200` | Validator set returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Exploratory deploy execution failed (`rholang_execution_error`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `GET /api/validator/{pubkey}`
 
@@ -916,7 +957,7 @@ Status of a specific validator — whether bonded and current stake. Queries the
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
 | `pubkey` | path | yes | Validator secp256k1 public key as a 65-byte uncompressed hex string |
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/validator/04837a4cff...
@@ -936,9 +977,11 @@ Unknown key:
 |--------|-----------|
 | `200` | Status returned |
 | `400` | Invalid public key or block hash (`illegal_argument`, `invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Exploratory deploy execution failed (`rholang_execution_error`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `GET /api/bond-status/{pubkey}`
 
@@ -1000,7 +1043,7 @@ If the node is desynced from the network, the Rholang execution may fail with an
 
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
-| `block_hash` | query | no | Block hash to query against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl http://localhost:40453/api/epoch/rewards
@@ -1025,9 +1068,11 @@ curl http://localhost:40453/api/epoch/rewards
 |--------|-----------|
 | `200` | Rewards returned |
 | `400` | Invalid block hash or node is not read-only (`invalid_hash`, `readonly_node_required`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Execution failed, e.g. arithmetic overflow due to node desync (`rholang_execution_error`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 #### `POST /api/estimate-cost`
 
@@ -1042,7 +1087,7 @@ Estimate phlogiston cost of Rholang code without committing. Runs exploratory de
 
 | Parameter | Location | Required | Description |
 |-----------|----------|----------|-------------|
-| `block_hash` | query | no | Block hash to execute against (defaults to LFB) |
+| `block_hash` | query | no | Full block hash or a hex prefix of at least 6 characters (defaults to LFB) |
 
 ```bash
 curl -X POST http://localhost:40453/api/estimate-cost \
@@ -1069,9 +1114,11 @@ curl -X POST http://localhost:40453/api/estimate-cost \
 | `200` | Cost estimated |
  | `400` | Malformed body, invalid Rholang, invalid block hash, invalid deployer key, or node is not read-only (`invalid_request_body`, `illegal_argument`, `rholang_bad_term`, `invalid_hash`, `readonly_node_required`) |
 | `415` | Unsupported content type (`invalid_request_body`) |
-| `404` | Specified block not found (`block_not_found`) |
+| `404` | No block matches the hash or prefix (`block_not_found`) |
+| `410` | The retention sweep deleted the block (`block_pruned`) or its state (`pruned_state`) |
 | `422` | Invalid JSON field type or value, or execution failure (`invalid_request_body`, `rholang_execution_error`, `out_of_phlogistons`, `nesting_limit_exceeded`) |
 | `500` | Node-side failure (`interpreter_internal_error`) |
+| `503` | The block's body is not held yet (`block_unavailable`), or exploratory capacity is occupied (`observer_busy`) |
 
 ---
 
@@ -1095,6 +1142,27 @@ curl -X POST http://localhost:40405/api/propose
 | `409` | Propose refused in the current state (`validator_not_bonded`, `not_enough_new_blocks`, `too_far_ahead_of_finalized`) |
 | `500` | Node-side propose failure (`unknown_error`, `replay_failure`) |
 | `503` | Propose refused until the node catches up (`history_incomplete`, `missing_block`) |
+
+### Local mempool operator API
+
+Set `api-server.mempool-admin-socket` in the HOCON configuration to an absolute Unix socket path in a private directory. The `run --api-mempool-admin-socket <path>` flag overrides that setting.
+The socket is disabled by default. If the configured socket cannot bind, node startup fails. When enabled, the node creates the socket with mode `0600` and keeps a sibling `.lock` file to coordinate restarts. It reclaims a stale socket after an unclean exit. The endpoint is available only on that socket.
+
+`POST /admin/deploys/{id}/evict` accepts a hex-encoded deploy ID and a JSON body with a non-empty `reason`.
+The operation removes a fresh local mempool entry. The local node refuses the same signed deploy until its
+block-height validity window closes. A proposal already in progress can still include it, and a peer block that
+includes it still goes through normal validation.
+
+| Status | Outcome |
+|--------|---------|
+| `200` | `removed` or `already_evicted` |
+| `400` | Invalid deploy ID or reason |
+| `404` | `not_found` |
+| `409` | `already_included` |
+| `503` | Casper is not ready |
+
+The same private socket accepts `POST /admin/deploys/{id}/evict-owned` with `reason` and `ownership_proof` (64 hexadecimal digits). The validator compares the receipt with the one persisted when the live deploy first entered its local pool. A duplicate submission preserves the original receipt. An unrelated receipt or an existing unowned admission returns HTTP 409 with `ownership_mismatch`. The operator can retry a successful removal with its original receipt. [Queue monitor contract](deploy-queue.md#monitor-activity)
+
 
 ---
 
@@ -1122,7 +1190,7 @@ curl -X POST http://localhost:40405/api/propose
 | `visualizeDag` | `VisualizeDagQuery` | `stream VisualizeBlocksResponse` | DAG visualization in DOT format. Takes depth + startBlockNumber + showJustificationLines |
 | `machineVerifiableDag` | `MachineVerifyQuery` | `MachineVerifyResponse` | Machine-parseable DAG representation |
 | `status` | `google.protobuf.Empty` | `StatusResponse` | Node status — version, address, peers, network, native token metadata, LFB number, isValidator, isReadOnly, isReady, epoch |
-| `getPendingDeploys` | `PendingDeploysQuery` | `PendingDeploysResponse` | Bulk list of the node-local pending-deploy queue (deploy_storage + rejected-recovery buffer), optionally filtered by `deployerPubkey`. Capped at 1000 entries; `totalAvailable` reports the pre-cap count. Observers always answer empty. HTTP: `GET /api/pending-deploys` |
+| `getPendingDeploys` | `PendingDeploysQuery` | `PendingDeploysResponse` | Bulk list of the node-local pending-deploy queue (deploy_storage + rejected-recovery buffer), optionally filtered by `deployerPubkey`. Each response contains at most 100 entries. `totalAvailable` reports the pre-cap count. Observers always answer empty. HTTP: `GET /api/pending-deploys` |
 
 ### ProposeService (port 40402)
 
@@ -1143,6 +1211,8 @@ Proto definitions: `models/src/main/protobuf/DeployServiceV1.proto`, `ProposeSer
 | **Validator** | `null` (omitted) | Not emitted |
 
 `null` means transfers are unavailable: block replay requires readonly mode, and a readonly node replays a block below `api-server.report-cache-retention-blocks` (default 1000 heights) only while no other replay runs. Over gRPC, `transfers_available` is `false` in the same cases. An empty array `[]` means the deploy had no transfers. Transfer amounts are exact decimal strings, see [64-bit integers and token amounts](#64-bit-integers-and-token-amounts).
+
+A read-only node with `api-server.report-capture-in-validation = true` (the default) and `api-server.enable-reporting = true` builds the report of a finalized block from the events of its validation replay. It does not replay the block a second time, so transfers are usually available sooner after finalization. The node keeps the events of at most 512 blocks and at most 1 GiB. It collects events for at most four blocks at the same time, and at most 256 MiB of events, in serialized size, for each block. When no capture is free, or when a block has more events, the node continues the validation without the collection. When the node has no kept events for a block, for example after a restart or when a limit applied, it replays the block as before.
 
 ---
 

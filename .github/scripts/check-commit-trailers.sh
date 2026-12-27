@@ -49,11 +49,16 @@ lower() {
 }
 
 load_ratified() {
-	git -C "$REPO" log --format=%ae "$@" -- | lower | sort -u >"$RATIFIED"
+	git -C "$REPO" log --format='%H %ae' "$@" -- | lower |
+		awk -v accepted="$WORK/app-commits" '
+			$2 ~ /^([0-9]+\+)?f1r3node-promotion\[bot\]@users\.noreply\.github\.com$/ { print $1 > accepted; next }
+			{ sub(/^[^ ]+ /, ""); print }
+		' | sort -u >"$RATIFIED"
 	CHECK_IDENTITIES=1
 }
 
 is_exempt() {
+	if [ -f "$WORK/app-commits" ] && grep -Fxq "$1" "$WORK/app-commits"; then return 0; fi
 	[ -n "$EXEMPT_FILE" ] && grep -Fxq "$1" "$EXEMPT_FILE"
 }
 

@@ -461,7 +461,10 @@ mod linux {
 
     impl Fixture {
         fn new(mode: &str) -> Self {
-            let root = tempfile::tempdir().unwrap();
+            let root = tempfile::Builder::new()
+                .prefix("authority-live-")
+                .tempdir()
+                .unwrap();
             let socket = root.path().join("observer.sock");
             let listener = UnixListener::bind(&socket).unwrap();
             listener.set_nonblocking(true).unwrap();
@@ -695,6 +698,30 @@ mod linux {
     }
 
     #[test]
+    fn deadline_before_driver_launch_preserves_partial_inventory() {
+        let mut fixture = Fixture::new("timeout");
+        fixture.envelope["timeout_ms"] = json!(1);
+        let report = fixture.run(1);
+        assert_eq!(report["status"], "incomplete");
+        assert_eq!(report["receipt_count"], 0);
+        assert!(fixture.receipts().is_empty());
+        assert!(report["captures"].as_array().unwrap().is_empty());
+        assert_eq!(report["errors"].as_array().unwrap().len(), 1);
+        assert!(
+            matches!(
+                report["errors"][0]["error"].as_str(),
+                Some("The execution deadline expired." | "The capture deadline expired.")
+            ),
+            "{report}"
+        );
+        assert!(!fixture
+            .root
+            .path()
+            .join("output/step-00/application")
+            .exists());
+    }
+
+    #[test]
     fn deadlines_preserve_partial_inventory_and_stop_the_driver() {
         let mut fixture = Fixture::new("timeout");
         fixture.envelope["timeout_ms"] = json!(10_000);
@@ -702,7 +729,14 @@ mod linux {
         let report = fixture.run(1);
         assert!(start.elapsed() < Duration::from_secs(60));
         assert_eq!(report["status"], "incomplete");
+        assert_eq!(report["receipt_count"], 0);
         assert!(fixture.receipts().is_empty());
+        assert_eq!(report["captures"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            report["errors"],
+            json!([{"step":0,"error":"The workload driver deadline expired."}]),
+            "{report}"
+        );
         let pid = record(
             &fixture
                 .root

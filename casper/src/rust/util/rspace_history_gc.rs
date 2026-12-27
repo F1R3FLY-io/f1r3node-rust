@@ -10,7 +10,7 @@
 //! reclaim existing disk.
 //!
 //! The mark-and-sweep itself lives in the rspace++ layer as
-//! `HistoryRepository::prune_history_atomic`, which runs the whole pass
+//! `HistoryRepository::prune_history_atomic_in_pass`, which runs the whole pass
 //! against the backing store. Concurrency against runtime writers is
 //! enforced on two levels: the rspace++ `PruneGuard` serialises every
 //! content-addressed write window against the sweep, and the sweep unions
@@ -30,18 +30,22 @@
 //!    them, and the next replay panicked. The RSpace empty root is
 //!    appended to the caller set so it survives any pass where no block
 //!    references it.
-//! 2. **Atomic prune.** Hand the root list to
-//!    `HistoryRepository::prune_history_atomic`. That API unions the
-//!    caller set with its pinned-roots snapshot, holds the sweep's
-//!    exclusive lock against runtime writers for the full pass, builds
-//!    the mark set, iterates the trie-node env, and deletes unmarked
-//!    keys.
+//! 2. **Open the pass.** `HistoryRepository::begin_prune_pass` bumps the
+//!    `PruneGuard` generation (ageing out pins past the retention window),
+//!    briefly takes the sweep's exclusive side to quiesce in-flight
+//!    writers, and returns a `PrunePass` holding the post-eviction pin
+//!    snapshot.
+//! 3. **Atomic prune.** `HistoryRepository::prune_history_atomic_in_pass`
+//!    unions the caller set with the pin snapshot, builds the mark set of
+//!    live trie nodes and the cold leaves they reference, and sweeps the
+//!    trie-node env and then the cold store, taking the sweep's exclusive
+//!    lock in short bursts. Unreferenced cold entries are deleted when
+//!    `enable-cold-gc-sweep` is on and only counted otherwise. A mark that
+//!    reaches a trie node this node does not hold deletes nothing.
 //!
 //! ## Scope
 //!
-//! - `rspace/history` only. `rspace/cold` (live tuple-space state per
-//!   the issue measurement) is addressed by PR #984's scope-trapped GC,
-//!   not here. The roots store is untouched.
+//! - `rspace/history` and `rspace/cold`. The roots store is untouched.
 //! - A missing trie node encountered during later replay / merge / block
 //!   report is surfaced as `RadixTreeError::MissingNode` and propagates
 //!   through callers (issue #923 Option D error-path fix), not via
@@ -51,7 +55,7 @@
 //!   and the writer-side pin above prevent that.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
@@ -60,7 +64,7 @@ use comm::rust::peer_node::NodeIdentifier;
 use models::rust::block_hash::BlockHash;
 use parking_lot::{Mutex, MutexGuard};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::history::cold_gc::AuditReport;
+use rspace_plus_plus::rspace::history::history_repository::ColdSweep;
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
 use tokio::time::Instant;
@@ -101,6 +105,11 @@ struct PruneState {
 pub(crate) struct StateExportLeases {
     prune_state: Mutex<PruneState>,
     leases: Mutex<HashMap<BlockHash, StateExportLease>>,
+    live: Mutex<Vec<Weak<dyn LiveRoots>>>,
+}
+
+pub(crate) trait LiveRoots: Send + Sync {
+    fn live_roots(&self) -> Result<Vec<Blake2b256Hash>, String>;
 }
 
 impl StateExportLeases {
@@ -216,21 +225,40 @@ impl StateExportLeases {
         state
     }
 
-    fn retain_roots(&self, roots: &mut Vec<Blake2b256Hash>) {
+    pub(crate) fn hold_live_roots(&self, source: Weak<dyn LiveRoots>) {
+        let mut live = self.live.lock();
+        live.retain(|held| held.strong_count() > 0);
+        live.push(source);
+    }
+
+    fn retain_roots(&self, roots: &mut Vec<Blake2b256Hash>) -> Result<(), CasperError> {
+        let sources: Vec<Arc<dyn LiveRoots>> = {
+            let mut live = self.live.lock();
+            live.retain(|held| held.strong_count() > 0);
+            live.iter().filter_map(Weak::upgrade).collect()
+        };
+        let mut seen: HashSet<Blake2b256Hash> = roots.iter().cloned().collect();
+        for source in sources {
+            let live = source.live_roots().map_err(|reason| {
+                CasperError::Other(format!(
+                    "history GC: the live executor roots are incomplete: {reason}"
+                ))
+            })?;
+            for root in live {
+                if seen.insert(root.clone()) {
+                    roots.push(root);
+                }
+            }
+        }
         let mut leases = self.leases.lock();
         let now = Instant::now();
         leases.retain(|_, lease| lease.is_active(now));
-        if leases.is_empty() {
-            return;
+        for root in leases.values().flat_map(|lease| &lease.roots) {
+            if seen.insert(root.clone()) {
+                roots.push(root.clone());
+            }
         }
-        let mut seen: HashSet<_> = roots.iter().collect();
-        let extra: Vec<_> = leases
-            .values()
-            .flat_map(|lease| &lease.roots)
-            .filter(|root| seen.insert(*root))
-            .cloned()
-            .collect();
-        roots.extend(extra);
+        Ok(())
     }
 }
 
@@ -251,21 +279,11 @@ pub struct HistoryGcResult {
     pub pins_mid_pass_added: usize,
     pub marked_from_pins: usize,
     pub batches: usize,
-    /// Issue #1181: number of roots that retired from the retention
-    /// window on this pass. For a `NoopColdGc` repository (the default
-    /// until the setup path is wired) this is always 0 and no cold-store
-    /// side effects occur.
-    pub cold_retired_roots: usize,
-    /// Issue #1181, Phase 4. Cold-store entries scanned by the sweep
-    /// in this pass. Zero when `enable-cold-gc-sweep = false`.
+    pub missing_nodes: usize,
     pub cold_scanned: usize,
-    /// Cold-store entries deleted by the sweep this pass.
+    pub cold_unreferenced: usize,
+    /// Zero when `enable-cold-gc-sweep = false`.
     pub cold_deleted: usize,
-    /// `true` when the sweep refused to run because its retention
-    /// preconditions were not met (empty retention set). Surfaced
-    /// so operators can distinguish "nothing to sweep" from
-    /// "sweep skipped for safety."
-    pub cold_sweep_skipped: bool,
 }
 
 /// Run one full mark-and-sweep pass over `rspace/history`.
@@ -333,94 +351,34 @@ pub fn prune_history_once(
     }
 
     let export_gc = runtime.state_export_leases.begin_prune(state_floor);
-    runtime.state_export_leases.retain_roots(&mut roots);
+    runtime.state_export_leases.retain_roots(&mut roots)?;
 
-    // Phase 1.5: cold-store GC retention advance (issue #1181).
-    //
-    // The repository's `ColdGc` diffs the new retention set against
-    // its persisted record of the previous pass's set; every root
-    // that falls out triggers `on_expire`, which walks the retiring
-    // root's tree (still present in history — the sweep below has
-    // not run yet) and decrements the refcount of each leaf it
-    // references. The call persists `roots` as the new retention set
-    // before returning.
-    //
-    // Default-wired `NoopColdGc` returns an empty Vec and performs no
-    // side effects, so this is a cheap call on repositories that have
-    // not opted into cold-store bookkeeping.
-    let retired = match runtime.history_repo.cold_gc_advance_retention(&roots) {
-        Ok(retired) => retired,
-        Err(e) => {
-            // A cold-GC bookkeeping failure must not block history
-            // pruning — the history sweep is itself correctness-
-            // preserving and the refcount drift surfaced by this
-            // failure is caught by the audit comparator (future
-            // commit). Log and continue.
-            tracing::warn!(
-                target: "f1r3.trace.cold_gc",
-                error = %e,
-                "cold_gc_advance_retention failed; history prune will still run"
-            );
-            Vec::new()
-        }
+    let prune_pass = runtime.history_repo.begin_prune_pass();
+    let cold = if conf.enable_cold_gc_sweep {
+        ColdSweep::Delete
+    } else {
+        ColdSweep::Count
     };
-
-    // Phase 2: atomic prune inside the rspace++ layer.
-    //
-    // `prune_history_atomic` holds the rspace-level sweep lock for the
-    // whole pass (so no runtime writer can slip through the
-    // content-addressed `contains` + `put` window while the sweep is
-    // deleting) and unions our set with its pinned-roots snapshot (so
-    // roots a writer has committed but the DAG has not yet caught up to
-    // still survive). Issue #1061 motivated both.
     let pruned = runtime
         .history_repo
-        .prune_history_atomic(&roots)
+        .prune_history_atomic_in_pass(&roots, &prune_pass, cold)
         .map_err(|e| CasperError::Other(format!("history prune: {}", e)))?;
-
-    // Phase 3: cold-store sweep (issue #1181, Phase 4). Runs AFTER
-    // history prune so the history-side mark set (which pins
-    // not-yet-DAG-reached roots via PruneGuard) cannot temporarily
-    // make a cold entry look orphaned. The cold sweep's own fence is
-    // the LmdbColdGc mutex, which serializes the batch against any
-    // concurrent on_checkpoint that would add a fresh reference.
-    //
-    // Gated separately from bookkeeping so operators can turn on
-    // refcount tracking and watch the audit comparator before
-    // committing to destructive sweeps.
-    let (cold_scanned, cold_deleted, cold_sweep_skipped) = if conf.enable_cold_gc_sweep {
-        match runtime.history_repo.cold_gc_sweep() {
-            Ok(sweep) => (
-                sweep.scanned,
-                sweep.deleted,
-                sweep.skipped_preconditions_not_met,
-            ),
-            Err(e) => {
-                tracing::warn!(
-                    target: "f1r3.trace.cold_gc",
-                    error = %e,
-                    "cold-GC sweep failed; history prune result still returned"
-                );
-                (0, 0, false)
-            }
-        }
-    } else {
-        (0, 0, false)
-    };
     drop(export_gc);
 
     metrics::histogram!("rspace_history_gc.marked").record(pruned.marked as f64);
     metrics::counter!("rspace_history_gc_deleted").increment(pruned.swept as u64);
     metrics::histogram!("rspace_history_gc.pass.time").record(started.elapsed().as_secs_f64());
-    // Issue #1181: how many roots retired this pass. 0 under the
-    // default `NoopColdGc` wiring; nonzero once setup opts into
-    // refcount tracking.
-    metrics::histogram!("rspace_cold_gc.retired_roots").record(retired.len() as f64);
-    // Issue #1181, Phase 4. Zero when sweep is disabled or skipped.
-    metrics::histogram!("rspace_cold_gc.sweep.scanned").record(cold_scanned as f64);
-    metrics::counter!("rspace_cold_gc_sweep_deleted").increment(cold_deleted as u64);
-    if cold_sweep_skipped {
-        metrics::counter!("rspace_cold_gc_sweep_skipped").increment(1);
+    metrics::histogram!("rspace_history_gc.missing_nodes").record(pruned.missing_nodes as f64);
+    metrics::histogram!("rspace_cold_gc.sweep.scanned").record(pruned.cold_scanned as f64);
+    metrics::histogram!("rspace_cold_gc.unreferenced").record(pruned.cold_unreferenced as f64);
+    metrics::counter!("rspace_cold_gc_sweep_deleted").increment(pruned.cold_deleted as u64);
+    if pruned.missing_nodes > 0 {
+        tracing::warn!(
+            target: "f1r3.trace.history_gc",
+            missing_nodes = pruned.missing_nodes,
+            "history GC: the mark walk reached trie nodes this node does not hold; the pass \
+             deletes nothing once its mark is incomplete"
+        );
     }
     // Issue #1098: expose the pinned-roots view so operators can see
     // whether the mark set is dominated by pins (meaning age-based
@@ -442,10 +400,11 @@ pub fn prune_history_once(
         pins_mid_pass_added = pruned.pins_mid_pass_added,
         marked_from_pins = pruned.marked_from_pins,
         batches = pruned.batches,
-        cold_retired_roots = retired.len(),
-        cold_scanned,
-        cold_deleted,
-        cold_sweep_skipped,
+        missing_nodes = pruned.missing_nodes,
+        cold_scanned = pruned.cold_scanned,
+        cold_unreferenced = pruned.cold_unreferenced,
+        cold_deleted = pruned.cold_deleted,
+        cold_batches = pruned.cold_batches,
         elapsed_s = started.elapsed().as_secs_f64(),
         "history GC pass complete"
     );
@@ -458,74 +417,11 @@ pub fn prune_history_once(
         pins_mid_pass_added: pruned.pins_mid_pass_added,
         marked_from_pins: pruned.marked_from_pins,
         batches: pruned.batches,
-        cold_retired_roots: retired.len(),
-        cold_scanned,
-        cold_deleted,
-        cold_sweep_skipped,
+        missing_nodes: pruned.missing_nodes,
+        cold_scanned: pruned.cold_scanned,
+        cold_unreferenced: pruned.cold_unreferenced,
+        cold_deleted: pruned.cold_deleted,
     })
-}
-
-/// Run one cold-GC audit pass (issue #1181, Phase 2). Walks every root
-/// in the implementation's retention-set store, computes expected
-/// refcounts, and diffs them against the actual refcount store.
-///
-/// Non-zero `divergence_total` indicates a drift bug — the invariant
-/// `refcount[H] = |{retained R : H ∈ leaves(R)}|` has been violated.
-/// Emitted as both metrics and a structured warn-level log so
-/// operators have a canary without needing to parse the audit report
-/// themselves. On a `NoopColdGc` repository the report is empty and
-/// no walks run.
-///
-/// **Not for hot-loop invocation.** The audit holds the cold-GC
-/// implementation's internal mutex for its whole duration, which
-/// serializes against `do_checkpoint` and `advance_retention`. At
-/// production scale (~1000-root retention × ~89k leaves per root) a
-/// single pass is tens of seconds to minutes, and every checkpoint
-/// commit waits on the same mutex throughout. Invoke during
-/// quiescent windows (idle validators, pre-propose intervals,
-/// operator-triggered health checks) or against a cold replica of
-/// the state, not from the casper loop tick. A future revision may
-/// use an LMDB read txn to decouple from the mutex.
-pub fn run_cold_gc_audit(runtime: &Arc<RuntimeManager>) -> Result<AuditReport, CasperError> {
-    let started = std::time::Instant::now();
-    let report = runtime
-        .history_repo
-        .cold_gc_audit()
-        .map_err(|e| CasperError::Other(format!("cold-GC audit: {}", e)))?;
-
-    metrics::histogram!("rspace_cold_gc.audit.refcount_entries")
-        .record(report.refcount_entries as f64);
-    metrics::histogram!("rspace_cold_gc.audit.expected_entries")
-        .record(report.expected_entries as f64);
-    metrics::histogram!("rspace_cold_gc.audit.divergence_total")
-        .record(report.divergence_total as f64);
-    metrics::histogram!("rspace_cold_gc.audit.pass.time").record(started.elapsed().as_secs_f64());
-
-    if report.divergence_total == 0 {
-        tracing::info!(
-            target: "f1r3.trace.cold_gc",
-            refcount_entries = report.refcount_entries,
-            expected_entries = report.expected_entries,
-            elapsed_s = started.elapsed().as_secs_f64(),
-            "cold-GC audit: refcount invariant holds"
-        );
-    } else {
-        // The audit's sample list is bounded, so printing it as a
-        // debug-formatted field is safe. If divergence_total is
-        // large but samples is capped, operators see the capped
-        // sample plus the true total.
-        tracing::warn!(
-            target: "f1r3.trace.cold_gc",
-            refcount_entries = report.refcount_entries,
-            expected_entries = report.expected_entries,
-            divergence_total = report.divergence_total,
-            samples = ?report.samples,
-            elapsed_s = started.elapsed().as_secs_f64(),
-            "cold-GC audit: INVARIANT DRIFT detected — refcount store disagrees with mark walk"
-        );
-    }
-
-    Ok(report)
 }
 
 #[cfg(test)]
@@ -583,12 +479,12 @@ mod tests {
 
     /// The mark walk inside the atomic prune reaches the retained root and
     /// its descendants, and only those. Covered end-to-end through
-    /// `HistoryRepositoryImpl::prune_history_atomic` via the helper below
+    /// `HistoryRepositoryImpl::prune_history_atomic_in_pass` via the helper below
     /// — the rspace++ crate's own tests cover the atomic prune in
     /// isolation; this test pins the casper-side contract.
     #[test]
     fn mark_walk_contract_matches_reachability() {
-        // The walk is exercised via `prune_history_atomic` in the rspace++
+        // The walk is exercised via `prune_history_atomic_in_pass` in the rspace++
         // test suite. This unit-level test is a sanity check against the
         // seeded-store shape — a change that renames fields on `Item` or
         // changes the serialization contract would fail here before it

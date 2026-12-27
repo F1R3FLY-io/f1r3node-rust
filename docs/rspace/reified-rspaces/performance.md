@@ -872,7 +872,7 @@ Experiment 423 tested this difference in step S8.
 Its verdict was accepted (Welch's t-test: $`t = 11.55`$, $`p < 10^{-6}`$, $`d = 2.11`$, and the difference was 0.14 to 0.20 ms).
 The first block of 10 sends to one bag adds 49,152 bytes to the LMDB store.
 Block 10 adds 147,456 bytes (Table 23).
-The history stores the record list of a channel as one value, so each block that changes the channel stores the whole list again (`rspace++/src/rspace/history/history_repository_impl.rs:259-270`).
+The history stores the record list of a channel as one value, so each block that changes the channel stores the whole list again (`rspace++/src/rspace/history/history_repository_impl.rs:266-277`).
 
 ### 8.5 Candidate optimizations
 

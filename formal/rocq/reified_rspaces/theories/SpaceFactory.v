@@ -373,7 +373,7 @@ Qed.
    Changed by the base change to ca-canary: ca-canary has no native funded
    execution (decision 69). Spaces run in the play, replay and reporting
    runtimes of the host, and ensure_available fails only for a detached
-   runtime (reified/runtime.rs:178-180, cost mapping C1.9).
+   runtime (reified/runtime.rs:179-181, cost mapping C1.9).
    Before decision 90, the result type of
    gate 3, the execution model, gate 3 and headline 3 were:
 

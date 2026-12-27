@@ -142,6 +142,18 @@ reject_rocq_declarations() {
     fi
 }
 
+check_source_digests() {
+    local manifest="$1"
+    if [[ ! -f "$REPO_ROOT/$manifest" ]]; then
+        printf 'ERROR: missing source digest manifest %s.\n' "$manifest" >&2
+        return 2
+    fi
+    if ! (cd "$REPO_ROOT" && shasum -a 256 --check --quiet --strict "$manifest"); then
+        printf 'ERROR: sources differ from %s. Refresh the manifest and the CbC evidence.\n' "$manifest" >&2
+        return 1
+    fi
+}
+
 run_rocq_checks() {
     echo "== Rocq kernel verification =="
     command -v coq_makefile >/dev/null
@@ -155,8 +167,10 @@ run_rocq_checks() {
     reject_rocq_declarations node_observation
     reject_rocq_declarations node_authority
     reject_rocq_declarations heartbeat_wake
+    reject_rocq_declarations report_capture
     reject_rocq_declarations chain_quarantine
     reject_rocq_declarations node_observation/b11
+    reject_rocq_declarations cold_store_compression
     reject_rocq_declarations dag_insert
 
     build_rocq_project dag_insert DagInsert
@@ -177,6 +191,15 @@ run_rocq_checks() {
         adoption_ignores_local response_is_chain_value request_modes_agree \
         failed_query_has_no_response approved_state_source read_preserves_state \
         zero_preserved
+
+    check_source_digests docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256
+    build_rocq_project report_capture ReportCapture
+    check_assumptions report_capture ReportCapture 5 \
+        replay_outcome_independent_of_logger \
+        verdict_independent_of_capture \
+        captured_report_is_replay_trace \
+        used_report_post_state_is_block_post_state \
+        used_report_comes_from_accepted_attempt
 
     build_rocq_project heartbeat_wake HeartbeatWake
     check_assumptions heartbeat_wake HeartbeatWake 7 \
@@ -276,6 +299,15 @@ run_rocq_checks() {
     check_assumptions scope_trapped_gc ScopeTrappedGC 2 \
         rholang_scope_trapped_invariant \
         rholang_scope_trapped_sweep_safe
+
+    build_rocq_project cold_store_compression ColdStoreCompression
+    check_assumptions cold_store_compression ColdStoreCompression 16 \
+        canonical_roundtrip corrupt_frame_refused unknown_format_refused \
+        successful_compressed_read_verified physical_choice_preserves_state \
+        write_preserves_other_keys canonical_export_independent canonical_observer_independent \
+        changed_row_preserved different_value_preserved deletion_requires_matching_value \
+        stable_matching_row_deleted acquire_preserves_bounds release_preserves_bounds \
+        acquire_release_exact arbitrary_trace_preserves_bounds
 }
 
 if [[ "$run_tla" == true ]]; then

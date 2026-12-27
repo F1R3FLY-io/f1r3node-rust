@@ -226,6 +226,7 @@ The minimal-footprint revision (M-1 to M-5) overrides the target architecture of
 | [Decision 164](#decision-164) | Replay reproduces the error codes of play as a multiset | 2026-12-10 | In force, amended by decision 166 for a failed recorded call |
 | [Decision 165](#decision-165) | The bench contract holds no phlo of a deploy that races a send and a receive | 2026-12-10 | In force |
 | [Decision 166](#decision-166) | Replay refuses a recorded call that failed in play | 2026-12-10 | In force |
+| [Decision 167](#decision-167) | The merge of `ca-canary` at `3cf8b5eb4`, and one seal table for each space job | 2026-12-26 | In force |
 | [M-1](#m-1) | Counter meta-channels and merge check #1 | 2026-10-04 | In force, scope widened by decision 31 |
 | [M-2](#m-2) | Space-owned record envelope | 2026-10-04 | In force |
 | [M-3](#m-3) | Charging through the accounting observer | 2026-10-04 | In force, revised 2026-10-04. [Decision 89](#decision-89) retires its host-work clauses, and [decision 90](#decision-90) retires its legacy charges. On `ca-canary`, a space operation charges through the functions of `ChargingRSpace` in place of the observer ([decision 157](#decision-157)) |
@@ -902,7 +903,7 @@ The plan keeps this technical background for the operations owners:
 
 - Replay executes each deploy again from its source text.
 - A pre-upgrade deploy that names a new URN passes admission, because the normalizer does not check URNs. It fails at run time (`96e0edbd7:util/mod.rs:244`), so an upgraded node would compute a different post-state for it.
-- New nodes replay only above the LFS horizon (`initializing.rs:1027-1064`).
+- New nodes replay only above the LFS horizon (`initializing.rs:1146-1183`).
 - The `header.version` of a block must equal the genesis version (`96e0edbd7:block_processor.rs:399`).
 
 The plan also records two items under this decision:
@@ -2453,7 +2454,7 @@ The footprint policy `p8` approves the edit, and checklist items 11 and 21 name 
 **User's words.** "Can you backport the fixes to Bug 11004 from feature/cost-accounted-rho?", and then "Backport DR-119 (Recommended)".
 
 *Correction ([decision 84](#decision-84), 2026-10-12).* The backport was the main session's recommendation, and the user asked only whether a backport was possible.
-The recommendation did not state that `SystemVault.rho` is a genesis contract (`standard_deploys.rs:209`), so the backport changed the genesis state of new networks.
+The recommendation did not state that `SystemVault.rho` is a genesis contract (`standard_deploys.rs:212`), so the backport changed the genesis state of new networks.
 The user: "I did not ask you to change Genesis, you asked me to change genesis."
 
 **Reason.**
@@ -2584,7 +2585,7 @@ Native replay runs under the same scheduler as play, so the fix makes both deter
 **Reason.**
 
 - DR-119 fixes a defect of the vault (bug 11004), not a defect of Reified RSpaces. Reified code never touches the vault.
-- `SystemVault.rho` is a genesis contract (`standard_deploys.rs:209`), so the backport changed the genesis state of new networks.
+- `SystemVault.rho` is a genesis contract (`standard_deploys.rs:212`), so the backport changed the genesis state of new networks.
 - The backport was the main session's recommendation, and the recommendation did not state this effect.
 - The fix is not a technical blocker of Reified RSpaces. The N4 acceptance needs equal blocks, roots, event logs and costs on two nodes.
   It also needs a merge across blocks, and invalid traces that fail without a panic.
@@ -3098,7 +3099,7 @@ A mechanism of the base needs no second design, and one rule on both sides keeps
 - A play runtime calls the services of the node once for each recorded call, and every replay keeps the no-op services (`96e0edbd7:runtime_manager.rs:939-951`).
 - The batch pass gives the play services to the play role and the no-op services to the replay role (`96e0edbd7:offered_batch.rs:420-429`).
 - The dry run of an exploratory deploy spawns the play runtime (`96e0edbd7:dry_run.rs:185`).
-- The reporting runtime gets the no-op services (`node/src/rust/runtime/setup.rs:602`).
+- The reporting runtime gets the no-op services (`node/src/rust/runtime/setup.rs:583`).
 - An oracular file operation echoes its recorded reply in replay (`io/mod.rs:42-46`, `fs_handler.rs:8-10, 55-58`).
 - DR-114 says: "Nothing external is undone on rejection or orphaning" (DR file, lines 12959-12961).
 
@@ -3110,7 +3111,7 @@ A mechanism of the base needs no second design, and one rule on both sides keeps
 - `embed` and `ann` stay recorded processes (rule SP-5), and replay produces their recorded replies.
 - A failed deploy, a dry run and the play of a block that consensus does not keep leave their writes in the mirror. The mirror of a node gets only the writes of the deploys that the node plays. [Decision 114](#decision-114) decides that nothing repairs these effects.
 
-**Code.** `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it drops the hold of the commit (`reified/runtime.rs:247-266`).
+**Code.** `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it drops the hold of the commit (`reified/runtime.rs:248-267`).
 The journal, `settle_mirror_journal`, the clear of `begin_evaluation_scope` and the two settle calls of `interpreter.rs` and `rho_runtime.rs` stay as comments with their restore notes.
 
 **Model.** `ChromaMirror.tla` retires `PublishOnlyOnSuccess` with its controls `PublishFailedDeployUnsafe` and `BeginScopeKeepsJournalUnsafe`.
@@ -3338,7 +3339,7 @@ A second rule for the same send would give two errors for one fault.
 
 **Base facts.** `produce_peeks` resolves the residue seal with `.with_price(budget.region_price())` (`96e0edbd7:interpreter/reduce.rs:1641-1659`, DR file, lines 17648-17655).
 
-**Statement.** `Introduction::for_record` adds the same price (`96e0edbd7:spaces/record.rs:1524-1538`).
+**Statement.** `Introduction::for_record` adds the same price (`96e0edbd7:spaces/record.rs:1535-1549`).
 Its doc comment claims parity with `produce_peeks`, and the price makes the claim true.
 
 **Basis.** [Decision 97](#decision-97), with the words of decision 45: "Re-store as the host (Recommended)" and "Apply everywhere (Recommended)".
@@ -3380,7 +3381,7 @@ Decision 108 changes no Casper source file.
 | Related | [Decision 98](#decision-98), [decision 113](#decision-113), [decision 114](#decision-114) |
 
 **Base facts.** `for_observer` disables the services of an observer "for security", and it gives the observer the no-op Chroma service (`external_services.rs:43-53`).
-`for_node_type` chooses by the validator key (`external_services.rs:69-81`, `node/src/rust/runtime/setup.rs:453, 475`).
+`for_node_type` chooses by the validator key (`external_services.rs:69-81`, `node/src/rust/runtime/setup.rs:465, 487`).
 
 **Statement.** Only a validator installs `node_services()`.
 An observer installs the unavailable services, so it has no embedder, no mirror and no writer (`96e0edbd7:node/src/rust/runtime/setup.rs:1017-1020`).
@@ -5127,7 +5128,7 @@ So the offer copies one pointer for each record of the list, and no record. [Sec
 - `spawn_deferred_dispatch` starts the task of a body before it registers the handle of that task (`rholang/src/rust/interpreter/reduce.rs:687-705`).
 - So a body that a running body fires can register before the body that fired it. Then its error comes first in the error list of the deploy.
 - These functions are byte-identical to `ca-canary` at `4ae48140c`.
-- Casper compares only the failure flag and the cost of a replayed user deploy (`casper/src/rust/rholang/replay_runtime.rs:536-549`).
+- Casper compares only the failure flag and the cost of a replayed user deploy (`casper/src/rust/rholang/replay_runtime.rs:622-635`).
 
 **Statement.**
 
@@ -5214,7 +5215,7 @@ Then ruling B20 was "Stop comparing it (Recommended)". The text of that option w
 - When a recorded process fails, play marks the produce of its call as failed, and it keeps the error (`rholang/src/rust/interpreter/reduce.rs:853-866`).
 - Replay refuses a produce that the log marks as failed, with `CanNotReplayFailedNonDeterministicProcess` (`rholang/src/rust/interpreter/reduce.rs:1004-1008`).
 - The base process `gpt4` fails in this way when the produce of its reply fails (`ProduceFailureWithOutput`, `rholang/src/rust/interpreter/system_processes.rs:1697-1703`).
-- These lines are the same as on `ca-canary` at `4ae48140c`. Casper compares only the failure flag and the cost of a replayed user deploy (`casper/src/rust/rholang/replay_runtime.rs:536-549`).
+- These lines are the same as on `ca-canary` at `4ae48140c`. Casper compares only the failure flag and the cost of a replayed user deploy (`casper/src/rust/rholang/replay_runtime.rs:622-635`).
 
 **Statement.**
 
@@ -5237,6 +5238,41 @@ Then ruling B20 was "Stop comparing it (Recommended)". The text of that option w
 - The refusal is the behavior of `ca-canary` for each recorded process. Play and replay both fail with one cost, so Casper accepts the block.
 - On the old base, native recording kept the output of the failed call, and replay gave the error of play. That mechanism does not move (cost rule C1.7).
 - The test keeps the strict check of decision 164 for each other field.
+
+### <a id="decision-167"></a>Decision 167: The merge of `ca-canary` at `3cf8b5eb4`, and one seal table for each space job
+
+| Field | Value |
+|---|---|
+| Date | 2026-12-26 |
+| Status | In force |
+| Amends | The base revision of [decision 153](#decision-153). Before, it was `4ae48140c` |
+| Related | [Decision 157](#decision-157) with ruling B8, [decision 156](#decision-156), [the base edit register](design.md#ca5-base-edit-register) |
+
+**Statement.**
+
+- The branch merges `origin/ca-canary` at `3cf8b5eb4`. The merge adds no base edit.
+- A space job runs with its own seal table (`run_job`, `rholang/src/rust/interpreter/reified/runtime.rs`). The body that fires after the job uses the table of the run.
+- `hold_comms` computes the owners of a body only for a gated receive, and it runs in an attribution span, as `seal::admits_comm` does.
+- The hold of a space COMM reads the owners of the body of the program, and not those of its envelope. Play uses them in `hold_comms`. Replay holds the rest of these needs in `hold_replayed_body`, before `hold_replayed_comm` of `ca-canary`.
+
+**Base facts.**
+
+- `ca-canary` now keeps the owners of a continuation body in a table for each run. The key is the random state of the body, and an entry serves one seal record (`seal::body_facts`).
+- A parked waiter of a space holds the body inside an envelope, with the random state and the seal of the body. So the envelope and the body have the same entry.
+- An envelope has no seal of its own. With one shared table, the body would lose its own seal owner, and the firing would have the wrong bound.
+- The owner scan of `ca-canary` reads the elements of a list, so an envelope shows each signer that its body names. It does not show a signer that the seal of the body gives by index.
+- An amount of REV is now a 256-bit number.
+- With report capture, a validator now replays a block on `ReportingRspace`. So the mode `SpaceMode::Reporting` takes part in validation.
+
+**Measured.**
+
+- Without the table of the job, the test `a_job_does_not_leave_the_facts_of_a_parked_envelope_to_its_body` finds no owner in the place of the signer.
+- The test `a_parked_waiter_holds_what_the_same_host_receive_holds` compares the hold of a space COMM with `seal::holds_comm` for the same receive on a host channel. It covers three envelopes, a signer by index and by name, play and replay, and an empty wallet. Without the part of play or the part of replay, the signer by index is not in the hold, and the test fails.
+- The test `n4_report_capture_replays_space_blocks` replays space blocks with report capture and without it.
+- `ca-canary` changed three captured sources: `Dir.rho`, `Fs.rho` and `PoSV6.rhox`. An export of `ca-canary` with its own parser gives the new entries, and the 208 other entries are equal.
+- `ca-canary` added two fields to `CasperMessage.proto` for the paging of the state sync. The schema pin takes the digest of that file.
+
+**Reason.** Ruling B8 keeps the metering of `ca-canary`. The table of the job and the owners of the hold are in Reified code only. Each firing keeps the bound that it had before the merge. The hold covers each wallet of that bound, as on `ca-canary`.
 
 ## Minimal-footprint revision: M-1 to M-5
 
@@ -5744,7 +5780,7 @@ A second creation of the same `sid` aborts with `SpaceAlreadyExists`.
 **Reason.**
 
 - A P2 finding: the evaluation and the substitution of the baseline keep the flag `connective_used` of a tuple, a list, or a map. They keep it also when the children of the container change.
-- The evaluation keeps the flags at `rholang/src/rust/interpreter/reduce.rs:3372-3395`, `3397-3419`, and `4137-4157`.
+- The evaluation keeps the flags at `rholang/src/rust/interpreter/reduce.rs:3402-3425`, `3427-3449`, and `4137-4157`.
 - The substitution keeps them at `rholang/src/rust/interpreter/substitute.rs:1481-1499`, `1501-1517`, and `1515-1538`.
 - Ordinary data can use connectives, as in `x!(Int)`. Without the refresh, a legal `use` body could fail closed as `NonCanonical`.
 - Only the top level of a marker tuple can hold a stale flag, so the refresh costs time linear in the width of the tuple.

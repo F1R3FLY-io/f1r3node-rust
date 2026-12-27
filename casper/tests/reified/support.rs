@@ -262,7 +262,7 @@ pub async fn create(node: &mut TestNode, deploys: &[Signed<DeployData>]) -> Bloc
     for deploy in deploys {
         let admitted = node
             .casper
-            .deploy(deploy.clone())
+            .deploy(deploy.clone(), None)
             .expect("the deploy admission completes");
         assert!(
             matches!(admitted, Either::Right(_)),

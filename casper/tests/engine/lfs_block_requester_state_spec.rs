@@ -10,266 +10,147 @@ mod tests {
 
     #[test]
     fn get_next_should_return_empty_list_when_called_again() {
-        let st = ST::new(
-            {
-                let mut set = HashSet::new();
-                set.insert(10);
-                set
-            },
-            None,
-            None,
-        );
+        let mut st = ST::new(HashSet::from([10]), None, None);
 
         // Calling next should produce initial set
-        let (st1, ids1) = st.get_next(false);
-
-        let mut expected_ids1 = HashSet::new();
-        expected_ids1.insert(10);
-        assert_eq!(ids1, expected_ids1);
+        let ids1 = st.get_next(false);
+        assert_eq!(ids1, HashSet::from([10]));
 
         // Calling next again should NOT return new items
-        let (st2, ids2) = st1.get_next(false);
-
+        let ids2 = st.get_next(false);
         assert_eq!(ids2, HashSet::new());
-
-        // States should be equal (st1 == st2)
-        assert_eq!(st1.d, st2.d);
-        assert_eq!(st1.latest, st2.latest);
-        assert_eq!(st1.lower_bound, st2.lower_bound);
-        assert_eq!(st1.height_map, st2.height_map);
-        assert_eq!(st1.finished, st2.finished);
     }
 
     #[test]
     fn get_next_should_return_new_items_after_add() {
-        let st = ST::new(
-            {
-                let mut set = HashSet::new();
-                set.insert(10);
-                set
-            },
-            None,
-            None,
-        );
+        let mut st = ST::new(HashSet::from([10]), None, None);
+        st.add(HashSet::from([9, 8]));
 
-        // Add new items
-        let st2 = st.add({
-            let mut set = HashSet::new();
-            set.insert(9);
-            set.insert(8);
-            set
-        });
-
-        // Calling next should return new items
-        let (_, ids2) = st2.get_next(false);
-
-        let mut expected_ids = HashSet::new();
-        expected_ids.insert(10);
-        expected_ids.insert(9);
-        expected_ids.insert(8);
-        assert_eq!(ids2, expected_ids);
+        let ids = st.get_next(false);
+        assert_eq!(ids, HashSet::from([10, 9, 8]));
     }
 
     #[test]
     fn get_next_should_return_requested_items_on_resend() {
-        let st = ST::new(
-            {
-                let mut set = HashSet::new();
-                set.insert(10);
-                set
-            },
-            None,
-            None,
-        );
+        let mut st = ST::new(HashSet::from([10]), None, None);
 
-        // Calling next should return new items
-        let (st1, ids1) = st.get_next(false);
-
-        let mut expected_ids1 = HashSet::new();
-        expected_ids1.insert(10);
-        assert_eq!(ids1, expected_ids1);
+        let ids1 = st.get_next(false);
+        assert_eq!(ids1, HashSet::from([10]));
 
         // Calling next with resend should return already requested
-        let (_, ids2) = st1.get_next(true);
-
-        let mut expected_ids2 = HashSet::new();
-        expected_ids2.insert(10);
-        assert_eq!(ids2, expected_ids2);
+        let ids2 = st.get_next(true);
+        assert_eq!(ids2, HashSet::from([10]));
     }
 
     #[test]
     fn received_should_return_true_for_requested_and_false_for_unknown() {
-        let st = ST::new(
-            {
-                let mut set = HashSet::new();
-                set.insert(10);
-                set
-            },
-            None,
-            None,
-        );
+        let mut st = ST::new(HashSet::from([10]), None, None);
 
-        // Mark next as requested
-        let (st1, _) = st.get_next(false);
+        st.get_next(false);
 
-        // Received requested item
-        let (_, receive_info) = st1.received(10, 100, None, true);
+        let receive_info = st.received(10, 100, None, true);
         assert!(receive_info.requested);
 
-        // Received unknown item
-        let (_, receive_info1) = st1.received(100, 200, None, true);
-        assert!(!receive_info1.requested);
+        let receive_info_unknown = st.received(100, 200, None, true);
+        assert!(!receive_info_unknown.requested);
     }
 
     #[test]
     fn received_should_return_flag_based_on_calculated_height() {
-        let st = ST::new(
-            {
-                let mut set = HashSet::new();
-                set.insert(10);
-                set.insert(11);
-                set
-            },
-            Some({
-                let mut set = HashSet::new();
-                set.insert(10);
-                set
-            }),
+        let mut st = ST::new(
+            HashSet::from([10, 11]),
+            Some(HashSet::from([10])),
             Some(200),
         );
 
-        // Mark next as requested
-        let (st1, _) = st.get_next(false);
+        st.get_next(false);
 
         // Received the last latest item (sets minimum height)
-        let (st2, receive_info1) = st1.received(10, 100, None, true);
+        let receive_info1 = st.received(10, 100, None, true);
         assert!(receive_info1.requested);
         assert!(receive_info1.latest);
         assert!(receive_info1.lastlatest);
 
         // Minimum height should be recalculated based on the last latest item (-1)
-        assert_eq!(st2.lower_bound, 99);
+        assert_eq!(st.lower_bound, 99);
 
         // Mark next as requested
-        let (st3, ids2) = st2.get_next(false);
-        let mut expected_ids2 = HashSet::new();
-        expected_ids2.insert(11);
-        assert_eq!(ids2, expected_ids2);
+        let ids2 = st.get_next(false);
+        assert_eq!(ids2, HashSet::from([11]));
 
         // Received higher height should be accepted
-        let (st4, receive_info3) = st3.received(11, 50, None, true);
+        let receive_info3 = st.received(11, 50, None, true);
         assert!(receive_info3.requested);
 
         // Minimum height should stay the same after all latest items received
-        assert_eq!(st4.lower_bound, 99);
+        assert_eq!(st.lower_bound, 99);
     }
 
     #[test]
     fn received_should_return_next_only_after_latest_are_received() {
-        let st = ST::new(
-            {
-                let mut set = HashSet::new();
-                set.insert(10);
-                set.insert(11);
-                set.insert(12);
-                set
-            },
-            Some({
-                let mut set = HashSet::new();
-                set.insert(10);
-                set.insert(11);
-                set
-            }),
+        let mut st = ST::new(
+            HashSet::from([10, 11, 12]),
+            Some(HashSet::from([10, 11])),
             None,
         );
 
-        // Mark next as requested
-        let (st1, _) = st.get_next(false);
+        st.get_next(false);
 
         // Received latest item
-        let (st2, receive_info) = st1.received(10, 100, None, true);
+        let receive_info = st.received(10, 100, None, true);
         assert!(receive_info.requested);
         assert!(receive_info.latest);
         assert!(!receive_info.lastlatest);
 
         // Before all latest received, next should be empty
-        let (st3, ids1) = st2.get_next(false);
+        let ids1 = st.get_next(false);
         assert_eq!(ids1, HashSet::new());
 
         // Received latest item (the last one)
-        let (st4, receive_info1) = st3.received(11, 110, None, true);
+        let receive_info1 = st.received(11, 110, None, true);
         assert!(receive_info1.requested);
         assert!(receive_info1.latest);
         assert!(receive_info1.lastlatest);
 
         // After the last of latest received, the rest of items should be requested
-        let (_, ids4) = st4.get_next(false);
-        let mut expected_ids4 = HashSet::new();
-        expected_ids4.insert(12);
-        assert_eq!(ids4, expected_ids4);
+        let ids4 = st.get_next(false);
+        assert_eq!(ids4, HashSet::from([12]));
     }
 
     #[test]
     fn done_should_make_state_finished() {
-        let st = ST::new(
-            {
-                let mut set = HashSet::new();
-                set.insert(10);
-                set
-            },
-            None,
-            None,
-        );
+        let mut st = ST::new(HashSet::from([10]), None, None);
 
         // If item is not received, it should stay unfinished
-        let st1 = st.done(10);
-        assert!(!st1.is_finished());
+        st.done(10);
+        assert!(!st.is_finished());
 
-        // Mark next as requested ...
-        let (st2, _) = st1.get_next(false);
-        // ... and received
-        let (st3, _) = st2.received(10, 100, None, true);
+        st.get_next(false);
+        st.received(10, 100, None, true);
 
-        let st4 = st3.done(10);
-        assert!(st4.is_finished());
+        st.done(10);
+        assert!(st.is_finished());
     }
 
     #[test]
     fn from_start_to_finish_should_receive_one_item() {
-        let st = ST::new(
-            {
-                let mut set = HashSet::new();
-                set.insert(10);
-                set
-            },
-            Some({
-                let mut set = HashSet::new();
-                set.insert(10);
-                set
-            }),
-            None,
-        );
+        let mut st = ST::new(HashSet::from([10]), Some(HashSet::from([10])), None);
 
-        // Calling next should produce initial set
-        let (st1, ids1) = st.get_next(false);
-        let mut expected_ids1 = HashSet::new();
-        expected_ids1.insert(10);
-        assert_eq!(ids1, expected_ids1);
+        let ids1 = st.get_next(false);
+        assert_eq!(ids1, HashSet::from([10]));
 
-        // Calling next again should NOT return new items
-        let (st2, ids2) = st1.get_next(false);
+        let ids2 = st.get_next(false);
         assert_eq!(ids2, HashSet::new());
 
         // It should not be finished until all items are Done
-        assert!(!st2.is_finished());
+        assert!(!st.is_finished());
 
-        // Received first item
-        let (st3, receive_info) = st2.received(10, 100, None, true);
+        let receive_info = st.received(10, 100, None, true);
         assert!(receive_info.requested);
 
-        let st4 = st3.done(10);
+        st.done(10);
 
         // Return finished when all items as Done
-        assert!(st4.is_finished());
+        assert!(st.is_finished());
     }
 }

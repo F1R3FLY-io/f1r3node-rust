@@ -12,7 +12,7 @@ use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::rust::block::state_hash::StateHash;
-use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use crate::util::genesis_builder::GenesisBuilder;
@@ -80,7 +80,11 @@ fn metered(comms: u64, compute: u64) -> EnvelopeRun {
 }
 
 async fn balance(rm: &RuntimeManager, root: &StateHash, who: &Party) -> u64 {
-    read_wallet_balance(rm, root, &who.owner).await.unwrap()
+    read_wallet_balance(rm, root, &who.owner)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -223,6 +227,8 @@ async fn compute_wallet(rm: &RuntimeManager, root: &StateHash) -> u64 {
         std::sync::Arc::new(cells),
     )
     .unwrap()
+    .to_u64()
+    .unwrap()
 }
 
 #[tokio::test]
@@ -332,7 +338,7 @@ async fn settlement_releases_unspent_commitments_and_conserves_the_supply() {
         let audit = audit(std::sync::Arc::new(cells), &wallets).unwrap();
         assert_eq!(audit.legacy_bonds, 0);
         assert!(bonds > 0);
-        assert_eq!(audit.supply as u128, 200_000 + bonds);
+        assert_eq!(audit.supply, RevAmount::from(200_000 + bonds));
         assert!(audit.conserved(), "{audit:?}");
     }
 }
@@ -348,8 +354,16 @@ async fn a_chain_of_moves_in_one_run_settles_in_any_order() {
     let reader = StoreReader::at(&rm, &pre).await.unwrap();
     let gate = gate_block(&reader, &PhloLimitDemand, &inputs).unwrap();
     let journal = vec![
-        JournalEntry::transfer(bob.owner.clone(), carol.owner.clone(), 40),
-        JournalEntry::transfer(alice.owner.clone(), bob.owner.clone(), 40),
+        JournalEntry::transfer(
+            bob.owner.clone(),
+            carol.owner.clone(),
+            RevAmount::from(40u64),
+        ),
+        JournalEntry::transfer(
+            alice.owner.clone(),
+            bob.owner.clone(),
+            RevAmount::from(40u64),
+        ),
     ];
     let mut settled_roots = Vec::new();
     for order in [journal.clone(), journal.into_iter().rev().collect()] {
@@ -450,4 +464,102 @@ async fn an_own_region_whose_owner_the_gate_did_not_commit_is_charged_to_that_ow
     assert_eq!(region_charge.drawn, 14 * 3);
     assert_eq!(balance(&rm, &settled, &carol).await, 1_000 - 42);
     assert_eq!(balance(&rm, &settled, &alice).await, 100_000 - 6);
+}
+
+#[tokio::test]
+async fn two_commitments_that_pass_u64_together_settle_and_release_the_rest() {
+    use rholang::rust::interpreter::accounting::rev_stack::wallet_channel_id;
+
+    let (alice, proposer) = (party(), party());
+    let funded = 1u128 << 64;
+    let (rm, pre) = shard(&[(&alice, funded)]).await;
+    let price = 1i64 << 53;
+    let inputs = vec![
+        input(&alice, 1, 1 << 10, price),
+        input(&alice, 2, 1 << 10, price),
+    ];
+    let runs = vec![metered(1, 2), metered(3, 4)];
+    let reader = StoreReader::at(&rm, &pre).await.unwrap();
+    let gate = gate_block(&reader, &PhloLimitDemand, &inputs).unwrap();
+    assert_eq!(gate.admitted(), vec![true, true]);
+    assert!(gate
+        .entries
+        .iter()
+        .all(|e| e.commitments[0].amount == 1 << 63));
+    let (settlement, settled) = settle_block(
+        &rm,
+        &pre,
+        &inputs,
+        &gate.entries,
+        &runs,
+        &client_surfaces(&runs),
+        &client_work(&runs),
+        &vec![Vec::new(); runs.len()],
+        &vec![true; runs.len()],
+        &proposer.owner,
+        Boxcar::unbounded(),
+    )
+    .await
+    .expect("two admitted commitments settle");
+    let spent = 10 * price as u128;
+    let wallet = wallet_channel_id(&alice.owner);
+    assert_eq!(settlement.debits[&wallet], RevAmount::from(spent));
+    assert_eq!(
+        settlement.released[&wallet],
+        RevAmount::from(funded - spent)
+    );
+    assert_eq!(
+        read_wallet_balance(&rm, &settled, &alice.owner)
+            .await
+            .unwrap(),
+        RevAmount::from(funded - spent)
+    );
+}
+
+#[tokio::test]
+async fn a_surface_draw_above_u64_settles_exactly() {
+    use rholang::rust::interpreter::accounting::comm_ledger::Surface;
+
+    let (alice, carol, proposer) = (party(), party(), party());
+    let funded = 1u128 << 70;
+    let (rm, pre) = shard(&[(&alice, 100_000), (&carol, funded)]).await;
+    let inputs = vec![input(&alice, 1, 1_000, 3)];
+    let reader = StoreReader::at(&rm, &pre).await.unwrap();
+    let gate = gate_block(&reader, &PhloLimitDemand, &inputs).unwrap();
+    let region = Some(Surface {
+        owner: carol.owner.canonical_bytes(),
+        envelope: b"another envelope".to_vec(),
+        phlo_price: 1 << 62,
+    });
+    let (settlement, settled) = settle_block(
+        &rm,
+        &pre,
+        &inputs,
+        &gate.entries,
+        &[run(0)],
+        &[vec![(region.clone(), 4)]],
+        &[vec![(region, 10)]],
+        &[Vec::new()],
+        &[true],
+        &proposer.owner,
+        Boxcar::unbounded(),
+    )
+    .await
+    .expect("a surface draw above u64 settles");
+    let drawn = 14u128 << 62;
+    assert_eq!(settlement.surface_charges[0].drawn, RevAmount::from(drawn));
+    assert_eq!(settlement.proposer_credit, RevAmount::from(drawn));
+    assert!(settlement.is_balanced());
+    assert_eq!(
+        read_wallet_balance(&rm, &settled, &carol.owner)
+            .await
+            .unwrap(),
+        RevAmount::from(funded - drawn)
+    );
+    assert_eq!(
+        read_wallet_balance(&rm, &settled, &proposer.owner)
+            .await
+            .unwrap(),
+        RevAmount::from(drawn)
+    );
 }

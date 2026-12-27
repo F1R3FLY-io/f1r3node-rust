@@ -71,7 +71,7 @@
                             models/src/rust/rholang/sorter/ordering.rs:58-76,
                             models/src/rust/rholang/sorter/score_tree.rs:
                             170-207, models/src/rust/rholang/sorter/
-                            expr_sort_matcher.rs:433-476, 711-716
+                            expr_sort_matcher.rs:433-476, 728-733
    construct, wf, wfb (§1, §4.2)
                             models/src/rust/reified/encoding.rs:110-113,
                             118-121, 125-128, 132-136, 140-143 (UseBlock,
@@ -142,8 +142,8 @@
    fsubst (I-20)            rholang/src/rust/interpreter/substitute.rs:527,
                             997-1018, 1020-1039, 1062-1085, 1342-1363,
                             1365-1384, 1407-1430 and
-                            rholang/src/rust/interpreter/reduce.rs:3119-3141,
-                            3143-3164, 3189-3209 (substitution and
+                            rholang/src/rust/interpreter/reduce.rs:3149-3171,
+                            3173-3194, 3219-3239 (substitution and
                             evaluation keep the connective_used flags of
                             the Par, the list, the tuple and the map)
    name_decl, binder_order, normalize_new (§1.4)
@@ -2018,7 +2018,7 @@ Section Substitution.
   Qed.
 
   (* This lemma does not use subst_new. Evaluation (eval_expr,
-     reduce.rs:3119-3209 and 7805-7824) satisfies the five equations that the
+     reduce.rs:3149-3239 and 7835-7854) satisfies the five equations that the
      proof uses. Thus PARAMS, QUERY, USE and FREE decoding also commutes with
      evaluation. *)
   Lemma subst_encode_except_newspace :
@@ -2087,7 +2087,7 @@ Section Substitution.
     end.
 
   (* HEAD substitution and evaluation keep the container flags of the
-     tuple (substitute.rs:997-1085, reduce.rs:3119-3209), so they can go
+     tuple (substitute.rs:997-1085, reduce.rs:3149-3239), so they can go
      stale. *)
   Definition fsubst (sigma : Env) (x : ftuple) : ftuple := mkFTuple (fsubst_c sigma (ft_construct x)) (ft_flags x).
 

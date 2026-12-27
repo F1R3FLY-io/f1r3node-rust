@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use block_storage::rust::dag::block_dag_key_value_storage::V6_EXECUTOR_STATE_DB;
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    DEPLOY_STORAGE_QUARANTINE_DB, DEPLOY_STORAGE_SEEDS_DB, REJECTED_DEPLOY_BUFFER_QUARANTINE_DB,
-    REJECTED_DEPLOY_BUFFER_SEEDS_DB,
+    DEPLOY_STORAGE_EVICTIONS_DB, DEPLOY_STORAGE_OWNERS_DB, DEPLOY_STORAGE_QUARANTINE_DB,
+    DEPLOY_STORAGE_SEEDS_DB, REJECTED_DEPLOY_BUFFER_QUARANTINE_DB, REJECTED_DEPLOY_BUFFER_SEEDS_DB,
 };
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::shared::lmdb_dir_store_manager::{
@@ -198,6 +198,14 @@ pub fn rnode_db_mapping(
         ),
         // Deploy storage
         (Db::new("deploy_storage".to_string(), None), deploy_env()),
+        (
+            Db::new(DEPLOY_STORAGE_EVICTIONS_DB.to_string(), None),
+            deploy_env(),
+        ),
+        (
+            Db::new(DEPLOY_STORAGE_OWNERS_DB.to_string(), None),
+            deploy_env(),
+        ),
         // Buffer of deploys rejected during multi-parent merge; shares sizing
         // with deploy_storage since its entries are the same value type
         // (Signed<DeployData>) and it is bounded by `deploy_lifespan`.
@@ -273,19 +281,6 @@ pub fn rnode_db_mapping(
         ));
         mappings.push((
             Db::new("rspace-cold".to_string(), None),
-            rspace_cold_env_config(),
-        ));
-        // Cold-store GC bookkeeping sub-DBs (issue #1181). Registered
-        // unconditionally so the store manager can open them whenever
-        // `casper.enable-cold-gc-bookkeeping` is on; opening a
-        // registered-but-unused DB has no disk cost. Live in the cold
-        // env alongside `rspace-cold`.
-        mappings.push((
-            Db::new("rspace-cold-refcount".to_string(), None),
-            rspace_cold_env_config(),
-        ));
-        mappings.push((
-            Db::new("rspace-retention-set".to_string(), None),
             rspace_cold_env_config(),
         ));
     } else {

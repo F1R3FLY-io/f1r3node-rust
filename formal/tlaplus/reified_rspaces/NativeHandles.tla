@@ -55,7 +55,7 @@
 (*                        (handle_pattern, handle_continuation)            *)
 (*   check #1, #2         rs/merger/merging_logic.rs:315-422, 424-465      *)
 (*   check #3             rs/merger/merging_logic.rs:467-494               *)
-(*   the base joins       casper/src/rust/merging/block_index.rs:46-50     *)
+(*   the base joins       casper/src/rust/merging/block_index.rs:51-55     *)
 (*                        (produce_touches_pre_state_join: a join of       *)
 (*                        length > 1)                                      *)
 (*                                                                         *)

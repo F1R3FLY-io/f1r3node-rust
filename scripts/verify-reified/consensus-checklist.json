@@ -248,7 +248,7 @@
             "rspace++/src/rspace/rspace/ops_consume.rs"
           ],
           "step": "footprint",
-          "proves": "COMM::new and its host callers match the base 4ae48140c. The native replay files of the old base (native_candidate, native_directive, native_epoch and native_session) do not exist on ca-canary, so the check drops them.",
+          "proves": "COMM::new and its host callers match the base 3cf8b5eb4. The native replay files of the old base (native_candidate, native_directive, native_epoch and native_session) do not exist on ca-canary, so the check drops them.",
           "from": "ca"
         },
         {
@@ -363,7 +363,7 @@
             "rspace++/src/rspace/rspace/ops_produce.rs"
           ],
           "step": "footprint",
-          "proves": "The peek tests of the base and the host removal code match the base 4ae48140c byte for byte. comm_observer_tests.rs and comm_observer_tests/ of the old base do not exist on ca-canary, which has no accounting observer (decision 157), so the check drops them.",
+          "proves": "The peek tests of the base and the host removal code match the base 3cf8b5eb4 byte for byte. comm_observer_tests.rs and comm_observer_tests/ of the old base do not exist on ca-canary, which has no accounting observer (decision 157), so the check drops them.",
           "from": "ca"
         },
         {
@@ -444,7 +444,7 @@
             "rholang/src/rust/interpreter/matcher/par_count.rs"
           ],
           "step": "footprint",
-          "proves": "The Match trait, the first-match search and the five matcher files that the branch does not edit match the base 4ae48140c.",
+          "proves": "The Match trait, the first-match search and the five matcher files that the branch does not edit match the base 3cf8b5eb4.",
           "from": "ca"
         },
         {
@@ -468,7 +468,7 @@
     {
       "number": 4,
       "id": "no-production-event-coverage",
-      "text": "There is no production EventCoverage: `block_index.rs` and `merging/mod.rs` match the base byte for byte. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 4ae48140c.",
+      "text": "There is no production EventCoverage: `block_index.rs` and `merging/mod.rs` match the base byte for byte. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 3cf8b5eb4.",
       "checks": [
         {
           "kind": "footprint",
@@ -482,7 +482,7 @@
             "casper/src/**"
           ],
           "step": "footprint",
-          "proves": "Both files match the base, and casper/src gains no file. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 4ae48140c."
+          "proves": "Both files match the base, and casper/src gains no file. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 3cf8b5eb4."
         },
         {
           "kind": "complete",
@@ -546,7 +546,7 @@
             "rspace++/src/rspace/history/**"
           ],
           "step": "footprint",
-          "proves": "Host structs, serializers and the trie match the base. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 4ae48140c."
+          "proves": "Host structs, serializers and the trie match the base. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 3cf8b5eb4."
         }
       ]
     },
@@ -608,7 +608,7 @@
             "models/src/rust/serde_helpers.rs"
           ],
           "step": "footprint",
-          "proves": "The ranking function and the ranked types match the base 4ae48140c, with every protobuf file of models except RhoTypes.proto.",
+          "proves": "The ranking function and the ranked types match the base 3cf8b5eb4, with every protobuf file of models except RhoTypes.proto.",
           "from": "ca"
         },
         {
@@ -684,7 +684,7 @@
             "models/src/rust/serde_helpers.rs"
           ],
           "step": "footprint",
-          "proves": "The identity functions and their inputs match the base 4ae48140c, with every protobuf file of models except RhoTypes.proto.",
+          "proves": "The identity functions and their inputs match the base 3cf8b5eb4, with every protobuf file of models except RhoTypes.proto.",
           "from": "ca"
         },
         {
@@ -758,7 +758,7 @@
             "models/src/main/protobuf/**"
           ],
           "step": "footprint",
-          "proves": "The event schema and the converter match the base 4ae48140c. The event schema is CasperMessage.proto, with EventProto, ProduceEventProto, ConsumeEventProto and CommEventProto. The other protobuf files of models except RhoTypes.proto also match it, and models/src/main/protobuf gains no file.",
+          "proves": "The event schema and the converter match the base 3cf8b5eb4. The event schema is CasperMessage.proto, with EventProto, ProduceEventProto, ConsumeEventProto and CommEventProto. The other protobuf files of models except RhoTypes.proto also match it, and models/src/main/protobuf gains no file.",
           "from": "ca"
         },
         {
@@ -778,7 +778,7 @@
     {
       "number": 9,
       "id": "merger-unchanged",
-      "text": "The merger is unchanged: `rspace++/src/rspace/merger/*` and `casper/src/rust/merging/*` match the base byte for byte. Changed by the base change to ca-canary (decision 159): from milestone ca, the base is `origin/ca-canary` at 4ae48140c, and its merger does not change.",
+      "text": "The merger is unchanged: `rspace++/src/rspace/merger/*` and `casper/src/rust/merging/*` match the base byte for byte. Changed by the base change to ca-canary (decision 159): from milestone ca, the base is `origin/ca-canary` at 3cf8b5eb4, and its merger does not change.",
       "checks": [
         {
           "kind": "footprint",
@@ -793,7 +793,7 @@
             "casper/src/**"
           ],
           "step": "footprint",
-          "proves": "Both merger trees match the base. Changed by the base change to ca-canary (decision 159): from milestone ca, the base is `origin/ca-canary` at 4ae48140c, and its merger does not change."
+          "proves": "Both merger trees match the base. Changed by the base change to ca-canary (decision 159): from milestone ca, the base is `origin/ca-canary` at 3cf8b5eb4, and its merger does not change."
         }
       ]
     },
@@ -877,7 +877,7 @@
             "casper/src/rust/rholang/replay_runtime.rs"
           ],
           "step": "footprint",
-          "proves": "The casper acceptance rule matches the base 4ae48140c. The native replay files of the old base (native_candidate, native_directive, native_epoch and native_session) do not exist on ca-canary, so the check drops them. The replay host of spaces, replay_rspace/space_replay.rs, is a new file and not a base edit.",
+          "proves": "The casper acceptance rule matches the base 3cf8b5eb4. The native replay files of the old base (native_candidate, native_directive, native_epoch and native_session) do not exist on ca-canary, so the check drops them. The replay host of spaces, replay_rspace/space_replay.rs, is a new file and not a base edit.",
           "from": "ca"
         },
         {
@@ -986,7 +986,7 @@
             "rholang/src/rust/interpreter/accounting/**"
           ],
           "step": "footprint",
-          "proves": "The accounting module holds only base edits of the register (design.md CA5.5, Table CA5.9). E12 adds the arms of delta_sigma.rs for use_blocks, space_types, params and query_spec. So the estimate gives no bound for the new fields (C1.8). Each arm tests a new field, which an ordinary term holds empty (N2). E16 adds the soundness arms of rev_stack/kind.rs, rev_stack/process.rs and rev_stack/region.rs (N2). E8 makes comm_records of rev_stack/seal.rs pub(crate) (visibility only, N4). host_work.rs of rholang and of models match the base 4ae48140c, and the accounting module gains no file. rspace++/src/rspace/rspace/accounting.rs of the old base does not exist on ca-canary, so the check drops it.",
+          "proves": "The accounting module holds only base edits of the register (design.md CA5.5, Table CA5.9). E12 adds the arms of delta_sigma.rs for use_blocks, space_types, params and query_spec. So the estimate gives no bound for the new fields (C1.8). Each arm tests a new field, which an ordinary term holds empty (N2). E16 adds the soundness arms of rev_stack/kind.rs, rev_stack/process.rs and rev_stack/region.rs (N2). E8 makes comm_records of rev_stack/seal.rs pub(crate) (visibility only, N4). host_work.rs of rholang and of models match the base 3cf8b5eb4, and the accounting module gains no file. rspace++/src/rspace/rspace/accounting.rs of the old base does not exist on ca-canary, so the check drops it.",
           "from": "ca"
         }
       ]
@@ -1041,7 +1041,7 @@
             "rspace++/src/rspace/hot_store/**"
           ],
           "step": "footprint",
-          "proves": "The hot store and the host structs match the base 4ae48140c, with every protobuf file of models except RhoTypes.proto, and rspace++/src/rspace/hot_store/ gains no file. The hot store of ca-canary has no dedup identity: put_continuation keeps both of two identical continuations. continuation_identity and the files of hot_store/ exist on the old base only, so the check drops hot_store/** from its paths.",
+          "proves": "The hot store and the host structs match the base 3cf8b5eb4, with every protobuf file of models except RhoTypes.proto, and rspace++/src/rspace/hot_store/ gains no file. The hot store of ca-canary has no dedup identity: put_continuation keeps both of two identical continuations. continuation_identity and the files of hot_store/ exist on the old base only, so the check drops hot_store/** from its paths.",
           "from": "ca"
         },
         {
@@ -1122,7 +1122,7 @@
             "casper/src/rust/util/rholang/runtime_manager.rs"
           ],
           "step": "footprint",
-          "proves": "Root computation and both constants match the base. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 4ae48140c."
+          "proves": "Root computation and both constants match the base. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 3cf8b5eb4."
         }
       ]
     },
@@ -1158,7 +1158,7 @@
             "models/src/main/protobuf/routing.proto"
           ],
           "step": "footprint",
-          "proves": "Every protobuf file of models except RhoTypes.proto matches the base 4ae48140c.",
+          "proves": "Every protobuf file of models except RhoTypes.proto matches the base 3cf8b5eb4.",
           "from": "ca"
         },
         {
@@ -1290,7 +1290,7 @@
             "comm/src/main/protobuf/**"
           ],
           "step": "footprint",
-          "proves": "The fourteen .proto files other than RhoTypes.proto, serde_helpers.rs and both constants match the base 4ae48140c, and models/src/main/protobuf and comm/src/main/protobuf gain no file.",
+          "proves": "The fourteen .proto files other than RhoTypes.proto, serde_helpers.rs and both constants match the base 3cf8b5eb4, and models/src/main/protobuf and comm/src/main/protobuf gain no file.",
           "from": "ca"
         },
         {
@@ -1312,7 +1312,7 @@
           "step": "encoding",
           "from": "p2",
           "owner": "P2",
-          "proves": "Every `.proto` file, `models/build.rs` and `serde_helpers.rs` keep their pinned Blake2b-256 digests, and no `.proto` file is added or removed. Changed by the base change to ca-canary (decision 155): on ca-canary, the pins hold the files of 4ae48140c with the fields of E13. They are in `test-vectors/protobuf-schema-reified-4ae48140c.json`. Only `RhoTypes.proto` and `models/build.rs` differ from 4ae48140c."
+          "proves": "Every `.proto` file, `models/build.rs` and `serde_helpers.rs` keep their pinned Blake2b-256 digests, and no `.proto` file is added or removed. Changed by the base change to ca-canary (decision 155): on ca-canary, the pins hold the files of 3cf8b5eb4 with the fields of E13. They are in `test-vectors/protobuf-schema-reified-3cf8b5eb4.json`. Only `RhoTypes.proto` and `models/build.rs` differ from 4ae48140c."
         },
         {
           "kind": "rust_test",
@@ -1366,7 +1366,7 @@
             "rspace++/src/rspace/rspace/ispace_impl.rs"
           ],
           "step": "footprint",
-          "proves": "The traits and the RSpace implementation match the base. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 4ae48140c."
+          "proves": "The traits and the RSpace implementation match the base. Changed by the base change to ca-canary (decision 153): from milestone ca, the base is `origin/ca-canary` at 3cf8b5eb4."
         },
         {
           "kind": "footprint",
@@ -1550,7 +1550,7 @@
     {
       "number": 21,
       "id": "protected-runtime-files",
-      "text": "`contract_call.rs`, `dispatch.rs`, `ispace_impl.rs` and the cost-accounting module match the base, except the approved edits of the policy of the milestone. Changed by the base change to ca-canary (decision 153): on ca-canary, `contract_call.rs` carries the base edit E21 and `dispatch.rs` carries E20. The cost-accounting module carries E8, E12 and E16, and `ispace_impl.rs` matches 4ae48140c byte for byte.",
+      "text": "`contract_call.rs`, `dispatch.rs`, `ispace_impl.rs` and the cost-accounting module match the base, except the approved edits of the policy of the milestone. Changed by the base change to ca-canary (decision 153): on ca-canary, `contract_call.rs` carries the base edit E21 and `dispatch.rs` carries E20. The cost-accounting module carries E8, E12 and E16, and `ispace_impl.rs` matches 3cf8b5eb4 byte for byte.",
       "checks": [
         {
           "kind": "footprint",
@@ -1601,7 +1601,7 @@
             "rholang/src/rust/interpreter/accounting/**"
           ],
           "step": "footprint",
-          "proves": "The four protected paths match the base, except the approved edits of the policy of the milestone. Changed by the base change to ca-canary (decision 153): on ca-canary, `contract_call.rs` carries E21 and `dispatch.rs` carries E20. The accounting module carries E8, E12 and E16, and `ispace_impl.rs` matches 4ae48140c byte for byte. E21 sends the reply of a system process through `produce_reply` (N3). E20 runs a fired body under the causal history of its continuation and its data (N8). E8 widens a visibility (N4), and E12 and E16 add arms that read only a new field or variant (N2).",
+          "proves": "The four protected paths match the base, except the approved edits of the policy of the milestone. Changed by the base change to ca-canary (decision 153): on ca-canary, `contract_call.rs` carries E21 and `dispatch.rs` carries E20. The accounting module carries E8, E12 and E16, and `ispace_impl.rs` matches 3cf8b5eb4 byte for byte. E21 sends the reply of a system process through `produce_reply` (N3). E20 runs a fired body under the causal history of its continuation and its data (N8). E8 widens a visibility (N4), and E12 and E16 add arms that read only a new field or variant (N2).",
           "from": "p8"
         }
       ]
@@ -1609,7 +1609,7 @@
     {
       "number": 22,
       "id": "parser-conservative-extension",
-      "text": "The parser is a conservative extension of the parsing of the base (decisions 23 and 24). Validators parse the source text of every deploy again during replay (`CasperMessage.proto:366`, `interpreter.rs:174`). So every program that parses on the base must parse and normalize to identical bytes. Gate: `ordinary_source_normalization_unchanged` over every `.rho` and `.rhox` file of the base. The P11 retirement of `preprocess_floats` must keep the acceptance and the meaning of each float form that the base accepts through it. These forms include `5.`, `5.e3`, `.5`, `1.` and `3.e-1`. The base rejects `x!?(a).5`, because the rewrite turns its `.5` into a float, so that form may become accepted later. Changed by decision 110: the node keeps `preprocess_floats`, so P11 retires nothing. Every float form of the base keeps its acceptance and its bytes, and `x!?(a).5` stays rejected, as on the base. Changed by the base change to ca-canary (decision 154): from milestone ca, the base is `origin/ca-canary` at 4ae48140c, which pins the parser `00708d18`. The node pins the parser commit `9b98463`, which carries the Reified syntax on `00708d18`. For each of the 211 programs of the normalization vectors, decision 154 measured the same AST from both parsers. Only three new fields differ, and they are empty.",
+      "text": "The parser is a conservative extension of the parsing of the base (decisions 23 and 24). Validators parse the source text of every deploy again during replay (`CasperMessage.proto:366`, `interpreter.rs:174`). So every program that parses on the base must parse and normalize to identical bytes. Gate: `ordinary_source_normalization_unchanged` over every `.rho` and `.rhox` file of the base. The P11 retirement of `preprocess_floats` must keep the acceptance and the meaning of each float form that the base accepts through it. These forms include `5.`, `5.e3`, `.5`, `1.` and `3.e-1`. The base rejects `x!?(a).5`, because the rewrite turns its `.5` into a float, so that form may become accepted later. Changed by decision 110: the node keeps `preprocess_floats`, so P11 retires nothing. Every float form of the base keeps its acceptance and its bytes, and `x!?(a).5` stays rejected, as on the base. Changed by the base change to ca-canary (decision 154): from milestone ca, the base is `origin/ca-canary` at 3cf8b5eb4, which pins the parser `00708d18`. The node pins the parser commit `9b98463`, which carries the Reified syntax on `00708d18`. For each of the 211 programs of the normalization vectors, decision 154 measured the same AST from both parsers. Only three new fields differ, and they are empty.",
       "checks": [
         {
           "kind": "rust_test",

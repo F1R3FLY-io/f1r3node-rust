@@ -26,6 +26,7 @@ on:
       - ca-release
     tags:
       - "**"
+      - "!v*-rc.*"
   # No `labeled` type: a labeled run replaces the checks of the head with
   # pending checks, and the queued label of the merge queue then failed the
   # merge (pull request #826). ci-heavy-label.yml reruns this workflow for the
@@ -296,7 +297,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ steps.target.outputs.target_sha }}
           fetch-depth: 0
@@ -309,7 +310,11 @@ jobs:
           git fetch origin --tags --force
 
           # Version from latest matching tag (falls back to short SHA if no tag yet)
-          VERSION="$(git describe --tags --always --exclude '*/*')"
+          VERSION="$(git describe --tags --always --exclude '*/*' --exclude 'ca-v*' --exclude 'v*-rc.*')"
+          if [[ "$GITHUB_REF" == refs/tags/ca-v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+            [[ "$VERSION" =~ ^ca-v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || exit 1
+          fi
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
 
           # Derive BRANCH for image tag suffix logic downstream
@@ -364,7 +369,7 @@ jobs:
 
       - name: Upload exact target evidence
         if: inputs.target_sha != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: ci-target-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-target/ci-target.json
@@ -439,7 +444,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
@@ -464,7 +469,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -494,7 +499,7 @@ jobs:
       actions: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -576,6 +581,7 @@ jobs:
           fi
           ratification=(--ratified-from "$BASE_SHA")
           ratified_revisions=("$BASE_SHA")
+          source_bases=
           if [ -n "$source_branch" ] || git show "${BASE_SHA}:.github/scripts/commit-policy-source.sh" > "$source_validator" 2>/dev/null; then
             source_bases="$(bash "$source_validator")"
             while IFS= read -r source_sha; do
@@ -602,6 +608,20 @@ jobs:
               cp .github/scripts/commit-policy-exemptions.sh "$exemptions"
           fi
           bash "$exemptions" > "$exempt"
+          if [ "$BASE_REF" = ca-canary ] && [ "$PR_AUTHOR" = 'f1r3node-promotion[bot]' ] &&
+            [ "$PR_AUTHOR_TYPE" = Bot ] && [[ "$source_bases" =~ ^[0-9a-f]{40}$ ]] &&
+            [ "$HEAD_REF" = "ca/sync-dev-${source_bases:0:12}" ]; then
+            marker="$(git rev-list --first-parent --reverse "$source_bases..$HEAD_SHA" | sed -n '1p')"
+            if [ -n "$marker" ] && [ "$(git show -s --format=%P "$marker")" = "$source_bases" ] &&
+              [ "$(git show -s --format=%T "$marker")" = "$(git show -s --format=%T "$source_bases")" ] &&
+              [ "$(git show -s --format=%B "$marker")" = "chore(ci): sync dev $source_bases into ca-canary" ]; then
+              verified="$(gh api "repos/$GITHUB_REPOSITORY/commits/$marker" --jq '
+                select(.author.login == "f1r3node-promotion[bot]" and .author.type == "Bot" and
+                       .commit.verification.verified == true) | .sha')"
+              [ "$verified" = "$marker" ] || { echo '::error::Unverified sync commit.'; exit 1; }
+              echo "$marker" >> "$exempt"
+            fi
+          fi
           denied="$RUNNER_TEMP/denied-identities.txt"
           checker="$RUNNER_TEMP/check-commit-trailers.sh"
           if [ -n "$source_branch" ]; then
@@ -644,7 +664,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -677,7 +697,7 @@ jobs:
         run: cargo test --locked -p supply-chain
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@v2.9.2
         with:
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
 
@@ -702,7 +722,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -710,6 +730,12 @@ jobs:
       - name: Verify commit trailer check
         shell: bash -euo pipefail {0}
         run: .github/scripts/test-check-commit-trailers.sh
+
+      - name: Verify cold-store compression scripts
+        shell: bash -euo pipefail {0}
+        run: |
+          bash scripts/ci/test-check-cold-store-compression.sh
+          bash scripts/validation/test-cold-store-compression-helpers.sh
 
       - name: Verify fork cleanup trust configuration
         shell: bash -euo pipefail {0}
@@ -746,6 +772,10 @@ jobs:
       - name: Verify release train soak gate
         shell: bash -euo pipefail {0}
         run: bash .github/scripts/test-soak-gate.sh
+
+      - name: Verify soak scheduler authentication
+        shell: bash -euo pipefail {0}
+        run: bash oci/soak-scheduler/test-handler.sh
 
       - name: Verify release train soak dispatch
         shell: bash -euo pipefail {0}
@@ -933,7 +963,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -944,7 +974,7 @@ jobs:
           toolchain: nightly-2026-02-09
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@v2.9.2
         with:
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
 
@@ -1000,7 +1030,7 @@ jobs:
 
       - name: Retain cleanup verification
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: soak-cleanup-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -1025,7 +1055,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -1045,7 +1075,7 @@ jobs:
 
       - name: Upload supply-chain evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: supply-chain
           path: target/supply-chain/
@@ -1061,43 +1091,58 @@ jobs:
       || startsWith(github.base_ref, 'feature/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Scope: local file links plus repository-hosting URLs only.
+      # The broad exclude drops every http(s) URL; the includes add
+      # back github.com, raw.githubusercontent.com, and gitlab.com
+      # (lychee includes take precedence over excludes). Local file
+      # links are not http and are always checked. General-web URLs
+      # (DOIs, publisher portals, project sites) were removed from
+      # the blocking gate 2026-08-19: several domains answer GitHub
+      # runner IPs differently from developer machines, so results
+      # were vantage-dependent and not reproducible locally. The
+      # non-blocking external sweep runs with the 60h stability soak
+      # preflight instead. Fragment checking stays off: the repo
+      # carries pre-existing broken anchors in docs/theory/slashing;
+      # enable it after that debt is cleared. The accept list keeps
+      # 403/429 (rate limits, bot checks) and 502/503/504 (transient
+      # gateway states) from failing hosting-domain checks.
+      MARKDOWN_LINK_CHECK_ARGS: >-
+        --no-progress
+        --exclude-path '(^|/)history/[^/]+\.md$'
+        --exclude '^https?://'
+        --include '^https?://(www\.)?github\.com'
+        --include '^https?://raw\.githubusercontent\.com'
+        --include '^https?://(www\.)?gitlab\.com'
+        --max-retries 2
+        --retry-wait-time 5
+        --timeout 45
+        --accept 200..=299,403,429,502,503,504
+        './**/*.md'
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
 
       - name: Link Checker
-        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        id: link_check
+        continue-on-error: true
+        uses: lycheeverse/lychee-action@v2.9.0
         with:
-          # Scope: local file links plus repository-hosting URLs only.
-          # The broad exclude drops every http(s) URL; the includes add
-          # back github.com, raw.githubusercontent.com, and gitlab.com
-          # (lychee includes take precedence over excludes). Local file
-          # links are not http and are always checked. General-web URLs
-          # (DOIs, publisher portals, project sites) were removed from
-          # the blocking gate 2026-08-19: several domains answer GitHub
-          # runner IPs differently from developer machines, so results
-          # were vantage-dependent and not reproducible locally. The
-          # non-blocking external sweep runs with the 60h stability soak
-          # preflight instead. Fragment checking stays off: the repo
-          # carries pre-existing broken anchors in docs/theory/slashing;
-          # enable it after that debt is cleared. The accept list keeps
-          # 403/429 (rate limits, bot checks) and 503/504 (transient
-          # gateway states) from failing hosting-domain checks.
-          args: >-
-            --no-progress
-            --exclude-path '(^|/)history/[^/]+\.md$'
-            --exclude '^https?://'
-            --include '^https?://(www\.)?github\.com'
-            --include '^https?://raw\.githubusercontent\.com'
-            --include '^https?://(www\.)?gitlab\.com'
-            --max-retries 2
-            --retry-wait-time 5
-            --timeout 45
-            --accept 200..=299,403,429,503,504
-            './**/*.md'
+          args: ${{ env.MARKDOWN_LINK_CHECK_ARGS }}
+          fail: true
+
+      - name: Wait before retrying link checks
+        if: steps.link_check.outcome == 'failure'
+        run: sleep 15
+
+      - name: Retry link checks
+        if: steps.link_check.outcome == 'failure'
+        uses: lycheeverse/lychee-action@v2.9.0
+        with:
+          args: ${{ env.MARKDOWN_LINK_CHECK_ARGS }}
           fail: true
 
   # Each test job runs its crate's suite once, instrumented, and reports the
@@ -1124,7 +1169,7 @@ jobs:
           - deploy-queue
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -1136,7 +1181,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@v2.9.2
         with:
           shared-key: test-${{ matrix.crate }}
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
@@ -1145,7 +1190,7 @@ jobs:
         run: bash .github/scripts/install-system-dependencies.sh
 
       - name: Install llvm-cov and nextest
-        uses: taiki-e/install-action@84f5ac3124727fb3d284d4d22ee9ab3654fd09a6 # v2.87.7
+        uses: taiki-e/install-action@v2.87.7
         with:
           tool: cargo-llvm-cov,nextest
 
@@ -1160,14 +1205,14 @@ jobs:
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: test-logs-${{ matrix.crate }}
           path: /tmp/test-logs/
           retention-days: 7
 
       - name: Upload coverage data
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: coverage-${{ matrix.crate }}
           path: target/coverage/coverage-${{ matrix.crate }}.lcov
@@ -1179,7 +1224,7 @@ jobs:
           vars.ENABLE_CODECOV == 'true'
           && github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.full_name == github.repository
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        uses: codecov/codecov-action@v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/coverage/coverage-${{ matrix.crate }}.lcov
@@ -1204,7 +1249,7 @@ jobs:
         partition: [1, 2]
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -1216,7 +1261,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@v2.9.2
         with:
           shared-key: test-casper
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') }}
@@ -1225,7 +1270,7 @@ jobs:
         run: bash .github/scripts/install-system-dependencies.sh
 
       - name: Install llvm-cov and nextest
-        uses: taiki-e/install-action@84f5ac3124727fb3d284d4d22ee9ab3654fd09a6 # v2.87.7
+        uses: taiki-e/install-action@v2.87.7
         with:
           tool: cargo-llvm-cov,nextest
 
@@ -1256,14 +1301,14 @@ jobs:
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: test-logs-casper-${{ matrix.partition }}
           path: /tmp/test-logs/
           retention-days: 7
 
       - name: Upload coverage data
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: coverage-casper-${{ matrix.partition }}
           path: target/coverage/coverage-casper-${{ matrix.partition }}.lcov
@@ -1275,7 +1320,7 @@ jobs:
           vars.ENABLE_CODECOV == 'true'
           && github.event_name == 'pull_request'
           && github.event.pull_request.head.repo.full_name == github.repository
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
+        uses: codecov/codecov-action@v5.5.5
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: target/coverage/coverage-casper-${{ matrix.partition }}.lcov
@@ -1289,7 +1334,7 @@ jobs:
     name: Coverage Summary
     needs: [build_base, test, test_casper]
     if: >-
-      always()
+      !cancelled()
       && github.event_name == 'pull_request'
       && needs.test.result != 'skipped'
       && needs.test_casper.result != 'skipped'
@@ -1300,7 +1345,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           persist-credentials: false
@@ -1311,7 +1356,7 @@ jobs:
 
       - name: Download coverage data
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           pattern: coverage-*
           path: /tmp/coverage
@@ -1327,7 +1372,7 @@ jobs:
 
       - name: Upload summary
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: coverage-summary
           path: target-coverage-summary.md
@@ -1342,7 +1387,7 @@ jobs:
     needs: [test_casper, coverage_summary]
     # Skip (rather than fail) when the shards never ran — e.g. Static Checks failed —
     # matching how the former single `Test (casper)` leg reported.
-    if: always() && needs.test_casper.result != 'skipped'
+    if: needs.test_casper.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1398,12 +1443,12 @@ jobs:
   # pipeline's per-arch matrix jobs into one ruleset gate per arch. They use
   # `contains(...)` (not `startswith`) because reusable-workflow job names are
   # prefixed with the caller job name ("Integration Pipeline / Integration Tests (...)").
-  # Each gate checks only its two architecture slots. A failure in another
+  # Each gate checks only the slots of its architecture. A failure in another
   # architecture does not change this gate's result.
   integration_tests_amd64:
     name: Integration Gate (amd64)
     needs: [build_base, pipeline]
-    if: always() && needs.pipeline.result != 'skipped'
+    if: needs.pipeline.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1434,8 +1479,8 @@ jobs:
             --paginate \
             --jq '.jobs[] | select(.name | contains("Integration Tests (amd64-")) | "\(.conclusion // "pending")\t\(.name)"')
           slot_count=$(printf '%s\n' "$slots" | grep -c . || true)
-          if [ "$slot_count" -ne 4 ]; then
-            echo "Expected 4 amd64 integration test slots (docker, subprocess, plus the two ucc legs), but found $slot_count:"
+          if [ "$slot_count" -ne 6 ]; then
+            echo "Expected 6 amd64 integration test slots (docker, subprocess, the two slash legs, and the two ucc legs), but found $slot_count:"
             printf '%s\n' "$slots"
             exit 1
           fi
@@ -1450,7 +1495,7 @@ jobs:
   integration_tests_arm64:
     name: Integration Gate (arm64)
     needs: [build_base, pipeline]
-    if: always() && needs.pipeline.result != 'skipped'
+    if: needs.pipeline.result != 'skipped' && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1481,8 +1526,8 @@ jobs:
             --paginate \
             --jq '.jobs[] | select(.name | contains("Integration Tests (arm64-")) | "\(.conclusion // "pending")\t\(.name)"')
           slot_count=$(printf '%s\n' "$slots" | grep -c . || true)
-          if [ "$slot_count" -ne 2 ]; then
-            echo "Expected 2 arm64 integration test slots, but found $slot_count:"
+          if [ "$slot_count" -ne 4 ]; then
+            echo "Expected 4 arm64 integration test slots (docker, subprocess, and the two slash legs), but found $slot_count:"
             printf '%s\n' "$slots"
             exit 1
           fi
@@ -1548,11 +1593,13 @@ jobs:
           done
 
   # Publish Docker image to Docker Hub + OCIR.
-  # Runs on release tag pushes (v* and ca-v*) and on push to dev, master, and
-  # ca-release (with suffix). ca-canary does not publish.
   release_docker_image:
     name: Release Docker Image
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      statuses: read
     concurrency:
       group: ci-image-publish-${{ github.ref }}
       cancel-in-progress: false
@@ -1567,12 +1614,11 @@ jobs:
       - test
       - pipeline
     if: >-
-      github.event_name == 'push' && (
+      github.event_name == 'push' && !github.event.deleted && (
         startsWith(github.ref, 'refs/tags/v') ||
         startsWith(github.ref, 'refs/tags/ca-v') ||
         github.ref == 'refs/heads/master' ||
-        github.ref == 'refs/heads/dev' ||
-        github.ref == 'refs/heads/ca-release'
+        github.ref == 'refs/heads/dev'
       )
     runs-on: ubuntu-latest
     environment: ${{ (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/master') && 'protected-branch-image-publish' || 'ephemeral-launch' }}
@@ -1585,15 +1631,14 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/branch-tip-guard.sh" <<'GUARD'
           branch_tip_status() {
-            if [[ "$GITHUB_REF" != refs/heads/* ]]; then
-              echo current
-              return 0
-            fi
-
             local branch tip attempt
-            branch="${GITHUB_REF#refs/heads/}"
+            case "$GITHUB_REF" in
+              refs/tags/ca-v*) branch=ca-release ;;
+              refs/heads/*) branch="${GITHUB_REF#refs/heads/}" ;;
+              *) echo current; return 0 ;;
+            esac
             for attempt in 1 2 3; do
-              if tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${branch}" --jq '.object.sha')"; then
+              if tip="$(env -u GITHUB_TOKEN gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${branch}" --jq '.object.sha')"; then
                 if [[ "$tip" == "$GITHUB_SHA" ]]; then
                   echo current
                 else
@@ -1611,6 +1656,11 @@ jobs:
 
           publish_mutable() {
             local status
+            if [[ "$GITHUB_REF" == refs/tags/ca-v* ]]; then
+              CA_TAG_REPOSITORY="$GITHUB_REPOSITORY" bash .github/scripts/tag-ca-release.sh --verify || return 1
+              "$@"
+              return
+            fi
             status="$(branch_tip_status)" || return 1
             if [[ "$status" == stale ]]; then
               echo "Skip mutable publication because $GITHUB_SHA is not the tip of $GITHUB_REF."
@@ -1632,14 +1682,25 @@ jobs:
 
       - name: Checkout (for version)
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
+          ref: ${{ needs.build_base.outputs.TARGET_SHA }}
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify the release soak before registry login
+        if: steps.publish_gate.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash -euo pipefail {0}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/ca-v* ]]; then
+            CA_TAG_REPOSITORY="$GITHUB_REPOSITORY" bash .github/scripts/tag-ca-release.sh --verify
+          fi
+
       - name: Load AMD64 Docker Image
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-amd64
           path: /tmp/amd64
@@ -1651,7 +1712,7 @@ jobs:
 
       - name: Load ARM64 Docker Image
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-arm64
           path: /tmp/arm64
@@ -1663,7 +1724,7 @@ jobs:
 
       - name: Log in to Docker Hub
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        uses: docker/login-action@v3.7.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -1693,9 +1754,6 @@ jobs:
           #   trying  → separate image stream `${IMAGE}-trying`, per-CI-run tags
           #   dev     → version tag prefixed `dev-${VERSION}`, channel pointer :dev
           #   staging → version tag prefixed `staging-${VERSION}`, channel pointer :staging
-          #   master  → plain :${VERSION}, channel pointer :latest only on tag push
-          #   ca-release → version tag prefixed `ca-release-${VERSION}`, channel pointer :ca-release
-          #   ca-v* tag  → plain :${VERSION}, channel pointer :ca-latest, never :latest
           if [[ "$BRANCH" == "trying" ]]; then
             SUFFIX="-trying"
             CI_RUN="-ci-${GITHUB_RUN_NUMBER}"
@@ -1703,8 +1761,6 @@ jobs:
             TAG_PREFIX="dev-"
           elif [[ "$BRANCH" == "staging" ]]; then
             TAG_PREFIX="staging-"
-          elif [[ "$BRANCH" == "ca-release" && "$IS_TAG_PUSH" == "false" ]]; then
-            TAG_PREFIX="ca-release-"
           fi
 
           IMAGE_NAME="${DOCKER_IMAGE_NAME}${SUFFIX}"
@@ -1716,10 +1772,6 @@ jobs:
             IMG_LATEST="${IMAGE_NAME}:dev"
           elif [[ "$BRANCH" == "staging" ]]; then
             IMG_LATEST="${IMAGE_NAME}:staging"
-          elif [[ "$BRANCH" == "ca-release" && "$IS_TAG_PUSH" == "false" ]]; then
-            IMG_LATEST="${IMAGE_NAME}:ca-release"
-          elif [[ "$BRANCH" == "ca-release" ]]; then
-            IMG_LATEST="${IMAGE_NAME}:ca-latest"
           else
             IMG_LATEST="${IMAGE_NAME}:latest"
           fi
@@ -1732,6 +1784,11 @@ jobs:
 
           # Multi-arch version manifest
           docker manifest create "${IMG_VERSION}" --amend "${IMG_VERSION}-amd64" "${IMG_VERSION}-arm64"
+          if [[ "$BRANCH" == ca-release ]]; then
+            docker manifest push "$IMG_VERSION" | tail -1 >"$RUNNER_TEMP/ca-hub-digest"
+            grep -Eq '^sha256:[0-9a-f]{64}$' "$RUNNER_TEMP/ca-hub-digest"
+            exit 0
+          fi
           docker manifest push "${IMG_VERSION}"
 
           # Mutable channel pointers
@@ -1744,7 +1801,7 @@ jobs:
 
       - name: Log in to OCIR
         if: steps.publish_gate.outputs.publish == 'true'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        uses: docker/login-action@v3.7.0
         with:
           registry: ${{ secrets.OCIR_REGISTRY }}
           username: ${{ secrets.OCIR_USERNAME }}
@@ -1756,7 +1813,7 @@ jobs:
           VERSION: ${{ needs.build_base.outputs.VERSION }}
           BRANCH: ${{ needs.build_base.outputs.BRANCH }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash -exu -o pipefail {0}
+        shell: bash -eu -o pipefail {0}
         run: |
           source "$RUNNER_TEMP/branch-tip-guard.sh"
           OCIR_BASE="${{ secrets.OCIR_REGISTRY }}/${{ secrets.OCIR_NAMESPACE }}/${{ secrets.OCIR_REPO }}"
@@ -1779,8 +1836,6 @@ jobs:
             TAG_PREFIX="dev-"
           elif [[ "$BRANCH" == "staging" ]]; then
             TAG_PREFIX="staging-"
-          elif [[ "$BRANCH" == "ca-release" && "$IS_TAG_PUSH" == "false" ]]; then
-            TAG_PREFIX="ca-release-"
           fi
 
           OCIR_IMAGE="${OCIR_BASE}${SUFFIX}"
@@ -1791,8 +1846,6 @@ jobs:
             IMG_LATEST="${OCIR_IMAGE}:dev"
           elif [[ "$BRANCH" == "staging" ]]; then
             IMG_LATEST="${OCIR_IMAGE}:staging"
-          elif [[ "$BRANCH" == "ca-release" && "$IS_TAG_PUSH" == "false" ]]; then
-            IMG_LATEST="${OCIR_IMAGE}:ca-release"
           elif [[ "$BRANCH" == "ca-release" ]]; then
             IMG_LATEST="${OCIR_IMAGE}:ca-latest"
           else
@@ -1805,14 +1858,34 @@ jobs:
           docker push "${IMG_VERSION}-arm64"
 
           docker manifest create "${IMG_VERSION}" --amend "${IMG_VERSION}-amd64" "${IMG_VERSION}-arm64"
-          docker manifest push "${IMG_VERSION}"
-
-          docker tag "$SOURCE_AMD64" "${IMG_LATEST}-amd64"
-          docker tag "$SOURCE_ARM64" "${IMG_LATEST}-arm64"
-          publish_mutable docker push "${IMG_LATEST}-amd64"
-          publish_mutable docker push "${IMG_LATEST}-arm64"
-          docker manifest create "${IMG_LATEST}" --amend "${IMG_LATEST}-amd64" "${IMG_LATEST}-arm64"
-          publish_mutable docker manifest push "${IMG_LATEST}"
+          channels=("$IMG_LATEST")
+          if [[ "$BRANCH" == ca-release ]]; then
+            digest="$(docker manifest push "$IMG_VERSION" | tail -1)"
+            [[ "$digest" == "$(cat "$RUNNER_TEMP/ca-hub-digest")" ]] || {
+              echo "::error::CA image indexes differ between Docker Hub and OCIR."
+              exit 1
+            }
+            channels+=("$OCIR_IMAGE:ca-release" "$DOCKER_IMAGE_NAME:ca-latest" "$DOCKER_IMAGE_NAME:ca-release")
+          else
+            docker manifest push "$IMG_VERSION"
+          fi
+          for channel in "${channels[@]}"; do
+            docker tag "$SOURCE_AMD64" "$channel-amd64"
+            docker tag "$SOURCE_ARM64" "$channel-arm64"
+            publish_mutable docker push "$channel-amd64"
+            publish_mutable docker push "$channel-arm64"
+            if [[ "$BRANCH" == ca-release ]]; then
+              publish_mutable docker buildx imagetools create --tag "$channel" "${channel%:*}@$digest"
+              docker buildx imagetools inspect "$channel" --format '{{json .Manifest.Digest}}' |
+                jq -e --arg digest "$digest" '. == $digest' >/dev/null || {
+                  echo "::error::CA channel does not match the verified version digest."
+                  exit 1
+                }
+            else
+              docker manifest create "$channel" --amend "$channel-amd64" "$channel-arm64"
+              publish_mutable docker manifest push "$channel"
+            fi
+          done
 
       - name: Report image publication result
         if: always()
@@ -1857,18 +1930,18 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout (for CHANGELOG.md)
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        uses: actions/checkout@v5.1.0
         with:
           persist-credentials: false
 
       - name: Load Docker artifact (amd64)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-amd64
           path: /tmp/amd64
 
       - name: Load Docker artifact (arm64)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@v4.3.0
         with:
           name: artifacts-docker-arm64
           path: /tmp/arm64
@@ -1921,7 +1994,7 @@ jobs:
           awk '/^## \[/{if(found) exit; found=1} found' CHANGELOG.md > RELEASE_NOTES.md
 
       - name: Update release and release artifacts
-        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
+        uses: ncipollo/release-action@v1.21.0
         with:
           artifacts: /tmp/artifacts/f1r3node-linux-amd64,/tmp/artifacts/f1r3node-linux-arm64
           prerelease: ${{ steps.release_type.outputs.prerelease }}

@@ -39,6 +39,8 @@ git -c safe.directory="$root" ls-files comm models crypto shared 'rspace++' grap
 while IFS= read -r path; do files+=("$path"); done < "$out/dependency-files.txt"
 sha256sum "${files[@]}" > "$out/source-before.sha256"
 export CARGO_PROFILE_TEST_OPT_LEVEL="${CARGO_PROFILE_TEST_OPT_LEVEL:-1}"
+export CARGO_PROFILE_TEST_STRIP="${CARGO_PROFILE_TEST_STRIP:-debuginfo}"
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
 export SOAK_AUTHORITY_LIVE_EVIDENCE="$out/fixtures"
 cargo test --locked -p casper-soak --features p2p --test authority_live --test authority_p2p --test authority_process --test authority_finality > "$out/tests.txt" 2>&1
 cargo clippy --locked -p casper-soak --features p2p --bin casper-authority-live --bin casper-authority-p2p --bin casper-authority-process --bin casper-authority-finality --test authority_live --test authority_p2p --test authority_process --test authority_finality -- -D warnings > "$out/clippy.txt" 2>&1

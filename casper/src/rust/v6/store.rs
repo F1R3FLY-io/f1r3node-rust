@@ -30,6 +30,14 @@ pub trait RecordStore<R: ExecutionRecord>: Send {
 
     fn executed(&self, block: &BlockHash) -> Option<StateHash>;
 
+    fn canonical_at_checked(&self, index: usize) -> Result<Option<BlockHash>, KvStoreError> {
+        Ok(self.canonical_at(index))
+    }
+
+    fn executed_checked(&self, block: &BlockHash) -> Result<Option<StateHash>, KvStoreError> {
+        Ok(self.executed(block))
+    }
+
     fn record(&self, block: &BlockHash) -> Option<R>;
 
     fn fix(&mut self, target: BlockHash, citer: BlockHash, record: R) -> Result<(), KvStoreError>;
@@ -392,20 +400,28 @@ impl<R: ExecutionRecord> RecordStore<R> for LmdbRecordStore<R> {
     fn canonical_root(&self) -> StateHash { self.head.canonical_root.clone() }
 
     fn canonical_at(&self, index: usize) -> Option<BlockHash> {
-        if index >= self.head.len {
-            return None;
-        }
-        if index + 1 == self.head.len {
-            return Some(self.head.last.clone());
-        }
-        self.db.get_one(&position_key(index)).ok()?.map(Bytes::from)
+        self.canonical_at_checked(index).ok().flatten()
     }
 
     fn executed(&self, block: &BlockHash) -> Option<StateHash> {
-        if *block == self.head.last {
-            return Some(self.head.canonical_root.clone());
+        self.executed_checked(block).ok().flatten()
+    }
+
+    fn canonical_at_checked(&self, index: usize) -> Result<Option<BlockHash>, KvStoreError> {
+        if index >= self.head.len {
+            return Ok(None);
         }
-        self.db.get_one(&keyed(ROOT, block)).ok()?.map(Bytes::from)
+        if index + 1 == self.head.len {
+            return Ok(Some(self.head.last.clone()));
+        }
+        Ok(self.db.get_one(&position_key(index))?.map(Bytes::from))
+    }
+
+    fn executed_checked(&self, block: &BlockHash) -> Result<Option<StateHash>, KvStoreError> {
+        if *block == self.head.last {
+            return Ok(Some(self.head.canonical_root.clone()));
+        }
+        Ok(self.db.get_one(&keyed(ROOT, block))?.map(Bytes::from))
     }
 
     fn record(&self, block: &BlockHash) -> Option<R> {

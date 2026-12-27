@@ -41,10 +41,13 @@ use rspace_plus_plus::rspace::space_store_handle::{
 
 use crate::rust::interpreter::accounting::costs::{event_storage_cost, search_cost, Cost};
 use crate::rust::interpreter::accounting::membrane::MembraneMeter;
-use crate::rust::interpreter::accounting::rev_stack::{seal, RevAmount};
+use crate::rust::interpreter::accounting::rev_stack::seal::SealRecord;
+use crate::rust::interpreter::accounting::rev_stack::{region, seal, RevAmount, WalletOwner};
 use crate::rust::interpreter::accounting::{_cost, membrane};
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::nesting::check_nesting;
+use crate::rust::interpreter::reduce::own_seal_owner;
+use crate::rust::interpreter::spaces::record;
 use crate::rust::interpreter::storage::charging_rspace::{
     consume_id_bytes, consume_issue, handle_result, left_in_space_match, produce_issue, refund,
     with_rule, Trigger, TriggeredBy,
@@ -259,6 +262,7 @@ pub fn play_meter() -> Option<Arc<MembraneMeter>> {
 /// refuses the hold, as in `holds_comm`. A sum that overflows refuses the hold too, because a
 /// host hold of each COMM in turn would overflow. A transaction without a COMM holds nothing.
 pub fn hold_comms(meter: &MembraneMeter, comms: &[ParStagedComm<'_>]) -> bool {
+    let _span = membrane::AttributionSpan::start();
     let mut total = BTreeMap::<Vec<u8>, RevAmount>::new();
     for comm in comms {
         let Some((receive, sends)) = seal::comm_records(
@@ -269,7 +273,8 @@ pub fn hold_comms(meter: &MembraneMeter, comms: &[ParStagedComm<'_>]) -> bool {
         };
         let named = receive
             .as_ref()
-            .map(|record| seal::firing_owners(comm.continuation, record))
+            .filter(|record| meter.gates(record))
+            .map(|record| firing_owners(comm.continuation, record))
             .unwrap_or_default();
         let needs = meter.comm_needs(
             receive.as_ref().map(|record| (record, named.as_slice())),
@@ -277,7 +282,7 @@ pub fn hold_comms(meter: &MembraneMeter, comms: &[ParStagedComm<'_>]) -> bool {
             comm.channels,
         );
         for (wallet, need) in needs {
-            let held = total.entry(wallet).or_insert(0);
+            let held = total.entry(wallet).or_insert(RevAmount::ZERO);
             match held.checked_add(need) {
                 Some(sum) => *held = sum,
                 None => return false,
@@ -285,6 +290,61 @@ pub fn hold_comms(meter: &MembraneMeter, comms: &[ParStagedComm<'_>]) -> bool {
         }
     }
     meter.hold(&total)
+}
+
+/// The owners that a firing of `continuation` holds under `record`, as `seal::firing_owners`
+/// gives them for a host continuation. A parked waiter holds the body of the program inside an
+/// envelope, and an envelope has no seal of its own, so the owners come from the body.
+///
+/// The owners of a body do not go through the seal table. Its key is the random state, which
+/// the envelope shares with the body.
+fn firing_owners(continuation: &TaggedContinuation, record: &SealRecord) -> Vec<WalletOwner> {
+    match record::program_body(continuation) {
+        Some(body) => {
+            let mut owners = region::resolved_owners(body);
+            owners.extend(own_seal_owner(Some(body), record));
+            owners
+        }
+        None => seal::firing_owners(continuation, record),
+    }
+}
+
+/// Replay holds a recorded COMM in `hold_replayed_comm` of `ca-canary`, which reads the owners of
+/// the stored envelope. This function holds the rest of the needs that [`hold_comms`] held in
+/// play: the needs under the owners of the body, without the needs under the owners of the
+/// envelope. It does nothing in play, for a host continuation and for a receive without a gate.
+fn hold_replayed_body(
+    continuation: &TaggedContinuation,
+    channels: usize,
+) -> Result<(), InterpreterError> {
+    let Some(meter) = seal::meter().filter(|meter| meter.is_replay()) else {
+        return Ok(());
+    };
+    if record::program_body(continuation).is_none() {
+        return Ok(());
+    }
+    // A seal that does not decode fails in `hold_replayed_comm`.
+    let Some(record) = seal::of_continuation(continuation)
+        .ok()
+        .flatten()
+        .filter(|record| meter.gates(record))
+    else {
+        return Ok(());
+    };
+    let needs = |named: &[WalletOwner]| meter.comm_needs(Some((&record, named)), &[], channels);
+    let held = needs(&seal::firing_owners(continuation, &record));
+    let mut rest = needs(&firing_owners(continuation, &record));
+    rest.retain(|wallet, need| {
+        let part = held.get(wallet).copied().unwrap_or(RevAmount::ZERO);
+        *need = need.checked_sub(part).unwrap_or(RevAmount::ZERO);
+        *need > RevAmount::ZERO
+    });
+    match meter.hold(&rest) {
+        true => Ok(()),
+        false => Err(InterpreterError::ReduceError(
+            "a replayed COMM is not covered by the share of its wallets".to_string(),
+        )),
+    }
 }
 
 /// The hash of the source of the operation `op`.
@@ -384,6 +444,9 @@ fn result_charges(
         } => Some((continuation, results.as_slice())),
         SpaceOpReceipt::Stored { .. } | SpaceOpReceipt::Parked { .. } => None,
     };
+    if let Some((continuation, _)) = fired {
+        hold_replayed_body(&continuation.continuation, continuation.channels.len())?;
+    }
     match (op, state.left) {
         (SpaceOpView::Produce { persist, .. }, false) => handle_result(
             fired,
@@ -449,4 +512,190 @@ fn result_charges(
 /// A charge error as the substrate carries it: the host error of `ChargingRSpace`.
 fn host_error(error: InterpreterError) -> SpaceTxnError {
     SpaceTxnError::Host(RSpaceError::from(error))
+}
+
+#[cfg(test)]
+mod tests {
+    use models::rhoapi::cost_signature::Value;
+    use models::rhoapi::g_unforgeable::UnfInstance;
+    use models::rhoapi::tagged_continuation::TaggedCont;
+    use models::rhoapi::{
+        CostSignature, CostSignedTerm, ElaboratedSeal, GDeployerId, GUnforgeable, ParWithRandom,
+    };
+    use models::rust::utils::new_gint_par;
+    use rspace_plus_plus::rspace::trace::event::{Consume, COMM};
+
+    use super::*;
+    use crate::rust::interpreter::accounting::membrane::{Funding, Metered};
+    use crate::rust::interpreter::accounting::rev_stack::seal::Origin;
+    use crate::rust::interpreter::spaces::record::{JoinSlot, WaiterPolicy};
+
+    const SIGNER_KEY: [u8; 65] = [9; 65];
+
+    /// Funds without a limit, in which every seal gates its COMMs, except for one empty wallet.
+    struct Funds {
+        empty: Option<WalletOwner>,
+    }
+
+    impl Funding for Funds {
+        fn gates(&self, _record: &SealRecord) -> bool { true }
+
+        fn limit(&self, wallet: &WalletOwner) -> RevAmount {
+            match &self.empty {
+                Some(empty) if empty == wallet => RevAmount::ZERO,
+                Some(_) | None => RevAmount::MAX,
+            }
+        }
+    }
+
+    fn signer() -> WalletOwner {
+        WalletOwner::from_public_key(&crypto::rust::public_key::PublicKey::from_bytes(
+            &SIGNER_KEY,
+        ))
+        .expect("a key of 65 bytes names a wallet")
+    }
+
+    /// The receive of a region whose payer is not the signer, with a body that is one term under
+    /// `signature`.
+    fn receive(signature: Value) -> TaggedContinuation {
+        let payer = WalletOwner::Unforgeable(vec![7; 32]);
+        let seal = SealRecord::deployment(payer.clone(), Origin {
+            envelope: vec![1],
+            signers: vec![payer, signer()],
+            phlo_price: 3,
+            phlo_limit: 100,
+        });
+        TaggedContinuation {
+            tagged_cont: Some(TaggedCont::ParBody(ParWithRandom {
+                body: Some(Par {
+                    cost_signed_terms: vec![CostSignedTerm {
+                        body: Some(new_gint_par(1, Vec::new(), false)),
+                        signature: Some(CostSignature {
+                            value: Some(signature),
+                        }),
+                        seal: Some(ElaboratedSeal {
+                            kind: 2,
+                            origin: seal.origin_digest().to_vec(),
+                            phlo_limit: 100,
+                        }),
+                    }],
+                    ..Par::default()
+                }),
+                random_state: vec![7],
+            })),
+            guard: None,
+            seal: Some(seal.to_proto()),
+        }
+    }
+
+    /// The signer by its index, as elaboration writes it, and by its name.
+    fn signatures() -> [Value; 2] {
+        [
+            Value::Signer(1),
+            Value::Name(Par::default().with_unforgeables(vec![GUnforgeable {
+                unf_instance: Some(UnfInstance::GDeployerIdBody(GDeployerId {
+                    public_key: SIGNER_KEY.to_vec(),
+                })),
+            }])),
+        ]
+    }
+
+    /// `host` in each envelope of a parked waiter.
+    fn records(host: &TaggedContinuation) -> Vec<TaggedContinuation> {
+        let slot = |bind| JoinSlot {
+            ord: 4,
+            bind,
+            policy: WaiterPolicy::default(),
+        };
+        vec![
+            record::wrap_continuation(4, host).expect("a record"),
+            record::wrap_pq_continuation(4, Some(2), host).expect("a record of a priority queue"),
+            record::wrap_join_continuation(&[slot(1), slot(0)], host).expect("a join record"),
+        ]
+    }
+
+    /// What `hold` holds under a meter, and whether the funds admit it.
+    async fn metered(
+        meter: Arc<MembraneMeter>,
+        hold: impl FnOnce(&MembraneMeter) -> bool,
+    ) -> (bool, Metered) {
+        let admitted = seal::funded_by(Some(Arc::clone(&meter)), async { hold(&meter) }).await;
+        (admitted, meter.take())
+    }
+
+    fn holds_staged(meter: &MembraneMeter, continuation: &TaggedContinuation) -> bool {
+        let comm = COMM {
+            consume: Consume {
+                channel_hashes: Vec::new(),
+                hash: Blake2b256Hash::new(b"waiter"),
+                persistent: false,
+            },
+            produces: Vec::new(),
+            peeks: Default::default(),
+            times_repeated: BTreeMap::new(),
+        };
+        hold_comms(meter, &[StagedComm {
+            index: 0,
+            continuation,
+            removed: Vec::new(),
+            channels: 2,
+            comm: &comm,
+        }])
+    }
+
+    /// The hold of the COMM of a parked waiter is the hold of `ca-canary` for the same receive on
+    /// a host channel, in play and in replay. An empty wallet of the signer refuses both.
+    #[tokio::test]
+    async fn a_parked_waiter_holds_what_the_same_host_receive_holds() {
+        for signature in signatures() {
+            let host = receive(signature);
+            for empty in [None, Some(signer())] {
+                let funds = || {
+                    Arc::new(Funds {
+                        empty: empty.clone(),
+                    })
+                };
+                let (admitted, expected) = metered(MembraneMeter::play(funds()), |meter| {
+                    seal::holds_comm(meter, &host, [], 2)
+                })
+                .await;
+                assert_eq!(admitted, empty.is_none());
+                assert_eq!(
+                    expected.held.contains_key(&signer().canonical_bytes()),
+                    admitted
+                );
+                for parked in records(&host) {
+                    let play = metered(MembraneMeter::play(funds()), |meter| {
+                        holds_staged(meter, &parked)
+                    })
+                    .await;
+                    assert_eq!(play, (admitted, expected.clone()));
+                    let (covered, replay) = metered(MembraneMeter::replay(funds()), |meter| {
+                        hold_replayed_body(&parked, 2).is_ok()
+                            && seal::holds_comm(meter, &parked, [], 2)
+                    })
+                    .await;
+                    assert_eq!(covered, admitted);
+                    if admitted {
+                        assert_eq!(replay, expected);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A continuation without a record tag holds as `ca-canary` holds it, and replay adds nothing.
+    #[tokio::test]
+    async fn a_continuation_without_a_record_adds_no_hold() {
+        let [indexed, _] = signatures();
+        let host = receive(indexed);
+        assert!(record::program_body(&host).is_none());
+        let (covered, added) = metered(
+            MembraneMeter::replay(Arc::new(Funds { empty: None })),
+            |_| hold_replayed_body(&host, 1).is_ok(),
+        )
+        .await;
+        assert!(covered);
+        assert_eq!(added, Metered::default());
+    }
 }

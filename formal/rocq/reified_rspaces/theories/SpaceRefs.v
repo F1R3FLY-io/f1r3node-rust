@@ -96,7 +96,7 @@
                             use_blocks field. The text before:
                             (eval_marker, eval_use, space_ref),
                             (eval_use_block, eval_use, space_ref),
-                            rholang/src/rust/interpreter/dispatch.rs:75-118
+                            rholang/src/rust/interpreter/dispatch.rs:72-121
                             (a fired body runs on the root reducer).
                             enter_use models eval_use of P8 step 4: a
                             reference of a user agent passes the write
@@ -120,12 +120,12 @@
                             231-297, 299-353
    space_mode, runtime_state
                             rholang/src/rust/interpreter/
-                            reified/runtime.rs:42-49 (ReifiedRuntimeMode) and
+                            reified/runtime.rs:43-50 (ReifiedRuntimeMode) and
                             334-353 (for_host, unavailable), rspace++/src/
                             rspace/space_store_handle.rs:98-108 (SpaceMode)
    ensure_available, space_entry
                             rholang/src/rust/interpreter/
-                            reified/runtime.rs:170-180 (ReifiedRuntime::store and
+                            reified/runtime.rs:171-181 (ReifiedRuntime::store and
                             ensure_available), and run_op, create_space,
                             allocate and read_config, which read the store
                             before their job, reified/factory.rs:98, and
@@ -1239,7 +1239,7 @@ Section UseWrapper.
 
   (* The first step of a fired body: the dispatcher evaluates it on the
      root reducer, whose context is None
-     (rholang/src/rust/interpreter/dispatch.rs:75-118). Inside a reduction,
+     (rholang/src/rust/interpreter/dispatch.rs:72-121). Inside a reduction,
      eval_continuation runs the body in a detached task of that root
      reducer, so the context is None there as well. A use block enters its
      context (eval_use_block).
@@ -1499,9 +1499,9 @@ End HandleDispatch.
 (* Changed by cost mapping C1.9: the native gate goes. ca-canary has no
    native execution, so the models of decisions 46, 47 and 90 are gone. The
    runtime of a reducer is a host runtime or a detached runtime
-   (ReifiedRuntimeMode, reified/runtime.rs:42-49). A host runtime runs over
+   (ReifiedRuntimeMode, reified/runtime.rs:43-50). A host runtime runs over
    the space of a play, replay or reporting runtime (for_host,
-   reified/runtime.rs:334-345). Its store has the mode of that space
+   reified/runtime.rs:340-351). Its store has the mode of that space
    (SpaceMode, rspace++/src/rspace/space_store_handle.rs:98-108). *)
 Inductive space_mode : Type := ModePlay | ModeReplay | ModeReporting.
 
@@ -1512,7 +1512,7 @@ Inductive availability_error : Type := RuntimeUnavailable.
 (* ReifiedRuntime::ensure_available and ReifiedRuntime::store: the first
    check of every space entry point (run_op, create_space, read_config,
    allocate, getSpaceAgent). Only a detached runtime fails the check
-   (reified/runtime.rs:170-180). *)
+   (reified/runtime.rs:171-181). *)
 Definition ensure_available (st : runtime_state) : option availability_error :=
   match st with
   | RtHost _ => None

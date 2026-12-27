@@ -90,11 +90,11 @@
    produce_id, consume_id    rs/trace/event.rs:130-141, 196-211 (create)
    pid_leb, comm_sort        rs/trace/event.rs:53-61 (COMM produce sort)
    mk_comm                   rs/trace/event.rs:33-74 (COMM::new)
-   counters_of               rs/rspace/trace_log.rs:34-51 (produce_counters),
+   counters_of               rs/rspace/trace_log.rs:35-52 (produce_counters),
                              rs/replay_rspace.rs:707-713
    play_counters_closure     96e0edbd7:rs/rspace/ops_produce.rs:521-530
-   incr, bump                rs/rspace/trace_log.rs:129-146 (log_produce
-                             counter), rs/replay_rspace.rs:1194-1198
+   incr, bump                rs/rspace/trace_log.rs:129-145 (log_produce
+                             counter), rs/replay_rspace.rs:1199-1203
    rollback, unbump          96e0edbd7:rs/replay_rspace.rs:1493-1506, 1151-1153
    Store                     rs/hot_store.rs:184-219 (HotStore view with
                              history read-through)
@@ -110,11 +110,11 @@
    put_join, remove_join     96e0edbd7:rs/hot_store.rs:771-794, 811-855 (on the
                              branch: 699-722, 739-783)
    store_waiting_continuation rs/rspace/ops_consume.rs:164-175,
-                             rs/replay_rspace.rs:1234-1245
+                             rs/replay_rspace.rs:1258-1269
    host_rm_loop              rs/rspace/ops_produce.rs:212-232,
-                             rs/replay_rspace.rs:1372-1392
+                             rs/replay_rspace.rs:1396-1416
    host_spd_loop             rs/rspace/ops_consume.rs:177-187,
-                             rs/replay_rspace.rs:1252-1262
+                             rs/replay_rspace.rs:1276-1286
    hkey, sort_desc           96e0edbd7:rs/rspace/ops_produce.rs:572-573,
                              96e0edbd7:rs/rspace/ops_consume.rs:317-318,
                              96e0edbd7:rs/replay_rspace.rs:1593-1594, 1709-1710
@@ -123,7 +123,7 @@
                              ascending datum_index
                              (rs/rspace/ops_produce.rs:218,
                              rs/rspace/ops_consume.rs:179,
-                             rs/replay_rspace.rs:1254, 1378), and the
+                             rs/replay_rspace.rs:1278, 1402), and the
                              substrate sorts by Reverse(datum_index)
                              (rs/space_store_handle.rs:3662, 3705). See the note on FR-1'
    host_prelude              96e0edbd7:rs/rspace/accounting.rs:39-152,
@@ -143,7 +143,7 @@
                              the branch, rs/rspace_interface.rs:39-73 is
                              the unwired RSpaceAccountingObserver of
                              ca-canary
-   IOKey, Bindings, unbind   rs/replay_rspace.rs:59, 1113-1142
+   IOKey, Bindings, unbind   rs/replay_rspace.rs:59, 1113-1146
                              (remove_bindings_for), rs/internal.rs:132-180
    bound                     rs/replay_rspace.rs:850-857, 1093-1098 (assert)
    rig                       rs/replay_rspace.rs:383-443 (the binding loop
@@ -189,9 +189,9 @@
                              by the base change to ca-canary: ca-canary
                              has no RhoCommObserver
    replay_reproduces_play_   play keeps the log of a failed deploy and
-     run, replay_sim_gen     reverts it (casper/src/rust/rholang/runtime.rs:682-716).
+     run, replay_sim_gen     reverts it (casper/src/rust/rholang/runtime.rs:702-736).
                              Replay compares the status, then the cost
-                             (casper/src/rust/rholang/replay_runtime.rs:536-549)
+                             (casper/src/rust/rholang/replay_runtime.rs:622-635)
    space_prelude, commit_*   design §2.1 (play) and §2.2 (replay) tables,
                              ssh commit_operation and commit_staged
    space_pf_loop,            design §2.1 row 6 (record removal by equality).
@@ -232,11 +232,11 @@
                              TxnView::load_data, load_continuations,
                              load_joins
    leaf_at, ck_actions       rs/hot_store.rs:785-838 (changes)
-   hkey                      rs/history/history_repository_impl.rs:391-433
+   hkey                      rs/history/history_repository_impl.rs:398-440
                              (transform: hash, hash_from_vec), rs/hashing/
                              stable_hash_provider.rs (hash_from_hashes sorts
                              the channel hashes)
-   checkpoint, dup_free      rs/history/history_repository_impl.rs:443-466
+   checkpoint, dup_free      rs/history/history_repository_impl.rs:450-473
                              (checkpoint), rs/history/instances/
                              radix_history.rs:70-81 (process rejects two
                              actions on one key)
@@ -1074,7 +1074,7 @@ Inductive Fx :=
 | FxPutJoin (c : Chan) (g : list Chan)
 | FxRemoveJoin (c : Chan) (g : list Chan).
 
-(* ── Replay bindings (replay_rspace.rs:59, 383-443, 1113-1142) ─────────── *)
+(* ── Replay bindings (replay_rspace.rs:59, 383-443, 1113-1146) ─────────── *)
 
 Inductive IOKey := KConsume (c : CId) | KProduce (p : PId).
 
@@ -1156,8 +1156,8 @@ Definition upd_joins (S : Store) (c : Chan) (l : list (list Chan)) : Store :=
 Definition upd_count (S : Store) (k : PId -> nat) : Store :=
   mkStore (s_data S) (s_conts S) (s_joins S) k.
 
-(* ── Counters (trace_log.rs:34-51, 129-146 and replay_rspace.rs:707-723,
-      1194-1198 and 96e0edbd7:rs/replay_rspace.rs:1493-1506) ────────────── *)
+(* ── Counters (trace_log.rs:35-52, 129-145 and replay_rspace.rs:707-723,
+      1199-1203 and 96e0edbd7:rs/replay_rspace.rs:1493-1506) ────────────── *)
 
 Definition pid_eqb (a b : PId) : bool := if pid_eq_dec a b then true else false.
 
@@ -1173,7 +1173,7 @@ Definition bump (S : Store) (src : PId) (persist : bool) : Store :=
 Definition unbump (S : Store) (src : PId) (persist : bool) : Store :=
   upd_count S (rollback (s_count S) src persist).
 
-(* produce_counters (trace_log.rs:34-51 and replay_rspace.rs:707-713). *)
+(* produce_counters (trace_log.rs:35-52 and replay_rspace.rs:707-713). *)
 Definition counters_of (k : PId -> nat) (ps : list PId) : list (PId * nat) :=
   map (fun p => (p, k p)) ps.
 
@@ -1287,7 +1287,7 @@ Fixpoint put_joins (S : Store) (cs : list Chan) (g : list Chan) : Store * list F
   end.
 
 (* store_waiting_continuation (ops_consume.rs:164-175 and
-   replay_rspace.rs:1234-1245). *)
+   replay_rspace.rs:1258-1269). *)
 Definition store_waiting_continuation (S : Store) (chs : list Chan) (w : WK) : Store * list Fx :=
   let p1 := put_continuation S chs w in
   let p2 := put_joins (fst p1) chs chs in (fst p2, snd p1 ++ snd p2).
@@ -1315,7 +1315,7 @@ Definition hkey (cd : Cand) : nat := if cd_incoming cd then 0 else S (cd_hidx cd
 Definition vkey (cd : Cand) : nat := if cd_incoming cd then 0 else S (cd_vidx cd).
 
 (* Host remove_matched_datum_and_join (ops_produce.rs:212-232 and
-   replay_rspace.rs:1372-1392). On a remove_datum error, the loop continues
+   replay_rspace.rs:1396-1416). On a remove_datum error, the loop continues
    and skips remove_join. *)
 Fixpoint host_rm_loop (S : Store) (chs : list Chan) (cs : list Cand) : Store * list Fx :=
   match cs with
@@ -1332,7 +1332,7 @@ Fixpoint host_rm_loop (S : Store) (chs : list Chan) (cs : list Cand) : Store * l
   end.
 
 (* Host store_persistent_data (ops_consume.rs:177-187 and
-   replay_rspace.rs:1252-1262). The loop ignores errors. *)
+   replay_rspace.rs:1276-1286). The loop ignores errors. *)
 Fixpoint host_spd_loop (S : Store) (cs : list Cand) : Store * list Fx :=
   match cs with
   | [] => (S, [])
@@ -6784,7 +6784,7 @@ Fixpoint session_ops (cache : list CKey) (T : Txn) (accs : list Access) : list O
 (* ── Checkpoint of the hot store ───────────────────────────────────────── *)
 
 (* [hkey] is the prefixed Blake2b history key of a cached key
-   (history_repository_impl.rs:391-433). hash_from_vec sorts the channel
+   (history_repository_impl.rs:398-440). hash_from_vec sorts the channel
    hashes, so a permuted group has the history key of its canonical group.
    The encoders stand for the serializers of the three leaf kinds. *)
 Variable HKey : Type.

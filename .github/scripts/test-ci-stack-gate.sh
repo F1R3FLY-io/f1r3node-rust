@@ -186,7 +186,7 @@ ruby -ryaml -e '
   input = pipe.dig(true, "workflow_call", "inputs", "oci_tests") || pipe.dig("on", "workflow_call", "inputs", "oci_tests")
   abort "the pipeline has no oci_tests input with default true" unless input && input["default"] == true
   abort "the launch job does not depend on inputs.oci_tests" unless pipe.dig("jobs", "launch_ephemeral_runners", "if").to_s.include?("inputs.oci_tests")
-  %w[integration_tests ucc_tests].each do |job|
+  %w[integration_tests slash_tests ucc_tests].each do |job|
     abort "#{job} does not need the launch job" unless Array(pipe.dig("jobs", job, "needs")).include?("launch_ephemeral_runners")
   end
   %w[build_docker_image smoke_docker_standalone smoke_docker_shard smoke_local_standalone].each do |job|

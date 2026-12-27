@@ -93,7 +93,7 @@ A gate passes only with `FAIL=0` and `SKIP=0`, because a missing tool counts as 
 
 | Term | Meaning |
 |---|---|
-| Base revision, HEAD | The commit `4ae48140c` of `origin/ca-canary`, the base of the branch `ca/feature-reified-rspaces` ([decision 153](decision-register.md#decision-153)). In sections 1 to 10, HEAD names the node code at this revision. Sections 11 to 36 record the work on the old base, and there HEAD names the base of their time. That base was `6f7a80da3` (whose ordinary code equals `e748426`), then `4d67b5ccc` from 2026-10-05 (section [8.8](#88-the-merge-of-featurecost-accounted-rho)), and `702496775` from [decision 90](decision-register.md#decision-90). |
+| Base revision, HEAD | The commit `3cf8b5eb4` of `origin/ca-canary`, which [decision 167](decision-register.md#decision-167) merges into the branch `ca/feature-reified-rspaces`. Before, it was `4ae48140c` ([decision 153](decision-register.md#decision-153)). In sections 1 to 10, HEAD names the node code at this revision. Sections 11 to 36 record the work on the old base, and there HEAD names the base of their time. That base was `6f7a80da3` (whose ordinary code equals `e748426`), then `4d67b5ccc` from 2026-10-05 (section [8.8](#88-the-merge-of-featurecost-accounted-rho)), and `702496775` from [decision 90](decision-register.md#decision-90). |
 | Old head, `96e0edbd7` | The head of the branch `feature/reified-rspaces`, the last state of the work on the old base `feature/cost-accounted-rho`. A citation `96e0edbd7:path.rs:N` names line N of the file at that commit. |
 | Rules R0 to R7 | The rules of the rigged replay order of [decision 156](decision-register.md#decision-156) ([design CA2](design.md#ca2-rigged-replay-order)). This dossier writes "rule R3" for a rule, so that a rule differs from the regression test R3. |
 | Ticket | The record of a job of rigged replay that has not finished. A parked job waits for its predecessors, and a dormant job has no record in the log. A cut job has a record that ended early. A record ends normally only after a stored leading anchor that parked (rules R6 and R7). |
@@ -1125,7 +1125,7 @@ So items 14 and 17 no longer check that file, and item 14 checks only the prost 
 *Changed by the base change to `ca-canary` ([decision 155](decision-register.md#decision-155)): item 16 schedules `ordinary_bincode_follows_the_formula` (`models/tests/reified_encoding.rs:1706`). The corpus `ordinary-execution-v1.json` comes from `702496775`, where each `Par` wrote two empty cost lists, and `ca-canary` writes none. Before, the item scheduled `ordinary_bincode_grows_by_the_formula`.*
 
 **The milestone `ca`.** The milestone `ca` follows `p12` and checks the branch on `ca-canary`.
-Its footprint policy `ca` compares each file with the digests of `4ae48140c` (`test-vectors/head-file-digests-4ae48140c.json`).
+Its footprint policy `ca` compares each file with the digests of `3cf8b5eb4` (`test-vectors/head-file-digests-3cf8b5eb4.json`).
 The policy approves one edit for each of the 89 base files that the branch changes.
 It also approves each untracked file that git does not exclude.
 These are the new files of the change set and five Rocq build files, which the commits leave out.
@@ -1184,17 +1184,18 @@ A separate merge or copy then puts the result into `test-vectors/`, so a normal 
 | Corpus | Content | Provenance | Capture command |
 |---|---|---|---|
 | `test-vectors/ordinary-execution-v2.json` | The sections `r1_comm_produce_sort` to `r9_play_replay_equality` and `deterministic_candidates`. | Captured on the branch `ca/feature-reified-rspaces`, based on `4ae48140c`, in plan phase M6. `models/tests/reified_encoding.rs` keeps reading `ordinary-execution-v1.json` for the prost role. Toolchain: `rustc 1.95.0-nightly (6efa357bf 2026-02-08)`. | The corpus records `ten identical runs, debug test binary, RUST_TEST_THREADS=4, RRS_CAPTURE_ORDINARY_OUT, in the checkout`. Each run of `reified_ordinary_regression` sets `RRS_CAPTURE_ORDINARY_OUT` under `target`. Then `python3 scripts/verify-reified/merge-ordinary-capture.py --capture-dir <fragments> --output test-vectors/ordinary-execution-v2.json --capture-command '<the command>' --revision '<the revision>' --code-identical-to '<the text of the corpus>'` joins the fragments `r1` to `r9` and `dc`. Its option `--check` compares the result with the corpus. |
-| `test-vectors/ordinary-source-normalization-v2.json` | One entry for each of 211 sources, 208 `.rho` and 3 `.rhox` files: 141 `ok`, 68 `error`, and 2 `panic`. | Captured on the branch `ca/feature-reified-rspaces`, based on `4ae48140c`, in plan phase M6. The corpus holds the 211 sources that `4ae48140c` tracks. The placeholder `resourcePolicyGetter` takes the value of the default genesis, the empty text. Rule: each `ok` entry normalizes to identical prost and stable hashes. | The corpus records `two identical runs, debug test binary, RRS_CAPTURE_SOURCES_OUT, in the checkout`. A run sets `RRS_CAPTURE_SOURCES_OUT=<absolute directory under target>` and `RRS_CAPTURE_REVISION`, and it runs the test `ordinary_source_normalization_unchanged` (`reified_source_normalization.rs:176-223`, `reified_source_normalization.rs:284-290`). Then the entries are restricted to the 211 sources that `4ae48140c` tracks. |
+| `test-vectors/ordinary-source-normalization-v2.json` | One entry for each of 211 sources, 208 `.rho` and 3 `.rhox` files: 141 `ok`, 68 `error`, and 2 `panic`. | Captured on the branch `ca/feature-reified-rspaces`, based on `4ae48140c`, in plan phase M6. The corpus holds the 211 sources that `4ae48140c` tracks. The entries of `Dir.rho`, `Fs.rho` and `PoSV6.rhox` come from an export of `3cf8b5eb4` with its own parser ([decision 167](decision-register.md#decision-167)). The placeholder `resourcePolicyGetter` takes the value of the default genesis, the empty text. Rule: each `ok` entry normalizes to identical prost and stable hashes. | The corpus records `two identical runs, debug test binary, RRS_CAPTURE_SOURCES_OUT, in the checkout`. A run sets `RRS_CAPTURE_SOURCES_OUT=<absolute directory under target>` and `RRS_CAPTURE_REVISION`, and it runs the test `ordinary_source_normalization_unchanged` (`reified_source_normalization.rs:176-223`, `reified_source_normalization.rs:284-290`). Then the entries are restricted to the 211 sources that `4ae48140c` tracks. |
 | `test-vectors/ordinary-float-forms-v2.json` | 15 float forms: 13 `ok`, and 2 `error` (`sync_dot` and `sync_dot_new`). | Captured on the branch `ca/feature-reified-rspaces`, based on `4ae48140c`, in plan phase M6. The parser revision is `9b984638955e30236d06b31bac4669f4df78fc34`, a git dependency with no `[patch]` ([decision 154](decision-register.md#decision-154)). Rule: an accepted form keeps its hashes, and a rejected form can become accepted. | The corpus records `two identical runs, debug test binary, RRS_CAPTURE_FLOATS_OUT, in the checkout`. The capture sets `RRS_CAPTURE_FLOATS_OUT`, `RRS_CAPTURE_REVISION` and `RRS_CAPTURE_COMMAND`, and it runs the test `ordinary_float_forms_unchanged`. For a path dependency, `capture_parser_source` also needs `RRS_CAPTURE_PARSER_SOURCE` and `RRS_CAPTURE_PARSER_REVISION`. Otherwise it reads the locked parser source. |
 | `test-vectors/legacy-golden-corpus-v1.json` | Channel hashes, event identities and bytes, the protobuf bytes of `Par`, and state roots. | Captured from three revisions: the legacy branch `rust/dev` at `95be4feb`, the legacy Reified branch at `ff479042`, and the current code at `e748426`. The file is byte-identical to its backup copy. | The corpus records seven commands of the earlier campaign, for example `python3 scripts/capture-legacy-golden-corpus.py`. Those capture scripts exist only in the backup, so the corpus is frozen evidence that this repository cannot capture again. |
 | `test-vectors/head-file-digests-4d67b5ccc.json` | The SHA-256 digest of each of the 4,470 files that `4d67b5ccc` tracks (`roots: ["."]`). | Pinned on the host from the git objects of the base revision, on 2026-10-05. The file `test-vectors/head-file-digests-6f7a80da3.json` keeps the 4,300 digests of the base before the merge, which the milestone policies `p1`, `p1-realign` and `p2` used. | `python3 scripts/verify-reified/check-footprint.py --pin`. It needs git and the objects of the base revision, so it runs only on the host. |
-| `test-vectors/protobuf-schema-reified-4ae48140c.json` | The Blake2b-256 digest of each of 17 files: the 15 `.proto` files outside `target/` and `.git/`, `models/build.rs`, and `models/src/rust/serde_helpers.rs`. | Pinned on the branch `ca/feature-reified-rspaces`, based on `4ae48140c`, in plan phase M6. Only `RhoTypes.proto` and `models/build.rs` differ from `4ae48140c`, by base edit E13. The test `protobuf_schema_unchanged_vs_head` of `models/tests/reified_encoding.rs` reads it. | `b2sum -l 256` over the 17 files. |
+| `test-vectors/protobuf-schema-reified-3cf8b5eb4.json` | The Blake2b-256 digest of each of 17 files: the 15 `.proto` files outside `target/` and `.git/`, `models/build.rs`, and `models/src/rust/serde_helpers.rs`. | Pinned on the branch `ca/feature-reified-rspaces`, based on `4ae48140c`, in plan phase M6, and pinned again on `3cf8b5eb4` ([decision 167](decision-register.md#decision-167)). Only `RhoTypes.proto` and `models/build.rs` differ from `3cf8b5eb4`, by base edit E13. The test `protobuf_schema_unchanged_vs_head` of `models/tests/reified_encoding.rs` reads it. | `b2sum -l 256` over the 17 files. |
 
 *Changed by the base change to `ca-canary` ([decision 155](decision-register.md#decision-155)): the three `v2` corpora were captured again on `4ae48140c` in plan phase M6. They hold ordinary execution, sources, and float forms. Before, they came from the merge of `702496775` with decision 112, and the source corpus held 209 entries.*
 
 The digest files of Table 19 pin the old bases.
 The policies to `d112` compare files with `test-vectors/head-file-digests-702496775.json`, the digests of the 5,851 files that `702496775` tracks.
-The policy `ca` compares files with `test-vectors/head-file-digests-4ae48140c.json`, the digests of the 7,018 files that `4ae48140c` tracks.
+The policy `ca` compares files with `test-vectors/head-file-digests-3cf8b5eb4.json`, the digests of the 5,950 files that `3cf8b5eb4` tracks.
+Before [decision 167](decision-register.md#decision-167), it read the digests of `4ae48140c`.
 `check-footprint.py --pin` pinned both files from the git objects of their base revisions.
 
 *Changed by the base change to `ca-canary` ([decision 153](decision-register.md#decision-153)): the policy `ca` reads the digests of `4ae48140c`. Before, every footprint policy read the digests of `702496775`.*
@@ -1210,7 +1211,7 @@ It is the property of the checklist entry O1, and its witness tests are R9 and t
 The function `play_replay_equal` (`reified_ordinary_regression.rs:3246-3254`) runs two protocols on fresh runtimes, and both must pass:
 
 - **Protocol D** (`reified_ordinary_regression.rs:3100-3165`). Play creates a checkpoint after each deploy. Replay resets to the start root once. For each deploy, replay rigs the log of the deploy, evaluates it, passes `check_replay_data`, and creates a checkpoint. Then it discards its event log, as Casper does after each deploy.
-- **Protocol B** (`reified_ordinary_regression.rs:3171-3243`), the block protocol of Casper. Play takes the event log after each deploy (`casper/src/rust/rholang/runtime.rs:689`) and creates one checkpoint for the block. Replay resets once, rigs and evaluates each deploy, and discards its event log after each deploy (`casper/src/rust/rholang/replay_runtime.rs:65-66`, `casper/src/rust/rholang/replay_runtime.rs:494`). Then it creates one checkpoint for the block.
+- **Protocol B** (`reified_ordinary_regression.rs:3171-3243`), the block protocol of Casper. Play takes the event log after each deploy (`casper/src/rust/rholang/runtime.rs:709`) and creates one checkpoint for the block. Replay resets once, rigs and evaluates each deploy, and discards its event log after each deploy (`casper/src/rust/rholang/replay_runtime.rs:149-150`, `casper/src/rust/rholang/replay_runtime.rs:580`). Then it creates one checkpoint for the block.
 
 The pseudocode below gives both protocols in the order of the code.
 
@@ -1316,7 +1317,7 @@ The inner join has the body `gen_body(level + 1, 1)`, with levels above $`\ell`$
 - *Case 1: $`k`$ is non-persistent* (`<-` or `<<-`). Then $`k`$ is a linear item. When $`k`$ is stored, the produce that fires it removes it, in play (`rspace++/src/rspace/rspace/ops_produce.rs:197-200`) and in replay (`rspace++/src/rspace/replay_rspace.rs:1100-1106`). When $`k`$ is the arriving consume, the host fires it and does not store it, in play (`rspace++/src/rspace/rspace/ops_consume.rs:113-132`) and in replay (`rspace++/src/rspace/replay_rspace.rs:837-863`).
 
   The reducer consumes again only for a persistent continuation (`rholang/src/rust/interpreter/reduce.rs:1064-1112`). Its re-produce paths issue only sends (`rholang/src/rust/interpreter/reduce.rs:780-790` and `rholang/src/rust/interpreter/reduce.rs:1149-1170`). So no step restores $`k`$.
-- *Case 2: $`k`$ is persistent* (`<=`). By S2, no channel of $`k`$ carries `!!`, so each matched datum is non-persistent, which makes it a linear item. The host removes each non-persistent matched datum. On the produce side, `remove_matched_datum_and_join` removes the stored data (`rspace++/src/rspace/rspace/ops_produce.rs:212-232`, and `rspace++/src/rspace/replay_rspace.rs:1372-1392` in replay), and the arriving datum is never stored (`rspace++/src/rspace/rspace/ops_produce.rs:62-85`). On the consume side, `store_persistent_data` removes them (`rspace++/src/rspace/rspace/ops_consume.rs:177-187`, and `rspace++/src/rspace/replay_rspace.rs:1252-1262` in replay).
+- *Case 2: $`k`$ is persistent* (`<=`). By S2, no channel of $`k`$ carries `!!`, so each matched datum is non-persistent, which makes it a linear item. The host removes each non-persistent matched datum. On the produce side, `remove_matched_datum_and_join` removes the stored data (`rspace++/src/rspace/rspace/ops_produce.rs:212-232`, and `rspace++/src/rspace/replay_rspace.rs:1396-1416` in replay), and the arriving datum is never stored (`rspace++/src/rspace/rspace/ops_produce.rs:62-85`). On the consume side, `store_persistent_data` removes them (`rspace++/src/rspace/rspace/ops_consume.rs:177-187`, and `rspace++/src/rspace/replay_rspace.rs:1276-1286` in replay).
 
   The persistent re-produce (`rholang/src/rust/interpreter/reduce.rs:780-790`) needs a persistent arriving send, which S2 excludes. The peek re-produce (`rholang/src/rust/interpreter/reduce.rs:1149-1170`) needs a peek continuation, and $`k`$ has the single arrow `<=`. So nothing restores the matched data.
 
@@ -1788,7 +1789,7 @@ Each checker uses the Python 3 standard library only, and none of them needs git
 |---|---|---|---|
 | `check-model-map.py` | `formal/reified-rspaces-model-map.json`, the Rocq and TLA+ files, and the Rust sources | Each item exists in its Rust file, each item and fix rule names existing definitions and headlines, and each Rust line citation of a formal file resolves. | `p1-model-map` |
 | `check-invariant-map.py` | `formal/reified-rspaces-invariant-map.json`, `consensus-checklist.json`, and the TLA+ configurations | Each id names tests that exist, each invariant of a configuration is mapped or auxiliary, and each `prop_` function of a test file is mapped. | `p1-invariant-map`, `p1-invariant-map-ord` |
-| `check-footprint.py` | `footprint-policies.json` and the digests of the base of each policy: `test-vectors/head-file-digests-4ae48140c.json` for the policy `ca`, and `test-vectors/head-file-digests-702496775.json` for the policies to `d112` (the milestone policies `p1`, `p1-realign` and `p2` ran against `test-vectors/head-file-digests-6f7a80da3.json`) | The policy `campaign` freezes the files that no phase may change (items 2, 4, 5, 8, 9, 13, 16, 17, and 21, and decision 18). The policy `p1` extends it with the four one-line `rspace++` edits and the decision-14 audit edit. The policy `p1-realign` is section [9](#9-realignment-closure-checks). | `p1-footprint`, `p1-footprint-realign` |
+| `check-footprint.py` | `footprint-policies.json` and the digests of the base of each policy: `test-vectors/head-file-digests-3cf8b5eb4.json` for the policy `ca`, and `test-vectors/head-file-digests-702496775.json` for the policies to `d112` (the milestone policies `p1`, `p1-realign` and `p2` ran against `test-vectors/head-file-digests-6f7a80da3.json`) | The policy `campaign` freezes the files that no phase may change (items 2, 4, 5, 8, 9, 13, 16, 17, and 21, and decision 18). The policy `p1` extends it with the four one-line `rspace++` edits and the decision-14 audit edit. The policy `p1-realign` is section [9](#9-realignment-closure-checks). | `p1-footprint`, `p1-footprint-realign` |
 | `check-complete.py` | `complete-policies.json`: the phase `p1` and the section `production_scan` | The entry points, the forbidden tokens, the hygiene of the tests, and the production scan of section [8.6](#86-grep-gates). | `p1-complete`, `p1-production-scan` |
 | `check-consensus-checklist.py` | `consensus-checklist.json`, `footprint-policies.json`, and `complete-policies.json` | Each active check of each item at one milestone (sections [8.1](#81-consensus-preservation-checklist) and [8.5](#85-milestone-rule-of-the-checklist-checker)). | `p1-consensus-checklist` |
 | `check-closure.py` | `closure-policies.json` and both maps | The seven subcommands of section [9](#9-realignment-closure-checks). | `p1-closure-modeled`, `p1-closure-invariants`, `p1-closure-entry-points`, `p1-closure-docs`, `p1-audit-rocq`, `p1-audit-source`, `p1-ledger-copy`, `p1-ledger-copy-controls` |
@@ -2470,8 +2471,8 @@ Its mutants `sr-detached-runs-spaces` and `sr-replay-host-rejects-spaces` must f
 | `host_runtime_fails_closed_outside_native_execution` | `96e0edbd7:rholang/src/rust/interpreter/reified/runtime.rs:767` | A host runtime whose budget runs no native deploy fails every space entry with `RuntimeUnavailable`. Added by decision 90 (C6). |
 | `host_runtime_is_available_in_native_execution` | `96e0edbd7:rholang/src/rust/interpreter/reified/runtime.rs:783` | A host runtime runs space jobs when its budget runs a native deploy. Added by decision 90 (C6). |
 
-On `ca-canary`, `detached_runtime_fails_closed` (`reified/runtime.rs:582`) and `host_runtime_is_available` (`reified/runtime.rs:598`) check the rule of `host_runtime_runs_spaces`.
-`host_runtime_begin_evaluation_scope_resets_the_committed_parents` (`reified/runtime.rs:605`) checks the evaluation scope of a host runtime.
+On `ca-canary`, `detached_runtime_fails_closed` (`reified/runtime.rs:651`) and `host_runtime_is_available` (`reified/runtime.rs:667`) check the rule of `host_runtime_runs_spaces`.
+`host_runtime_begin_evaluation_scope_resets_the_committed_parents` (`reified/runtime.rs:674`) checks the evaluation scope of a host runtime.
 
 **The hazard of decision 46.** A run of the suite with the guard of `ReifiedRuntime::host` removed and without a native backend (`target/verification/reified-rspaces/d46/mutant-no-native-guard.log`) shows why decision 46 failed closed.
 Native play then ran the space operation without an error, and native replay failed with `native replay has incomplete operations`.
@@ -2606,7 +2607,7 @@ The play and replay backends always call `remove_matched_datum_and_join` or `sto
 The agent then makes a [re-store](glossary.md#re-store).
 `receive_head` copies a peeked head record that is not persistent (`rholang/src/rust/interpreter/spaces/generic.rs:2744-2749`).
 Right after the fire, `Discipline::restore` and its default `Cx::restore` (`rholang/src/rust/interpreter/spaces/generic.rs:691-698`, `1861-1874`) stage a produce of the same record bytes with the outcome Store and `persist = false`.
-`Introduction::for_record` (`96e0edbd7:rholang/src/rust/interpreter/spaces/record.rs:1515-1538`) gave the re-store the cost authority of the record, as `produce_peeks` did.
+`Introduction::for_record` (`96e0edbd7:rholang/src/rust/interpreter/spaces/record.rs:1526-1549`) gave the re-store the cost authority of the record, as `produce_peeks` did.
 The re-store bumps no counter, and the record keeps its envelope, its order, and its place at the head.
 
 The substrate change and the re-store land in one commit.
@@ -3195,7 +3196,7 @@ The plan of the model is a section variable, so the race theorems of P4 also hol
 A cell operation that fails with `CellOccupied` fails its deploy before it stages anything.
 The block index leaves a failed legacy deploy out of the merge (`96e0edbd7:casper/src/rust/merging/block_index.rs:36-42`, `176-180`).
 Since DR-115 of the base, it indexes only the settlement suffix of a failed offered deploy, the events after its rolled-back user events (`96e0edbd7:casper/src/rust/merging/block_index.rs:64-74`).
-On `ca-canary`, the block index leaves every failed user deploy out of the merge (`casper/src/rust/merging/block_index.rs:134-137`).
+On `ca-canary`, the block index leaves every failed user deploy out of the merge (`casper/src/rust/merging/block_index.rs:139-142`).
 So `shared_collection_race` covers every pair of cell operations that a merge can see.
 
 `CounterConflict.tla` models stacks when a configuration replaces `Lifo` with `LifoOn`.
@@ -4461,7 +4462,7 @@ They are not consensus state: a play output is recorded, and replay never asks a
 Changed by [decision 113](decision-register.md#decision-113): a build without the feature `chromadb` registers no `embed` and no `ann`.
 Its publications drop their batches, because the unavailable services have no writer (`VectorDbServices::unavailable`, `rholang/src/rust/interpreter/reified/vectordb_services.rs:354-361`).
 
-Changed by [decision 109](decision-register.md#decision-109): a validator installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:983`).
+Changed by [decision 109](decision-register.md#decision-109): a validator installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:985`).
 So on an observer of a `chromadb` build, a call of `embed` or `ann` that passes its checks replies `EXT_FAILED` ([decision 105](decision-register.md#decision-105)).
 A node whose environment names no valid endpoint gets the unavailable mirror and no writer (`rholang/src/rust/interpreter/reified/vectordb_services.rs:441-462`).
 
@@ -4486,7 +4487,7 @@ The stored config record does not change.
 
 ### 18.3 Recording and replay
 
-The dispatcher records the whole reply of a call on its produce event, and replay hands the process the recorded output (`interpreter/dispatch.rs:122-145`).
+The dispatcher records the whole reply of a call on its produce event, and replay hands the process the recorded output (`interpreter/dispatch.rs:125-149`).
 Every failure is a reply, so it is recorded too.
 An error of a recorded process would mark its produce failed, and replay could not reproduce it (`interpreter/reduce.rs:853-867`).
 
@@ -4749,7 +4750,7 @@ Retired by [decision 98](decision-register.md#decision-98): the runtime holds no
 The commit history holds the journal, the two settle lines of Table 115 and the journal clear of `begin_evaluation_scope`.
 Native replay publishes nothing, so a node never publishes a batch twice.
 
-Changed by [decision 98](decision-register.md#decision-98): `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it releases the stripes (`rholang/src/rust/interpreter/reified/runtime.rs:247-266`).
+Changed by [decision 98](decision-register.md#decision-98): `ReifiedRuntime::run_op` publishes the batch of a commit in play, before it releases the stripes (`rholang/src/rust/interpreter/reified/runtime.rs:248-267`).
 So two commits on one record id publish in commit order.
 A failed deploy, an exploratory deploy and the play of a block that consensus does not keep publish their commits too.
 Replay, reporting and native replay publish nothing, and a mirror write gives no reply, so nothing is recorded (DR-114 T7).
@@ -4992,7 +4993,7 @@ A node without the `chromadb` feature, or without a ChromaDB endpoint, starts no
 Retired by [decision 114](decision-register.md#decision-114): `setup.rs` has no spawn call, so no node starts a reconciler.
 The commit history holds the call.
 
-Changed by [decision 109](decision-register.md#decision-109): a validator installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:983`).
+Changed by [decision 109](decision-register.md#decision-109): a validator installs `node_services()`, and an observer installs the unavailable services (`node/src/rust/runtime/setup.rs:985`).
 So only a validator of a `chromadb` build with a ChromaDB endpoint has a mirror writer.
 
 `docker/shard.yml` pins the server image by digest (server version 1.0.0).
@@ -5873,7 +5874,7 @@ They have the tests, the panic sites and the values of the run of the base in P5
 
 - `offered_gateway_call_draws_funded_private_purses_across_validators` fails at `96e0edbd7:casper/tests/api/offered_gateway_slot_api_test.rs:148` with `NoNewDeploys`.
 - `replay_should_match_in_case_of_user_execution_error` fails at `casper/tests/util/rholang/interpreter_util_test.rs:1485`, with 236,560 of 300,000 phlo.
-- `compute_state_should_capture_rholang_parsing_errors_and_charge_for_parsing` fails at `casper/tests/util/rholang/runtime_manager_test.rs:878`.
+- `compute_state_should_capture_rholang_parsing_errors_and_charge_for_parsing` fails at `casper/tests/util/rholang/runtime_manager_test.rs:881`.
 
 They belong to the cost-accounting work, and the campaign does not change them ([decision 70](decision-register.md#decision-70)).
 The 27 ignored tests are the tests of the base that carry `#[ignore]` ([decision 13](decision-register.md#decision-13)).
@@ -6063,11 +6064,11 @@ On `ca-canary`, `inj` is the one root entry, and it ends the root evaluation aft
 Changed by [decision 90](decision-register.md#decision-90): `begin_root_evaluation` reads the dispatch scope of the base, which `inj_with_observation` opens after the call.
 Before, it read the reduction context of the deterministic scheduler, and the three root entries called `end_root_evaluation`.
 The commit `75de2dc39` of the base removed the third root entry, `inj_with_host_work`, with the host-work meter ([decision 89](decision-register.md#decision-89)).
-Changed by [decision 98](decision-register.md#decision-98): the runtime holds no mirror journal, so a root call clears none (`begin_evaluation_scope`, `rholang/src/rust/interpreter/reified/runtime.rs:90-98`).
+Changed by [decision 98](decision-register.md#decision-98): the runtime holds no mirror journal, so a root call clears none (`begin_evaluation_scope`, `rholang/src/rust/interpreter/reified/runtime.rs:91-99`).
 
 `ReifiedRuntime::sweep_volatile` returns at once when the registry holds no channel, so ordinary execution does not change (VR-5).
 Otherwise it calls `SpaceTxnHost::sweep_volatile` on the locked channels (VR-6).
-The code is at `rholang/src/rust/interpreter/reified/runtime.rs:154-168`.
+The code is at `rholang/src/rust/interpreter/reified/runtime.rs:155-169`.
 
 Changed by [decision 90](decision-register.md#decision-90): the sweep takes no boundary guard, because the scheduler and its reduction coordinator are gone (DR-132).
 The drain of `inj_with_observation` gives the same exclusion.
@@ -6216,7 +6217,7 @@ To run the checks of step 1, do these steps from the repository root:
 
 ## 28. Phase P7, step 2: the Seq rules
 
-*Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): `ca-canary` has no native execution. So a host runtime runs a seq space in play, replay, and reporting alike. The factory process fails with `RuntimeUnavailable` only in a detached runtime (`rholang/src/rust/interpreter/reified/runtime.rs:170-180`). Before, spaces ran only in native execution, and a factory call outside it failed with `RuntimeUnavailable`.*
+*Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): `ca-canary` has no native execution. So a host runtime runs a seq space in play, replay, and reporting alike. The factory process fails with `RuntimeUnavailable` only in a detached runtime (`rholang/src/rust/interpreter/reified/runtime.rs:171-181`). Before, spaces ran only in native execution, and a factory call outside it failed with `RuntimeUnavailable`.*
 
 Step 2 implements the part W3 of the P7 design v3, with the per-channel claims of [decision 73](decision-register.md#decision-73).
 A seq space is a temp space whose names are never sent and whose channels are used by one sequential process each.
@@ -7359,7 +7360,7 @@ The 256-case property of the settlement tests ran in the release suite, because 
 The step has three findings:
 
 1. The script `check-tlc-source-binding.sh` fails in this tree before the new block, because `formal/tlaplus/uptime` is absent since the base `4d67b5ccc`. The new cursor block, run alone, finds 13 configurations with 13 distinct identities. The rest of the script belongs to its owner ([decision 70](decision-register.md#decision-70)).
-2. The record DR-119 cited `interpreter_util.rs:1847-1858`, the lines of the branch. In this tree the same lines are `interpreter_util.rs:1831-1842`, and the record now cites them.
+2. The record DR-119 cited `interpreter_util.rs:1872-1883`, the lines of the branch. In this tree the same lines are `interpreter_util.rs:1855-1867`, and the record now cites them.
 3. The audit `check-source-line-refs.sh` now checks 134 cited lines, not 132. The two new citations are in the record DR-119, and both match their source. The closure policy expects 134.
 
 *Correction (P9 step 2).* The gate set of step 0 did not run the rholang suite.
@@ -7630,7 +7631,7 @@ The event logs, the evidence bytes, the phlo and the roots were equal.
 
 The mechanism has three parts:
 
-1. The SQ-2 check of a send read the seq spaces of the book (`rholang/src/rust/interpreter/reified/runtime.rs:215-220`). It charged host work only when the set was not empty (`reified/seq.rs:94-113`).
+1. The SQ-2 check of a send read the seq spaces of the book (`rholang/src/rust/interpreter/reified/runtime.rs:216-221`). It charged host work only when the set was not empty (`reified/seq.rs:94-113`).
 2. Before the fix, the factory recorded a new seq space in its reduction participant, after the creation job.
 3. Other participants of the same scheduling window read the book at the same time ([design N6](design.md#n6-scheduling)). So a send of that window was checked or not by timing.
 
@@ -8323,7 +8324,7 @@ Figure V3 shows the blocks of the N4 merge with an empty sibling (section 34.6).
 ### 34.10 The revert of the DR-119 backport
 
 [Decision 84](decision-register.md#decision-84) reverts step 0.
-The backport changed `SystemVault.rho`, which is a genesis contract (`standard_deploys.rs:209`), and Reified RSpaces do not need it.
+The backport changed `SystemVault.rho`, which is a genesis contract (`standard_deploys.rs:212`), and Reified RSpaces do not need it.
 The backport was the main session's recommendation, and the recommendation did not state the change of genesis.
 The revert is one new commit, and no commit is rewritten.
 
@@ -9224,7 +9225,7 @@ They are the syntax of queries and params, the theory documents, the unification
 
 ### 35.7 Step S3: the examples through the node command line
 
-*Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): the harness of step S2 certifies each example by rigged replay. Only a detached runtime fails with `RuntimeUnavailable` (`rholang/src/rust/interpreter/reified/runtime.rs:170-180`), and `detached_runtime_fails_closed` (`rholang/src/rust/interpreter/reified/runtime.rs:582`) covers this rule. Before, the harness certified each example by native replay, and a host space failed outside native execution (`host_runtime_fails_closed_outside_native_execution`).*
+*Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): the harness of step S2 certifies each example by rigged replay. Only a detached runtime fails with `RuntimeUnavailable` (`rholang/src/rust/interpreter/reified/runtime.rs:171-181`), and `detached_runtime_fails_closed` (`rholang/src/rust/interpreter/reified/runtime.rs:651`) covers this rule. Before, the harness certified each example by native replay, and a host space failed outside native execution (`host_runtime_fails_closed_outside_native_execution`).*
 
 Step S3 runs every example of `examples/reified_rspaces/` on a standalone node, through the node command line ([decision 136](decision-register.md#decision-136)).
 It is the gate of recipe family RF10 and of the leaf `rrs-examples-node-cli`.
@@ -9304,7 +9305,7 @@ The method is a dry run at the state of a block, and it reverts its changes.
 It returns the data at the first unforgeable name of its term.
 A standalone node serves it, because `run-local/conf/standalone.conf` sets `dev-mode = true`.
 
-The state of a protocol 7 block is the root of the last fixed record when the node made the block (`casper/src/rust/v6/engine.rs:856-860`).
+The state of a protocol 7 block is the root of the last fixed record when the node made the block (`casper/src/rust/v6/engine.rs:931-935`).
 So the script reads at a block that it proposes after the receipt of the last file of the example.
 
 *Changed by the base change to `ca-canary` ([decision 153](decision-register.md#decision-153)): before, the dry run ran on the native path. It read at the post-state of the last block of the example.*
@@ -10583,7 +10584,7 @@ The record of [section 35.9.2](#3592-the-skipped-tests) names each skipped test.
 | `deploy-queue` | Final tests 2 | 69 | 69 | 0 | 0 |
 | Total | | 9,649 | 9,648 | 1 | 110 |
 
-1. The test `multi_node::v6_order_then_execute::protocol_7_exposes_attested_data_continuations_and_a_completed_verdict` failed in each full run of `casper` that ran it at the same time as other tests. Each block round of the test has a limit of 10 s (`casper/tests/multi_node/v6_order_then_execute.rs:382-387`), and one round passed that limit. The test file equals the base, and its deploy uses no space syntax. The first run stopped at test 1,904 of 2,558 after this failure, so the later runs used `--no-fail-fast`. [Section 37.3](#373-the-casper-test-that-fails-under-load) gives the experiment on this failure. A run of the full suite with this test in a slot of its own passed all 2,561 tests.
+1. The test `multi_node::v6_order_then_execute::protocol_7_exposes_attested_data_continuations_and_a_completed_verdict` failed in each full run of `casper` that ran it at the same time as other tests. Each block round of the test has a limit of 10 s (`casper/tests/multi_node/v6_order_then_execute.rs:506-511`), and one round passed that limit. The test file equals the base, and its deploy uses no space syntax. The first run stopped at test 1,904 of 2,558 after this failure, so the later runs used `--no-fail-fast`. [Section 37.3](#373-the-casper-test-that-fails-under-load) gives the experiment on this failure. A run of the full suite with this test in a slot of its own passed all 2,561 tests.
 2. In the job "Crate tests 1", five tests of `soak_observer::linux` failed with "path must be shorter than SUN_LEN". These tests bind a socket at `<temporary directory>/soak-observer-<UUID>/observer.sock` (`node/tests/soak_observer.rs:21-27`). On Linux, the path of a socket address holds at most 107 bytes. The temporary directory of that job was in the checkout, which gives a path of 143 bytes. The file `node/tests/soak_observer.rs` equals the base. The final jobs used `/var/tmp/rrks-m10-crates`, which gives 89 bytes, and all 581 tests passed.
 3. The run skipped 72 tests of `rholang`. The 72nd test was the scratch test of the profiles of [section 37.9.1](#3791-the-timed-replay), and it has the attribute `#[ignore]`. The final tree does not hold it. The job "Test lists 2" ran after its deletion, and its list has 71 skipped tests of `rholang` ([section 37.1](#371-the-tree-and-the-jobs)).
 
@@ -10598,7 +10599,7 @@ They propose blocks with space deploys, replay them, merge them and reject a tam
 ### 37.3 The casper test that fails under load
 
 The test `protocol_7_exposes_attested_data_continuations_and_a_completed_verdict` failed in each full parallel run of `casper` (Table 279, note 1).
-It proposes up to 40 blocks, and each block round has a limit of 10 s (`casper/tests/multi_node/v6_order_then_execute.rs:381-387`).
+It proposes up to 40 blocks, and each block round has a limit of 10 s (`casper/tests/multi_node/v6_order_then_execute.rs:505-511`).
 The test file equals the base, and its deploy uses no space syntax.
 After the failure, the log shows panics of `bootstrap_registry` with "task cancelled" (`rholang/src/rust/interpreter/rho_runtime.rs:1982`).
 The base has the same code, and the panics come from the shutdown of the runtime after the failure.
@@ -11262,7 +11263,7 @@ Table CA7.3 uses the second profile, because its work equals the work of the pro
 
 #### 37.9.2 The protocol 7 rows of N4
 
-The four rows of `casper/tests/reified/n4.rs` run protocol 1, the version of the test genesis (`casper/tests/util/genesis_builder.rs:140`).
+The four rows of `casper/tests/reified/n4.rs` run protocol 1, the version of the test genesis (`casper/tests/util/genesis_builder.rs:152`).
 Protocol 7 is the default protocol of a `ca-canary` node, and no test of the crate tests ran space deploys under it.
 So the final verification adds three rows in `casper/tests/reified/n4_v6.rs` ([design N19](design.md#n19-phase-p9-consensus-integration)).
 Table 295 gives the checks of each row, and Table 296 gives the runs.
@@ -11288,7 +11289,7 @@ Table 295 gives the checks of each row, and Table 296 gives the runs.
 
    Protocol 7 needs no deterministic play, because a validator replays a cited record that differs from its own record (`next_action` of `casper/src/rust/v6/core.rs`). So the row now checks the encoding and the replay of each record, and [design CA6.1](design.md#ca61-behaviors-of-ca-canary-that-the-design-adapts-to), item 8, records the behavior.
 2. **Run 1, the network row.** A validator rejected an empty block with `InvalidParents`. The loop of empty blocks started its rotation again at validator 0, which had proposed the last space block. `ca-canary` rejects an empty block from a validator that received no new block after its last block. The loop now continues the rotation of the space blocks.
-3. **Run 2, the network row.** A validator rejected a block because the attested root of the block was not in its own RSpace store. On a genesis-rooted node, `guard_deferral` turns a missing state root into an error (`casper/src/rust/blocks/ingest/validation_worker.rs:57-79`). Every network test of protocol 7 in `ca-canary` shares one RSpace store between its validators (`TestNode::create_v6_network`). The row now does the same, and [design CA6.3](design.md#ca63-limits-of-the-verification), item 6, records this limit.
+3. **Run 2, the network row.** A validator rejected a block because the attested root of the block was not in its own RSpace store. On a genesis-rooted node, `guard_deferral` turns a missing state root into an error (`casper/src/rust/blocks/ingest/validation_worker.rs:57-80`). Every network test of protocol 7 in `ca-canary` shares one RSpace store between its validators (`TestNode::create_v6_network`). The row now does the same, and [design CA6.3](design.md#ca63-limits-of-the-verification), item 6, records this limit.
 
 Runs 1 to 4 used tree A.
 The job "Final tests 2" on tree C and the job "Island 2" on tree D ran the full suite of `casper`.
@@ -11319,7 +11320,7 @@ Each item gives its evidence and the option of the owner.
 1. **One casper test fails under load.** The test `protocol_7_exposes_attested_data_continuations_and_a_completed_verdict` fails in a full parallel run, and it passes alone and in an island ([section 37.3](#373-the-casper-test-that-fails-under-load)). The filter line that section 37.3 gives puts the test in an island when the owner adds it to `.config/nextest.toml`. The header of that file names the criterion of such a line, and the test meets it.
 2. **Five tests of `node` need a short temporary directory.** The tests of `soak_observer::linux` bind a socket under the temporary directory. On Linux, the path of a socket address holds at most 107 bytes (Table 279, note 2). The tests pass with a short temporary directory, for example `/var/tmp/rrks-m10`.
 3. **Clippy with the feature `chromadb` fails on base code.** Table 282 gives the 12 findings in `chromadb_service.rs` and `system_processes.rs`.
-4. **A test network of protocol 7 needs one store.** With one RSpace store for each node, a validator rejected a block whose attested root was not in its own store ([section 37.9.2](#3792-the-protocol-7-rows-of-n4)). On a genesis-rooted node, `guard_deferral` turns the missing root into an error (`casper/src/rust/blocks/ingest/validation_worker.rs:57-79`). The evidence covers only the test harness. Every network test of protocol 7 in `ca-canary` uses one store.
+4. **A test network of protocol 7 needs one store.** With one RSpace store for each node, a validator rejected a block whose attested root was not in its own store ([section 37.9.2](#3792-the-protocol-7-rows-of-n4)). On a genesis-rooted node, `guard_deferral` turns the missing root into an error (`casper/src/rust/blocks/ingest/validation_worker.rs:57-80`). The evidence covers only the test harness. Every network test of protocol 7 in `ca-canary` uses one store.
 5. **Old texts of the maps.** The old head `96e0edbd7` already had these items:
    - The title of phase P4 in `formal/reified-rspaces-invariant-map.json` names `AgentReadCoverage.v` and `LegacyCharges.v`. Decisions 96 and 90 removed these files.
    - The title of phase P7 names the items V18 and V19, but the formal items of the phase are V1 to V17.

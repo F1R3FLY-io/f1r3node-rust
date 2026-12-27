@@ -103,7 +103,7 @@ jobs:
   integration_tests_amd64:
     name: ${{ github.event.pull_request.head.repo.fork && 'Integration Gate (amd64)' || 'Integration Gate (amd64, fork PRs only)' }}
     needs: pipeline
-    if: always() && github.event.pull_request.head.repo.fork == true
+    if: github.event.pull_request.head.repo.fork == true && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -137,7 +137,7 @@ jobs:
   integration_tests_arm64:
     name: ${{ github.event.pull_request.head.repo.fork && 'Integration Gate (arm64)' || 'Integration Gate (arm64, fork PRs only)' }}
     needs: pipeline
-    if: always() && github.event.pull_request.head.repo.fork == true
+    if: github.event.pull_request.head.repo.fork == true && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

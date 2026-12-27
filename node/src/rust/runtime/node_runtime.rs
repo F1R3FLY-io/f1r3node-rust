@@ -92,6 +92,15 @@ impl NodeRuntime {
     /// Returns `Ok(())` on successful node shutdown, or an error if initialization fails
     pub async fn main(&self) -> eyre::Result<()> {
         info!("NodeRuntime.main() called");
+        #[cfg(unix)]
+        let mempool_socket = match self.node_conf.api_server.mempool_admin_socket.as_deref() {
+            Some(path) => Some(crate::rust::web::mempool_admin::bind(path).await?),
+            None => None,
+        };
+        #[cfg(not(unix))]
+        if self.node_conf.api_server.mempool_admin_socket.is_some() {
+            eyre::bail!("The mempool admin socket requires Unix");
+        }
 
         // Fetch local peer node
         let local = comm::rust::who_am_i::fetch_local_peer_node(
@@ -174,6 +183,11 @@ impl NodeRuntime {
             self.node_conf.protocol_client.network_timeout,
             self.node_conf.protocol_client.batch_max_connections as usize,
             self.node_conf.peers_discovery.heartbeat_batch_size as usize,
+        )
+        .with_max_stream_message_size(
+            self.node_conf
+                .protocol_server
+                .grpc_max_recv_stream_message_size as u64,
         );
 
         // Wrap RPConf in RPConfCell for shared mutable access (allows dynamic IP updates)
@@ -305,6 +319,9 @@ impl NodeRuntime {
 
         // Run the node program - orchestrates all concurrent tasks
         info!("Starting node program...");
+        #[cfg(unix)]
+        let mempool_server = mempool_socket
+            .map(|socket| crate::rust::web::mempool_admin::serve(socket, admin_web_api.clone()));
         let program = self.node_program(
             api_servers,
             casper_loop,
@@ -338,6 +355,13 @@ impl NodeRuntime {
             mergeable_channels_gc_loop,
         );
 
+        #[cfg(unix)]
+        if let Some(server) = mempool_server {
+            return tokio::select! {
+                result = program => result,
+                result = server => result,
+            };
+        }
         program.await
     }
 
@@ -930,6 +954,11 @@ async fn node_discovery_loop(
         node_conf.peers_discovery.heartbeat_failure_threshold,
     )?;
 
+    let mut pinned_backoff = comm::rust::rp::connect::PinnedPeerBackoff::from_durations(
+        node_conf.peers_discovery.lookup_interval,
+        node_conf.peers_discovery.pinned_bootstrap_backoff_cap,
+    );
+
     loop {
         tracing::debug!("nodeDiscoveryLoop: Starting iteration");
 
@@ -981,6 +1010,7 @@ async fn node_discovery_loop(
             connect_fn,
             rp_conf.bootstrap.as_ref(),
             &mut failures,
+            &mut pinned_backoff,
         )
         .await
         {
@@ -1026,7 +1056,6 @@ async fn clear_connections_loop(
     node_discovery: Arc<dyn comm::rust::discovery::node_discovery::NodeDiscovery + Send + Sync>,
     node_conf: NodeConf,
 ) -> eyre::Result<()> {
-    use comm::rust::transport::transport_layer::TransportLayer;
     use tokio::time::sleep;
 
     let mut liveness = comm::rust::rp::connect::PeerLivenessTracker::new(
@@ -1115,38 +1144,15 @@ async fn clear_connections_loop(
             }
         }
 
-        // Clean up orphaned channels - channels for peers no longer in ConnectionsCell
-        let updated_conns = match connections.read() {
-            Ok(conns) => conns,
-            Err(e) => {
-                tracing::warn!("Failed to read connections for orphaned cleanup: {}", e);
-                sleep(node_conf.peers_discovery.cleanup_interval).await;
-                continue;
-            }
-        };
-
-        match transport.get_channeled_peers().await {
-            Ok(channeled_peers) => {
-                let connection_set: std::collections::HashSet<_> =
-                    updated_conns.iter().cloned().collect();
-                let orphaned_peers: Vec<_> = channeled_peers
-                    .iter()
-                    .filter(|p| !connection_set.contains(*p))
-                    .cloned()
-                    .collect();
-
-                if !orphaned_peers.is_empty() {
-                    tracing::debug!("Disconnecting {} orphaned channels", orphaned_peers.len());
-                    for peer in orphaned_peers {
-                        tracing::debug!("Orphaned channel cleanup: {}", peer);
-                        if let Err(e) = transport.disconnect(&peer).await {
-                            tracing::warn!("Failed to disconnect orphaned peer {}: {}", peer, e);
-                        }
-                    }
+        match comm::rust::rp::connect::disconnect_orphaned_channels(&connections, &transport).await
+        {
+            Ok(disconnected) => {
+                if !disconnected.is_empty() {
+                    tracing::debug!("Disconnected {} orphaned channels", disconnected.len());
                 }
             }
             Err(e) => {
-                tracing::warn!("Failed to get channeled peers: {}", e);
+                tracing::warn!("Orphaned channel cleanup failed: {}", e);
             }
         }
 

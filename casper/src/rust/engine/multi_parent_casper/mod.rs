@@ -47,4 +47,4 @@ pub(crate) mod validation_dispatcher;
 // circular alias path (engine → shim → engine).
 pub use bond_cache::FinalizedBondCache;
 pub use events::{added_event, created_event, finalised_event};
-pub use types::MultiParentCasperImpl;
+pub use types::{MultiParentCasperImpl, PendingDeploysView};

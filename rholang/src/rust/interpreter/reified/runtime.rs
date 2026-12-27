@@ -29,6 +29,7 @@ use rspace_plus_plus::rspace::space_store_handle::{
 use super::charges::{self, JobCharges};
 use super::seq::{self, SeqHistory};
 use crate::rust::interpreter::accounting::_cost;
+use crate::rust::interpreter::accounting::rev_stack::seal;
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::spaces::agent::{
     self, AllocOp, Allocated, Allocation, OpOrigin, ParSpaceStore, SpaceAgent, SpaceCreation,
@@ -319,11 +320,16 @@ impl ReifiedRuntime {
 /// its transactions calls `searches_are_free` and then `charge(search_cost(work))`, as
 /// `ChargingRSpace` does for a host search. A job of rigged replay that is not ready ends with
 /// [`JobEnd::NotReady`]. A job whose commit cuts its record ends with [`JobEnd::Cut`].
+///
+/// The job has its own seal table. A parked waiter keeps the random state and the seal of its
+/// body inside an envelope, and the table of the run finds body facts by these two values. The
+/// facts of the envelope must not serve the body that fires after the job.
 async fn run_job<T>(
     env: &SpaceEnv,
     job: impl Future<Output = Result<T, SpaceError>>,
 ) -> Result<JobEnd<T>, InterpreterError> {
-    match search_charge::charged(charges::search_charger(&env.cost), job).await {
+    let charged = search_charge::charged(charges::search_charger(&env.cost), job);
+    match seal::funded_by(seal::meter(), charged).await {
         Ok(result) => Ok(JobEnd::Done(result)),
         Err(SpaceError::Substrate(SpaceTxnError::NotReady(ticket))) => Ok(JobEnd::NotReady(ticket)),
         Err(SpaceError::Substrate(SpaceTxnError::RecordCut)) => Ok(JobEnd::Cut),
@@ -358,6 +364,10 @@ mod tests {
 
     use async_trait::async_trait;
     use crypto::rust::hash::blake2b512_random::Blake2b512Random;
+    use models::rhoapi::tagged_continuation::TaggedCont;
+    use models::rhoapi::{
+        cost_signature, CostSignature, CostSignedTerm, ElaboratedSeal, ParWithRandom,
+    };
     use models::rust::space_factory_urn::SpaceFactoryUrn;
     use models::rust::utils::{new_gint_par, new_gstring_par};
     use rspace_plus_plus::rspace::operation_context::{self, CausalPath, OperationOrder};
@@ -370,6 +380,8 @@ mod tests {
 
     use super::*;
     use crate::rust::interpreter::accounting::costs::Cost;
+    use crate::rust::interpreter::accounting::rev_stack::seal::{Origin, SealRecord};
+    use crate::rust::interpreter::accounting::rev_stack::WalletOwner;
     use crate::rust::interpreter::accounting::CostManager;
     use crate::rust::interpreter::matcher::r#match::Matcher;
     use crate::rust::interpreter::spaces::agent::{
@@ -378,6 +390,7 @@ mod tests {
     use crate::rust::interpreter::spaces::namespace::{
         CollectionKey, Durability, NameTail, SpaceId, SID_LEN,
     };
+    use crate::rust::interpreter::spaces::record::wrap_continuation;
 
     type ParRSpace = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 
@@ -417,6 +430,62 @@ mod tests {
             params: BTreeMap::new(),
             reissued_ord: None,
         })
+    }
+
+    /// The owners of a fired body do not come from its parked envelope. The envelope keeps the
+    /// random state and the seal of the body, so the body facts of one seal table would serve both.
+    #[tokio::test]
+    async fn a_job_does_not_leave_the_facts_of_a_parked_envelope_to_its_body() {
+        let signer = WalletOwner::Unforgeable(vec![5; 32]);
+        let seal_record = SealRecord::deployment(signer.clone(), Origin {
+            envelope: vec![1],
+            signers: vec![signer.clone()],
+            phlo_price: 1,
+            phlo_limit: 100,
+        });
+        let body = TaggedContinuation {
+            tagged_cont: Some(TaggedCont::ParBody(ParWithRandom {
+                body: Some(Par {
+                    cost_signed_terms: vec![CostSignedTerm {
+                        body: Some(new_gint_par(1, Vec::new(), false)),
+                        signature: Some(CostSignature {
+                            value: Some(cost_signature::Value::Signer(0)),
+                        }),
+                        seal: Some(ElaboratedSeal {
+                            kind: 1,
+                            origin: seal_record.origin_digest().to_vec(),
+                            phlo_limit: 100,
+                        }),
+                    }],
+                    ..Par::default()
+                }),
+                random_state: vec![7],
+            })),
+            guard: None,
+            seal: Some(seal_record.to_proto()),
+        };
+        let envelope = wrap_continuation(0, &body).expect("a parked record");
+        let owners = seal::firing_owners(&body, &seal_record);
+        assert!(owners.contains(&signer), "the body has its own seal");
+        assert_ne!(seal::firing_owners(&envelope, &seal_record), owners);
+
+        let cost = cost();
+        let runtime = for_host(rspace().await, cost);
+        let env = runtime
+            .space_env(OpOrigin::Program)
+            .expect("a host runtime");
+        let fired = seal::funded_by(None, async {
+            let end = run_job(&env, async {
+                seal::firing_owners(&envelope, &seal_record);
+                Ok(())
+            })
+            .await
+            .expect("the job ends");
+            assert!(matches!(end, JobEnd::Done(())));
+            seal::firing_owners(&body, &seal_record)
+        })
+        .await;
+        assert_eq!(fired, owners);
     }
 
     /// An agent that keeps one datum on the config channel: a produce or a creation stores

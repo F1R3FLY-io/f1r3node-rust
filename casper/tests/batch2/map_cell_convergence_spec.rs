@@ -218,7 +218,7 @@ async fn run_convergence(
         Some(shard_id.clone()),
     )
     .expect("build init");
-    nodes[0].casper.deploy(init).expect("init deploy");
+    nodes[0].casper.deploy(init, None).expect("init deploy");
     let init_block = nodes[0].create_block_unsafe(&[]).await.expect("init block");
     for node in nodes.iter_mut().take(n_validators) {
         node.process_block(init_block.clone())
@@ -258,7 +258,7 @@ async fn run_convergence(
                 key,
                 hex::encode(&d.sig[..8.min(d.sig.len())])
             );
-            nodes[v].casper.deploy(d).expect("deploy write");
+            nodes[v].casper.deploy(d, None).expect("deploy write");
             writes.push((key.clone(), val));
             let blk = nodes[v]
                 .create_block_unsafe(&[])
@@ -285,7 +285,7 @@ async fn run_convergence(
         let marker =
             construct_deploy::basic_deploy_data(round as i32, None, Some(shard_id.clone()))
                 .expect("marker");
-        nodes[0].casper.deploy(marker).expect("marker deploy");
+        nodes[0].casper.deploy(marker, None).expect("marker deploy");
         let merge = nodes[0]
             .create_block_unsafe(&[])
             .await
@@ -316,7 +316,10 @@ async fn run_convergence(
             Some(shard_id.clone()),
         )
         .expect("drain marker");
-        nodes[proposer].casper.deploy(marker).expect("drain deploy");
+        nodes[proposer]
+            .casper
+            .deploy(marker, None)
+            .expect("drain deploy");
         if let Ok(blk) = nodes[proposer].create_block_unsafe(&[]).await {
             for node in nodes.iter_mut().take(n_validators) {
                 node.process_block(blk.clone()).await.ok();
@@ -344,7 +347,10 @@ async fn run_convergence(
     // Settle: node 0 proposes a final block; read the cell at its post-state.
     let final_marker = construct_deploy::basic_deploy_data(9999, None, Some(shard_id.clone()))
         .expect("final marker");
-    nodes[0].casper.deploy(final_marker).expect("final deploy");
+    nodes[0]
+        .casper
+        .deploy(final_marker, None)
+        .expect("final deploy");
     let final_block = nodes[0]
         .create_block_unsafe(&[])
         .await
@@ -444,8 +450,14 @@ async fn unresolved_user_frontier_fresh_admission_is_bounded_and_disjoint() {
     }
     let fresh_a = map_set_deploy("fresh-a", 3, &signer_key(0), &shard);
     let fresh_b = map_set_deploy("fresh-b", 4, &signer_key(1), &shard);
-    nodes[0].casper.deploy(fresh_a.clone()).expect("fresh a");
-    nodes[1].casper.deploy(fresh_b.clone()).expect("fresh b");
+    nodes[0]
+        .casper
+        .deploy(fresh_a.clone(), None)
+        .expect("fresh a");
+    nodes[1]
+        .casper
+        .deploy(fresh_b.clone(), None)
+        .expect("fresh b");
     let proposal_a = create_allow_empty(&mut nodes[0]).await;
     let proposal_b = create_allow_empty(&mut nodes[1]).await;
 

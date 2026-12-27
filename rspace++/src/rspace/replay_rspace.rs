@@ -1133,7 +1133,11 @@ where
                 }
             }
         }
-        let replay_data = self.replay_data.lock().expect("replay data lock");
+        let replay_data = shared::rust::lock_probe::timed_lock(
+            shared::rust::lock_probe::Site::ReplayData,
+            &self.replay_data,
+        )
+        .expect("replay data lock");
         replay_data.remove_binding_in_place(&IOEvent::Consume(comm_ref.consume.clone()), &comm_ref);
 
         for produce_ref in comm_ref.produces.iter() {
@@ -1162,6 +1166,7 @@ where
 
         if !metric_label.is_empty() {
             metrics::counter!(metric_label, "source" => REPLAY_RSPACE_METRICS_SOURCE).increment(1);
+            super::comm_throughput::record("replay");
         }
 
         // Call logger for reporting events
@@ -1226,6 +1231,25 @@ where
 
         // Mark the completion of spawn operation
         tracing::trace!(target: "f1r3fly.rspace.ops", mark = "finished-spawn", "spawn");
+        Ok(rspace)
+    }
+
+    pub fn spawn_with_logger(
+        &self,
+        root: &Blake2b256Hash,
+        logger: Box<dyn RSpaceLogger<C, P, A, K>>,
+    ) -> Result<Self, RSpaceError> {
+        let history_repo = self.get_history_repository();
+        let next_history = history_repo.reset(root)?;
+        let history_reader = next_history.get_history_reader(&next_history.root())?;
+        let hot_store = HotStoreInstances::create_from_hr(history_reader.base());
+        let rspace = Self::apply_with_logger(
+            Arc::new(next_history),
+            Arc::new(hot_store),
+            self.matcher.clone(),
+            logger,
+        );
+        rspace.restore_installs();
         Ok(rspace)
     }
 

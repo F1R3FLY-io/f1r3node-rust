@@ -38,7 +38,7 @@
 (* same points, so a failed charge ends both logs at the same event, as in *)
 (* the model. Legacy play also charges its search work after each log      *)
 (* (D29), and replay prices that work from the log of play after the       *)
-(* evaluation (casper/src/rust/rholang/replay_runtime.rs:498-518). The     *)
+(* evaluation (casper/src/rust/rholang/replay_runtime.rs:584-604). The     *)
 (* model has no search charge, and RiggedSpaceReplayOrder.tla checks it.   *)
 (*                                                                         *)
 (* Changed by the base change to ca-canary (replay design R3 and R5):      *)
@@ -60,8 +60,8 @@
 (* operation (rule R5). It stores the datum or parks the continuation, and *)
 (* it logs only the IO event, which the published log holds. Casper then   *)
 (* compares the post-state hash, the status and the cost                   *)
-(* (casper/src/rust/util/rholang/interpreter_util.rs:647,                  *)
-(* casper/src/rust/rholang/replay_runtime.rs:535-549). The model checks    *)
+(* (casper/src/rust/util/rholang/interpreter_util.rs:664,                  *)
+(* casper/src/rust/rholang/replay_runtime.rs:621-635). The model checks    *)
 (* none of these comparisons, so for Forge it checks the rule of decision  *)
 (* 36 only.                                                                *)
 (*                                                                         *)
@@ -159,10 +159,10 @@
 (*   play produce/consume   rs/rspace/ops_produce.rs:33-232,               *)
 (*                          rs/rspace/ops_consume.rs:29-187                *)
 (*   play counter rule      rs/rspace/ops_produce.rs:49, 186,              *)
-(*                          rs/rspace/trace_log.rs:129-146                 *)
-(*   replay counter rule    rs/replay_rspace.rs:947, 1083, 1194-1198       *)
+(*                          rs/rspace/trace_log.rs:129-145                 *)
+(*   replay counter rule    rs/replay_rspace.rs:947, 1083, 1199-1203       *)
 (*   rig, check_replay_data rs/replay_rspace.rs:383-505                    *)
-(*   remove_bindings_for    rs/replay_rspace.rs:1113-1142                  *)
+(*   remove_bindings_for    rs/replay_rspace.rs:1113-1146                  *)
 (*   checkpoint, reset      rs/rspace/ispace_impl.rs:41-96                 *)
 (*   hot store primitives   rs/hot_store.rs:508-536, 611-665, 699-783      *)
 (*   failed deploy (play)   casper/src/rust/rholang/runtime.rs             *)
@@ -560,7 +560,7 @@ Plan(fire1, m1, v1, two, v2) ==
 \* HostStep, because only the legacy charges read that kind.
 \*
 \* The counter rules give the same values. Play (ops_produce.rs:49, 186,
-\* trace_log.rs:129-146) counts an incoming produce as κ(p) in its COMM
+\* trace_log.rs:129-145) counts an incoming produce as κ(p) in its COMM
 \* because it bumps κ(p) first. Replay (replay_rspace.rs:947, 1083) bumps
 \* first and then counts. A consume COMM counts κ(p) in both runs, and every
 \* produce that logs an event bumps κ(p) once.
@@ -868,7 +868,7 @@ PlayBegin ==
 \* the stop. At a rejected charge the deploy fails, and the attempt counts, so the spending
 \* equals the limit. Lines 700 to 724 of casper/src/rust/rholang/runtime.rs in commit 6bf10a721
 \* kept the log of the failed deploy. Changed by the base change to ca-canary: every failed
-\* deploy reaches the same code, in process_deploy (casper/src/rust/rholang/runtime.rs:689-716).
+\* deploy reaches the same code, in process_deploy (casper/src/rust/rholang/runtime.rs:709-736).
 PlayCommit ==
     /\ phase = "play"
     /\ pos >= 1
@@ -975,7 +975,7 @@ ReplayBegin ==
 \* under StagingDivergence) is dropped and fails the replay. Otherwise the
 \* commit applies the fold of the staged HostSteps up to the stop, and it
 \* removes the bindings of every pairing (remove_bindings_for,
-\* replay_rspace.rs:1113-1142, saturating). A rejected charge fails the
+\* replay_rspace.rs:1113-1146, saturating). A rejected charge fails the
 \* deploy as in play. An unpaired fire fails the replay with
 \* ReplayDivergence after the operations before it.
 ReplayCommit ==
@@ -1138,9 +1138,9 @@ NoVolatileResidue == NoResidue(trie) /\ NoResidue(rTrie)
 \* never rejected, and the replayed deploy ends with the failure and the
 \* spending of play. Changed by the base change to ca-canary: for each
 \* deploy, Casper compares the status, then the cost
-\* (casper/src/rust/rholang/replay_runtime.rs:535-549). It also compares the
+\* (casper/src/rust/rholang/replay_runtime.rs:621-635). It also compares the
 \* post-state hash of the block
-\* (casper/src/rust/util/rholang/interpreter_util.rs:647). ca-canary has no
+\* (casper/src/rust/util/rholang/interpreter_util.rs:664). ca-canary has no
 \* offered deploy and no settlement log.
 ReplayOutcomeEqual ==
     ~forged =>

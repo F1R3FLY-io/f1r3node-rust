@@ -14,7 +14,7 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 use block_storage::rust::deploy::key_value_deploy_storage::{
     KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
-use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use block_storage::rust::key_value_block_store::{BodyClaims, KeyValueBlockStore};
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::chain_id::ChainIdCell;
@@ -31,6 +31,7 @@ use models::rust::casper::protocol::casper_message::{
 use rspace_plus_plus::rspace::state::rspace_state_manager::RSpaceStateManager;
 use shared::rust::shared::f1r3fly_event::F1r3flyEvent;
 use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
+use shared::rust::store::key_value_store::MissingBlockContext;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::sleep;
 
@@ -42,7 +43,9 @@ use crate::rust::engine::engine::{
 };
 use crate::rust::engine::engine_cell::EngineCell;
 use crate::rust::engine::lfs_block_requester::{self, BlockRequesterOps};
-use crate::rust::engine::lfs_tuple_space_requester::{self, StatePartPath, TupleSpaceRequesterOps};
+use crate::rust::engine::lfs_tuple_space_requester::{
+    self, state_page_byte_budget, StatePartPath, TupleSpaceRequesterOps,
+};
 use crate::rust::errors::CasperError;
 use crate::rust::estimator::Estimator;
 use crate::rust::metrics_constants::{
@@ -62,29 +65,92 @@ const FLOOR_CACHE_CHANNEL_CAPACITY: usize = 4;
 
 const BLOCK_PRUNED_CHANNEL_CAPACITY: usize = 256;
 
+const APPROVED_BLOCK_RETRY_INTERVAL: Duration = Duration::from_secs(10);
+
 /// The minimum local height at which the startup horizon probe is still
-/// within peers' body-prune window. Matches the GC formula used in
-/// `mergeable_channels_gc::job::start_pass`: `floor - (max_parent_depth +
-/// depth_buffer + deploy_lifespan)` when block-body GC is on, `floor -
-/// (max_parent_depth + depth_buffer)` otherwise. Saturating math: when
-/// `max_parent_depth` is `i32::MAX` (unlimited), the result goes very
-/// negative and the probe becomes inert, as every real local height
-/// satisfies it. Verified in TLA+ (BelowHorizonRecovery) and in unit
-/// tests below (#1059).
+/// within peers' retained window. The probe resumes from stored state only
+/// when the node's latest block clears every window a peer enforces.
+///
+/// Body window: `floor - (max_parent_depth + depth_buffer + deploy_lifespan)`
+/// when block-body GC is on, `floor - (max_parent_depth + depth_buffer)`
+/// otherwise. Matches `mergeable_channels_gc::job::start_pass`.
+///
+/// State window (issue #1304): `floor - (max_parent_depth + depth_buffer)`
+/// when history pruning is on. History pruning does not hold back for a
+/// stopped validator the way #1057 made block-store GC do, so with pruning
+/// on this window is the binding one — citation depth, never deepened by
+/// `deploy_lifespan`. Resuming from state below this height produces blocks
+/// whose pre-state the peers have swept, which panicked their replay (see
+/// `create_event_log_index` fix in the same issue).
+///
+/// Citation depth is `<=` body depth, so picking citation depth when
+/// pruning is on gives the larger required height — the stricter of the
+/// two windows.
+///
+/// Saturating math: when `max_parent_depth` is `i32::MAX` (unlimited), the
+/// result goes very negative and the probe becomes inert, as every real
+/// local height satisfies it. Verified in TLA+ (BelowHorizonRecovery) and
+/// in unit tests below (#1059, #1304).
 pub(crate) fn horizon_required_height(
     peer_floor: i64,
     max_parent_depth: i32,
     depth_buffer: i32,
     deploy_lifespan: i64,
     enable_block_store_gc: bool,
+    enable_history_pruning: bool,
 ) -> i64 {
     let citation_depth: i64 = i64::from(max_parent_depth).saturating_add(i64::from(depth_buffer));
-    let depth = if enable_block_store_gc {
+    let depth = if enable_history_pruning {
+        citation_depth
+    } else if enable_block_store_gc {
         citation_depth.saturating_add(deploy_lifespan)
     } else {
         citation_depth
     };
     peer_floor.saturating_sub(depth)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HorizonVerdict {
+    pub peer_floor: i64,
+    pub our_latest: i64,
+    pub required: i64,
+}
+
+impl HorizonVerdict {
+    pub fn is_within(&self) -> bool { self.our_latest >= self.required }
+}
+
+/// The highest block number among the latest messages this node holds.
+pub fn latest_message_height(dag: &KeyValueDagRepresentation) -> Result<i64, CasperError> {
+    let mut highest = 0;
+    for hash in dag.latest_message_hashes().values() {
+        if let Some(meta) = dag.lookup(hash)? {
+            highest = highest.max(meta.block_number);
+        }
+    }
+    Ok(highest)
+}
+
+/// Judges a peer's finalized floor: the window below it is what the peer's
+/// block-store GC and history pruning retain.
+pub fn horizon_verdict(
+    dag: &KeyValueDagRepresentation,
+    shard: &CasperShardConf,
+    peer_floor: i64,
+) -> Result<HorizonVerdict, CasperError> {
+    Ok(HorizonVerdict {
+        peer_floor,
+        our_latest: latest_message_height(dag)?,
+        required: horizon_required_height(
+            peer_floor,
+            shard.max_parent_depth,
+            shard.mergeable_channels_gc_depth_buffer,
+            shard.deploy_lifespan,
+            shard.enable_block_store_gc,
+            shard.enable_history_pruning,
+        ),
+    })
 }
 
 fn install_slot<V>(slot: &Arc<Mutex<Option<V>>>, value: V, name: &str) -> Result<(), CasperError> {
@@ -129,6 +195,8 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     start_requester: Arc<Mutex<bool>>,
     init_started_at: Arc<Mutex<Option<Instant>>>,
     no_approved_block_retries: Arc<Mutex<u64>>,
+    approved_block_retry_spawned: Arc<std::sync::atomic::AtomicBool>,
+    approved_block_retry_cancelled: Arc<std::sync::atomic::AtomicBool>,
     /// Restore attempts that got an approved block and failed to use it. Kept
     /// apart from `no_approved_block_retries`, which counts waiting for a peer
     /// to have an answer at all: these are bounded, that one is not.
@@ -416,6 +484,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             start_requester: Arc::new(Mutex::new(true)),
             init_started_at: Arc::new(Mutex::new(None)),
             no_approved_block_retries: Arc::new(Mutex::new(0)),
+            approved_block_retry_spawned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            approved_block_retry_cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             restore_retries: Arc::new(Mutex::new(RestoreRetries::default())),
             event_publisher,
             engine_cell,
@@ -442,6 +512,49 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         state
     }
 
+    fn spawn_approved_block_retry(&self)
+    where T: 'static {
+        use std::sync::atomic::Ordering;
+        if self
+            .approved_block_retry_spawned
+            .swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        let transport = self.transport_layer.clone();
+        let rp_conf = self.rp_conf_ask.clone();
+        let trim_state = self.trim_state;
+        let start_requester = self.start_requester.clone();
+        let cancelled = self.approved_block_retry_cancelled.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(APPROVED_BLOCK_RETRY_INTERVAL).await;
+                if cancelled.load(Ordering::Acquire) {
+                    return;
+                }
+                let waiting = match start_requester.lock() {
+                    Ok(guard) => *guard,
+                    Err(_) => return,
+                };
+                if !waiting {
+                    continue;
+                }
+                tracing::info!(
+                    "Re-sending ApprovedBlockRequest: still waiting for a valid approved block"
+                );
+                if let Err(err) = transport
+                    .request_approved_block(&rp_conf, Some(trim_state))
+                    .await
+                {
+                    tracing::warn!(
+                        error = %err,
+                        "ApprovedBlockRequest retry failed; will try again on the next tick"
+                    );
+                }
+            }
+        });
+    }
+
     fn update_init_queue_metrics(&self) {
         metrics::gauge!(
             INIT_BLOCK_MESSAGE_QUEUE_PENDING_METRIC,
@@ -453,6 +566,13 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             "source" => CASPER_METRICS_SOURCE
         )
         .set(self.tuple_space_queue_pending.load(Ordering::Relaxed) as f64);
+    }
+}
+
+impl<T: TransportLayer + Send + Sync + Clone> Drop for Initializing<T> {
+    fn drop(&mut self) {
+        self.approved_block_retry_cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -477,10 +597,13 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Initializing<
         // the ApprovedBlock was broadcast while this node was still in GenesisValidator state
         // (verifying the UnapprovedBlock). Without this, the node could get stuck forever
         // waiting for an ApprovedBlock that was already sent and dropped.
-        self.transport_layer
+        let first_send = self
+            .transport_layer
             .request_approved_block(&self.rp_conf_ask, Some(self.trim_state))
             .await
-            .map_err(CasperError::CommError)
+            .map_err(CasperError::CommError);
+        self.spawn_approved_block_retry();
+        first_send
     }
 
     async fn handle(&self, peer: PeerNode, msg: CasperMessage) -> Result<(), CasperError> {
@@ -814,25 +937,17 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                     let peer_floor = seed.floor_number;
                     if peer_floor > 0 {
                         let dag = self.block_dag_storage.get_representation()?;
-                        let our_latest: i64 = dag
-                            .latest_message_hashes()
-                            .values()
-                            .filter_map(|h| dag.lookup(h).ok().flatten().map(|m| m.block_number))
-                            .max()
-                            .unwrap_or(0);
                         let shard = &self.casper_shard_conf;
-                        let required = horizon_required_height(
-                            peer_floor,
-                            shard.max_parent_depth,
-                            shard.mergeable_channels_gc_depth_buffer,
-                            shard.deploy_lifespan,
-                            shard.enable_block_store_gc,
-                        );
-                        if our_latest >= required {
+                        let verdict = horizon_verdict(&dag, shard, peer_floor)?;
+                        if verdict.is_within() {
                             tracing::info!(
                                 peer_floor,
-                                our_latest_height = our_latest,
-                                required_height = required,
+                                our_latest_height = verdict.our_latest,
+                                required_height = verdict.required,
+                                max_parent_depth = shard.max_parent_depth,
+                                deploy_lifespan = shard.deploy_lifespan,
+                                enable_block_store_gc = shard.enable_block_store_gc,
+                                enable_history_pruning = shard.enable_history_pruning,
                                 "Startup horizon probe: stored state is within window. \
                                  Resuming from stored approved block; skipping LFS (#1059)."
                             );
@@ -861,8 +976,12 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                         }
                         tracing::warn!(
                             peer_floor,
-                            our_latest_height = our_latest,
-                            required_height = required,
+                            our_latest_height = verdict.our_latest,
+                            required_height = verdict.required,
+                            max_parent_depth = shard.max_parent_depth,
+                            deploy_lifespan = shard.deploy_lifespan,
+                            enable_block_store_gc = shard.enable_block_store_gc,
+                            enable_history_pruning = shard.enable_history_pruning,
                             "Startup horizon probe: stored state is below peers' GC horizon. \
                              Running last-finalized-state sync (#1059)."
                         );
@@ -1143,17 +1262,21 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         let (tuple_space_stream, tuple_space_err) = tuple_space_stream_result?;
 
         // **Scala equivalent**: `blockRequestAddDagStream = blockRequestStream.last.unNoneTerminate.evalMap { st => populateDag(...) }`
-        // Process block request stream and return the final state for later DAG population
+        // Process block request stream and return the final state for later DAG population.
+        // The stream yields `Arc<Mutex<ST<BlockHash>>>` aliases of the processor's state to
+        // avoid per-block deep clones; only the terminal snapshot is cloned once here.
         let block_request_future = async move {
-            // Process the stream to completion and get the last state
             let mut stream = Box::pin(block_request_stream);
             let mut last_st = None;
             while let Some(st) = stream.next().await {
                 last_st = Some(st);
             }
-            last_st.filter(|state| state.is_finished()).ok_or_else(|| {
-                CasperError::StreamError("LFS block download did not finish".to_string())
-            })
+            last_st
+                .map(|arc| arc.lock().expect("LFS state mutex poisoned").clone())
+                .filter(|state| state.is_finished())
+                .ok_or_else(|| {
+                    CasperError::StreamError("LFS block download did not finish".to_string())
+                })
         };
 
         // **Scala equivalent**: `tupleSpaceLogStream = tupleSpaceStream ++ fs2.Stream.eval(Log[F].info(...)).drain`
@@ -1570,9 +1693,12 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
 
         // Add sorted DAG in order from approved block to oldest
         for hash in blocks_for_dag(&height_map) {
-            // NOTE: This is not in original Scala code. Added because we changed block_store
-            // to Option<KeyValueBlockStore> to support moving it in create_casper_and_transition_to_running
-            let block = self.block_store.get_unsafe(&hash);
+            let block = self.block_store.get(&hash)?.ok_or_else(|| {
+                CasperError::BlockNotHeld(
+                    hash.clone(),
+                    MissingBlockContext::new("restored block body"),
+                )
+            })?;
             tracing::info!(
                 "Adding {}.",
                 PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true)
@@ -1792,7 +1918,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         } else {
             // Multi-parent: use the block's recorded pre-state
             // This works because we're replaying in topological order
-            block.body.state.pre_state_hash.clone()
+            proto_util::pre_state_hash(block)
         };
 
         let deploys = proto_util::deploys(block);
@@ -2022,6 +2148,9 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         )
         .await?;
 
+        self.approved_block_retry_cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+
         if let Some(started_at) = *self.init_started_at.lock().map_err(|_| {
             CasperError::RuntimeError("Failed to acquire init_started_at lock".to_string())
         })? {
@@ -2061,7 +2190,7 @@ impl<T: TransportLayer + Send + Sync> BlockRequesterOps for BlockRequesterWrappe
     }
 
     fn contains_block(&self, block_hash: &BlockHash) -> Result<bool, CasperError> {
-        Ok(self.block_store.contains(block_hash)?)
+        Ok(self.claims.claim_stored(block_hash)?)
     }
 
     fn get_block_from_store(&self, block_hash: &BlockHash) -> BlockMessage {
@@ -2073,7 +2202,7 @@ impl<T: TransportLayer + Send + Sync> BlockRequesterOps for BlockRequesterWrappe
         block_hash: BlockHash,
         block: &BlockMessage,
     ) -> Result<(), CasperError> {
-        Ok(self.block_store.put(block_hash, block)?)
+        Ok(self.claims.put(block_hash, block)?)
     }
 
     fn validate_block(&self, block: &BlockMessage) -> bool { (self.validate_block_fn)(block) }
@@ -2085,6 +2214,10 @@ pub struct BlockRequesterWrapper<'a, T: TransportLayer> {
     connections_cell: &'a ConnectionsCell,
     rp_conf_ask: &'a RPConf,
     block_store: KeyValueBlockStore,
+    /// Every body the restore counts as downloaded stays on disk until the
+    /// restore ends: block ingest and block-store GC delete bodies the DAG
+    /// does not hold yet.
+    claims: BodyClaims,
     validate_block_fn: Box<dyn Fn(&BlockMessage) -> bool + Send + Sync + 'a>,
 }
 
@@ -2100,6 +2233,7 @@ impl<'a, T: TransportLayer> BlockRequesterWrapper<'a, T> {
             transport_layer,
             connections_cell,
             rp_conf_ask,
+            claims: block_store.claims(),
             block_store,
             validate_block_fn,
         }
@@ -2143,6 +2277,7 @@ impl<T: TransportLayer + Send + Sync> TupleSpaceRequesterOps for TupleSpaceReque
             start_path: path.clone(),
             skip: 0,
             take: page_size,
+            max_bytes: state_page_byte_budget(self.rp_conf_ask.max_stream_message_size),
         };
 
         let message_proto = message.to_proto();
@@ -2196,6 +2331,7 @@ impl<T: TransportLayer + Send + Sync>
             start_path: path.clone(),
             skip: 0,
             take: page_size,
+            max_bytes: state_page_byte_budget(self.rp_conf_ask.max_stream_message_size),
         };
         let message_proto = message.to_proto();
         self.transport_layer
@@ -2241,20 +2377,23 @@ mod horizon_required_height_tests {
     #[test]
     fn with_body_gc_subtracts_full_citation_plus_lifespan() {
         // floor=1000, max_parent_depth=10, buffer=25, lifespan=300 → 1000 - 335 = 665
-        assert_eq!(horizon_required_height(1000, 10, 25, 300, true), 665);
+        assert_eq!(horizon_required_height(1000, 10, 25, 300, true, false), 665);
     }
 
     #[test]
     fn without_body_gc_uses_only_citation_depth() {
         // Same peer_floor, body GC off: lifespan drops out.
-        assert_eq!(horizon_required_height(1000, 10, 25, 300, false), 965);
+        assert_eq!(
+            horizon_required_height(1000, 10, 25, 300, false, false),
+            965
+        );
     }
 
     #[test]
     fn small_floor_is_handled_without_underflow() {
         // Peer at a very early floor: the probe is permissive (required
         // height may be negative, which any real latest-message satisfies).
-        assert_eq!(horizon_required_height(50, 10, 25, 300, true), -285);
+        assert_eq!(horizon_required_height(50, 10, 25, 300, true, false), -285);
     }
 
     #[test]
@@ -2262,7 +2401,7 @@ mod horizon_required_height_tests {
         // When max_parent_depth is the "unlimited" sentinel, required_height
         // becomes a very large negative number (peer_floor - i32::MAX - …),
         // which any real latest-message satisfies. The probe does not fire.
-        let required = horizon_required_height(1000, i32::MAX, 25, 300, true);
+        let required = horizon_required_height(1000, i32::MAX, 25, 300, true, false);
         assert!(
             required < -i64::from(i32::MAX / 2),
             "unlimited parent depth should push required_height very negative, got {}",
@@ -2276,7 +2415,26 @@ mod horizon_required_height_tests {
     fn negative_peer_floor_is_handled_gracefully() {
         // Caller filters peer_floor <= 0 before reaching here, but the
         // function must not panic for a nonsensical input.
-        assert_eq!(horizon_required_height(-1, 10, 25, 300, true), -336);
+        assert_eq!(horizon_required_height(-1, 10, 25, 300, true, false), -336);
+    }
+
+    /// Issue #1304: when history pruning is on, the state-prune window is
+    /// the binding one. It sits at `floor - citation_depth`, shallower than
+    /// the body-prune window, because history pruning does not hold back
+    /// for stopped validators the way #1057 made block-store GC do. The
+    /// required height must clear the state floor regardless of block-body
+    /// GC.
+    #[test]
+    fn history_pruning_binds_required_height_to_citation_depth() {
+        // Body GC on + pruning on: without pruning the required height
+        // would be 665 (body window). Pruning tightens it to 965.
+        assert_eq!(horizon_required_height(1000, 10, 25, 300, true, true), 965);
+    }
+
+    #[test]
+    fn history_pruning_on_without_body_gc_is_citation_depth() {
+        // With body GC off the two windows coincide at citation depth.
+        assert_eq!(horizon_required_height(1000, 10, 25, 300, false, true), 965);
     }
 }
 

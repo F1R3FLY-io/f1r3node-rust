@@ -157,7 +157,7 @@ pub fn merge_runs(
                 repository.clone(),
                 &base,
                 diff,
-            ))
+            )?)
             .map_err(history)?;
             let event_log_index = fold.finish();
             let pre = repository

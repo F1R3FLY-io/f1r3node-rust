@@ -4,13 +4,15 @@
 //! function takes the casper instance as a `&MultiParentCasperImpl`
 //! reference; the trait method is a one-line delegate in `traits.rs`.
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::{
     DeployId, InsertMode, KeyValueDagRepresentation,
 };
 use block_storage::rust::deploy::key_value_deploy_storage::{
-    DeployPreparationError, PoolRefusal, PreparedInsertResult,
+    DeployPreparationError, MempoolEviction, PoolRefusal, PreparedInsertResult,
 };
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
@@ -18,12 +20,13 @@ use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{BlockMessage, DeployData};
 use models::rust::normalizer_env::normalizer_env_from_deploy;
 use prost::bytes::Bytes;
+use rholang::rust::interpreter::accounting::costs::parsing_cost;
 use rspace_plus_plus::rspace::history::Either;
 use shared::rust::store::key_value_store::KvStoreError;
 
 use super::snapshot::record_dag_cardinality_metrics;
-use super::types::MultiParentCasperImpl;
-use crate::rust::casper::{Casper, CasperSnapshot, DeployError};
+use super::types::{MultiParentCasperImpl, PendingDeploysView};
+use crate::rust::casper::{CasperSnapshot, DeployError};
 use crate::rust::errors::CasperError;
 use crate::rust::metrics_constants::{CASPER_METRICS_SOURCE, DEPLOY_ADMISSION_REFUSED_METRIC};
 use crate::rust::util::rholang::interpreter_util;
@@ -44,6 +47,7 @@ pub(crate) fn admit_get_approved_block(
 pub(crate) fn admit_deploy(
     this: &MultiParentCasperImpl,
     deploy: Signed<DeployData>,
+    owner: Option<[u8; 32]>,
 ) -> Result<Either<DeployError, DeployId>, CasperError> {
     let max_phlo_limit = this.casper_shard_conf.max_phlo_limit;
     if deploy.data.phlo_limit > max_phlo_limit {
@@ -53,9 +57,25 @@ pub(crate) fn admit_deploy(
         }));
     }
     let deploy_id = deploy.sig.to_vec();
-    // This fast path avoids parsing known deploys; reserve_deploy performs the authoritative check.
-    if deploy_is_known(this, &deploy_id)? {
+    // A peer can include a locally evicted deploy while its marker still exists.
+    if this
+        .block_dag_storage
+        .deploy_canonical_appearance(&deploy_id)?
+        .is_some()
+    {
         return Ok(Either::Left(DeployError::duplicate_deploy(deploy_id)));
+    }
+    if this.deploy_storage.is_locally_evicted(&deploy_id)? {
+        return Ok(Either::Left(DeployError::Evicted));
+    }
+    let rejected_deploys = this.rejected_deploy_buffer.lock()?.clone();
+    if this.deploy_storage.contains_sig(&deploy_id)? || rejected_deploys.contains_sig(&deploy_id)? {
+        return Ok(Either::Left(DeployError::duplicate_deploy(deploy_id)));
+    }
+    if let Some(error) =
+        parsing_cost_refusal(&deploy.data.term, deploy.data.phlo_limit, max_phlo_limit)
+    {
+        return Ok(Either::Left(error));
     }
 
     let cap = deploy_pool_cap(
@@ -80,9 +100,27 @@ pub(crate) fn admit_deploy(
     };
     let parse_started_at = std::time::Instant::now();
 
-    // Try to parse the deploy term
-    match interpreter_util::mk_term(&deploy.data.term, normalizer_env) {
-        Err(interpreter_error) => {
+    let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        interpreter_util::mk_term(&deploy.data.term, normalizer_env)
+    }));
+    match parsed {
+        Err(panic) => {
+            let reason = panic
+                .downcast_ref::<&str>()
+                .map(|reason| reason.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "no reason given".to_string());
+            tracing::warn!(
+                target: "f1r3fly.casper.deploy",
+                reason = %reason,
+                "Deploy term panicked the parser; refused as a parsing error"
+            );
+            Ok(Either::Left(DeployError::parsing_error(format!(
+                "Error in parsing term: \nthe parser failed on this term: {}",
+                reason
+            ))))
+        }
+        Ok(Err(interpreter_error)) => {
             tracing::debug!(
                 target: "f1r3fly.casper.deploy.timing",
                 parse_ms = parse_started_at.elapsed().as_millis(),
@@ -93,10 +131,10 @@ pub(crate) fn admit_deploy(
                 interpreter_error
             ))))
         }
-        Ok(_parsed_term) => {
+        Ok(Ok(_parsed_term)) => {
             let parse_elapsed_ms = parse_started_at.elapsed().as_millis();
             let add_started_at = std::time::Instant::now();
-            let deploy_result = add_deploy(this, deploy)?;
+            let deploy_result = add_deploy(this, deploy, owner)?;
             tracing::debug!(
                 target: "f1r3fly.casper.deploy.timing",
                 parse_ms = parse_elapsed_ms,
@@ -112,6 +150,31 @@ pub(crate) fn deploy_pool_cap(max_user_deploys_per_block: u32, blocks_of_backlog
     (max_user_deploys_per_block.max(1) as usize).saturating_mul(blocks_of_backlog)
 }
 
+pub(crate) fn parsing_cost_refusal(
+    term: &str,
+    phlo_limit: i64,
+    max_phlo_limit: i64,
+) -> Option<DeployError> {
+    let cost = parsing_cost(term).value;
+    if cost <= phlo_limit {
+        return None;
+    }
+    let advice = match cost.cmp(&max_phlo_limit) {
+        Ordering::Greater => {
+            format!("The term is longer than the maximum phlo limit {max_phlo_limit}: split it.")
+        }
+        Ordering::Equal => format!(
+            "A phlo limit of {max_phlo_limit}, the maximum, covers parsing and leaves no phlo \
+             for execution: shorten or split the term if it needs more."
+        ),
+        Ordering::Less => format!("Set a phlo limit above {cost}."),
+    };
+    Some(DeployError::parsing_error(format!(
+        "phlo_limit_below_parsing_cost: parsing this term costs {cost} phlo, 1 for each byte, \
+         above the phlo limit {phlo_limit}. {advice}"
+    )))
+}
+
 pub(crate) fn pool_admission(pending: Option<usize>, cap: usize) -> Option<DeployError> {
     match pending {
         Some(pending) if pending >= cap => Some(DeployError::pool_full(pending, cap)),
@@ -119,22 +182,22 @@ pub(crate) fn pool_admission(pending: Option<usize>, cap: usize) -> Option<Deplo
     }
 }
 
-fn deploy_is_known(
+pub(crate) fn evict_pending_deploy(
     this: &MultiParentCasperImpl,
-    deploy_id: &DeployId,
-) -> Result<bool, CasperError> {
-    if this.deploy_storage.contains_sig(deploy_id)? {
-        return Ok(true);
+    sig: &[u8],
+    owner: Option<[u8; 32]>,
+) -> Result<MempoolEviction, CasperError> {
+    if this.validator_id.is_none() {
+        return Ok(MempoolEviction::NotFound);
     }
-    if this
-        .block_dag_storage
-        .deploy_canonical_appearance(deploy_id)?
-        .is_some()
-    {
-        return Ok(true);
+    let dag = this.block_dag_storage.get_representation()?;
+    if dag.deploy_canonical_appearance(sig)?.is_some() {
+        return Ok(MempoolEviction::AlreadyIncluded);
     }
-    let rejected_deploys = this.rejected_deploy_buffer.lock()?.clone();
-    rejected_deploys.contains_sig(deploy_id).map_err(Into::into)
+    if dag.deploy_terminal(sig)?.is_some() {
+        return Ok(MempoolEviction::NotFound);
+    }
+    this.deploy_storage.evict(sig, owner).map_err(Into::into)
 }
 
 enum Reservation {
@@ -146,6 +209,7 @@ enum Reservation {
 fn reserve_deploy(
     this: &MultiParentCasperImpl,
     deploy: &Signed<DeployData>,
+    owner: Option<[u8; 32]>,
 ) -> Result<Reservation, CasperError> {
     const MAX_ATTEMPTS: usize = 3;
     let deploy_id = deploy.sig.to_vec();
@@ -215,7 +279,7 @@ fn reserve_deploy(
             .record_deploy_admitted(&deploy_id, deploy.data.valid_after_block_number)?;
         let insert = this
             .deploy_storage
-            .add_prepared_if_unchanged(prepared, &pool, limits);
+            .add_prepared_if_unchanged(prepared, &pool, limits, owner);
         let insert = match insert {
             Ok(result) => result,
             Err(KvStoreError::MapFull) => {
@@ -230,6 +294,7 @@ fn reserve_deploy(
         };
         match insert {
             PreparedInsertResult::Inserted => return Ok(Reservation::Added),
+            PreparedInsertResult::Evicted => return Ok(Reservation::Refused(DeployError::Evicted)),
             PreparedInsertResult::AlreadyPresent => {
                 return Ok(Reservation::Refused(DeployError::duplicate_deploy(
                     deploy_id,
@@ -318,9 +383,10 @@ pub(crate) async fn admit_handle_valid_block(
 pub(crate) fn add_deploy(
     this: &MultiParentCasperImpl,
     deploy: Signed<DeployData>,
+    owner: Option<[u8; 32]>,
 ) -> Result<Either<DeployError, DeployId>, CasperError> {
     let deploy_id = deploy.sig.to_vec();
-    match reserve_deploy(this, &deploy)? {
+    match reserve_deploy(this, &deploy, owner)? {
         Reservation::Added => {}
         Reservation::Refused(error) => return Ok(Either::Left(error)),
         Reservation::PoolFull(error) => {
@@ -393,7 +459,7 @@ fn stored_deploy_is_pending_for_snapshot(
 /// did": the validity window closed on block height, the expiration timestamp
 /// passed, or the deploy is already in the merge scope.
 fn stored_deploy_is_queued(
-    snapshot: &CasperSnapshot,
+    view: &PendingDeploysView,
     earliest_block_number: i64,
     current_time_millis: i64,
     deploy: &Signed<DeployData>,
@@ -404,9 +470,59 @@ fn stored_deploy_is_queued(
         return false;
     }
 
-    let already_in_scope = snapshot.deploys_in_scope.contains(&deploy.sig)
-        && !snapshot.rejected_in_scope.contains(&deploy.sig);
+    let already_in_scope = view.deploys_in_scope.contains(&deploy.sig)
+        && !view.rejected_in_scope.contains(&deploy.sig);
     !already_in_scope
+}
+
+fn pending_deploys_view_of(snapshot: &CasperSnapshot) -> PendingDeploysView {
+    PendingDeploysView {
+        last_finalized_block: snapshot.last_finalized_block.clone(),
+        latest_messages: snapshot.dag.latest_message_hashes(),
+        latest_block_number: snapshot.dag.latest_block_number(),
+        deploy_lifespan: snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        deploys_in_scope: snapshot.deploys_in_scope.clone(),
+        rejected_in_scope: snapshot.rejected_in_scope.clone(),
+    }
+}
+
+pub(crate) fn record_pending_deploys_view(
+    this: &MultiParentCasperImpl,
+    snapshot: &CasperSnapshot,
+) -> Arc<PendingDeploysView> {
+    let view = Arc::new(pending_deploys_view_of(snapshot));
+    *this.pending_deploys_view.lock() = Some(view.clone());
+    view
+}
+
+fn view_matches_dag(view: &PendingDeploysView, dag: &KeyValueDagRepresentation) -> bool {
+    view.last_finalized_block == dag.last_finalized_block()
+        && view.latest_block_number == dag.latest_block_number()
+        && view.latest_messages == dag.latest_message_hashes()
+}
+
+fn current_pending_deploys_view(
+    this: &MultiParentCasperImpl,
+) -> Result<Option<Arc<PendingDeploysView>>, CasperError> {
+    let Some(view) = this.pending_deploys_view.lock().clone() else {
+        return Ok(None);
+    };
+    let dag = this.block_dag_storage.get_representation()?;
+    Ok(view_matches_dag(&view, &dag).then_some(view))
+}
+
+async fn pending_deploys_view(
+    this: &MultiParentCasperImpl,
+) -> Result<Arc<PendingDeploysView>, CasperError> {
+    if let Some(view) = current_pending_deploys_view(this)? {
+        return Ok(view);
+    }
+    let _refresh = this.pending_deploys_refresh.lock().await;
+    if let Some(view) = current_pending_deploys_view(this)? {
+        return Ok(view);
+    }
+    let snapshot = super::snapshot::compute_snapshot(this).await?;
+    Ok(record_pending_deploys_view(this, &snapshot))
 }
 
 /// C15 / Arch-3: extracted from `Casper::has_pending_deploys_in_storage_for_snapshot`
@@ -479,11 +595,10 @@ pub(crate) async fn admit_has_pending_deploys_in_storage_for_snapshot(
 pub(crate) async fn admit_list_pending_deploys(
     this: &MultiParentCasperImpl,
 ) -> Result<Vec<(Signed<DeployData>, bool)>, CasperError> {
-    let snapshot = this.get_snapshot().await?;
-    let latest_block_number = snapshot.dag.latest_block_number();
+    let view = pending_deploys_view(this).await?;
     let earliest_block_number = models::rust::deploy_window::earliest_valid_after(
-        latest_block_number,
-        snapshot.on_chain_state.shard_conf.deploy_lifespan,
+        view.latest_block_number,
+        view.deploy_lifespan,
     )?;
     let current_time_millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -514,12 +629,7 @@ pub(crate) async fn admit_list_pending_deploys(
         if buffered_sigs.contains(&deploy.sig) {
             continue;
         }
-        if stored_deploy_is_queued(
-            &snapshot,
-            earliest_block_number,
-            current_time_millis,
-            &deploy,
-        ) {
+        if stored_deploy_is_queued(&view, earliest_block_number, current_time_millis, &deploy) {
             out.push((deploy, false));
         }
     }
@@ -530,12 +640,7 @@ pub(crate) async fn admit_list_pending_deploys(
     // is only purged when a proposal runs, so a node that is not proposing
     // would report it indefinitely.
     for deploy in rejected {
-        if stored_deploy_is_queued(
-            &snapshot,
-            earliest_block_number,
-            current_time_millis,
-            &deploy,
-        ) {
+        if stored_deploy_is_queued(&view, earliest_block_number, current_time_millis, &deploy) {
             out.push((deploy, true));
         }
     }
@@ -545,7 +650,10 @@ pub(crate) async fn admit_list_pending_deploys(
 
 #[cfg(test)]
 mod tests {
-    use super::{deploy_pool_cap, pool_admission, stored_deploy_is_pending_for_snapshot};
+    use super::{
+        deploy_pool_cap, parsing_cost_refusal, pool_admission,
+        stored_deploy_is_pending_for_snapshot,
+    };
     use crate::rust::casper::test_helpers::TestCasperWithSnapshot;
     use crate::rust::casper::{
         DeployError, DEPLOY_POOL_BLOCKS_OF_BACKLOG_DEFAULT as DEPLOY_POOL_BLOCKS_OF_BACKLOG,
@@ -576,6 +684,61 @@ mod tests {
         );
         assert!(pool_admission(Some(11), 10).is_some());
         assert_eq!(pool_admission(None, 0), None);
+    }
+
+    #[test]
+    fn admission_refuses_a_term_that_its_phlo_limit_cannot_parse() {
+        let term = format!("Nil // {}", "x".repeat(993));
+        assert_eq!(term.len(), 1000);
+        assert_eq!(parsing_cost_refusal(&term, 1000, 5_845_811), None);
+        assert_eq!(parsing_cost_refusal(&term, 1_000_000, 5_845_811), None);
+        match parsing_cost_refusal(&term, 999, 5_845_811) {
+            Some(DeployError::ParsingError(reason)) => {
+                assert!(
+                    reason.starts_with("phlo_limit_below_parsing_cost:"),
+                    "{reason}"
+                );
+                assert!(reason.contains("costs 1000 phlo"), "{reason}");
+                assert!(reason.contains("phlo limit 999"), "{reason}");
+                assert!(reason.contains("above 1000"), "{reason}");
+            }
+            other => panic!("expected a parsing-cost refusal, got {other:?}"),
+        }
+        match parsing_cost_refusal(&term, 999, 999) {
+            Some(DeployError::ParsingError(reason)) => {
+                assert!(
+                    reason.contains("maximum phlo limit 999: split it"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected a parsing-cost refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_parsing_cost_equal_to_the_cap_gets_advice_that_the_cap_allows() {
+        let term = "x".repeat(1000);
+        assert_eq!(parsing_cost_refusal(&term, 1000, 1000), None);
+        match parsing_cost_refusal(&term, 999, 1000) {
+            Some(DeployError::ParsingError(reason)) => {
+                assert!(
+                    reason.contains("phlo limit of 1000, the maximum"),
+                    "{reason}"
+                );
+                assert!(reason.contains("leaves no phlo for execution"), "{reason}");
+                assert!(reason.contains("shorten or split the term"), "{reason}");
+                assert!(!reason.contains("above 1000"), "{reason}");
+            }
+            other => panic!("expected a parsing-cost refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parsing_cost_refusal_counts_bytes_not_characters() {
+        let term = "\u{4e16}".repeat(10);
+        assert_eq!(term.len(), 30);
+        assert_eq!(parsing_cost_refusal(&term, 30, 5_845_811), None);
+        assert!(parsing_cost_refusal(&term, 29, 5_845_811).is_some());
     }
     use crate::rust::util::construct_deploy;
 

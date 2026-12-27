@@ -24,7 +24,7 @@ use block_storage::rust::pending_blocks::PendingClass;
 use casper::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use casper::rust::blocks::ingest::ingest_state::WorkOutcome;
 use casper::rust::blocks::ingest::validation_worker::Validation;
-use casper::rust::casper::{Casper, CasperSnapshot, DeployError};
+use casper::rust::casper::{Casper, CasperSnapshot, DeployError, IncomingValidation};
 use casper::rust::errors::CasperError;
 use casper::rust::validator_identity::ValidatorIdentity;
 use comm::rust::rp::connect::{Connections, ConnectionsCell};
@@ -62,11 +62,14 @@ impl Casper for AnchorCasper {
         Ok(false)
     }
 
+    fn signed_heights(&self) -> Vec<(models::rust::validator::Validator, i64)> { Vec::new() }
+
     fn get_approved_block(&self) -> Result<&BlockMessage, CasperError> { Ok(&self.anchor) }
 
     fn deploy(
         &self,
         _deploy: Signed<DeployData>,
+        _owner: Option<[u8; 32]>,
     ) -> Result<Either<DeployError, DeployId>, CasperError> {
         unimplemented!("not exercised by settled-admission tests")
     }
@@ -80,11 +83,7 @@ impl Casper for AnchorCasper {
 
     fn get_version(&self) -> i64 { 1 }
 
-    async fn validate(
-        &self,
-        _block: &BlockMessage,
-        _snapshot: &mut CasperSnapshot,
-    ) -> Result<Either<BlockError, ValidBlock>, CasperError> {
+    async fn validate(&self, _block: &BlockMessage) -> Result<IncomingValidation, CasperError> {
         unimplemented!("not exercised by settled-admission tests")
     }
 

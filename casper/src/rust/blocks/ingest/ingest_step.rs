@@ -15,7 +15,7 @@ use crate::rust::metrics_constants::{
 pub enum IngestStep {
     /// The store write of an admitted block, to disk or the pending area.
     Storage,
-    /// Building the casper snapshot a validation runs against.
+    /// Preparing the context for incoming block validation.
     ValidationSetup,
     Validation,
 }

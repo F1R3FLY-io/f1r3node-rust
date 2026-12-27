@@ -25,6 +25,7 @@ use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_runtime_manager;
+use crate::util::small;
 
 const FUNDS: u128 = 1_000_000_000_000_000;
 
@@ -149,11 +150,17 @@ async fn close_phlo(
     proposer: &Party,
 ) -> u64 {
     let settlement = record.settlement().unwrap();
-    let before =
-        read_wallet_balance(rm, pre, &proposer.owner).await.unwrap() + settlement.proposer_credit;
+    let before = read_wallet_balance(rm, pre, &proposer.owner)
+        .await
+        .unwrap()
+        .to_u64()
+        .unwrap()
+        + small(settlement.proposer_credit);
     assert_eq!(
         read_wallet_balance(rm, record.post_root(), &proposer.owner)
             .await
+            .unwrap()
+            .to_u64()
             .unwrap(),
         before
     );

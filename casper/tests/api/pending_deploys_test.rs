@@ -14,9 +14,10 @@ use std::sync::Arc;
 
 use casper::rust::api::block_api::BlockAPI;
 use casper::rust::api::pending_deploys::{PendingDeploysSnapshot, PENDING_DEPLOYS_MAX_RESULTS};
-use casper::rust::casper::MultiParentCasper;
+use casper::rust::casper::{Casper, MultiParentCasper};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::engine_with_casper::EngineWithCasper;
+use casper::rust::engine::multi_parent_casper::PendingDeploysView;
 use casper::rust::util::construct_deploy;
 use crypto::rust::public_key::PublicKey;
 
@@ -264,7 +265,8 @@ async fn cap_truncates_and_reports_total_available() {
         .unwrap();
     let engine_cell = create_engine_cell(&nodes[0]).await;
 
-    let total = PENDING_DEPLOYS_MAX_RESULTS + 50;
+    assert_eq!(PENDING_DEPLOYS_MAX_RESULTS, 100, "public API response cap");
+    let total = PENDING_DEPLOYS_MAX_RESULTS + 1;
     // Insert in DESCENDING timestamp order to prove the API sorts before
     // truncating rather than relying on storage order.
     let mut deploys: Vec<_> = (0..total)
@@ -516,4 +518,224 @@ async fn pending_check_is_false_when_only_undecodable_records_remain() {
         .await
         .expect("snapshot");
     assert!(snapshot.deploys.is_empty());
+}
+
+#[tokio::test]
+async fn an_unchanged_dag_view_reuses_the_last_snapshot() {
+    let ctx = TestContext::new().await;
+    let nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
+        .await
+        .unwrap();
+    let engine_cell = create_engine_cell(&nodes[0]).await;
+    let casper = nodes[0].casper.clone();
+
+    casper.get_snapshot().await.expect("snapshot");
+    let recorded = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("a snapshot records the pending-deploys view");
+
+    for _ in 0..3 {
+        BlockAPI::list_pending_deploys(&engine_cell, None)
+            .await
+            .expect("pending deploys");
+    }
+
+    let current = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+    assert!(
+        Arc::ptr_eq(&recorded, &current),
+        "pending deploys must not build a snapshot while the DAG view is unchanged"
+    );
+}
+
+#[tokio::test]
+async fn a_new_block_replaces_the_reused_view() {
+    let ctx = TestContext::new().await;
+    let mut nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
+        .await
+        .unwrap();
+    let engine_cell = create_engine_cell(&nodes[0]).await;
+    let casper = nodes[0].casper.clone();
+
+    casper.get_snapshot().await.expect("snapshot");
+    let stale = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+
+    let deploy = construct_deploy::source_deploy_now(
+        "@0!(0)".to_string(),
+        None,
+        None,
+        Some(ctx.genesis.genesis_block.shard_id.clone()),
+    )
+    .expect("deploy");
+    let block = nodes[0]
+        .add_block_from_deploys(&[deploy])
+        .await
+        .expect("block");
+    *casper.pending_deploys_view.lock() = Some(stale.clone());
+
+    BlockAPI::list_pending_deploys(&engine_cell, None)
+        .await
+        .expect("pending deploys");
+
+    let current = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+    assert!(
+        !Arc::ptr_eq(&stale, &current),
+        "a view from before the block must not be reused"
+    );
+    assert!(
+        current
+            .latest_messages
+            .values()
+            .any(|hash| *hash == block.block_hash),
+        "the refreshed view must include the new block"
+    );
+}
+
+#[tokio::test]
+async fn a_sibling_block_at_the_same_height_replaces_the_reused_view() {
+    let ctx = TestContext::new().await;
+    let shard_id = ctx.genesis.genesis_block.shard_id.clone();
+    let mut nodes = TestNode::create_network(ctx.genesis.clone(), 2, None, None, None, None)
+        .await
+        .unwrap();
+    let engine_cell = create_engine_cell(&nodes[0]).await;
+    let casper = nodes[0].casper.clone();
+
+    let own = nodes[0]
+        .create_block_unsafe(&[construct_deploy::source_deploy_now(
+            "@0!(0)".to_string(),
+            None,
+            None,
+            Some(shard_id.clone()),
+        )
+        .expect("deploy")])
+        .await
+        .expect("own block");
+    let sibling = nodes[1]
+        .create_block_unsafe(&[construct_deploy::source_deploy_now(
+            "@1!(1)".to_string(),
+            None,
+            None,
+            Some(shard_id),
+        )
+        .expect("deploy")])
+        .await
+        .expect("sibling block");
+    assert_eq!(own.body.state.block_number, sibling.body.state.block_number);
+
+    nodes[0]
+        .process_block(own)
+        .await
+        .expect("own block processed");
+    casper.get_snapshot().await.expect("snapshot");
+    let stale = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+
+    nodes[0]
+        .process_block(sibling.clone())
+        .await
+        .expect("sibling block processed");
+    *casper.pending_deploys_view.lock() = Some(stale.clone());
+
+    let dag = casper.block_dag().await.expect("dag");
+    assert_eq!(dag.latest_block_number(), stale.latest_block_number);
+    assert_eq!(dag.last_finalized_block(), stale.last_finalized_block);
+    assert_ne!(dag.latest_message_hashes(), stale.latest_messages);
+
+    BlockAPI::list_pending_deploys(&engine_cell, None)
+        .await
+        .expect("pending deploys");
+
+    let current = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+    assert!(
+        !Arc::ptr_eq(&stale, &current),
+        "a view whose latest messages differ from the DAG must not be reused"
+    );
+    assert!(
+        current
+            .latest_messages
+            .values()
+            .any(|hash| *hash == sibling.block_hash),
+        "the refreshed view must include the sibling block"
+    );
+}
+
+#[tokio::test]
+async fn a_changed_last_finalized_block_replaces_the_reused_view() {
+    let ctx = TestContext::new().await;
+    let mut nodes = TestNode::create_network(ctx.genesis.clone(), 1, None, None, None, None)
+        .await
+        .unwrap();
+    let engine_cell = create_engine_cell(&nodes[0]).await;
+    let casper = nodes[0].casper.clone();
+
+    let block = nodes[0]
+        .add_block_from_deploys(&[construct_deploy::source_deploy_now(
+            "@0!(0)".to_string(),
+            None,
+            None,
+            Some(ctx.genesis.genesis_block.shard_id.clone()),
+        )
+        .expect("deploy")])
+        .await
+        .expect("block");
+    casper.get_snapshot().await.expect("snapshot");
+    let recorded = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+
+    let dag = casper.block_dag().await.expect("dag");
+    let other_lfb = if dag.last_finalized_block() == block.block_hash {
+        ctx.genesis.genesis_block.block_hash.clone()
+    } else {
+        block.block_hash.clone()
+    };
+    let stale = Arc::new(PendingDeploysView {
+        last_finalized_block: other_lfb,
+        latest_messages: recorded.latest_messages.clone(),
+        latest_block_number: recorded.latest_block_number,
+        deploy_lifespan: recorded.deploy_lifespan,
+        deploys_in_scope: recorded.deploys_in_scope.clone(),
+        rejected_in_scope: recorded.rejected_in_scope.clone(),
+    });
+    assert_eq!(dag.latest_message_hashes(), stale.latest_messages);
+    assert_eq!(dag.latest_block_number(), stale.latest_block_number);
+    *casper.pending_deploys_view.lock() = Some(stale.clone());
+
+    BlockAPI::list_pending_deploys(&engine_cell, None)
+        .await
+        .expect("pending deploys");
+
+    let current = casper
+        .pending_deploys_view
+        .lock()
+        .clone()
+        .expect("pending-deploys view");
+    assert!(
+        !Arc::ptr_eq(&stale, &current),
+        "a view whose last finalized block differs from the DAG must not be reused"
+    );
+    assert_eq!(current.last_finalized_block, dag.last_finalized_block());
 }

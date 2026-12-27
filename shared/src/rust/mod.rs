@@ -1,8 +1,11 @@
+#[cfg(unix)]
+pub mod admin_socket;
 pub mod blocking;
 pub mod dag;
 pub mod decimal;
 pub mod grpc;
 pub mod hashable_set;
+pub mod lock_probe;
 pub mod metrics_constants;
 pub mod metrics_semaphore;
 pub mod shared;

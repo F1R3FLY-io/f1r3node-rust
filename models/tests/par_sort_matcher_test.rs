@@ -1672,9 +1672,9 @@ fn receive_bind_should_score_its_query_after_the_signature() {
         }),
         ..plain.clone()
     };
-    let sorted = ReceiveSortMatcher::sort_bind(with_query.clone());
+    let sorted = ReceiveSortMatcher::sort_bind(&with_query);
     assert_eq!(sorted.term.query_spec, with_query.query_spec);
-    let mut expected = reified_children(ReceiveSortMatcher::sort_bind(plain).score);
+    let mut expected = reified_children(ReceiveSortMatcher::sort_bind(&plain).score);
     expected.push(Tree::<ScoreAtom>::create_node_from_i32(
         Score::QUERY_SPEC,
         reified_param_scores(),

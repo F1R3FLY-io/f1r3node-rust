@@ -15,8 +15,10 @@ case "$1 $2 $3" in
 "os ns get") echo testns ;;
 "fn application list") echo '{"data":[{"display-name":"f1r3node-ci-schedulers","lifecycle-state":"ACTIVE","id":"app-1"}]}' ;;
 "artifacts container repository") echo '{"data":{"items":[]}}' ;;
-"fn function list") echo '{"data":[]}' ;;
-"fn function create") echo fn-1 ;;
+"fn function list") echo '{"data":[{"display-name":"f1r3node-soak-scheduler","lifecycle-state":"ACTIVE","id":"scheduler"}]}' ;;
+"fn function get") echo '{"data":{"config":{"GITHUB_REPOSITORY":"F1R3FLY-io/f1r3node-rust","GITHUB_APP_ID":"123","GITHUB_APP_INSTALLATION_ID":"456","GITHUB_APP_PRIVATE_KEY_SECRET_OCID":"ocid1.vaultsecret.oc1..mock","GITHUB_WORKFLOW":"merge-recovery-soak.yml"}}}' ;;
+"vault secret get") echo '{"data":{"lifecycle-state":"ACTIVE","compartment-id":"ocid1.compartment.oc1..vault"}}' ;;
+"fn function create") echo "${STUB_FUNCTION_ID:-fn-1}" ;;
 "resource-scheduler schedule list") echo '{"data":{"items":[]}}' ;;
 "resource-scheduler schedule create") echo sched-1 ;;
 "iam dynamic-group list") echo '{"data":[]}' ;;
@@ -29,7 +31,13 @@ case "$1 $2 $3" in
 	;;
 "iam dynamic-group get") cat "$STUB_LOG.rule" ;;
 "iam policy list") echo '{"data":[]}' ;;
-"iam policy create") echo pol-1 ;;
+"iam policy create")
+	while [ $# -gt 0 ]; do
+		[ "$1" = --statements ] && printf '%s' "$2" >"$STUB_LOG.policy"
+		shift
+	done
+	echo pol-1
+	;;
 *) ;;
 esac
 STUB
@@ -81,5 +89,17 @@ alert_out="$(run env OCI_COMPARTMENT_OCID=ocid1.compartment.oc1..ci ONS_TOPIC_OC
 grep -q "read\\\\ usage-report\\\\ in\\\\ tenancy" "$log"
 grep -q "use\\\\ ons-topics\\\\ in\\\\ compartment\\\\ id\\\\ ocid1.compartment.oc1..ci" "$log"
 if grep -q 'manage\\ instance-family' "$log"; then echo "unexpected match: 'manage\\ instance-family'" >&2; exit 1; fi
+
+: >"$log"
+checkpoint="$(run env STUB_FUNCTION_ID=ocid1.fnfunc.oc1..mock "$ROOT/scripts/oci/deploy-soak-checkpoint-dispatch.sh")"
+[ "$checkpoint" = ocid1.fnfunc.oc1..mock ]
+jq -e --arg secret "target.secret.id = 'ocid1.vaultsecret.oc1..mock'" \
+	--arg fn "target.function.id = '$checkpoint'" '
+	length == 3 and
+	(.[0] | startswith("Allow dynamic-group f1r3node_soak_checkpoint_function to read secret-bundles ") and endswith($secret)) and
+	(.[1:] | all(.[]; startswith("Allow dynamic-group ci-runner-ephemeral to ") and endswith($fn))) and
+	(.[1] | contains(" use fn-invocation ")) and (.[2] | contains(" read functions-family "))
+' "$log.policy" >/dev/null
+if grep -Eq 'resource-scheduler|secret-bundle get|merge-recovery-soak.yml|fn function update' "$log"; then exit 1; fi
 
 printf 'OCI Function deploy script tests passed\n'

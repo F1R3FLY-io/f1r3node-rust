@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use block_storage::rust::dag::block_dag_key_value_storage::{
@@ -7,12 +7,14 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 use block_storage::rust::deploy::key_value_deploy_storage::KeyValueDeployStorage;
 use block_storage::rust::deploy::offer_rejection::OfferRejection;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
+use crypto::rust::hash::blake2b256::HASH_LENGTH;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
     BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, ProcessedDeploy,
 };
 use prost::bytes::Bytes;
+use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
 use shared::rust::store::key_value_store::KvStoreError;
 
@@ -43,6 +45,7 @@ use crate::rust::errors::CasperError;
 use crate::rust::finality::deploy_lifecycle::{ExecutionFact, ExecutionFacts};
 use crate::rust::util::proto_util;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
+use crate::rust::util::rspace_history_gc::LiveRoots;
 use crate::rust::validator_identity::ValidatorIdentity;
 
 pub struct V6Parts<R: ExecutionRecord> {
@@ -73,7 +76,14 @@ pub struct V6Engine<R: ExecutionRecord = BlockRecord> {
     wake: tokio::sync::Notify,
     started: AtomicBool,
     held: parking_lot::Mutex<Option<BlockHash>>,
+    catching_up: AtomicUsize,
     conservation: Option<Arc<Conservation>>,
+}
+
+pub struct CatchUp<'a>(&'a AtomicUsize);
+
+impl Drop for CatchUp<'_> {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
 }
 
 impl V6Engine<BlockRecord> {
@@ -132,7 +142,7 @@ impl V6Engine<BlockRecord> {
             backend,
             validators: Arc::new(AttestedRootValidators::new(runtime_manager.clone())),
             evidence: Arc::new(MemoryEvidenceSink::new()),
-            inclusion: Arc::new(GateScreen::new(runtime_manager)),
+            inclusion: Arc::new(GateScreen::new(runtime_manager.clone())),
             store: Some(Box::new(store)),
             limits: policy.limits(),
             params: CoreParams {
@@ -144,13 +154,30 @@ impl V6Engine<BlockRecord> {
             lag_threshold,
             conservation: Some(conservation),
         };
-        Ok(Self::with_parts(
-            genesis,
-            parts,
-            block_store,
-            dag_storage,
-            deploy_storage,
-        ))
+        let engine = Self::with_parts(genesis, parts, block_store, dag_storage, deploy_storage);
+        let live: Arc<dyn LiveRoots> = engine.clone();
+        runtime_manager
+            .state_export_leases
+            .hold_live_roots(Arc::downgrade(&live));
+        Ok(engine)
+    }
+}
+
+impl<R: ExecutionRecord> LiveRoots for V6Engine<R> {
+    fn live_roots(&self) -> Result<Vec<Blake2b256Hash>, String> {
+        let lfb = self
+            .dag_storage
+            .get_representation()
+            .ok()
+            .map(|dag| dag.last_finalized_block());
+        let roots = self.core.lock().live_roots(lfb.as_ref())?;
+        if let Some(root) = roots.iter().find(|root| root.len() != HASH_LENGTH) {
+            return Err(format!(
+                "an executor state root has {} bytes, not {HASH_LENGTH}",
+                root.len()
+            ));
+        }
+        Ok(roots.iter().map(Blake2b256Hash::from_bytes_prost).collect())
     }
 }
 
@@ -199,6 +226,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
             wake: tokio::sync::Notify::new(),
             started: AtomicBool::new(false),
             held: parking_lot::Mutex::new(None),
+            catching_up: AtomicUsize::new(0),
             conservation,
         })
     }
@@ -597,20 +625,37 @@ impl<R: ExecutionRecord> V6Engine<R> {
         Ok(None)
     }
 
-    pub async fn tick(&self) -> Result<bool, CasperError> {
+    pub fn catch_up(&self) -> CatchUp<'_> {
+        self.catching_up.fetch_add(1, Ordering::SeqCst);
+        CatchUp(&self.catching_up)
+    }
+
+    pub fn linearize(&self) -> Result<bool, CasperError> {
         let dag = self.dag_storage.get_representation()?;
         let lfb = self.dag_storage.order_floor()?;
-        let advance = {
+        let (advance, started) = {
             let core = self.core.lock();
+            let mut linearizer = self.linearizer.lock();
             let emitted = |block: &BlockHash| core.is_emitted(block);
-            self.linearizer.lock().advance(&dag, &lfb, &emitted)?
+            let started = std::time::Instant::now();
+            (linearizer.advance(&dag, &lfb, &emitted)?, started)
         };
         let holding = matches!(advance, Advance::Hold { .. });
         let mut progressed = false;
         match advance {
             Advance::Emitted(blocks) => {
+                let mut n = 0usize;
+                let mut emitted = Vec::with_capacity(blocks.len());
+                let mut failure = None;
                 for hash in blocks {
-                    let block = self.load(&hash)?;
+                    let block = match self.load(&hash) {
+                        Ok(block) => block,
+                        Err(error) => {
+                            failure = Some(error);
+                            break;
+                        }
+                    };
+                    n += block.body.deploys.len();
                     let records = block
                         .body
                         .v6
@@ -618,7 +663,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
                         .and_then(|b| b.decode_records::<R>().ok())
                         .unwrap_or_default();
                     self.core.lock().emit(EmittedBlock {
-                        hash,
+                        hash: hash.clone(),
                         sender: block.sender.clone(),
                         block_number: block.body.state.block_number,
                         unreadable: block
@@ -636,14 +681,39 @@ impl<R: ExecutionRecord> V6Engine<R> {
                             .collect(),
                         records,
                     });
+                    emitted.push(hash);
                     progressed = true;
+                }
+                if !emitted.is_empty() {
+                    let elapsed = started.elapsed().as_secs_f64();
+                    let partial = failure.is_some();
+                    let catch_up = self.catching_up.load(Ordering::SeqCst) > 0;
+                    if !partial && !catch_up {
+                        metrics::histogram!(
+                            crate::rust::metrics_constants::V7_LINEARIZER_ADVANCE_TIME_METRIC,
+                            "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
+                        )
+                        .record(elapsed);
+                    }
+                    tracing::info!(
+                        target: "f1r3fly.v6",
+                        n,
+                        elapsed_seconds = elapsed,
+                        partial,
+                        catch_up,
+                        blocks = %emitted.iter().map(hex::encode).collect::<Vec<_>>().join(","),
+                        "linearized blocks"
+                    );
+                }
+                if let Some(error) = failure {
+                    return Err(error);
                 }
             }
             Advance::Hold { previous, proposed } => {
                 let mut held = self.held.lock();
                 if held.as_ref() != Some(&proposed) {
                     metrics::counter!(
-                        crate::rust::metrics_constants::V6_LINEARIZER_ALIN_HOLDS_METRIC,
+                        crate::rust::metrics_constants::V7_LINEARIZER_ALIN_HOLDS_METRIC,
                         "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
                     )
                     .increment(1);
@@ -661,6 +731,11 @@ impl<R: ExecutionRecord> V6Engine<R> {
         if !holding {
             *self.held.lock() = None;
         }
+        Ok(progressed)
+    }
+
+    pub async fn tick(&self) -> Result<bool, CasperError> {
+        let mut progressed = self.linearize()?;
         let (action, fixed_before) = {
             let mut core = self.core.lock();
             let before = core.canonical_len();
@@ -855,7 +930,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         let extension = V6Body::with_records(attestation.clone(), &records);
         let body = Body {
             state: F1r3flyState {
-                pre_state_hash: attestation.root.clone(),
+                pre_state_hash: Bytes::new(),
                 post_state_hash: attestation.root.clone(),
                 bonds,
                 block_number: next_block_number,
@@ -895,7 +970,7 @@ impl<R: ExecutionRecord> V6Engine<R> {
         self.core.lock().count(&self_key, seq_num, &attestation);
         Ok(BlockCreatorResult::Created(
             block,
-            attestation.root.clone(),
+            Bytes::new(),
             attestation.root,
             admission,
         ))

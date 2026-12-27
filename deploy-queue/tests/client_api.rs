@@ -169,7 +169,7 @@ async fn browser_can_submit_and_read_verdicts_only_from_the_configured_origin() 
             .unwrap();
         assert!(!response.headers().contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
     }
-    queue.stop();
+    queue.stop().await;
     let response = client
         .get(verdict)
         .header(ORIGIN, WALLET)
@@ -254,7 +254,7 @@ async fn http_intake_reports_the_queue_state_beside_the_node_status() {
         .to_str()
         .unwrap()
         .starts_with("text/plain"));
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -311,7 +311,7 @@ async fn http_refusals_keep_the_node_error_envelope() {
         (503, "deploy_queue_full", Some("validator"))
     );
     assert!(retry_after.unwrap().parse::<u64>().is_ok());
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -348,7 +348,7 @@ async fn http_forwards_what_the_queue_does_not_answer() {
         (code.as_u16(), &error["error"]),
         (400, &json!("invalid_hash"))
     );
-    queue.stop();
+    queue.stop().await;
 }
 
 async fn next_text<S>(socket: &mut S) -> Value
@@ -421,7 +421,7 @@ async fn websockets_follow_deploys_and_relay_node_events() {
         refused,
         Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 400
     ));
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -511,7 +511,7 @@ async fn grpc_intake_answers_as_the_node_does() {
             Some(deploy_finalization_status_response::Message::Error(_))
         ));
     }
-    queue.stop();
+    queue.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -562,5 +562,5 @@ async fn grpc_watch_streams_until_the_verdict() {
         .await
         .unwrap_err();
     assert_eq!(empty.code(), tonic::Code::InvalidArgument);
-    queue.stop();
+    queue.stop().await;
 }

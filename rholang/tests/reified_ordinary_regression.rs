@@ -3164,9 +3164,9 @@ async fn replay_with_deploy_checkpoints(
     Ok(PlayReplaySummary { comms })
 }
 // Protocol B: Casper's block protocol, the rule that validators run. User deploys reach it too.
-// Play takes the event log of each deploy (casper/src/rust/rholang/runtime.rs:689) and creates one
+// Play takes the event log of each deploy (casper/src/rust/rholang/runtime.rs:709) and creates one
 // checkpoint for the block. Replay resets once, discards its event log after each deploy
-// (replay_runtime.rs:65-66, 494), and creates one checkpoint. Changed by the base change to
+// (replay_runtime.rs:149-150, 580), and creates one checkpoint. Changed by the base change to
 // `ca-canary` (decision 153): DR-134 is gone. Before, only genesis deploys reached it.
 async fn replay_with_block_checkpoint(
     sources: &[String],

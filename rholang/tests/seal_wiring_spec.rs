@@ -10,7 +10,9 @@ use rholang::rust::interpreter::accounting::rev_stack::compute::compute_wallet_o
 use rholang::rust::interpreter::accounting::rev_stack::hooks::{
     install_genesis_hooks, rev_hook, HookAuthority, RevHook,
 };
-use rholang::rust::interpreter::accounting::rev_stack::{HotStoreCells, RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{
+    HotStoreCells, RevAmount, RevStacks, WalletOwner,
+};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoString, RhoTuple2};
 use rholang::rust::interpreter::system_processes::DeployData;
@@ -97,7 +99,9 @@ where
     with_runtime("seal-wiring-", |runtime: RhoRuntimeImpl| async move {
         runtime.set_seal_records(true);
         for key in [ALICE, BOB, MALLORY] {
-            stacks(&runtime).deposit(&owner(&key), 1_000).unwrap();
+            stacks(&runtime)
+                .deposit(&owner(&key), RevAmount::from(1_000u64))
+                .unwrap();
         }
         f(runtime).await
     })
@@ -180,7 +184,7 @@ async fn the_compute_wallet_spends_under_the_quorum_or_the_installed_hook_and_no
             &HookAuthority::new(vec![owner(&ALICE), owner(&BOB)], 2).unwrap(),
         )
         .unwrap();
-        stacks(&runtime).deposit(&compute_wallet_owner(), 100).unwrap();
+        stacks(&runtime).deposit(&compute_wallet_owner(), RevAmount::from(100u64)).unwrap();
         let payee = address(&MALLORY);
         let spend = |out: &str| {
             format!(r#"new w(`rho:rev:wallet`) in {{ w!("spendCompute", ("{payee}", 10), "{out}") }}"#)
@@ -349,7 +353,9 @@ async fn a_bond_admin_call_inside_data_received_at_run_time_acts_with_the_name_i
 #[tokio::test]
 async fn code_with_no_record_draws_on_no_wallet_under_seal_records() {
     with_runtime("seal-wiring-", |runtime: RhoRuntimeImpl| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 1_000).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), RevAmount::from(1_000u64))
+            .unwrap();
         let payee = address(&MALLORY);
         let installed = format!(
             r#"new w(`rho:rev:wallet`) in {{

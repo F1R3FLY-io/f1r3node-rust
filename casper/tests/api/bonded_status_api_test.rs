@@ -200,9 +200,16 @@ async fn failed_finalization_after_lfb_advance_rejects_an_unbonded_deploy() {
     );
 
     let deploy = construct_deploy::basic_deploy_data(4001, None, Some(shard_id.clone())).unwrap();
-    let rejected = BlockAPI::deploy(&node.engine_cell, deploy.clone(), &None, false, &shard_id)
-        .await
-        .unwrap_err();
+    let rejected = BlockAPI::deploy(
+        &node.engine_cell,
+        deploy.clone(),
+        &None,
+        false,
+        &shard_id,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert!(rejected.to_string().contains("validator is not bonded"));
     assert!(!node.deploy_storage.contains_sig(&deploy.sig).unwrap());
 }
@@ -300,6 +307,7 @@ async fn bond_status_should_return_true_for_newly_bonded_validator() {
         &None,
         false,
         shard_id,
+        None,
     )
     .await
     .unwrap_err();
@@ -341,6 +349,7 @@ async fn bond_status_should_return_true_for_newly_bonded_validator() {
         &None,
         false,
         shard_id,
+        None,
     )
     .await;
     assert!(accepted.is_ok(), "{accepted:?}");

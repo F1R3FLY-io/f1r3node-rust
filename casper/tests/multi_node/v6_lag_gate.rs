@@ -65,7 +65,7 @@ async fn a_lagging_validator_proposes_without_envelopes_until_it_catches_up() {
     )
     .unwrap();
     assert!(matches!(
-        nodes[0].casper.deploy(offer.clone()).unwrap(),
+        nodes[0].casper.deploy(offer.clone(), None).unwrap(),
         Either::Right(_)
     ));
     let finalized_before = lfb_number(&nodes[0]);

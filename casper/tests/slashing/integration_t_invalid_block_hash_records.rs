@@ -31,7 +31,7 @@ async fn integration_t_invalid_block_hash_records() {
         construct_deploy::basic_deploy_data(0, None, Some(shard_id.clone())).expect("deploy_data");
     nodes[0]
         .casper
-        .deploy(deploy_data)
+        .deploy(deploy_data, None)
         .expect("deploy should succeed");
     let signed_block = nodes[0]
         .create_block_unsafe(&[])

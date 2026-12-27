@@ -41,11 +41,11 @@
    (rspace++/src/rspace/ is abbreviated as rs/, and
    rs/space_store_handle.rs as ssh)
    ─────────────────────────────────────────────────────────────────────────
-   HKey, key_data, key_cont,  rs/history/history_repository_impl.rs:391-433
+   HKey, key_data, key_cont,  rs/history/history_repository_impl.rs:398-440
      key_joins                (transform: hash(channel), hash_from_vec),
                               269-385 (prepend PREFIX_DATUM, PREFIX_KONT,
                               PREFIX_JOINS), rs/history/
-                              history_repository.rs:198-200, rs/hashing/
+                              history_repository.rs:169-171, rs/hashing/
                               stable_hash_provider.rs (hash_from_hashes
                               sorts the channel hashes and keeps a repeated
                               hash)
@@ -53,17 +53,17 @@
      ser_join, bytes_leb      69-77 (encode_*: bincode each record, sort
                               with compare_byte_vectors)
    Leaf, data_leaf, ...       the outer frame of DataLeaf, ContinuationsLeaf,
-                              JoinsLeaf (history_repository_impl.rs:254-389,
+                              JoinsLeaf (history_repository_impl.rs:261-396,
                               calculate_storage_actions)
-   tlookup, tinsert, tdelete  rs/history/radix_tree.rs:1088-1139 (delete:
+   tlookup, tinsert, tdelete  rs/history/radix_tree.rs:1230-1281 (delete:
                               "Not found" is None)
-   apply_action, make_actions rs/history/radix_tree.rs:1150-1194
+   apply_action, make_actions rs/history/radix_tree.rs:1292-1336
                               (make_actions, clearing_delete_actions)
    checkpoint, dup_free       rs/history/instances/radix_history.rs:70-81
                               (process rejects two actions on one key with
                               "Cannot process duplicate actions on one
                               key."), rs/history/history_repository_impl.rs:
-                              443-466 (checkpoint), rs/rspace/ispace_impl.rs:
+                              450-473 (checkpoint), rs/rspace/ispace_impl.rs:
                               41-78
    HotStore, touch            rs/hot_store.rs:458-506, 588-602, 669-697
                               (a first read caches the key)
@@ -343,7 +343,7 @@ Definition hkey_neqb (k : HKey) (e : HKey * Leaf) : bool :=
   if hkey_eq_dec (fst e) k then false else true.
 
 (* RadixTree::delete returns None ("Not found") for an absent key
-   (radix_tree.rs:1115-1139). The caller then leaves the node unchanged. *)
+   (radix_tree.rs:1257-1281). The caller then leaves the node unchanged. *)
 Definition tdelete (k : HKey) (t : Trie) : option Trie :=
   match tlookup k t with
   | None => None
@@ -1030,7 +1030,7 @@ Qed.
 
 (* H14: deleting a key that the trie does not contain is "Not found", and
    the history update then leaves the trie exactly unchanged
-   (radix_tree.rs:1115-1139, clearing_delete_actions at 1177-1194). The
+   (radix_tree.rs:1257-1281, clearing_delete_actions at 1177-1194). The
    checkpoint is unchanged too, when no other action targets the key. *)
 Theorem delete_absent_identity :
   forall t k, tlookup k t = None ->

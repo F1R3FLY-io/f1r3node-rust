@@ -105,7 +105,7 @@
                             562-589, 593-615
    depends                  rspace++/src/rspace/merger/merging_logic.rs:
                             103-174
-   in_pre_state             casper/src/rust/merging/block_index.rs:40-44
+   in_pre_state             casper/src/rust/merging/block_index.rs:45-49
                             (produce_exists_in_pre_state)
    exec (the bump)          rholang/src/rust/interpreter/spaces/counter.rs:
                             153-214, 220-240 (bump, and take: the COMM has
@@ -140,7 +140,7 @@
    bag_run                  HEAD's default produce: no counter
    exec_cf, run_cf          the counter-free peek that decision 31 rejects
                             (no code)
-   failed deploys (P5)      casper/src/rust/merging/block_index.rs:134-137 on the branch
+   failed deploys (P5)      casper/src/rust/merging/block_index.rs:139-142 on the branch
                             ca/feature-reified-rspaces (the index skips every failed user deploy,
                             so no CellOccupied abort reaches check #1). Changed by the base change
                             to ca-canary: ca-canary has no offered deploy, so the index keeps no

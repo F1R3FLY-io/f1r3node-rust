@@ -31,7 +31,7 @@
    - Plan: decisions 39 (F7, F8, F11), 42 (metering) and 46 (the job fails
      closed, outside this model). Changed by the base change to ca-canary:
      ca-canary has no native execution. A job fails closed only in a
-     detached runtime (ensure_available, reified/runtime.rs:178-180 on the
+     detached runtime (ensure_available, reified/runtime.rs:179-181 on the
      branch, cost mapping C1.9).
    - Code: the P5 W2 tree of this repository. The paths below are relative
      to rholang/src/rust/interpreter.

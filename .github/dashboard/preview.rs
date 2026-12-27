@@ -95,6 +95,9 @@ struct Run {
     too_far_ahead: u64,
     lfb_p95: u64,
     lfb_max: u64,
+    ca_envelope_us: f64,
+    ca_seal_us: f64,
+    ca_audit_runs: u64,
     docker: (u64, u64),
     subprocess: (u64, u64),
     active: bool,
@@ -117,6 +120,26 @@ impl Run {
     }
 
     fn to_json(&self) -> String {
+        let (accounting, comm) = if self.target_ref == "ca-release" {
+            let accounting = format!(
+                r#", "ca_envelope_mean_us": {{"p95": {}}},
+                    "ca_seal_attribution_mean_us": {{"p95": {}}},
+                    "ca_conservation_audit_failures": {{"max": 0}},
+                    "ca_conservation_audit_runs": {{"max": {}}}"#,
+                r(self.ca_envelope_us, 1),
+                r(self.ca_seal_us, 1),
+                self.ca_audit_runs,
+            );
+            let comm = r#"{"validator1":{"wall_s":10,"cpu_s":5,
+                "execution":{"per_cpu":{"0":120,"2":60},"events":180,"events_per_second":18,"events_per_cpu_second":36},
+                "replay":{"per_cpu":{"2":20},"events":20,"events_per_second":2,"events_per_cpu_second":4}},
+                "validator2":{"wall_s":10,"cpu_s":8,
+                "execution":{"per_cpu":{"0":40,"2":120},"events":160,"events_per_second":16,"events_per_cpu_second":20},
+                "replay":{"per_cpu":{"0":24},"events":24,"events_per_second":2.4,"events_per_cpu_second":3}}}"#;
+            (accounting, comm)
+        } else {
+            (String::new(), "null")
+        };
         let active = if self.active {
             format!(
                 r#"{{"p95_ms": {}, "p50_ms": {}, "rss_peak_mb": {}, "throughput": {}, "segments": 14, "segment_failures": 0}}"#,
@@ -135,9 +158,10 @@ impl Run {
                 r#""iterations_per_hour": {}, "rss_peak_mb": {}, "cpu_peak_pct": {}, "#,
                 r#""finalization_p50_ms": {}, "finalization_p95_ms": {}, "finalization_p99_ms": {}, "#,
                 r#""too_far_ahead_errors": {}, "#,
+                r#""comm_throughput": {}, "#,
                 r#""providers": {{"docker": {{"iterations": {}, "failures": {}}}, "#,
                 r#""subprocess": {{"iterations": {}, "failures": {}}}}}, "#,
-                r#""tracked_metrics": {{"lfb_spread": {{"p95": {}, "max": {}}}}}}}, "active": {}}}"#
+                r#""tracked_metrics": {{"lfb_spread": {{"p95": {}, "max": {}}}{}}}}}, "active": {}}}"#
             ),
             self.run_json(),
             self.iterations,
@@ -150,12 +174,14 @@ impl Run {
             r(self.final_p95, 1),
             r(self.final_p95 * 1.35, 1),
             self.too_far_ahead,
+            comm,
             self.docker.0,
             self.docker.1,
             self.subprocess.0,
             self.subprocess.1,
             self.lfb_p95,
             self.lfb_max,
+            accounting,
             active
         )
     }
@@ -188,6 +214,8 @@ fn series(
         cpu = (cpu * (1.0 + rng.unif(-0.04, 0.05))).clamp(5.0, 100.0);
         let lfb_p95 = 1 + (rng.unif(0.0, 3.0) as u64);
         let lfb_max = lfb_p95 + (rng.unif(0.0, 2.0) as u64);
+        let ca_envelope_us = rng.unif(180.0, 260.0);
+        let ca_seal_us = ca_envelope_us * rng.unif(0.08, 0.14);
 
         // One deliberately regressed run per series, so the failure styling is
         // exercised by the default fixture instead of needing a hand edit.
@@ -226,6 +254,9 @@ fn series(
             too_far_ahead,
             lfb_p95,
             lfb_max,
+            ca_envelope_us,
+            ca_seal_us,
+            ca_audit_runs: it * 3,
             docker: (dk, (dk as f64 * f) as u64),
             subprocess: (sp, (sp as f64 * f * 1.3) as u64),
             active,
@@ -278,6 +309,26 @@ fn seed_sample(data: &Path) -> std::io::Result<()> {
         Some(15),
         false,
     );
+    let mut ca_release = series(
+        &mut rng,
+        days_from_civil(2026, 7, 13),
+        3,
+        7,
+        "weekend",
+        "ca-release",
+        216000,
+        60.0,
+        1240.0,
+        2520.0,
+        3.0,
+        0.02,
+        57.0,
+        None,
+        true,
+    );
+    for run in &mut ca_release {
+        run.run_id += 443;
+    }
 
     let arr = |runs: &[Run]| {
         format!(
@@ -292,6 +343,30 @@ fn seed_sample(data: &Path) -> std::io::Result<()> {
     write(data, "history-daily.json", &arr(&daily))?;
     write(data, "latest-summary.json", &weekend[weekend.len() - 1].to_json())?;
     write(data, "latest-summary-daily.json", &daily[daily.len() - 1].to_json())?;
+    write(data, "history-ca-release.json", &arr(&ca_release))?;
+    write(
+        data,
+        "latest-summary-ca-release.json",
+        &ca_release[ca_release.len() - 1].to_json(),
+    )?;
+    write(
+        data,
+        "latest-verdict-ca-release.json",
+        &format!(
+            concat!(
+                r#"{{"verdict": "pass", "run_id": "{}", "generated_at": "{}T07:30:00Z", "#,
+                r#""bootstrap": false, "failures": [], "warnings": [], "run": {}}}"#
+            ),
+            ca_release[ca_release.len() - 1].run_id,
+            ca_release[ca_release.len() - 1].date,
+            ca_release[ca_release.len() - 1].run_json()
+        ),
+    )?;
+    write(
+        data,
+        "latest-report-ca-release.md",
+        "# Sample ca-release soak report\n\nSynthetic local preview data.\n",
+    )?;
     write(
         data,
         "latest-verdict.json",
@@ -333,13 +408,19 @@ fn seed_sample(data: &Path) -> std::io::Result<()> {
         "latest-report-daily.md",
         "# Sample daily soak report\n\nSynthetic local preview data.\n",
     )?;
-    println!("  {} weekend runs, {} daily runs", weekend.len(), daily.len());
+    println!(
+        "  {} weekend runs, {} daily runs, {} ca-release runs",
+        weekend.len(),
+        daily.len(),
+        ca_release.len()
+    );
     Ok(())
 }
 
 fn seed_empty(data: &Path) -> std::io::Result<()> {
     write(data, "history.json", "[]")?;
     write(data, "history-daily.json", "[]")?;
+    write(data, "history-ca-release.json", "[]")?;
     println!("  empty series (bootstrap state)");
     Ok(())
 }

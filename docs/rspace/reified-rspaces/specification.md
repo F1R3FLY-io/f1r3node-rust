@@ -1298,7 +1298,7 @@ The waiting continuations and the join records of the swept spaces stay as dead 
 The sweep runs after the drain of the root evaluation, on success and on failure, and it emits no event and no charge (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:317-332`).
 Play, replay and reporting sweep at the same point, so their post-states are equal.
 The sweep keeps the root of a deploy only when every change of the deploy is a swept data row (`sweep_root_neutral`, `VolatileSweep.v:1319`).
-A failed sweep breaks an invariant of P7, and the deploy fails with `BugFoundError` (`rholang/src/rust/interpreter/reified/runtime.rs:154-168`).
+A failed sweep breaks an invariant of P7, and the deploy fails with `BugFoundError` (`rholang/src/rust/interpreter/reified/runtime.rs:155-169`).
 
 *Changed by the base change to `ca-canary` ([decision 159](decision-register.md#decision-159)): the sweep removes data rows only, and reporting sweeps as play and replay do. Before, the sweep also removed the waiting continuations and the join entries, and native replay swept too.*
 
@@ -1740,7 +1740,7 @@ Rigged replay runs the deploy again on a replay space that the node rigs with th
 The rules of this section apply to every space operation in each mode, and decision 156 names the rules of rigged replay R0 to R7.
 The labels NE-1 to NE-5 keep the names that [decision 47](decision-register.md#decision-47) gave them, although `ca-canary` has no native execution.
 
-A space job runs one operation as one [space transaction](glossary.md#space-transaction) with one commit (`rholang/src/rust/interpreter/reified/runtime.rs:239-266`).
+A space job runs one operation as one [space transaction](glossary.md#space-transaction) with one commit (`rholang/src/rust/interpreter/reified/runtime.rs:240-267`).
 The [anchor](glossary.md#anchor) of a job is a consume of the config record that does not peek and changes no state (`rholang/src/rust/interpreter/spaces/anchor.rs:1-44`).
 A transaction stages its anchor first, unless its plan declares its own first operation (rule R0, `rholang/src/rust/interpreter/spaces/generic.rs:700-714`).
 The first row of a job is its anchor or its declared operation.
@@ -1753,10 +1753,10 @@ In play, CHECK-READY does nothing.
 
 **Rule NE-1: play.** A space transaction of play stages its operations and commits them on the RSpace of the node (`rspace++/src/rspace/rspace/space_play.rs:1-19`).
 Each produce or consume row charges as a host operation, in the order of rule SM-8a ([decision 157](decision-register.md#decision-157)).
-The job charges the issue of its first row before CHECK-READY, so play and rigged replay make this charge at the same point (`rholang/src/rust/interpreter/reified/charges.rs:123-144`).
+The job charges the issue of its first row before CHECK-READY, so play and rigged replay make this charge at the same point (`rholang/src/rust/interpreter/reified/charges.rs:126-147`).
 
-Under the v6 meter of play, the commit holds the needs of all COMMs of the transaction in one hold, all or nothing (`rholang/src/rust/interpreter/reified/charges.rs:256-288`).
-The seals of the records of each COMM decide which wallets hold its phlo (`rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:97-117`).
+Under the v6 meter of play, the commit holds the needs of all COMMs of the transaction in one hold, all or nothing (`rholang/src/rust/interpreter/reified/charges.rs:259-293`).
+The seals of the records of each COMM decide which wallets hold its phlo (`rholang/src/rust/interpreter/accounting/rev_stack/seal.rs:283-304`).
 A refused hold excludes the last fire of the program, and the job stages again (rule R7).
 When no such fire is left, the job stores its anchor alone (`rholang/src/rust/interpreter/spaces/generic.rs:39-43`).
 A host error keeps its class, `Inconsistent` gives a `BugFoundError`, and every other space error gives a `ReduceError` (`rholang/src/rust/interpreter/spaces/errors.rs:324-338`).
@@ -1799,7 +1799,7 @@ A job that does not finish keeps one of three [tickets](glossary.md#ticket) (`rs
 - a cut ticket ended its record before its last operation
 
 `check_replay_data` reports each ticket that is left as `UnusedCommEvent` (`rspace++/src/rspace/replay_rspace.rs:487-505`).
-Casper discards the leftover of a failed deploy, and for any other deploy the leftover fails the replay (`casper/src/rust/rholang/replay_runtime.rs:854-883`).
+Casper discards the leftover of a failed deploy, and for any other deploy the leftover fails the replay (`casper/src/rust/rholang/replay_runtime.rs:958-987`).
 A parked job is a waker closure in the order state, not a task (`rholang/src/rust/interpreter/reified/reducer_hooks.rs:1301-1335`).
 So the evaluation never waits for a parked job, and a forged log cannot hang replay.
 
@@ -1925,7 +1925,7 @@ The computation has no meter, no error path and no wait, so it never changes the
 **Rule MR-2: the batch of a commit.** The net writes of one commit make one batch, with the upserts and the deletes in record-id order (`rholang/src/rust/interpreter/spaces/mirror.rs:174-192`).
 *Changed by [decision 98](decision-register.md#decision-98): before, the journal of an evaluation kept the last net write of each record id. The start of each root evaluation dropped a journal that no result settled.*
 
-**Rule MR-3: publication.** In play, a commit publishes its batch before it releases its stripes, whatever the final result of the deploy (`rholang/src/rust/interpreter/reified/runtime.rs:247-266`, [decision 98](decision-register.md#decision-98)).
+**Rule MR-3: publication.** In play, a commit publishes its batch before it releases its stripes, whatever the final result of the deploy (`rholang/src/rust/interpreter/reified/runtime.rs:248-267`, [decision 98](decision-register.md#decision-98)).
 So two commits on one record id publish in commit order.
 A failed deploy, an exploratory deploy and the play of a block that consensus does not keep publish their commits too.
 Replay and reporting publish nothing, as no replay of the base calls a service.
@@ -1962,7 +1962,7 @@ After an LFS bootstrap, the mirror holds no record of the imported state, becaus
 **Rule MR-7: nodes without a mirror.** A build without the feature `chromadb` registers no `embed` and no `ann`, and its publications drop their batches ([decision 113](decision-register.md#decision-113)).
 In a `chromadb` build, a node without a ChromaDB endpoint has no writer, so its publications drop their batches (`rholang/src/rust/interpreter/reified/vectordb_services.rs:441-462`).
 Then `ann` replies `EXT_FAILED` in play for a call that passes its checks.
-An observer installs the unavailable services, so it has no embedder, no mirror and no writer ([decision 109](decision-register.md#decision-109), `node/src/rust/runtime/setup.rs:983`, `rholang/src/rust/interpreter/reified/vectordb_services.rs:464-473`).
+An observer installs the unavailable services, so it has no embedder, no mirror and no writer ([decision 109](decision-register.md#decision-109), `node/src/rust/runtime/setup.rs:985`, `rholang/src/rust/interpreter/reified/vectordb_services.rs:464-473`).
 Each node with a validator key has its own database (`CHROMA_DATABASE`), so a node never writes the mirror of another node ([decision 61](decision-register.md#decision-61)).
 
 *Changed by decision 114: before, a node with a writer also started the reconciler.*
@@ -2212,7 +2212,7 @@ The value holds the families of the kind, its [system processes](glossary.md#sys
 The registry reads no setting of the node, so one binary of the node gives one set of kinds.
 The node calls the installer of each kind once at its start, and it tells the installer whether the node is a validator (`rholang/src/rust/interpreter/spaces/families.rs:674-678`).
 
-**Rule RG-1: the registry check.** The node checks the registry once at its start, before it opens a store (`node/src/rust/runtime/setup.rs:339-341`).
+**Rule RG-1: the registry check.** The node checks the registry once at its start, before it opens a store (`node/src/rust/runtime/setup.rs:350-352`).
 A registry with a fault stops the start, and the error names each broken entry.
 So the registration of a kind must have none of these six faults (`rholang/src/rust/interpreter/spaces/families.rs:706-797`):
 
@@ -2342,7 +2342,7 @@ After the commit, it asks the capture one time for the effect, with the receipt 
 So a capture cannot change the outcome, the events or the charges of its transaction.
 An effect is a derived value outside consensus, and two nodes can hold different derived values.
 
-**Rule CC-3: publication.** In [play](glossary.md#play), the runtime publishes the effect of a commit one time (`rholang/src/rust/interpreter/reified/runtime.rs:256-260`).
+**Rule CC-3: publication.** In [play](glossary.md#play), the runtime publishes the effect of a commit one time (`rholang/src/rust/interpreter/reified/runtime.rs:257-261`).
 It publishes after the commit and before the transaction releases its [lock stripes](glossary.md#lock-stripe).
 So the effects of one space leave in commit order.
 [Rigged replay](glossary.md#rigged-replay) and reporting derive the effect of each commit again, and the runtime never publishes it (`rholang/src/rust/interpreter/spaces/generic.rs:3556-3558`).

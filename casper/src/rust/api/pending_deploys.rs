@@ -5,7 +5,7 @@ use models::rust::casper::protocol::casper_message::DeployData;
 /// `getPendingDeploys` call. The cap protects consumers from unbounded
 /// responses when the pending queue grows abnormally large. Callers
 /// detect truncation by comparing `deploys.len() < total_available`.
-pub const PENDING_DEPLOYS_MAX_RESULTS: usize = 1000;
+pub const PENDING_DEPLOYS_MAX_RESULTS: usize = 100;
 
 /// Result of a bulk pending-deploys snapshot. The deploy list pairs each
 /// deploy with an `is_rejected` flag: `false` for fresh deploys in

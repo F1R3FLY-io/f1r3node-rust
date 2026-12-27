@@ -81,6 +81,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           WANT_HEAVY: ${{ contains(github.event.pull_request.labels.*.name, 'ci-heavy') }}
         run: bash .github/scripts/rerun-ci-for-heavy-label.sh

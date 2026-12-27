@@ -912,7 +912,7 @@ new factory(`rho:space:hashmap:bag`) in {
 - `getSpaceAgent` on a user agent replies `NotANativeSpace`, because the node does not know the constructor of an agent.
 - A factory takes only the builtin theories. The installed theories of F1r3lang come with phase P12, after the F1r3lang merge ([F1r3lang integration](f1r3lang-integration.md)).
 - `rho:lang:vector` has five operations. The other operations of the legacy branch come with TensorLogic in phase P12 ([decision 88](decision-register.md#decision-88)).
-- Spaces run in play, in rigged replay and in reporting, because each runtime of the node has a space host ([decision 156](decision-register.md#decision-156)). Only a detached runtime, which only tests build, fails each factory call with `RuntimeUnavailable` before every gate (`reified/runtime.rs:170-180`).
+- Spaces run in play, in rigged replay and in reporting, because each runtime of the node has a space host ([decision 156](decision-register.md#decision-156)). Only a detached runtime, which only tests build, fails each factory call with `RuntimeUnavailable` before every gate (`reified/runtime.rs:171-181`).
 - The factory op `0x20` is reserved for native engines such as MeTTaTron, and it has no URN ([decision 2](decision-register.md#decision-2)).
 
 *Changed by the base change to `ca-canary` ([decision 156](decision-register.md#decision-156)): spaces run in play, rigged replay and reporting. Before, spaces ran only in native execution, and outside it every factory call failed with `RuntimeUnavailable` ([decision 90](decision-register.md#decision-90)).*

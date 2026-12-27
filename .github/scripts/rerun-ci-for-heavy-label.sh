@@ -17,8 +17,9 @@
 # jobs is not rerun when WANT_HEAVY is false. Without WANT_HEAVY, the run is
 # always rerun.
 #
-# Environment: REPOSITORY (owner/name), HEAD_SHA (40 hex), GH_TOKEN,
-# WANT_HEAVY, and for tests RERUN_POLL_SECONDS and RERUN_POLL_ATTEMPTS.
+# Environment: REPOSITORY (owner/name), PR_NUMBER, HEAD_SHA (40 hex),
+# GH_TOKEN, WANT_HEAVY, and for tests RERUN_POLL_SECONDS and
+# RERUN_POLL_ATTEMPTS.
 set -euo pipefail
 
 : "${REPOSITORY:?REPOSITORY is required}"
@@ -26,8 +27,27 @@ set -euo pipefail
 	echo "::error::HEAD_SHA must be a full commit SHA" >&2
 	exit 2
 }
+[[ "${PR_NUMBER:-}" =~ ^[1-9][0-9]*$ ]] || {
+	echo "::error::PR_NUMBER must be a positive integer" >&2
+	exit 2
+}
 poll_seconds="${RERUN_POLL_SECONDS:-10}"
 poll_attempts="${RERUN_POLL_ATTEMPTS:-60}"
+
+head_moved() {
+	local current
+	current="$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.sha')"
+	[[ "$current" =~ ^[0-9a-f]{40}$ ]] || {
+		echo "::error::The head of pull request #${PR_NUMBER} is invalid: ${current}" >&2
+		exit 1
+	}
+	[ "$current" != "$HEAD_SHA" ] || return 1
+	echo "::notice::The pull request head moved from ${HEAD_SHA} to ${current}. The CI run of the new head reads the current labels. No rerun."
+}
+
+if head_moved; then
+	exit 0
+fi
 
 run_id="$(gh api "repos/${REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
 	--jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")] | max_by(.id) | .id // empty')"
@@ -74,5 +94,8 @@ if [ "$status" != completed ]; then
 	}
 fi
 
+if head_moved; then
+	exit 0
+fi
 gh api -X POST "repos/${REPOSITORY}/actions/runs/${run_id}/rerun" >/dev/null
 echo "Reran CI run ${run_id} for ${HEAD_SHA} with the current labels."
