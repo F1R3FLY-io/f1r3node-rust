@@ -135,17 +135,20 @@ impl BlockPurses {
         surface_purse(surface)
             .ok()?
             .iter()
-            .map(|purse| self.free(purse).map(|free| free / price))
+            .map(|purse| {
+                self.free(purse)
+                    .map(|free| free.div_u64(price).to_u64().unwrap_or(u64::MAX))
+            })
             .collect::<Option<Vec<_>>>()?
             .into_iter()
             .min()
     }
 
     pub fn funds_cell(&self, record: &SealRecord) -> bool {
-        record
-            .purse()
-            .iter()
-            .all(|purse| self.free(purse).is_some_and(|free| free >= record.price()))
+        record.purse().iter().all(|purse| {
+            self.free(purse)
+                .is_some_and(|free| free >= RevAmount::from(record.price()))
+        })
     }
 }
 
@@ -173,7 +176,10 @@ impl Funding for EnvelopeFunding {
     fn gates(&self, record: &SealRecord) -> bool { !self.committed.contains(&record.owner) }
 
     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
-        self.purses.free(wallet).unwrap_or(0) / self.runs
+        self.purses
+            .free(wallet)
+            .unwrap_or_default()
+            .div_u64(self.runs)
     }
 }
 
@@ -190,7 +196,7 @@ impl CloseFunding {
         let mut drawn: BTreeMap<Vec<u8>, RevAmount> = BTreeMap::new();
         for run in runs {
             for (wallet, amount) in run {
-                let d = drawn.entry(wallet.clone()).or_insert(0);
+                let d = drawn.entry(wallet.clone()).or_insert(RevAmount::ZERO);
                 *d = d.saturating_add(*amount);
             }
         }
@@ -202,12 +208,12 @@ impl Funding for CloseFunding {
     fn gates(&self, _record: &SealRecord) -> bool { true }
 
     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
-        let free = self.purses.free(wallet).unwrap_or(0);
+        let free = self.purses.free(wallet).unwrap_or_default();
         free.saturating_sub(
             self.drawn
                 .get(&wallet.canonical_bytes())
                 .copied()
-                .unwrap_or(0),
+                .unwrap_or_default(),
         )
     }
 }
@@ -246,7 +252,7 @@ mod tests {
         assert!(from_proto(empty).is_err());
     }
 
-    struct Balances(Vec<(WalletOwner, RevAmount)>);
+    struct Balances(Vec<(WalletOwner, u64)>);
 
     impl WalletReader for Balances {
         fn balance(
@@ -257,7 +263,7 @@ mod tests {
                 .0
                 .iter()
                 .find(|(o, _)| o == owner)
-                .map_or(0, |(_, b)| *b))
+                .map_or(RevAmount::ZERO, |(_, b)| RevAmount::from(*b)))
         }
     }
 
@@ -278,8 +284,10 @@ mod tests {
             WalletOwner::Unforgeable(vec![2; 32]),
         );
         let reader = Balances(vec![(alice.clone(), 10), (bob.clone(), 3)]);
-        let held =
-            CommitmentTable::from_committed(BTreeMap::from([(wallet_channel_id(&alice), 7)]));
+        let held = CommitmentTable::from_committed(BTreeMap::from([(
+            wallet_channel_id(&alice),
+            RevAmount::from(7u64),
+        )]));
         let purses = Arc::new(BlockPurses::new(Box::new(reader), held));
         assert!(purses.funds_cell(&stored(alice.clone(), 1, 3)));
         assert!(!purses.funds_cell(&stored(alice.clone(), 1, 4)));
@@ -314,12 +322,17 @@ mod tests {
             WalletOwner::Unforgeable(vec![2; 32]),
         );
         let reader = Balances(vec![(alice.clone(), 10), (bob.clone(), 3)]);
-        let held =
-            CommitmentTable::from_committed(BTreeMap::from([(wallet_channel_id(&alice), 7)]));
+        let held = CommitmentTable::from_committed(BTreeMap::from([(
+            wallet_channel_id(&alice),
+            RevAmount::from(7u64),
+        )]));
         let purses = Arc::new(BlockPurses::new(Box::new(reader), held));
         let runs = [
-            BTreeMap::from([(alice.canonical_bytes(), 1)]),
-            BTreeMap::from([(alice.canonical_bytes(), 1), (bob.canonical_bytes(), 5)]),
+            BTreeMap::from([(alice.canonical_bytes(), RevAmount::from(1u64))]),
+            BTreeMap::from([
+                (alice.canonical_bytes(), RevAmount::from(1u64)),
+                (bob.canonical_bytes(), RevAmount::from(5u64)),
+            ]),
         ];
         let close = CloseFunding::new(purses, runs.iter());
         assert!(close.gates(&stored(alice.clone(), 1, 1)));

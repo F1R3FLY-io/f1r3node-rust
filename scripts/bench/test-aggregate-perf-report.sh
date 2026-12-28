@@ -21,6 +21,7 @@ cat >"$TMP/failed/summary.json" <<'JSON'
   "rss_peak_mb": 17100,
   "cpu_peak_pct": 100,
   "cpu_peak_core_grid_pct": {"validator1": {"all": 55.5}, "bootstrap": {"all": 12}},
+  "comm_throughput": {"validator1":{"execution":{"per_cpu":{"2":15}}}},
   "finalization_p50_ms": null,
   "finalization_p95_ms": null,
   "finalization_p99_ms": null,
@@ -183,6 +184,7 @@ jq -e '
   and (.active.segments | length) == 1
   and .active.segments[0].offset_seconds == 60
   and .passive.cpu_peak_core_grid_pct == {"validator1": {"all": 55.5}, "bootstrap": {"all": 12}}
+  and .passive.comm_throughput.validator1.execution.per_cpu == {"2":15}
 ' "$TMP/segments-report/weekly-summary.json" >/dev/null
 
 # A bench segment whose shard never starts writes no metrics.json, so the

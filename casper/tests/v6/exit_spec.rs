@@ -31,6 +31,7 @@ const BALANCE: u128 = 1_000_000_000_000;
 const UNFUNDED: usize = 9;
 
 struct Host {
+    runtime: Arc<RuntimeManager>,
     executor: BlockExecutor,
     genesis: BlockMessage,
 }
@@ -66,8 +67,10 @@ async fn launch_with(payers: usize, workers: usize) -> Host {
     )
     .await
     .expect("the genesis block is created");
+    let runtime = Arc::new(rm);
     Host {
-        executor: BlockExecutor::new(Arc::new(rm), workers),
+        executor: BlockExecutor::new(runtime.clone(), workers),
+        runtime,
         genesis: block,
     }
 }
@@ -90,8 +93,10 @@ async fn replica(genesis: &BlockMessage) -> Host {
         .await
         .expect("the replica replays the genesis block");
     assert_eq!(root, genesis.body.state.post_state_hash);
+    let runtime = Arc::new(rm);
     Host {
-        executor: BlockExecutor::new(Arc::new(rm), 2),
+        executor: BlockExecutor::new(runtime.clone(), 2),
+        runtime,
         genesis: genesis.clone(),
     }
 }
@@ -197,6 +202,164 @@ async fn a_block_recorded_on_another_host_replays_here() {
             .expect("this host replays the recorded block"),
         *record.post_root()
     );
+}
+
+const LEGACY_REFUSED: [&str; 5] = ["transfer", "fund", "fund-grant", "draw-grant", "bond"];
+
+fn legacy_amount_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v6/legacy_amounts")
+}
+
+fn address(index: usize) -> String {
+    VaultAddress::from_public_key(&Secp256k1.to_public(&payer(index)))
+        .expect("a vault address")
+        .to_base58()
+}
+
+fn legacy_amount_block(host: &Host) -> BlockMessage {
+    let bob = address(1);
+    let wallet = |command: &str, arg: String, out: &str| {
+        format!(
+            "new w(`rho:rev:wallet`), deployerId(`rho:system:deployerId`), slot in {{ \
+             w!(\"{command}\", {arg}, \"{out}\") }}"
+        )
+    };
+    let terms = [
+        wallet(
+            "transfer",
+            format!("(*deployerId, \"{bob}\", 1n)"),
+            "transfer",
+        ),
+        wallet("fund", "(*deployerId, \"process\", 1n)".into(), "fund"),
+        wallet(
+            "fundGrant",
+            "(*deployerId, (*slot, 0, 10), 1n)".into(),
+            "fund-grant",
+        ),
+        wallet(
+            "drawGrant",
+            format!("((*slot, 0, 10), \"{bob}\", 1n)"),
+            "draw-grant",
+        ),
+        "new b(`rho:rev:bond`), deployerId(`rho:system:deployerId`) in { \
+         b!(\"bond\", (*deployerId, 1n), \"bond\") }"
+            .to_string(),
+        wallet(
+            "transfer",
+            format!("(*deployerId, \"{bob}\", 1)"),
+            "int-transfer",
+        ),
+    ];
+    let deploys = terms
+        .iter()
+        .zip(1..)
+        .map(|(term, time_stamp)| offer(&payer(0), term, time_stamp))
+        .collect();
+    block(host, 1, deploys)
+}
+
+#[tokio::test]
+#[ignore = "writes the legacy amount fixture: run it on fbf833ecf, the parent of issue 1355"]
+async fn write_legacy_amount_fixture() {
+    let dir = legacy_amount_dir();
+    let genesis = std::fs::read(fixture_dir().join("genesis.bin")).expect("the genesis fixture");
+    let host = replica(&decode_block(&genesis)).await;
+    let block = legacy_amount_block(&host);
+    let record = host
+        .executor
+        .execute(&pre_root(&host), &block)
+        .await
+        .expect("the fixture block executes");
+    std::fs::create_dir_all(&dir).expect("the fixture directory");
+    std::fs::write(dir.join("genesis.bin"), genesis).expect("the genesis fixture");
+    std::fs::write(dir.join("block.bin"), block.to_proto().encode_to_vec())
+        .expect("the block fixture");
+    std::fs::write(dir.join("record.bin"), record.encode()).expect("the record fixture");
+}
+
+#[tokio::test]
+async fn a_block_recorded_before_the_wide_amounts_keeps_its_results_and_its_root() {
+    use casper::rust::v6::genesis_wallets::read_wallet_balance;
+    use casper::rust::v6::history::{transfers, TransferKind};
+    use rholang::rust::interpreter::accounting::rev_stack::WalletOwner;
+    use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoString, RhoTuple2};
+
+    let dir = legacy_amount_dir();
+    let read = |name: &str| std::fs::read(dir.join(name)).expect("a fixture file");
+    let block = decode_block(&read("block.bin"));
+    let recorded = read("record.bin");
+    let record = BlockRecord::decode(&recorded).expect("a recorded block");
+    let rm = Arc::new(
+        mk_runtime_manager("v6-legacy", Some(Genesis::default_mergeable_tags_arc())).await,
+    );
+    let genesis = decode_block(&read("genesis.bin"));
+    let pre = rm
+        .replay_compute_state(
+            &RuntimeManager::empty_state_hash_fixed(),
+            genesis.body.deploys.clone(),
+            genesis.body.system_deploys.clone(),
+            &BlockData::from_block(&genesis),
+            None,
+            true,
+        )
+        .await
+        .expect("the legacy genesis replays");
+    assert_eq!(pre, genesis.body.state.post_state_hash);
+    assert_eq!(record.pre_root(), &pre);
+    assert!(outcomes(&record)
+        .iter()
+        .all(|outcome| *outcome == EnvelopeOutcome::Completed));
+
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    let post = executor
+        .replay(&record, &block)
+        .await
+        .expect("the legacy block replays");
+    assert_eq!(&post, record.post_root());
+    let again = executor
+        .execute(&pre, &block)
+        .await
+        .expect("the legacy block executes");
+    assert_eq!(again.settlement(), record.settlement());
+    assert_eq!(again.encode(), recorded);
+
+    let reply = |channel: &'static str| {
+        let (rm, post) = (rm.clone(), post.clone());
+        async move {
+            let data = rm
+                .get_data(post, &RhoString::create_par(channel.to_string()))
+                .await
+                .expect("the reply channel reads");
+            assert_eq!(data.len(), 1, "{channel}");
+            let (ok, value) = RhoTuple2::unapply(&data[0]).expect("an (ok, value) pair");
+            (RhoBoolean::unapply(&ok), RhoString::unapply(&value))
+        }
+    };
+    for channel in LEGACY_REFUSED {
+        assert_eq!(
+            reply(channel).await,
+            (
+                Some(false),
+                Some("Amount must be positive value".to_string())
+            ),
+            "{channel}"
+        );
+    }
+    assert_eq!(reply("int-transfer").await, (Some(true), None));
+
+    let users: Vec<_> = transfers(&record)
+        .into_iter()
+        .filter(|t| t.kind == TransferKind::UserTransfer)
+        .collect();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0].amount, 1);
+    let owner = |index: usize| {
+        WalletOwner::from_public_key(&Secp256k1.to_public(&payer(index))).expect("an owner")
+    };
+    let before = read_wallet_balance(&rm, &pre, &owner(1)).await.unwrap();
+    let after = read_wallet_balance(&rm, &post, &owner(1)).await.unwrap();
+    assert_eq!(before.to_string(), BALANCE.to_string());
+    assert_eq!(after.to_string(), (BALANCE + 1).to_string());
 }
 
 #[tokio::test]
@@ -388,8 +551,8 @@ async fn one_envelope_profile() {
     use rholang::rust::interpreter::rho_runtime::RhoRuntime;
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 
-    let rm = mk_runtime_manager("v6-profile", Some(Genesis::default_mergeable_tags_arc())).await;
     let host = launch(1).await;
+    let rm = host.runtime.clone();
     let pre = pre_root(&host);
     let root = Blake2b256Hash::from_bytes_prost(&pre);
     let n = 32u32;
@@ -402,7 +565,10 @@ async fn one_envelope_profile() {
         let mut runtime = rm.spawn_runtime(&pre).await.unwrap();
         spawn += started.elapsed();
         let started = Instant::now();
-        let _ = runtime.reset(&root).await;
+        runtime
+            .reset(&root)
+            .await
+            .expect("the runtime resets to the genesis root");
         reset += started.elapsed();
         let started = Instant::now();
         let _ = runtime.create_checkpoint().await;

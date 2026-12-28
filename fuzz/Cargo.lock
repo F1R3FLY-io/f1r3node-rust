@@ -3356,6 +3356,7 @@ dependencies = [
  "rayon",
  "rholang-parser",
  "rstest",
+ "rustix",
  "serde",
  "serde_json",
  "shared",

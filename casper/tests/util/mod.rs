@@ -9,3 +9,7 @@ pub mod proto_util_test;
 pub mod rholang;
 pub mod rspace_history_horizon_test;
 pub mod test_mocks;
+
+pub fn small(amount: ::rholang::rust::interpreter::accounting::rev_stack::RevAmount) -> u64 {
+    amount.to_u64().expect("an amount that fits in u64")
+}

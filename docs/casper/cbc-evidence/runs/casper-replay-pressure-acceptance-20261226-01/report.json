@@ -1,0 +1,56 @@
+{
+  "schema_version": 2,
+  "status": "accepted-replay-pressure-profile-binding",
+  "claim_ids": [
+    "CLAIM-CASPER-SOAK-009"
+  ],
+  "claim_discharge": "discharged",
+  "phase": "pre_task_032_4",
+  "scope": "harness-profile",
+  "registry": "standalone",
+  "approval": {
+    "acceptor": "jltatbeach",
+    "url": "https://github.com/F1R3FLY-io/f1r3node-rust/pull/1533#pullrequestreview-6516887109",
+    "submitted_at": "2026-12-26T20:25:45Z",
+    "reviewed_revision": "ad26fe7c3e26670bf24e255064cfa04aaf84c491",
+    "review_package": "casper-replay-pressure-20261226-02",
+    "recorded_at": "2026-12-26T20:27:27Z"
+  },
+  "signature": {
+    "payload": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261226-01/approval.json",
+    "payload_sha256": "41ab48a61c8fc8edf1bdfb9d69016de791dfa0c72976e2220cb0ab33cda32ec6",
+    "signature": "docs/casper/cbc-evidence/runs/casper-replay-pressure-acceptance-20261226-01/approval.json.sig",
+    "signature_sha256": "3513cfcd165b1199a05c32106770ead6cc819ed0541c1793a010c573aa31db69",
+    "namespace": "cbc-acceptance",
+    "principal": "jltatbeach",
+    "key_fingerprint": "SHA256:x0VNUiWe2oa9bwUl6nySkpP26y/TwRZ2qMwefkVgjc8",
+    "verified": true
+  },
+  "review": {
+    "report": "docs/casper/cbc-evidence/runs/casper-replay-pressure-20261226-02/report.json",
+    "check_manifest_lines": [
+      "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa  check/exit.txt",
+      "b1029e4566684cea37d08d855b6bc97745a45483a65e89a41d0d8fb3e85dbe98  check/fixtures.txt",
+      "daa3b6903fe550e0a0bfe38f50c8028bb39883fd9acf4aaf0d743610bdaa8b07  check/identity.json",
+      "151b9e4e0e8dc98329f8ab2a8ec78f6a0f689a14ea585f5d3f6713549df40b20  check/source-after.sha256",
+      "151b9e4e0e8dc98329f8ab2a8ec78f6a0f689a14ea585f5d3f6713549df40b20  check/source-before.sha256",
+      "55b298089d6ecedfca180137cb60199da64ad23728723eaae9ddc25d2fa8289d  check/summary.json",
+      "98372daac145f389831ad567afe3b608a9eaa5bf8e90d0e204c5fcab54bba937  check/tools.txt"
+    ]
+  },
+  "metadata_only_change": {
+    "path": "docs/claims/casper-soak-replay-pressure.md",
+    "before": "1953c5b6db317d1bed35ca1b05ea394737655fc373a41eb729d48930a25f13cc",
+    "after": "84e98ab83e3b8690a8c890d813410bf7382dfd1dd5986006e48fb2e166cf4178",
+    "description": "Record the signed binding acceptance and its limits. The harness and its contract are unchanged."
+  },
+  "tiers": {
+    "refutation": "controlled-fixtures-pass",
+    "construction": "not-applicable",
+    "binding": "passed"
+  },
+  "soak": "pending",
+  "node_execution": false,
+  "live_measurements": false,
+  "waiver": null
+}

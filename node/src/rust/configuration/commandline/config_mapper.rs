@@ -1038,6 +1038,7 @@ mod tests {
                 v6_fallback_distance: casper::rust::casper_conf::default_v6_fallback_distance(),
             },
             metrics: crate::rust::configuration::model::Metrics {
+                comm_throughput: false,
                 prometheus: false,
                 influxdb: false,
                 influxdb_udp: false,

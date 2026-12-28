@@ -57,6 +57,30 @@ jq -e '
   .cpu_peak_core_grid_pct == {"validator1": {"0": 80, "1": 70}, "bootstrap": {"all": 12}}
 ' "$PERCORE/summary.json" >/dev/null
 
+COMM="$TMP/comm"
+mkdir -p "$COMM/iteration-00001-docker" "$COMM/iteration-00002-subprocess"
+cat >"$COMM/iteration-00001-docker/metrics.json" <<'JSON'
+{"iteration":1,"comm_samples":[
+  {"node":"boot","wall_s":4,"cpu_s":0,"execution":{},"replay":{"1":2}},
+  {"node":"validator1","wall_s":2,"cpu_s":1,"execution":{"0":5},"replay":{"0":4}},
+  {"node":"validator1","wall_s":3,"cpu_s":2,"execution":{"0":3,"2":2},"replay":{}}
+]}
+JSON
+cat >"$COMM/iteration-00002-subprocess/metrics.json" <<'JSON'
+{"iteration":2,"comm_samples":[
+  {"node":"validator1","wall_s":15,"cpu_s":7,"execution":{"2":50},"replay":{"0":1}}
+]}
+JSON
+write_summary "$COMM" 2 0
+jq -e '
+  .comm_throughput as $c
+  | $c.validator1.execution == {events:60, per_cpu:{"0":8,"2":52}, events_per_second:3, events_per_cpu_second:6}
+    and $c.validator1.replay.events == 5
+    and $c.boot.replay.events_per_cpu_second == null
+    and $c.boot.replay.events_per_second == 0.5
+    and $c.boot.execution.events == 0
+' "$COMM/summary.json" >/dev/null
+
 EMPTY="$TMP/empty"
 mkdir -p "$EMPTY"
 write_summary "$EMPTY" 0 0 invalid
@@ -65,6 +89,7 @@ jq -e '
   and .rss_peak_mb == null
   and .cpu_peak_pct == null
   and .cpu_peak_core_grid_pct == null
+  and .comm_throughput == null
   and .shard_up_seconds == 0
   and .tracked_metrics == {}
   and .iteration_metrics == []
