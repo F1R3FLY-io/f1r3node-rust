@@ -492,6 +492,106 @@ async fn the_lfb_follows_the_attested_canonical_roots_below_the_order_floor() {
     }
 }
 
+#[tokio::test]
+async fn an_unreadable_ancestor_refuses_the_state_floor_and_the_order_still_advances() {
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+    use crate::helper::test_node::{ShardOverrides, V6TestConfig};
+
+    let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        v6: Some(V6TestConfig::default()),
+        finalization_rate: Some(0),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let height = |node: &TestNode, hash: &BlockHash| {
+        node.block_dag_storage
+            .get_representation()
+            .unwrap()
+            .block_number(hash)
+            .unwrap()
+            .expect("a block in the DAG")
+    };
+
+    let mut state = None;
+    for round in 0..60 {
+        let extra = vec![deploys.deploy(&format!(r#"@"held"!({})"#, round), round % 2)];
+        propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        for node in &nodes[1..] {
+            node.casper.finalize().await.expect("finalizer cycle");
+        }
+        wake_until(&nodes, 5, |_| false).await;
+        let order = nodes[0].block_dag_storage.order_floor().unwrap();
+        let peer_order = nodes[1].block_dag_storage.order_floor().unwrap();
+        let lfb = nodes[0]
+            .block_dag_storage
+            .get_representation()
+            .unwrap()
+            .last_finalized_block();
+        if let Some(candidate) = engine(&nodes[0]).state_floor().await.unwrap() {
+            if height(&nodes[0], &candidate) >= height(&nodes[0], &lfb) + 2
+                && height(&nodes[1], &peer_order) > height(&nodes[0], &order)
+            {
+                state = Some(candidate);
+                break;
+            }
+        }
+        nodes[0].casper.finalize().await.expect("finalizer cycle");
+    }
+    let state = state.expect("node 0 never had a state floor candidate two blocks above its LFB");
+
+    let node = &nodes[0];
+    let dag = node.block_dag_storage.get_representation().unwrap();
+    let lfb_before = dag.last_finalized_block();
+    let order_before = node.block_dag_storage.order_floor().unwrap();
+    let ancestor = dag.lookup_unsafe(&state).unwrap().parents[0].clone();
+    assert!(
+        !dag.is_finalized(&ancestor).unwrap(),
+        "fixture: the candidate finalizes its main parent"
+    );
+    node.block_dag_storage
+        .remove_block_metadata_row_for_tests(&ancestor)
+        .expect("remove metadata row");
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    {
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        node.casper.finalize().await.expect("finalizer cycle");
+    }
+
+    let dag = node.block_dag_storage.get_representation().unwrap();
+    assert_eq!(
+        dag.last_finalized_block(),
+        lfb_before,
+        "the state floor stays put"
+    );
+    let order_after = node.block_dag_storage.order_floor().unwrap();
+    assert!(
+        height(node, &order_after) > height(node, &order_before),
+        "the order floor advances past the held candidate"
+    );
+    let mut state_changed = 0;
+    for (key, (_, _, value)) in snapshotter.snapshot().into_hashmap() {
+        let refusal = key.key().name()
+            == casper::rust::metrics_constants::COMMIT_LFB_REFUSALS_METRIC
+            && key
+                .key()
+                .labels()
+                .any(|label| label.key() == "kind" && label.value() == "state_changed");
+        if let (true, DebugValue::Counter(count)) = (refusal, value) {
+            state_changed += count;
+        }
+    }
+    assert!(
+        state_changed >= 1,
+        "the refusal is counted as state_changed"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn protocol_7_exposes_attested_data_continuations_and_a_completed_verdict() {
     let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;

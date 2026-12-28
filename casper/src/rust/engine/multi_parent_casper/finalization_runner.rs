@@ -761,7 +761,7 @@ async fn commit_state_floor(
     let order = ctx.block_dag_storage.order_floor()?;
     let outcome = ctx
         .block_dag_storage
-        .commit_lfb(state.clone(), ft_value, |dag_now| {
+        .commit_lfb(state.clone(), ft_value, |dag_now, finalizing| {
             let lfb = dag_now.last_finalized_block();
             let on_chain = |lower: &BlockHash, upper: &BlockHash| {
                 dag_now.is_in_main_chain(lower, upper).unwrap_or(false)
@@ -776,6 +776,7 @@ async fn commit_state_floor(
                 dag_now,
                 &ctx.block_store,
                 &state,
+                finalizing,
                 ctx.effective_anchor.load(Ordering::Acquire),
             )
         })
@@ -793,8 +794,31 @@ async fn commit_state_floor(
                 "kind" => refusal.kind()
             )
             .increment(1);
+            warn_if_body_not_held(&refusal, &state);
             Ok(false)
         }
+    }
+}
+
+fn warn_if_body_not_held(
+    refusal: &block_storage::rust::dag::finalization_commit::CommitRefusal,
+    candidate: &BlockHash,
+) {
+    use block_storage::rust::dag::finalization_commit::CommitRefusal;
+    if let CommitRefusal::BodyNotHeld {
+        block,
+        height,
+        anchor,
+    } = refusal
+    {
+        tracing::warn!(
+            target: "f1r3fly.finalizer",
+            block = %PrettyPrinter::build_string_bytes(block),
+            height,
+            anchor,
+            candidate = %PrettyPrinter::build_string_bytes(candidate),
+            "commit refused: a finalized block above the effective anchor has no body in the block store"
+        );
     }
 }
 
@@ -937,7 +961,7 @@ async fn adopt(
             })
     } else {
         ctx.block_dag_storage
-            .commit_lfb(new_lfb.hash.clone(), ft_value, |dag_now| {
+            .commit_lfb(new_lfb.hash.clone(), ft_value, |dag_now, finalizing| {
                 validate_commit(
                     dag_now,
                     &ctx.block_store,
@@ -952,6 +976,7 @@ async fn adopt(
                         dag_now,
                         &ctx.block_store,
                         &new_lfb.hash,
+                        finalizing,
                         ctx.effective_anchor.load(Ordering::Acquire),
                     )
                 })
@@ -976,6 +1001,7 @@ async fn adopt(
                     detail,
                     "commit refused: A-LIN violation"
                 ),
+                CommitRefusal::BodyNotHeld { .. } => warn_if_body_not_held(&refusal, &new_lfb.hash),
                 other => tracing::info!(
                     target: "f1r3fly.finalizer",
                     refusal = ?other,
@@ -1020,18 +1046,15 @@ fn require_bodies_above_anchor(
     dag_now: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
     block_store: &KeyValueBlockStore,
     candidate: &BlockHash,
+    finalizing: Result<&std::collections::HashSet<BlockHash>, &KvStoreError>,
     effective_anchor: i64,
 ) -> Result<(), block_storage::rust::dag::finalization_commit::CommitRefusal> {
     use block_storage::rust::dag::finalization_commit::CommitRefusal;
-    let finalizing = dag_now
-        .held_ancestors(candidate.clone(), |hash| {
-            dag_now.is_finalized(hash).map(|value| !value)
-        })
-        .map_err(|error| {
-            CommitRefusal::StateChanged(format!(
-                "cannot list the blocks the commit finalizes: {error}"
-            ))
-        })?;
+    let finalizing = finalizing.map_err(|error| {
+        CommitRefusal::StateChanged(format!(
+            "cannot list the blocks the commit finalizes: {error}"
+        ))
+    })?;
     for hash in std::iter::once(candidate).chain(finalizing.iter()) {
         let number = dag_now.block_number_unsafe(hash).map_err(|error| {
             CommitRefusal::StateChanged(format!("cannot read a finalized block height: {error}"))
@@ -1043,10 +1066,11 @@ fn require_bodies_above_anchor(
             CommitRefusal::StateChanged(format!("cannot read the block store: {error}"))
         })?;
         if !held {
-            return Err(CommitRefusal::StateChanged(format!(
-                "block {} at {number} is above the effective anchor {effective_anchor} and its body is not held",
-                PrettyPrinter::build_string_bytes(hash)
-            )));
+            return Err(CommitRefusal::BodyNotHeld {
+                block: hash.clone(),
+                height: number,
+                anchor: effective_anchor,
+            });
         }
     }
     Ok(())
