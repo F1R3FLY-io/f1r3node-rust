@@ -18,7 +18,7 @@
     "kind": "rust-binding-tests",
     "ref": "docs/cbc-evidence/persistent-nondeterministic-recording.md"
   },
-  "verified_at": "2026-12-24T00:30:00Z",
+  "verified_at": "2026-12-28T23:00:00Z",
   "tiers": {
     "refutation": "pending",
     "construction": "pending",
@@ -26,7 +26,7 @@
   },
   "claim_id": "PERSISTENT-NONDET-RECORDING",
   "schema": "cbc-claim/v1",
-  "verification_id": "8dd7e283-733d-4e02-9513-aca525b50652",
+  "verification_id": "ce51e684-c057-45e1-86e0-86b07cb3c24a",
   "inputs": {
     "artifact": "rholang/src/rust/interpreter/reduce.rs",
     "source_sha256": "4c6a28e5d54b837630c0aade25ec40c2a1caffe48cdd9a1256351bb018e96e5c",
@@ -36,7 +36,7 @@
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/persistent-nondeterministic-recording.md": "120e7e41a023672a08968df8cc4b674893da478f83eddad7ef99eabdff19559d"
+    "docs/cbc-evidence/persistent-nondeterministic-recording.md": "0451d83b1d1ebc1da6a18b136aca04ea4fb40190e1ae2d6a62ad54e6001a72b8"
   }
 }
 ```

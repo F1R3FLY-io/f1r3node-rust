@@ -412,25 +412,25 @@ async fn replay_tts_service_error_consistent() {
 }
 
 // =====================================================
-// Repeated calls with one datum
-// Each call answers differently, so replay must give every call the output
-// play recorded for that call. The calls run in parallel and the loops end at
-// out-of-phlo, where scheduling decides which call is cut short, so each case
-// runs several times.
+// Persistent send
+// A persistent send is issued again after each call with the same datum, so
+// every call shares one produce hash. Each call answers differently, and
+// replay must give every call the output play recorded for it. Which call
+// the out-of-phlo cuts short depends on scheduling, so the case runs
+// several times.
 // =====================================================
 
-const REPEATED_CALL_RUNS: usize = 20;
-
-async fn replay_repeated_gpt4_calls(term: &str, phlo: i64, test_name: &str, expect_error: bool) {
-    for _ in 0..REPEATED_CALL_RUNS {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn replay_a_persistent_gpt4_send_until_out_of_phlo_is_consistent() {
+    for _ in 0..20 {
         let calls = Arc::new(AtomicUsize::new(0));
         let external_services = create_test_external_services(
             OpenAIMockConfig::numbered_completions("completion ", calls.clone()),
         );
 
         let (play, replay) = evaluate_and_replay_counting(
-            term,
-            Cost::create(phlo, "test".to_string()),
+            r#"new output, gpt4(`rho:ai:gpt4`) in { gpt4!!("abc", *output) }"#,
+            Cost::create(200_000, "test".to_string()),
             external_services,
             Some(&calls),
         )
@@ -438,45 +438,8 @@ async fn replay_repeated_gpt4_calls(term: &str, phlo: i64, test_name: &str, expe
 
         assert!(
             calls.load(Ordering::SeqCst) > 1,
-            "{test_name}: the service must answer more than once"
+            "the service must answer more than once"
         );
-        assert_replay_consistency(&play, &replay, test_name, expect_error);
+        assert_replay_consistency(&play, &replay, "persistent send", true);
     }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn replay_parallel_gpt4_calls_with_one_datum_is_consistent() {
-    replay_repeated_gpt4_calls(
-        r#"new output, gpt4(`rho:ai:gpt4`) in {
-            gpt4!("abc", *output) | gpt4!("abc", *output) | gpt4!("abc", *output)
-        }"#,
-        i64::MAX,
-        "parallel calls",
-        false,
-    )
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn replay_a_loop_of_gpt4_calls_until_out_of_phlo_is_consistent() {
-    replay_repeated_gpt4_calls(
-        r#"new output, gpt4(`rho:ai:gpt4`), loop in {
-            contract loop(@n) = { gpt4!("abc", *output) | loop!(n + 1) } | loop!(0)
-        }"#,
-        200_000,
-        "loop of calls",
-        true,
-    )
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn replay_a_persistent_gpt4_send_until_out_of_phlo_is_consistent() {
-    replay_repeated_gpt4_calls(
-        r#"new output, gpt4(`rho:ai:gpt4`) in { gpt4!!("abc", *output) }"#,
-        200_000,
-        "persistent send",
-        true,
-    )
-    .await;
 }

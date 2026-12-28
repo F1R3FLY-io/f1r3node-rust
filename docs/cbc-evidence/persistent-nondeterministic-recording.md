@@ -8,7 +8,7 @@ These Rust regressions provide binding evidence for the [claim](../claims/persis
 
 ## Completed verification
 
-- `cargo test -p rholang --release --test mod -- accounting::non_deterministic_processes_spec`: 16 passed.
+- `cargo test -p rholang --release --test mod -- accounting::non_deterministic_processes_spec`: 14 passed.
 - `cargo test -p casper --release --test mod -- a_persistent_send_to_a_non_deterministic_process_replays_identically terms_whose_persistent_sends_and_receives_are_issued_again_replay_identically`: 2 passed.
 - `cargo test -p rspace_plus_plus --release`: all passed.
 - `cargo test -p rholang --release --test mod`: 442 passed. This includes `cost_should_be_repeatable_when_generated`.
@@ -18,14 +18,13 @@ These Rust regressions provide binding evidence for the [claim](../claims/persis
 | Regression | Assertion |
 | --- | --- |
 | `replay_a_persistent_gpt4_send_until_out_of_phlo_is_consistent` | A persistent send to a mock GPT-4 that answers each call differently replays with play's cost and failure status. Replay calls the service zero times. The case runs 20 times. |
-| `replay_a_loop_of_gpt4_calls_until_out_of_phlo_is_consistent` | A contract loop of linear calls gives the same result. |
-| `replay_parallel_gpt4_calls_with_one_datum_is_consistent` | Three parallel calls with one datum reach play's post-state and consume every recorded COMM. |
 | `a_persistent_send_to_a_non_deterministic_process_replays_identically` | `replay_compute_state` of the deploy returns the post-state of `compute_state`, ten times. |
 | `a_linear_produce_matches_a_comm_only_at_its_recorded_count` | The replay matcher still counts only linear produces. |
 
 ## Falsification
 
-- On the base source, the persistent-send regressions fail with `SearchMismatch("the log names datum … which replay never sent …")`. The casper regression fails with `ReplayFailure(SearchMismatch)`. The other regressions pass.
+- On the base source, `replay_a_persistent_gpt4_send_until_out_of_phlo_is_consistent` fails with `SearchMismatch("the log names datum … which replay never sent …")`, and `a_persistent_send_to_a_non_deterministic_process_replays_identically` fails with `ReplayFailure(SearchMismatch)`. Repeated linear calls do not fail on the base source: each send carries its own random state, so each call has its own produce hash. Only the reissue of a persistent send repeats a hash.
+- If the linear branch of `continue_produce_process` stops recording outcomes, the existing single-call replay regressions for GPT-4, DALL-E and text-to-audio fail.
 - If replay reads the outcome from the matched COMM in `replay_data` instead of the removed index entry, the persistent-send regression fails with `SearchMismatch`. `replay_data` keeps equal COMMs as one entry with a count.
 - If persistent produces are counted, `cost_should_be_repeatable_when_generated` fails on `for (_ <<- @3) { 0 } | for (_ <- @3) { 0 } | @0!!(0) | @3!!(0)` with an unused COMM. A persistent produce is reissued only when it fires from the send side, so its count depends on scheduling.
 - In 80 runs each of the persistent send and the linear loop at 50,000 and 200,000 phlo, cost and failure status agree every time. These are the properties that casper compares.
@@ -52,5 +51,5 @@ The named claim is recorded for `reduce.rs` and `replay_rspace.rs`. The ledgers 
 | `rspace++/src/rspace/rspace/ops_produce.rs` | `23051c530d1d07fd7cf8ae1bd41338a6652af5f3572c6bc02232ddc929364662` |
 | `rspace++/src/rspace/rspace/trace_log.rs` | `d80cbfcadac88d4208308ff9dc0465fbbe664297d2be5a600b29cc6790c86179` |
 | `rspace++/src/rspace/rspace_interface.rs` | `afab2f40c58d0d573e8769c629472faa3dc573dde4740d956f829fc812f4f7ef` |
-| `rholang/tests/accounting/non_deterministic_processes_spec.rs` | `8d4c1bf196fc8d487f16610e20194a80b34ea8f782a7a31bcedbc68bc93f9bc3` |
-| `casper/tests/util/rholang/runtime_manager_test.rs` | `95f61012aedc4afd89c26812ce7acff99d788a29136cef17bc45514287af1058` |
+| `rholang/tests/accounting/non_deterministic_processes_spec.rs` | `9f5302c2f0c52343d9b94d57b0f909b733ffb1c351d1d6987cc322a0fc22a56e` |
+| `casper/tests/util/rholang/runtime_manager_test.rs` | `9f332194904f1a1283a0fb22c878107b415f4c4e7d81529f88cc57d4bd881d9e` |
