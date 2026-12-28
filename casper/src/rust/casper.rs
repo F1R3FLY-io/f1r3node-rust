@@ -538,6 +538,7 @@ pub async fn hash_set_casper(
         event_publisher: finalization.event_publisher.clone(),
         runtime_manager: finalization.runtime_manager.clone(),
         estimator,
+        main_chain_tips: Default::default(),
         block_store: finalization.block_store.clone(),
         block_dag_storage: finalization.block_dag_storage.clone(),
         deploy_storage: finalization.deploy_storage.clone(),

@@ -1,56 +1,40 @@
 # CbC Evidence: .github/scripts/ca-soak-dispatch.sh
 
-- **Status:** discharged
-- **Adapter:** embedded
-- **Commit:** 3897437e3db927485830549fc38024a4d3460972
-- **Verified:** 2026-11-14T17:59:11Z
 
-Claim:
-
-> docs/claims/soak-release-gates.md
+## Claim CLAIM-SOAK-RELEASE-GATE-001
 
 ```json
 {
   "artifact": {
     "path": ".github/scripts/ca-soak-dispatch.sh",
-    "id": "github-scripts-ca-soak-dispatch-sh",
-    "commit": "3897437e3db927485830549fc38024a4d3460972",
-    "sha256": "68e8ae11a78955dc58d6079fc6d353e55d9d219e6c4bdbe13b25863ec129f3de",
+    "commit": "431874d318b1290e3ef37366f656e10324568924",
     "commit_is_base": true,
     "working_tree": true
   },
   "claim": "docs/claims/soak-release-gates.md",
-  "claim_ids": [
-    "CLAIM-SOAK-GATE-001"
-  ],
-  "adapter": "embedded",
+  "adapter": "bounded-script-tests",
   "status": "discharged",
   "scope": "optional-item-and-release-soak-controls",
   "evidence": {
     "kind": "bounded-script-tests",
-    "ref": "docs/cbc-evidence/formal/ca-canary-merge-policy-20261114T175911Z.json",
-    "sha256": "2bb50561610e343a458c0a7e64ca513ca210f3f1e5ea8dbea7dc099dfe15451e",
-    "counterexample": null
-  },
-  "tiers": {
-    "refutation": "bounded-safety-pass",
-    "construction": "not-applicable",
-    "binding": "passed"
+    "ref": "docs/cbc-evidence/formal/soak-release-gate-20261225-431874d318.json"
   },
   "soak": "pending",
   "waiver": null,
-  "verified_at": "2026-11-14T17:59:11Z",
-  "verification_id": "29c3deb5-f76d-4fb7-a4ec-2de00ce473bb",
+  "verified_at": "2026-12-25T19:25:50Z",
+  "claim_id": "CLAIM-SOAK-RELEASE-GATE-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "a508745d-6d34-45dd-96d9-01220a90de66",
   "inputs": {
     "artifact": ".github/scripts/ca-soak-dispatch.sh",
     "source_sha256": "68e8ae11a78955dc58d6079fc6d353e55d9d219e6c4bdbe13b25863ec129f3de",
     "claim": {
       "path": "docs/claims/soak-release-gates.md",
-      "sha256": "ecbec65a1cbb4482e80d8fc7dfa6c0f0e35a71ea7f52bfe4a15c4105c9fe6ff0"
+      "sha256": "59be6487f98a3787bc7c7c4c256026d094f48c93bdbb1862990db46ecbbb3ec1"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/formal/ca-canary-merge-policy-20261114T175911Z.json": "2bb50561610e343a458c0a7e64ca513ca210f3f1e5ea8dbea7dc099dfe15451e"
+    "docs/cbc-evidence/formal/soak-release-gate-20261225-431874d318.json": "2dca60f71d7a2abb727f4f66f0c1cc12904b8f54f8042948bcce47f3a2ea58f0"
   }
 }
 ```

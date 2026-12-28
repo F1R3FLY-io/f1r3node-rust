@@ -18,12 +18,56 @@ ruby -ryaml -e '
   File.write(ARGV[3], finalizer)
   File.write(ARGV[5], status)
   jobs = doc.fetch("jobs")
+  capacity = jobs.fetch("soak").fetch("steps").find { |item| item["id"] == "capacity" }
+  File.write(ARGV[7], capacity.fetch("run"))
   verdict = jobs.fetch("soak").fetch("steps").find { |item| item["id"] == "verdict" }
   File.write(ARGV[6], verdict.fetch("run").sub("/tmp/merge-recovery-soak/report/", "./"))
   puts %w[retry_within_window capture_diagnostics].map { |job| jobs.fetch(job).fetch("if") }.join(", ")
 ' "$ROOT/.github/workflows/merge-recovery-soak.yml" "$TMP/gate.sh" \
   "$TMP/pending.sh" "$TMP/finalizer.sh" \
-  "$ROOT/.github/workflows/soak-preflight-status.yml" "$TMP/status.sh" "$TMP/verdict.sh" >"$TMP/recovery.if"
+  "$ROOT/.github/workflows/soak-preflight-status.yml" "$TMP/status.sh" "$TMP/verdict.sh" "$TMP/capacity.sh" >"$TMP/recovery.if"
+
+(
+	cd "$TMP"
+	mkdir -p system-integration bin
+	printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$@"' 'exit 42' >bin/poetry
+	chmod +x bin/poetry
+	export BUDGET_SECONDS=216000 CAPACITY_OUT="$TMP/capacity.jsonl" GITHUB_OUTPUT="$TMP/capacity.out"
+	export SOAK_RSS_CEILING_MB=41001 SOAK_HOST_FREE_FLOOR_MB=8102
+	status=0
+	PATH="$TMP/bin:$PATH" bash -euo pipefail capacity.sh >capacity.args || status=$?
+	test "$status" -eq 42
+	grep -Fxq -- '--rss-ceiling-mb=41001' capacity.args
+	grep -Fxq -- '--host-free-floor-mb=8102' capacity.args
+)
+
+(
+	cd "$TMP"
+	ruby -ryaml -e '
+	  step = YAML.load_file(ARGV[0]).dig("runs", "steps").find { |s| s["name"].start_with?("Soak (") }
+	  puts step.fetch("run")
+	' "$ROOT/.github/actions/soak-segment/action.yml" >segment.sh
+	mkdir -p ci-control/scripts harness/conf
+	printf '%s\n' '#!/usr/bin/env bash' 'echo "${F1R3FLY_PROTOCOL_VERSION:-1} $SOAK_COMM_THROUGHPUT"' >ci-control/scripts/run-merge-recovery-soak.sh
+	chmod +x ci-control/scripts/run-merge-recovery-soak.sh
+	export SYSTEM_INTEGRATION_DIR="$TMP/harness" F1R3FLY_NODE_DEFAULTS_CONF="$TMP/defaults.conf"
+	unset F1R3FLY_PROTOCOL_VERSION
+	for file in harness/conf/{rust,standalone-dev}.conf; do
+		printf '  protocol-version = 1\n' >"$file"
+	done
+	printf '# protocol-version = 7\n' >defaults.conf
+	export SOAK_COMM_THROUGHPUT=0
+	test "$(bash -euo pipefail segment.sh)" = '1 0'
+	! grep -q 'comm-throughput' harness/conf/rust.conf || exit 1
+	printf '  protocol-version = 7\n' >defaults.conf
+	test "$(bash -euo pipefail segment.sh)" = '7 1'
+	SOAK_COMM_THROUGHPUT=1
+	test "$(bash -euo pipefail segment.sh)" = '7 1'
+	test "$(grep -c '^metrics.comm-throughput = true$' harness/conf/rust.conf)" = 1
+	for file in harness/conf/{rust,standalone-dev}.conf; do
+		grep -q 'protocol-version = 7$' "$file"
+	done
+)
 
 for failures in '[]' '["capacity escalation failed"]' 'null'; do
 	printf '{"verdict":"incomplete","failures":%s}\n' "$failures" >"$TMP/verdict.json"

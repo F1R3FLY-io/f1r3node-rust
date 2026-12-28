@@ -11,6 +11,8 @@ Claim:
 
 ```json
 {
+  "claim_id": "PR1429-SYSTEM-DEPLOY-MISSING-REPLY",
+  "schema": "cbc-claim/v1",
   "artifact": {
     "path": "casper/src/rust/blocks/proposer/block_creator.rs",
     "commit": "8a9384e61028596316f54b68418319c52e793ce2"
@@ -34,6 +36,40 @@ Claim:
   },
   "evidence_files": {
     "docs/cbc-evidence/system-deploy-missing-reply.md": "53dcf383938cac0dba504104953f441f11d87f3df5869baab0589ea001377317"
+  }
+}
+```
+
+
+## Claim RETRY-FRONTIER-DEDUPLICATION
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/blocks/proposer/block_creator.rs",
+    "commit": "3615fcc8901246065f77cc01d63c014a88ca33f3"
+  },
+  "claim": "In the retry frontier regressions, the proposer skips invalid targets and locally held blocks whose sender differs from the validator in the justification. It checks ancestry once per distinct remaining hash per parent, in order of first eligible occurrence, until a target is uncovered or a check fails. A missing target still raises an error when reached.",
+  "adapter": "rust-regression",
+  "status": "discharged",
+  "evidence": {
+    "kind": "rust-binding-tests",
+    "ref": "docs/cbc-evidence/retry-frontier-deduplication.md"
+  },
+  "verified_at": "2026-12-24T10:25:30Z",
+  "claim_id": "RETRY-FRONTIER-DEDUPLICATION",
+  "schema": "cbc-claim/v1",
+  "verification_id": "88e36a57-f7f4-45c6-9bc8-d4a66e72ae86",
+  "inputs": {
+    "artifact": "casper/src/rust/blocks/proposer/block_creator.rs",
+    "source_sha256": "14abb56ed8402fc56a2b890177fa636566de012725dfef95d9fbf0946cc74ca4",
+    "claim": {
+      "path": "docs/claims/retry-frontier-deduplication.md",
+      "sha256": "d227ba9b4c4b95d3e90f5860a7197a26d242b7fbe7a432c2482b9522c2906cca"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/retry-frontier-deduplication.md": "82713ec9e16fb7d3f85bb1027aefcad33545917848bdc7e4160aad95753b3598"
   }
 }
 ```

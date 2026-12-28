@@ -331,6 +331,8 @@ impl From<TlsConf> for comm::rust::transport::tls_conf::TlsConf {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Metrics {
     pub prometheus: bool,
+    #[serde(rename = "comm-throughput", default)]
+    pub comm_throughput: bool,
     pub influxdb: bool,
     #[serde(rename = "influxdb-udp")]
     pub influxdb_udp: bool,
