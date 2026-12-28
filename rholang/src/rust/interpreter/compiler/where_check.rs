@@ -9,9 +9,8 @@ use super::theory_check::{self, TermVariable};
 use crate::rust::interpreter::errors::InterpreterError;
 use crate::rust::interpreter::f1r3lang_ground::FormulaKind;
 use crate::rust::interpreter::f1r3lang_oslf::{
-    lower_where, reaching_back, BoundVariable, Span, MIXED_GUARD, SurfaceCondition, SurfaceMatches,
-    SurfacePiece,
-    SurfaceTemplate, WhereTheory,
+    lower_where, reaching_back, BoundVariable, Span, SurfaceCondition, SurfaceMatches,
+    SurfacePiece, SurfaceTemplate, WhereTheory, MIXED_GUARD,
 };
 
 const NO_TYPE: &str = "";
@@ -20,9 +19,7 @@ thread_local! {
     static LOWERED: RefCell<Option<(usize, Par)>> = const { RefCell::new(None) };
 }
 
-fn address(proc: &AnnProc<'_>) -> usize {
-    std::ptr::from_ref(proc.proc) as usize
-}
+fn address(proc: &AnnProc<'_>) -> usize { std::ptr::from_ref(proc.proc) as usize }
 
 pub fn with_lowered<R>(condition: &AnnProc<'_>, lowered: Par, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<Option<(usize, Par)>>);
@@ -39,9 +36,7 @@ pub fn with_lowered<R>(condition: &AnnProc<'_>, lowered: Par, f: impl FnOnce() -
     f()
 }
 
-pub(super) fn a_condition_is_lowered() -> bool {
-    LOWERED.with(|cell| cell.borrow().is_some())
-}
+pub(super) fn a_condition_is_lowered() -> bool { LOWERED.with(|cell| cell.borrow().is_some()) }
 
 pub fn lowered_for(proc: &AnnProc<'_>) -> Option<Par> {
     LOWERED.with(|cell| match cell.borrow().as_ref() {
@@ -394,12 +389,7 @@ pub fn where_guard<'a>(
     let at_the_top = matches!(guard.proc, Proc::Modality(_))
         || subject_of(guard).is_some_and(|name| variables.iter().any(|v| v.name == name));
     if !at_the_top {
-        return refused(
-            &in_question,
-            NO_TYPE,
-            MIXED_GUARD.to_string(),
-            guard.span,
-        );
+        return refused(&in_question, NO_TYPE, MIXED_GUARD.to_string(), guard.span);
     }
     let matches = where_condition(parser, guard).map_err(|error| {
         theory_check::error(

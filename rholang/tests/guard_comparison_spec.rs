@@ -35,25 +35,19 @@ const ALICE: [u8; 65] = [4; 65];
 struct Limit(AtomicU64);
 
 impl Funding for Limit {
-    fn gates(&self, _record: &SealRecord) -> bool {
-        true
-    }
+    fn gates(&self, _record: &SealRecord) -> bool { true }
 
     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
         match wallet {
-            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
-            _ => 1_000_000_000,
+            WalletOwner::Unforgeable(_) => RevAmount::from(self.0.load(Ordering::Relaxed)),
+            _ => RevAmount::from_u64(1_000_000_000),
         }
     }
 }
 
-fn limit(phlo: u64) -> Arc<Limit> {
-    Arc::new(Limit(AtomicU64::new(phlo)))
-}
+fn limit(phlo: u64) -> Arc<Limit> { Arc::new(Limit(AtomicU64::new(phlo))) }
 
-fn phlo() -> Cost {
-    Cost::create(100_000_000, "where end to end".to_string())
-}
+fn phlo() -> Cost { Cost::create(100_000_000, "where end to end".to_string()) }
 
 type Space = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 
@@ -266,9 +260,7 @@ impl Pair {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
+fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
 
 const FIRED: &str = "guard-fired";
 const INSTALL_SEED: u8 = 1;
@@ -321,7 +313,10 @@ const COMPARATORS: [(&str, [bool; 3]); 6] = [
 async fn ordered(sort: &str, carrier: &str, low: &str, high: &str) -> Vec<i64> {
     let mut charges = Vec::new();
     for (comparator, expected) in COMPARATORS {
-        for ((bound, other), holds) in [(low, high), (low, low), (high, low)].into_iter().zip(expected) {
+        for ((bound, other), holds) in [(low, high), (low, low), (high, low)]
+            .into_iter()
+            .zip(expected)
+        {
             let guard = format!("a {comparator} {other}");
             let tried = tried(sort, carrier, bound, &guard).await;
             let case = format!("{sort}: {bound} {comparator} {other}");
@@ -330,7 +325,11 @@ async fn ordered(sort: &str, carrier: &str, low: &str, high: &str) -> Vec<i64> {
             assert_eq!(tried.charges.len(), 1, "{case}: {:?}", tried.charges);
             assert!(!tried.charges[0].1, "{case}: not starved");
             let negated = self::tried(sort, carrier, bound, &format!("not ({guard})")).await;
-            assert!(negated.errors.is_empty(), "{case}, negated: {:?}", negated.errors);
+            assert!(
+                negated.errors.is_empty(),
+                "{case}, negated: {:?}",
+                negated.errors
+            );
             assert_eq!(negated.fired, usize::from(!holds), "{case}, negated");
             charges.push(tried.charges[0].0);
         }
@@ -368,7 +367,10 @@ const EQUALITY_FLOAT32: [i64; 6] = [35, 35, 35, 35, 35, 35];
 
 fn one_charge_for_each_of(charges: &[i64], order: i64, equality: [i64; 6]) {
     assert_eq!(charges.len(), 18);
-    assert!(charges[..12].iter().all(|charge| *charge == order), "{charges:?}");
+    assert!(
+        charges[..12].iter().all(|charge| *charge == order),
+        "{charges:?}"
+    );
     assert_eq!(charges[12..], equality, "{charges:?}");
 }
 
@@ -450,11 +452,13 @@ async fn a_guard_orders_float32() {
     one_charge_for_each_of(&charges, ORDER_FLOAT32, EQUALITY_FLOAT32);
 }
 
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_scales_of_a_fixed_point_are_not_ordered_and_the_comparison_is_charged() {
     for comparator in ["<", "<=", ">", ">="] {
-        for guard in [format!("a {comparator} 1.5p1"), format!("not (a {comparator} 1.5p1)")] {
+        for guard in [
+            format!("a {comparator} 1.5p1"),
+            format!("not (a {comparator} 1.5p1)"),
+        ] {
             let tried = tried("FixedPoint", "Fixed", "1.25p2", &guard).await;
             assert!(tried.errors.is_empty(), "{guard}: {:?}", tried.errors);
             assert_eq!(tried.fired, 0, "{guard}");
@@ -499,9 +503,17 @@ async fn two_kinds_are_not_ordered_and_no_comparison_is_charged() {
     ] {
         for guard in ["a < b", "not (a < b)"] {
             let tried = two_bound(left, right, guard).await;
-            assert!(tried.errors.is_empty(), "{left}, {right}, {guard}: {:?}", tried.errors);
+            assert!(
+                tried.errors.is_empty(),
+                "{left}, {right}, {guard}: {:?}",
+                tried.errors
+            );
             assert_eq!(tried.fired, 0, "{left}, {right}, {guard}");
-            assert_eq!(tried.charges, vec![(TWO_VARIABLES, false)], "{left}, {right}, {guard}");
+            assert_eq!(
+                tried.charges,
+                vec![(TWO_VARIABLES, false)],
+                "{left}, {right}, {guard}"
+            );
         }
     }
 }
@@ -540,7 +552,10 @@ async fn in_a_case(value: &str, guard: &str) -> Decided {
 
 async fn a_case_orders(sort: &str, low: &str, high: &str) {
     for (comparator, expected) in COMPARATORS {
-        for ((bound, other), holds) in [(low, high), (low, low), (high, low)].into_iter().zip(expected) {
+        for ((bound, other), holds) in [(low, high), (low, low), (high, low)]
+            .into_iter()
+            .zip(expected)
+        {
             for (guard, holds) in [
                 (format!("a {comparator} {other}"), holds),
                 (format!("not (a {comparator} {other})"), !holds),
@@ -591,10 +606,21 @@ async fn the_guard_of_a_match_case_does_not_order_two_scales_or_two_kinds() {
         ("\"ab\"", "5"),
     ] {
         for comparator in ["<", "<=", ">", ">="] {
-            for guard in [format!("a {comparator} {other}"), format!("not (a {comparator} {other})")] {
+            for guard in [
+                format!("a {comparator} {other}"),
+                format!("not (a {comparator} {other})"),
+            ] {
                 let decided = in_a_case(value, &guard).await;
-                assert!(decided.errors.is_empty(), "{value}, {guard}: {:?}", decided.errors);
-                assert_eq!((decided.taken, decided.not_taken), (0, 1), "{value}, {guard}");
+                assert!(
+                    decided.errors.is_empty(),
+                    "{value}, {guard}: {:?}",
+                    decided.errors
+                );
+                assert_eq!(
+                    (decided.taken, decided.not_taken),
+                    (0, 1),
+                    "{value}, {guard}"
+                );
             }
         }
     }
@@ -630,7 +656,11 @@ async fn in_a_receive(pair: &mut Pair, left: &str, right: &str, guard: &str, see
         "new ch in {{ for (@a, @b <- ch where {guard}) {{ @\"{FIRED}\"!(true) }} | ch!({left}, {right}) }}"
     );
     let played = pair.attempt(&source, seed, &[]).await;
-    assert!(played.errors.is_empty(), "{left}, {right}, {guard}: {:?}", played.errors);
+    assert!(
+        played.errors.is_empty(),
+        "{left}, {right}, {guard}: {:?}",
+        played.errors
+    );
     pair.fired().await == before + 1
 }
 
@@ -638,7 +668,9 @@ async fn equality_agrees(pairs: &[(&str, &str)]) -> Vec<(String, bool)> {
     let mut verdicts = Vec::new();
     for (left, right) in pairs {
         let mut pair = Pair::new().await;
-        for (seed, (comparator, name)) in [("==", "a == b"), ("!=", "a != b")].into_iter().enumerate() {
+        for (seed, (comparator, name)) in
+            [("==", "a == b"), ("!=", "a != b")].into_iter().enumerate()
+        {
             let seed = 2 + 2 * seed as u8;
             let reducer = reduced(&mut pair, &format!("{left} {comparator} {right}"), seed).await;
             let guard = in_a_receive(&mut pair, left, right, name, seed + 1).await;
@@ -676,7 +708,11 @@ async fn equality_in_a_guard_gives_the_reducers_verdict_for_each_of_the_fifteen_
     for (low, high) in KINDS {
         let verdicts = equality_agrees(&[(low, low), (low, high), (high, low)]).await;
         let holds: Vec<bool> = verdicts.iter().map(|(_, holds)| *holds).collect();
-        assert_eq!(holds, vec![true, false, false, true, false, true], "{low}, {high}");
+        assert_eq!(
+            holds,
+            vec![true, false, false, true, false, true],
+            "{low}, {high}"
+        );
     }
 }
 
@@ -814,8 +850,17 @@ async fn operated(pair: &mut Pair, send: &str, guard: &str, seed: u8) -> Operate
         "new ch in {{ for (@a, @b, @r <- ch where {guard}) {{ @\"{FIRED}\"!(true) }} | ch!({send}) }}"
     );
     let played = pair.attempt(&source, seed, &[]).await;
-    assert!(played.errors.is_empty(), "{send}, {guard}: {:?}", played.errors);
-    assert_eq!(played.charges.len(), 1, "{send}, {guard}: {:?}", played.charges);
+    assert!(
+        played.errors.is_empty(),
+        "{send}, {guard}: {:?}",
+        played.errors
+    );
+    assert_eq!(
+        played.charges.len(),
+        1,
+        "{send}, {guard}: {:?}",
+        played.charges
+    );
     assert!(!played.charges[0].starved, "{send}, {guard}");
     Operated {
         fired: pair.fired().await == before + 1,
@@ -855,11 +900,30 @@ async fn a_guard_does_arithmetic_on_every_numeric_kind_and_gives_what_the_reduce
                 format!("{left}, {right}, {left}")
             };
             seed += 2;
-            let same = operated(&mut pair, &by_reducer, &format!("(a {operator} b) == r"), seed).await;
-            let other = operated(&mut pair, &by_reducer, &format!("(a {operator} b) != r"), seed + 1).await;
-            assert_eq!(same.fired, defined(kind, operator), "{kind}: {left} {operator} {right}");
+            let same = operated(
+                &mut pair,
+                &by_reducer,
+                &format!("(a {operator} b) == r"),
+                seed,
+            )
+            .await;
+            let other = operated(
+                &mut pair,
+                &by_reducer,
+                &format!("(a {operator} b) != r"),
+                seed + 1,
+            )
+            .await;
+            assert_eq!(
+                same.fired,
+                defined(kind, operator),
+                "{kind}: {left} {operator} {right}"
+            );
             assert!(!other.fired, "{kind}: {left} {operator} {right}, not equal");
-            assert_eq!(same.charge, other.charge, "{kind}: {left} {operator} {right}");
+            assert_eq!(
+                same.charge, other.charge,
+                "{kind}: {left} {operator} {right}"
+            );
             found[index] = same.charge;
         }
         println!("ARITHMETIC {kind}: {found:?}");
@@ -886,7 +950,12 @@ async fn an_error_in_an_operation_stops_the_whole_guard_and_what_was_done_is_cha
         ("3u8, 5u16, 0", "(a * b) == (a * b) or true", false, 22),
         ("3n, 5, 0", "(a - b) == (a - b) or true", false, 22),
         ("\"ab\", 5, 0", "(a + b) == (a + b) or true", false, 22),
-        ("9223372036854775807, 2, 0", "(a * b) > r or true", false, 31),
+        (
+            "9223372036854775807, 2, 0",
+            "(a * b) > r or true",
+            false,
+            31,
+        ),
         ("200u8, 2u8, 0", "(a * b) == (a * b) or true", false, 31),
     ] {
         let mut pair = Pair::new().await;
@@ -907,12 +976,27 @@ async fn a_guard_concatenates_lists_strings_and_byte_arrays_and_nothing_else() {
         ("[[1]], [[2]], [[1], [2]]", "(a ++ b) == r", true, 217),
         ("\"ab\", \"cd\", \"abcd\"", "(a ++ b) == r", true, 71),
         ("\"ab\", \"cd\", \"abcd\"", "(a ++ b) != r", false, 71),
-        ("\"ab\", \"cd\", \"abcdab\"", "(a ++ b ++ a) == r", true, 104),
-        ("\"ab\".hexToBytes(), \"cd\".hexToBytes(), \"abcd\".hexToBytes()", "(a ++ b) == r", true, 66),
+        (
+            "\"ab\", \"cd\", \"abcdab\"",
+            "(a ++ b ++ a) == r",
+            true,
+            104,
+        ),
+        (
+            "\"ab\".hexToBytes(), \"cd\".hexToBytes(), \"abcd\".hexToBytes()",
+            "(a ++ b) == r",
+            true,
+            66,
+        ),
         ("[1], \"cd\", 0", "(a ++ b) == (a ++ b) or true", false, 42),
         ("\"cd\", [1], 0", "(a ++ b) == (a ++ b) or true", false, 42),
         ("1, 2, 0", "(a ++ b) == (a ++ b) or true", false, 32),
-        ("(1, 2), (3, 4), 0", "(a ++ b) == (a ++ b) or true", false, 72),
+        (
+            "(1, 2), (3, 4), 0",
+            "(a ++ b) == (a ++ b) or true",
+            false,
+            72,
+        ),
     ] {
         let mut pair = Pair::new().await;
         let done = operated(&mut pair, send, guard, 2).await;
@@ -938,7 +1022,12 @@ const ON_COLLECTIONS: [(&str, &str, bool, i64); 22] = [
     ("Set(1), [1], Set()", "(a -- b) == r or true", false, 62),
     ("\"${x}\", {\"x\": 1}, \"1\"", "(a %% b) == r", true, 92),
     ("\"${x}\", {\"x\": 2}, \"1\"", "(a %% b) == r", false, 92),
-    ("\"${x}\", {\"x\": [1]}, \"1\"", "(a %% b) == r or true", false, 72),
+    (
+        "\"${x}\", {\"x\": [1]}, \"1\"",
+        "(a %% b) == r or true",
+        false,
+        72,
+    ),
     ("\"${x}\", [1], \"1\"", "(a %% b) == r or true", false, 52),
     ("[1, 2], 0, 0", "a matches [_, _]", true, 45),
     ("[1, 2, 3], 0, 0", "a matches [_, _]", false, 55),
@@ -962,7 +1051,11 @@ async fn a_case_on_three(send: &str, guard: &str) -> Decided {
         "match ({send}) {{ (a, b, r) where {guard} => {{ @\"{FIRED}\"!(true) }} _ => {{ @\"{NOT_TAKEN}\"!(true) }} }}"
     );
     let decided = decided(&mut pair, &source).await;
-    assert!(decided.errors.is_empty(), "{send}, {guard}: {:?}", decided.errors);
+    assert!(
+        decided.errors.is_empty(),
+        "{send}, {guard}: {:?}",
+        decided.errors
+    );
     decided
 }
 
@@ -977,9 +1070,17 @@ async fn the_guard_of_a_match_case_does_arithmetic_on_every_numeric_kind() {
             };
             let taken = usize::from(defined(kind, operator));
             let same = a_case_on_three(&by_reducer, &format!("(a {operator} b) == r")).await;
-            assert_eq!((same.taken, same.not_taken), (taken, 1 - taken), "{kind}: {left} {operator} {right}");
+            assert_eq!(
+                (same.taken, same.not_taken),
+                (taken, 1 - taken),
+                "{kind}: {left} {operator} {right}"
+            );
             let other = a_case_on_three(&by_reducer, &format!("(a {operator} b) != r")).await;
-            assert_eq!((other.taken, other.not_taken), (0, 1), "{kind}: {left} {operator} {right}, not equal");
+            assert_eq!(
+                (other.taken, other.not_taken),
+                (0, 1),
+                "{kind}: {left} {operator} {right}, not equal"
+            );
         }
     }
 }
@@ -1052,7 +1153,10 @@ async fn a_method_call_in_a_guard_is_refused_at_compile() {
     }
 }
 
-const BOUND_OUTSIDE: [(&str, bool); 2] = [("\"ab\".hexToBytes()", true), ("\"cd\".hexToBytes()", false)];
+const BOUND_OUTSIDE: [(&str, bool); 2] = [
+    ("\"ab\".hexToBytes()", true),
+    ("\"cd\".hexToBytes()", false),
+];
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_byte_array_bound_outside_the_receive_is_compared_in_the_guard() {
@@ -1174,8 +1278,14 @@ match "abcdef" { targetColl =>
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_receive_of_the_example_stays_when_the_equality_is_false_and_fires_on_a_later_send() {
     for (waits, later) in [
-        (THE_EXAMPLE_WAITS_ON_LISTS, r#"@"chan"!((([1], [2]), [3, 4]))"#),
-        (THE_EXAMPLE_WAITS_ON_STRINGS, r#"@"chan"!((("ab", "cd"), "ef"))"#),
+        (
+            THE_EXAMPLE_WAITS_ON_LISTS,
+            r#"@"chan"!((([1], [2]), [3, 4]))"#,
+        ),
+        (
+            THE_EXAMPLE_WAITS_ON_STRINGS,
+            r#"@"chan"!((("ab", "cd"), "ef"))"#,
+        ),
     ] {
         let mut pair = Pair::new().await;
         pair.step(waits, 2, &[]).await;
@@ -1191,16 +1301,60 @@ async fn the_parts_of_the_example_hold_with_concatenation_and_without_it() {
         ("a == targetColl", "[1]", "[2]", "[3]", "[1]", true, 64),
         ("a == targetColl", "[1]", "[2]", "[3]", "[9]", false, 64),
         ("coll == [3]", "[1]", "[2]", "[3]", "0", true, 64),
-        ("(a ++ b ++ coll) == [1, 2, 3]", "[1]", "[2]", "[3]", "0", true, 185),
-        ("(a ++ b ++ coll) == [1, 2, 4]", "[1]", "[2]", "[3]", "0", false, 185),
+        (
+            "(a ++ b ++ coll) == [1, 2, 3]",
+            "[1]",
+            "[2]",
+            "[3]",
+            "0",
+            true,
+            185,
+        ),
+        (
+            "(a ++ b ++ coll) == [1, 2, 4]",
+            "[1]",
+            "[2]",
+            "[3]",
+            "0",
+            false,
+            185,
+        ),
         ("(a ++ b) == [1, 2]", "[1]", "[2]", "[3]", "0", true, 124),
-        ("(a ++ (b ++ coll)) == [1, 2, 3]", "[1]", "[2]", "[3]", "0", true, 184),
-        ("(a ++ b ++ coll) == \"abc\"", "\"a\"", "\"b\"", "\"c\"", "0", true, 79),
-        ("(a ++ b ++ coll) == \"abc\"", "\"a\"", "[2]", "\"c\"", "0", false, 52),
+        (
+            "(a ++ (b ++ coll)) == [1, 2, 3]",
+            "[1]",
+            "[2]",
+            "[3]",
+            "0",
+            true,
+            184,
+        ),
+        (
+            "(a ++ b ++ coll) == \"abc\"",
+            "\"a\"",
+            "\"b\"",
+            "\"c\"",
+            "0",
+            true,
+            79,
+        ),
+        (
+            "(a ++ b ++ coll) == \"abc\"",
+            "\"a\"",
+            "[2]",
+            "\"c\"",
+            "0",
+            false,
+            52,
+        ),
     ] {
         let part = alone(&the_example(guard, a, b, coll, target)).await;
         assert_eq!(part.fired, fires, "{guard}, target {target}");
-        assert_eq!(part.charges, vec![(charge, false)], "{guard}, target {target}");
+        assert_eq!(
+            part.charges,
+            vec![(charge, false)],
+            "{guard}, target {target}"
+        );
     }
 }
 
@@ -1219,7 +1373,14 @@ async fn two_collections_of_one_kind_are_equal_or_not_in_a_guard() {
     for (kind, value, same, other, two_bound, against_written) in [
         ("lists", "[1, 2]", "[1, 2]", "[2, 1]", 113, 102),
         ("sets", "Set(1, 2)", "Set(2, 1)", "Set(1, 3)", 113, 102),
-        ("maps", "{\"k\": 1, \"j\": 2}", "{\"j\": 2, \"k\": 1}", "{\"k\": 1, \"j\": 3}", 209, 197),
+        (
+            "maps",
+            "{\"k\": 1, \"j\": 2}",
+            "{\"j\": 2, \"k\": 1}",
+            "{\"k\": 1, \"j\": 3}",
+            209,
+            197,
+        ),
         ("tuples", "(1, 2)", "(1, 2)", "(2, 1)", 113, 102),
     ] {
         for (source, fires, charge) in [
@@ -1227,8 +1388,16 @@ async fn two_collections_of_one_kind_are_equal_or_not_in_a_guard() {
             (two_received(value, other, "a == b"), false, two_bound),
             (two_received(value, other, "a != b"), true, two_bound),
             (two_received(value, same, "a != b"), false, two_bound),
-            (one_received(value, &format!("a == {same}")), true, against_written),
-            (one_received(value, &format!("a == {other}")), false, against_written),
+            (
+                one_received(value, &format!("a == {same}")),
+                true,
+                against_written,
+            ),
+            (
+                one_received(value, &format!("a == {other}")),
+                false,
+                against_written,
+            ),
         ] {
             let equality = alone(&source).await;
             assert_eq!(equality.fired, fires, "{kind}: {source}");
@@ -1337,8 +1506,7 @@ async fn an_integer_overflow_stops_the_whole_guard_also_under_not_and_the_body_s
 }
 
 const FIXED_WIDTH_OVERFLOW_CHARGES: [i64; 20] = [
-    25, 25, 31, 31, 11, 25, 25, 31, 11, 25,
-    25, 31, 25, 25, 25, 25, 31, 25, 25, 31,
+    25, 25, 31, 31, 11, 25, 25, 31, 11, 25, 25, 31, 25, 25, 25, 25, 31, 25, 25, 31,
 ];
 
 const NEGATED: [(&str, &str, i64); 7] = [
@@ -1372,10 +1540,19 @@ async fn a_guard_negates_every_signed_numeric_kind_and_no_unsigned_kind() {
     for value in ["7u8", "7u16", "7u32", "7u64", "\"ab\"", "true", "[1]"] {
         let mut pair = Pair::new().await;
         let send = format!("{value}, 0, {value}");
-        assert_eq!(reduced(&mut pair, &format!("(-({value})) == {value}"), 2).await, None, "{value}");
-        for (seed, guard) in ["(-a) == r", "(-a) != r", "not ((-a) == r)", "(-a) == r or true"]
-            .into_iter()
-            .enumerate()
+        assert_eq!(
+            reduced(&mut pair, &format!("(-({value})) == {value}"), 2).await,
+            None,
+            "{value}"
+        );
+        for (seed, guard) in [
+            "(-a) == r",
+            "(-a) != r",
+            "not ((-a) == r)",
+            "(-a) == r or true",
+        ]
+        .into_iter()
+        .enumerate()
         {
             let done = operated(&mut pair, &send, guard, 3 + seed as u8).await;
             assert!(!done.fired, "{value}: {guard}");
@@ -1449,26 +1626,26 @@ async fn a_comparison_with_not_a_number_stops_the_whole_guard_also_under_not() {
 
 const NOT_A_NUMBER_CHARGES: [(&str, &[i64]); 6] = [
     ("Float64, on the left", &[
-        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 58, 58, 58, 58, 99, 99, 99, 99, 137,
-        137, 143, 143,
+        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 58, 58, 58, 58, 99, 99, 99, 99, 137, 137,
+        143, 143,
     ]),
     ("Float64, on the right", &[
         25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 99, 99, 99, 99, 137, 137, 143, 143,
     ]),
     ("Float64, on both sides", &[
-        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 58, 58, 58, 58, 99, 99, 99, 99, 137,
-        137, 143, 143,
+        25, 25, 25, 25, 25, 25, 25, 25, 58, 58, 58, 58, 58, 58, 58, 58, 99, 99, 99, 99, 137, 137,
+        143, 143,
     ]),
     ("Float32, on the left", &[
-        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 46, 46, 46, 46, 87, 87, 87, 87, 125,
-        125, 131, 131,
+        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 46, 46, 46, 46, 87, 87, 87, 87, 125, 125,
+        131, 131,
     ]),
     ("Float32, on the right", &[
         25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 87, 87, 87, 87, 125, 125, 131, 131,
     ]),
     ("Float32, on both sides", &[
-        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 46, 46, 46, 46, 87, 87, 87, 87, 125,
-        125, 131, 131,
+        25, 25, 25, 25, 25, 25, 25, 25, 46, 46, 46, 46, 46, 46, 46, 46, 87, 87, 87, 87, 125, 125,
+        131, 131,
     ]),
 ];
 

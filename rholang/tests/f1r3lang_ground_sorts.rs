@@ -18,9 +18,7 @@ fn theory(types: &str, terms: &str) -> String {
     )
 }
 
-fn installs(source: &str) -> bool {
-    theory_install_outcome("T", source.as_bytes()).is_ok()
-}
+fn installs(source: &str) -> bool { theory_install_outcome("T", source.as_bytes()).is_ok() }
 
 fn refusal(source: &str) -> String {
     theory_install_outcome("T", source.as_bytes()).expect_err("the install is refused")

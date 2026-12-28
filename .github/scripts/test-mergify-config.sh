@@ -80,7 +80,8 @@ CODEOWNERS="$ROOT/.github/CODEOWNERS" DEV_REQUIRED="$DEV_REQUIRED" MASTER_REQUIR
   end
 
   mq = doc["merge_queue"] || {}
-  errors << "the merge queue is not serial" unless mq["mode"] == "serial"
+  default_serial = !mq.key?("mode") && doc.dig("scopes", "source").nil?
+  errors << "the merge queue is not serial" unless default_serial || mq["mode"] == "serial"
   errors << "the merge queue checks more than one pull request at a time" unless mq["max_parallel_checks"] == 1
   errors << "the initial queue checkbox is not enabled" unless mq["queue_controls_comment"] == true
   errors << "merge queue status comments are not enabled for all pull requests" unless mq["status_comments"] == "all"

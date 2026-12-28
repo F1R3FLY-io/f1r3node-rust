@@ -10,9 +10,7 @@ pub fn not_of_kind(expected: &str, found: &str) -> String {
     format!("a hole of the scalar kind {expected} was given {found}")
 }
 
-pub fn not_a_kind() -> String {
-    format!("{METHOD}: the argument is not the name of a scalar kind")
-}
+pub fn not_a_kind() -> String { format!("{METHOD}: the argument is not the name of a scalar kind") }
 
 pub fn kind_named(argument: &Par) -> Option<&'static str> {
     match scalar(argument)? {
@@ -88,14 +86,17 @@ pub fn check(value: &Par, kind: &Par) -> Result<(), InterpreterError> {
     if scalar(value).and_then(sort_of) == Some(expected) {
         Ok(())
     } else {
-        Err(InterpreterError::ReduceError(not_of_kind(expected, &found(value))))
+        Err(InterpreterError::ReduceError(not_of_kind(
+            expected,
+            &found(value),
+        )))
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use models::rhoapi::{EList, Expr, GBigRational, GFixedPoint, GPrivate, GUnforgeable, Send};
     use models::rhoapi::g_unforgeable::UnfInstance;
+    use models::rhoapi::{EList, Expr, GBigRational, GFixedPoint, GPrivate, GUnforgeable, Send};
     use prost::Message;
 
     use super::*;
@@ -242,7 +243,10 @@ pub(crate) mod tests {
         assert_eq!(names, SCALAR_SORTS.to_vec());
         for kind in every_kind() {
             assert_eq!(kind_of_sort("Level", Some(kind)), Some(kind.sort_name()));
-            assert_eq!(kind_of_sort(kind.sort_name(), Some(kind)), Some(kind.sort_name()));
+            assert_eq!(
+                kind_of_sort(kind.sort_name(), Some(kind)),
+                Some(kind.sort_name())
+            );
             assert_eq!(kind_of_sort(kind.sort_name(), None), Some(kind.sort_name()));
         }
         assert_eq!(kind_of_sort("Level", None), None);

@@ -170,9 +170,9 @@ async fn a_panicking_deploy_leaves_no_elaboration_for_later_compiles_on_the_thre
     assert!(matches!(&before.5, Ok(proposed) if proposed.iter().all(|deploy| !deploy.0)));
 
     for source in PANICS {
-        let candidate = block(sender.clone(), &shard, vec![ProcessedDeploy::empty(deploy(
-            source,
-        ))]);
+        let candidate = block(sender.clone(), &shard, vec![ProcessedDeploy::empty(
+            deploy(source),
+        )]);
         let ended = AssertUnwindSafe(executor.execute(&root, &candidate))
             .catch_unwind()
             .await;

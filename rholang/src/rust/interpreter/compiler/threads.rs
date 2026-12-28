@@ -43,13 +43,9 @@ pub fn set_pool_threads(threads: usize) -> bool {
     POOL.get().is_none()
 }
 
-pub fn pool_is_started() -> bool {
-    POOL.get().is_some()
-}
+pub fn pool_is_started() -> bool { POOL.get().is_some() }
 
-pub fn count() -> usize {
-    THREADS.with(|cell| cell.get()).unwrap_or_else(pool_threads)
-}
+pub fn count() -> usize { THREADS.with(|cell| cell.get()).unwrap_or_else(pool_threads) }
 
 pub fn in_pool<R: Send>(f: impl FnOnce() -> R + Send) -> Option<R> {
     pool().map(|pool| pool.install(f))
@@ -70,24 +66,18 @@ pub(super) fn share(helpers: usize, here: impl FnOnce(), elsewhere: &(dyn Fn() +
 pub fn with<R>(threads: usize, f: impl FnOnce() -> R) -> R {
     struct Restore(Option<usize>);
     impl Drop for Restore {
-        fn drop(&mut self) {
-            THREADS.with(|cell| cell.set(self.0));
-        }
+        fn drop(&mut self) { THREADS.with(|cell| cell.set(self.0)); }
     }
     let _restore = Restore(THREADS.with(|cell| cell.replace(Some(threads))));
     f()
 }
 
-pub fn each() -> usize {
-    EACH.with(|cell| cell.get()).max(1)
-}
+pub fn each() -> usize { EACH.with(|cell| cell.get()).max(1) }
 
 pub fn with_each<R>(each: usize, f: impl FnOnce() -> R) -> R {
     struct Restore(usize);
     impl Drop for Restore {
-        fn drop(&mut self) {
-            EACH.with(|cell| cell.set(self.0));
-        }
+        fn drop(&mut self) { EACH.with(|cell| cell.set(self.0)); }
     }
     let _restore = Restore(EACH.with(|cell| cell.replace(each)));
     f()

@@ -147,9 +147,7 @@ struct Compiled {
     charged: Vec<String>,
 }
 
-fn compile(source: &str) -> Compiled {
-    compile_paying(source, usize::MAX)
-}
+fn compile(source: &str) -> Compiled { compile_paying(source, usize::MAX) }
 
 fn compile_paying(source: &str, bodies_paid: usize) -> Compiled {
     compile_as(source, bodies_paid, false)

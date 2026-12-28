@@ -99,9 +99,7 @@ impl SortOrder {
         low == high || self.below.contains(&(low.to_string(), high.to_string()))
     }
 
-    pub fn injections(&self) -> Vec<(String, String)> {
-        self.below.iter().cloned().collect()
-    }
+    pub fn injections(&self) -> Vec<(String, String)> { self.below.iter().cloned().collect() }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,9 +109,7 @@ pub enum HoleChoice {
     MostSpecific,
 }
 
-pub fn hole_choice() -> HoleChoice {
-    HoleChoice::MostGeneral
-}
+pub fn hole_choice() -> HoleChoice { HoleChoice::MostGeneral }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HoleError {

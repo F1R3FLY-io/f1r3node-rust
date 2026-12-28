@@ -340,6 +340,8 @@ pub trait ISpace<
         term_log: std::ops::Range<usize>,
     ) -> Result<Vec<crate::rspace::search_charge::SearchWork>, RSpaceError>;
 
+    fn set_guard_recording(&self, _enabled: bool) {}
+
     async fn guard_replay(
         &self,
         _pre_state: &SoftCheckpoint<C, P, A, K>,

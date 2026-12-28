@@ -149,7 +149,10 @@ fn the_block_hash_binds_the_phlo_and_the_carrier_of_a_record() {
     assert!(matches!(Validate::block_hash(&block), Either::Right(_)));
 
     let other_phlo = with_phlo(&block, 15);
-    assert_eq!(records(&other_phlo.body.deploys[0].deploy_log)[0].1[0].phlo, 15);
+    assert_eq!(
+        records(&other_phlo.body.deploys[0].deploy_log)[0].1[0].phlo,
+        15
+    );
     assert_ne!(hash_block(&other_phlo), block.block_hash);
     assert_ne!(
         hash_processed_deploy_leaf(&other_phlo.body.deploys[0]),
@@ -159,7 +162,10 @@ fn the_block_hash_binds_the_phlo_and_the_carrier_of_a_record() {
 
     let other_carrier = with_the_record_on_the_send(&block);
     let moved = records(&other_carrier.body.deploys[0].deploy_log);
-    assert_eq!((moved.len(), moved[0].0, moved[0].1[0].phlo), (1, "send", 14));
+    assert_eq!(
+        (moved.len(), moved[0].0, moved[0].1[0].phlo),
+        (1, "send", 14)
+    );
     assert_ne!(hash_block(&other_carrier), block.block_hash);
     assert_ne!(hash_block(&other_carrier), hash_block(&other_phlo));
     assert!(refused(&other_carrier));

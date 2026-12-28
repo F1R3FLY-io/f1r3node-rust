@@ -10,9 +10,8 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
 use rholang::rust::interpreter::f1r3lang_forks::{
     fork_template, read_template_forked, too_many_branches, ForkCounts,
 };
-use rholang::rust::interpreter::f1r3lang_holes::{
-    read_template, HoleChoice, HoleChoice::MostGeneral, HoleChoice::MostSpecific, SortOrder,
-};
+use rholang::rust::interpreter::f1r3lang_holes::HoleChoice::{MostGeneral, MostSpecific};
+use rholang::rust::interpreter::f1r3lang_holes::{read_template, HoleChoice, SortOrder};
 
 const REGEX: &str = include_str!("f1r3lang_oslf/regex_nullable.theory");
 const OVERLOADED: &str = include_str!("f1r3lang_oslf/overloaded.theory");
@@ -160,65 +159,61 @@ fn a_fork_reads_what_the_readings_of_today_read() {
     let regex = theory("RegexNullable", REGEX);
     let overloaded = theory("Overloaded", OVERLOADED);
     let cases: Vec<(&Theory, &str, Vec<Piece>)> = vec![
-        (
-            &regex,
-            "Computation",
-            vec![Text("nEval("), Hole("p", None), Text(",nNil)")],
-        ),
-        (
-            &regex,
-            "Computation",
-            vec![Text("nEval("), Hole("p", Some("Scalar")), Text(",nNil)")],
-        ),
-        (
-            &regex,
-            "Computation",
-            vec![Text("nEval("), Hole("p", Some("Pattern")), Text(",nNil)")],
-        ),
-        (
-            &regex,
-            "Pattern",
-            vec![Hole("p", Some("Scalar")), Text("|"), Hole("q", None)],
-        ),
-        (
-            &regex,
-            "Pattern",
-            vec![Hole("p", Some("Pattern")), Text("|"), Hole("q", None)],
-        ),
-        (
-            &regex,
-            "Pattern",
-            vec![Hole("p", None), Text("|"), Hole("q", None)],
-        ),
+        (&regex, "Computation", vec![
+            Text("nEval("),
+            Hole("p", None),
+            Text(",nNil)"),
+        ]),
+        (&regex, "Computation", vec![
+            Text("nEval("),
+            Hole("p", Some("Scalar")),
+            Text(",nNil)"),
+        ]),
+        (&regex, "Computation", vec![
+            Text("nEval("),
+            Hole("p", Some("Pattern")),
+            Text(",nNil)"),
+        ]),
+        (&regex, "Pattern", vec![
+            Hole("p", Some("Scalar")),
+            Text("|"),
+            Hole("q", None),
+        ]),
+        (&regex, "Pattern", vec![
+            Hole("p", Some("Pattern")),
+            Text("|"),
+            Hole("q", None),
+        ]),
+        (&regex, "Pattern", vec![
+            Hole("p", None),
+            Text("|"),
+            Hole("q", None),
+        ]),
         (&regex, "Pattern", vec![Hole("p", None), Text("*")]),
         (&regex, "Pattern", vec![Hole("p", None)]),
-        (
-            &regex,
-            "Computation",
-            vec![
-                Text("nReturn("),
-                Hole("b", None),
-                Text(","),
-                Hole("k", None),
-                Text(")"),
-            ],
-        ),
+        (&regex, "Computation", vec![
+            Text("nReturn("),
+            Hole("b", None),
+            Text(","),
+            Hole("k", None),
+            Text(")"),
+        ]),
         (&regex, "Computation", vec![Text("nEval(.*,nNil)")]),
-        (
-            &overloaded,
-            "Box",
-            vec![Text("box("), Hole("x", None), Text(")")],
-        ),
-        (
-            &overloaded,
-            "Box",
-            vec![Text("box("), Hole("x", Some("Right")), Text(")")],
-        ),
-        (
-            &overloaded,
-            "Box",
-            vec![Text("box("), Hole("x", Some("Left")), Text(")")],
-        ),
+        (&overloaded, "Box", vec![
+            Text("box("),
+            Hole("x", None),
+            Text(")"),
+        ]),
+        (&overloaded, "Box", vec![
+            Text("box("),
+            Hole("x", Some("Right")),
+            Text(")"),
+        ]),
+        (&overloaded, "Box", vec![
+            Text("box("),
+            Hole("x", Some("Left")),
+            Text(")"),
+        ]),
     ];
     let mut compared = 0;
     for (theory, root, parts) in &cases {
@@ -238,30 +233,30 @@ fn a_fork_reads_what_the_readings_of_today_read() {
 fn the_readings_and_the_sorts_are_the_ones_the_rule_names() {
     let regex = theory("RegexNullable", REGEX);
     assert_eq!(
-        regex.read(
-            MostGeneral,
-            "Computation",
-            &[Text("nEval("), Hole("p", None), Text(",nNil)")]
-        ),
+        regex.read(MostGeneral, "Computation", &[
+            Text("nEval("),
+            Hole("p", None),
+            Text(",nNil)")
+        ]),
         Ok(("(NEval p (NNil))".to_string(), sorts(&[("p", "Pattern")])))
     );
     assert_eq!(
-        regex.read(
-            MostSpecific,
-            "Computation",
-            &[Text("nEval("), Hole("p", None), Text(",nNil)")]
-        ),
+        regex.read(MostSpecific, "Computation", &[
+            Text("nEval("),
+            Hole("p", None),
+            Text(",nNil)")
+        ]),
         Ok((
             "(NEval (PLiteral p) (NNil))".to_string(),
             sorts(&[("p", "Scalar")])
         ))
     );
     assert_eq!(
-        regex.read(
-            MostGeneral,
-            "Pattern",
-            &[Hole("p", Some("Scalar")), Text("|"), Hole("q", None)]
-        ),
+        regex.read(MostGeneral, "Pattern", &[
+            Hole("p", Some("Scalar")),
+            Text("|"),
+            Hole("q", None)
+        ]),
         Ok((
             "(PAlt (PLiteral p) q)".to_string(),
             sorts(&[("p", "Scalar"), ("q", "Pattern")])
@@ -269,11 +264,11 @@ fn the_readings_and_the_sorts_are_the_ones_the_rule_names() {
     );
     let overloaded = theory("Overloaded", OVERLOADED);
     let error = overloaded
-        .read(
-            MostGeneral,
-            "Box",
-            &[Text("box("), Hole("x", None), Text(")")],
-        )
+        .read(MostGeneral, "Box", &[
+            Text("box("),
+            Hole("x", None),
+            Text(")"),
+        ])
         .expect_err("neither sort is above the other");
     assert!(error.contains("the hole x"), "{error}");
     assert!(error.contains("Left") && error.contains("Right"), "{error}");
@@ -305,11 +300,11 @@ fn a_fork_counts_its_branches() {
     );
     assert!(two.shifts >= 8 && two.reductions >= 12, "{two:?}");
     let (term, kept, again) = regex
-        .forked(
-            MostGeneral,
-            "Pattern",
-            &[Hole("p", None), Text("|"), Hole("p", None)],
-        )
+        .forked(MostGeneral, "Pattern", &[
+            Hole("p", None),
+            Text("|"),
+            Hole("p", None),
+        ])
         .expect("it reads");
     assert_eq!(
         (again.branches, again.finished, again.refused, again.clones),
@@ -325,17 +320,13 @@ fn a_fork_counts_its_branches() {
 fn every_branch_refused_is_a_refusal() {
     let regex = theory("RegexNullable", REGEX);
     let error = regex
-        .forked(
-            MostGeneral,
-            "Computation",
-            &[
-                Text("nEval("),
-                Hole("p", None),
-                Text(","),
-                Hole("p", None),
-                Text(")"),
-            ],
-        )
+        .forked(MostGeneral, "Computation", &[
+            Text("nEval("),
+            Hole("p", None),
+            Text(","),
+            Hole("p", None),
+            Text(")"),
+        ])
         .expect_err("no sort serves both places");
     assert_eq!(
         error,
@@ -490,98 +481,66 @@ fn every_theory_gives_one_parse_for_each_closed_term() {
         "the undeclared juxtaposition is not admitted, so it has no table"
     );
     let corpus: Vec<(&str, &str, &str, Vec<&str>)> = vec![
-        (
-            "Monoid",
-            MONOID,
-            "Elem",
-            vec![
-                "1",
-                "(1*1)",
-                "(1*(1*1))",
-                "((1*1)*1)",
-                "( 1 * 1 )",
-                "(1*",
-                "1 1",
-            ],
-        ),
-        (
-            "Lambda",
-            LAMBDA,
-            "Term",
-            vec![
-                "(lam x.x)",
-                "((lam x.x)(lam y.y))",
-                "(lam x.(lam y.(x y)))",
-                "(lam x . x)",
-                "(lam x.",
-            ],
-        ),
-        (
-            "SystemF",
-            SYSTEM_F,
-            "Term",
-            vec![
-                "k",
-                "y",
-                "k y",
-                "k y y",
-                "k y y y y y y y",
-                "(lam x. x)",
-                "(lam x. x) y",
-                "(lam x. x y) k",
-                "(lam x. (lam z. x z)) k y",
-                "k (",
-            ],
-        ),
-        (
-            "RegexNullable",
-            REGEX,
-            "Pattern",
-            vec![
-                ".", ".*", "(?!)", "()", ". .", ".|.", ". .|.*", ".|.|.", ". . .", ".?", ".* .",
-                "()|.", "(?!) .", ".*?", ".**", "|",
-            ],
-        ),
-        (
-            "RegexNullable",
-            REGEX,
-            "Computation",
-            vec![
-                "nEval(.*,nNil)",
-                "nullableCore(nEval((),nNil))",
-                "nReturn(yes,nNil)",
-                "nReturn(no,nAltLeft(.,nNil))",
-                "nEval(.|.,nConcatLeft(.*,nAltRight(yes,nNil)))",
-                "forkYes",
-                "twinYes",
-                "doneBool(yes)",
-                "nullable(.)",
-                "nDone(no)",
-                "nEval(",
-            ],
-        ),
-        (
-            "RegexNullable",
-            REGEX,
-            "NFrames",
-            vec![
-                "nNil",
-                "nAltRight(yes,nNil)",
-                "nConcatRight(no,nAltLeft(.,nNil))",
-            ],
-        ),
-        (
-            "Overloaded",
-            OVERLOADED,
-            "Box",
-            vec!["box(l)", "box(r)", "box()"],
-        ),
-        (
-            "Withheld",
-            WITHHELD,
-            "Proc",
-            vec!["stop", "go", "wrap(go)", "wrap(wrap(stop))", "wrap("],
-        ),
+        ("Monoid", MONOID, "Elem", vec![
+            "1",
+            "(1*1)",
+            "(1*(1*1))",
+            "((1*1)*1)",
+            "( 1 * 1 )",
+            "(1*",
+            "1 1",
+        ]),
+        ("Lambda", LAMBDA, "Term", vec![
+            "(lam x.x)",
+            "((lam x.x)(lam y.y))",
+            "(lam x.(lam y.(x y)))",
+            "(lam x . x)",
+            "(lam x.",
+        ]),
+        ("SystemF", SYSTEM_F, "Term", vec![
+            "k",
+            "y",
+            "k y",
+            "k y y",
+            "k y y y y y y y",
+            "(lam x. x)",
+            "(lam x. x) y",
+            "(lam x. x y) k",
+            "(lam x. (lam z. x z)) k y",
+            "k (",
+        ]),
+        ("RegexNullable", REGEX, "Pattern", vec![
+            ".", ".*", "(?!)", "()", ". .", ".|.", ". .|.*", ".|.|.", ". . .", ".?", ".* .",
+            "()|.", "(?!) .", ".*?", ".**", "|",
+        ]),
+        ("RegexNullable", REGEX, "Computation", vec![
+            "nEval(.*,nNil)",
+            "nullableCore(nEval((),nNil))",
+            "nReturn(yes,nNil)",
+            "nReturn(no,nAltLeft(.,nNil))",
+            "nEval(.|.,nConcatLeft(.*,nAltRight(yes,nNil)))",
+            "forkYes",
+            "twinYes",
+            "doneBool(yes)",
+            "nullable(.)",
+            "nDone(no)",
+            "nEval(",
+        ]),
+        ("RegexNullable", REGEX, "NFrames", vec![
+            "nNil",
+            "nAltRight(yes,nNil)",
+            "nConcatRight(no,nAltLeft(.,nNil))",
+        ]),
+        ("Overloaded", OVERLOADED, "Box", vec![
+            "box(l)", "box(r)", "box()",
+        ]),
+        ("Withheld", WITHHELD, "Proc", vec![
+            "stop",
+            "go",
+            "wrap(go)",
+            "wrap(wrap(stop))",
+            "wrap(",
+        ]),
     ];
     let mut installed: BTreeMap<&str, Theory> = BTreeMap::new();
     let (mut terms, mut read, mut refused) = (0, 0, 0);
@@ -605,13 +564,10 @@ fn every_theory_gives_one_parse_for_each_closed_term() {
         }
     }
     assert_eq!((installed.len(), terms, read, refused), (6, 60, 52, 8));
-    assert_eq!(
-        once_refused,
-        [
-            "RegexNullable:Pattern `.*?` reads (POptional (PStar (PAny)))",
-            "RegexNullable:Pattern `.**` reads (PStar (PStar (PAny)))",
-        ]
-    );
+    assert_eq!(once_refused, [
+        "RegexNullable:Pattern `.*?` reads (POptional (PStar (PAny)))",
+        "RegexNullable:Pattern `.**` reads (PStar (PStar (PAny)))",
+    ]);
 }
 
 const MINUS: &str = r#"Theory Minus() { Types { noadmit Int = i64; A; T; E; S; } Exports { S; } Terms {
@@ -643,15 +599,12 @@ fn two_branches_read_a_later_minus_differently_and_both_are_counted() {
     .expect("the template forks");
     let mut shown: Vec<String> = terms.iter().map(show).collect();
     shown.sort();
-    assert_eq!(
-        shown,
-        vec![
-            "(Tag h -1)",
-            "(Wrap (Sub (Lift (Num h)) (Num 1)))",
-            "(Wrap (Sub (Lift h) (Num 1)))",
-            "(Wrap (Sub h (Num 1)))",
-        ]
-    );
+    assert_eq!(shown, vec![
+        "(Tag h -1)",
+        "(Wrap (Sub (Lift (Num h)) (Num 1)))",
+        "(Wrap (Sub (Lift h) (Num 1)))",
+        "(Wrap (Sub h (Num 1)))",
+    ]);
     assert_eq!(
         (
             counts.branches,
@@ -685,11 +638,11 @@ fn a_literal_two_sorts_read_is_refused_by_its_place_and_the_sorts() {
 fn a_body_no_branch_reads_is_refused_where_the_furthest_branch_stops() {
     let minus = theory("Minus", MINUS);
     let refused = minus
-        .forked(
-            MostGeneral,
-            "S",
-            &[Text("tag "), Hole("h", None), Text(" - e e")],
-        )
+        .forked(MostGeneral, "S", &[
+            Text("tag "),
+            Hole("h", None),
+            Text(" - e e"),
+        ])
         .expect_err("no branch reads the body");
     assert_eq!(
         refused,
@@ -750,12 +703,9 @@ fn an_unsorted_hole_at_an_element_of_a_collection_is_forked_like_any_other() {
             .map(|reading| reading.1);
         seen.push(format!("{forked:?} chose {chose:?}"));
     }
-    assert_eq!(
-        seen,
-        [
-            r#"Ok((["(L (^dynamic-list h (Z)))"], 1, 1, 0)) chose Ok({"h": "E"})"#,
-            r#"Ok((["(Any (^dynamic-list h))"], 1, 1, 0)) chose Ok({"h": "F1r3langTerm"})"#,
-            r#"Ok((["(Both g (^dynamic-list h))"], 1, 1, 0)) chose Ok({"g": "E", "h": "F1r3langTerm"})"#,
-        ]
-    );
+    assert_eq!(seen, [
+        r#"Ok((["(L (^dynamic-list h (Z)))"], 1, 1, 0)) chose Ok({"h": "E"})"#,
+        r#"Ok((["(Any (^dynamic-list h))"], 1, 1, 0)) chose Ok({"h": "F1r3langTerm"})"#,
+        r#"Ok((["(Both g (^dynamic-list h))"], 1, 1, 0)) chose Ok({"g": "E", "h": "F1r3langTerm"})"#,
+    ]);
 }

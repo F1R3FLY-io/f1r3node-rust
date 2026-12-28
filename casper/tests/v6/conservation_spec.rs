@@ -143,7 +143,7 @@ async fn the_genesis_index_accounts_for_the_whole_supply() {
         .await
         .unwrap();
     let rev = rev(&audits);
-    assert!(rev.minted > 100_007);
+    assert!(rev.minted > num_bigint::BigUint::from(100_007u32));
     assert!(rev.conserved(), "{rev:?}");
 }
 
@@ -276,8 +276,8 @@ async fn a_minted_kind_is_audited_against_its_mints() {
     else {
         panic!("one issued kind: {audits:?}");
     };
-    assert_eq!(kind.minted, 3);
-    assert_eq!(kind.held, 3);
+    assert_eq!(kind.minted, num_bigint::BigUint::from(3u8));
+    assert_eq!(kind.held, num_bigint::BigUint::from(3u8));
     assert_eq!(kind.wallets, 2);
     assert!(kind.conserved());
 }
@@ -314,7 +314,7 @@ async fn replaying_a_minting_block_counts_its_mints_once() {
         .iter()
         .find(|a| !a.kind.is_rev())
         .expect("the minted kind is audited");
-    assert_eq!(kind.minted, 3);
+    assert_eq!(kind.minted, num_bigint::BigUint::from(3u8));
     assert!(kind.conserved(), "{kind:?}");
     assert_eq!(conservation.failures(), 0);
 }

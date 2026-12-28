@@ -140,8 +140,8 @@ pub enum Refusal {
     Overflow,
     InsufficientFunds {
         wallet: WalletId,
-        need: RevAmount,
-        have: RevAmount,
+        need: u64,
+        have: u64,
     },
     AlreadyIncluded,
     Discarded,
@@ -156,7 +156,7 @@ pub enum Verdict {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Commitment {
     pub wallet: WalletId,
-    pub amount: RevAmount,
+    pub amount: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -343,14 +343,18 @@ impl CommitmentTable {
     }
 
     pub fn committed(&self, wallet: &[u8]) -> RevAmount {
-        self.committed.get(wallet).copied().unwrap_or(0)
+        self.committed.get(wallet).copied().unwrap_or_default()
     }
 
     pub fn wallets(&self) -> impl Iterator<Item = (&WalletId, &RevAmount)> { self.committed.iter() }
 
     fn add(&mut self, commitments: &[Commitment]) {
         for c in commitments {
-            *self.committed.entry(c.wallet.clone()).or_insert(0) += c.amount;
+            let total = self
+                .committed
+                .entry(c.wallet.clone())
+                .or_insert(RevAmount::ZERO);
+            *total = total.saturating_add(RevAmount::from(c.amount));
         }
     }
 }
@@ -424,11 +428,11 @@ impl<'a, R: WalletReader, D: Demand> Gate<'a, R, D> {
             let wallet = wallet_channel_id(&owner);
             let balance = self.balance(&wallet, &owner)?;
             let have = balance.saturating_sub(self.table.committed(&wallet));
-            if have < need {
+            if have < RevAmount::from(need) {
                 return Ok(refuse(delta, Refusal::InsufficientFunds {
                     wallet,
                     need,
-                    have,
+                    have: have.to_u64().unwrap_or(u64::MAX),
                 }));
             }
             if need > 0 {
@@ -475,8 +479,9 @@ impl GateOutcome {
             .take(position.saturating_add(1))
             .flat_map(|e| e.commitments.iter())
             .filter(|c| c.wallet == wallet)
-            .map(|c| c.amount)
-            .sum()
+            .fold(RevAmount::ZERO, |total, c| {
+                total.saturating_add(RevAmount::from(c.amount))
+            })
     }
 
     pub fn visible_balance(
@@ -535,7 +540,11 @@ mod tests {
 
     impl WalletReader for MapReader {
         fn balance(&self, owner: &WalletOwner) -> Result<RevAmount, CasperError> {
-            Ok(self.0.get(&wallet_channel_id(owner)).copied().unwrap_or(0))
+            Ok(self
+                .0
+                .get(&wallet_channel_id(owner))
+                .copied()
+                .unwrap_or_default())
         }
     }
 
@@ -562,12 +571,12 @@ mod tests {
         }
     }
 
-    fn reader(owners: &[WalletOwner], balances: &[RevAmount]) -> MapReader {
+    fn reader(owners: &[WalletOwner], balances: &[u64]) -> MapReader {
         MapReader(
             owners
                 .iter()
                 .zip(balances)
-                .map(|(o, b)| (wallet_channel_id(o), *b))
+                .map(|(o, b)| (wallet_channel_id(o), RevAmount::from(*b)))
                 .collect(),
         )
     }
@@ -601,8 +610,8 @@ mod tests {
                 have: 200
             })
         );
-        assert_eq!(out.visible_balance(1_000, 0, &w), 600);
-        assert_eq!(out.visible_balance(1_000, 2, &w), 200);
+        assert_eq!(out.visible_balance(RevAmount::from(1_000u64), 0, &w), 600);
+        assert_eq!(out.visible_balance(RevAmount::from(1_000u64), 2, &w), 200);
     }
 
     #[test]
@@ -733,9 +742,9 @@ mod tests {
                     running += e.commitments.iter().filter(|c| c.wallet == w).map(|c| c.amount).sum::<u64>();
                     prop_assert!(running <= *b);
                     prop_assert_eq!(out.committed_through(i, &w), running);
-                    prop_assert_eq!(out.visible_balance(*b, i, &w), b - running);
+                    prop_assert_eq!(out.visible_balance(RevAmount::from(*b), i, &w), b - running);
                 }
-                prop_assert_eq!(running, out.table.committed(&w));
+                prop_assert_eq!(out.table.committed(&w), running);
             }
             for (e, inp) in out.entries.iter().zip(&inputs) {
                 if e.admitted() {

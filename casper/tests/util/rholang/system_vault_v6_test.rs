@@ -7,7 +7,7 @@ use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::rhoapi::Par;
 use models::rust::normalizer_env::with_deployer_id;
 use rholang::rust::interpreter::accounting::costs::Cost;
-use rholang::rust::interpreter::accounting::rev_stack::{RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, RevStacks, WalletOwner};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoNumber, RhoString, RhoTuple2};
 use rholang::rust::interpreter::system_processes::DeployData;
@@ -127,7 +127,9 @@ fn transfer(to: &str, amount: i64, out: &str) -> String {
 async fn a_native_transfer_shows_in_the_facades_balance_under_seal_records() {
     let runtime = runtime_with_facade().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
 
     eval_signed(&runtime, &alice, &transfer(&bob.address, 250, "out"), 10).await;
     assert_eq!(
@@ -161,7 +163,9 @@ async fn a_native_transfer_shows_in_the_facades_balance_under_seal_records() {
 async fn a_native_overdraft_is_refused_under_seal_records() {
     let runtime = runtime_with_facade().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 10).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(10u64))
+        .unwrap();
 
     eval_signed(&runtime, &alice, &transfer(&bob.address, 11, "out"), 10).await;
     let (ok, _) = either(&take(&runtime, "out").await[0]);
@@ -173,7 +177,9 @@ async fn a_native_overdraft_is_refused_under_seal_records() {
 async fn the_facade_has_no_transfer() {
     let runtime = runtime_with_facade().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
     let call = with_system_vault(&format!(
         r#"@SystemVault!("transfer", "{}", 100, *deployerId, "out")"#,
         bob.address

@@ -179,7 +179,9 @@ async fn receive_with_guard(guard: &'static str) -> Outcome {
     let mut outcome = None;
     let slot = &mut outcome;
     with_runtime("sealed-guard-", |runtime| async move {
-        stacks(&runtime).deposit(&owner(&ALICE), 1_000).unwrap();
+        stacks(&runtime)
+            .deposit(&owner(&ALICE), 1_000u64.into())
+            .unwrap();
         let source = format!(
             r#"new t1 in {{
                 t1 :: t1 :: t1 :: t1 :: t1 :: () | @"slot"!(*t1) |

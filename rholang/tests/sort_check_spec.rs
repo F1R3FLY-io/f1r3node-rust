@@ -51,9 +51,7 @@ fn rejected(source: &str) -> (u8, String, String) {
 }
 
 #[track_caller]
-fn rule(source: &str) -> u8 {
-    rejected(source).0
-}
+fn rule(source: &str) -> u8 { rejected(source).0 }
 
 // ---- Meredith's example ----
 

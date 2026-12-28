@@ -69,7 +69,7 @@ async fn the_gate_reads_wallets_natively_at_the_pre_state() {
             have: 2_000,
         })
     );
-    assert_eq!(out.visible_balance(10_000, 1, &alice), 2_000);
+    assert_eq!(out.visible_balance(10_000u64.into(), 1, &alice), 2_000);
 
     let replay_reader = StoreReader::at(&rm, pre).await.unwrap();
     assert!(check_recorded(&replay_reader, &PhloLimitDemand, &inputs, &out.entries).is_ok());

@@ -296,7 +296,11 @@ mod tests {
             let flat = list((0..n).map(|i| int(i as i64)).collect());
             assert_eq!(visits(&flat).1, n);
         }
-        let nested = list(vec![int(1), list(vec![int(2), tuple(vec![int(3), int(4)])]), gnd()]);
+        let nested = list(vec![
+            int(1),
+            list(vec![int(2), tuple(vec![int(3), int(4)])]),
+            gnd(),
+        ]);
         assert_eq!(visits(&nested).1, 7);
         let keyed = map(vec![(int(1), gnd()), (int(2), list(vec![int(3)]))]);
         assert_eq!(visits(&keyed).1, 5);
@@ -332,7 +336,10 @@ mod tests {
                     Ok(())
                 }
             });
-            assert!(matches!(result, Err(InterpreterError::OutOfPhlogistonsError)));
+            assert!(matches!(
+                result,
+                Err(InterpreterError::OutOfPhlogistonsError)
+            ));
             assert_eq!(count, k);
         }
     }

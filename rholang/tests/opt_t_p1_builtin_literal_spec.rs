@@ -19,7 +19,10 @@ use rholang::rust::interpreter::f1r3lang_ddl::{
     template_ground_term, InstalledTheory, ReflectionAllowance, RuntimeTemplatePiece,
 };
 
-const GENEROUS: ReflectionAllowance = ReflectionAllowance { work: 1_000_000, bytes: 1_000_000 };
+const GENEROUS: ReflectionAllowance = ReflectionAllowance {
+    work: 1_000_000,
+    bytes: 1_000_000,
+};
 
 const NUM: &str = r#"
 Theory Num() {
@@ -56,7 +59,8 @@ fn has_gbool(par: &Par) -> bool {
 
 #[test]
 fn an_integer_literal_of_a_builtin_numeric_sort_does_not_reach_a_stored_term() {
-    let num = install_theory(&elaborate_theory(NUM).expect("Num elaborates")).expect("Num installs");
+    let num =
+        install_theory(&elaborate_theory(NUM).expect("Num elaborates")).expect("Num installs");
     let cat = category(&num, "Val").expect("Val");
     for text in ["lit(42)", "lit(4)", "42", "4"] {
         let pieces = [RuntimeTemplatePiece::Text(text.to_string())];
@@ -64,13 +68,20 @@ fn an_integer_literal_of_a_builtin_numeric_sort_does_not_reach_a_stored_term() {
             .err()
             .map(|e| format!("{e:?}"))
             .unwrap_or_default();
-        assert!(err.contains("Lex"), "`{text}` expected a lexer rejection, got `{err}`");
+        assert!(
+            err.contains("Lex"),
+            "`{text}` expected a lexer rejection, got `{err}`"
+        );
     }
 }
 
 #[test]
 fn a_boolean_literal_of_a_builtin_sort_is_dropped() {
-    let flag = install_theory(&elaborate_theory(FLAG).expect("Flag elaborates")).expect("Flag installs");
+    let flag =
+        install_theory(&elaborate_theory(FLAG).expect("Flag elaborates")).expect("Flag installs");
     let par = stored(&flag, "Val", "set(true)");
-    assert!(!has_gbool(&par), "boolean literal unexpectedly survived: {par:?}");
+    assert!(
+        !has_gbool(&par),
+        "boolean literal unexpectedly survived: {par:?}"
+    );
 }

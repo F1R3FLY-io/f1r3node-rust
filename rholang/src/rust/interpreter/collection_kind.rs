@@ -19,10 +19,7 @@ pub fn not_a_kind() -> String {
 
 pub fn kind_named(argument: &Par) -> Option<&'static str> {
     match scalar(argument)? {
-        ExprInstance::GString(name) => COLLECTION_KINDS
-            .iter()
-            .copied()
-            .find(|kind| kind == name),
+        ExprInstance::GString(name) => COLLECTION_KINDS.iter().copied().find(|kind| kind == name),
         _ => None,
     }
 }
@@ -81,7 +78,10 @@ fn theory_of_stored_term(value: &Par) -> Option<String> {
 pub fn check(value: &Par, kind: &Par) -> Result<(), InterpreterError> {
     let expected = kind_named(kind).ok_or_else(|| InterpreterError::ReduceError(not_a_kind()))?;
     if kind_of(value) != Some(expected) {
-        return Err(InterpreterError::ReduceError(not_of_kind(expected, &found(value))));
+        return Err(InterpreterError::ReduceError(not_of_kind(
+            expected,
+            &found(value),
+        )));
     }
     match theory_of_stored_term(value) {
         Some(theory) => Err(InterpreterError::ReduceError(not_of_kind(
@@ -153,7 +153,11 @@ pub(crate) mod tests {
                     ..Default::default()
                 })),
             ),
-            ("PathMap", "a path map", expr(ExprInstance::EPathmapBody(path_map.clone()))),
+            (
+                "PathMap",
+                "a path map",
+                expr(ExprInstance::EPathmapBody(path_map.clone())),
+            ),
             (
                 "Zipper",
                 "a zipper",
@@ -208,8 +212,14 @@ pub(crate) mod tests {
             ("Tuple", expr(ExprInstance::ETupleBody(ETuple::default()))),
             ("Set", expr(ExprInstance::ESetBody(ESet::default()))),
             ("Map", expr(ExprInstance::EMapBody(EMap::default()))),
-            ("PathMap", expr(ExprInstance::EPathmapBody(EPathMap::default()))),
-            ("Zipper", expr(ExprInstance::EZipperBody(EZipper::default()))),
+            (
+                "PathMap",
+                expr(ExprInstance::EPathmapBody(EPathMap::default())),
+            ),
+            (
+                "Zipper",
+                expr(ExprInstance::EZipperBody(EZipper::default())),
+            ),
         ];
         for (kind, value) in empty {
             assert_eq!(refusal(&value, kind), None, "{kind}");
@@ -252,7 +262,8 @@ pub(crate) mod tests {
                 ..Default::default()
             }))
         };
-        let refused = Some("a hole of the collection kind List was given a term of thA".to_string());
+        let refused =
+            Some("a hole of the collection kind List was given a term of thA".to_string());
         let ground = list(vec![tag("One"), ground_marker_tag_par("thA", true)]);
         let not_ground = list(vec![tag("One"), ground_marker_tag_par("thA", false)]);
         let leaf = list(vec![tag("^dynamic-leaf"), new_gint_par(1, vec![], false)]);
@@ -264,7 +275,9 @@ pub(crate) mod tests {
         let name = Par::default().with_unforgeables(vec![GUnforgeable {
             unf_instance: Some(UnfInstance::GPrivateBody(GPrivate { id: vec![1, 2, 3] })),
         }]);
-        let text_name = models::rust::rholang::implicits::GPrivateBuilder::new_par_from_string("not a tag".to_string());
+        let text_name = models::rust::rholang::implicits::GPrivateBuilder::new_par_from_string(
+            "not a tag".to_string(),
+        );
         assert_eq!(refusal(&list(vec![name.clone(), int(1)]), "List"), None);
         assert_eq!(refusal(&list(vec![text_name, int(1)]), "List"), None);
         assert_eq!(refusal(&list(vec![int(1), tag("One")]), "List"), None);
@@ -300,7 +313,9 @@ pub(crate) mod tests {
         ] {
             assert_eq!(
                 refusal(&value, "List"),
-                Some(format!("a hole of the collection kind List was given {what}"))
+                Some(format!(
+                    "a hole of the collection kind List was given {what}"
+                ))
             );
         }
     }

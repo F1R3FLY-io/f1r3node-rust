@@ -98,20 +98,19 @@ async fn typed_deploys_are_admitted_and_gated_the_same_after_a_panicking_one_on_
         .add_block_from_deploys(&[deploy(&install_source("Monoid", MONOID))])
         .await
         .expect("the install block");
-    assert!(!install.body.deploys[0].is_failed, "the install does not fail");
+    assert!(
+        !install.body.deploys[0].is_failed,
+        "the install does not fail"
+    );
     let with_monoid = install.body.state.post_state_hash.clone();
 
     let manager = Arc::new(node.runtime_manager.clone());
     let executor = BlockExecutor::new(manager.clone(), 1);
-    let candidate = block(
-        install.sender.clone(),
-        &shard,
-        vec![
-            ProcessedDeploy::empty(deploy(INSTALLED)),
-            ProcessedDeploy::empty(deploy(NOT_INSTALLED)),
-            ProcessedDeploy::empty(deploy(DECLARES_ONLY)),
-        ],
-    );
+    let candidate = block(install.sender.clone(), &shard, vec![
+        ProcessedDeploy::empty(deploy(INSTALLED)),
+        ProcessedDeploy::empty(deploy(NOT_INSTALLED)),
+        ProcessedDeploy::empty(deploy(DECLARES_ONLY)),
+    ]);
     let admitted = |signed: Signed<DeployData>| {
         let signature = signed.sig.to_vec();
         matches!(node.casper.deploy(signed, None).unwrap(), Either::Right(id) if id == signature)

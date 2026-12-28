@@ -5,10 +5,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
-use models::rhoapi::Par;
-use models::rhoapi::{BindPattern, ListParWithRandom, TaggedContinuation};
-use rholang::rust::interpreter::accounting::costs::parsing_cost;
-use rholang::rust::interpreter::accounting::costs::Cost;
+use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
+use rholang::rust::interpreter::accounting::costs::{parsing_cost, Cost};
 use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::compiler::theory_check::{
@@ -203,10 +201,12 @@ async fn a_value_the_receive_binds_is_taken_by_its_place_among_the_bound() {
         with_frames("nNil", false, "other second"),
     ];
     let sources: Vec<&str> = deploys.iter().map(String::as_str).collect();
-    let played = play_and_replay(
-        &sources,
-        &["same first", "other first", "same second", "other second"],
-    )
+    let played = play_and_replay(&sources, &[
+        "same first",
+        "other first",
+        "same second",
+        "other second",
+    ])
     .await;
     for result in &played.results {
         assert!(result.errors.is_empty(), "{:?}", result.errors);
@@ -404,19 +404,16 @@ async fn the_compiled_guard_holds_exactly_when_the_condition_holds() {
     let outcomes = decided(&sources).await;
     let verdicts: Vec<Verdict> = outcomes.iter().map(|outcome| outcome.verdict).collect();
     use Verdict::{DoesNotHold, Holds};
-    assert_eq!(
-        verdicts,
-        vec![
-            Holds,
-            DoesNotHold,
-            Holds,
-            DoesNotHold,
-            Holds,
-            DoesNotHold,
-            Holds,
-            DoesNotHold
-        ]
-    );
+    assert_eq!(verdicts, vec![
+        Holds,
+        DoesNotHold,
+        Holds,
+        DoesNotHold,
+        Holds,
+        DoesNotHold,
+        Holds,
+        DoesNotHold
+    ]);
     for outcome in &outcomes {
         assert!(outcome.cost > 0);
     }

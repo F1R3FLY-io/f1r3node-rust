@@ -59,14 +59,11 @@ fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effects) {
     let ((result, settled), theory) = super::theory_check::carried(&carried.theory, within);
     #[cfg(not(feature = "f1r3lang-ddl"))]
     let (result, settled) = within();
-    (
-        result,
-        Effects {
-            settled,
-            #[cfg(feature = "f1r3lang-ddl")]
-            theory,
-        },
-    )
+    (result, Effects {
+        settled,
+        #[cfg(feature = "f1r3lang-ddl")]
+        theory,
+    })
 }
 
 fn in_turn<'ast>(

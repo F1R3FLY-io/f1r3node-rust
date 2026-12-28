@@ -119,9 +119,7 @@ const GENEROUS: ReflectionAllowance = ReflectionAllowance {
 };
 const AMPLE: i64 = 1_000_000;
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
+fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
 
 async fn runtime() -> RhoRuntimeImpl {
     let mut kvm = InMemoryStoreManager::new();
@@ -217,9 +215,7 @@ async fn installed() -> Installed {
 }
 
 impl Installed {
-    fn label(&self) -> &str {
-        self.parser.label()
-    }
+    fn label(&self) -> &str { self.parser.label() }
 
     fn stored(&self, sort: &str, text: &str) -> Par {
         let sort = category(&self.parser, sort).expect("a category of the theory");
@@ -353,13 +349,9 @@ impl Installed {
     }
 }
 
-fn t(text: &str) -> Term {
-    Term::parse(text).expect("a term")
-}
+fn t(text: &str) -> Term { Term::parse(text).expect("a term") }
 
-fn pat(text: &str) -> Condition {
-    Condition::pattern(text).expect("a pattern")
-}
+fn pat(text: &str) -> Condition { Condition::pattern(text).expect("a pattern") }
 
 fn variables(term: &Term, out: &mut Vec<String>) {
     match term {
@@ -383,9 +375,7 @@ fn ground(term: &Term) -> GroundTerm {
     }
 }
 
-fn len(par: &Par) -> i64 {
-    par.encoded_len() as i64
-}
+fn len(par: &Par) -> i64 { par.encoded_len() as i64 }
 
 fn dia(context: &str, body: Condition) -> Condition {
     Condition::diamond(context, body).expect("a context")
@@ -583,10 +573,9 @@ async fn verdict_and_cost_for_each_tier() {
         "(PStar P)",
     ];
     let outcomes: Vec<(bool, i64)> = tried.iter().map(|p| i.steps(p, &star)).collect();
-    assert_eq!(
-        outcomes.iter().map(|o| o.0).collect::<Vec<_>>(),
-        [false, false, false, false, true]
-    );
+    assert_eq!(outcomes.iter().map(|o| o.0).collect::<Vec<_>>(), [
+        false, false, false, false, true
+    ]);
     let matching: i64 = outcomes.iter().map(|o| o.1).sum();
     let reduct = len(&i.stored("Computation", "nReturn(yes,nNil)"));
     assert_eq!(
@@ -814,9 +803,7 @@ async fn a_guard_that_cannot_be_checked_does_not_hold_at_no_cost_and_names_its_c
 
 const AT: Span = Span { start: 0, end: 0 };
 
-fn text(text: &str) -> SurfacePiece {
-    SurfacePiece::Text(text.to_string())
-}
+fn text(text: &str) -> SurfacePiece { SurfacePiece::Text(text.to_string()) }
 
 fn local(name: &str, sort: &str) -> SurfacePiece {
     SurfacePiece::Local {
@@ -831,9 +818,7 @@ fn value(name: &str) -> SurfacePiece {
     }
 }
 
-fn wildcard() -> SurfacePiece {
-    SurfacePiece::Wildcard { condition: None }
-}
+fn wildcard() -> SurfacePiece { SurfacePiece::Wildcard { condition: None } }
 
 fn template_at(sort: &str, pieces: Vec<SurfacePiece>, span: Span) -> SurfaceTemplate {
     SurfaceTemplate {
@@ -910,16 +895,13 @@ async fn a_parsed_condition_lowers_to_the_guard_written_by_hand() {
     let lowered = i
         .lower(
             "c",
-            template(
-                "Computation",
-                vec![
-                    text("nullableCore(nEval("),
-                    local("q", "Pattern"),
-                    text(","),
-                    wildcard(),
-                    text("))"),
-                ],
-            ),
+            template("Computation", vec![
+                text("nullableCore(nEval("),
+                local("q", "Pattern"),
+                text(","),
+                wildcard(),
+                text("))"),
+            ]),
         )
         .expect("example 1 lowers");
     assert_eq!(
@@ -952,10 +934,11 @@ async fn a_parsed_condition_lowers_to_the_guard_written_by_hand() {
         value("k"),
         text(")"),
     ];
-    let body = template(
-        "Computation",
-        vec![text("nReturn(yes,"), value("k"), text(")")],
-    );
+    let body = template("Computation", vec![
+        text("nReturn(yes,"),
+        value("k"),
+        text(")"),
+    ]);
     let lowered = i
         .lower("p", modality(Some(context), body))
         .expect("example 3 lowers");
@@ -973,14 +956,11 @@ async fn a_parsed_condition_lowers_to_the_guard_written_by_hand() {
         Verdict::Holds
     );
 
-    let step = template(
-        "Computation",
-        vec![
-            text("nullableCore(nReturn("),
-            local("b", "Flag"),
-            text(",nNil))"),
-        ],
-    );
+    let step = template("Computation", vec![
+        text("nullableCore(nReturn("),
+        local("b", "Flag"),
+        text(",nNil))"),
+    ]);
     let done = template("Computation", vec![text("nDone("), wildcard(), text(")")]);
     let lowered = i
         .lower(
@@ -1066,10 +1046,11 @@ async fn a_condition_that_cannot_be_checked_is_refused_with_its_span() {
     mentions(
         refused(
             "p",
-            template(
-                "Pattern",
-                vec![local("q", "Pattern"), text("|"), local("q", "Pattern")],
-            ),
+            template("Pattern", vec![
+                local("q", "Pattern"),
+                text("|"),
+                local("q", "Pattern"),
+            ]),
         ),
         whole,
         "twice",

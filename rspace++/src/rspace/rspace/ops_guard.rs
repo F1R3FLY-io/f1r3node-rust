@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use super::RSpace;
-use crate::rspace::guard_pass::{pass, GuardBudget, Outcome};
+use crate::rspace::guard_pass::{GuardBudget, Outcome, pass};
 use crate::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use crate::rspace::internal::{Datum, WaitingContinuation};
 use crate::rspace::trace::event::GuardCharge;
@@ -99,8 +99,9 @@ where
                     continue;
                 };
                 if charge.starved != was_starved {
-                    if let Some(marked) =
-                        self.matcher.marked_starved(&wc.continuation, charge.starved)
+                    if let Some(marked) = self
+                        .matcher
+                        .marked_starved(&wc.continuation, charge.starved)
                     {
                         marks.push((index, WaitingContinuation {
                             continuation: marked,

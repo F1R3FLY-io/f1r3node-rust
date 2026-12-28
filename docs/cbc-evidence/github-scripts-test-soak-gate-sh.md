@@ -1,40 +1,40 @@
 # CbC Evidence: .github/scripts/test-soak-gate.sh
 
 
-## Claim CLAIM-SOAK-GATE-001
+## Claim CLAIM-SOAK-RELEASE-GATE-001
 
 ```json
 {
   "artifact": {
     "path": ".github/scripts/test-soak-gate.sh",
-    "commit": "b8884263bf3b5eb35874f68890ab287506255f83",
+    "commit": "431874d318b1290e3ef37366f656e10324568924",
     "commit_is_base": true,
     "working_tree": true
   },
   "claim": "docs/claims/soak-release-gates.md",
   "adapter": "bounded-script-tests",
   "status": "discharged",
-  "scope": "soak-release-gate-test-bindings",
+  "scope": "optional-item-and-release-soak-controls",
   "evidence": {
     "kind": "bounded-script-tests",
-    "ref": "docs/cbc-evidence/formal/soak-checkpoints-20261217.json"
+    "ref": "docs/cbc-evidence/formal/soak-release-gate-20261225-431874d318.json"
   },
   "soak": "pending",
   "waiver": null,
-  "verified_at": "2026-12-18T04:08:52Z",
-  "claim_id": "CLAIM-SOAK-GATE-001",
+  "verified_at": "2026-12-25T19:25:50Z",
+  "claim_id": "CLAIM-SOAK-RELEASE-GATE-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "35f678f3-47f0-4b9c-9a83-4b7a920e8fb8",
+  "verification_id": "9aa07cff-46d5-40c9-824f-258456265aba",
   "inputs": {
     "artifact": ".github/scripts/test-soak-gate.sh",
-    "source_sha256": "5b92bede66320dc561722f3cfc846e4fe99bd56b0a617a2c803794e3fde27a6b",
+    "source_sha256": "7fe1ed64834467ed95c900ebdf3cfee10039b766cc8ec20545819647958dd50f",
     "claim": {
       "path": "docs/claims/soak-release-gates.md",
-      "sha256": "484316c05819799bd7b7ab1ba6818c7c445572e1e4aae7dc7c92d7caba978e79"
+      "sha256": "59be6487f98a3787bc7c7c4c256026d094f48c93bdbb1862990db46ecbbb3ec1"
     }
   },
   "evidence_files": {
-    "docs/cbc-evidence/formal/soak-checkpoints-20261217.json": "8a5791f9e9642068fa08f049273b5dc1fb9ada912b2e4d2247e149fdd66e9351"
+    "docs/cbc-evidence/formal/soak-release-gate-20261225-431874d318.json": "2dca60f71d7a2abb727f4f66f0c1cc12904b8f54f8042948bcce47f3a2ea58f0"
   }
 }
 ```

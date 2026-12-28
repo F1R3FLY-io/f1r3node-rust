@@ -85,8 +85,14 @@ async fn agrees(
     seed: &mut u16,
 ) {
     let case = format!("{left} {} {right}", comparator.written());
-    let left_value = sent(runtime, left, seed).await.value.expect("the left value");
-    let right_value = sent(runtime, right, seed).await.value.expect("the right value");
+    let left_value = sent(runtime, left, seed)
+        .await
+        .value
+        .expect("the left value");
+    let right_value = sent(runtime, right, seed)
+        .await
+        .value
+        .expect("the right value");
     let before = (left_value.clone(), right_value.clone());
 
     let mut charges = Vec::new();
@@ -94,8 +100,16 @@ async fn agrees(
         charges.push((cost.operation.to_string(), cost.value));
         Ok(())
     });
-    assert_eq!(shown(direct.as_ref().ok().copied()), expected, "{case}: the function");
-    assert_eq!((left_value, right_value), before, "{case}: the values are not changed");
+    assert_eq!(
+        shown(direct.as_ref().ok().copied()),
+        expected,
+        "{case}: the function"
+    );
+    assert_eq!(
+        (left_value, right_value),
+        before,
+        "{case}: the values are not changed"
+    );
 
     let reduced = sent(runtime, &case, seed).await;
     assert_eq!(truth(&reduced), expected, "{case}: the reducer");
@@ -139,8 +153,12 @@ const KINDS: [(&str, &str, &str); 15] = [
     ("Float32", "-1.5f32", "1.6f32"),
 ];
 
-const ORDERED: [&str; 8] = ["true", "false", "true", "true", "false", "true", "false", "true"];
-const NOT_ORDERED: [&str; 8] = ["error", "error", "error", "error", "error", "true", "false", "true"];
+const ORDERED: [&str; 8] = [
+    "true", "false", "true", "true", "false", "true", "false", "true",
+];
+const NOT_ORDERED: [&str; 8] = [
+    "error", "error", "error", "error", "error", "true", "false", "true",
+];
 
 fn comparisons<'a>(low: &'a str, high: &'a str) -> [(&'a str, Comparator, &'a str); 8] {
     [
@@ -192,7 +210,8 @@ async fn the_function_orders_thirteen_of_the_fifteen_kinds_as_the_reducer_does()
                 "Uri" | "ByteArray" => NOT_ORDERED,
                 _ => ORDERED,
             };
-            for ((left, comparator, right), expected) in comparisons(low, high).into_iter().zip(expected)
+            for ((left, comparator, right), expected) in
+                comparisons(low, high).into_iter().zip(expected)
             {
                 agrees(&runtime, left, comparator, right, expected, &mut seed).await;
             }
@@ -218,7 +237,10 @@ async fn every_comparator_is_tried_on_every_pair_of_kinds() {
         let mut seed = 3000u16;
         let mut values = Vec::new();
         for (kind, low, _) in KINDS {
-            values.push((kind, sent(&runtime, low, &mut seed).await.value.expect("a value")));
+            values.push((
+                kind,
+                sent(&runtime, low, &mut seed).await.value.expect("a value"),
+            ));
         }
         for (left_kind, left) in &values {
             for (right_kind, right) in &values {
@@ -232,7 +254,11 @@ async fn every_comparator_is_tried_on_every_pair_of_kinds() {
                     let ordered_kind = !matches!(*left_kind, "Uri" | "ByteArray");
                     match (comparator.orders(), left_kind == right_kind) {
                         (false, same) => {
-                            assert_eq!(result.ok(), Some(same == (comparator == Comparator::Eq)), "{case}");
+                            assert_eq!(
+                                result.ok(),
+                                Some(same == (comparator == Comparator::Eq)),
+                                "{case}"
+                            );
                             assert_eq!(charges, 1, "{case}");
                         }
                         (true, true) if ordered_kind => {
@@ -242,7 +268,10 @@ async fn every_comparator_is_tried_on_every_pair_of_kinds() {
                         }
                         (true, _) => {
                             assert!(result.is_err(), "{case}");
-                            assert_eq!(charges, 0, "{case}: no charge for a comparison that is not defined");
+                            assert_eq!(
+                                charges, 0,
+                                "{case}: no charge for a comparison that is not defined"
+                            );
                         }
                     }
                 }
@@ -277,11 +306,20 @@ async fn a_value_that_is_not_one_expression_is_not_ordered_and_is_compared_for_e
         let mut seed = 6000u16;
         let one = sent(&runtime, "1", &mut seed).await.value.expect("a value");
         let nil = Par::default();
-        let list = sent(&runtime, "[1, 2]", &mut seed).await.value.expect("a value");
+        let list = sent(&runtime, "[1, 2]", &mut seed)
+            .await
+            .value
+            .expect("a value");
         for value in [&nil, &list] {
             assert!(compare(Comparator::Lt, value, &one, |_| Ok(())).is_err());
-            assert_eq!(compare(Comparator::Eq, value, value, |_| Ok(())).ok(), Some(true));
-            assert_eq!(compare(Comparator::Neq, value, &one, |_| Ok(())).ok(), Some(true));
+            assert_eq!(
+                compare(Comparator::Eq, value, value, |_| Ok(())).ok(),
+                Some(true)
+            );
+            assert_eq!(
+                compare(Comparator::Neq, value, &one, |_| Ok(())).ok(),
+                Some(true)
+            );
         }
     })
     .await

@@ -273,9 +273,7 @@ pub fn with_source<R>(source: &str, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-pub(super) fn source() -> Option<Arc<str>> {
-    SOURCE.with(|cell| cell.borrow().clone())
-}
+pub(super) fn source() -> Option<Arc<str>> { SOURCE.with(|cell| cell.borrow().clone()) }
 
 pub fn collecting_term_variables<R>(f: impl FnOnce() -> R) -> (R, Vec<TermVariable>) {
     struct Restore(Option<Option<Vec<TermVariable>>>);
@@ -334,9 +332,7 @@ pub fn within<R>(context: Option<TheoryContext>, f: impl FnOnce() -> R) -> R {
     crate::rust::interpreter::f1r3lang_oslf::with_template_readings(readings, f)
 }
 
-pub fn is_active() -> bool {
-    CONTEXT.with(|cell| cell.borrow().is_some()) || in_skeleton()
-}
+pub fn is_active() -> bool { CONTEXT.with(|cell| cell.borrow().is_some()) || in_skeleton() }
 
 // ---- the skeleton (G-1) ----
 
@@ -362,9 +358,7 @@ pub fn as_skeleton<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-pub(super) fn in_skeleton() -> bool {
-    SKELETON.with(|cell| cell.get())
-}
+pub(super) fn in_skeleton() -> bool { SKELETON.with(|cell| cell.get()) }
 
 /// What stands where a term stood in a skeleton: an unforgeable name, which
 /// no source text compiles to, so a placeholder is never equal to anything a
@@ -702,9 +696,7 @@ thread_local! {
     static TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn place(term: &ForeignTerm<'_>) -> usize {
-    term as *const ForeignTerm<'_> as usize
-}
+fn place(term: &ForeignTerm<'_>) -> usize { term as *const ForeignTerm<'_> as usize }
 
 fn read_ahead(
     term: &ForeignTerm<'_>,
@@ -723,9 +715,7 @@ fn read_ahead(
     }
 }
 
-pub fn terms_taken_from_readers() -> usize {
-    TAKEN.with(|taken| taken.get())
-}
+pub fn terms_taken_from_readers() -> usize { TAKEN.with(|taken| taken.get()) }
 
 type Written<'a> = (Vec<(&'a ForeignTerm<'a>, SourceSpan)>, Vec<&'a AnnProc<'a>>);
 
@@ -1045,9 +1035,7 @@ pub(super) fn carried<R>(carried: &Carried, f: impl FnOnce() -> R) -> (R, Effect
 }
 
 impl Effects {
-    pub(super) fn asked_for_what_was_not_kept(&self) -> bool {
-        !self.not_kept.is_empty()
-    }
+    pub(super) fn asked_for_what_was_not_kept(&self) -> bool { !self.not_kept.is_empty() }
 
     pub(super) fn keep_what_was_asked_for(&self) {
         let Some(context) = CONTEXT.with(|cell| cell.borrow().clone()) else {
@@ -1095,10 +1083,12 @@ pub fn stored_value(
         return Ok(reflect_stored_value(&parsed.theory, &parsed.term));
     }
     if parsed.holes.is_empty() {
-        return Ok(crate::rust::interpreter::f1r3lang_ground::collections_final(
-            parsed.theory.label(),
-            reflected_pattern(term, span, &parsed)?.pattern,
-        ));
+        return Ok(
+            crate::rust::interpreter::f1r3lang_ground::collections_final(
+                parsed.theory.label(),
+                reflected_pattern(term, span, &parsed)?.pattern,
+            ),
+        );
     }
     top_is_a_constructor(term, &parsed, 2, span)?;
     let term_bound = holes_name_what_their_sorts_allow(term, &parsed)?;
@@ -1108,9 +1098,9 @@ pub fn stored_value(
     let mut tests = Vec::new();
     for (name, _) in &reflected.hole_bindings {
         let sort = parsed.sorts.get(name);
-        let test = sort.and_then(|sort| hole_test(&parsed.theory, sort)).filter(|test| {
-            !matches!(test, HoleTest::Scalar(_)) || !term_bound.contains(name)
-        });
+        let test = sort
+            .and_then(|sort| hole_test(&parsed.theory, sort))
+            .filter(|test| !matches!(test, HoleTest::Scalar(_)) || !term_bound.contains(name));
         scalars.push(
             matches!(test, Some(HoleTest::Element | HoleTest::Collection(_)))
                 || sort.is_some_and(|sort| {
@@ -1137,10 +1127,12 @@ pub fn stored_value(
         ground: ground_marker(&parsed.theory, true),
         not_ground: ground_marker(&parsed.theory, false),
     };
-    Ok(crate::rust::interpreter::f1r3lang_ground::collections_final(
-        parsed.theory.label(),
-        rewrite.node(&reflected.pattern).0,
-    ))
+    Ok(
+        crate::rust::interpreter::f1r3lang_ground::collections_final(
+            parsed.theory.label(),
+            rewrite.node(&reflected.pattern).0,
+        ),
+    )
 }
 
 enum Standing {
@@ -1267,7 +1259,9 @@ pub fn tested_fill(variable: Par, test: HoleTest, depth: i32) -> Par {
     match test {
         HoleTest::Scalar(kind) => method(scalar_kind::call(variable, kind)),
         HoleTest::Element => element_checked(variable),
-        HoleTest::Collection(kind) => element_checked(method(collection_kind::call(variable, kind))),
+        HoleTest::Collection(kind) => {
+            element_checked(method(collection_kind::call(variable, kind)))
+        }
     }
 }
 
@@ -1358,10 +1352,9 @@ pub fn receive_pattern(
             .map(|sort| standing(&parsed.theory, sort));
         super::sort_check::settle_rho_uses(hole.span, |used| match (&standing, &used.channel) {
             (Some(Standing::Scalar(_) | Standing::Process), _) => Ok(()),
-            (
-                Some(Standing::OtherGround | Standing::Element | Standing::Collection(_)),
-                None,
-            ) => Ok(()),
+            (Some(Standing::OtherGround | Standing::Element | Standing::Collection(_)), None) => {
+                Ok(())
+            }
             (
                 Some(Standing::OtherGround | Standing::Element | Standing::Collection(_)),
                 Some(channel),
@@ -1425,13 +1418,13 @@ fn reflected_pattern(
     let reflected =
         reflect_receive_pattern_with(&parsed.theory, &parsed.term, &holes, &parsed.written)
             .map_err(|why| {
-            error(
-                term.selector.name,
-                term.ty.path,
-                format!("the term has no stored form with its holes: {why}"),
-                span,
-            )
-        })?;
+                error(
+                    term.selector.name,
+                    term.ty.path,
+                    format!("the term has no stored form with its holes: {why}"),
+                    span,
+                )
+            })?;
     let in_order = reflected
         .hole_bindings
         .iter()
@@ -1626,7 +1619,10 @@ impl Rewrite<'_> {
         let mut free = Vec::new();
         let mut rewrite = |child: &mut Par| {
             let (rewritten, ground) = self.node(child);
-            all_ground = match (std::mem::replace(&mut all_ground, Ground::Known(true)), ground) {
+            all_ground = match (
+                std::mem::replace(&mut all_ground, Ground::Known(true)),
+                ground,
+            ) {
                 (Ground::Known(false), _) | (_, Ground::Known(false)) => Ground::Known(false),
                 (Ground::Known(true), other) | (other, Ground::Known(true)) => other,
                 (Ground::When(mut left), Ground::When(right)) => {
@@ -1907,13 +1903,10 @@ mod unwind_tests {
             assert!(caught.is_err());
             assert!(must_be_equal("c", "d"));
         });
-        assert_eq!(
-            pairs,
-            vec![
-                ("a".to_string(), "b".to_string()),
-                ("c".to_string(), "d".to_string())
-            ]
-        );
+        assert_eq!(pairs, vec![
+            ("a".to_string(), "b".to_string()),
+            ("c".to_string(), "d".to_string())
+        ]);
         assert!(!must_be_equal("no", "receive"));
     }
 }

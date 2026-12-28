@@ -16,9 +16,7 @@ fn a_fixed_point_literal_stores_about_a_byte_for_each_two_and_a_half_digits_of_s
 
 #[test]
 #[should_panic(expected = "Formatting argument out of range")]
-fn a_scale_of_65536_panics_the_compile() {
-    let _ = Compiler::source_to_adt("1p65536");
-}
+fn a_scale_of_65536_panics_the_compile() { let _ = Compiler::source_to_adt("1p65536"); }
 
 #[test]
 #[should_panic(expected = "Formatting argument out of range")]

@@ -27,11 +27,7 @@ pub fn eval(par: &Par, env: &Env<Par>) -> Result<Par, EvalError> {
     eval_metered(par, env, &mut Unmetered)
 }
 
-pub fn eval_metered(
-    par: &Par,
-    env: &Env<Par>,
-    meter: &mut dyn Meter,
-) -> Result<Par, EvalError> {
+pub fn eval_metered(par: &Par, env: &Env<Par>, meter: &mut dyn Meter) -> Result<Par, EvalError> {
     let mut acc = Par {
         sends: par.sends.clone(),
         receives: par.receives.clone(),
@@ -84,11 +80,7 @@ fn union_bytes(mut a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
     a
 }
 
-fn eval_expr_to_par(
-    expr: &Expr,
-    env: &Env<Par>,
-    meter: &mut dyn Meter,
-) -> Result<Par, EvalError> {
+fn eval_expr_to_par(expr: &Expr, env: &Env<Par>, meter: &mut dyn Meter) -> Result<Par, EvalError> {
     let instance = expr
         .expr_instance
         .as_ref()
@@ -229,48 +221,120 @@ fn eval_expr_to_par(
             }
         }
 
-        ExprInstance::EAndBody(EAnd { p1, p2 }) => {
-            bool_binop("&&", p1.as_ref(), p2.as_ref(), env, meter, Work::And, |a, b| a && b)
-        }
-        ExprInstance::EOrBody(EOr { p1, p2 }) => {
-            bool_binop("||", p1.as_ref(), p2.as_ref(), env, meter, Work::Or, |a, b| a || b)
-        }
+        ExprInstance::EAndBody(EAnd { p1, p2 }) => bool_binop(
+            "&&",
+            p1.as_ref(),
+            p2.as_ref(),
+            env,
+            meter,
+            Work::And,
+            |a, b| a && b,
+        ),
+        ExprInstance::EOrBody(EOr { p1, p2 }) => bool_binop(
+            "||",
+            p1.as_ref(),
+            p2.as_ref(),
+            env,
+            meter,
+            Work::Or,
+            |a, b| a || b,
+        ),
 
-        ExprInstance::EEqBody(EEq { p1, p2 }) => eq_binop(p1.as_ref(), p2.as_ref(), env, meter, true),
-        ExprInstance::ENeqBody(ENeq { p1, p2 }) => eq_binop(p1.as_ref(), p2.as_ref(), env, meter, false),
+        ExprInstance::EEqBody(EEq { p1, p2 }) => {
+            eq_binop(p1.as_ref(), p2.as_ref(), env, meter, true)
+        }
+        ExprInstance::ENeqBody(ENeq { p1, p2 }) => {
+            eq_binop(p1.as_ref(), p2.as_ref(), env, meter, false)
+        }
 
         ExprInstance::ELtBody(ELt { p1, p2 }) => {
-            cmp_binop("<", Order::Lt, p1.as_ref(), p2.as_ref(), env, meter, |c| c == -1)
+            cmp_binop("<", Order::Lt, p1.as_ref(), p2.as_ref(), env, meter, |c| {
+                c == -1
+            })
         }
-        ExprInstance::ELteBody(ELte { p1, p2 }) => {
-            cmp_binop("<=", Order::Lte, p1.as_ref(), p2.as_ref(), env, meter, |c| c <= 0)
-        }
+        ExprInstance::ELteBody(ELte { p1, p2 }) => cmp_binop(
+            "<=",
+            Order::Lte,
+            p1.as_ref(),
+            p2.as_ref(),
+            env,
+            meter,
+            |c| c <= 0,
+        ),
         ExprInstance::EGtBody(EGt { p1, p2 }) => {
-            cmp_binop(">", Order::Gt, p1.as_ref(), p2.as_ref(), env, meter, |c| c == 1)
+            cmp_binop(">", Order::Gt, p1.as_ref(), p2.as_ref(), env, meter, |c| {
+                c == 1
+            })
         }
-        ExprInstance::EGteBody(EGte { p1, p2 }) => {
-            cmp_binop(">=", Order::Gte, p1.as_ref(), p2.as_ref(), env, meter, |c| c >= 0)
-        }
+        ExprInstance::EGteBody(EGte { p1, p2 }) => cmp_binop(
+            ">=",
+            Order::Gte,
+            p1.as_ref(),
+            p2.as_ref(),
+            env,
+            meter,
+            |c| c >= 0,
+        ),
 
         ExprInstance::EPlusBody(EPlus { p1, p2 }) => {
             let (work, operation) = (Work::Sum, Operation::Sum);
-            arithmetic("+", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_add)
+            arithmetic(
+                "+",
+                (p1.as_ref(), p2.as_ref()),
+                env,
+                meter,
+                work,
+                operation,
+                i64::checked_add,
+            )
         }
         ExprInstance::EMinusBody(EMinus { p1, p2 }) => {
             let (work, operation) = (Work::Subtraction, Operation::Subtraction);
-            arithmetic("-", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_sub)
+            arithmetic(
+                "-",
+                (p1.as_ref(), p2.as_ref()),
+                env,
+                meter,
+                work,
+                operation,
+                i64::checked_sub,
+            )
         }
         ExprInstance::EMultBody(EMult { p1, p2 }) => {
             let (work, operation) = (Work::Multiplication, Operation::Multiplication);
-            arithmetic("*", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_mul)
+            arithmetic(
+                "*",
+                (p1.as_ref(), p2.as_ref()),
+                env,
+                meter,
+                work,
+                operation,
+                i64::checked_mul,
+            )
         }
         ExprInstance::EDivBody(models::rhoapi::EDiv { p1, p2 }) => {
             let (work, operation) = (Work::Division, Operation::Division);
-            arithmetic("/", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_div)
+            arithmetic(
+                "/",
+                (p1.as_ref(), p2.as_ref()),
+                env,
+                meter,
+                work,
+                operation,
+                i64::checked_div,
+            )
         }
         ExprInstance::EModBody(models::rhoapi::EMod { p1, p2 }) => {
             let (work, operation) = (Work::Modulo, Operation::Modulo);
-            arithmetic("%", p1.as_ref(), p2.as_ref(), env, meter, work, operation, i64::checked_rem)
+            arithmetic(
+                "%",
+                (p1.as_ref(), p2.as_ref()),
+                env,
+                meter,
+                work,
+                operation,
+                i64::checked_rem,
+            )
         }
 
         // Stubs — supported in the full reducer but not here yet.
@@ -293,9 +357,15 @@ fn eval_expr_to_par(
                 }
             }
         }
-        ExprInstance::EPercentPercentBody(models::rhoapi::EPercentPercent { p1, p2 }) => {
-            provided("%%", "EPercentPercentBody", p1, p2, env, meter, Operation::Interpolation)
-        }
+        ExprInstance::EPercentPercentBody(models::rhoapi::EPercentPercent { p1, p2 }) => provided(
+            "%%",
+            "EPercentPercentBody",
+            p1,
+            p2,
+            env,
+            meter,
+            Operation::Interpolation,
+        ),
         ExprInstance::EPlusPlusBody(models::rhoapi::EPlusPlus { p1, p2 }) => {
             if !meter.concatenates()? {
                 return Err(EvalError::UnsupportedExpression {
@@ -311,9 +381,15 @@ fn eval_expr_to_par(
                 }
             }
         }
-        ExprInstance::EMinusMinusBody(models::rhoapi::EMinusMinus { p1, p2 }) => {
-            provided("--", "EMinusMinusBody", p1, p2, env, meter, Operation::Difference)
-        }
+        ExprInstance::EMinusMinusBody(models::rhoapi::EMinusMinus { p1, p2 }) => provided(
+            "--",
+            "EMinusMinusBody",
+            p1,
+            p2,
+            env,
+            meter,
+            Operation::Difference,
+        ),
         ExprInstance::EPathmapBody(_) => Err(EvalError::UnsupportedExpression {
             kind: "EPathmapBody",
         }),
@@ -537,11 +613,7 @@ fn eq_binop(
             op: if expect_eq { "==" } else { "!=" },
         });
     }
-    let eq = if not_a_number {
-        false
-    } else {
-        lhs == rhs
-    };
+    let eq = if not_a_number { false } else { lhs == rhs };
     Ok(par_with_bool(if expect_eq { eq } else { !eq }))
 }
 
@@ -626,8 +698,7 @@ fn provided(
 
 fn arithmetic<F>(
     op: &'static str,
-    p1: Option<&Par>,
-    p2: Option<&Par>,
+    (p1, p2): (Option<&Par>, Option<&Par>),
     env: &Env<Par>,
     meter: &mut dyn Meter,
     work: Work<'static>,

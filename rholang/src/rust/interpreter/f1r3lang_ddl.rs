@@ -29,7 +29,9 @@ pub fn parse_theory(source: &str) -> Result<TheoryDecl, Diag> {
 pub fn elaborate_module(entry: &str, sources: &[(&str, &str)]) -> Result<Presentation, String> {
     let resolver = sources
         .iter()
-        .fold(MemResolver::new(), |resolver, (reference, text)| resolver.with(reference, text));
+        .fold(MemResolver::new(), |resolver, (reference, text)| {
+            resolver.with(reference, text)
+        });
     let reference = ModuleRef::parse(entry).map_err(|error| format!("{error:?}"))?;
     mettail_elab::elaborate(&reference, &resolver).map_err(|diag| diag.to_string())
 }
@@ -39,23 +41,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use mettail_elab::canonical::{value_to_core, value_to_presentation, RhoValue};
-
+pub use mettail_elab::ElaboratedLanguage;
 use mettail_grammar_core::{
-    CategoryId, DefaultRuntimeHost, GrammarCoreV1, InstalledLanguageGrant,
-    DynamicValue, InstalledLanguageTable, InstalledParseError, LanguageRight, LanguageRights,
-    RuntimeError, ScalarKind,
-    RuntimePolicy,
-    RuntimeSourceViewEvent, RuntimeSourceViewValue, WeightedParse,
+    CategoryId, DefaultRuntimeHost, DynamicValue, GrammarCoreV1, InstalledLanguageGrant,
+    InstalledLanguageTable, InstalledParseError, LanguageRight, LanguageRights, RuntimeError,
+    RuntimePolicy, RuntimeSourceViewEvent, RuntimeSourceViewValue, ScalarKind, WeightedParse,
 };
+pub use mettail_grammar_core::{RuntimeTemplateHole, RuntimeTemplatePiece};
 use mettail_prattail::runtime_backend::{
     compile_parser_image, RUNTIME_COMPILER_ABI, RUNTIME_UNICODE_ABI,
 };
 use mettail_prattail::wpda_owned::backend::SharedWpdaRuntimeFactory;
 use mettail_rholang_codegen::{
     dynamic_syntax_to_ground_term_with_binders, dynamic_syntax_to_ground_term_with_slots,
-    reflect_flt_pattern, reflect_ground_term_par,
-    BinderScope, BinderTable, ReflectedCodecBudget,
+    reflect_flt_pattern, reflect_ground_term_par, BinderScope, BinderTable, ReflectedCodecBudget,
 };
+pub use mettail_rholang_codegen::{FltHole, FltPatternReflection, GroundTerm};
 use models::rhoapi::Par;
 
 use super::accounting::_cost;
@@ -69,10 +70,6 @@ use super::f1r3lang_theory_store::{
 };
 use super::rho_runtime::RhoISpace;
 use super::rho_type::{RhoBoolean, RhoByteArray, RhoString, RhoTuple2};
-
-pub use mettail_elab::ElaboratedLanguage;
-pub use mettail_grammar_core::{RuntimeTemplateHole, RuntimeTemplatePiece};
-pub use mettail_rholang_codegen::{FltHole, FltPatternReflection, GroundTerm};
 
 const LANGUAGE_CAPABILITY_ABI: &str = "mettail-language-capability/1";
 const LANGUAGE_POLICY_FINGERPRINT: [u8; 32] = [0; 32];
@@ -100,9 +97,7 @@ impl InstalledTheory {
             .map_err(Clone::clone)
     }
 
-    pub fn label(&self) -> &str {
-        &self.label
-    }
+    pub fn label(&self) -> &str { &self.label }
 
     pub fn rule_table(&self) -> RuleTable {
         RuleTable {
@@ -158,9 +153,7 @@ pub fn install_theory(language: &ElaboratedLanguage) -> Result<InstalledTheory, 
 }
 
 impl InstalledTheory {
-    pub fn grammar(&self) -> &GrammarCoreV1 {
-        &self.grammar
-    }
+    pub fn grammar(&self) -> &GrammarCoreV1 { &self.grammar }
 }
 
 fn install_grammar(
@@ -210,7 +203,6 @@ pub const REFUSED_NAME_MISMATCH: &str = "name-mismatch";
 pub const REFUSED_ELABORATION: &str = "elaboration-failed";
 pub const REFUSED_GRAMMAR: &str = "grammar-not-admitted";
 pub const CONFLICTS_SHOWN: usize = 4;
-
 
 pub fn theory_tag_label(hash: &[u8; 32]) -> String {
     let mut label = String::with_capacity(LANGUAGE_TAG_LABEL_PREFIX.len() + 64);
@@ -343,9 +335,7 @@ pub fn ground_sorts_respected(theory: &RhoValue, grammar: &GrammarCoreV1) -> Res
                 "{REFUSED_GROUND_SORT}: sort {name} is reserved for a ground type"
             ));
         }
-        let named = GROUND_SCALARS
-            .iter()
-            .find(|kind| kind.sort_name() == name);
+        let named = GROUND_SCALARS.iter().find(|kind| kind.sort_name() == name);
         if named.is_some_and(|kind| category.scalar != Some(*kind)) {
             return Err(format!(
                 "{REFUSED_GROUND_SORT}: sort {name} has the name of a ground type and another carrier"
@@ -483,11 +473,7 @@ fn agrees(recorded: &Recorded, own: &Result<StoredTheory, String>) -> Result<(),
     }
 }
 
-pub fn recorded_install_agrees(
-    name: &str,
-    source: &[u8],
-    recorded: &[Par],
-) -> Result<(), String> {
+pub fn recorded_install_agrees(name: &str, source: &[u8], recorded: &[Par]) -> Result<(), String> {
     let recorded = recorded_install(recorded)?;
     match (&recorded, admit_source(name, source)) {
         (Recorded::Refused(reason), Ok(_)) if reason == REFUSED_NAME_BOUND => Ok(()),
@@ -517,7 +503,9 @@ pub async fn perform_theory_install(
         .map(|recorded| recorded_install(recorded).map_err(replay_mismatch))
         .transpose()?;
     let settle = |own: Result<StoredTheory, String>| match &recorded {
-        Some(recorded) => agrees(recorded, &own).map_err(replay_mismatch).map(|()| own),
+        Some(recorded) => agrees(recorded, &own)
+            .map_err(replay_mismatch)
+            .map(|()| own),
         None => Ok(own),
     };
     let finish = |own: Result<StoredTheory, String>| match own {
@@ -562,17 +550,27 @@ pub async fn perform_theory_install(
             "f1r3lang theory install: a claim token was already in the space".to_string(),
         ));
     }
-    if space.produce(claim, theory_claim_token(name), false).await?.is_none() {
+    if space
+        .produce(claim, theory_claim_token(name), false)
+        .await?
+        .is_none()
+    {
         return Err(InterpreterError::BugFoundError(
             "f1r3lang theory install: the claim did not fire".to_string(),
         ));
     }
     let value_channel = theory_value_channel(&theory.hash);
     if cells.get_data(&value_channel).is_empty() {
-        space.produce(value_channel, theory_value_datum(&theory), false).await?;
+        space
+            .produce(value_channel, theory_value_datum(&theory), false)
+            .await?;
     }
     space
-        .produce(theory_name_channel(name), theory_name_datum(name, &theory.hash), false)
+        .produce(
+            theory_name_channel(name),
+            theory_name_datum(name, &theory.hash),
+            false,
+        )
         .await?;
     Ok(install_accepted(&theory))
 }
@@ -602,7 +600,10 @@ impl ParserImageCache {
     pub fn builds(&self) -> u64 { self.builds.load(Ordering::Relaxed) }
 
     pub fn image(&self, theory: &StoredTheory) -> Result<Arc<InstalledTheory>, String> {
-        let mut images = self.images.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut images = self
+            .images
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(image) = images.get(&theory.hash) {
             return Ok(image.clone());
         }
@@ -651,9 +652,7 @@ pub fn template_bytes(pieces: &[RuntimeTemplatePiece]) -> usize {
         .sum()
 }
 
-fn parse_units(body: usize) -> u32 {
-    PARSE_UNITS_PER_BYTE.saturating_mul(body as u32 + 1)
-}
+fn parse_units(body: usize) -> u32 { PARSE_UNITS_PER_BYTE.saturating_mul(body as u32 + 1) }
 
 fn returned_parses(body: usize) -> u32 {
     (DISTINCT_PARSES as u32).saturating_add(RETURNED_PARSES_PER_BYTE.saturating_mul(body as u32))
@@ -809,8 +808,9 @@ fn parse_signature(parse: &WeightedParse) -> Option<Vec<String>> {
                 RuntimeSourceViewValue::Optional(present) => format!("optional {present}"),
                 RuntimeSourceViewValue::Text(text) => format!("text {text:?}"),
                 RuntimeSourceViewValue::Unit => "unit".to_string(),
-                RuntimeSourceViewValue::GuestBody { .. }
-                | RuntimeSourceViewValue::Predicate(_) => return None,
+                RuntimeSourceViewValue::GuestBody { .. } | RuntimeSourceViewValue::Predicate(_) => {
+                    return None
+                }
             }),
             Err(_) => return None,
         }
@@ -859,13 +859,10 @@ pub fn value_ground_term_with_slots(
     if super::f1r3lang_ground::holds_a_bag(&term) {
         return Err(super::f1r3lang_ground::REFUSED_BAG.to_string());
     }
-    Ok((
-        term,
-        ReflectionUse {
-            work,
-            bytes: allowance.bytes - unused_bytes,
-        },
-    ))
+    Ok((term, ReflectionUse {
+        work,
+        bytes: allowance.bytes - unused_bytes,
+    }))
 }
 
 pub fn template_ground_term(
@@ -890,13 +887,10 @@ pub fn template_ground_term(
     if super::f1r3lang_ground::holds_a_bag(&term) {
         return Err(super::f1r3lang_ground::REFUSED_BAG.to_string());
     }
-    Ok((
-        term,
-        ReflectionUse {
-            work,
-            bytes: allowance.bytes - unused_bytes,
-        },
-    ))
+    Ok((term, ReflectionUse {
+        work,
+        bytes: allowance.bytes - unused_bytes,
+    }))
 }
 
 /// The marker a stored node of `theory` carries at index 1: ground (`^gnd`)
@@ -928,7 +922,11 @@ pub fn reflect_receive_pattern_with(
     written: &[super::f1r3lang_ground::WrittenScalar],
 ) -> Result<FltPatternReflection, String> {
     let mut all: Vec<FltHole> = holes.to_vec();
-    all.extend(written.iter().map(|scalar| FltHole::new(scalar.slot.clone())));
+    all.extend(
+        written
+            .iter()
+            .map(|scalar| FltHole::new(scalar.slot.clone())),
+    );
     let reflected =
         reflect_flt_pattern(term, &all, &theory.label).map_err(|error| format!("{error:?}"))?;
     super::f1r3lang_ground::fill_written(&theory.label, reflected, written)

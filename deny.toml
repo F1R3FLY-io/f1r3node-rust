@@ -64,7 +64,7 @@ deny = [
 [bans.build]
 allow-build-scripts = [
   "comm", "models", "node",
-  "ahash@0.7.8", "ahash@0.8.12", "anyhow@1.0.104",
+  "ahash@0.7.8", "ahash@0.8.12", "anyhow@1.0.104", "ascent_syntax_export@0.1.0",
   "aws-lc-rs@1.18.0", "aws-lc-rs@1.18.1", "aws-lc-sys@0.44.0", "aws-lc-sys@0.45.0",
   "blake3@1.8.5", "blake3@1.8.7", "borsh@1.8.0", "bytecheck@0.6.12",
   "bzip2-sys@0.1.13+1.0.8", "chroma-types@0.10.0", "crc32fast@1.5.0",
@@ -86,14 +86,15 @@ allow-build-scripts = [
   "num-traits@0.2.19", "object@0.39.1", "oid-registry@0.7.1",
   "openssl-sys@0.9.117", "openssl@0.10.81", "parking_lot_core@0.9.12", "paste@1.0.15",
   "portable-atomic-util@0.2.7", "portable-atomic@1.14.0", "portable-atomic@1.15.0",
-  "prettyplease@0.2.37", "proc-macro2@1.0.107", "pulp@0.22.3",
+  "mettail-grammar-core@0.1.0",
+  "prettyplease@0.2.37", "proc-macro2@0.4.30", "proc-macro2@1.0.107", "pulp@0.22.3",
   "psm@0.1.31", "psm@0.1.32", "pulldown-cmark@0.13.6", "quinn-udp@0.5.15",
   "quinn@0.11.11", "quote@1.0.47", "radium@0.7.0", "rayon-core@1.13.0",
   "ref-cast@1.0.26", "rend@0.4.2", "rholang-tree-sitter@0.1.2", "ring@0.17.14",
   "rkyv@0.7.46", "rstest_macros@0.19.0", "rust_decimal@1.42.1",
-  "rustix@1.1.6","rustls@0.21.12", "rustls@0.23.46",
+  "runtime@0.1.0", "rustix@1.1.6","rustls@0.21.12", "rustls@0.23.46",
   "rustversion@1.0.23", "serde@1.0.230", "serde_core@1.0.230", "serde_json@1.0.157",
-  "stacker@0.1.24", "stacker@0.1.25", "syn@1.0.109",
+  "stacker@0.1.24", "stacker@0.1.25", "syn@0.15.44", "syn@1.0.109",
   "system-configuration-sys@0.5.0", "system-configuration-sys@0.6.0",
   "thiserror@1.0.69", "thiserror@2.0.19", "thiserror@2.0.20", "thiserror@2.0.21", "tiny-keccak@2.0.2",
   "tree-sitter-language@0.1.7", "tree-sitter-language@0.1.8", "tree-sitter-rust@0.24.2",
@@ -121,4 +122,8 @@ unknown-registry = "deny"
 unknown-git = "deny"
 required-git-spec = "rev"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/F1R3FLY-io/rholang-rs"]
+allow-git = [
+  "https://github.com/F1R3FLY-io/rholang-rs",
+  "https://github.com/F1R3FLY-io/mettail-rust",
+  "https://github.com/dylon/PathMap.git",
+]

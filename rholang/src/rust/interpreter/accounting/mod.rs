@@ -549,6 +549,9 @@ mod order_tests {
         assert_eq!(within, 142);
         assert_eq!(manager.get().value, 1_000 - 143 * 7);
         assert_eq!(manager.get_log().len(), 143);
-        assert_eq!(manager.comm_ledger().take_work().get(&None), Some(&(143 * 7)));
+        assert_eq!(
+            manager.comm_ledger().take_work().get(&None),
+            Some(&(143 * 7))
+        );
     }
 }

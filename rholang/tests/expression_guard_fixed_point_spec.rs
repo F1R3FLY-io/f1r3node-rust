@@ -35,25 +35,19 @@ const ALICE: [u8; 65] = [4; 65];
 struct Limit(AtomicU64);
 
 impl Funding for Limit {
-    fn gates(&self, _record: &SealRecord) -> bool {
-        true
-    }
+    fn gates(&self, _record: &SealRecord) -> bool { true }
 
     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
         match wallet {
-            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
-            _ => 1_000_000_000,
+            WalletOwner::Unforgeable(_) => RevAmount::from(self.0.load(Ordering::Relaxed)),
+            _ => RevAmount::from_u64(1_000_000_000),
         }
     }
 }
 
-fn limit(phlo: u64) -> Arc<Limit> {
-    Arc::new(Limit(AtomicU64::new(phlo)))
-}
+fn limit(phlo: u64) -> Arc<Limit> { Arc::new(Limit(AtomicU64::new(phlo))) }
 
-fn phlo() -> Cost {
-    Cost::create(100_000_000, "where end to end".to_string())
-}
+fn phlo() -> Cost { Cost::create(100_000_000, "where end to end".to_string()) }
 
 type Space = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 
@@ -269,9 +263,7 @@ impl Pair {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
+fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
 
 const FIRED: &str = "guard-fired";
 const INSTALL_SEED: u8 = 1;

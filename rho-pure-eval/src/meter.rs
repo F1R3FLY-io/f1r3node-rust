@@ -48,6 +48,10 @@ pub enum Operation {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Guard evaluation returns the expression by value to avoid a heap allocation per operation"
+)]
 pub enum Operated {
     Value(ExprInstance),
     NotDefined,

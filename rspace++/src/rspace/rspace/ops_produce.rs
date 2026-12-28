@@ -11,7 +11,6 @@ use rand::seq::SliceRandom;
 use serde::Serialize;
 
 use super::RSpace;
-use crate::rspace::space_matcher::ARRIVING_DATUM_INDEX;
 use crate::rspace::errors::RSpaceError;
 use crate::rspace::internal::*;
 use crate::rspace::metrics_constants::{
@@ -21,7 +20,7 @@ use crate::rspace::rspace_interface::{
     MaybeConsumeResult, MaybeProduceCandidate, MaybeProduceResult,
 };
 use crate::rspace::search_charge::{self, SearchWork};
-use crate::rspace::space_matcher::SpaceMatcher;
+use crate::rspace::space_matcher::{ARRIVING_DATUM_INDEX, SpaceMatcher};
 use crate::rspace::trace::event::{COMM, Produce};
 
 impl<C, P, A, K> RSpace<C, P, A, K>

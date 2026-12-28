@@ -1,7 +1,7 @@
 use models::rust::block::state_hash::StateHash;
 use rholang::rust::interpreter::accounting::rev_stack::genesis::genesis_supply;
 use rholang::rust::interpreter::accounting::rev_stack::{
-    HotStoreCells, RevAmount, RevStacks, WalletOwner, MAX_AMOUNT,
+    HotStoreCells, RevAmount, RevStacks, WalletOwner,
 };
 use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -11,28 +11,25 @@ use crate::rust::genesis::contracts::vault::Vault;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
 
 pub fn genesis_lines(vaults: &[Vault]) -> Result<Vec<(String, RevAmount)>, CasperError> {
-    let mut total: RevAmount = 0;
+    let mut total = RevAmount::ZERO;
     let mut lines = Vec::with_capacity(vaults.len());
     for vault in vaults {
         let address = vault.vault_address.to_base58();
-        let amount = RevAmount::try_from(vault.initial_balance.as_bigint())
-            .ok()
-            .filter(|a| *a <= MAX_AMOUNT)
-            .ok_or_else(|| {
+        let amount =
+            RevAmount::from_bigint(vault.initial_balance.as_bigint()).ok_or_else(|| {
                 CasperError::RuntimeError(format!(
-                    "wallets.txt balance {} for {address} exceeds the largest REV amount {MAX_AMOUNT}",
-                    vault.initial_balance
+                    "wallets.txt balance {} for {address} exceeds the largest REV amount {}",
+                    vault.initial_balance,
+                    RevAmount::MAX
                 ))
             })?;
-        total = total
-            .checked_add(amount)
-            .filter(|t| *t <= MAX_AMOUNT)
-            .ok_or_else(|| {
-                CasperError::RuntimeError(format!(
-                    "the wallets.txt supply exceeds the largest REV amount {MAX_AMOUNT}"
-                ))
-            })?;
-        if amount > 0 {
+        total = total.checked_add(amount).ok_or_else(|| {
+            CasperError::RuntimeError(format!(
+                "the wallets.txt supply exceeds the largest REV amount {}",
+                RevAmount::MAX
+            ))
+        })?;
+        if !amount.is_zero() {
             lines.push((address, amount));
         }
     }
@@ -40,7 +37,10 @@ pub fn genesis_lines(vaults: &[Vault]) -> Result<Vec<(String, RevAmount)>, Caspe
 }
 
 pub fn wallets_supply(vaults: &[Vault]) -> Result<RevAmount, CasperError> {
-    Ok(genesis_lines(vaults)?.iter().map(|(_, a)| *a).sum())
+    let lines = genesis_lines(vaults)?;
+    RevAmount::checked_sum(lines.iter().map(|(_, a)| *a)).ok_or_else(|| {
+        CasperError::RuntimeError("the wallets.txt supply exceeds the largest REV amount".into())
+    })
 }
 
 pub async fn read_genesis_supply(
@@ -79,11 +79,9 @@ pub async fn cells_at(
 pub fn bonds_total(
     pos: &crate::rust::genesis::contracts::proof_of_stake::ProofOfStake,
 ) -> Result<RevAmount, CasperError> {
-    pos.validators.iter().try_fold(0 as RevAmount, |total, v| {
-        RevAmount::try_from(v.stake.as_bigint())
-            .ok()
+    pos.validators.iter().try_fold(RevAmount::ZERO, |total, v| {
+        RevAmount::from_bigint(v.stake.as_bigint())
             .and_then(|s| total.checked_add(s))
-            .filter(|t| *t <= MAX_AMOUNT)
             .ok_or_else(|| {
                 CasperError::RuntimeError("the genesis bonds exceed the largest REV amount".into())
             })
@@ -96,7 +94,6 @@ pub fn genesis_supply_of(
 ) -> Result<RevAmount, CasperError> {
     wallets_supply(vaults)?
         .checked_add(bonds_total(pos)?)
-        .filter(|t| *t <= MAX_AMOUNT)
         .ok_or_else(|| {
             CasperError::RuntimeError("the genesis supply exceeds the largest REV amount".into())
         })

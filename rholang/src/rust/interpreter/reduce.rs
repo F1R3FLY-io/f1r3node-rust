@@ -40,11 +40,9 @@ use shared::rust::stack::with_stack_headroom;
 use tokio::sync::RwLock;
 use tokio::task::{JoinError, JoinHandle};
 
-use super::comparison::{equal, ordered, Comparator};
 use super::accounting::costs::{
-    boolean_and_cost, boolean_or_cost,
-    collection_eval_cost, match_steps_cost, method_call_cost, new_bindings_cost, op_call_cost,
-    receive_eval_cost, send_eval_cost, var_eval_cost,
+    boolean_and_cost, boolean_or_cost, collection_eval_cost, match_steps_cost, method_call_cost,
+    new_bindings_cost, op_call_cost, receive_eval_cost, send_eval_cost, var_eval_cost,
 };
 use super::accounting::rev_stack::journal::{
     journal_open, journaled_transfers, record, JournalEntry,
@@ -58,9 +56,9 @@ use super::accounting::rev_stack::reserve::reservation;
 use super::accounting::rev_stack::seal::{self, Origin, SealKind, SealRecord};
 use super::accounting::rev_stack::{RevAmount, RevStackError, RevStacks, WalletOwner};
 use super::accounting::{_cost, membrane};
+use super::comparison::{equal, ordered, Comparator};
 use super::dispatch::{DispatchType, RhoDispatch, RholangAndScalaDispatcher};
 use super::env::Env;
-use super::guard;
 use super::errors::InterpreterError;
 use super::matcher::has_locally_free::HasLocallyFree;
 use super::metrics_constants::{
@@ -77,7 +75,7 @@ use super::storage::charging_rspace::{consume_issue, produce_issue, reissued};
 use super::substitute::{Substitute, SubstituteTrait};
 use super::system_processes::DeployData;
 use super::util::GeneratedMessage;
-use super::{unwrap_option_ref, unwrap_option_safe};
+use super::{guard, unwrap_option_ref, unwrap_option_safe};
 use crate::rust::interpreter::accounting::costs::{
     add_cost, bytes_to_hex_cost, concat_bytes_cost, decode_utf8_cost, diff_cost, hex_to_bytes_cost,
     interpolate_cost, keys_method_cost, length_method_cost, lookup_cost, match_eval_cost,
@@ -2015,9 +2013,10 @@ impl DebruijnInterpreter {
                 .map_err(|e| refused(e.to_string()))?
                 .held
         } else {
-            0
+            RevAmount::ZERO
         };
-        let total: RevAmount = payees.iter().map(|(_, units)| units).sum();
+        let total = RevAmount::checked_sum(payees.iter().map(|(_, units)| *units))
+            .ok_or_else(|| refused("the stack total overflows".to_string()))?;
         let balance = wallets
             .balance(&writer)
             .map_err(|e| refused(e.to_string()))?;
@@ -2088,8 +2087,8 @@ impl DebruijnInterpreter {
                 .substitute_cost_signature(cell.clone(), 0, env)?;
             let owner = signature_owner(&signature).map_err(|e| refused(e.to_string()))?;
             match payees.iter_mut().find(|(payee, _)| *payee == owner) {
-                Some((_, units)) => *units += 1,
-                None => payees.push((owner, 1)),
+                Some((_, units)) => *units = units.saturating_add(RevAmount::from(1u64)),
+                None => payees.push((owner, RevAmount::from(1u64))),
             }
         }
         Ok(payees)
@@ -2476,8 +2475,7 @@ impl DebruijnInterpreter {
                     // TODO: build an equality operator that takes in an environment. - OLD
                     let sv1 = self.substitute.substitute_and_charge(v1, 0, env)?;
                     let sv2 = self.substitute.substitute_and_charge(v2, 0, env)?;
-                    let result =
-                        equal(Comparator::Eq, &sv1, &sv2, |cost| self.cost.charge(cost))?;
+                    let result = equal(Comparator::Eq, &sv1, &sv2, |cost| self.cost.charge(cost))?;
                     Ok(Expr {
                         expr_instance: Some(ExprInstance::GBool(result)),
                     })
@@ -2488,8 +2486,7 @@ impl DebruijnInterpreter {
                     let v2 = self.eval_expr(p2.as_ref().unwrap(), env)?;
                     let sv1 = self.substitute.substitute_and_charge(v1, 0, env)?;
                     let sv2 = self.substitute.substitute_and_charge(v2, 0, env)?;
-                    let result =
-                        equal(Comparator::Neq, &sv1, &sv2, |cost| self.cost.charge(cost))?;
+                    let result = equal(Comparator::Neq, &sv1, &sv2, |cost| self.cost.charge(cost))?;
                     Ok(Expr {
                         expr_instance: Some(ExprInstance::GBool(result)),
                     })
@@ -6167,13 +6164,9 @@ impl DebruijnInterpreter {
             fn delete(&self, base_expr: Expr, par: Par) -> Result<Expr, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
-                        ExprInstance::ESetBody(eset) => {
-                            Ok(operation::removed_from_set(eset, par))
-                        }
+                        ExprInstance::ESetBody(eset) => Ok(operation::removed_from_set(eset, par)),
 
-                        ExprInstance::EMapBody(emap) => {
-                            Ok(operation::removed_from_map(emap, par))
-                        }
+                        ExprInstance::EMapBody(emap) => Ok(operation::removed_from_map(emap, par)),
 
                         other => Err(InterpreterError::MethodNotDefined {
                             method: String::from("delete"),
@@ -6698,9 +6691,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                super::element_ground::check(&p, || {
-                    self.outer.cost.charge(match_steps_cost(1))
-                })?;
+                super::element_ground::check(&p, || self.outer.cost.charge(match_steps_cost(1)))?;
                 Ok(p)
             }
         }
@@ -7601,7 +7592,10 @@ impl DebruijnInterpreter {
             mergeable_tags,
             cost: cost.clone(),
             theory_installs: Arc::default(),
-            substitute: Substitute { cost: cost.clone(), matches_as_reduced: false },
+            substitute: Substitute {
+                cost: cost.clone(),
+                matches_as_reduced: false,
+            },
             single_term_evaluations: Arc::new(AtomicU64::new(0)),
             yielded_single_term_evaluations: Arc::new(AtomicU64::new(0)),
             spawned_eval_tasks: Arc::new(AtomicU64::new(0)),

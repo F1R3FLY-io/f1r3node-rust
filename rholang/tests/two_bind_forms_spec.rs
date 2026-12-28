@@ -4,20 +4,25 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use crypto::rust::public_key::PublicKey;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{
     BindPattern, GDeployerId, GUnforgeable, ListParWithRandom, Par, TaggedContinuation,
 };
+use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::membrane::{Funding, MembraneMeter};
 use rholang::rust::interpreter::accounting::rev_stack::seal::SealRecord;
 use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, WalletOwner};
 use rholang::rust::interpreter::external_services::ExternalServices;
 use rholang::rust::interpreter::interpreter::EvaluateResult;
 use rholang::rust::interpreter::matcher::r#match::Matcher;
-use rholang::rust::interpreter::rho_runtime::{create_replay_rho_runtime, create_rho_runtime};
+use rholang::rust::interpreter::rho_runtime::{
+    create_replay_rho_runtime, create_rho_runtime, RhoRuntime, RhoRuntimeImpl,
+};
+use rholang::rust::interpreter::rho_type::RhoString;
 use rholang::rust::interpreter::system_processes::DeployData;
-use rholang::rust::interpreter::test_utils::resources::replay_charged;
+use rholang::rust::interpreter::test_utils::resources::{replay_charged, with_runtime};
 use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardWork};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::r#match::Match;
@@ -27,12 +32,6 @@ use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::trace::event::{Event, GuardCharge, IOEvent};
 use rspace_plus_plus::rspace::trace::Log;
-
-use crypto::rust::hash::blake2b512_random::Blake2b512Random;
-use rholang::rust::interpreter::accounting::costs::Cost;
-use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
-use rholang::rust::interpreter::rho_type::RhoString;
-use rholang::rust::interpreter::test_utils::resources::with_runtime;
 
 const THEORY: &str = r#"
 Theory W() {
@@ -242,25 +241,19 @@ const ALICE: [u8; 65] = [4; 65];
 struct Limit(AtomicU64);
 
 impl Funding for Limit {
-    fn gates(&self, _record: &SealRecord) -> bool {
-        true
-    }
+    fn gates(&self, _record: &SealRecord) -> bool { true }
 
     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
         match wallet {
-            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
-            _ => 1_000_000_000,
+            WalletOwner::Unforgeable(_) => RevAmount::from(self.0.load(Ordering::Relaxed)),
+            _ => RevAmount::from_u64(1_000_000_000),
         }
     }
 }
 
-fn limit(phlo: u64) -> Arc<Limit> {
-    Arc::new(Limit(AtomicU64::new(phlo)))
-}
+fn limit(phlo: u64) -> Arc<Limit> { Arc::new(Limit(AtomicU64::new(phlo))) }
 
-fn phlo() -> Cost {
-    Cost::create(100_000_000, "two binds".to_string())
-}
+fn phlo() -> Cost { Cost::create(100_000_000, "two binds".to_string()) }
 
 type Space = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 
@@ -494,7 +487,6 @@ impl Pair {
     }
 }
 
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn play_and_replay_agree_on_every_form() {
     for (name, receipt, holds, does_not_hold) in forms() {
@@ -526,9 +518,7 @@ fn on(trigger: &str, process: &str) -> String {
     format!(r#"for (_ <- @"{trigger}") {{ {process} }}"#)
 }
 
-fn pull(trigger: &str) -> String {
-    format!(r#"@"{trigger}"!(Nil)"#)
-}
+fn pull(trigger: &str) -> String { format!(r#"@"{trigger}"!(Nil)"#) }
 
 fn waiting(receipt: &str, first: &str, second: &str, other: &str) -> String {
     [
@@ -615,7 +605,10 @@ async fn a_condition_that_reaches_back_is_decided_when_the_later_datum_arrives()
         ("template", &template, &template_in_a_join),
     ] {
         assert!(seen.stored.charges.is_empty(), "{name}");
-        assert_eq!(seen.first.comms, 2, "{name}: the trigger and the earlier bind");
+        assert_eq!(
+            seen.first.comms, 2,
+            "{name}: the trigger and the earlier bind"
+        );
         assert!(
             seen.first.charges.is_empty(),
             "{name}: the earlier bind decides nothing"
@@ -623,7 +616,10 @@ async fn a_condition_that_reaches_back_is_decided_when_the_later_datum_arrives()
         assert_eq!(seen.second.comms, 1, "{name}: only the trigger");
         assert_eq!(seen.second.charges.len(), 1, "{name}");
         assert!(!seen.second.charges[0].starved, "{name}");
-        assert_eq!(seen.other.comms, 2, "{name}: the trigger and the later bind");
+        assert_eq!(
+            seen.other.comms, 2,
+            "{name}: the trigger and the later bind"
+        );
         assert_eq!(seen.other.charges.len(), 1, "{name}");
         assert_eq!(join.second.charges.len(), 1, "{name}");
         assert_eq!(join.other.charges.len(), 1, "{name}");
@@ -733,41 +729,25 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for CommitsAnythi
         Matcher.get(p, a)
     }
 
-    fn pattern_size(&self, p: &BindPattern) -> usize {
-        Matcher.pattern_size(p)
-    }
+    fn pattern_size(&self, p: &BindPattern) -> usize { Matcher.pattern_size(p) }
 
-    fn data_size(&self, a: &ListParWithRandom) -> usize {
-        Matcher.data_size(a)
-    }
+    fn data_size(&self, a: &ListParWithRandom) -> usize { Matcher.data_size(a) }
 
-    fn guard_size(&self, k: &TaggedContinuation) -> Option<GuardSize> {
-        Matcher.guard_size(k)
-    }
+    fn guard_size(&self, k: &TaggedContinuation) -> Option<GuardSize> { Matcher.guard_size(k) }
 
-    fn check_commit(&self, _k: &TaggedContinuation, _matched: &[ListParWithRandom]) -> bool {
-        true
-    }
+    fn check_commit(&self, _k: &TaggedContinuation, _matched: &[ListParWithRandom]) -> bool { true }
 
-    fn admits_waiting(&self, k: &TaggedContinuation) -> bool {
-        Matcher.admits_waiting(k)
-    }
+    fn admits_waiting(&self, k: &TaggedContinuation) -> bool { Matcher.admits_waiting(k) }
 
-    fn charges_guard(&self, k: &TaggedContinuation) -> bool {
-        Matcher.charges_guard(k)
-    }
+    fn charges_guard(&self, k: &TaggedContinuation) -> bool { Matcher.charges_guard(k) }
 
-    fn guard_budget(&self, k: &TaggedContinuation) -> GuardBudget {
-        Matcher.guard_budget(k)
-    }
+    fn guard_budget(&self, k: &TaggedContinuation) -> GuardBudget { Matcher.guard_budget(k) }
 
     fn guard_charge(&self, k: &TaggedContinuation, phlo: i64) -> bool {
         Matcher.guard_charge(k, phlo)
     }
 
-    fn is_starved(&self, k: &TaggedContinuation) -> bool {
-        Matcher.is_starved(k)
-    }
+    fn is_starved(&self, k: &TaggedContinuation) -> bool { Matcher.is_starved(k) }
 
     fn marked_starved(&self, k: &TaggedContinuation, starved: bool) -> Option<TaggedContinuation> {
         Matcher.marked_starved(k, starved)
@@ -782,7 +762,6 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for CommitsAnythi
         Matcher.guard_work(k, matched, budget)
     }
 }
-
 
 async fn leader_and_follower(
     honest_leader: bool,
@@ -821,7 +800,6 @@ async fn leader_and_follower(
     (leader, follower)
 }
 
-
 async fn deploy(runtime: &RhoRuntimeImpl, term: &str, seed: u8) {
     runtime
         .set_deploy_data(DeployData {
@@ -849,7 +827,6 @@ async fn deploy(runtime: &RhoRuntimeImpl, term: &str, seed: u8) {
     );
 }
 
-
 struct Replayed {
     leader_fired: usize,
     follower_fired: usize,
@@ -857,7 +834,12 @@ struct Replayed {
     same_root: bool,
 }
 
-async fn play_then_replay(honest_leader: bool, recorded: bool, receipt: &str, sends: &str) -> Replayed {
+async fn play_then_replay(
+    honest_leader: bool,
+    recorded: bool,
+    receipt: &str,
+    sends: &str,
+) -> Replayed {
     let (mut leader, mut follower) = leader_and_follower(honest_leader, recorded).await;
     let before = leader.create_checkpoint().await;
     let hex: String = THEORY.bytes().map(|byte| format!("{byte:02x}")).collect();
@@ -912,19 +894,30 @@ async fn replay_refuses_a_recorded_comm_whose_condition_does_not_hold() {
                 outcome.leader_fired, 1,
                 "{name}: the leader that commits anything records the COMM"
             );
-            assert_eq!(outcome.follower_fired, 0, "{name}: replay does not make the COMM");
+            assert_eq!(
+                outcome.follower_fired, 0,
+                "{name}: replay does not make the COMM"
+            );
             let refusal = outcome.refusal.expect("replay refuses the log");
             assert!(refusal.contains("UnusedCommEvent"), "{name}: {refusal}");
             assert!(!outcome.same_root, "{name}");
 
             let outcome = play_then_replay(true, recorded, receipt, does_not_hold).await;
-            assert_eq!((outcome.leader_fired, outcome.follower_fired), (0, 0), "{name}");
+            assert_eq!(
+                (outcome.leader_fired, outcome.follower_fired),
+                (0, 0),
+                "{name}"
+            );
             assert_eq!(outcome.refusal, None, "{name}");
             assert!(outcome.same_root, "{name}");
 
             for honest_leader in [true, false] {
                 let outcome = play_then_replay(honest_leader, recorded, receipt, holds).await;
-                assert_eq!((outcome.leader_fired, outcome.follower_fired), (1, 1), "{name}");
+                assert_eq!(
+                    (outcome.leader_fired, outcome.follower_fired),
+                    (1, 1),
+                    "{name}"
+                );
                 assert_eq!(outcome.refusal, None, "{name}");
                 assert!(outcome.same_root, "{name}");
             }
@@ -1018,7 +1011,10 @@ async fn a_receive_that_reaches_back_costs_each_deploy_what_its_twin_costs() {
         assert_eq!(pair.fired().await, 1);
         seen.push([stored, first, idle, second, after]);
     }
-    println!("PHLO by deploy, the twin {:?}, reaching back {:?}", seen[0], seen[1]);
+    println!(
+        "PHLO by deploy, the twin {:?}, reaching back {:?}",
+        seen[0], seen[1]
+    );
     assert_eq!(seen[0], seen[1]);
 }
 
@@ -1161,19 +1157,38 @@ async fn a_body_does_not_see_a_stored_term_through_an_ordinary_pattern() {
     for term in ["a", "p(a,b)"] {
         let sends = format!("s!(W:E`{term}`)");
         for (body, rule, text) in [
-            ("match c { [..._] => { @\"fired\"!(true) } _ => { Nil } }", 3, NOT_A_TERM_PATTERN),
-            ("match c { _ => { @\"fired\"!(true) } }", 3, NOT_A_TERM_PATTERN),
+            (
+                "match c { [..._] => { @\"fired\"!(true) } _ => { Nil } }",
+                3,
+                NOT_A_TERM_PATTERN,
+            ),
+            (
+                "match c { _ => { @\"fired\"!(true) } }",
+                3,
+                NOT_A_TERM_PATTERN,
+            ),
             ("@\"fired\"!(c matches [..._])", 4, USED_AS_A_RHO_TERM),
-            ("if (c matches [..._]) { @\"fired\"!(true) } else { Nil }", 4, USED_AS_A_RHO_TERM),
+            (
+                "if (c matches [..._]) { @\"fired\"!(true) } else { Nil }",
+                4,
+                USED_AS_A_RHO_TERM,
+            ),
             ("@\"fired\"!(c)", 4, USED_AS_A_RHO_TERM),
             ("@\"fired\"!([c])", 4, USED_AS_A_RHO_TERM),
-            ("match [c] { [[..._]] => { @\"fired\"!(true) } _ => { Nil } }", 4, USED_AS_A_RHO_TERM),
+            (
+                "match [c] { [[..._]] => { @\"fired\"!(true) } _ => { Nil } }",
+                4,
+                USED_AS_A_RHO_TERM,
+            ),
             ("@\"fired\"!(c == c)", 4, USED_AS_A_RHO_TERM),
         ] {
             let receipt = format!("for ({C} <- s) {{ {body} }}");
             for (errors, fired) in both_seal_modes(&receipt, &sends).await {
                 assert_eq!(fired, 0, "{term}: {body}");
-                assert!(refused_by(rule, text, &errors), "{term}: {body}: {errors:?}");
+                assert!(
+                    refused_by(rule, text, &errors),
+                    "{term}: {body}: {errors:?}"
+                );
             }
         }
         for receipt in [
@@ -1182,7 +1197,10 @@ async fn a_body_does_not_see_a_stored_term_through_an_ordinary_pattern() {
         ] {
             for (errors, fired) in both_seal_modes(&receipt, "Nil").await {
                 assert_eq!(fired, 0, "{receipt}");
-                assert!(refused_by(1, SENT_UNTYPED, &errors), "{receipt}: {errors:?}");
+                assert!(
+                    refused_by(1, SENT_UNTYPED, &errors),
+                    "{receipt}: {errors:?}"
+                );
             }
         }
     }

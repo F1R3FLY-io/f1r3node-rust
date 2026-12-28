@@ -53,25 +53,19 @@ const AT: Span = Span { start: 0, end: 0 };
 struct Limit(AtomicU64);
 
 impl Funding for Limit {
-    fn gates(&self, _record: &SealRecord) -> bool {
-        true
-    }
+    fn gates(&self, _record: &SealRecord) -> bool { true }
 
     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
         match wallet {
-            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
-            _ => 1_000_000_000,
+            WalletOwner::Unforgeable(_) => RevAmount::from(self.0.load(Ordering::Relaxed)),
+            _ => RevAmount::from_u64(1_000_000_000),
         }
     }
 }
 
-fn limit(phlo: u64) -> Arc<Limit> {
-    Arc::new(Limit(AtomicU64::new(phlo)))
-}
+fn limit(phlo: u64) -> Arc<Limit> { Arc::new(Limit(AtomicU64::new(phlo))) }
 
-fn phlo() -> Cost {
-    Cost::create(100_000_000, "where end to end".to_string())
-}
+fn phlo() -> Cost { Cost::create(100_000_000, "where end to end".to_string()) }
 
 type Space = RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>;
 
@@ -297,9 +291,7 @@ impl Pair {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
+fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
 
 struct Theory {
     name: String,
@@ -378,9 +370,7 @@ impl Theory {
 
 const INSTALL_SEED: u8 = 1;
 
-async fn install(pair: &mut Pair) -> Theory {
-    install_theory(pair, NAME, REGEX).await
-}
+async fn install(pair: &mut Pair) -> Theory { install_theory(pair, NAME, REGEX).await }
 
 async fn install_theory(pair: &mut Pair, name: &str, theory: &str) -> Theory {
     let source = format!(
@@ -428,9 +418,7 @@ const FIRED: &str = "where-e2e-fired";
 const RETURNS_YES: &str = "c matches (<|RegexNullable:Computation`nEval(${[]},nNil)`|> \
                            RegexNullable:Computation`nReturn(yes,nNil)`)";
 
-fn pattern(text: &str) -> String {
-    format!("RegexNullable:Pattern`{text}{PAD}`")
-}
+fn pattern(text: &str) -> String { format!("RegexNullable:Pattern`{text}{PAD}`") }
 
 fn receive(theory: &str, sort: &str, condition: &str) -> String {
     format!(r#"for (@{theory}:{sort}`${{c}}{PAD}` <- s where {condition}) {{ @"{FIRED}"!(true) }}"#)
@@ -444,28 +432,21 @@ fn on(trigger: &str, process: &str) -> String {
     format!(r#"for (_ <- @"{trigger}") {{ {process} }}"#)
 }
 
-fn send(term: &str) -> String {
-    format!("s!({term})")
-}
+fn send(term: &str) -> String { format!("s!({term})") }
 
 fn program(theory: &str, parts: &[String]) -> String {
     format!("new s : {theory}, t1 in {{ {} }}", parts.join(" | "))
 }
 
-fn pull(trigger: &str) -> String {
-    format!(r#"@"{trigger}"!(Nil)"#)
-}
+fn pull(trigger: &str) -> String { format!(r#"@"{trigger}"!(Nil)"#) }
 
 fn waiting(receive: String) -> String {
-    program(
-        NAME,
-        &[
-            receive,
-            on("send-any", &send(&pattern("."))),
-            on("send-star", &send(&pattern(".*"))),
-            on("send-star-again", &send(&pattern(".*"))),
-        ],
-    )
+    program(NAME, &[
+        receive,
+        on("send-any", &send(&pattern("."))),
+        on("send-star", &send(&pattern(".*"))),
+        on("send-star-again", &send(&pattern(".*"))),
+    ])
 }
 
 impl Pair {
@@ -522,9 +503,7 @@ async fn a_condition_written_in_source_guards_a_receive_end_to_end() {
     fires_exactly_when_the_condition_holds().await;
 }
 
-fn under_t1() -> String {
-    receive(NAME, "Pattern", &format!("{{% {RETURNS_YES} %}}[t1]"))
-}
+fn under_t1() -> String { receive(NAME, "Pattern", &format!("{{% {RETURNS_YES} %}}[t1]")) }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_condition_under_a_membrane_is_charged_to_its_seal_and_not_to_the_deployer() {
@@ -678,22 +657,19 @@ async fn a_receive_that_arrives_at_stored_terms_takes_the_one_the_condition_hold
             .cost
             .value;
 
-    let stored = program(
-        NAME,
-        &[
-            send(&pattern(".")),
-            send(&pattern(".*")),
-            on("receive", &receive(NAME, "Pattern", RETURNS_YES)),
-            on(
-                "drain",
-                &format!(
-                    "{} | {}",
-                    takes(&pattern("."), "left-any"),
-                    takes(&pattern(".*"), "left-star")
-                ),
+    let stored = program(NAME, &[
+        send(&pattern(".")),
+        send(&pattern(".*")),
+        on("receive", &receive(NAME, "Pattern", RETURNS_YES)),
+        on(
+            "drain",
+            &format!(
+                "{} | {}",
+                takes(&pattern("."), "left-any"),
+                takes(&pattern(".*"), "left-star")
             ),
-        ],
-    );
+        ),
+    ]);
     let sends = pair.step(&stored, 2, &[]).await;
     assert!(sends.charges.is_empty());
     let arrived = pair.step(&pull("receive"), 3, &[]).await;
@@ -991,17 +967,14 @@ fn steps_to(text: &str) -> SurfaceMatches {
 }
 
 fn withheld_receive(target: &str) -> String {
-    program(
-        "Withheld",
-        &[
-            receive(
-                "Withheld",
-                "Proc",
-                &format!("c matches (<||> Withheld:Proc`{target}`)"),
-            ),
-            on("send-go", &send(&format!("Withheld:Proc`go{PAD}`"))),
-        ],
-    )
+    program("Withheld", &[
+        receive(
+            "Withheld",
+            "Proc",
+            &format!("c matches (<||> Withheld:Proc`{target}`)"),
+        ),
+        on("send-go", &send(&format!("Withheld:Proc`go{PAD}`"))),
+    ])
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

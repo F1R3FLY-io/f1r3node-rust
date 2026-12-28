@@ -10,9 +10,29 @@ use rholang::rust::interpreter::rho_type::bigint_to_bytes;
 use rholang_parser::ast::Proc;
 
 const NUMBERS: [&str; 24] = [
-    "0", "-0", "1", "-1", "7", "007", "127", "128", "-127", "-128", "-129", "255", "256", "-255",
-    "-256", "-257", "32767", "32768", "-32768", "-32769", "9223372036854775808",
-    "-9223372036854775808", "340282366920938463463374607431768211456",
+    "0",
+    "-0",
+    "1",
+    "-1",
+    "7",
+    "007",
+    "127",
+    "128",
+    "-127",
+    "-128",
+    "-129",
+    "255",
+    "256",
+    "-255",
+    "-256",
+    "-257",
+    "32767",
+    "32768",
+    "-32768",
+    "-32769",
+    "9223372036854775808",
+    "-9223372036854775808",
+    "340282366920938463463374607431768211456",
     "-340282366920938463463374607431768211456",
 ];
 
@@ -38,7 +58,10 @@ fn a_big_integer_literal_has_the_bytes_arithmetic_gives_the_same_number() {
             differing.push(number);
         }
     }
-    assert!(differing.is_empty(), "written and computed bytes differ for {differing:?}");
+    assert!(
+        differing.is_empty(),
+        "written and computed bytes differ for {differing:?}"
+    );
 }
 
 #[test]
@@ -58,5 +81,8 @@ fn a_rational_literal_has_the_bytes_arithmetic_gives_the_same_number() {
             differing.push(number);
         }
     }
-    assert!(differing.is_empty(), "written and computed bytes differ for {differing:?}");
+    assert!(
+        differing.is_empty(),
+        "written and computed bytes differ for {differing:?}"
+    );
 }

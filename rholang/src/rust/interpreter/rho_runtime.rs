@@ -819,6 +819,7 @@ impl RhoRuntime for RhoRuntimeImpl {
     }
 
     async fn rig(&self, log: Log) -> Result<(), InterpreterError> {
+        self.reducer.space.set_guard_recording(self.seal_records());
         self.reducer.space.rig(log).await?;
         Ok(())
     }
@@ -845,18 +846,27 @@ impl RhoRuntime for RhoRuntimeImpl {
             return Ok(0);
         }
         let debits = self.reducer.space.guard_replay(pre_state, term_log).await?;
-        let meter = self.reducer.funding.lock().map(|f| f.clone()).unwrap_or(None);
+        let meter = self
+            .reducer
+            .funding
+            .lock()
+            .map(|f| f.clone())
+            .unwrap_or(None);
         let mut total: i64 = 0;
         for debit in debits {
             let Some(record) =
                 super::guard::charge_on(meter.as_deref(), &debit.continuation, debit.phlo)
             else {
-                return Err(InterpreterError::RSpaceError(rspace_plus_plus::rspace::errors::RSpaceError::SearchMismatch(format!(
-                    "the payer of a guard does not cover a recorded charge of {} phlo",
-                    debit.phlo
-                ))));
+                return Err(InterpreterError::RSpaceError(
+                    rspace_plus_plus::rspace::errors::RSpaceError::SearchMismatch(format!(
+                        "the payer of a guard does not cover a recorded charge of {} phlo",
+                        debit.phlo
+                    )),
+                ));
             };
-            self.cost.comm_ledger().on_work_of(Some(&record), debit.phlo);
+            self.cost
+                .comm_ledger()
+                .on_work_of(Some(&record), debit.phlo);
             total = total.saturating_add(debit.phlo);
         }
         Ok(total)
@@ -1105,7 +1115,10 @@ fn std_system_processes() -> Vec<Definition> {
                 Box::new(move |args| {
                     let ctx = ctx.clone();
                     Box::pin(async move {
-                        ctx.system_processes.clone().f1r3lang_theory_install(args).await
+                        ctx.system_processes
+                            .clone()
+                            .f1r3lang_theory_install(args)
+                            .await
                     })
                 })
             }),
@@ -1779,7 +1792,10 @@ async fn setup_reducer(
         mergeable_tags,
         cost: cost.clone(),
         theory_installs: Arc::default(),
-        substitute: Substitute { cost: cost.clone(), matches_as_reduced: false },
+        substitute: Substitute {
+            cost: cost.clone(),
+            matches_as_reduced: false,
+        },
         single_term_evaluations: Arc::new(AtomicU64::new(0)),
         yielded_single_term_evaluations: Arc::new(AtomicU64::new(0)),
         spawned_eval_tasks: Arc::new(AtomicU64::new(0)),

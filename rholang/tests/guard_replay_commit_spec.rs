@@ -29,41 +29,25 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for CommitsAnythi
         Matcher.get(p, a)
     }
 
-    fn pattern_size(&self, p: &BindPattern) -> usize {
-        Matcher.pattern_size(p)
-    }
+    fn pattern_size(&self, p: &BindPattern) -> usize { Matcher.pattern_size(p) }
 
-    fn data_size(&self, a: &ListParWithRandom) -> usize {
-        Matcher.data_size(a)
-    }
+    fn data_size(&self, a: &ListParWithRandom) -> usize { Matcher.data_size(a) }
 
-    fn guard_size(&self, k: &TaggedContinuation) -> Option<GuardSize> {
-        Matcher.guard_size(k)
-    }
+    fn guard_size(&self, k: &TaggedContinuation) -> Option<GuardSize> { Matcher.guard_size(k) }
 
-    fn check_commit(&self, _k: &TaggedContinuation, _matched: &[ListParWithRandom]) -> bool {
-        true
-    }
+    fn check_commit(&self, _k: &TaggedContinuation, _matched: &[ListParWithRandom]) -> bool { true }
 
-    fn admits_waiting(&self, k: &TaggedContinuation) -> bool {
-        Matcher.admits_waiting(k)
-    }
+    fn admits_waiting(&self, k: &TaggedContinuation) -> bool { Matcher.admits_waiting(k) }
 
-    fn charges_guard(&self, k: &TaggedContinuation) -> bool {
-        Matcher.charges_guard(k)
-    }
+    fn charges_guard(&self, k: &TaggedContinuation) -> bool { Matcher.charges_guard(k) }
 
-    fn guard_budget(&self, k: &TaggedContinuation) -> GuardBudget {
-        Matcher.guard_budget(k)
-    }
+    fn guard_budget(&self, k: &TaggedContinuation) -> GuardBudget { Matcher.guard_budget(k) }
 
     fn guard_charge(&self, k: &TaggedContinuation, phlo: i64) -> bool {
         Matcher.guard_charge(k, phlo)
     }
 
-    fn is_starved(&self, k: &TaggedContinuation) -> bool {
-        Matcher.is_starved(k)
-    }
+    fn is_starved(&self, k: &TaggedContinuation) -> bool { Matcher.is_starved(k) }
 
     fn marked_starved(&self, k: &TaggedContinuation, starved: bool) -> Option<TaggedContinuation> {
         Matcher.marked_starved(k, starved)
@@ -285,7 +269,10 @@ async fn a_byte_array_bound_outside_the_receive_is_compared_on_play_and_on_repla
             play_then_replay_of(false, recorded, BOUND_OUTSIDE_DOES_NOT_HOLD, BOUND_OUTSIDE).await;
         assert_eq!(outcome.follower_fired, 0, "seal records {recorded}");
         let refusal = outcome.refusal.expect("replay refuses the log");
-        assert!(refusal.contains("UnusedCommEvent"), "seal records {recorded}: {refusal}");
+        assert!(
+            refusal.contains("UnusedCommEvent"),
+            "seal records {recorded}: {refusal}"
+        );
         assert!(!outcome.same_root, "seal records {recorded}");
     }
 }
@@ -361,10 +348,16 @@ const WITH_OPERATORS: [(&str, &str, &str); 12] = [
 async fn a_recorded_comm_whose_guard_with_an_operator_does_not_hold_is_refused_on_replay() {
     for (receive, _, send) in WITH_OPERATORS {
         let outcome = play_then_replay_of(false, true, send, receive).await;
-        assert_eq!(outcome.leader_fired, 1, "{receive}, {send}: the leader records the COMM");
+        assert_eq!(
+            outcome.leader_fired, 1,
+            "{receive}, {send}: the leader records the COMM"
+        );
         assert_eq!(outcome.follower_fired, 0, "{receive}, {send}");
         let refusal = outcome.refusal.expect("replay refuses the log");
-        assert!(refusal.contains("UnusedCommEvent"), "{receive}, {send}: {refusal}");
+        assert!(
+            refusal.contains("UnusedCommEvent"),
+            "{receive}, {send}: {refusal}"
+        );
         assert!(!outcome.same_root);
     }
 }
@@ -478,7 +471,10 @@ async fn a_guard_with_a_builtin_operator_or_matches_plays_and_replays_in_both_se
             assert_eq!(outcome.refusal, None, "seal records {recorded}, {receive}");
             assert!(outcome.same_root, "seal records {recorded}, {receive}");
             let outcome = play_then_replay_of(false, recorded, does_not_hold, receive).await;
-            assert_eq!(outcome.follower_fired, 0, "seal records {recorded}, {receive}");
+            assert_eq!(
+                outcome.follower_fired, 0,
+                "seal records {recorded}, {receive}"
+            );
             let refusal = outcome.refusal.expect("replay refuses the log");
             assert!(
                 refusal.contains("UnusedCommEvent"),

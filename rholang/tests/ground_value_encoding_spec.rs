@@ -123,10 +123,26 @@ async fn a_big_integer_is_stored_in_its_shortest_form_and_a_rational_in_lowest_t
         .into_iter()
         .enumerate()
         {
-            assert_eq!(stored(&runtime, made, index as u16).await, Ok(big_int(bytes)), "{made}");
+            assert_eq!(
+                stored(&runtime, made, index as u16).await,
+                Ok(big_int(bytes)),
+                "{made}"
+            );
         }
         let rational = |numerator: u8, denominator: u8| {
-            vec![0x2a, 9, 0xa2, 0x02, 6, 0x0a, 1, numerator, 0x12, 1, denominator]
+            vec![
+                0x2a,
+                9,
+                0xa2,
+                0x02,
+                6,
+                0x0a,
+                1,
+                numerator,
+                0x12,
+                1,
+                denominator,
+            ]
         };
         for (index, (made, numerator, denominator)) in [
             ("2r / 4r", 1u8, 2u8),
@@ -151,7 +167,9 @@ async fn a_big_integer_is_stored_in_its_shortest_form_and_a_rational_in_lowest_t
 async fn negative_zero_and_zero_are_different_stored_floats() {
     with_runtime("ground-value-encoding-", |runtime| async move {
         let zero = stored(&runtime, "0.0f64", 1).await.expect("zero is stored");
-        let negative = stored(&runtime, "-0.0f64", 2).await.expect("negative zero is stored");
+        let negative = stored(&runtime, "-0.0f64", 2)
+            .await
+            .expect("negative zero is stored");
         assert_ne!(zero, negative);
     })
     .await;

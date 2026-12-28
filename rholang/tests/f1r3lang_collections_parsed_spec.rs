@@ -95,7 +95,6 @@ async fn terms(runtime: &RhoRuntimeImpl) -> Vec<Par> {
         .collect()
 }
 
-
 async fn rholang_value(runtime: &RhoRuntimeImpl, expression: &str, seed: u8) -> Par {
     let channel = format!("value {seed}");
     let errors = run(runtime, &format!("@\"{channel}\"!({expression})"), seed).await;
@@ -106,14 +105,26 @@ async fn rholang_value(runtime: &RhoRuntimeImpl, expression: &str, seed: u8) -> 
         .unwrap_or_else(|| panic!("{expression}: the value is stored"))
 }
 
-async fn stored_term_of(runtime: &RhoRuntimeImpl, term: &str, seed: u8) -> Result<Par, Vec<String>> {
+async fn stored_term_of(
+    runtime: &RhoRuntimeImpl,
+    term: &str,
+    seed: u8,
+) -> Result<Par, Vec<String>> {
     let before = terms(runtime).await;
-    let errors = run(runtime, &format!("new s : Colls in {{ s!(Colls:E`{term}`) }}"), seed).await;
+    let errors = run(
+        runtime,
+        &format!("new s : Colls in {{ s!(Colls:E`{term}`) }}"),
+        seed,
+    )
+    .await;
     if !errors.is_empty() {
         return Err(errors);
     }
     let after = terms(runtime).await;
-    let mut built: Vec<Par> = after.into_iter().filter(|par| !before.contains(par)).collect();
+    let mut built: Vec<Par> = after
+        .into_iter()
+        .filter(|par| !before.contains(par))
+        .collect();
     assert_eq!(built.len(), 1, "{term}: one new term is stored");
     Ok(built.remove(0))
 }
@@ -126,7 +137,11 @@ const AT_THE_ELEMENT_SORT: [(&str, &str, &str); 14] = [
     ("x([1, 2])", "X", "[1, 2]"),
     ("x([])", "X", "[]"),
     ("x([[1], (2, \"a\")])", "X", "[[1], (2, \"a\")]"),
-    ("x(([7i32], [1.5f64, true]))", "X", "([7i32], [1.5f64, true])"),
+    (
+        "x(([7i32], [1.5f64, true]))",
+        "X",
+        "([7i32], [1.5f64, true])",
+    ),
     ("x(7i32)", "X", "7i32"),
     ("x(true)", "X", "true"),
     ("x(\"ab\")", "X", "\"ab\""),
@@ -138,7 +153,9 @@ const AT_THE_ELEMENT_SORT: [(&str, &str, &str); 14] = [
 #[tokio::test]
 async fn a_collection_written_at_the_element_sort_is_stored_as_rholang_stores_the_same_value() {
     with_runtime("collections-parsed-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Colls", COLLS), 1).await.is_empty());
+        assert!(run(&runtime, &install_deploy("Colls", COLLS), 1)
+            .await
+            .is_empty());
         let mut seed = 2u8;
         for (term, constructor, expression) in AT_THE_ELEMENT_SORT {
             let value = rholang_value(&runtime, expression, seed).await;
@@ -159,28 +176,47 @@ async fn a_collection_written_at_the_element_sort_is_stored_as_rholang_stores_th
 #[tokio::test]
 async fn a_collection_field_of_the_theory_is_stored_as_the_rho_collection_of_its_terms() {
     with_runtime("collections-parsed-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Colls", COLLS), 1).await.is_empty());
-        let list = stored_term_of(&runtime, "[z, w, z]", 2).await.expect("the list is stored");
+        assert!(run(&runtime, &install_deploy("Colls", COLLS), 1)
+            .await
+            .is_empty());
+        let list = stored_term_of(&runtime, "[z, w, z]", 2)
+            .await
+            .expect("the list is stored");
         let label = label_of(&list).expect("the term carries its theory");
         let z = node(&label, "Z", Vec::new());
         let w = node(&label, "W", Vec::new());
         let rows = collections_final(
             &label,
-            node(&label, "L", vec![node(&label, LIST_LABEL, vec![z.clone(), w.clone(), z.clone()])]),
+            node(&label, "L", vec![node(&label, LIST_LABEL, vec![
+                z.clone(),
+                w.clone(),
+                z.clone(),
+            ])]),
         );
         assert_eq!(list, rows);
         assert!(is_ground_child(&label, &list));
 
-        let set = stored_term_of(&runtime, "{w, z, w}", 3).await.expect("the set is stored");
+        let set = stored_term_of(&runtime, "{w, z, w}", 3)
+            .await
+            .expect("the set is stored");
         let expected = collections_final(
             &label,
-            node(&label, "S", vec![node(&label, SET_LABEL, vec![z.clone(), w.clone()])]),
+            node(&label, "S", vec![node(&label, SET_LABEL, vec![
+                z.clone(),
+                w.clone(),
+            ])]),
         );
         assert_eq!(set, expected);
         assert!(is_ground_child(&label, &set));
         let before = terms(&runtime).await;
-        assert!(run(&runtime, "new s : Colls in { s!(Colls:E`{z, w}`) }", 4).await.is_empty());
-        assert_eq!(terms(&runtime).await, before, "the same set in another order is the same term");
+        assert!(run(&runtime, "new s : Colls in { s!(Colls:E`{z, w}`) }", 4)
+            .await
+            .is_empty());
+        assert_eq!(
+            terms(&runtime).await,
+            before,
+            "the same set in another order is the same term"
+        );
     })
     .await;
 }
@@ -188,7 +224,9 @@ async fn a_collection_field_of_the_theory_is_stored_as_the_rho_collection_of_its
 #[tokio::test]
 async fn a_term_of_the_theory_is_not_written_at_the_element_sort() {
     with_runtime("collections-parsed-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Colls", COLLS), 1).await.is_empty());
+        assert!(run(&runtime, &install_deploy("Colls", COLLS), 1)
+            .await
+            .is_empty());
         for term in ["x(z)", "x([z])", "any[1, z]"] {
             let errors = stored_term_of(&runtime, term, 2).await.expect_err(term);
             assert!(errors[0].contains("does not parse"), "{term}: {errors:?}");
@@ -212,14 +250,21 @@ const SETS_AND_MAPS: [(&str, &str, &str); 9] = [
 #[tokio::test]
 async fn a_set_and_a_map_with_written_scalars_are_stored_as_rholang_stores_the_same_value() {
     with_runtime("collections-parsed-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Colls", COLLS), 1).await.is_empty());
+        assert!(run(&runtime, &install_deploy("Colls", COLLS), 1)
+            .await
+            .is_empty());
         let mut seed = 2u8;
         let mut seen: Vec<Vec<u8>> = Vec::new();
         for (term, constructor, expression) in SETS_AND_MAPS {
             let value = rholang_value(&runtime, expression, seed).await;
             seed += 1;
             let before = terms(&runtime).await;
-            let errors = run(&runtime, &format!("new s : Colls in {{ s!(Colls:E`{term}`) }}"), seed).await;
+            let errors = run(
+                &runtime,
+                &format!("new s : Colls in {{ s!(Colls:E`{term}`) }}"),
+                seed,
+            )
+            .await;
             seed += 1;
             assert!(errors.is_empty(), "{term}: {errors:?}");
             let after = terms(&runtime).await;
@@ -231,7 +276,11 @@ async fn a_set_and_a_map_with_written_scalars_are_stored_as_rholang_stores_the_s
                 "{term}: the stored term is the node over rholang's value"
             );
             let new = after.iter().filter(|par| !before.contains(par)).count();
-            assert_eq!(new, usize::from(!seen.contains(&bytes)), "{term}: one term, or one seen before");
+            assert_eq!(
+                new,
+                usize::from(!seen.contains(&bytes)),
+                "{term}: one term, or one seen before"
+            );
             seen.push(bytes);
             assert!(is_ground_child(&label, &expected), "{term}: stored ground");
         }

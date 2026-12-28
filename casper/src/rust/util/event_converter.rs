@@ -254,4 +254,3 @@ mod guard_charge_tests {
         }
     }
 }
-

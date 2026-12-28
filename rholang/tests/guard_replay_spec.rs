@@ -31,8 +31,8 @@ impl Funding for Limit {
 
     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
         match wallet {
-            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
-            _ => 1_000_000_000,
+            WalletOwner::Unforgeable(_) => RevAmount::from(self.0.load(Ordering::Relaxed)),
+            _ => RevAmount::from_u64(1_000_000_000),
         }
     }
 }
@@ -44,7 +44,7 @@ impl Funding for OwnWallet {
         matches!(record.owner, WalletOwner::Unforgeable(_))
     }
 
-    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { RICH }
+    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { RevAmount::from(RICH) }
 }
 
 fn limit(phlo: u64) -> Arc<Limit> { Arc::new(Limit(AtomicU64::new(phlo))) }
@@ -151,7 +151,12 @@ impl Pair {
         prepare(&self.play, seed, MembraneMeter::play(limit(funds))).await;
         let result = self
             .play
-            .evaluate(source, phlo(), env(), Blake2b512Random::create_from_bytes(&[seed]))
+            .evaluate(
+                source,
+                phlo(),
+                env(),
+                Blake2b512Random::create_from_bytes(&[seed]),
+            )
             .await
             .expect("play runs");
         assert!(result.errors.is_empty(), "{:?}", result.errors);
@@ -170,7 +175,13 @@ impl Pair {
         price: u64,
         counter: i64,
     ) -> Result<Played, (Played, String)> {
-        prepare_at(&self.play, seed, MembraneMeter::play(Arc::new(OwnWallet)), price).await;
+        prepare_at(
+            &self.play,
+            seed,
+            MembraneMeter::play(Arc::new(OwnWallet)),
+            price,
+        )
+        .await;
         let result = self
             .play
             .evaluate(
@@ -199,8 +210,13 @@ impl Pair {
         price: u64,
         counter: i64,
     ) -> Result<(), String> {
-        prepare_at(&self.replay, played.seed, MembraneMeter::replay(Arc::new(OwnWallet)), price)
-            .await;
+        prepare_at(
+            &self.replay,
+            played.seed,
+            MembraneMeter::replay(Arc::new(OwnWallet)),
+            price,
+        )
+        .await;
         let result = replay_charged(
             &mut self.replay,
             played.log.clone(),
@@ -221,7 +237,12 @@ impl Pair {
     }
 
     async fn replay(&mut self, played: &Played, log: Log, funds: u64) -> Result<u64, String> {
-        prepare(&self.replay, played.seed, MembraneMeter::replay(limit(funds))).await;
+        prepare(
+            &self.replay,
+            played.seed,
+            MembraneMeter::replay(limit(funds)),
+        )
+        .await;
         let result = replay_charged(
             &mut self.replay,
             log,
@@ -411,25 +432,45 @@ async fn refused(change: impl Fn(&mut Vec<GuardCharge>), send: &str, funds: u64)
 
 #[tokio::test]
 async fn a_record_that_charges_more_than_the_guard_work_is_refused() {
-    let error = refused(|record| record.iter_mut().for_each(|c| c.phlo += 1), SEND_1, RICH).await;
+    let error = refused(
+        |record| record.iter_mut().for_each(|c| c.phlo += 1),
+        SEND_1,
+        RICH,
+    )
+    .await;
     assert!(error.contains("SearchMismatch"), "{error}");
 }
 
 #[tokio::test]
 async fn a_record_that_charges_less_without_a_stop_is_refused() {
-    let error = refused(|record| record.iter_mut().for_each(|c| c.phlo -= 1), SEND_2, RICH).await;
+    let error = refused(
+        |record| record.iter_mut().for_each(|c| c.phlo -= 1),
+        SEND_2,
+        RICH,
+    )
+    .await;
     assert!(error.contains("SearchMismatch"), "{error}");
 }
 
 #[tokio::test]
 async fn a_record_of_a_stop_inside_an_operation_is_refused() {
-    let error = refused(|record| record.iter_mut().for_each(|c| c.phlo += 1), SEND_1, POOR).await;
+    let error = refused(
+        |record| record.iter_mut().for_each(|c| c.phlo += 1),
+        SEND_1,
+        POOR,
+    )
+    .await;
     assert!(error.contains("SearchMismatch"), "{error}");
 }
 
 #[tokio::test]
 async fn a_record_of_a_stop_at_the_full_cost_is_refused() {
-    let error = refused(|record| record.iter_mut().for_each(|c| c.starved = true), SEND_2, RICH).await;
+    let error = refused(
+        |record| record.iter_mut().for_each(|c| c.starved = true),
+        SEND_2,
+        RICH,
+    )
+    .await;
     assert!(error.contains("SearchMismatch"), "{error}");
 }
 
@@ -539,7 +580,11 @@ async fn a_deploy_whose_own_wallet_pays_a_guard_is_stopped_at_its_own_limit() {
         stopped.expect("below its limit the deploy's own guard starves");
     let record = charges(&played.log);
     assert_eq!(record.len(), 1);
-    assert!(record[0].phlo <= counter, "{:?} within {counter}", record[0]);
+    assert!(
+        record[0].phlo <= counter,
+        "{:?} within {counter}",
+        record[0]
+    );
     assert_eq!(comms(&played.log), 0);
     assert!(error.contains("OutOfPhlogistons"), "{error}");
     assert_eq!(pair.fired("fired").await, 0);
@@ -604,4 +649,3 @@ async fn at_price_zero_the_counter_does_not_bound_the_guard() {
     pair.same_state(2).await;
     assert_eq!(pair.fired("fired").await, 1);
 }
-

@@ -112,6 +112,7 @@ where
         // Increment counter FIRST (matching Scala) using constants to avoid
         // memory leaks. The label is CONSUME_COMM_LABEL or PRODUCE_COMM_LABEL.
         metrics::counter!(comm_metric_label, "source" => RSPACE_METRICS_SOURCE).increment(1);
+        crate::rspace::comm_throughput::record("execution");
 
         // Then update event log (RSpace-specific behavior)
         timed_lock(Site::EventLog, &self.event_log)

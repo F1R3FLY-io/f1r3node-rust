@@ -36,41 +36,25 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for CommitsAnythi
         Matcher.get(p, a)
     }
 
-    fn pattern_size(&self, p: &BindPattern) -> usize {
-        Matcher.pattern_size(p)
-    }
+    fn pattern_size(&self, p: &BindPattern) -> usize { Matcher.pattern_size(p) }
 
-    fn data_size(&self, a: &ListParWithRandom) -> usize {
-        Matcher.data_size(a)
-    }
+    fn data_size(&self, a: &ListParWithRandom) -> usize { Matcher.data_size(a) }
 
-    fn guard_size(&self, k: &TaggedContinuation) -> Option<GuardSize> {
-        Matcher.guard_size(k)
-    }
+    fn guard_size(&self, k: &TaggedContinuation) -> Option<GuardSize> { Matcher.guard_size(k) }
 
-    fn check_commit(&self, _k: &TaggedContinuation, _matched: &[ListParWithRandom]) -> bool {
-        true
-    }
+    fn check_commit(&self, _k: &TaggedContinuation, _matched: &[ListParWithRandom]) -> bool { true }
 
-    fn admits_waiting(&self, k: &TaggedContinuation) -> bool {
-        Matcher.admits_waiting(k)
-    }
+    fn admits_waiting(&self, k: &TaggedContinuation) -> bool { Matcher.admits_waiting(k) }
 
-    fn charges_guard(&self, k: &TaggedContinuation) -> bool {
-        Matcher.charges_guard(k)
-    }
+    fn charges_guard(&self, k: &TaggedContinuation) -> bool { Matcher.charges_guard(k) }
 
-    fn guard_budget(&self, k: &TaggedContinuation) -> GuardBudget {
-        Matcher.guard_budget(k)
-    }
+    fn guard_budget(&self, k: &TaggedContinuation) -> GuardBudget { Matcher.guard_budget(k) }
 
     fn guard_charge(&self, k: &TaggedContinuation, phlo: i64) -> bool {
         Matcher.guard_charge(k, phlo)
     }
 
-    fn is_starved(&self, k: &TaggedContinuation) -> bool {
-        Matcher.is_starved(k)
-    }
+    fn is_starved(&self, k: &TaggedContinuation) -> bool { Matcher.is_starved(k) }
 
     fn marked_starved(&self, k: &TaggedContinuation, starved: bool) -> Option<TaggedContinuation> {
         Matcher.marked_starved(k, starved)
@@ -226,21 +210,15 @@ async fn replay(validator: &RuntimeManager, block: &Block) -> Replay {
     }
 }
 
-fn send(datum: i64) -> String {
-    format!(r#"@"guard-replay-c"!({datum})"#)
-}
+fn send(datum: i64) -> String { format!(r#"@"guard-replay-c"!({datum})"#) }
 
 const RECEIVE: &str = r#"for (@r <- @"guard-replay-c" where r > 2) { @"guard-replay-fired"!(r) }"#;
 
 const RECEIVE_BESIDE_AN_ERROR: &str = r#"for (@r <- @"guard-replay-c" where r > 2) { @"guard-replay-fired"!(r) } | @"guard-replay-e"!(1 + "a")"#;
 
-fn failed(block: &Block) -> Vec<bool> {
-    block.processed.iter().map(|d| d.is_failed).collect()
-}
+fn failed(block: &Block) -> Vec<bool> { block.processed.iter().map(|d| d.is_failed).collect() }
 
-fn costs(block: &Block) -> Vec<u64> {
-    block.processed.iter().map(|d| d.cost.cost).collect()
-}
+fn costs(block: &Block) -> Vec<u64> { block.processed.iter().map(|d| d.cost.cost).collect() }
 
 fn log_lengths(block: &Block) -> Vec<usize> {
     block.processed.iter().map(|d| d.deploy_log.len()).collect()

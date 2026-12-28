@@ -3,14 +3,14 @@ use std::marker::{Send, Sync};
 use models::rust::rholang::implicits::vector_par;
 use models::rust::utils::{new_elist_expr, to_vec};
 use prost::Message;
+use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardWork};
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::search_charge::GuardSize;
 
 use super::exports::*;
-use crate::rust::interpreter::guard;
-use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardWork};
 use super::fold_match::FoldMatch;
 use super::spatial_matcher::SpatialMatcherContext;
+use crate::rust::interpreter::guard;
 
 /// The size of a datum as a search is priced: its terms only, since matching
 /// never walks its random state.

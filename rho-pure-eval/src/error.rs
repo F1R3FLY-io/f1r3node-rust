@@ -8,7 +8,9 @@ pub enum EvalError {
     /// An EVar referenced an index that's not in the env. Mirrors the
     /// "unbound variable" failure that rholang's reducer raises in the
     /// same case.
-    UnboundVariable { index: i32 },
+    UnboundVariable {
+        index: i32,
+    },
 
     /// A binary or unary operator received operands of types it doesn't
     /// support (e.g. `1 + true`).
@@ -24,14 +26,18 @@ pub enum EvalError {
     /// Integer arithmetic overflowed (e.g. `i64::MAX + 1`, `-i64::MIN`,
     /// `i64::MIN / -1`). Mirrors the reducer's "Arithmetic overflow in
     /// {op}" errors so guards behave the same in both evaluators.
-    ArithmeticOverflow { op: &'static str },
+    ArithmeticOverflow {
+        op: &'static str,
+    },
 
     /// A method call or other unsupported Expr variant was reached.
     /// These are not yet supported in this crate; callers that need
     /// them must fall back to the full reducer in `rholang`. See the
     /// plan at docs/plans/where-clauses-and-match-guards-2026-04-29.md
     /// §3.9.
-    UnsupportedExpression { kind: &'static str },
+    UnsupportedExpression {
+        kind: &'static str,
+    },
 
     /// An Expr's `expr_instance` field was None. Indicates a malformed
     /// Par from upstream.
@@ -40,9 +46,13 @@ pub enum EvalError {
     /// A sub-Par was expected to reduce to a single ground value (e.g.
     /// for the operands of `==`) but reduced to something more complex.
     /// Boxed so that the rest of the EvalError variants stay small.
-    NotASingleValue { actual: Box<Par> },
+    NotASingleValue {
+        actual: Box<Par>,
+    },
 
-    NotANumber { op: &'static str },
+    NotANumber {
+        op: &'static str,
+    },
 
     Stopped,
 }

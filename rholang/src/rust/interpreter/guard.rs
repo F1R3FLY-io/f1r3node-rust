@@ -10,21 +10,20 @@ use rho_pure_eval::{
 };
 use rspace_plus_plus::rspace::guard_pass::{GuardBudget, GuardVerdict, GuardWork};
 
+use super::accounting::_cost;
 use super::accounting::costs::{
     boolean_and_cost, boolean_or_cost, collection_eval_cost, comparison_cost, division_cost,
     equality_check_cost, modulo_cost, multiplication_cost, op_call_cost, string_comparison_cost,
     subtraction_cost, sum_cost, var_eval_cost, Cost,
 };
-use super::accounting::membrane::MembraneMeter;
+use super::accounting::membrane::{priced, MembraneMeter};
+use super::accounting::rev_stack::region::signature_owner_among;
 use super::accounting::rev_stack::seal::{SealKind, SealRecord};
-use super::accounting::_cost;
+use super::accounting::rev_stack::{seal, RevAmount, RevStackError, WalletOwner};
 use super::comparison::{self, Comparator};
 use super::errors::InterpreterError;
 use super::operation::{self, Operator};
 use super::storage::charging_rspace::is_reissue;
-use super::accounting::rev_stack::region::signature_owner_among;
-use super::accounting::rev_stack::seal;
-use super::accounting::rev_stack::{RevStackError, WalletOwner};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -124,7 +123,10 @@ pub fn of_continuation(continuation: &TaggedContinuation) -> Option<Guard<'_>> {
 }
 
 pub fn candidate(matched: &[ListParWithRandom]) -> Vec<Par> {
-    matched.iter().flat_map(|m| m.pars.iter().cloned()).collect()
+    matched
+        .iter()
+        .flat_map(|m| m.pars.iter().cloned())
+        .collect()
 }
 
 pub fn price(work: Work<'_>) -> Cost {
@@ -521,10 +523,11 @@ pub fn budget_within(
     }
     let phlo = seal::purse_of(&record.owner)
         .iter()
-        .map(|wallet| meter.available(wallet) / price)
+        .map(|wallet| meter.available(wallet))
         .min()
-        .unwrap_or(0);
-    Ok(Some(i64::try_from(phlo).unwrap_or(i64::MAX)))
+        .unwrap_or(RevAmount::ZERO)
+        .div_u64(price);
+    Ok(Some(phlo.to_i64().unwrap_or(i64::MAX)))
 }
 
 tokio::task_local! {
@@ -535,7 +538,9 @@ pub async fn accounted<F: std::future::Future>(cost: _cost, operation: F) -> F::
     LEDGER.scope(cost, operation).await
 }
 
-pub fn payer_record(continuation: &TaggedContinuation) -> Result<Option<SealRecord>, RevStackError> {
+pub fn payer_record(
+    continuation: &TaggedContinuation,
+) -> Result<Option<SealRecord>, RevStackError> {
     let Some(record) = seal::of_continuation(continuation)? else {
         return Ok(None);
     };
@@ -583,7 +588,7 @@ pub fn charge_on(
     if let Some(meter) = meter {
         let price = record.price();
         if price > 0 && meter.gates(&record) {
-            let owed = (phlo.max(0) as u64).saturating_mul(price);
+            let owed = priced(phlo, price);
             let needs = seal::purse_of(&record.owner)
                 .iter()
                 .map(|wallet| (wallet.canonical_bytes(), owed))
@@ -643,14 +648,12 @@ fn as_bool(par: &Par) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use models::rhoapi::cost_signature::Value;
     use models::rhoapi::g_unforgeable::UnfInstance;
     use models::rhoapi::var::VarInstance;
-    use models::rhoapi::{EEq, EVar, Expr, GPrivate, GUnforgeable, Var};
-
-    use std::sync::Arc;
-
-    use models::rhoapi::BindPattern;
+    use models::rhoapi::{BindPattern, EEq, EVar, Expr, GPrivate, GUnforgeable, Var};
     use models::rust::utils::new_freevar_par;
     use rspace_plus_plus::rspace::guard_pass::{pass, Outcome};
     use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -659,9 +662,9 @@ mod tests {
     use rspace_plus_plus::rspace::trace::event::Produce;
 
     use super::*;
-    use crate::rust::interpreter::matcher::r#match::Matcher;
     use crate::rust::interpreter::accounting::membrane::Funding;
     use crate::rust::interpreter::accounting::rev_stack::seal::Origin;
+    use crate::rust::interpreter::matcher::r#match::Matcher;
 
     fn int(n: i64) -> Par {
         Par::default().with_exprs(vec![Expr {
@@ -830,18 +833,18 @@ mod tests {
         assert_eq!(exact, full);
     }
 
-    struct Limits(Vec<(WalletOwner, u64)>);
+    struct Limits(Vec<(WalletOwner, RevAmount)>);
 
     impl Funding for Limits {
         fn gates(&self, record: &SealRecord) -> bool {
             record.owner != WalletOwner::Unforgeable(vec![9; 32])
         }
 
-        fn limit(&self, wallet: &WalletOwner) -> u64 {
+        fn limit(&self, wallet: &WalletOwner) -> RevAmount {
             self.0
                 .iter()
                 .find(|(owner, _)| owner == wallet)
-                .map_or(0, |(_, limit)| *limit)
+                .map_or(RevAmount::ZERO, |(_, limit)| *limit)
         }
     }
 
@@ -865,8 +868,26 @@ mod tests {
 
     fn meter(limits: &[(u8, u64)]) -> Arc<MembraneMeter> {
         MembraneMeter::play(Arc::new(Limits(
-            limits.iter().map(|(id, limit)| (wallet(*id), *limit)).collect(),
+            limits
+                .iter()
+                .map(|(id, limit)| (wallet(*id), RevAmount::from(*limit)))
+                .collect(),
         )))
+    }
+
+    #[test]
+    fn guard_holds_and_budgets_preserve_wide_balances() {
+        let owner = wallet(5);
+        let price = u64::MAX;
+        let balance = RevAmount::from(3 * u128::from(price));
+        let funded = MembraneMeter::play(Arc::new(Limits(vec![(owner.clone(), balance)])));
+        let continuation = sealed_by(5, price, equals(bound(0), int(1)));
+        assert_eq!(budget(&continuation, Some(&funded)), Ok(Some(3)));
+        assert!(charge_on(Some(&funded), &continuation, 2).is_some());
+        assert_eq!(funded.available(&owner), RevAmount::from(price));
+        assert_eq!(budget(&continuation, Some(&funded)), Ok(Some(1)));
+        let large = MembraneMeter::play(Arc::new(Limits(vec![(owner, RevAmount::MAX)])));
+        assert_eq!(budget(&continuation, Some(&large)), Ok(Some(i64::MAX)));
     }
 
     #[test]
@@ -888,7 +909,11 @@ mod tests {
     fn what_the_run_already_holds_comes_off_the_budget() {
         let continuation = sealed_by(5, 3, equals(bound(0), int(1)));
         let funded = meter(&[(5, 100)]);
-        assert!(funded.hold(&[(wallet(5).canonical_bytes(), 40)].into_iter().collect()));
+        assert!(funded.hold(
+            &[(wallet(5).canonical_bytes(), RevAmount::from_u64(40))]
+                .into_iter()
+                .collect()
+        ));
         assert_eq!(budget(&continuation, Some(&funded)), Ok(Some(20)));
     }
 
@@ -917,9 +942,18 @@ mod tests {
         assert_eq!(budget(&unsealed, Some(&meter(&[]))), Ok(None));
         let ungated = sealed_by(9, 3, equals(bound(0), int(1)));
         assert_eq!(budget(&ungated, Some(&meter(&[]))), Ok(None));
-        assert_eq!(budget_within(&ungated, Some(&meter(&[])), Some(40)), Ok(Some(40)));
-        assert_eq!(budget_within(&ungated, Some(&meter(&[])), Some(-3)), Ok(Some(0)));
-        assert_eq!(budget_within(&unsealed, Some(&meter(&[])), Some(40)), Ok(None));
+        assert_eq!(
+            budget_within(&ungated, Some(&meter(&[])), Some(40)),
+            Ok(Some(40))
+        );
+        assert_eq!(
+            budget_within(&ungated, Some(&meter(&[])), Some(-3)),
+            Ok(Some(0))
+        );
+        assert_eq!(
+            budget_within(&unsealed, Some(&meter(&[])), Some(40)),
+            Ok(None)
+        );
     }
 
     #[test]

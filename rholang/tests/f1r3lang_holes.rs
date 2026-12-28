@@ -2,12 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use rholang::rust::interpreter::f1r3lang_forks::{parse_template_readings, parse_template};
 use rholang::rust::interpreter::f1r3lang_ddl::{
-    category, template_bytes,
-    theory_install_outcome, GroundTerm, InstalledTheory, ParserImageCache, ReflectionAllowance,
-    RuntimeTemplateHole, RuntimeTemplatePiece,
+    category, template_bytes, theory_install_outcome, GroundTerm, InstalledTheory,
+    ParserImageCache, ReflectionAllowance, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, parse_template_readings};
 use rholang::rust::interpreter::f1r3lang_holes::{
     choose_reading, hole_choice, read_template, HoleChoice, HoleError, SortOrder,
 };
@@ -138,10 +137,10 @@ fn sorts(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 #[test]
 fn the_order_is_the_injections_with_no_syntax_of_their_own() {
     let regex = theory("RegexNullable", REGEX);
-    assert_eq!(
-        regex.order.injections(),
-        [("Scalar".to_string(), "Pattern".to_string())]
-    );
+    assert_eq!(regex.order.injections(), [(
+        "Scalar".to_string(),
+        "Pattern".to_string()
+    )]);
     assert!(regex.order.is_below("Scalar", "Pattern"));
     assert!(regex.order.is_below("Pattern", "Pattern"));
     assert!(!regex.order.is_below("Pattern", "Scalar"));
@@ -173,27 +172,30 @@ fn a_hole_in_a_receive_pattern_takes_the_most_general_sort() {
 fn a_written_sort_wins() {
     let regex = theory("RegexNullable", REGEX);
     assert_eq!(
-        regex.read(
-            "Computation",
-            &[Text("nEval("), Hole("p", Some("Scalar")), Text(",nNil)")]
-        ),
+        regex.read("Computation", &[
+            Text("nEval("),
+            Hole("p", Some("Scalar")),
+            Text(",nNil)")
+        ]),
         Ok((
             "(NEval (PLiteral p) (NNil))".to_string(),
             sorts(&[("p", "Scalar")])
         ))
     );
     assert_eq!(
-        regex.read(
-            "Computation",
-            &[Text("nEval("), Hole("p", Some("Pattern")), Text(",nNil)")]
-        ),
+        regex.read("Computation", &[
+            Text("nEval("),
+            Hole("p", Some("Pattern")),
+            Text(",nNil)")
+        ]),
         Ok(("(NEval p (NNil))".to_string(), sorts(&[("p", "Pattern")])))
     );
     assert_eq!(
-        regex.read(
-            "Pattern",
-            &[Hole("p", Some("Scalar")), Text("|"), Hole("q", None)]
-        ),
+        regex.read("Pattern", &[
+            Hole("p", Some("Scalar")),
+            Text("|"),
+            Hole("q", None)
+        ]),
         Ok((
             "(PAlt (PLiteral p) q)".to_string(),
             sorts(&[("p", "Scalar"), ("q", "Pattern")])
@@ -220,16 +222,13 @@ fn every_hole_is_resolved_on_its_own() {
         Ok(("p".to_string(), sorts(&[("p", "Pattern")])))
     );
     assert_eq!(
-        regex.read(
-            "Computation",
-            &[
-                Text("nReturn("),
-                Hole("b", None),
-                Text(","),
-                Hole("k", None),
-                Text(")")
-            ]
-        ),
+        regex.read("Computation", &[
+            Text("nReturn("),
+            Hole("b", None),
+            Text(","),
+            Hole("k", None),
+            Text(")")
+        ]),
         Ok((
             "(NReturn b k)".to_string(),
             sorts(&[("b", "Flag"), ("k", "NFrames")])
@@ -263,13 +262,10 @@ fn the_choice_is_a_function_of_the_readings() {
     let regex = theory("RegexNullable", REGEX);
     let free = |name: &str| GroundTerm::new("^free", vec![GroundTerm::nullary(name)]);
     let direct = GroundTerm::new("NEval", vec![free("p"), GroundTerm::nullary("NNil")]);
-    let wrapped = GroundTerm::new(
-        "NEval",
-        vec![
-            GroundTerm::new("PLiteral", vec![free("p")]),
-            GroundTerm::nullary("NNil"),
-        ],
-    );
+    let wrapped = GroundTerm::new("NEval", vec![
+        GroundTerm::new("PLiteral", vec![free("p")]),
+        GroundTerm::nullary("NNil"),
+    ]);
     let holes = ["p".to_string()];
     for readings in [
         vec![direct.clone(), wrapped.clone()],
@@ -400,11 +396,11 @@ fn neither_choice_reads_the_overloaded_theory_without_a_written_sort() {
         assert!(error.contains("Left") && error.contains("Right"), "{error}");
         assert!(error.contains(wanted), "{error}");
         assert_eq!(
-            overloaded.read_as(
-                choice,
-                "Box",
-                &[Text("box("), Hole("x", Some("Left")), Text(")")]
-            ),
+            overloaded.read_as(choice, "Box", &[
+                Text("box("),
+                Hole("x", Some("Left")),
+                Text(")")
+            ]),
             Ok(("(BoxLeft x)".to_string(), sorts(&[("x", "Left")])))
         );
     }
@@ -415,18 +411,15 @@ fn the_most_specific_choice_is_a_function_of_the_readings() {
     let regex = theory("RegexNullable", REGEX);
     let free = |name: &str| GroundTerm::new("^free", vec![GroundTerm::nullary(name)]);
     let direct = GroundTerm::new("NEval", vec![free("p"), GroundTerm::nullary("NNil")]);
-    let wrapped = GroundTerm::new(
-        "NEval",
-        vec![
-            GroundTerm::new("PLiteral", vec![free("p")]),
-            GroundTerm::nullary("NNil"),
-        ],
-    );
+    let wrapped = GroundTerm::new("NEval", vec![
+        GroundTerm::new("PLiteral", vec![free("p")]),
+        GroundTerm::nullary("NNil"),
+    ]);
     let holes = ["p".to_string()];
-    for readings in [
-        vec![direct.clone(), wrapped.clone()],
-        vec![wrapped.clone(), direct.clone()],
-    ] {
+    for readings in [vec![direct.clone(), wrapped.clone()], vec![
+        wrapped.clone(),
+        direct.clone(),
+    ]] {
         let chosen = choose_reading(&regex.order, MostSpecific, "Computation", &readings, &holes)
             .expect("one reading is most specific");
         assert_eq!(readings[chosen.index], wrapped);

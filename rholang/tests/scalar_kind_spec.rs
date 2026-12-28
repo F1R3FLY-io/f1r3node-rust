@@ -142,7 +142,10 @@ async fn play_and_replay(par: &Par, limit: i64) -> Run {
     let log = play_rt.take_event_log().await;
     replay_rt.rig(log).await.expect("rig");
     let replay = inject(&replay_rt, par, limit).await;
-    assert_eq!(play.error, replay.error, "play and replay give the same error");
+    assert_eq!(
+        play.error, replay.error,
+        "play and replay give the same error"
+    );
     assert_eq!(play.spent, replay.spent, "play and replay spend the same");
     let mut played = play.charges.clone();
     let mut replayed = replay.charges.clone();
@@ -150,7 +153,10 @@ async fn play_and_replay(par: &Par, limit: i64) -> Run {
     replayed.sort();
     assert_eq!(played, replayed, "play and replay make the same charges");
     if play.error.is_none() {
-        replay_rt.check_replay_data().await.expect("replay uses the whole log");
+        replay_rt
+            .check_replay_data()
+            .await
+            .expect("replay uses the whole log");
         assert_eq!(out, stored(&replay_rt, "out").await);
     }
     Run { play, out, plain }
@@ -168,12 +174,19 @@ async fn passes(value: Par, kind: &str) {
     let run = play_and_replay(&par, AMPLE).await;
     assert_eq!(run.play.error, None, "{kind}");
     assert_eq!(run.out.len(), 1);
-    assert_eq!(run.out, run.plain, "{kind}: the value out is the value in, byte for byte");
+    assert_eq!(
+        run.out, run.plain,
+        "{kind}: the value out is the value in, byte for byte"
+    );
     assert_eq!(run.play.made("method call"), vec![10], "{kind}");
     assert_eq!(run.play.made("match steps"), vec![1], "{kind}");
     let without = play_and_replay(&send("plain", value.clone()), AMPLE).await;
     let with = play_and_replay(&send("plain", tested(value, kind)), AMPLE).await;
-    assert_eq!(with.play.spent - without.play.spent, 11, "{kind}: the test costs 11 phlo");
+    assert_eq!(
+        with.play.spent - without.play.spent,
+        11,
+        "{kind}: the test costs 11 phlo"
+    );
 }
 
 async fn refuses(value: Par, kind: &str, message: String) {
@@ -207,7 +220,12 @@ async fn a_value_of_another_kind_is_refused_and_both_kinds_are_named() {
     }
     let int = expr(ExprInstance::GInt(1));
     for expected in ["Int32", "UInt8", "UInt16", "UInt32", "UInt64", "BigInt"] {
-        refuses(int.clone(), expected, not_of_kind(expected, "a value of the kind Int")).await;
+        refuses(
+            int.clone(),
+            expected,
+            not_of_kind(expected, "a value of the kind Int"),
+        )
+        .await;
     }
 }
 
@@ -222,7 +240,12 @@ async fn what_is_not_a_scalar_is_refused_and_named() {
     }]);
     refuses(list, "Int", not_of_kind("Int", "a list")).await;
     refuses(name, "String", not_of_kind("String", "an unforgeable name")).await;
-    refuses(Par::default(), "Bool", not_of_kind("Bool", "the empty process")).await;
+    refuses(
+        Par::default(),
+        "Bool",
+        not_of_kind("Bool", "the empty process"),
+    )
+    .await;
 }
 
 #[tokio::test]

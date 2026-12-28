@@ -165,17 +165,13 @@ const EXAMPLE_OBSERVED: &str = r#"new s : SystemF, sf : SystemF, sa : SystemF in
 
 #[tokio::test]
 async fn the_receive_fires_with_f_and_arg_bound() {
-    let (result, counts) = run(
-        EXAMPLE_OBSERVED,
-        i64::MAX,
-        &[
-            "fired",
-            "f is lam x. x",
-            "arg is y",
-            "f is y",
-            "arg is lam x. x",
-        ],
-    )
+    let (result, counts) = run(EXAMPLE_OBSERVED, i64::MAX, &[
+        "fired",
+        "f is lam x. x",
+        "arg is y",
+        "f is y",
+        "arg is lam x. x",
+    ])
     .await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     assert_eq!(counts, [1, 1, 1, 0, 0]);
@@ -411,11 +407,8 @@ fn the_conversion_allowance_is_proportional_to_the_body() {
 #[tokio::test]
 async fn a_free_variable_is_a_deploy_error_naming_the_variable() {
     // `z` is not a constant of the theory and no binder binds it
-    let (result, _) = run(
-        "new s : SystemF in { s!(SystemF:Term`k z`) }",
-        i64::MAX,
-        &[],
-    )
+    let (result, _) = run("new s : SystemF in { s!(SystemF:Term`k z`) }", i64::MAX, &[
+    ])
     .await;
     let (_, _, problem, _) = theory_error(&result);
     assert!(problem.contains("free variable `z`"), "{problem}");
@@ -672,10 +665,9 @@ async fn each_term_body_is_charged_at_the_parsing_rate_before_it_is_parsed() {
     // phlo, and the body is never looked up or parsed.
     let (result, _) = run(source, source.len() as i64 + 3, &[]).await;
     assert!(
-        matches!(
-            result.errors.as_slice(),
-            [InterpreterError::OutOfPhlogistonsError]
-        ),
+        matches!(result.errors.as_slice(), [
+            InterpreterError::OutOfPhlogistonsError
+        ]),
         "{:?}",
         result.errors
     );
@@ -810,22 +802,19 @@ async fn deploys_with_terms_play_and_replay_to_the_same_cost_and_state_root() {
             results[index].errors
         );
     }
-    assert!(matches!(
-        results[4].errors.as_slice(),
-        [InterpreterError::TheoryError { .. }]
-    ));
+    assert!(matches!(results[4].errors.as_slice(), [
+        InterpreterError::TheoryError { .. }
+    ]));
     assert_eq!(
         results[4].cost.value,
         unknown.len() as i64 + "twelve bytes".len() as i64
     );
-    assert!(matches!(
-        results[5].errors.as_slice(),
-        [InterpreterError::ParserError(_)]
-    ));
-    assert!(matches!(
-        results[6].errors.as_slice(),
-        [InterpreterError::OutOfPhlogistonsError]
-    ));
+    assert!(matches!(results[5].errors.as_slice(), [
+        InterpreterError::ParserError(_)
+    ]));
+    assert!(matches!(results[6].errors.as_slice(), [
+        InterpreterError::OutOfPhlogistonsError
+    ]));
     for runtime in [&leader, &follower] {
         for channel in [
             "fired",
@@ -1172,11 +1161,10 @@ async fn a_hole_takes_the_most_general_sort_its_position_allows() {
           if (q == RegexNullable:Pattern`.*`) { @"a pattern"!(true) }
         }
       }"#;
-    let (result, counts) = run_installed(
-        &[("RegexNullable", REGEX)],
-        source,
-        &["general", "a pattern"],
-    )
+    let (result, counts) = run_installed(&[("RegexNullable", REGEX)], source, &[
+        "general",
+        "a pattern",
+    ])
     .await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     assert_eq!(counts, vec![1, 1]);
@@ -1256,7 +1244,10 @@ fn the_test_theory_with_its_grouping_builds_with_no_conflict() {
 
 #[test]
 fn a_parenthesis_the_theory_does_not_declare_is_refused() {
-    let ungrouped = SYSTEM_F.replace("    Group . inner:Term |- \"(\" inner \")\" : Term grouping;\n", "");
+    let ungrouped = SYSTEM_F.replace(
+        "    Group . inner:Term |- \"(\" inner \")\" : Term grouping;\n",
+        "",
+    );
     assert_ne!(ungrouped, SYSTEM_F);
     let language = elaborate_theory(&ungrouped).expect("the theory elaborates");
     let installed = Arc::new(install_theory(&language).expect("the theory installs"));

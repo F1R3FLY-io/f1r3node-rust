@@ -9,10 +9,10 @@ use models::rhoapi::{
 };
 use prost::Message;
 use rholang::rust::interpreter::accounting::costs::Cost;
-use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::collection_kind::{
     not_a_kind, not_of_kind, COLLECTION_KINDS, METHOD,
 };
+use rholang::rust::interpreter::errors::InterpreterError;
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::test_utils::resources::create_runtimes;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
@@ -71,7 +71,11 @@ fn one_of_each() -> Vec<(&'static str, &'static str, Par)> {
                 ..Default::default()
             })),
         ),
-        ("PathMap", "a path map", expr(ExprInstance::EPathmapBody(path_map.clone()))),
+        (
+            "PathMap",
+            "a path map",
+            expr(ExprInstance::EPathmapBody(path_map.clone())),
+        ),
         (
             "Zipper",
             "a zipper",
@@ -166,7 +170,10 @@ async fn play_and_replay(par: &Par, limit: i64) -> Run {
     let log = play_rt.take_event_log().await;
     replay_rt.rig(log).await.expect("rig");
     let replay = inject(&replay_rt, par, limit).await;
-    assert_eq!(play.error, replay.error, "play and replay give the same error");
+    assert_eq!(
+        play.error, replay.error,
+        "play and replay give the same error"
+    );
     assert_eq!(play.spent, replay.spent, "play and replay spend the same");
     let mut played = play.charges.clone();
     let mut replayed = replay.charges.clone();
@@ -174,7 +181,10 @@ async fn play_and_replay(par: &Par, limit: i64) -> Run {
     replayed.sort();
     assert_eq!(played, replayed, "play and replay make the same charges");
     if play.error.is_none() {
-        replay_rt.check_replay_data().await.expect("replay uses the whole log");
+        replay_rt
+            .check_replay_data()
+            .await
+            .expect("replay uses the whole log");
         assert_eq!(out, stored(&replay_rt, "out").await);
     }
     Run { play, out, plain }
@@ -192,12 +202,19 @@ async fn passes(value: Par, kind: &str) {
     let run = play_and_replay(&par, AMPLE).await;
     assert_eq!(run.play.error, None, "{kind}");
     assert_eq!(run.out.len(), 1);
-    assert_eq!(run.out, run.plain, "{kind}: the value out is the value in, byte for byte");
+    assert_eq!(
+        run.out, run.plain,
+        "{kind}: the value out is the value in, byte for byte"
+    );
     assert_eq!(run.play.made("method call"), vec![10], "{kind}");
     assert_eq!(run.play.made("match steps"), vec![1], "{kind}");
     let without = play_and_replay(&send("plain", value.clone()), AMPLE).await;
     let with = play_and_replay(&send("plain", tested(value, kind)), AMPLE).await;
-    assert_eq!(with.play.spent - without.play.spent, 11, "{kind}: the test costs 11 phlo");
+    assert_eq!(
+        with.play.spent - without.play.spent,
+        11,
+        "{kind}: the test costs 11 phlo"
+    );
 }
 
 async fn refuses(value: Par, kind: &str, message: String) {
@@ -237,10 +254,25 @@ async fn what_is_not_a_collection_is_refused_and_named() {
     let name = Par::default().with_unforgeables(vec![GUnforgeable {
         unf_instance: Some(UnfInstance::GPrivateBody(GPrivate { id: vec![1] })),
     }]);
-    refuses(int(1), "List", not_of_kind("List", "a value of the kind Int")).await;
-    refuses(text("Set"), "Set", not_of_kind("Set", "a value of the kind String")).await;
+    refuses(
+        int(1),
+        "List",
+        not_of_kind("List", "a value of the kind Int"),
+    )
+    .await;
+    refuses(
+        text("Set"),
+        "Set",
+        not_of_kind("Set", "a value of the kind String"),
+    )
+    .await;
     refuses(name, "Map", not_of_kind("Map", "an unforgeable name")).await;
-    refuses(Par::default(), "Tuple", not_of_kind("Tuple", "the empty process")).await;
+    refuses(
+        Par::default(),
+        "Tuple",
+        not_of_kind("Tuple", "the empty process"),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -265,7 +297,8 @@ async fn a_stored_term_is_refused_as_a_list_and_its_theory_is_named() {
     use mettail_rholang_codegen::{ground_marker_tag_par, reflected_tag_string};
     use models::rust::rholang::implicits::GPrivateBuilder;
 
-    let tag = |label: &str| GPrivateBuilder::new_par_from_string(reflected_tag_string("thA", label));
+    let tag =
+        |label: &str| GPrivateBuilder::new_par_from_string(reflected_tag_string("thA", label));
     let list = |ps: Vec<Par>| {
         expr(ExprInstance::EListBody(EList {
             ps,
@@ -273,10 +306,17 @@ async fn a_stored_term_is_refused_as_a_list_and_its_theory_is_named() {
         }))
     };
     let message = not_of_kind("List", "a term of thA");
-    assert_eq!(message, "a hole of the collection kind List was given a term of thA");
+    assert_eq!(
+        message,
+        "a hole of the collection kind List was given a term of thA"
+    );
     for term in [
         list(vec![tag("One"), ground_marker_tag_par("thA", true)]),
-        list(vec![tag("One"), ground_marker_tag_par("thA", false), int(1)]),
+        list(vec![
+            tag("One"),
+            ground_marker_tag_par("thA", false),
+            int(1),
+        ]),
         list(vec![tag("^dynamic-leaf"), int(1)]),
     ] {
         refuses(term, "List", message.clone()).await;

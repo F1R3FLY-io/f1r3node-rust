@@ -123,15 +123,25 @@ async fn ruled(runtime: &RhoRuntimeImpl) {
     for ordering in ORDERINGS {
         assert!(!fires(runtime, NAN, ordering, next()).await, "{ordering}");
         let under_not = format!("not ({ordering})");
-        assert!(!fires(runtime, NAN, &under_not, next()).await, "{under_not}");
+        assert!(
+            !fires(runtime, NAN, &under_not, next()).await,
+            "{under_not}"
+        );
     }
     for equality in ["a == b", "a != b", "a == a", "a != a"] {
         assert!(!fires(runtime, NAN, equality, next()).await, "{equality}");
         let under_not = format!("not ({equality})");
-        assert!(!fires(runtime, NAN, &under_not, next()).await, "{under_not}");
+        assert!(
+            !fires(runtime, NAN, &under_not, next()).await,
+            "{under_not}"
+        );
     }
     for (ordering, holds) in ORDERINGS.iter().zip(ORDERINGS_OF_NUMBERS) {
-        assert_eq!(fires(runtime, "2.5f64", ordering, next()).await, holds, "a number, {ordering}");
+        assert_eq!(
+            fires(runtime, "2.5f64", ordering, next()).await,
+            holds,
+            "a number, {ordering}"
+        );
         let under_not = format!("not ({ordering})");
         assert_eq!(
             fires(runtime, "2.5f64", &under_not, next()).await,
@@ -145,7 +155,11 @@ async fn ruled(runtime: &RhoRuntimeImpl) {
         ("a != a", false),
         ("not (a != a)", true),
     ] {
-        assert_eq!(fires(runtime, "2.5f64", guard, next()).await, holds, "a number, {guard}");
+        assert_eq!(
+            fires(runtime, "2.5f64", guard, next()).await,
+            holds,
+            "a number, {guard}"
+        );
     }
 }
 

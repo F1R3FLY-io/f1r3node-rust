@@ -8,15 +8,15 @@ use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::HotStoreCells;
 use rholang::rust::interpreter::external_services::ExternalServices;
-use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, language_content_commitment, language_tag_label,
-    recorded_install_agrees, reflect_stored_value, theory_install_outcome,
-    InstalledTheory, ParserImageCache, ReflectionAllowance,
-    RuntimeTemplatePiece, REFUSED_ELABORATION, UNSUPPORTED_INTRINSIC_PREMISE, UNSUPPORTED_OPTIONS,
-    UNSUPPORTED_TOKEN_REGEX, REFUSED_NAME_BOUND, REFUSED_NAME_INVALID, REFUSED_NAME_MISMATCH,
-    REFUSED_SOURCE_NOT_UTF8, REFUSED_SOURCE_TOO_LARGE, THEORY_SOURCE_MAX_BYTES,
+    recorded_install_agrees, reflect_stored_value, theory_install_outcome, InstalledTheory,
+    ParserImageCache, ReflectionAllowance, RuntimeTemplatePiece, REFUSED_ELABORATION,
+    REFUSED_NAME_BOUND, REFUSED_NAME_INVALID, REFUSED_NAME_MISMATCH, REFUSED_SOURCE_NOT_UTF8,
+    REFUSED_SOURCE_TOO_LARGE, THEORY_SOURCE_MAX_BYTES, UNSUPPORTED_INTRINSIC_PREMISE,
+    UNSUPPORTED_OPTIONS, UNSUPPORTED_TOKEN_REGEX,
 };
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::f1r3lang_theory_store::{
     lookup_theory, StoredTheory, THEORY_NAME_MAX_BYTES,
 };
@@ -92,7 +92,11 @@ fn monoid_hash() -> [u8; 32] {
 fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
 
 fn install_deploy(name: &str, source: &str, out: &str) -> String {
-    install_deploy_of(name, &format!("\"{}\".hexToBytes()", hex(source.as_bytes())), out)
+    install_deploy_of(
+        name,
+        &format!("\"{}\".hexToBytes()", hex(source.as_bytes())),
+        out,
+    )
 }
 
 fn install_deploy_of(name: &str, source_expression: &str, out: &str) -> String {
@@ -145,7 +149,11 @@ async fn run(runtime: &RhoRuntimeImpl, term: &str, seed: u8) {
         )
         .await
         .expect("the deploy evaluates");
-    assert!(result.errors.is_empty(), "deploy errors: {:?}", result.errors);
+    assert!(
+        result.errors.is_empty(),
+        "deploy errors: {:?}",
+        result.errors
+    );
 }
 
 async fn outcomes_at(runtime: &RhoRuntimeImpl, out: &str) -> Vec<Outcome> {
@@ -158,7 +166,13 @@ async fn outcomes_at(runtime: &RhoRuntimeImpl, out: &str) -> Vec<Outcome> {
 }
 
 fn cells(runtime: &RhoRuntimeImpl) -> HotStoreCells {
-    HotStoreCells(runtime.reducer.space.hot_store().expect("the space has a hot store"))
+    HotStoreCells(
+        runtime
+            .reducer
+            .space
+            .hot_store()
+            .expect("the space has a hot store"),
+    )
 }
 
 fn stored(runtime: &RhoRuntimeImpl, name: &str) -> Option<StoredTheory> {
@@ -167,9 +181,13 @@ fn stored(runtime: &RhoRuntimeImpl, name: &str) -> Option<StoredTheory> {
 
 fn reflected(theory: &InstalledTheory, text: &str) -> Par {
     let elem = category(theory, "Elem").expect("Elem is a category");
-    let parse =
-        parse_template(theory, elem, &[RuntimeTemplatePiece::Text(text.to_string())], &[])
-            .expect("the text parses");
+    let parse = parse_template(
+        theory,
+        elem,
+        &[RuntimeTemplatePiece::Text(text.to_string())],
+        &[],
+    )
+    .expect("the text parses");
     let (term, _) = template_term(theory, &parse, &BTreeMap::new(), ReflectionAllowance {
         work: 1_000_000,
         bytes: 1_000_000,
@@ -186,7 +204,9 @@ async fn install_then_look_up() {
     run(&leader, &install_deploy("Monoid", MONOID, "out"), 1).await;
 
     let language = elaborate_theory(MONOID).expect("Monoid elaborates");
-    assert_eq!(outcomes_at(&leader, "out").await, vec![Outcome::Accepted(monoid_hash())]);
+    assert_eq!(outcomes_at(&leader, "out").await, vec![Outcome::Accepted(
+        monoid_hash()
+    )]);
     assert_eq!(
         stored(&leader, "Monoid"),
         Some(StoredTheory {
@@ -194,7 +214,10 @@ async fn install_then_look_up() {
             canonical_value: language.canonical_value.canonical_bytes(),
         })
     );
-    assert_eq!(*blake3::hash(&stored(&leader, "Monoid").unwrap().canonical_value).as_bytes(), monoid_hash());
+    assert_eq!(
+        *blake3::hash(&stored(&leader, "Monoid").unwrap().canonical_value).as_bytes(),
+        monoid_hash()
+    );
     assert_eq!(stored(&leader, "monoid"), None, "names are case sensitive");
 }
 
@@ -205,21 +228,44 @@ async fn a_second_install_under_the_same_name_is_refused() {
     let after_first = stored(&leader, "Monoid");
 
     run(&leader, &install_deploy("Monoid", MONOID, "same-text"), 2).await;
-    run(&leader, &install_deploy("Monoid", MONOID_WITHOUT_UNIT_LAWS, "other-text"), 3).await;
+    run(
+        &leader,
+        &install_deploy("Monoid", MONOID_WITHOUT_UNIT_LAWS, "other-text"),
+        3,
+    )
+    .await;
 
-    assert_eq!(outcomes_at(&leader, "first").await, vec![Outcome::Accepted(monoid_hash())]);
-    assert_eq!(outcomes_at(&leader, "same-text").await, vec![refused(REFUSED_NAME_BOUND)]);
-    assert_eq!(outcomes_at(&leader, "other-text").await, vec![refused(REFUSED_NAME_BOUND)]);
+    assert_eq!(outcomes_at(&leader, "first").await, vec![
+        Outcome::Accepted(monoid_hash())
+    ]);
+    assert_eq!(outcomes_at(&leader, "same-text").await, vec![refused(
+        REFUSED_NAME_BOUND
+    )]);
+    assert_eq!(outcomes_at(&leader, "other-text").await, vec![refused(
+        REFUSED_NAME_BOUND
+    )]);
     assert_eq!(stored(&leader, "Monoid"), after_first);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_name_must_be_the_declared_name_of_the_theory() {
     let (leader, _follower) = leader_and_follower().await;
-    run(&leader, &install_deploy("AlsoMonoid", MONOID, "other-name"), 1).await;
-    run(&leader, &install_deploy("Monoid", MONOID, "declared-name"), 2).await;
+    run(
+        &leader,
+        &install_deploy("AlsoMonoid", MONOID, "other-name"),
+        1,
+    )
+    .await;
+    run(
+        &leader,
+        &install_deploy("Monoid", MONOID, "declared-name"),
+        2,
+    )
+    .await;
 
-    assert_eq!(outcomes_at(&leader, "other-name").await, vec![refused(REFUSED_NAME_MISMATCH)]);
+    assert_eq!(outcomes_at(&leader, "other-name").await, vec![refused(
+        REFUSED_NAME_MISMATCH
+    )]);
     assert_eq!(stored(&leader, "AlsoMonoid"), None);
     assert_eq!(
         outcomes_at(&leader, "declared-name").await,
@@ -240,18 +286,29 @@ async fn two_installs_of_one_name_in_one_deploy_bind_it_once() {
 
     let outcomes = outcomes_at(&leader, "race").await;
     assert_eq!(outcomes.len(), 2);
-    let accepted: Vec<&Outcome> =
-        outcomes.iter().filter(|o| matches!(o, Outcome::Accepted(_))).collect();
-    assert_eq!(accepted.len(), 1, "exactly one install binds the name: {outcomes:?}");
+    let accepted: Vec<&Outcome> = outcomes
+        .iter()
+        .filter(|o| matches!(o, Outcome::Accepted(_)))
+        .collect();
+    assert_eq!(
+        accepted.len(),
+        1,
+        "exactly one install binds the name: {outcomes:?}"
+    );
     assert!(outcomes.contains(&refused(REFUSED_NAME_BOUND)));
-    let Outcome::Accepted(hash) = accepted[0] else { unreachable!() };
+    let Outcome::Accepted(hash) = accepted[0] else {
+        unreachable!()
+    };
     assert_eq!(stored(&leader, "Monoid").expect("bound").hash, *hash);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_source_size_limit_and_the_name_rules_are_enforced() {
     let (leader, _follower) = leader_and_follower().await;
-    let at_limit = format!("{MONOID}{}", " ".repeat(THEORY_SOURCE_MAX_BYTES - MONOID.len()));
+    let at_limit = format!(
+        "{MONOID}{}",
+        " ".repeat(THEORY_SOURCE_MAX_BYTES - MONOID.len())
+    );
     let over_limit = format!("{at_limit} ");
     assert_eq!(at_limit.len(), THEORY_SOURCE_MAX_BYTES);
 
@@ -260,19 +317,44 @@ async fn the_source_size_limit_and_the_name_rules_are_enforced() {
     run(&leader, &install_deploy("", MONOID, "empty-name"), 3).await;
     let long_name = "n".repeat(THEORY_NAME_MAX_BYTES + 1);
     run(&leader, &install_deploy(&long_name, MONOID, "long-name"), 4).await;
-    run(&leader, &install_deploy("Broken", NOT_A_THEORY, "broken"), 5).await;
+    run(
+        &leader,
+        &install_deploy("Broken", NOT_A_THEORY, "broken"),
+        5,
+    )
+    .await;
 
-    run(&leader, &install_deploy_of("Plain", "\"Theory {\"", "plain-string"), 6).await;
-    run(&leader, &install_deploy_of("Bytes", "\"ff\".hexToBytes()", "not-utf8"), 7).await;
-    assert_eq!(outcomes_at(&leader, "not-utf8").await, vec![refused(REFUSED_SOURCE_NOT_UTF8)]);
+    run(
+        &leader,
+        &install_deploy_of("Plain", "\"Theory {\"", "plain-string"),
+        6,
+    )
+    .await;
+    run(
+        &leader,
+        &install_deploy_of("Bytes", "\"ff\".hexToBytes()", "not-utf8"),
+        7,
+    )
+    .await;
+    assert_eq!(outcomes_at(&leader, "not-utf8").await, vec![refused(
+        REFUSED_SOURCE_NOT_UTF8
+    )]);
     match outcomes_at(&leader, "plain-string").await.as_slice() {
         [Outcome::Refused(reason)] => assert!(reason.starts_with(REFUSED_ELABORATION), "{reason}"),
         other => panic!("expected one refusal, found {other:?}"),
     }
-    assert_eq!(outcomes_at(&leader, "over").await, vec![refused(REFUSED_SOURCE_TOO_LARGE)]);
-    assert_eq!(outcomes_at(&leader, "at").await, vec![Outcome::Accepted(monoid_hash())]);
-    assert_eq!(outcomes_at(&leader, "empty-name").await, vec![refused(REFUSED_NAME_INVALID)]);
-    assert_eq!(outcomes_at(&leader, "long-name").await, vec![refused(REFUSED_NAME_INVALID)]);
+    assert_eq!(outcomes_at(&leader, "over").await, vec![refused(
+        REFUSED_SOURCE_TOO_LARGE
+    )]);
+    assert_eq!(outcomes_at(&leader, "at").await, vec![Outcome::Accepted(
+        monoid_hash()
+    )]);
+    assert_eq!(outcomes_at(&leader, "empty-name").await, vec![refused(
+        REFUSED_NAME_INVALID
+    )]);
+    assert_eq!(outcomes_at(&leader, "long-name").await, vec![refused(
+        REFUSED_NAME_INVALID
+    )]);
     match outcomes_at(&leader, "broken").await.as_slice() {
         [Outcome::Refused(reason)] => assert!(reason.starts_with(REFUSED_ELABORATION), "{reason}"),
         other => panic!("expected one refusal, found {other:?}"),
@@ -293,7 +375,11 @@ async fn play_equals_replay_and_a_second_node_rebuilds_the_image_from_the_stored
         install_deploy("Broken", NOT_A_THEORY, "broken"),
         format!(
             "{} | {}",
-            install_deploy("Raced", &MONOID.replace("Theory Monoid()", "Theory Raced()"), "race"),
+            install_deploy(
+                "Raced",
+                &MONOID.replace("Theory Monoid()", "Theory Raced()"),
+                "race"
+            ),
             install_deploy(
                 "Raced",
                 &MONOID_WITHOUT_UNIT_LAWS.replace("Theory Monoid()", "Theory Raced()"),
@@ -310,19 +396,31 @@ async fn play_equals_replay_and_a_second_node_rebuilds_the_image_from_the_stored
     assert_ne!(played.root, before.root);
 
     follower.reset(&before.root).await.unwrap();
-    assert_eq!(stored(&follower, "Monoid"), None, "the follower starts from the state before");
+    assert_eq!(
+        stored(&follower, "Monoid"),
+        None,
+        "the follower starts from the state before"
+    );
     follower.rig(played.log).await.unwrap();
     for (index, term) in deploys.iter().enumerate() {
         run(&follower, term, index as u8 + 1).await;
     }
-    follower.check_replay_data().await.expect("every recorded event was replayed");
+    follower
+        .check_replay_data()
+        .await
+        .expect("every recorded event was replayed");
 
     assert_eq!(stored(&follower, "Monoid"), Some(leader_monoid.clone()));
     assert_eq!(stored(&follower, "Raced"), Some(leader_raced));
     assert_eq!(stored(&follower, "Broken"), None);
-    assert_eq!(outcomes_at(&follower, "again").await, vec![refused(REFUSED_NAME_BOUND)]);
+    assert_eq!(outcomes_at(&follower, "again").await, vec![refused(
+        REFUSED_NAME_BOUND
+    )]);
     let replayed = follower.create_checkpoint().await;
-    assert_eq!(replayed.root, played.root, "replay reaches the state root of play");
+    assert_eq!(
+        replayed.root, played.root,
+        "replay reaches the state root of play"
+    );
 
     let cache = ParserImageCache::new();
     assert_eq!(cache.builds(), 0);
@@ -335,14 +433,25 @@ async fn play_equals_replay_and_a_second_node_rebuilds_the_image_from_the_stored
     let elaborated = install_theory(&language).expect("Monoid installs");
     assert_eq!(rebuilt.label(), language_tag_label(&language));
     for text in ["1", "(1*1)", "((1*1)*(1*(1*1)))"] {
-        assert_eq!(reflected(&rebuilt, text), reflected(&elaborated, text), "{text}");
+        assert_eq!(
+            reflected(&rebuilt, text),
+            reflected(&elaborated, text),
+            "{text}"
+        );
     }
     cache
         .image_by_name(&cells(&follower), "Monoid")
         .expect("the cache answers")
         .expect("Monoid is bound");
-    assert_eq!(cache.builds(), 1, "the second request is served from the cache");
-    assert!(cache.image_by_name(&cells(&follower), "Broken").unwrap().is_none());
+    assert_eq!(
+        cache.builds(),
+        1,
+        "the second request is served from the cache"
+    );
+    assert!(cache
+        .image_by_name(&cells(&follower), "Broken")
+        .unwrap()
+        .is_none());
 }
 
 fn accepted_record(name: &str, source: &str) -> Vec<Par> {
@@ -357,8 +466,12 @@ fn accepted_record(name: &str, source: &str) -> Vec<Par> {
 }
 
 fn refused_record(name: &str, source: &str) -> Vec<Par> {
-    let reason = theory_install_outcome(name, source.as_bytes()).expect_err("the install is refused");
-    vec![RhoTuple2::create_par((RhoBoolean::create_par(false), RhoString::create_par(reason)))]
+    let reason =
+        theory_install_outcome(name, source.as_bytes()).expect_err("the install is refused");
+    vec![RhoTuple2::create_par((
+        RhoBoolean::create_par(false),
+        RhoString::create_par(reason),
+    ))]
 }
 
 fn agrees(name: &str, source: &str, recorded: &[Par]) -> Result<(), String> {
@@ -367,23 +480,45 @@ fn agrees(name: &str, source: &str, recorded: &[Par]) -> Result<(), String> {
 
 #[test]
 fn an_honest_record_agrees() {
-    assert_eq!(agrees("Monoid", MONOID, &accepted_record("Monoid", MONOID)), Ok(()));
-    assert_eq!(agrees("Broken", NOT_A_THEORY, &refused_record("Broken", NOT_A_THEORY)), Ok(()));
-    assert_eq!(agrees("Other", MONOID, &refused_record("Other", MONOID)), Ok(()));
+    assert_eq!(
+        agrees("Monoid", MONOID, &accepted_record("Monoid", MONOID)),
+        Ok(())
+    );
+    assert_eq!(
+        agrees(
+            "Broken",
+            NOT_A_THEORY,
+            &refused_record("Broken", NOT_A_THEORY)
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        agrees("Other", MONOID, &refused_record("Other", MONOID)),
+        Ok(())
+    );
 }
 
 #[test]
 fn a_valid_language_that_is_not_the_elaboration_of_the_source_is_refused() {
     let other = accepted_record("Monoid", MONOID_WITHOUT_UNIT_LAWS);
-    let Outcome::Accepted(other_hash) = outcome(&other[0]) else { unreachable!() };
+    let Outcome::Accepted(other_hash) = outcome(&other[0]) else {
+        unreachable!()
+    };
     assert_ne!(other_hash, monoid_hash());
     let other_bytes = RhoByteArray::unapply(&other[1]).unwrap();
-    assert_eq!(*blake3::hash(&other_bytes).as_bytes(), other_hash, "the record is self-consistent");
+    assert_eq!(
+        *blake3::hash(&other_bytes).as_bytes(),
+        other_hash,
+        "the record is self-consistent"
+    );
 
     let error = agrees("Monoid", MONOID, &other).expect_err("the record is refused");
     assert!(error.contains("recorded hash"), "{error}");
 
-    let true_hash_other_value = vec![accepted_record("Monoid", MONOID)[0].clone(), other[1].clone()];
+    let true_hash_other_value = vec![
+        accepted_record("Monoid", MONOID)[0].clone(),
+        other[1].clone(),
+    ];
     let error = agrees("Monoid", MONOID, &true_hash_other_value).expect_err("refused");
     assert!(error.contains("not the elaboration"), "{error}");
 }
@@ -434,14 +569,22 @@ fn refusal(source: &str) -> String {
 
 #[test]
 fn a_token_declared_by_a_character_class_is_refused_by_name_and_line() {
-    for declaration in ["token Nat ::= [0-9]+;", "token Scalar ::= [A-Za-z0-9\\u{80}-\\u{10FFFF}];"] {
+    for declaration in [
+        "token Nat ::= [0-9]+;",
+        "token Scalar ::= [A-Za-z0-9\\u{80}-\\u{10FFFF}];",
+    ] {
         let source = theory_with("noadmit Nat = BigInt;", &format!("    {declaration}\n"), "");
         let reason = refusal(&source);
         assert!(
-            reason.starts_with(&format!("{REFUSED_ELABORATION}: {UNSUPPORTED_TOKEN_REGEX} (5:")),
+            reason.starts_with(&format!(
+                "{REFUSED_ELABORATION}: {UNSUPPORTED_TOKEN_REGEX} (5:"
+            )),
             "{reason}"
         );
-        assert!(reason.contains("; ") && reason.contains("[parse]"), "the frontend's own words follow: {reason}");
+        assert!(
+            reason.contains("; ") && reason.contains("[parse]"),
+            "the frontend's own words follow: {reason}"
+        );
     }
 }
 
@@ -450,7 +593,9 @@ fn a_rewrite_with_an_intrinsic_premise_is_refused_by_name_and_line() {
     let rewrites = "  Rewrites {\n    R(x:Elem):\n      if intrinsic is_one(x) => (b:Flag) then\n      (One) ~> (Two);\n  }\n";
     let reason = refusal(&theory_with("noadmit Flag = bool;", "", rewrites));
     assert!(
-        reason.starts_with(&format!("{REFUSED_ELABORATION}: {UNSUPPORTED_INTRINSIC_PREMISE} (10:")),
+        reason.starts_with(&format!(
+            "{REFUSED_ELABORATION}: {UNSUPPORTED_INTRINSIC_PREMISE} (10:"
+        )),
         "{reason}"
     );
     let plain = "  Rewrites {\n    R: (One) ~> (Two);\n  }\n";
@@ -463,7 +608,9 @@ fn an_options_section_is_refused_and_not_skipped() {
     let options = "  Options {\n    Semantics {\n      Limits {\n        max_term_nodes = 16384;\n      }\n    }\n  }\n";
     let reason = refusal(&theory_with("", "", options));
     assert!(
-        reason.starts_with(&format!("{REFUSED_ELABORATION}: {UNSUPPORTED_OPTIONS} (8:3)")),
+        reason.starts_with(&format!(
+            "{REFUSED_ELABORATION}: {UNSUPPORTED_OPTIONS} (8:3)"
+        )),
         "{reason}"
     );
     theory_install_outcome("T", theory_with("", "", "").as_bytes())
@@ -473,7 +620,10 @@ fn an_options_section_is_refused_and_not_skipped() {
 #[test]
 fn another_failure_keeps_the_frontend_diagnostic_alone() {
     let reason = refusal(NOT_A_THEORY);
-    assert!(reason.starts_with(&format!("{REFUSED_ELABORATION}: ")), "{reason}");
+    assert!(
+        reason.starts_with(&format!("{REFUSED_ELABORATION}: ")),
+        "{reason}"
+    );
     assert!(!reason.contains("not supported"), "{reason}");
 }
 
@@ -499,7 +649,12 @@ mod charge {
         )
     }
 
-    async fn evaluate(runtime: &RhoRuntimeImpl, term: &str, seed: u8, limit: i64) -> EvaluateResult {
+    async fn evaluate(
+        runtime: &RhoRuntimeImpl,
+        term: &str,
+        seed: u8,
+        limit: i64,
+    ) -> EvaluateResult {
         runtime
             .evaluate(
                 term,
@@ -513,11 +668,17 @@ mod charge {
 
     async fn cost(runtime: &RhoRuntimeImpl, term: &str, seed: u8) -> i64 {
         let result = evaluate(runtime, term, seed, LIMIT).await;
-        assert!(result.errors.is_empty(), "deploy errors: {:?}", result.errors);
+        assert!(
+            result.errors.is_empty(),
+            "deploy errors: {:?}",
+            result.errors
+        );
         result.cost.value
     }
 
-    fn spent(runtime: &RhoRuntimeImpl) -> i64 { LIMIT - runtime.cost.get().value - runtime.cost.credits() }
+    fn spent(runtime: &RhoRuntimeImpl) -> i64 {
+        LIMIT - runtime.cost.get().value - runtime.cost.credits()
+    }
 
     async fn space_charge_for_the_three_writes(name: &str, theory: &StoredTheory) -> i64 {
         let (runtime, _follower) = leader_and_follower().await;
@@ -535,13 +696,25 @@ mod charge {
             .await
             .unwrap();
         assert!(waiting.is_none());
-        assert!(space.produce(claim, theory_claim_token(name), false).await.unwrap().is_some());
+        assert!(space
+            .produce(claim, theory_claim_token(name), false)
+            .await
+            .unwrap()
+            .is_some());
         space
-            .produce(theory_value_channel(&theory.hash), theory_value_datum(theory), false)
+            .produce(
+                theory_value_channel(&theory.hash),
+                theory_value_datum(theory),
+                false,
+            )
             .await
             .unwrap();
         space
-            .produce(theory_name_channel(name), theory_name_datum(name, &theory.hash), false)
+            .produce(
+                theory_name_channel(name),
+                theory_name_datum(name, &theory.hash),
+                false,
+            )
             .await
             .unwrap();
         spent(&runtime)
@@ -569,11 +742,17 @@ mod charge {
     }
 
     fn accepted(hash: [u8; 32]) -> Par {
-        RhoTuple2::create_par((RhoBoolean::create_par(true), RhoByteArray::create_par(hash.to_vec())))
+        RhoTuple2::create_par((
+            RhoBoolean::create_par(true),
+            RhoByteArray::create_par(hash.to_vec()),
+        ))
     }
 
     fn refusal_answer(reason: &str) -> Par {
-        RhoTuple2::create_par((RhoBoolean::create_par(false), RhoString::create_par(reason.to_string())))
+        RhoTuple2::create_par((
+            RhoBoolean::create_par(false),
+            RhoString::create_par(reason.to_string()),
+        ))
     }
 
     fn parsing_charges(runtime: &RhoRuntimeImpl) -> Vec<i64> {
@@ -597,7 +776,11 @@ mod charge {
         let theory = theory_install_outcome("Monoid", MONOID.as_bytes()).unwrap();
         let term = bare_install("Monoid", MONOID);
         let elaboration = parsing_cost(MONOID).value;
-        assert_eq!(elaboration, MONOID.len() as i64, "one unit for each byte of source");
+        assert_eq!(
+            elaboration,
+            MONOID.len() as i64,
+            "one unit for each byte of source"
+        );
         let (leader, _follower) = leader_and_follower().await;
 
         let (accepted_cost, accepted_parsing) = logged_cost(&leader, &term, 1).await;
@@ -615,13 +798,19 @@ mod charge {
             "accepted={accepted_cost} bound={bound_cost} elaboration={elaboration} writes={writes} \
              answers={answer_accepted},{answer_bound}"
         );
-        assert_eq!(accepted_parsing, vec![parsing_cost(&term).value, elaboration]);
+        assert_eq!(accepted_parsing, vec![
+            parsing_cost(&term).value,
+            elaboration
+        ]);
         assert_eq!(
             bound_parsing,
             vec![parsing_cost(&term).value],
             "an install refused because the name is bound is not charged for elaboration"
         );
-        assert_eq!((elaboration, writes, accepted_cost, bound_cost), (268, 1807, 4117, 2019));
+        assert_eq!(
+            (elaboration, writes, accepted_cost, bound_cost),
+            (268, 1807, 4117, 2019)
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -649,11 +838,17 @@ mod charge {
             elaboration + (answer_mismatch - answer_bound),
             "mismatch={mismatch_cost} bound={bound_cost}"
         );
-        assert_eq!(mismatch_parsing, vec![parsing_cost(&mismatched).value, elaboration]);
+        assert_eq!(mismatch_parsing, vec![
+            parsing_cost(&mismatched).value,
+            elaboration
+        ]);
         assert_eq!(bound_parsing, vec![parsing_cost(&mismatched).value]);
     }
 
-    async fn play_and_replay(term: &str, limit: i64) -> (EvaluateResult, EvaluateResult, bool, bool) {
+    async fn play_and_replay(
+        term: &str,
+        limit: i64,
+    ) -> (EvaluateResult, EvaluateResult, bool, bool) {
         let (mut leader, mut follower) = leader_and_follower().await;
         let before = leader.create_checkpoint().await;
         let played = evaluate(&leader, term, 1, limit).await;
@@ -662,7 +857,10 @@ mod charge {
         follower.reset(&before.root).await.unwrap();
         follower.rig(after.log).await.unwrap();
         let replayed = evaluate(&follower, term, 1, limit).await;
-        follower.check_replay_data().await.expect("every recorded event was replayed");
+        follower
+            .check_replay_data()
+            .await
+            .expect("every recorded event was replayed");
         assert_eq!(stored(&follower, "Monoid").is_some(), bound_on_leader);
         let same_root = follower.create_checkpoint().await.root == after.root;
         (played, replayed, bound_on_leader, same_root)
@@ -698,8 +896,13 @@ mod charge {
             let (runtime, _follower) = leader_and_follower().await;
             evaluate(&runtime, "@\"x\"!(1) | @\"y\"!(2) | @\"z\"!(3)", 9, 20).await
         };
-        assert_eq!(ordinary.errors, vec![InterpreterError::OutOfPhlogistonsError]);
-        assert_eq!(ordinary.cost.value, 20, "an ordinary deploy out of phlo is charged its limit");
+        assert_eq!(ordinary.errors, vec![
+            InterpreterError::OutOfPhlogistonsError
+        ]);
+        assert_eq!(
+            ordinary.cost.value, 20,
+            "an ordinary deploy out of phlo is charged its limit"
+        );
         for result in [&stopped, &played, &replayed] {
             assert_eq!(result.errors, vec![InterpreterError::OutOfPhlogistonsError]);
             assert_eq!(result.cost.value, limit);
@@ -708,10 +911,20 @@ mod charge {
         assert!(same_root, "replay reaches the state root of play");
 
         let (played, replayed, bound, same_root) = play_and_replay(&term, limit + 1).await;
-        assert_eq!(played.errors, vec![InterpreterError::OutOfPhlogistonsError], "the storage is not covered");
+        assert_eq!(
+            played.errors,
+            vec![InterpreterError::OutOfPhlogistonsError],
+            "the storage is not covered"
+        );
         assert_eq!(replayed.errors, played.errors);
-        assert_eq!((played.cost.value, replayed.cost.value), (limit + 1, limit + 1));
-        assert!(!bound && same_root, "an install that runs out while it writes binds nothing");
+        assert_eq!(
+            (played.cost.value, replayed.cost.value),
+            (limit + 1, limit + 1)
+        );
+        assert!(
+            !bound && same_root,
+            "an install that runs out while it writes binds nothing"
+        );
     }
 
     fn charges_without_search(runtime: &RhoRuntimeImpl) -> Vec<(String, i64)> {
@@ -729,9 +942,19 @@ mod charge {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn play_and_replay_make_the_same_charges_for_each_outcome() {
         let other = bare_install("Other", MONOID);
-        let twice = format!("{} | {}", bare_install("Monoid", MONOID), bare_install("Monoid", MONOID));
+        let twice = format!(
+            "{} | {}",
+            bare_install("Monoid", MONOID),
+            bare_install("Monoid", MONOID)
+        );
         let plain = "new x in { x!(1) | for (@v <- x) { @\"o\"!(v) } }".to_string();
-        for term in [bare_install("Monoid", MONOID), other, twice, bare_install("Monoid", NOT_A_THEORY), plain] {
+        for term in [
+            bare_install("Monoid", MONOID),
+            other,
+            twice,
+            bare_install("Monoid", NOT_A_THEORY),
+            plain,
+        ] {
             let (mut leader, mut follower) = leader_and_follower().await;
             let before = leader.create_checkpoint().await;
             leader.cost.clear_log();
@@ -743,17 +966,25 @@ mod charge {
             follower.rig(after.log).await.unwrap();
             follower.cost.clear_log();
             let replayed = evaluate(&follower, &term, 1, LIMIT).await;
-            follower.check_replay_data().await.expect("every recorded event was replayed");
+            follower
+                .check_replay_data()
+                .await
+                .expect("every recorded event was replayed");
 
             assert!(played.errors.is_empty() && replayed.errors.is_empty());
             assert_eq!(charges_without_search(&follower), play_charges, "{term}");
-            assert_eq!(replayed.cost.value, played.cost.value - play_search, "{term}");
+            assert_eq!(
+                replayed.cost.value,
+                played.cost.value - play_search,
+                "{term}"
+            );
             assert_eq!(follower.create_checkpoint().await.root, after.root);
         }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_recorded_name_bound_refusal_of_a_name_unbound_at_the_end_of_the_deploy_fails_replay() {
+    async fn a_recorded_name_bound_refusal_of_a_name_unbound_at_the_end_of_the_deploy_fails_replay()
+    {
         let (mut leader, mut follower) = leader_and_follower().await;
         let before = leader.create_checkpoint().await;
         let term = bare_install("Monoid", MONOID);
@@ -767,7 +998,9 @@ mod charge {
         let replayed = evaluate(&follower, &term, 2, LIMIT).await;
         assert_eq!(replayed.errors.len(), 1, "{:?}", replayed.errors);
         assert!(
-            replayed.errors[0].to_string().contains("refused as bound and is not bound"),
+            replayed.errors[0]
+                .to_string()
+                .contains("refused as bound and is not bound"),
             "{:?}",
             replayed.errors
         );
@@ -825,13 +1058,24 @@ mod charge {
             )
             .await
             .unwrap();
-        space.produce(claim, theory_claim_token("Monoid"), false).await.unwrap();
         space
-            .produce(theory_value_channel(&theory.hash), theory_value_datum(&theory), false)
+            .produce(claim, theory_claim_token("Monoid"), false)
             .await
             .unwrap();
         space
-            .produce(theory_name_channel("Monoid"), theory_name_datum("Monoid", &theory.hash), false)
+            .produce(
+                theory_value_channel(&theory.hash),
+                theory_value_datum(&theory),
+                false,
+            )
+            .await
+            .unwrap();
+        space
+            .produce(
+                theory_name_channel("Monoid"),
+                theory_name_datum("Monoid", &theory.hash),
+                false,
+            )
             .await
             .unwrap();
         let writes = spent(&raw);
@@ -839,8 +1083,14 @@ mod charge {
             - answer_left_in_space(refusal_answer(REFUSED_NAME_BOUND)).await;
 
         assert_eq!(accepted_cost - bound_cost, elaboration + writes + answers);
-        assert_eq!(accepted_parsing, vec![parsing_cost(&term).value, elaboration]);
+        assert_eq!(accepted_parsing, vec![
+            parsing_cost(&term).value,
+            elaboration
+        ]);
         assert_eq!(bound_parsing, vec![parsing_cost(&term).value]);
-        assert_eq!((elaboration, writes, accepted_cost, bound_cost), (268, 1551, 3658, 1816));
+        assert_eq!(
+            (elaboration, writes, accepted_cost, bound_cost),
+            (268, 1551, 3658, 1816)
+        );
     }
 }

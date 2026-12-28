@@ -118,12 +118,15 @@ async fn terms(runtime: &RhoRuntimeImpl) -> Vec<Par> {
         .collect()
 }
 
-
 fn holds(par: &Par, value: &Par) -> bool {
     if par == value {
         return true;
     }
-    match par.exprs.first().and_then(|expr| expr.expr_instance.as_ref()) {
+    match par
+        .exprs
+        .first()
+        .and_then(|expr| expr.expr_instance.as_ref())
+    {
         Some(ExprInstance::EListBody(list)) => list.ps.iter().any(|element| holds(element, value)),
         _ => false,
     }
@@ -140,8 +143,12 @@ async fn a_scalar_written_in_a_term_is_stored_as_the_value_rholang_makes_of_it()
             }
             kinds += 1;
             let theory = format!("Written{sort}");
-            let installed =
-                run(&runtime, &install_deploy(&theory, &grounds(sort, carrier)), seed).await;
+            let installed = run(
+                &runtime,
+                &install_deploy(&theory, &grounds(sort, carrier)),
+                seed,
+            )
+            .await;
             seed += 1;
             assert!(installed.is_empty(), "{sort}: {installed:?}");
             let written = run(&runtime, &format!("@\"written {sort}\"!({right})"), seed).await;
@@ -167,12 +174,15 @@ async fn a_scalar_written_in_a_term_is_stored_as_the_value_rholang_makes_of_it()
                 panic!("{sort}: one term is stored, got {}", built.len());
             };
             let label = label_of(built).expect("the term carries its theory");
-            let expected = node(
-                &label,
-                "Pair",
-                vec![node(&label, "C", vec![value.clone()]), node(&label, "Off", Vec::new())],
+            let expected = node(&label, "Pair", vec![
+                node(&label, "C", vec![value.clone()]),
+                node(&label, "Off", Vec::new()),
+            ]);
+            assert_eq!(
+                built.encode_to_vec(),
+                expected.encode_to_vec(),
+                "{sort}: closed term"
             );
-            assert_eq!(built.encode_to_vec(), expected.encode_to_vec(), "{sort}: closed term");
             assert!(is_ground_child(&label, built), "{sort}: stored ground");
 
             let errors = run(
@@ -187,7 +197,11 @@ async fn a_scalar_written_in_a_term_is_stored_as_the_value_rholang_makes_of_it()
             .await;
             seed += 1;
             assert!(errors.is_empty(), "{sort}: {errors:?}");
-            assert_eq!(sent_on(&runtime, &format!("hit {sort}")).await.len(), 1, "{sort}: the pattern matches the value");
+            assert_eq!(
+                sent_on(&runtime, &format!("hit {sort}")).await.len(),
+                1,
+                "{sort}: the pattern matches the value"
+            );
 
             let errors = run(
                 &runtime,
@@ -201,7 +215,10 @@ async fn a_scalar_written_in_a_term_is_stored_as_the_value_rholang_makes_of_it()
             .await;
             seed += 1;
             assert!(errors.is_empty(), "{sort}: {errors:?}");
-            assert!(sent_on(&runtime, &format!("miss {sort}")).await.is_empty(), "{sort}: another term does not match");
+            assert!(
+                sent_on(&runtime, &format!("miss {sort}")).await.is_empty(),
+                "{sort}: another term does not match"
+            );
 
             let errors = run(
                 &runtime,
@@ -211,7 +228,10 @@ async fn a_scalar_written_in_a_term_is_stored_as_the_value_rholang_makes_of_it()
             .await;
             seed += 1;
             assert_eq!(errors.len(), 1, "{sort} written as {wrong}: {errors:?}");
-            assert!(errors[0].contains("does not parse"), "{sort} written as {wrong} ({found}): {errors:?}");
+            assert!(
+                errors[0].contains("does not parse"),
+                "{sort} written as {wrong} ({found}): {errors:?}"
+            );
 
             let before = terms(&runtime).await;
             let errors = run(
@@ -225,7 +245,10 @@ async fn a_scalar_written_in_a_term_is_stored_as_the_value_rholang_makes_of_it()
             let after = terms(&runtime).await;
             let built: Vec<&Par> = after.iter().filter(|par| !before.contains(par)).collect();
             let [built] = built.as_slice() else {
-                panic!("{sort} under a binder: one term is stored, got {}", built.len());
+                panic!(
+                    "{sort} under a binder: one term is stored, got {}",
+                    built.len()
+                );
             };
             assert!(
                 holds(built, &node(&label, "C", vec![value.clone()])),

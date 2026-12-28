@@ -91,7 +91,11 @@ async fn run(runtime: &RhoRuntimeImpl, term: &str) -> (Vec<String>, i64) {
         .await
         .expect("the deploy evaluates");
     (
-        result.errors.iter().map(|error| format!("{error:?}")).collect(),
+        result
+            .errors
+            .iter()
+            .map(|error| format!("{error:?}"))
+            .collect(),
         result.cost.value,
     )
 }
@@ -102,7 +106,6 @@ async fn fired(runtime: &RhoRuntimeImpl) -> usize {
         .await
         .len()
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Arrival {
@@ -304,7 +307,11 @@ async fn replay(term: String, log: Vec<Event>) -> Replayed {
     .await;
     let (errors, cost) = match result {
         Ok(result) => (
-            result.errors.iter().map(|error| format!("{error:?}")).collect(),
+            result
+                .errors
+                .iter()
+                .map(|error| format!("{error:?}"))
+                .collect(),
             result.cost.value,
         ),
         Err(error) => (vec![format!("{error:?}")], -1),
@@ -328,8 +335,7 @@ async fn replay(term: String, log: Vec<Event>) -> Replayed {
     }
 }
 
-const ONE_DATUM: &str =
-    r#"new ch in { ch!(5) | for (@r <- ch where r > 2) { @"fired"!(r) } }"#;
+const ONE_DATUM: &str = r#"new ch in { ch!(5) | for (@r <- ch where r > 2) { @"fired"!(r) } }"#;
 const TWO_DATA: &str =
     r#"new ch in { ch!(1) | ch!(5) | for (@r <- ch where r > 2) { @"fired"!(r) } }"#;
 
@@ -350,8 +356,15 @@ fn agrees(played: &Played, replayed: &Replayed, context: &str) {
 fn replays_under_every_arrival(term: &str, played: &Played, name: &str) {
     let mut first: Option<Replayed> = None;
     for under in [Arrival::SendFirst, Arrival::ReceiveFirst] {
-        let replayed = on(&scheduler(under), replay(term.to_string(), played.log.clone()));
-        agrees(played, &replayed, &format!("{name} replayed under {under:?}"));
+        let replayed = on(
+            &scheduler(under),
+            replay(term.to_string(), played.log.clone()),
+        );
+        agrees(
+            played,
+            &replayed,
+            &format!("{name} replayed under {under:?}"),
+        );
         match &first {
             Some(first) => assert_eq!(&replayed, first, "{name} under {under:?}"),
             None => first = Some(replayed),
@@ -360,8 +373,16 @@ fn replays_under_every_arrival(term: &str, played: &Played, name: &str) {
     let eight = scheduler(Arrival::EightThreads);
     for round in 0..200 {
         let replayed = on(&eight, replay(term.to_string(), played.log.clone()));
-        agrees(played, &replayed, &format!("{name} at 8 threads, round {round}"));
-        assert_eq!(Some(&replayed), first.as_ref(), "{name} at 8 threads, round {round}");
+        agrees(
+            played,
+            &replayed,
+            &format!("{name} at 8 threads, round {round}"),
+        );
+        assert_eq!(
+            Some(&replayed),
+            first.as_ref(),
+            "{name} at 8 threads, round {round}"
+        );
     }
 }
 
@@ -376,18 +397,27 @@ fn the_two_arrival_orders_put_the_record_on_different_events_and_change_nothing_
         sorted(shown(&without_records(&a.log))),
         sorted(shown(&without_records(&b.log)))
     );
-    assert_ne!(shown(&without_records(&a.log)), shown(&without_records(&b.log)));
+    assert_ne!(
+        shown(&without_records(&a.log)),
+        shown(&without_records(&b.log))
+    );
     assert_eq!(
         shown(&without_records(&a.log))[2..],
         shown(&without_records(&b.log))[2..]
     );
-    assert_eq!((a.root, a.fired, a.cost, &a.ledger), (b.root, b.fired, b.cost, &b.ledger));
+    assert_eq!(
+        (a.root, a.fired, a.cost, &a.ledger),
+        (b.root, b.fired, b.cost, &b.ledger)
+    );
     assert_eq!((a.fired, a.cost), (1, 719));
 }
 
 #[test]
 fn replay_accepts_either_log_under_either_arrival_order_and_at_eight_threads() {
-    for (arrival, name) in [(Arrival::SendFirst, "log A"), (Arrival::ReceiveFirst, "log B")] {
+    for (arrival, name) in [
+        (Arrival::SendFirst, "log A"),
+        (Arrival::ReceiveFirst, "log B"),
+    ] {
         let played = forced(ONE_DATUM, arrival);
         replays_under_every_arrival(ONE_DATUM, &played, name);
     }
@@ -398,19 +428,28 @@ fn with_a_datum_that_fails_the_arrival_order_also_changes_the_cost_of_play() {
     let a = forced(TWO_DATA, Arrival::SendFirst);
     let b = forced(TWO_DATA, Arrival::ReceiveFirst);
     assert_eq!(carriers(&a.log), ["receive [(28, false)]"]);
-    assert_eq!(carriers(&b.log), ["send [(14, false)]", "send [(14, false)]"]);
+    assert_eq!(carriers(&b.log), [
+        "send [(14, false)]",
+        "send [(14, false)]"
+    ]);
     assert_eq!(
         sorted(shown(&without_records(&a.log))),
         sorted(shown(&without_records(&b.log)))
     );
-    assert_eq!((a.root, a.fired, &a.ledger.comms), (b.root, b.fired, &b.ledger.comms));
+    assert_eq!(
+        (a.root, a.fired, &a.ledger.comms),
+        (b.root, b.fired, &b.ledger.comms)
+    );
     assert_eq!((a.cost, b.cost), (929, 953));
     assert_eq!((a.ledger.work, b.ledger.work), (957, 981));
 }
 
 #[test]
 fn replay_accepts_either_log_of_the_failing_datum_under_either_arrival_order() {
-    for (arrival, name) in [(Arrival::SendFirst, "log A"), (Arrival::ReceiveFirst, "log B")] {
+    for (arrival, name) in [
+        (Arrival::SendFirst, "log A"),
+        (Arrival::ReceiveFirst, "log B"),
+    ] {
         let played = forced(TWO_DATA, arrival);
         replays_under_every_arrival(TWO_DATA, &played, name);
     }
@@ -427,16 +466,30 @@ fn every_log_that_eight_threads_play_replays_to_its_own_play() {
             seen.entry(key).or_insert((played, 0)).1 += 1;
         }
         for ((carriers, _), (played, times)) in &seen {
-            println!("SEEN {term} | {carriers:?} | {times} of 200 | cost {} work {} fired {}", played.cost, played.ledger.work, played.fired);
-            for under in [Arrival::SendFirst, Arrival::ReceiveFirst, Arrival::EightThreads] {
+            println!(
+                "SEEN {term} | {carriers:?} | {times} of 200 | cost {} work {} fired {}",
+                played.cost, played.ledger.work, played.fired
+            );
+            for under in [
+                Arrival::SendFirst,
+                Arrival::ReceiveFirst,
+                Arrival::EightThreads,
+            ] {
                 let scheduler = scheduler(under);
                 for round in 0..20 {
                     let replayed = on(&scheduler, replay(term.to_string(), played.log.clone()));
-                    agrees(played, &replayed, &format!("{carriers:?} under {under:?}, round {round}"));
+                    agrees(
+                        played,
+                        &replayed,
+                        &format!("{carriers:?} under {under:?}, round {round}"),
+                    );
                 }
             }
         }
-        let roots: Vec<_> = seen.values().map(|(played, _)| played.root.clone()).collect();
+        let roots: Vec<_> = seen
+            .values()
+            .map(|(played, _)| played.root.clone())
+            .collect();
         assert!(roots.windows(2).all(|pair| pair[0] == pair[1]), "{term}");
     }
 }
@@ -444,7 +497,9 @@ fn every_log_that_eight_threads_play_replays_to_its_own_play() {
 const TWO_DATA_NO_GUARD: &str =
     r#"new ch in { ch!(1) | ch!(5) | for (@r <- ch) { @"fired"!(r) } }"#;
 
-fn differing(a: &Played, b: &Played) -> Vec<(String, (usize, i64), (usize, i64))> {
+type ChargeDifference = (String, (usize, i64), (usize, i64));
+
+fn differing(a: &Played, b: &Played) -> Vec<ChargeDifference> {
     let names: std::collections::BTreeSet<&String> =
         a.charges.keys().chain(b.charges.keys()).collect();
     names
@@ -462,28 +517,31 @@ fn the_cost_of_play_differs_by_arrival_order_in_the_search_entries_alone() {
     let a = forced(TWO_DATA, Arrival::SendFirst);
     let b = forced(TWO_DATA, Arrival::ReceiveFirst);
     assert_eq!((a.cost, b.cost), (929, 953));
-    assert_eq!(
-        differing(&a, &b),
-        [("search".to_string(), (1, 54), (3, 78))]
-    );
+    assert_eq!(differing(&a, &b), [(
+        "search".to_string(),
+        (1, 54),
+        (3, 78)
+    )]);
 
     let a = forced(TWO_DATA_NO_GUARD, Arrival::SendFirst);
     let b = forced(TWO_DATA_NO_GUARD, Arrival::ReceiveFirst);
     assert_eq!((a.cost, b.cost), (855, 846));
-    assert_eq!(
-        differing(&a, &b),
-        [("search".to_string(), (1, 19), (2, 10))]
-    );
+    assert_eq!(differing(&a, &b), [(
+        "search".to_string(),
+        (1, 19),
+        (2, 10)
+    )]);
     assert_eq!(carriers(&a.log), Vec::<String>::new());
     assert_eq!(carriers(&b.log), Vec::<String>::new());
 
     let a = forced(ONE_DATUM, Arrival::SendFirst);
     let b = forced(ONE_DATUM, Arrival::ReceiveFirst);
     assert_eq!((a.cost, b.cost), (719, 719));
-    assert_eq!(
-        differing(&a, &b),
-        [("search".to_string(), (1, 24), (2, 24))]
-    );
+    assert_eq!(differing(&a, &b), [(
+        "search".to_string(),
+        (1, 24),
+        (2, 24)
+    )]);
 }
 
 const JOIN: &str = r#"new a, b in {
@@ -501,7 +559,10 @@ const TWO_RECEIVES: &str = r#"new ch in {
 }"#;
 
 fn replays_in_every_way(term: &str) -> Vec<(Vec<String>, usize, i64)> {
-    for (arrival, name) in [(Arrival::SendFirst, "sends first"), (Arrival::ReceiveFirst, "last spawned first")] {
+    for (arrival, name) in [
+        (Arrival::SendFirst, "sends first"),
+        (Arrival::ReceiveFirst, "last spawned first"),
+    ] {
         let played = forced(term, arrival);
         replays_under_every_arrival(term, &played, name);
     }
@@ -515,11 +576,19 @@ fn replays_in_every_way(term: &str) -> Vec<(Vec<String>, usize, i64)> {
     let mut kinds: BTreeMap<(Vec<String>, i64), usize> = BTreeMap::new();
     for ((carriers, _), (played, times)) in &seen {
         *kinds.entry((carriers.clone(), played.cost)).or_default() += times;
-        for under in [Arrival::SendFirst, Arrival::ReceiveFirst, Arrival::EightThreads] {
+        for under in [
+            Arrival::SendFirst,
+            Arrival::ReceiveFirst,
+            Arrival::EightThreads,
+        ] {
             let scheduler = scheduler(under);
             for round in 0..3 {
                 let replayed = on(&scheduler, replay(term.to_string(), played.log.clone()));
-                agrees(played, &replayed, &format!("{carriers:?} under {under:?}, round {round}"));
+                agrees(
+                    played,
+                    &replayed,
+                    &format!("{carriers:?} under {under:?}, round {round}"),
+                );
             }
         }
     }
@@ -573,12 +642,14 @@ fn with_phlo(log: &[Event], phlo: i64) -> Vec<Event> {
     let mut log = log.to_vec();
     for event in &mut log {
         match event {
-            Event::IoEvent(IOEvent::Produce(produce)) => {
-                produce.guard_charges.iter_mut().for_each(|charge| charge.phlo = phlo)
-            }
-            Event::IoEvent(IOEvent::Consume(consume)) => {
-                consume.guard_charges.iter_mut().for_each(|charge| charge.phlo = phlo)
-            }
+            Event::IoEvent(IOEvent::Produce(produce)) => produce
+                .guard_charges
+                .iter_mut()
+                .for_each(|charge| charge.phlo = phlo),
+            Event::IoEvent(IOEvent::Consume(consume)) => consume
+                .guard_charges
+                .iter_mut()
+                .for_each(|charge| charge.phlo = phlo),
             Event::Comm(_) => {}
         }
     }
@@ -598,14 +669,20 @@ fn replay_refuses_a_log_whose_record_is_moved_changed_or_removed() {
         ("removed", without_records(&a.log)),
     ] {
         for under in [Arrival::SendFirst, Arrival::ReceiveFirst] {
-            let replayed = on(&scheduler(under), replay(ONE_DATUM.to_string(), log.clone()));
+            let replayed = on(
+                &scheduler(under),
+                replay(ONE_DATUM.to_string(), log.clone()),
+            );
             assert_eq!(replayed.errors.len(), 1, "{name} under {under:?}");
             assert!(
                 replayed.errors[0].contains("SearchMismatch"),
                 "{name} under {under:?}: {:?}",
                 replayed.errors
             );
-            println!("REFUSED {name} under {under:?}: {}", &replayed.errors[0][..replayed.errors[0].len().min(230)]);
+            println!(
+                "REFUSED {name} under {under:?}: {}",
+                &replayed.errors[0][..replayed.errors[0].len().min(230)]
+            );
         }
     }
 }

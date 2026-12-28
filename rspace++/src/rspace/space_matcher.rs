@@ -158,11 +158,11 @@ where
         }
     }
 
-fn heeds_starved_mark(&self) -> bool { true }
+    fn heeds_starved_mark(&self) -> bool { true }
 
     fn send_must_be_used(&self) -> bool { true }
 
-        fn extract_first_match(
+    fn extract_first_match(
         &self,
         matcher: &Box<dyn Match<P, A, K>>,
         channels: Vec<C>,

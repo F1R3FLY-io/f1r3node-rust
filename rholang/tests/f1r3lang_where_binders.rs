@@ -1,5 +1,7 @@
 #![cfg(feature = "f1r3lang-ddl")]
 
+use std::sync::Arc;
+
 use rholang::rust::interpreter::f1r3lang_ddl::{
     theory_install_outcome, InstalledTheory, ParserImageCache,
 };
@@ -8,7 +10,6 @@ use rholang::rust::interpreter::f1r3lang_oslf::{
     SurfacePiece, SurfaceTemplate, TheoryLogic, WhereTheory,
 };
 use rholang::rust::interpreter::f1r3lang_theory_store::StoredTheory;
-use std::sync::Arc;
 
 const UNDECLARED_SYSTEM_F: &str =
     include_str!("f1r3lang_parse_bound/juxtaposition_system_f.theory");
@@ -52,9 +53,7 @@ fn template(theory: &str, sort: &str, pieces: Vec<SurfacePiece>) -> SurfaceCondi
     })
 }
 
-fn text(text: &str) -> SurfacePiece {
-    SurfacePiece::Text(text.to_string())
-}
+fn text(text: &str) -> SurfacePiece { SurfacePiece::Text(text.to_string()) }
 
 impl Theory {
     fn lower(
@@ -115,13 +114,9 @@ fn a_condition_that_captures_a_variable_of_such_a_sort_is_refused_the_same_way()
     let system_f = theory("SystemF", &system_f());
     let on_a_type = |pieces| system_f.lower(&[("u", "Type"), ("t", "Term")], "u", pieces);
     assert_eq!(
-        on_a_type(template(
-            "SystemF",
-            "Type",
-            vec![SurfacePiece::Value {
-                name: "t".to_string()
-            }]
-        )),
+        on_a_type(template("SystemF", "Type", vec![SurfacePiece::Value {
+            name: "t".to_string()
+        }])),
         Err((AT, REFUSAL.to_string()))
     );
     assert_eq!(
@@ -166,25 +161,19 @@ fn the_rule_reads_reachability_from_the_grammar() {
 fn regex_and_monoid_conditions_are_lowered_as_before() {
     let regex = theory("RegexNullable", REGEX);
     assert_eq!(
-        regex.lower(
-            &[("c", "Pattern")],
-            "c",
-            SurfaceCondition::Modality {
-                context: Some(SurfaceTemplate {
-                    theory: "RegexNullable".to_string(),
-                    sort: "Computation".to_string(),
-                    pieces: vec![text("nEval("), SurfacePiece::ContextHole, text(",nNil)")],
-                    span: AT,
-                }),
-                threshold: None,
-                body: Box::new(template(
-                    "RegexNullable",
-                    "Computation",
-                    vec![text("nReturn(yes,nNil)")]
-                )),
+        regex.lower(&[("c", "Pattern")], "c", SurfaceCondition::Modality {
+            context: Some(SurfaceTemplate {
+                theory: "RegexNullable".to_string(),
+                sort: "Computation".to_string(),
+                pieces: vec![text("nEval("), SurfacePiece::ContextHole, text(",nNil)")],
                 span: AT,
-            }
-        ),
+            }),
+            threshold: None,
+            body: Box::new(template("RegexNullable", "Computation", vec![text(
+                "nReturn(yes,nNil)"
+            )])),
+            span: AT,
+        }),
         Ok(())
     );
     let monoid = theory("Monoid", MONOID);
@@ -200,11 +189,12 @@ fn regex_and_monoid_conditions_are_lowered_as_before() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn through_a_deploy_it_is_a_compile_error_and_is_charged() {
+    use std::collections::HashMap;
+
     use crypto::rust::hash::blake2b512_random::Blake2b512Random;
     use rholang::rust::interpreter::accounting::costs::Cost;
     use rholang::rust::interpreter::rho_runtime::RhoRuntime;
     use rholang::rust::interpreter::test_utils::resources::with_runtime;
-    use std::collections::HashMap;
 
     let hex: String = system_f()
         .bytes()

@@ -54,7 +54,6 @@ async fn ran(runtime: &RhoRuntimeImpl, source: &str, channel: &str, seed: u8) ->
     }
 }
 
-
 const NAN: &str = "0.0f64 / 0.0f64";
 const MAX: &str = "9223372036854775807";
 
@@ -94,7 +93,11 @@ fn rows() -> Vec<(String, String)> {
     let guards: Vec<(&str, String, &str)> = vec![
         ("Int order", "1, 2, 0".to_string(), "a < b"),
         ("Float64 order", "1.5f64, 2.5f64, 0".to_string(), "a < b"),
-        ("Float64 order under not", "1.5f64, 2.5f64, 0".to_string(), "not (a > b)"),
+        (
+            "Float64 order under not",
+            "1.5f64, 2.5f64, 0".to_string(),
+            "not (a > b)",
+        ),
         ("Float32 order", "1.5f32, 2.5f32, 0".to_string(), "a < b"),
         ("BigInt order", "1n, 2n, 0".to_string(), "a < b"),
         ("String order", "\"a\", \"b\", 0".to_string(), "a < b"),
@@ -103,33 +106,109 @@ fn rows() -> Vec<(String, String)> {
         ("Int32 plus", "1i32, 2i32, 3i32".to_string(), "(a + b) == r"),
         ("UInt8 plus", "1u8, 2u8, 3u8".to_string(), "(a + b) == r"),
         ("BigInt times", "2n, 3n, 6n".to_string(), "(a * b) == r"),
-        ("Float64 plus", "1.5f64, 2.5f64, 4.0f64".to_string(), "(a + b) == r"),
-        ("list concatenation", "[1], [2], [1, 2]".to_string(), "(a ++ b) == r"),
-        ("string concatenation", "\"a\", \"b\", \"ab\"".to_string(), "(a ++ b) == r"),
+        (
+            "Float64 plus",
+            "1.5f64, 2.5f64, 4.0f64".to_string(),
+            "(a + b) == r",
+        ),
+        (
+            "list concatenation",
+            "[1], [2], [1, 2]".to_string(),
+            "(a ++ b) == r",
+        ),
+        (
+            "string concatenation",
+            "\"a\", \"b\", \"ab\"".to_string(),
+            "(a ++ b) == r",
+        ),
         ("Int minus", "3, 0, -3".to_string(), "(-a) == r"),
         ("Int32 minus", "3i32, 0, -3i32".to_string(), "(-a) == r"),
-        ("Float64 minus", "1.5f64, 0, -1.5f64".to_string(), "(-a) == r"),
+        (
+            "Float64 minus",
+            "1.5f64, 0, -1.5f64".to_string(),
+            "(-a) == r",
+        ),
         ("NaN equal", nan.clone(), "a == a"),
         ("NaN not equal", nan.clone(), "a != a"),
         ("NaN order under not", nan.clone(), "not (a < b)"),
         ("Int overflow", over.clone(), "(a + b) < 0"),
         ("Int overflow under not", over.clone(), "not ((a + b) > 0)"),
-        ("variable in a list", "1, 2, 0".to_string(), "[a, b] == [1, 2]"),
+        (
+            "variable in a list",
+            "1, 2, 0".to_string(),
+            "[a, b] == [1, 2]",
+        ),
         ("mixed kinds", "1, 2i32, 0".to_string(), "a < b"),
-        ("mixed kinds under not", "1, 2i32, 0".to_string(), "not (a < b)"),
-        ("set plus element", "Set(1, 2), 3, Set(1, 2, 3)".to_string(), "(a + b) == r"),
-        ("set plus element, false", "Set(1, 2), 4, Set(1, 2, 3)".to_string(), "(a + b) == r"),
-        ("set minus element", "Set(1, 2), 2, Set(1)".to_string(), "(a - b) == r"),
-        ("set minus element, false", "Set(1, 2), 1, Set(1)".to_string(), "(a - b) == r"),
-        ("map minus key", "{1: 2, 3: 4}, 3, {1: 2}".to_string(), "(a - b) == r"),
-        ("map minus key, false", "{1: 2, 3: 4}, 1, {1: 2}".to_string(), "(a - b) == r"),
-        ("set union", "Set(1), Set(2), Set(1, 2)".to_string(), "(a ++ b) == r"),
-        ("set union, false", "Set(1), Set(3), Set(1, 2)".to_string(), "(a ++ b) == r"),
-        ("map union", "{1: 2}, {3: 4}, {1: 2, 3: 4}".to_string(), "(a ++ b) == r"),
-        ("map union, false", "{1: 2}, {3: 5}, {1: 2, 3: 4}".to_string(), "(a ++ b) == r"),
-        ("set difference", "Set(1, 2, 3), Set(2), Set(1, 3)".to_string(), "(a -- b) == r"),
-        ("set difference, false", "Set(1, 2, 3), Set(1), Set(1, 3)".to_string(), "(a -- b) == r"),
-        ("difference of a list", "[1], Set(1), Set()".to_string(), "(a -- b) == r"),
+        (
+            "mixed kinds under not",
+            "1, 2i32, 0".to_string(),
+            "not (a < b)",
+        ),
+        (
+            "set plus element",
+            "Set(1, 2), 3, Set(1, 2, 3)".to_string(),
+            "(a + b) == r",
+        ),
+        (
+            "set plus element, false",
+            "Set(1, 2), 4, Set(1, 2, 3)".to_string(),
+            "(a + b) == r",
+        ),
+        (
+            "set minus element",
+            "Set(1, 2), 2, Set(1)".to_string(),
+            "(a - b) == r",
+        ),
+        (
+            "set minus element, false",
+            "Set(1, 2), 1, Set(1)".to_string(),
+            "(a - b) == r",
+        ),
+        (
+            "map minus key",
+            "{1: 2, 3: 4}, 3, {1: 2}".to_string(),
+            "(a - b) == r",
+        ),
+        (
+            "map minus key, false",
+            "{1: 2, 3: 4}, 1, {1: 2}".to_string(),
+            "(a - b) == r",
+        ),
+        (
+            "set union",
+            "Set(1), Set(2), Set(1, 2)".to_string(),
+            "(a ++ b) == r",
+        ),
+        (
+            "set union, false",
+            "Set(1), Set(3), Set(1, 2)".to_string(),
+            "(a ++ b) == r",
+        ),
+        (
+            "map union",
+            "{1: 2}, {3: 4}, {1: 2, 3: 4}".to_string(),
+            "(a ++ b) == r",
+        ),
+        (
+            "map union, false",
+            "{1: 2}, {3: 5}, {1: 2, 3: 4}".to_string(),
+            "(a ++ b) == r",
+        ),
+        (
+            "set difference",
+            "Set(1, 2, 3), Set(2), Set(1, 3)".to_string(),
+            "(a -- b) == r",
+        ),
+        (
+            "set difference, false",
+            "Set(1, 2, 3), Set(1), Set(1, 3)".to_string(),
+            "(a -- b) == r",
+        ),
+        (
+            "difference of a list",
+            "[1], Set(1), Set()".to_string(),
+            "(a -- b) == r",
+        ),
         (
             "interpolation",
             "\"hi ${n}\", {\"n\": \"x\"}, \"hi x\"".to_string(),
@@ -140,14 +219,38 @@ fn rows() -> Vec<(String, String)> {
             "\"hi ${n}\", {\"n\": \"y\"}, \"hi x\"".to_string(),
             "(a %% b) == r",
         ),
-        ("interpolation of a list", "\"hi\", [1], \"hi\"".to_string(), "(a %% b) == r"),
+        (
+            "interpolation of a list",
+            "\"hi\", [1], \"hi\"".to_string(),
+            "(a %% b) == r",
+        ),
         ("matches a wildcard", "1, 2, 0".to_string(), "a matches _"),
         ("matches a ground", "5, 2, 0".to_string(), "a matches 5"),
-        ("matches a ground, false", "@0!(1), 2, 0".to_string(), "a matches 5"),
-        ("matches a shape", "[1, 2], 2, 0".to_string(), "a matches [_, _]"),
-        ("matches a shape, false", "[1, 2, 3], 2, 0".to_string(), "a matches [_, _]"),
-        ("matches under not", "[1, 2, 3], 2, 0".to_string(), "not (a matches [_, _])"),
-        ("matches and a comparison", "[1, 2], 2, 0".to_string(), "a matches [_, _] and b > 1"),
+        (
+            "matches a ground, false",
+            "@0!(1), 2, 0".to_string(),
+            "a matches 5",
+        ),
+        (
+            "matches a shape",
+            "[1, 2], 2, 0".to_string(),
+            "a matches [_, _]",
+        ),
+        (
+            "matches a shape, false",
+            "[1, 2, 3], 2, 0".to_string(),
+            "a matches [_, _]",
+        ),
+        (
+            "matches under not",
+            "[1, 2, 3], 2, 0".to_string(),
+            "not (a matches [_, _])",
+        ),
+        (
+            "matches and a comparison",
+            "[1, 2], 2, 0".to_string(),
+            "a matches [_, _] and b > 1",
+        ),
     ];
     for (name, values, guard) in &guards {
         rows.push((format!("receive: {name}: {guard}"), received(values, guard)));

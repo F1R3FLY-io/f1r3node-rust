@@ -5,22 +5,22 @@ use models::rust::par_set_type_mapper::ParSetTypeMapper;
 use models::rust::utils::union;
 
 use super::accounting::costs::{
-    bigint_division_cost, bigint_modulo_cost, bigint_multiplication_cost, bigint_negation_cost,
-    bigint_subtraction_cost, bigint_sum_cost, bigrat_division_cost, bigrat_multiplication_cost,
-    bigrat_negation_cost, bigrat_subtraction_cost, bigrat_sum_cost, byte_array_append_cost, division_cost, list_append_cost, modulo_cost,
-    multiplication_cost, string_append_cost, subtraction_cost, sum_cost, Cost,
+    add_cost, bigint_division_cost, bigint_modulo_cost, bigint_multiplication_cost,
+    bigint_negation_cost, bigint_subtraction_cost, bigint_sum_cost, bigrat_division_cost,
+    bigrat_multiplication_cost, bigrat_negation_cost, bigrat_subtraction_cost, bigrat_sum_cost,
+    byte_array_append_cost, diff_cost, division_cost, interpolate_cost, list_append_cost,
+    match_steps_cost, modulo_cost, multiplication_cost, op_call_cost, remove_cost,
+    string_append_cost, subtraction_cost, sum_cost, union_cost, Cost,
 };
-use super::accounting::costs::{
-    add_cost, diff_cost, interpolate_cost, match_steps_cost, op_call_cost, remove_cost, union_cost,
-};
-use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
 use super::errors::InterpreterError;
+use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
 use super::reduce::{
     add_big_rationals, add_twos_complement, divide_big_rationals, divide_fixed_points,
-    divide_twos_complement, eval_sized_int_op, get_type, is_sized_int_pair, is_zero_twos_complement,
-    make_bigint_expr, make_bigrat_expr, make_fixedpoint_expr, modulo_twos_complement,
-    multiply_big_rationals, multiply_fixed_points, multiply_twos_complement,
-    negate_twos_complement, subtract_big_rationals, subtract_twos_complement, SizedIntOp,
+    divide_twos_complement, eval_sized_int_op, get_type, is_sized_int_pair,
+    is_zero_twos_complement, make_bigint_expr, make_bigrat_expr, make_fixedpoint_expr,
+    modulo_twos_complement, multiply_big_rationals, multiply_fixed_points,
+    multiply_twos_complement, negate_twos_complement, subtract_big_rationals,
+    subtract_twos_complement, SizedIntOp,
 };
 use super::rho_type::{bigint_to_bytes, bytes_to_bigint};
 
@@ -66,9 +66,21 @@ pub fn by_method(operator: Operator, left: &ExprInstance, right: &ExprInstance) 
     matches!(
         (operator, left, right),
         (Operator::Plus, ExprInstance::ESetBody(_), _)
-            | (Operator::Minus, ExprInstance::EMapBody(_) | ExprInstance::ESetBody(_), _)
-            | (Operator::PlusPlus, ExprInstance::EMapBody(_), ExprInstance::EMapBody(_))
-            | (Operator::PlusPlus, ExprInstance::ESetBody(_), ExprInstance::ESetBody(_))
+            | (
+                Operator::Minus,
+                ExprInstance::EMapBody(_) | ExprInstance::ESetBody(_),
+                _
+            )
+            | (
+                Operator::PlusPlus,
+                ExprInstance::EMapBody(_),
+                ExprInstance::EMapBody(_)
+            )
+            | (
+                Operator::PlusPlus,
+                ExprInstance::ESetBody(_),
+                ExprInstance::ESetBody(_)
+            )
     )
 }
 
@@ -78,7 +90,9 @@ pub fn operate<F>(
     right: ExprInstance,
     charge: F,
 ) -> Result<Operated, InterpreterError>
-where F: FnMut(Cost) -> Result<(), InterpreterError> {
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
     if by_method(operator, &left, &right) {
         return Ok(Operated::ByMethod(left, right));
     }
@@ -98,9 +112,7 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
     match value {
         ExprInstance::GInt(i) => {
             let result = i.checked_neg().ok_or_else(|| {
-                InterpreterError::ReduceError(
-                    "Arithmetic overflow in negation".to_string(),
-                )
+                InterpreterError::ReduceError("Arithmetic overflow in negation".to_string())
             })?;
             Ok(Expr {
                 expr_instance: Some(ExprInstance::GInt(result)),
@@ -108,9 +120,7 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
         }
         ExprInstance::GInt32(i) => {
             let result = i.checked_neg().ok_or_else(|| {
-                InterpreterError::ReduceError(
-                    "Arithmetic overflow in negation".to_string(),
-                )
+                InterpreterError::ReduceError("Arithmetic overflow in negation".to_string())
             })?;
             Ok(Expr {
                 expr_instance: Some(ExprInstance::GInt32(result)),
@@ -169,12 +179,18 @@ pub fn wraps(operator: Operator, left: &ExprInstance, right: &ExprInstance) -> b
         exact < least || exact > greatest
     };
     match (left, right) {
-        (ExprInstance::GInt(a), ExprInstance::GInt(b)) => {
-            outside(i128::from(*a), i128::from(*b), i128::from(i64::MIN), i128::from(i64::MAX))
-        }
-        (ExprInstance::GInt32(a), ExprInstance::GInt32(b)) => {
-            outside(i128::from(*a), i128::from(*b), i128::from(i32::MIN), i128::from(i32::MAX))
-        }
+        (ExprInstance::GInt(a), ExprInstance::GInt(b)) => outside(
+            i128::from(*a),
+            i128::from(*b),
+            i128::from(i64::MIN),
+            i128::from(i64::MAX),
+        ),
+        (ExprInstance::GInt32(a), ExprInstance::GInt32(b)) => outside(
+            i128::from(*a),
+            i128::from(*b),
+            i128::from(i32::MIN),
+            i128::from(i32::MAX),
+        ),
         (ExprInstance::GUint64(a), ExprInstance::GUint64(b)) => {
             outside(i128::from(*a), i128::from(*b), 0, i128::from(u64::MAX))
         }
@@ -204,7 +220,9 @@ fn added<F>(
     right: ExprInstance,
     mut charge: F,
 ) -> Result<Expr, InterpreterError>
-where F: FnMut(Cost) -> Result<(), InterpreterError> {
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
     {
         let (lhs, rhs) = (&left, &right);
         if is_sized_int_pair(lhs, rhs) {
@@ -282,13 +300,11 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
         | (ExprInstance::GFloat32(_), other)
         | (ExprInstance::GBigInt(_), other)
         | (ExprInstance::GBigRat(_), other)
-        | (ExprInstance::GFixedPoint(_), other) => {
-            Err(InterpreterError::OperatorExpectedError {
-                op: "+".to_string(),
-                expected: "matching numeric types".to_string(),
-                other_type: get_type(other),
-            })
-        }
+        | (ExprInstance::GFixedPoint(_), other) => Err(InterpreterError::OperatorExpectedError {
+            op: "+".to_string(),
+            expected: "matching numeric types".to_string(),
+            other_type: get_type(other),
+        }),
 
         (other, _) => Err(InterpreterError::OperatorNotDefined {
             op: "+".to_string(),
@@ -302,7 +318,9 @@ fn subtracted<F>(
     right: ExprInstance,
     mut charge: F,
 ) -> Result<Expr, InterpreterError>
-where F: FnMut(Cost) -> Result<(), InterpreterError> {
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
     {
         let (lhs, rhs) = (&left, &right);
         if is_sized_int_pair(lhs, rhs) {
@@ -366,10 +384,7 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
             ))?;
             make_fixedpoint_expr(
                 models::rhoapi::GFixedPoint {
-                    unscaled: subtract_twos_complement(
-                        &fp1.unscaled,
-                        &fp2.unscaled,
-                    ),
+                    unscaled: subtract_twos_complement(&fp1.unscaled, &fp2.unscaled),
                     scale: fp1.scale,
                 },
                 "-",
@@ -386,13 +401,11 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
         | (ExprInstance::GFloat32(_), other)
         | (ExprInstance::GBigInt(_), other)
         | (ExprInstance::GBigRat(_), other)
-        | (ExprInstance::GFixedPoint(_), other) => {
-            Err(InterpreterError::OperatorExpectedError {
-                op: "-".to_string(),
-                expected: "matching numeric types".to_string(),
-                other_type: get_type(other),
-            })
-        }
+        | (ExprInstance::GFixedPoint(_), other) => Err(InterpreterError::OperatorExpectedError {
+            op: "-".to_string(),
+            expected: "matching numeric types".to_string(),
+            other_type: get_type(other),
+        }),
 
         (other, _) => Err(InterpreterError::OperatorNotDefined {
             op: "-".to_string(),
@@ -406,7 +419,9 @@ fn multiplied<F>(
     right: ExprInstance,
     mut charge: F,
 ) -> Result<Expr, InterpreterError>
-where F: FnMut(Cost) -> Result<(), InterpreterError> {
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
     {
         let (lhs, rhs) = (&left, &right);
         if is_sized_int_pair(lhs, rhs) {
@@ -469,10 +484,7 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
                 fp1.unscaled.len(),
                 fp2.unscaled.len(),
             ))?;
-            make_fixedpoint_expr(
-                multiply_fixed_points(&fp1, &fp2),
-                "multiplication",
-            )
+            make_fixedpoint_expr(multiply_fixed_points(&fp1, &fp2), "multiplication")
         }
         (lhs, rhs) => {
             let lhs_type = get_type(lhs);
@@ -498,7 +510,9 @@ fn divided<F>(
     right: ExprInstance,
     mut charge: F,
 ) -> Result<Expr, InterpreterError>
-where F: FnMut(Cost) -> Result<(), InterpreterError> {
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
     {
         let (lhs, rhs) = (&left, &right);
         if is_sized_int_pair(lhs, rhs) {
@@ -571,10 +585,7 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
                     other_type: format!("FixedPoint(p{})", fp2.scale),
                 });
             }
-            charge(bigint_division_cost(
-                fp1.unscaled.len(),
-                fp2.unscaled.len(),
-            ))?;
+            charge(bigint_division_cost(fp1.unscaled.len(), fp2.unscaled.len()))?;
             if is_zero_twos_complement(&fp2.unscaled) {
                 return Err(InterpreterError::ReduceError(
                     "Division by zero".to_string(),
@@ -606,7 +617,9 @@ fn remainder<F>(
     right: ExprInstance,
     mut charge: F,
 ) -> Result<Expr, InterpreterError>
-where F: FnMut(Cost) -> Result<(), InterpreterError> {
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
     {
         let (lhs, rhs) = (&left, &right);
         if is_sized_int_pair(lhs, rhs) {
@@ -621,9 +634,7 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
         (ExprInstance::GInt(lhs), ExprInstance::GInt(rhs)) => {
             charge(modulo_cost())?;
             if rhs == 0 {
-                return Err(InterpreterError::ReduceError(
-                    "Modulo by zero".to_string(),
-                ));
+                return Err(InterpreterError::ReduceError("Modulo by zero".to_string()));
             }
             if lhs == i64::MIN && rhs == -1 {
                 return Err(InterpreterError::ReduceError(
@@ -635,33 +646,25 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
             })
         }
         (ExprInstance::GDouble(_), ExprInstance::GDouble(_))
-        | (ExprInstance::GFloat32(_), ExprInstance::GFloat32(_)) => {
-            Err(InterpreterError::ReduceError(
-                "Modulus not defined on floating point".to_string(),
-            ))
-        }
+        | (ExprInstance::GFloat32(_), ExprInstance::GFloat32(_)) => Err(
+            InterpreterError::ReduceError("Modulus not defined on floating point".to_string()),
+        ),
         (ExprInstance::GBigInt(b1), ExprInstance::GBigInt(b2)) => {
             charge(bigint_modulo_cost(b1.len(), b2.len()))?;
             if is_zero_twos_complement(&b2) {
-                return Err(InterpreterError::ReduceError(
-                    "Modulo by zero".to_string(),
-                ));
+                return Err(InterpreterError::ReduceError("Modulo by zero".to_string()));
             }
             make_bigint_expr(modulo_twos_complement(&b1, &b2), "%")
         }
         (ExprInstance::GBigRat(_), ExprInstance::GBigRat(r2)) => {
             if is_zero_twos_complement(&r2.numerator) {
-                return Err(InterpreterError::ReduceError(
-                    "Modulo by zero".to_string(),
-                ));
+                return Err(InterpreterError::ReduceError("Modulo by zero".to_string()));
             }
             Ok(Expr {
-                expr_instance: Some(ExprInstance::GBigRat(
-                    models::rhoapi::GBigRational {
-                        numerator: vec![0],
-                        denominator: vec![1],
-                    },
-                )),
+                expr_instance: Some(ExprInstance::GBigRat(models::rhoapi::GBigRational {
+                    numerator: vec![0],
+                    denominator: vec![1],
+                })),
             })
         }
         (ExprInstance::GFixedPoint(fp1), ExprInstance::GFixedPoint(fp2)) => {
@@ -672,14 +675,9 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
                     other_type: format!("FixedPoint(p{})", fp2.scale),
                 });
             }
-            charge(bigint_modulo_cost(
-                fp1.unscaled.len(),
-                fp2.unscaled.len(),
-            ))?;
+            charge(bigint_modulo_cost(fp1.unscaled.len(), fp2.unscaled.len()))?;
             if is_zero_twos_complement(&fp2.unscaled) {
-                return Err(InterpreterError::ReduceError(
-                    "Modulo by zero".to_string(),
-                ));
+                return Err(InterpreterError::ReduceError("Modulo by zero".to_string()));
             }
             let ua = bytes_to_bigint(&fp1.unscaled);
             let ub = bytes_to_bigint(&fp2.unscaled);
@@ -716,7 +714,9 @@ fn concatenated<F>(
     right: ExprInstance,
     mut charge: F,
 ) -> Result<Expr, InterpreterError>
-where F: FnMut(Cost) -> Result<(), InterpreterError> {
+where
+    F: FnMut(Cost) -> Result<(), InterpreterError>,
+{
     match (left, right) {
         (ExprInstance::GString(lhs), ExprInstance::GString(rhs)) => {
             charge(string_append_cost(lhs.len() as i64, rhs.len() as i64))?;
@@ -746,37 +746,29 @@ where F: FnMut(Cost) -> Result<(), InterpreterError> {
             })
         }
 
-        (ExprInstance::GString(_), other) => {
-            Err(InterpreterError::OperatorExpectedError {
-                op: "++".to_string(),
-                expected: String::from("String"),
-                other_type: get_type(other),
-            })
-        }
+        (ExprInstance::GString(_), other) => Err(InterpreterError::OperatorExpectedError {
+            op: "++".to_string(),
+            expected: String::from("String"),
+            other_type: get_type(other),
+        }),
 
-        (ExprInstance::EListBody(_), other) => {
-            Err(InterpreterError::OperatorExpectedError {
-                op: "++".to_string(),
-                expected: String::from("List"),
-                other_type: get_type(other),
-            })
-        }
+        (ExprInstance::EListBody(_), other) => Err(InterpreterError::OperatorExpectedError {
+            op: "++".to_string(),
+            expected: String::from("List"),
+            other_type: get_type(other),
+        }),
 
-        (ExprInstance::EMapBody(_), other) => {
-            Err(InterpreterError::OperatorExpectedError {
-                op: "++".to_string(),
-                expected: String::from("Map"),
-                other_type: get_type(other),
-            })
-        }
+        (ExprInstance::EMapBody(_), other) => Err(InterpreterError::OperatorExpectedError {
+            op: "++".to_string(),
+            expected: String::from("Map"),
+            other_type: get_type(other),
+        }),
 
-        (ExprInstance::ESetBody(_), other) => {
-            Err(InterpreterError::OperatorExpectedError {
-                op: "++".to_string(),
-                expected: String::from("Set"),
-                other_type: get_type(other),
-            })
-        }
+        (ExprInstance::ESetBody(_), other) => Err(InterpreterError::OperatorExpectedError {
+            op: "++".to_string(),
+            expected: String::from("Set"),
+            other_type: get_type(other),
+        }),
 
         (other, _) => Err(InterpreterError::OperatorNotDefined {
             op: String::from("++"),

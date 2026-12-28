@@ -1088,24 +1088,24 @@ where
     }
 
     fn enforce_history_cache_bounds(&self) {
-        if self.history_cache_cont_entries.load(Ordering::SeqCst) >= MAX_HISTORY_STORE_CACHE_ENTRIES
-            || self.history_cache_cont_items.load(Ordering::SeqCst)
-                >= MAX_HISTORY_STORE_CACHE_CONT_ITEMS
+        if self.history_cache_cont_entries.load(Ordering::SeqCst) >= MAX_HISTORY_STORE_CACHE_ENTRIES ||
+            self.history_cache_cont_items.load(Ordering::SeqCst) >=
+                MAX_HISTORY_STORE_CACHE_CONT_ITEMS
         {
             metrics::counter!(HOT_STORE_HISTORY_CACHE_BULK_CLEAR_CONT_METRIC, "source" => RSPACE_METRICS_SOURCE).increment(1);
             self.clear_history_cache_continuations();
         }
-        if self.history_cache_data_entries.load(Ordering::SeqCst) >= MAX_HISTORY_STORE_CACHE_ENTRIES
-            || self.history_cache_data_items.load(Ordering::SeqCst)
-                >= MAX_HISTORY_STORE_CACHE_DATA_ITEMS
+        if self.history_cache_data_entries.load(Ordering::SeqCst) >= MAX_HISTORY_STORE_CACHE_ENTRIES ||
+            self.history_cache_data_items.load(Ordering::SeqCst) >=
+                MAX_HISTORY_STORE_CACHE_DATA_ITEMS
         {
             metrics::counter!(HOT_STORE_HISTORY_CACHE_BULK_CLEAR_DATUMS_METRIC, "source" => RSPACE_METRICS_SOURCE).increment(1);
             self.clear_history_cache_datums();
         }
-        if self.history_cache_joins_entries.load(Ordering::SeqCst)
-            >= MAX_HISTORY_STORE_CACHE_ENTRIES
-            || self.history_cache_joins_items.load(Ordering::SeqCst)
-                >= MAX_HISTORY_STORE_CACHE_JOIN_ITEMS
+        if self.history_cache_joins_entries.load(Ordering::SeqCst) >=
+            MAX_HISTORY_STORE_CACHE_ENTRIES ||
+            self.history_cache_joins_items.load(Ordering::SeqCst) >=
+                MAX_HISTORY_STORE_CACHE_JOIN_ITEMS
         {
             metrics::counter!(HOT_STORE_HISTORY_CACHE_BULK_CLEAR_JOINS_METRIC, "source" => RSPACE_METRICS_SOURCE).increment(1);
             self.clear_history_cache_joins();
@@ -1631,13 +1631,7 @@ mod behavior_tests {
             most < MAX_HISTORY_STORE_CACHE_ENTRIES + 2 * threads,
             "a counter of entries reached {most}"
         );
-        assert_eq!(
-            entries(&store).map(|(held, counted)| held == counted),
-            [true; 3]
-        );
-        assert_eq!(
-            items(&store).map(|(held, counted)| held == counted),
-            [true; 3]
-        );
+        assert_eq!(entries(&store).map(|(held, counted)| held == counted), [true; 3]);
+        assert_eq!(items(&store).map(|(held, counted)| held == counted), [true; 3]);
     }
 }

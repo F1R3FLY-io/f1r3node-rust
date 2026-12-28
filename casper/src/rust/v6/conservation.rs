@@ -6,6 +6,7 @@ use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::{GPrivate, GUnforgeable, Par};
 use models::rust::block::state_hash::StateHash;
 use models::rust::casper::protocol::casper_message::BlockMessage;
+use num_bigint::BigUint;
 use rholang::rust::interpreter::accounting::rev_stack::bond::bond_owner;
 use rholang::rust::interpreter::accounting::rev_stack::cell::cell_amount;
 use rholang::rust::interpreter::accounting::rev_stack::compute::compute_wallet_owner;
@@ -31,8 +32,8 @@ const AUDIT_RUNS_METRIC: &str = "v7.conservation.audit.runs";
 pub struct KindAudit {
     pub kind: TokenKind,
     pub wallets: usize,
-    pub held: u128,
-    pub minted: u128,
+    pub held: BigUint,
+    pub minted: BigUint,
 }
 
 impl KindAudit {
@@ -42,14 +43,14 @@ impl KindAudit {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WalletIndex {
     kinds: BTreeMap<TokenKind, BTreeSet<WalletId>>,
-    mints: BTreeMap<TokenKind, BTreeMap<Vec<u8>, u128>>,
+    mints: BTreeMap<TokenKind, BTreeMap<Vec<u8>, BigUint>>,
     fresh: Vec<IndexEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IndexEntry {
     Wallet(TokenKind, WalletId),
-    Mint(TokenKind, Vec<u8>, u128),
+    Mint(TokenKind, Vec<u8>, BigUint),
 }
 
 impl WalletIndex {
@@ -83,25 +84,25 @@ impl WalletIndex {
             .or_default()
             .entry(Vec::new())
             .or_default();
-        *total = total.saturating_add(u128::from(amount));
+        *total += amount.to_biguint();
     }
 
-    pub fn set_block_mints(&mut self, kind: TokenKind, block: &[u8], amount: u128) {
+    pub fn set_block_mints(&mut self, kind: TokenKind, block: &[u8], amount: BigUint) {
         let previous = self
             .mints
             .entry(kind.clone())
             .or_default()
-            .insert(block.to_vec(), amount);
-        if previous != Some(amount) {
+            .insert(block.to_vec(), amount.clone());
+        if previous != Some(amount.clone()) {
             self.fresh
                 .push(IndexEntry::Mint(kind, block.to_vec(), amount));
         }
     }
 
-    pub fn mints(&self, kind: &TokenKind) -> u128 {
-        self.mints.get(kind).map_or(0, |by_block| {
-            by_block.values().fold(0u128, |t, m| t.saturating_add(*m))
-        })
+    pub fn mints(&self, kind: &TokenKind) -> BigUint {
+        self.mints
+            .get(kind)
+            .map_or(BigUint::ZERO, |by_block| by_block.values().sum())
     }
 
     pub fn take_fresh(&mut self) -> Vec<IndexEntry> { std::mem::take(&mut self.fresh) }
@@ -144,7 +145,7 @@ impl WalletIndex {
     }
 
     pub fn observe_settlement(&mut self, block: &[u8], settlement: &Settlement) {
-        let mut minted: BTreeMap<TokenKind, u128> = BTreeMap::new();
+        let mut minted: BTreeMap<TokenKind, BigUint> = BTreeMap::new();
         for charge in &settlement.charges {
             self.insert(TokenKind::rev(), charge.wallet.clone());
         }
@@ -156,7 +157,7 @@ impl WalletIndex {
                 }
                 Source::Mint => {
                     let total = minted.entry(transfer.kind.clone()).or_default();
-                    *total = total.saturating_add(u128::from(transfer.amount));
+                    *total += transfer.amount.to_biguint();
                 }
             }
             self.insert_owner(transfer.kind.clone(), &transfer.to);
@@ -189,10 +190,9 @@ fn split_kind(rest: &[u8]) -> Option<(TokenKind, Vec<u8>)> {
 fn entry_key(entry: &IndexEntry) -> (Vec<u8>, Vec<u8>) {
     match entry {
         IndexEntry::Wallet(kind, wallet) => (kind_prefixed(WALLET_KEY, kind, wallet), Vec::new()),
-        IndexEntry::Mint(kind, block, amount) => (
-            kind_prefixed(MINT_KEY, kind, block),
-            amount.to_be_bytes().to_vec(),
-        ),
+        IndexEntry::Mint(kind, block, amount) => {
+            (kind_prefixed(MINT_KEY, kind, block), amount.to_bytes_be())
+        }
     }
 }
 
@@ -203,7 +203,7 @@ fn parse_entry(key: &[u8], value: &[u8]) -> Option<IndexEntry> {
     }
     let rest = key.strip_prefix(MINT_KEY)?;
     let (kind, block) = split_kind(rest)?;
-    let amount = u128::from_be_bytes(value.try_into().ok()?);
+    let amount = BigUint::from_bytes_be(value);
     Some(IndexEntry::Mint(kind, block, amount))
 }
 
@@ -246,7 +246,7 @@ fn balance_of(store: &dyn CellStore, wallet: &WalletId) -> Result<RevAmount, Cas
     store
         .get_data(&wallet_channel_of(wallet))
         .iter()
-        .try_fold(0 as RevAmount, |total, datum| {
+        .try_fold(RevAmount::ZERO, |total, datum| {
             cell_amount(datum)
                 .and_then(|amount| total.checked_add(amount))
                 .ok_or_else(|| {
@@ -265,18 +265,22 @@ fn minted(
     store: &dyn CellStore,
     index: &WalletIndex,
     kind: &TokenKind,
-) -> Result<u128, CasperError> {
+) -> Result<BigUint, CasperError> {
     if kind.is_rev() {
-        return genesis_supply(store).map(u128::from).map_err(native);
+        return genesis_supply(store)
+            .map(RevAmount::to_biguint)
+            .map_err(native);
     }
     Ok(index.mints(kind))
 }
 
-fn held_outside_stacks(store: &dyn CellStore, kind: &TokenKind) -> Result<u128, CasperError> {
+fn held_outside_stacks(store: &dyn CellStore, kind: &TokenKind) -> Result<BigUint, CasperError> {
     if kind.is_rev() {
-        return legacy_bonds(store).map(u128::from).map_err(native);
+        return legacy_bonds(store)
+            .map(RevAmount::to_biguint)
+            .map_err(native);
     }
-    Ok(0)
+    Ok(BigUint::ZERO)
 }
 
 pub fn audit_kind(
@@ -286,7 +290,7 @@ pub fn audit_kind(
 ) -> Result<KindAudit, CasperError> {
     let mut held = held_outside_stacks(store, kind)?;
     for wallet in index.wallets(kind) {
-        held += u128::from(balance_of(store, wallet)?);
+        held += balance_of(store, wallet)?.to_biguint();
     }
     Ok(KindAudit {
         kind: kind.clone(),
@@ -414,8 +418,8 @@ impl Conservation {
                 block = %hex::encode(&block.block_hash),
                 block_number,
                 kind = ?audit.kind,
-                held = audit.held,
-                minted = audit.minted,
+                held = %audit.held,
+                minted = %audit.minted,
                 wallets = audit.wallets,
                 "v6 conservation audit failed: the kind's holdings differ from its recorded mints"
             );
@@ -452,18 +456,41 @@ mod tests {
     fn a_kind_is_judged_against_its_observed_mints() {
         let kind = TokenKind::from_name(vec![1; 32]).unwrap();
         let mut index = WalletIndex::default();
-        index.record_mint(kind.clone(), 5);
-        index.record_mint(kind.clone(), 4);
-        assert_eq!(index.mints(&kind), 9);
-        assert_eq!(index.mints(&TokenKind::rev()), 0);
+        index.record_mint(kind.clone(), RevAmount::from(5u64));
+        index.record_mint(kind.clone(), RevAmount::from(4u64));
+        assert_eq!(index.mints(&kind), BigUint::from(9u8));
+        assert_eq!(index.mints(&TokenKind::rev()), BigUint::ZERO);
         let audit = KindAudit {
             kind,
             wallets: 1,
-            held: 9,
+            held: BigUint::from(9u8),
             minted: index.mints(&TokenKind::from_name(vec![1; 32]).unwrap()),
         };
         assert!(audit.conserved());
-        assert!(!KindAudit { held: 8, ..audit }.conserved());
+        assert!(!KindAudit {
+            held: BigUint::from(8u8),
+            ..audit
+        }
+        .conserved());
+    }
+
+    #[test]
+    fn mints_past_uint256_add_up_and_persist_exactly() {
+        let kind = TokenKind::from_name(vec![1; 32]).unwrap();
+        let mut index = WalletIndex::default();
+        index.record_mint(kind.clone(), RevAmount::MAX);
+        index.record_mint(kind.clone(), RevAmount::MAX);
+        let twice = RevAmount::MAX.to_biguint() * 2u8;
+        assert_eq!(index.mints(&kind), twice);
+
+        let entry = IndexEntry::Mint(kind.clone(), vec![7; 32], twice.clone());
+        let (key, value) = entry_key(&entry);
+        assert_eq!(parse_entry(&key, &value), Some(entry));
+        let old = 300u128.to_be_bytes();
+        assert_eq!(
+            parse_entry(&key, &old),
+            Some(IndexEntry::Mint(kind, vec![7; 32], BigUint::from(300u16)))
+        );
     }
 
     #[test]

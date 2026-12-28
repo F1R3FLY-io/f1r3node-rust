@@ -173,8 +173,8 @@ fn a_caught_panic_in_an_elaborated_compile_leaves_no_elaboration_on_the_thread()
         reactor.block_on(with_runtime("r17-unwind-", |runtime| async move {
             runtime.set_seal_records(true);
             let stacks = RevStacks::over_hot_store(runtime.reducer.space.hot_store().unwrap());
-            stacks.deposit(&owner(&ALICE), 1_000_000).unwrap();
-            stacks.deposit(&owner(&BOB), 1_000_000).unwrap();
+            stacks.deposit(&owner(&ALICE), 1_000_000u64.into()).unwrap();
+            stacks.deposit(&owner(&BOB), 1_000_000u64.into()).unwrap();
 
             let before = see(&runtime, 0).await;
             println!("\nR17 before the panic: {before:?}");

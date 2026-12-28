@@ -9,11 +9,11 @@ use models::rust::rholang::implicits::GPrivateBuilder;
 use models::rust::utils::{
     new_boundvar_par, new_elist_par, new_gbool_par, new_gint_par, new_gstring_par,
 };
+use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 use rholang::rust::interpreter::env::Env;
-use rholang::rust::interpreter::guard::{unlimited, Decide, Expressions, Verdict};
-use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::errors::InterpreterError;
+use rholang::rust::interpreter::guard::{unlimited, Decide, Expressions, Verdict};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::RhoString;
 use rholang::rust::interpreter::system_processes::DeployData;
@@ -182,14 +182,27 @@ fn stored_term_cases(values: &Vec<Par>) -> Vec<(String, Par, &Vec<Par>)> {
 
 #[tokio::test]
 async fn a_guard_costs_what_the_interpreter_charges_for_the_same_expression() {
-    let ints = vec![new_gint_par(1, Vec::new(), false), new_gint_par(2, Vec::new(), false)];
+    let ints = vec![
+        new_gint_par(1, Vec::new(), false),
+        new_gint_par(2, Vec::new(), false),
+    ];
     let strings = vec![
         new_gstring_par("ab".to_string(), Vec::new(), false),
         new_gstring_par("abc".to_string(), Vec::new(), false),
     ];
-    let bools = vec![new_gbool_par(true, Vec::new(), false), new_gbool_par(false, Vec::new(), false)];
+    let bools = vec![
+        new_gbool_par(true, Vec::new(), false),
+        new_gbool_par(false, Vec::new(), false),
+    ];
     let lists = vec![
-        new_elist_par(vec![new_gint_par(7, Vec::new(), false)], Vec::new(), false, None, Vec::new(), false),
+        new_elist_par(
+            vec![new_gint_par(7, Vec::new(), false)],
+            Vec::new(),
+            false,
+            None,
+            Vec::new(),
+            false,
+        ),
         new_gint_par(7, Vec::new(), false),
     ];
     let stored = vec![stored_one(), stored_mult(stored_one(), stored_one())];
@@ -226,9 +239,7 @@ async fn a_guard_costs_what_the_interpreter_charges_for_the_same_expression() {
     ];
     let cases: Vec<(String, Par, &Vec<Par>)> = cases
         .into_iter()
-        .map(|(expression, values)| {
-            (expression.to_string(), guard_expression(expression), values)
-        })
+        .map(|(expression, values)| (expression.to_string(), guard_expression(expression), values))
         .chain(stored_term_cases(&stored))
         .collect();
     for (expression, condition, values) in cases {
@@ -301,17 +312,19 @@ async fn the_full_normative_form_fires_when_its_condition_holds() {
 
 #[tokio::test]
 async fn a_sealed_guard_whose_seal_is_not_admissible_is_refused_when_the_receive_is_issued() {
-    let (errors, fired) = fires(
-        r#"@"c"!(1) | for(@r <- @"c" where {% r == 1 %}[# { 2 }]) { @"fired"!(true) }"#,
-    )
-    .await;
+    let (errors, fired) =
+        fires(r#"@"c"!(1) | for(@r <- @"c" where {% r == 1 %}[# { 2 }]) { @"fired"!(true) }"#)
+            .await;
     assert!(!errors.is_empty());
     assert!(!fired);
 }
 
 #[test]
 fn a_guard_with_a_variable_inside_a_collection_holds_when_the_values_agree() {
-    let ints = vec![new_gint_par(1, Vec::new(), false), new_gint_par(2, Vec::new(), false)];
+    let ints = vec![
+        new_gint_par(1, Vec::new(), false),
+        new_gint_par(2, Vec::new(), false),
+    ];
     for (expression, expected) in [
         ("[x, y] == [1, 2]", Verdict::Holds),
         ("[x, y] == [2, 1]", Verdict::DoesNotHold),
@@ -319,7 +332,8 @@ fn a_guard_with_a_variable_inside_a_collection_holds_when_the_values_agree() {
         ("{x: y} == {1: 2}", Verdict::Holds),
         ("Set(x, y) == Set(2, 1)", Verdict::Holds),
     ] {
-        let decision = Expressions::evaluating().decide(&guard_expression(expression), &ints, &unlimited());
+        let decision =
+            Expressions::evaluating().decide(&guard_expression(expression), &ints, &unlimited());
         assert_eq!(decision.verdict, expected, "{expression}");
     }
 }
@@ -329,7 +343,11 @@ fn a_guard_compares_a_candidate_with_a_stored_term_that_has_a_variable_among_its
     let values = vec![stored_one(), stored_mult(stored_one(), stored_one())];
     let verdicts: Vec<Verdict> = stored_term_cases(&values)
         .into_iter()
-        .map(|(_, condition, values)| Expressions::evaluating().decide(&condition, values, &unlimited()).verdict)
+        .map(|(_, condition, values)| {
+            Expressions::evaluating()
+                .decide(&condition, values, &unlimited())
+                .verdict
+        })
         .collect();
     assert_eq!(verdicts, vec![Verdict::Holds, Verdict::DoesNotHold]);
 }
@@ -382,7 +400,10 @@ async fn under_the_new_protocol_a_guard_with_a_variable_inside_a_collection_hold
 
 #[test]
 fn a_legacy_guard_passes_a_collection_through_and_does_no_work_for_it() {
-    let ints = vec![new_gint_par(1, Vec::new(), false), new_gint_par(2, Vec::new(), false)];
+    let ints = vec![
+        new_gint_par(1, Vec::new(), false),
+        new_gint_par(2, Vec::new(), false),
+    ];
     let condition = guard_expression("[x, y] == [1, 2]");
     let legacy = Expressions::legacy().decide(&condition, &ints, &unlimited());
     let current = Expressions::evaluating().decide(&condition, &ints, &unlimited());
@@ -413,7 +434,10 @@ async fn under_the_new_protocol_a_guarded_receive_outside_every_seal_is_refused_
     assert!(!fired);
     let text = format!("{errors:?}");
     assert!(text.contains("a guarded receive on"), "{text}");
-    assert!(text.contains(r#"@{\"c\"}"#) || text.contains("\"c\""), "{text}");
+    assert!(
+        text.contains(r#"@{\"c\"}"#) || text.contains("\"c\""),
+        "{text}"
+    );
     assert!(text.contains("outside every seal"), "{text}");
 }
 

@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use models::rhoapi::Par;
 use models::rust::rholang::implicits::GPrivateBuilder;
 use models::rust::utils::{new_elist_par, new_freevar_par, new_wildcard_par};
-use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 use rholang::rust::interpreter::f1r3lang_ddl::{
     category, elaborate_theory, install_theory, language_content_commitment, language_tag_label,
-    reflect_receive_pattern, reflect_stored_value, FltHole, GroundTerm, InstalledTheory, ReflectionAllowance, ReflectionUse,
-    RuntimeTemplateHole, RuntimeTemplatePiece,
+    reflect_receive_pattern, reflect_stored_value, FltHole, GroundTerm, InstalledTheory,
+    ReflectionAllowance, ReflectionUse, RuntimeTemplateHole, RuntimeTemplatePiece,
 };
+use rholang::rust::interpreter::f1r3lang_forks::{parse_template, template_term};
 
 const MONOID: &str = r#"
 Theory Monoid() {
@@ -61,13 +61,9 @@ fn monoid() -> InstalledTheory {
     install_theory(&language).expect("Monoid installs")
 }
 
-fn text(source: &str) -> RuntimeTemplatePiece {
-    RuntimeTemplatePiece::Text(source.to_string())
-}
+fn text(source: &str) -> RuntimeTemplatePiece { RuntimeTemplatePiece::Text(source.to_string()) }
 
-fn hole() -> RuntimeTemplatePiece {
-    RuntimeTemplatePiece::Hole(0)
-}
+fn hole() -> RuntimeTemplatePiece { RuntimeTemplatePiece::Hole(0) }
 
 fn ground_term_with(
     theory: &InstalledTheory,
@@ -129,7 +125,10 @@ fn pattern_mult(theory: &InstalledTheory, left: Par, right: Par) -> Par {
 }
 
 fn right_nested_product(constructors: usize) -> String {
-    assert!(constructors % 2 == 1, "a product term has an odd constructor count");
+    assert!(
+        constructors % 2 == 1,
+        "a product term has an odd constructor count"
+    );
     let products = constructors / 2;
     let mut term = String::new();
     for _ in 0..products {
@@ -174,7 +173,13 @@ fn a_template_with_one_hole_reflects_to_a_pattern_with_one_free_variable() {
 #[test]
 fn a_repeated_hole_binds_two_free_variables_and_one_linearity_guard() {
     let theory = monoid();
-    let term = ground_term(&theory, &[text("("), hole(), text(" * "), hole(), text(")")]);
+    let term = ground_term(&theory, &[
+        text("("),
+        hole(),
+        text(" * "),
+        hole(),
+        text(")"),
+    ]);
     let reflection =
         reflect_receive_pattern(&theory, &term, &[FltHole::new(HOLE)]).expect("reflects");
 
@@ -185,10 +190,10 @@ fn a_repeated_hole_binds_two_free_variables_and_one_linearity_guard() {
     );
     assert_eq!(reflection.pattern, expected);
     assert_eq!(reflection.free_count, 2);
-    assert_eq!(
-        reflection.hole_bindings,
-        [(HOLE.to_string(), 0), (HOLE.to_string(), 1)]
-    );
+    assert_eq!(reflection.hole_bindings, [
+        (HOLE.to_string(), 0),
+        (HOLE.to_string(), 1)
+    ]);
     assert_eq!(reflection.linearity_guards, [(0, 1)]);
 }
 
@@ -267,34 +272,20 @@ fn the_smallest_reflection_allowance_grows_linearly_with_term_size() {
         let source = right_nested_product(constructors);
         let pieces = [text(&source)];
         let (_, used) = ground_term_with(&theory, &pieces, GENEROUS).expect("converts");
-        let work = smallest_passing(
-            GENEROUS.work as u128,
-            |work| {
-                ground_term_with(
-                    &theory,
-                    &pieces,
-                    ReflectionAllowance {
-                        work: work as u64,
-                        bytes: GENEROUS.bytes,
-                    },
-                )
-                .is_ok()
-            },
-        ) as u64;
-        let bytes = smallest_passing(
-            GENEROUS.bytes as u128,
-            |bytes| {
-                ground_term_with(
-                    &theory,
-                    &pieces,
-                    ReflectionAllowance {
-                        work: GENEROUS.work,
-                        bytes: bytes as usize,
-                    },
-                )
-                .is_ok()
-            },
-        ) as usize;
+        let work = smallest_passing(GENEROUS.work as u128, |work| {
+            ground_term_with(&theory, &pieces, ReflectionAllowance {
+                work: work as u64,
+                bytes: GENEROUS.bytes,
+            })
+            .is_ok()
+        }) as u64;
+        let bytes = smallest_passing(GENEROUS.bytes as u128, |bytes| {
+            ground_term_with(&theory, &pieces, ReflectionAllowance {
+                work: GENEROUS.work,
+                bytes: bytes as usize,
+            })
+            .is_ok()
+        }) as usize;
         let exact = ReflectionAllowance { work, bytes };
         assert!(ground_term_with(&theory, &pieces, exact).is_ok());
         if work > 0 {
@@ -331,7 +322,10 @@ fn the_smallest_reflection_allowance_grows_linearly_with_term_size() {
     for window in rows.windows(2) {
         let (size_a, _, work_a, bytes_a, _) = window[0];
         let (size_b, _, work_b, bytes_b, _) = window[1];
-        assert!(work_b >= work_a && bytes_b >= bytes_a, "{size_a} to {size_b}");
+        assert!(
+            work_b >= work_a && bytes_b >= bytes_a,
+            "{size_a} to {size_b}"
+        );
     }
 }
 
@@ -366,9 +360,8 @@ fn smallest_allowance(
 ) -> Result<(u64, usize, ReflectionUse), String> {
     let wanted = category(theory, category_name).expect("the category exists");
     let parse = parse_template(theory, wanted, &[text(source)], &[])?;
-    let convert = |allowance: ReflectionAllowance| {
-        template_term(theory, &parse, &BTreeMap::new(), allowance)
-    };
+    let convert =
+        |allowance: ReflectionAllowance| template_term(theory, &parse, &BTreeMap::new(), allowance);
     let (_, used) = convert(GENEROUS)?;
     let work = smallest_passing(GENEROUS.work as u128, |work| {
         convert(ReflectionAllowance {
@@ -385,20 +378,45 @@ fn smallest_allowance(
         .is_ok()
     }) as usize;
     assert!(convert(ReflectionAllowance { work, bytes }).is_ok());
-    assert!(work == 0 || convert(ReflectionAllowance { work: work - 1, bytes }).is_err());
-    assert!(bytes == 0 || convert(ReflectionAllowance { work, bytes: bytes - 1 }).is_err());
+    assert!(
+        work == 0
+            || convert(ReflectionAllowance {
+                work: work - 1,
+                bytes
+            })
+            .is_err()
+    );
+    assert!(
+        bytes == 0
+            || convert(ReflectionAllowance {
+                work,
+                bytes: bytes - 1
+            })
+            .is_err()
+    );
     Ok((work, bytes, used))
 }
 
-fn print_rows(title: &str, theory: &InstalledTheory, category_name: &str, terms: Vec<(usize, String)>) {
+fn print_rows(
+    title: &str,
+    theory: &InstalledTheory,
+    category_name: &str,
+    terms: Vec<(usize, String)>,
+) {
     println!("{title}");
     println!("constructors | source bytes | smallest work | smallest bytes");
     for (constructors, source) in terms {
         match smallest_allowance(theory, category_name, &source) {
             Ok((work, bytes, _)) => {
-                println!("{constructors:>12} | {:>12} | {work:>13} | {bytes:>14}", source.len())
+                println!(
+                    "{constructors:>12} | {:>12} | {work:>13} | {bytes:>14}",
+                    source.len()
+                )
             }
-            Err(error) => println!("{constructors:>12} | {:>12} | refused: {error}", source.len()),
+            Err(error) => println!(
+                "{constructors:>12} | {:>12} | refused: {error}",
+                source.len()
+            ),
         }
     }
 }
@@ -409,8 +427,12 @@ fn the_smallest_allowance_on_a_theory_with_binders_and_on_nested_terms() {
     let binders = install_theory(&elaborate_theory(BINDERS).expect("Binders elaborates"))
         .expect("Binders installs");
     let marks = |n: usize| format!("{}0{}", "mark(".repeat(n - 1), ")".repeat(n - 1));
-    print_rows("Binders, no binder used: mark(mark(..0..))", &binders, "Proc",
-        sizes.iter().map(|&n| (n, marks(n))).collect());
+    print_rows(
+        "Binders, no binder used: mark(mark(..0..))",
+        &binders,
+        "Proc",
+        sizes.iter().map(|&n| (n, marks(n))).collect(),
+    );
     let lams = |n: usize| {
         let mut source = String::new();
         for index in 0..n - 1 {
@@ -419,8 +441,12 @@ fn the_smallest_allowance_on_a_theory_with_binders_and_on_nested_terms() {
         source.push('0');
         source
     };
-    print_rows("Binders, closed body: lam x0 . lam x1 . .. 0", &binders, "Proc",
-        sizes.iter().map(|&n| (n, lams(n))).collect());
+    print_rows(
+        "Binders, closed body: lam x0 . lam x1 . .. 0",
+        &binders,
+        "Proc",
+        sizes.iter().map(|&n| (n, lams(n))).collect(),
+    );
     let lams_using = |n: usize| {
         let mut source = String::new();
         for index in 0..n / 2 {
@@ -429,47 +455,89 @@ fn the_smallest_allowance_on_a_theory_with_binders_and_on_nested_terms() {
         source.push_str("x0");
         source
     };
-    print_rows("Binders, body is the outermost variable: lam x0 . .. x0", &binders, "Proc",
-        sizes.iter().filter(|&&n| n > 1).map(|&n| (n / 2 + 1, lams_using(n))).collect());
+    print_rows(
+        "Binders, body is the outermost variable: lam x0 . .. x0",
+        &binders,
+        "Proc",
+        sizes
+            .iter()
+            .filter(|&&n| n > 1)
+            .map(|&n| (n / 2 + 1, lams_using(n)))
+            .collect(),
+    );
 
-    assert_eq!(smallest_allowance(&binders, "Proc", &marks(129)).map(|r| (r.0, r.1)), Ok((1306, 4150)));
+    assert_eq!(
+        smallest_allowance(&binders, "Proc", &marks(129)).map(|r| (r.0, r.1)),
+        Ok((1306, 4150))
+    );
 
     let nested = install_theory(&elaborate_theory(NESTED).expect("Nested elaborates"))
         .expect("Nested installs");
     let chain = |n: usize| format!("{}z{}", "s(".repeat(n - 1), ")".repeat(n - 1));
-    print_rows("Nested, unary chain: s(s(..z..))", &nested, "Tree",
-        sizes.iter().map(|&n| (n, chain(n))).collect());
+    print_rows(
+        "Nested, unary chain: s(s(..z..))",
+        &nested,
+        "Tree",
+        sizes.iter().map(|&n| (n, chain(n))).collect(),
+    );
     let spine = |n: usize| {
         let nodes = (n - 1) / 3;
         format!("{}z{}", "[z,z,".repeat(nodes), "]".repeat(nodes))
     };
-    print_rows("Nested, ternary spine: [z,z,[z,z,..z..]]", &nested, "Tree",
-        [1_usize, 4, 7, 10, 19, 34, 64, 130].iter().map(|&n| (n, spine(n))).collect());
-    assert_eq!(smallest_allowance(&nested, "Tree", &chain(129)).map(|r| (r.0, r.1)), Ok((1307, 4151)));
-    assert_eq!(smallest_allowance(&nested, "Tree", &spine(130)).map(|r| (r.0, r.1)), Ok((1317, 4183)));
+    print_rows(
+        "Nested, ternary spine: [z,z,[z,z,..z..]]",
+        &nested,
+        "Tree",
+        [1_usize, 4, 7, 10, 19, 34, 64, 130]
+            .iter()
+            .map(|&n| (n, spine(n)))
+            .collect(),
+    );
+    assert_eq!(
+        smallest_allowance(&nested, "Tree", &chain(129)).map(|r| (r.0, r.1)),
+        Ok((1307, 4151))
+    );
+    assert_eq!(
+        smallest_allowance(&nested, "Tree", &spine(130)).map(|r| (r.0, r.1)),
+        Ok((1317, 4183))
+    );
 }
 
-fn stored_par(theory: &InstalledTheory, category_name: &str, pieces: &[RuntimeTemplatePiece]) -> Result<Par, String> {
+fn stored_par(
+    theory: &InstalledTheory,
+    category_name: &str,
+    pieces: &[RuntimeTemplatePiece],
+) -> Result<Par, String> {
     let wanted = category(theory, category_name).expect("the category exists");
     let holes: Vec<RuntimeTemplateHole> = pieces
         .iter()
         .filter_map(|piece| match piece {
-            RuntimeTemplatePiece::Hole(id) => Some(RuntimeTemplateHole { id: *id, category: Some(wanted) }),
+            RuntimeTemplatePiece::Hole(id) => Some(RuntimeTemplateHole {
+                id: *id,
+                category: Some(wanted),
+            }),
             _ => None,
         })
         .collect();
-    let names: BTreeMap<u32, String> = holes.iter().map(|hole| (hole.id, format!("h{}", hole.id))).collect();
+    let names: BTreeMap<u32, String> = holes
+        .iter()
+        .map(|hole| (hole.id, format!("h{}", hole.id)))
+        .collect();
     let parse = parse_template(theory, wanted, pieces, &holes)?;
     let (term, _) = template_term(theory, &parse, &names, GENEROUS)?;
     Ok(reflect_stored_value(theory, &term))
 }
 
 fn binders_theory() -> InstalledTheory {
-    install_theory(&elaborate_theory(BINDERS).expect("Binders elaborates")).expect("Binders installs")
+    install_theory(&elaborate_theory(BINDERS).expect("Binders elaborates"))
+        .expect("Binders installs")
 }
 
 fn reserved_leaf(theory: &InstalledTheory, name: &str) -> Par {
-    assert!(name.starts_with('^'), "a reserved leaf is a tag alone, with no ground marker");
+    assert!(
+        name.starts_with('^'),
+        "a reserved leaf is a tag alone, with no ground marker"
+    );
     stored_node(vec![tag(theory, name)])
 }
 
@@ -486,11 +554,24 @@ fn bound_variables_are_stored_as_de_bruijn_indices() {
         ])
     };
 
-    assert_eq!(par("lam x . x"), Ok(lam(reserved_leaf(&theory, "^dynamic-bound:0"))));
-    assert_eq!(par("lam x . lam y . x"), Ok(lam(lam(reserved_leaf(&theory, "^dynamic-bound:1")))));
-    assert_eq!(par("lam x . x"), par("lam y . y"), "renaming a bound variable does not change the stored form");
+    assert_eq!(
+        par("lam x . x"),
+        Ok(lam(reserved_leaf(&theory, "^dynamic-bound:0")))
+    );
+    assert_eq!(
+        par("lam x . lam y . x"),
+        Ok(lam(lam(reserved_leaf(&theory, "^dynamic-bound:1"))))
+    );
+    assert_eq!(
+        par("lam x . x"),
+        par("lam y . y"),
+        "renaming a bound variable does not change the stored form"
+    );
     assert_ne!(par("lam x . lam y . x"), par("lam x . lam y . y"));
-    assert_eq!(par("lam x . lam y . y"), Ok(lam(lam(reserved_leaf(&theory, "^dynamic-bound:0")))));
+    assert_eq!(
+        par("lam x . lam y . y"),
+        Ok(lam(lam(reserved_leaf(&theory, "^dynamic-bound:0"))))
+    );
 }
 
 #[test]
@@ -501,27 +582,44 @@ fn a_free_variable_and_a_hole_under_a_binder_are_each_refused_by_name() {
         Err("free variable `z` in the term at 0..9".to_string())
     );
     assert_eq!(
-        stored_par(&theory, "Proc", &[text("lam x . mark("), RuntimeTemplatePiece::Hole(0), text(")")]),
+        stored_par(&theory, "Proc", &[
+            text("lam x . mark("),
+            RuntimeTemplatePiece::Hole(0),
+            text(")")
+        ]),
         Err("hole 0 is under a binder".to_string())
     );
-    stored_par(&theory, "Proc", &[text("mark("), RuntimeTemplatePiece::Hole(0), text(")")])
-        .expect("a hole under no binder converts");
+    stored_par(&theory, "Proc", &[
+        text("mark("),
+        RuntimeTemplatePiece::Hole(0),
+        text(")"),
+    ])
+    .expect("a hole under no binder converts");
 }
 
 #[test]
 fn an_image_rebuilt_from_the_stored_value_closes_variables_the_same_way() {
     use rholang::rust::interpreter::f1r3lang_ddl::{stored_theory_image, theory_install_outcome};
-    let record = theory_install_outcome("Binders", BINDERS.as_bytes()).expect("Binders is accepted");
+    let record =
+        theory_install_outcome("Binders", BINDERS.as_bytes()).expect("Binders is accepted");
     let rebuilt = stored_theory_image(&record).expect("the stored value builds an image");
     let elaborated = binders_theory();
     assert_eq!(rebuilt.label(), elaborated.label());
-    for source in ["lam x . x", "lam x . lam y . x", "lam a . mark(lam b . mark(a))", "mark(0)"] {
+    for source in [
+        "lam x . x",
+        "lam x . lam y . x",
+        "lam a . mark(lam b . mark(a))",
+        "mark(0)",
+    ] {
         assert_eq!(
             stored_par(&rebuilt, "Proc", &[text(source)]),
             stored_par(&elaborated, "Proc", &[text(source)]),
             "{source}"
         );
-        assert!(stored_par(&rebuilt, "Proc", &[text(source)]).is_ok(), "{source}");
+        assert!(
+            stored_par(&rebuilt, "Proc", &[text(source)]).is_ok(),
+            "{source}"
+        );
     }
 }
 
@@ -569,11 +667,24 @@ fn parses_that_are_the_same_in_every_part_count_as_one() {
 
     let language = elaborate_theory(FRAMES).expect("Frames elaborates");
     let core = language.grammar_core.clone();
-    let frames = core.categories.iter().find(|c| c.name == "NFrames").expect("NFrames").id;
-    let pieces = [text("nAltLeft((),"), RuntimeTemplatePiece::Hole(0), text(")")];
-    let holes = [RuntimeTemplateHole { id: 0, category: Some(frames) }];
+    let frames = core
+        .categories
+        .iter()
+        .find(|c| c.name == "NFrames")
+        .expect("NFrames")
+        .id;
+    let pieces = [
+        text("nAltLeft((),"),
+        RuntimeTemplatePiece::Hole(0),
+        text(")"),
+    ];
+    let holes = [RuntimeTemplateHole {
+        id: 0,
+        category: Some(frames),
+    }];
 
-    let table = InstalledLanguageTable::with_runtime_factory(std::sync::Arc::new(SharedWpdaRuntimeFactory));
+    let table =
+        InstalledLanguageTable::with_runtime_factory(std::sync::Arc::new(SharedWpdaRuntimeFactory));
     let grant = table
         .install_runtime(
             core.clone(),
@@ -596,7 +707,11 @@ fn parses_that_are_the_same_in_every_part_count_as_one() {
             LanguageRight::Construct,
         )
         .expect("the template parses");
-    assert_eq!(raw.len(), 2, "the parser backend still returns this parse twice");
+    assert_eq!(
+        raw.len(),
+        2,
+        "the parser backend still returns this parse twice"
+    );
 
     let theory = install_theory(&language).expect("Frames installs");
     let wanted = category(&theory, "NFrames").expect("NFrames is a category");
@@ -607,7 +722,11 @@ fn parses_that_are_the_same_in_every_part_count_as_one() {
     assert_eq!(term.constructor, "NAltLeft");
     assert_eq!(term.children[0].constructor, "PEpsilon");
 
-    let other = [text("nAltLeft(.,"), RuntimeTemplatePiece::Hole(0), text(")")];
+    let other = [
+        text("nAltLeft(.,"),
+        RuntimeTemplatePiece::Hole(0),
+        text(")"),
+    ];
     parse_template(&theory, wanted, &other, &holes).expect("the same holds for another pattern");
     parse_template(&theory, wanted, &[text("nAltLeft((),nNil)")], &[])
         .expect("a term with one parse parses as before");

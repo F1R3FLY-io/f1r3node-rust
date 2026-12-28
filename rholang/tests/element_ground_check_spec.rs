@@ -3,9 +3,7 @@
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use mettail_rholang_codegen::{ground_marker_tag_par, reflected_tag_string};
 use models::rhoapi::expr::ExprInstance;
-use models::rhoapi::{
-    EList, EMap, EMethod, EPathMap, ESet, ETuple, Expr, KeyValuePair, Par, Send,
-};
+use models::rhoapi::{EList, EMap, EMethod, EPathMap, ESet, ETuple, Expr, KeyValuePair, Par, Send};
 use models::rust::rholang::implicits::GPrivateBuilder;
 use prost::Message;
 use rholang::rust::interpreter::accounting::costs::Cost;
@@ -126,7 +124,9 @@ struct Outcome {
 }
 
 async fn inject(runtime: &RhoRuntimeImpl, par: &Par, limit: i64) -> Outcome {
-    runtime.cost.set(Cost::create(limit, "element ground check"));
+    runtime
+        .cost
+        .set(Cost::create(limit, "element ground check"));
     runtime.cost.clear_log();
     let result = runtime
         .reducer
@@ -176,16 +176,25 @@ async fn play_and_replay(par: &Par, limit: i64) -> Run {
     let log = play_rt.take_event_log().await;
     replay_rt.rig(log).await.expect("rig");
     let replay = inject(&replay_rt, par, limit).await;
-    assert_eq!(play.error, replay.error, "play and replay give the same error");
+    assert_eq!(
+        play.error, replay.error,
+        "play and replay give the same error"
+    );
     assert_eq!(play.spent, replay.spent, "play and replay spend the same");
-    assert_eq!(play.visits, replay.visits, "play and replay charge the same visits");
+    assert_eq!(
+        play.visits, replay.visits,
+        "play and replay charge the same visits"
+    );
     let mut played = play.charges.clone();
     let mut replayed = replay.charges.clone();
     played.sort();
     replayed.sort();
     assert_eq!(played, replayed, "play and replay make the same charges");
     if play.error.is_none() {
-        replay_rt.check_replay_data().await.expect("replay uses the whole log");
+        replay_rt
+            .check_replay_data()
+            .await
+            .expect("replay uses the whole log");
         assert_eq!(out, stored(&replay_rt, "out").await);
     }
     Run { play, out, plain }
@@ -193,14 +202,21 @@ async fn play_and_replay(par: &Par, limit: i64) -> Run {
 
 async fn passes(value: Par, visits: usize) {
     let par = Par {
-        sends: [send("out", checked(value.clone())).sends, send("plain", value).sends].concat(),
+        sends: [
+            send("out", checked(value.clone())).sends,
+            send("plain", value).sends,
+        ]
+        .concat(),
         ..Default::default()
     };
     let run = play_and_replay(&par, AMPLE).await;
     assert_eq!(run.play.error, None);
     assert_eq!(run.play.visits, visits);
     assert_eq!(run.out.len(), 1);
-    assert_eq!(run.out, run.plain, "the value out is the value in, byte for byte");
+    assert_eq!(
+        run.out, run.plain,
+        "the value out is the value in, byte for byte"
+    );
 }
 
 async fn refuses(value: Par, visits: usize) {
@@ -219,7 +235,11 @@ async fn every_kind_of_collection_passes_and_the_value_is_unchanged() {
         passes(wrap(kind, process()), if kind < 4 { 2 } else { 4 }).await;
     }
     passes(
-        list(vec![gnd(), tuple(vec![int(1), set(vec![gnd()])]), map(vec![(gnd(), gnd())])]),
+        list(vec![
+            gnd(),
+            tuple(vec![int(1), set(vec![gnd()])]),
+            map(vec![(gnd(), gnd())]),
+        ]),
         8,
     )
     .await;
@@ -233,7 +253,14 @@ async fn a_term_that_is_not_ground_is_refused_with_the_text() {
     }
     refuses(map(vec![(nog(), int(1))]), 1).await;
     refuses(map(vec![(int(1), nog())]), 2).await;
-    refuses(map(vec![(int(1), map(vec![(int(2), map(vec![(int(3), nog())]))]))]), 6).await;
+    refuses(
+        map(vec![(
+            int(1),
+            map(vec![(int(2), map(vec![(int(3), nog())]))]),
+        )]),
+        6,
+    )
+    .await;
     let in_set = play_and_replay(&send("out", checked(set(vec![int(0), nog()]))), AMPLE).await;
     assert!(in_set.play.error.expect("fails").contains(NOT_GROUND));
     let deep_set = set(vec![set(vec![set(vec![nog()])])]);
@@ -254,7 +281,15 @@ async fn one_match_step_is_charged_for_each_value_below_the_top() {
     for n in [0usize, 1, 9] {
         passes(list((0..n).map(|i| int(i as i64)).collect()), n).await;
     }
-    passes(list(vec![int(1), list(vec![int(2), tuple(vec![int(3), int(4)])]), gnd()]), 7).await;
+    passes(
+        list(vec![
+            int(1),
+            list(vec![int(2), tuple(vec![int(3), int(4)])]),
+            gnd(),
+        ]),
+        7,
+    )
+    .await;
     passes(map(vec![(int(1), gnd()), (int(2), list(vec![int(3)]))]), 5).await;
     for k in 1..=5usize {
         let mut elements: Vec<Par> = (0..5).map(int).collect();
@@ -354,5 +389,8 @@ fn the_name_is_not_one_a_source_program_can_write() {
     assert!(!first.is_ascii_alphabetic() && first != '_');
     let parser = rholang_parser::RholangParser::new();
     let source = format!("new out in {{ out!([1].{METHOD}()) }}");
-    assert!(!matches!(parser.parse(&source), validated::Validated::Good(_)));
+    assert!(!matches!(
+        parser.parse(&source),
+        validated::Validated::Good(_)
+    ));
 }

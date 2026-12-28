@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use super::errors::RSpaceError;
-use super::guard_pass::{pass, Outcome};
+use super::guard_pass::{Outcome, pass};
 use super::hashing::blake2b256_hash::Blake2b256Hash;
 use super::hashing::stable_hash_provider::hash;
 use super::hot_store::HotStore;
 use super::internal::Datum;
 use super::r#match::Match;
-use super::trace::event::{Consume, Event, GuardCharge, IOEvent, Produce, COMM};
+use super::trace::event::{COMM, Consume, Event, GuardCharge, IOEvent, Produce};
 
 type Group = Vec<Blake2b256Hash>;
 
@@ -84,7 +84,9 @@ where
         groups: term
             .receives
             .iter()
-            .map(|(receive, content)| (receive.clone(), content.channels.iter().map(hash).collect()))
+            .map(|(receive, content)| {
+                (receive.clone(), content.channels.iter().map(hash).collect())
+            })
             .collect(),
         data: HashMap::new(),
         receives: HashMap::new(),
@@ -129,6 +131,41 @@ where
 }
 
 fn mismatch(detail: String) -> RSpaceError { RSpaceError::SearchMismatch(detail) }
+
+pub(super) fn verify_charge(
+    receive: &Blake2b256Hash,
+    record: &mut Vec<GuardCharge>,
+    was_starved: bool,
+    run: impl FnOnce(Option<i64>) -> Option<Outcome>,
+) -> Result<Option<GuardCharge>, RSpaceError> {
+    let at = record.iter().position(|charge| &charge.receive == receive);
+    if was_starved && at.is_none() {
+        return Ok(None);
+    }
+    let budget = at.map_or(0, |index| record[index].phlo);
+    let Some(outcome) = run(Some(budget)).filter(|outcome| outcome.candidates > 0) else {
+        return Ok(None);
+    };
+    let Some(at) = at else {
+        return Err(mismatch(format!(
+            "receive {receive} had new candidates at an arrival that records no guard charge for \
+             it"
+        )));
+    };
+    let charge = record.remove(at);
+    if was_starved && charge.starved && charge.phlo == 0 {
+        return Err(mismatch(format!(
+            "receive {receive} is recorded with no guard work and no change of its mark"
+        )));
+    }
+    if charge.phlo != outcome.phlo || charge.starved != outcome.starved {
+        return Err(mismatch(format!(
+            "receive {receive} recorded {} phlo (starved {}) but replay used {} phlo (starved {})",
+            charge.phlo, charge.starved, outcome.phlo, outcome.starved
+        )));
+    }
+    Ok(Some(charge))
+}
 
 impl<C, P, A, K> Walk<'_, C, P, A, K>
 where
@@ -220,56 +257,9 @@ where
             .map(|h| self.channel(h).cloned())
             .collect::<Result<Vec<C>, _>>()?;
         let run = |budget: Option<i64>| -> Option<Outcome> {
-            pass(
-                self.matcher,
-                &channels,
-                patterns,
-                continuation,
-                per_bind,
-                arrived,
-                budget,
-            )
+            pass(self.matcher, &channels, patterns, continuation, per_bind, arrived, budget)
         };
-        let full = match run(None) {
-            Some(full) if full.candidates > 0 => full,
-            _ => return Ok(None),
-        };
-        let was_starved = self.matcher.is_starved(continuation);
-        let Some(at) = record.iter().position(|charge| &charge.receive == receive) else {
-            if was_starved {
-                return Ok(None);
-            }
-            return Err(mismatch(format!(
-                "receive {receive} had new candidates at an arrival that records no guard charge \
-                 for it"
-            )));
-        };
-        let charge = record.remove(at);
-        if was_starved && charge.starved && charge.phlo == 0 {
-            return Err(mismatch(format!(
-                "receive {receive} is recorded with no guard work and no change of its mark"
-            )));
-        }
-        if charge.starved {
-            let stopped = run(Some(charge.phlo));
-            let valid = charge.phlo >= 0
-                && charge.phlo < full.phlo
-                && stopped.is_some_and(|stopped| stopped.starved && stopped.phlo == charge.phlo);
-            if !valid {
-                return Err(mismatch(format!(
-                    "receive {receive} is recorded as starved after {} phlo, which is not the \
-                     cost of a run stopped before its full cost of {}",
-                    charge.phlo, full.phlo
-                )));
-            }
-        } else if charge.phlo != full.phlo {
-            return Err(mismatch(format!(
-                "receive {receive} is recorded with a guard charge of {} phlo, and its new \
-                 candidates cost {}",
-                charge.phlo, full.phlo
-            )));
-        }
-        Ok(Some(charge))
+        verify_charge(receive, record, self.matcher.is_starved(continuation), run)
     }
 
     fn settle(&mut self, continuation: &K, charge: &GuardCharge) -> Option<K> {
@@ -435,12 +425,16 @@ where
             .max();
         let triggered = |position: Option<usize>| trigger.is_some() && position == trigger;
 
-        let group = self.groups.get(&comm.consume.hash).cloned().ok_or_else(|| {
-            mismatch(format!(
-                "a COMM names receive {}, which replay never made and no send found waiting",
-                comm.consume.hash
-            ))
-        })?;
+        let group = self
+            .groups
+            .get(&comm.consume.hash)
+            .cloned()
+            .ok_or_else(|| {
+                mismatch(format!(
+                    "a COMM names receive {}, which replay never made and no send found waiting",
+                    comm.consume.hash
+                ))
+            })?;
         self.load_receives(&group)?;
         let waiting = self.receives.get_mut(&group).expect("loaded above");
         let at = waiting

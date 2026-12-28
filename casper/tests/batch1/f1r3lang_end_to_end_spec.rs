@@ -92,7 +92,10 @@ async fn a_theory_installed_in_one_block_types_a_channel_in_a_later_block_on_two
     let install = deploy(install_source("Lambda", LAMBDA));
     let program = deploy(PROGRAM.to_string());
     for (what, signed) in [("install", &install), ("program", &program)] {
-        let admitted = nodes[1].casper.deploy(signed.clone(), None).expect("admission runs");
+        let admitted = nodes[1]
+            .casper
+            .deploy(signed.clone(), None)
+            .expect("admission runs");
         if let rspace_plus_plus::rspace::history::Either::Left(refusal) = admitted {
             panic!("a validator refuses the {what} deploy at admission: {refusal:?}");
         }
@@ -102,8 +105,14 @@ async fn a_theory_installed_in_one_block_types_a_channel_in_a_later_block_on_two
         .add_block_from_deploys(&[install])
         .await
         .expect("the proposer makes the install block");
-    assert!(!block1.body.deploys[0].is_failed, "the install deploy does not fail");
-    assert!(!nodes[1].contains(&block1.block_hash), "the second validator has not seen block 1");
+    assert!(
+        !block1.body.deploys[0].is_failed,
+        "the install deploy does not fail"
+    );
+    assert!(
+        !nodes[1].contains(&block1.block_hash),
+        "the second validator has not seen block 1"
+    );
     let installed = RhoString::create_par("installed".to_string());
     let proposer_read = nodes[0]
         .runtime_manager
@@ -119,8 +128,13 @@ async fn a_theory_installed_in_one_block_types_a_channel_in_a_later_block_on_two
             .is_err(),
         "the second validator's store does not hold a state that only the proposer has computed"
     );
-    TestNode::sync_all(&mut nodes).await.expect("the second validator takes block 1");
-    assert!(nodes[1].contains(&block1.block_hash), "the second validator accepts block 1");
+    TestNode::sync_all(&mut nodes)
+        .await
+        .expect("the second validator takes block 1");
+    assert!(
+        nodes[1].contains(&block1.block_hash),
+        "the second validator accepts block 1"
+    );
 
     let block2 = TestNode::propagate_block_at_index(&mut nodes, 0, &[program])
         .await
@@ -130,8 +144,14 @@ async fn a_theory_installed_in_one_block_types_a_channel_in_a_later_block_on_two
         "the program deploy does not fail: {:?}",
         block2.body.deploys[0].system_deploy_error
     );
-    assert!(nodes[1].contains(&block2.block_hash), "the second validator accepts block 2");
-    assert_eq!(block2.body.state.pre_state_hash, block1.body.state.post_state_hash);
+    assert!(
+        nodes[1].contains(&block2.block_hash),
+        "the second validator accepts block 2"
+    );
+    assert_eq!(
+        block2.body.state.pre_state_hash,
+        block1.body.state.post_state_hash
+    );
 
     let after_install = &block1.body.state.post_state_hash;
     let after_program = &block2.body.state.post_state_hash;
@@ -142,24 +162,42 @@ async fn a_theory_installed_in_one_block_types_a_channel_in_a_later_block_on_two
             Some(expected.clone()),
             "validator {which}: the theory is bound after block 1"
         );
-        assert_eq!(stored(rm, &block1.body.state.pre_state_hash, "Lambda").await, None);
+        assert_eq!(
+            stored(rm, &block1.body.state.pre_state_hash, "Lambda").await,
+            None
+        );
         assert_eq!(data(rm, after_install, "installed").await.len(), 1);
 
         let yes = vec![RhoBoolean::create_par(true)];
-        assert_eq!(data(rm, after_program, "fired").await, yes, "validator {which}");
+        assert_eq!(
+            data(rm, after_program, "fired").await,
+            yes,
+            "validator {which}"
+        );
         assert_eq!(
             data(rm, after_program, "f is the identity, under another name").await,
             yes,
             "validator {which}: a pattern matches up to renaming of bound variables"
         );
-        assert_eq!(data(rm, after_program, "a is the first projection").await, yes);
+        assert_eq!(
+            data(rm, after_program, "a is the first projection").await,
+            yes
+        );
         assert!(
-            data(rm, after_program, "a is the second projection").await.is_empty(),
+            data(rm, after_program, "a is the second projection")
+                .await
+                .is_empty(),
             "validator {which}: lam a. lam b. b does not match lam p. lam q. p"
         );
 
-        assert!(replays_to_its_post_state(rm, &block1).await, "validator {which} replays block 1");
-        assert!(replays_to_its_post_state(rm, &block2).await, "validator {which} replays block 2");
+        assert!(
+            replays_to_its_post_state(rm, &block1).await,
+            "validator {which} replays block 1"
+        );
+        assert!(
+            replays_to_its_post_state(rm, &block2).await,
+            "validator {which} replays block 2"
+        );
     }
     println!(
         "install deploy cost {}; program deploy cost {}",
@@ -231,8 +269,11 @@ mod on_the_v6_executor {
     }
 
     async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
-        let rm = mk_runtime_manager("f1r3lang-e2e-v6", Some(Genesis::default_mergeable_tags_arc()))
-            .await;
+        let rm = mk_runtime_manager(
+            "f1r3lang-e2e-v6",
+            Some(Genesis::default_mergeable_tags_arc()),
+        )
+        .await;
         let (_, _, mut genesis) =
             GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
         genesis.version = PROTOCOL_V7;
@@ -286,7 +327,11 @@ mod on_the_v6_executor {
     }
 
     async fn balance(rm: &RuntimeManager, root: &StateHash, who: &Party) -> u64 {
-        read_wallet_balance(rm, root, &who.owner).await.unwrap()
+        read_wallet_balance(rm, root, &who.owner)
+            .await
+            .unwrap()
+            .to_u64()
+            .unwrap()
     }
 
     #[tokio::test]
@@ -341,8 +386,11 @@ mod on_the_v6_executor {
         assert_eq!(played.merged, vec![true]);
         assert!(!played.runs[0].failed, "the program runs");
 
-        let committed: Vec<_> =
-            played.gate.entries[0].commitments.iter().map(|c| c.wallet.clone()).collect();
+        let committed: Vec<_> = played.gate.entries[0]
+            .commitments
+            .iter()
+            .map(|c| c.wallet.clone())
+            .collect();
         assert!(committed.contains(&wallet_channel_id(&alice.owner)));
         assert!(
             committed.contains(&wallet_channel_id(&carol.owner)),
@@ -352,9 +400,14 @@ mod on_the_v6_executor {
         let root = &played.settled_root;
         let yes = vec![RhoBoolean::create_par(true)];
         assert_eq!(data(&rm, root, "fired").await, yes);
-        assert_eq!(data(&rm, root, "f is the identity, under another name").await, yes);
+        assert_eq!(
+            data(&rm, root, "f is the identity, under another name").await,
+            yes
+        );
         assert_eq!(data(&rm, root, "a is the first projection").await, yes);
-        assert!(data(&rm, root, "a is the second projection").await.is_empty());
+        assert!(data(&rm, root, "a is the second projection")
+            .await
+            .is_empty());
 
         let spent: u64 = played
             .settlement
@@ -365,10 +418,18 @@ mod on_the_v6_executor {
             .sum();
         assert!(spent > 0, "the second wallet pays for the region it sealed");
         assert!(played.settlement.is_balanced());
-        assert_eq!(balance(&rm, root, &carol).await, balance(&rm, &pre, &carol).await - spent);
+        assert_eq!(
+            balance(&rm, root, &carol).await,
+            balance(&rm, &pre, &carol).await - spent
+        );
 
         let again = executor
-            .replay(&pre, played.processed.clone(), &played.gate.entries, block_data(2, &proposer))
+            .replay(
+                &pre,
+                played.processed.clone(),
+                &played.gate.entries,
+                block_data(2, &proposer),
+            )
             .await
             .expect("the program block replays");
         assert_eq!(again.settled_root, played.settled_root);
@@ -440,12 +501,17 @@ mod on_the_v6_executor {
             "the condition holds on `.*`"
         );
         assert!(
-            data(&rm, root, "the guard let the dot through").await.is_empty(),
+            data(&rm, root, "the guard let the dot through")
+                .await
+                .is_empty(),
             "the condition does not hold on `.`"
         );
 
-        let committed: Vec<_> =
-            played.gate.entries[0].commitments.iter().map(|c| c.wallet.clone()).collect();
+        let committed: Vec<_> = played.gate.entries[0]
+            .commitments
+            .iter()
+            .map(|c| c.wallet.clone())
+            .collect();
         assert!(committed.contains(&wallet_channel_id(&alice.owner)));
         assert!(
             !committed.contains(&wallet_channel_id(&carol.owner)),
@@ -453,16 +519,40 @@ mod on_the_v6_executor {
         );
 
         let charges = guard_charges(&played.processed);
-        assert_eq!(charges.len(), 2, "one check for each guarded receive: {charges:?}");
-        assert!(charges.iter().all(|charge| !charge.starved && charge.phlo > 0));
+        assert_eq!(
+            charges.len(),
+            2,
+            "one check for each guarded receive: {charges:?}"
+        );
+        assert!(charges
+            .iter()
+            .all(|charge| !charge.starved && charge.phlo > 0));
         let checked: u64 = charges.iter().map(|charge| charge.phlo as u64).sum();
         let carol_wallet = wallet_channel_id(&carol.owner);
-        let paid = played.settlement.debits.get(&carol_wallet).copied().unwrap_or(0);
-        assert_eq!(paid, checked, "the seal's wallet pays for the checks, at price 1");
-        assert_eq!(balance(&rm, root, &carol).await, balance(&rm, &pre, &carol).await - paid);
+        let paid = played
+            .settlement
+            .debits
+            .get(&carol_wallet)
+            .copied()
+            .unwrap_or_default()
+            .to_u64()
+            .unwrap();
+        assert_eq!(
+            paid, checked,
+            "the seal's wallet pays for the checks, at price 1"
+        );
+        assert_eq!(
+            balance(&rm, root, &carol).await,
+            balance(&rm, &pre, &carol).await - paid
+        );
 
         let again = executor
-            .replay(&pre, played.processed.clone(), &played.gate.entries, block_data(2, &proposer))
+            .replay(
+                &pre,
+                played.processed.clone(),
+                &played.gate.entries,
+                block_data(2, &proposer),
+            )
             .await
             .expect("the program block replays");
         assert_eq!(again.settled_root, played.settled_root);

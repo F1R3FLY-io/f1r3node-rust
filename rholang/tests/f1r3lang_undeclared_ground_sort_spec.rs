@@ -123,12 +123,15 @@ async fn terms(runtime: &RhoRuntimeImpl) -> Vec<Par> {
         .collect()
 }
 
-
 fn holds(par: &Par, value: &Par) -> bool {
     if par == value {
         return true;
     }
-    match par.exprs.first().and_then(|expr| expr.expr_instance.as_ref()) {
+    match par
+        .exprs
+        .first()
+        .and_then(|expr| expr.expr_instance.as_ref())
+    {
         Some(ExprInstance::EListBody(list)) => list.ps.iter().any(|element| holds(element, value)),
         _ => false,
     }
@@ -146,7 +149,10 @@ async fn written(runtime: &RhoRuntimeImpl, expression: &str, seed: u8) -> Par {
 
 async fn one_new_term(runtime: &RhoRuntimeImpl, before: &[Par], what: &str) -> Par {
     let after = terms(runtime).await;
-    let mut built: Vec<Par> = after.into_iter().filter(|par| !before.contains(par)).collect();
+    let mut built: Vec<Par> = after
+        .into_iter()
+        .filter(|par| !before.contains(par))
+        .collect();
     assert_eq!(built.len(), 1, "{what}: one term is stored");
     built.remove(0)
 }
@@ -166,14 +172,21 @@ async fn a_ground_sort_that_a_theory_mentions_and_does_not_declare_takes_its_wri
             };
             let installed = run(&runtime, &install_deploy(&theory, &mentions(sort)), seed).await;
             seed += 1;
-            assert_eq!(installed, Vec::<String>::new(), "{sort}: the theory installs");
+            assert_eq!(
+                installed,
+                Vec::<String>::new(),
+                "{sort}: the theory installs"
+            );
             let value = written(&runtime, right, seed).await;
             seed += 1;
 
             let before = terms(&runtime).await;
             let errors = run(
                 &runtime,
-                &format!("new s : {theory} in {{ s!({}) }}", term(&format!("(c({right}),off)"))),
+                &format!(
+                    "new s : {theory} in {{ s!({}) }}",
+                    term(&format!("(c({right}),off)"))
+                ),
                 seed,
             )
             .await;
@@ -181,12 +194,15 @@ async fn a_ground_sort_that_a_theory_mentions_and_does_not_declare_takes_its_wri
             assert_eq!(errors, Vec::<String>::new(), "{sort}: a closed term");
             let built = one_new_term(&runtime, &before, sort).await;
             let label = label_of(&built).expect("the term carries its theory");
-            let expected = node(
-                &label,
-                "Pair",
-                vec![node(&label, "C", vec![value.clone()]), node(&label, "Off", Vec::new())],
+            let expected = node(&label, "Pair", vec![
+                node(&label, "C", vec![value.clone()]),
+                node(&label, "Off", Vec::new()),
+            ]);
+            assert_eq!(
+                built.encode_to_vec(),
+                expected.encode_to_vec(),
+                "{sort}: closed term"
             );
-            assert_eq!(built.encode_to_vec(), expected.encode_to_vec(), "{sort}: closed term");
             assert!(is_ground_child(&label, &built), "{sort}: stored ground");
 
             let errors = run(
@@ -235,12 +251,18 @@ async fn a_ground_sort_that_a_theory_mentions_and_does_not_declare_takes_its_wri
             .await;
             seed += 1;
             assert_eq!(errors.len(), 1, "{sort} written as {wrong}: {errors:?}");
-            assert!(errors[0].contains("does not parse"), "{sort} written as {wrong}: {errors:?}");
+            assert!(
+                errors[0].contains("does not parse"),
+                "{sort} written as {wrong}: {errors:?}"
+            );
 
             let before = terms(&runtime).await;
             let errors = run(
                 &runtime,
-                &format!("new s : {theory} in {{ s!({}) }}", term(&format!("lam x.(c({right}),x)"))),
+                &format!(
+                    "new s : {theory} in {{ s!({}) }}",
+                    term(&format!("lam x.(c({right}),x)"))
+                ),
                 seed,
             )
             .await;
@@ -257,7 +279,8 @@ async fn a_ground_sort_that_a_theory_mentions_and_does_not_declare_takes_its_wri
 }
 
 #[tokio::test]
-async fn a_uri_written_in_a_backtick_template_ends_the_template_and_is_refused_by_rholangs_parser() {
+async fn a_uri_written_in_a_backtick_template_ends_the_template_and_is_refused_by_rholangs_parser()
+{
     with_runtime("undeclared-ground-sort-", |runtime| async move {
         let theory = "UndeclaredUri";
         let installed = run(&runtime, &install_deploy(theory, &mentions("Uri")), 1).await;
@@ -346,8 +369,12 @@ async fn the_element_sort_and_the_collections_over_it_are_used_by_a_theory_that_
             let value = written(&runtime, expression, seed).await;
             seed += 1;
             let before = terms(&runtime).await;
-            let errors =
-                run(&runtime, &format!("new s : {theory} in {{ s!({theory}:E`{term}`) }}"), seed).await;
+            let errors = run(
+                &runtime,
+                &format!("new s : {theory} in {{ s!({theory}:E`{term}`) }}"),
+                seed,
+            )
+            .await;
             seed += 1;
             assert_eq!(errors, Vec::<String>::new(), "{term}");
             let built = one_new_term(&runtime, &before, term).await;

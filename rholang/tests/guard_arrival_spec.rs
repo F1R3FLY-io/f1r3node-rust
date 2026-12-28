@@ -26,8 +26,8 @@ impl Funding for Limit {
 
     fn limit(&self, wallet: &WalletOwner) -> RevAmount {
         match wallet {
-            WalletOwner::Unforgeable(_) => self.0.load(Ordering::Relaxed),
-            _ => 1_000_000_000,
+            WalletOwner::Unforgeable(_) => RevAmount::from(self.0.load(Ordering::Relaxed)),
+            _ => RevAmount::from_u64(1_000_000_000),
         }
     }
 }
@@ -39,7 +39,7 @@ impl Funding for PayerOnly {
         matches!(record.owner, WalletOwner::Unforgeable(_))
     }
 
-    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { self.0 }
+    fn limit(&self, _wallet: &WalletOwner) -> RevAmount { RevAmount::from(self.0) }
 }
 
 struct Deploy {
@@ -55,7 +55,14 @@ async fn deploy(
     limit: &Arc<Limit>,
     seed: u8,
 ) -> Deploy {
-    deploy_funded(runtime, source, price, MembraneMeter::play(limit.clone()), seed).await
+    deploy_funded(
+        runtime,
+        source,
+        price,
+        MembraneMeter::play(limit.clone()),
+        seed,
+    )
+    .await
 }
 
 async fn deploy_funded(
@@ -87,7 +94,12 @@ async fn deploy_funded(
     });
     let cost = Cost::create(i64::MAX, "guard arrival spec".to_string());
     let errors = runtime
-        .evaluate(source, cost, env, Blake2b512Random::create_from_bytes(&[seed]))
+        .evaluate(
+            source,
+            cost,
+            env,
+            Blake2b512Random::create_from_bytes(&[seed]),
+        )
         .await
         .expect("evaluation runs")
         .errors;
@@ -129,8 +141,7 @@ async fn fired(runtime: &RhoRuntimeImpl) -> bool {
         .is_empty()
 }
 
-const RECEIVE: &str =
-    r#"new t1 in { for(@r <- @"c" where {% r == 1 %}[t1]) { @"fired"!(true) } }"#;
+const RECEIVE: &str = r#"new t1 in { for(@r <- @"c" where {% r == 1 %}[t1]) { @"fired"!(true) } }"#;
 const HOLDS: &str = r#"@"c"!(1)"#;
 const DOES_NOT_HOLD: &str = r#"@"c"!(2)"#;
 
@@ -276,7 +287,11 @@ async fn the_budget_is_that_of_the_guards_payer_when_the_meter_does_not_gate_the
         let charges = send.charges;
         assert_eq!(charges.len(), 1);
         assert!(charges[0].starved);
-        assert!(charges[0].phlo > 0 && charges[0].phlo <= 15, "{:?}", charges[0]);
+        assert!(
+            charges[0].phlo > 0 && charges[0].phlo <= 15,
+            "{:?}",
+            charges[0]
+        );
         assert!(!fired(&runtime).await);
     })
     .await;

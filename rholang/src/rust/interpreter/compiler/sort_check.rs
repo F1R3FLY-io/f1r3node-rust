@@ -66,7 +66,9 @@ enum Sort {
     Reaching,
     Element,
     /// A channel declared `new s : path`.
-    Channel { path: String },
+    Channel {
+        path: String,
+    },
     /// A variable bound to a term of `theory`. `ty` is the term's type when
     /// it is known: a variable bound by a hole has none.
     Term {
@@ -123,18 +125,14 @@ fn split(path: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn written(term: &ForeignTerm<'_>) -> String {
-    format!("{}:{}", term.selector.name, term.ty.path)
-}
+fn written(term: &ForeignTerm<'_>) -> String { format!("{}:{}", term.selector.name, term.ty.path) }
 
 /// Check `proc`. `Ok` means no rule is violated.
 ///
 /// A program that declares no typed channel and contains no term cannot
 /// violate any rule, and is accepted after one flat scan without being
 /// walked: the check cannot change what happens to such a program.
-pub fn check<'a>(proc: &AnnProc<'a>) -> Checked {
-    noting(proc, false).map(|_| ())
-}
+pub fn check<'a>(proc: &AnnProc<'a>) -> Checked { noting(proc, false).map(|_| ()) }
 
 pub type TermHole = (SourceSpan, String);
 
@@ -224,9 +222,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-pub(super) fn carry_notes() -> Notes {
-    NOTES.with(|cell| cell.borrow().clone())
-}
+pub(super) fn carry_notes() -> Notes { NOTES.with(|cell| cell.borrow().clone()) }
 
 pub(super) fn with_carried_notes<R>(notes: Notes, f: impl FnOnce() -> R) -> (R, Vec<SourceSpan>) {
     struct Restore(Option<(Notes, Option<Vec<SourceSpan>>)>);
@@ -2033,15 +2029,9 @@ struct Parts<'a> {
 }
 
 impl<'a> Parts<'a> {
-    fn proc(&mut self, proc: &AnnProc<'a>) {
-        self.in_order.push(Part::Proc(*proc));
-    }
-    fn procs(&mut self, procs: &[AnnProc<'a>]) {
-        procs.iter().for_each(|proc| self.proc(proc));
-    }
-    fn name(&mut self, name: &'a Name<'a>) {
-        self.in_order.push(Part::Name(name));
-    }
+    fn proc(&mut self, proc: &AnnProc<'a>) { self.in_order.push(Part::Proc(*proc)); }
+    fn procs(&mut self, procs: &[AnnProc<'a>]) { procs.iter().for_each(|proc| self.proc(proc)); }
+    fn name(&mut self, name: &'a Name<'a>) { self.in_order.push(Part::Name(name)); }
     fn names(&mut self, names: &'a Names<'a>) {
         names.names.iter().for_each(|name| self.name(name));
         self.var(names.remainder);
@@ -2051,9 +2041,7 @@ impl<'a> Parts<'a> {
             self.in_order.push(Part::Var(var));
         }
     }
-    fn id(&mut self, id: &Id<'a>) {
-        self.in_order.push(Part::Var(Var::Id(*id)));
-    }
+    fn id(&mut self, id: &Id<'a>) { self.in_order.push(Part::Var(Var::Id(*id))); }
     fn signature(&mut self, sig: &'a Signature<'a>) {
         match sig {
             Signature::Ground(name) => self.name(name),

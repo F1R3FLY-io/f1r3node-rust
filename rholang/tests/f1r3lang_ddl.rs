@@ -49,20 +49,30 @@ fn the_universal_algebra_module_parses_and_elaborates() {
         .expect("UnivAlg elaborates");
     // FreeRing: one carrier; 0, 1, +, *, unary minus (and inv, renamed).
     assert_eq!(ring.types.len(), 1, "one carrier: {:?}", ring.types);
-    assert!(ring.terms.len() >= 5, "ring operations: {}", ring.terms.len());
+    assert!(
+        ring.terms.len() >= 5,
+        "ring operations: {}",
+        ring.terms.len()
+    );
     assert!(!ring.equations.is_empty());
-    assert!(ring.rewrites.is_empty(), "an equational theory has no rewrites");
+    assert!(
+        ring.rewrites.is_empty(),
+        "an equational theory has no rewrites"
+    );
 }
 
 #[test]
 fn the_rho_calculus_module_elaborates_with_rewrites() {
-    let rho = elaborate_module(
-        "Rholang.module",
-        &[("Rholang.module", RHOLANG), ("UnivAlg.module", UNIV_ALG)],
-    )
+    let rho = elaborate_module("Rholang.module", &[
+        ("Rholang.module", RHOLANG),
+        ("UnivAlg.module", UNIV_ALG),
+    ])
     .expect("Rholang elaborates");
     assert!(!rho.terms.is_empty());
-    assert!(!rho.rewrites.is_empty(), "the rho calculus has a COMM rewrite");
+    assert!(
+        !rho.rewrites.is_empty(),
+        "the rho calculus has a COMM rewrite"
+    );
 }
 
 #[test]

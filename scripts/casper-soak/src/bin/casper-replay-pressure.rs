@@ -1,5 +1,6 @@
 #[path = "../profiles/replay_pressure.rs"]
 mod profile;
+mod replay_capture;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ enum Role {
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum Stage {
+    Smoke,
     Ramp,
     Fixed,
     Scaling,
@@ -30,7 +32,17 @@ enum Stage {
 #[derive(Subcommand)]
 enum Action {
     Identity,
+    Capture {
+        #[arg(long)]
+        plan: PathBuf,
+        #[arg(long)]
+        session: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     Overlay {
+        #[arg(long)]
+        pending_opt_in: bool,
         #[arg(long)]
         suite_conf: PathBuf,
         #[arg(long)]
@@ -81,9 +93,9 @@ fn stock(path: &Path) -> Result<(Vec<u8>, String)> {
     let source = String::from_utf8(bytes.clone())?;
     Ok((bytes, source))
 }
-fn overlay(suite_conf: &Path, output: &Path) -> Result<Value> {
+fn overlay(suite_conf: &Path, output: &Path, opt_in: bool) -> Result<Value> {
     let (bytes, source) = stock(suite_conf)?;
-    let overlaid = profile::overlay(&source)?;
+    let overlaid = profile::overlay(&source, opt_in)?;
     new_directory(output)?;
     exclusive(&output.join("rust.conf"), overlaid.as_bytes(), true)?;
     Ok(
@@ -123,7 +135,11 @@ fn adapter(
         "The suite configuration differs from the pinned stock file."
     );
     let configuration = match role {
-        Role::Candidate => profile::overlay(&source)?.into_bytes(),
+        Role::Candidate => profile::overlay(
+            &source,
+            plan["suite"]["revision"] == profile::EVIDENCE_SUITE,
+        )?
+        .into_bytes(),
         Role::Baseline => stock_bytes.clone(),
     };
     ensure!(
@@ -142,6 +158,10 @@ fn adapter(
         "The {name} deploy-queue binary differs from its pin."
     );
     let defaults = regular(&defaults_conf, MAX_BYTES)?;
+    ensure!(
+        pins["defaults_conf_sha256"].is_null() || hash(&defaults) == pins["defaults_conf_sha256"],
+        "The {name} defaults differ from the pin."
+    );
     let docker = plan["provider"] == "docker";
     match (docker, image) {
         (true, Some(image)) => ensure!(
@@ -153,8 +173,9 @@ fn adapter(
         (false, None) => {}
     }
     let rates: Vec<u64> = match (stage, rate) {
+        (Stage::Smoke, None) => vec![1],
         (Stage::Ramp, None) => profile::RAMP_RATES.to_vec(),
-        (Stage::Ramp, Some(_)) => bail!("The rate ramp uses every planned step."),
+        (Stage::Ramp | Stage::Smoke, Some(_)) => bail!("This stage does not take a rate."),
         (_, None) => bail!("This stage needs the shared rate."),
         (_, Some(shared)) => {
             ensure!(
@@ -172,7 +193,7 @@ fn adapter(
         }
     };
     let hold = match stage {
-        Stage::Ramp => profile::RAMP_STEP_SECONDS,
+        Stage::Smoke | Stage::Ramp => profile::RAMP_STEP_SECONDS,
         Stage::Fixed => profile::WARMUP_SECONDS + profile::MEASURED_SECONDS,
         Stage::Scaling => profile::SCALING_STEP_SECONDS,
     };
@@ -191,6 +212,9 @@ fn adapter(
         "CAPACITY_RATES":rate_list,
         "CAPACITY_HOLD_SECONDS":hold.to_string(),
     });
+    if matches!(stage, Stage::Smoke) {
+        env["CAPACITY_SETUP_ONLY"] = "1".into();
+    }
     if let Some(image) = image {
         env["F1R3FLY_NODE_IMAGE"] = image.into();
     }
@@ -204,7 +228,7 @@ fn adapter(
     new_directory(output)?;
     exclusive(&output.join("rust.conf"), &configuration, true)?;
     exclusive(&output.join("env.json"), &encoded(&env)?, true)?;
-    let record = json!({"profile_id":profile::PROFILE,"role":name,"stage":match stage {Stage::Ramp=>"rate_ramp",Stage::Fixed=>"fixed_rate",Stage::Scaling=>"scaling_ramp"},"plan_sha256":hash(&plan_bytes),"suite_revision":plan["suite"]["revision"],"stock_conf_sha256":hash(&stock_bytes),"configuration_sha256":hash(&configuration),"node_binary_sha256":pins["node_binary_sha256"],"deploy_queue_binary_sha256":pins["deploy_queue_binary_sha256"],"defaults_conf_sha256":hash(&defaults),"image":image,"rates":rates,"hold_seconds":hold,"info_log_targets":log_targets,"install":"Copy rust.conf to conf/rust.conf in a suite checkout at the pinned revision that only this role uses, and export env.json before the suite starts."});
+    let record = json!({"profile_id":profile::PROFILE,"role":name,"stage":match stage {Stage::Smoke=>"setup_smoke",Stage::Ramp=>"rate_ramp",Stage::Fixed=>"fixed_rate",Stage::Scaling=>"scaling_ramp"},"plan_sha256":hash(&plan_bytes),"suite_revision":plan["suite"]["revision"],"stock_conf_sha256":hash(&stock_bytes),"configuration_sha256":hash(&configuration),"node_binary_sha256":pins["node_binary_sha256"],"deploy_queue_binary_sha256":pins["deploy_queue_binary_sha256"],"defaults_conf_sha256":hash(&defaults),"image":image,"rates":rates,"hold_seconds":hold,"info_log_targets":log_targets,"install":"Copy rust.conf to conf/rust.conf in a suite checkout at the pinned revision that only this role uses, and export env.json before the suite starts."});
     exclusive(&output.join("adapter.json"), &encoded(&record)?, true)?;
     Ok(record)
 }
@@ -221,7 +245,7 @@ fn run(plan_path: &Path, inputs: &Path, output: &Path) -> Result<Value> {
     let collection = if generation["scenario_verdict"] == "blocked" {
         json!({"observations":[],"rejected_observations":[],"duplicate_sources":[]})
     } else {
-        let inventory_bytes = regular(&relative(inputs, "observations.json")?, MAX_BYTES)?;
+        let inventory_bytes = regular(&relative(inputs, "observations.json")?, 32 * MAX_BYTES)?;
         let inventory = parse(&inventory_bytes)?;
         let references = array(&inventory["records"])?;
         let mut collected = profile::collect(&plan, inputs, references)?;
@@ -269,6 +293,14 @@ fn run(plan_path: &Path, inputs: &Path, output: &Path) -> Result<Value> {
 }
 fn main() {
     let attempt = match Args::parse().action {
+        Action::Capture {
+            plan,
+            session,
+            output,
+        } => replay_capture::capture(&plan, &session, &output).map(|summary| {
+            println!("{summary}");
+            0
+        }),
         Action::Identity => {
             let mut value = profile::identity();
             std::env::current_exe()
@@ -280,7 +312,11 @@ fn main() {
                     0
                 })
         }
-        Action::Overlay { suite_conf, output } => overlay(&suite_conf, &output).map(|v| {
+        Action::Overlay {
+            suite_conf,
+            output,
+            pending_opt_in,
+        } => overlay(&suite_conf, &output, pending_opt_in).map(|v| {
             println!("{v}");
             0
         }),

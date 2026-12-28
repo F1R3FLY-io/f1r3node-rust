@@ -142,7 +142,10 @@ mod tests {
         for k in -reach..=reach {
             prop_assert_eq!(new.get(&k), old.get(&k));
         }
-        prop_assert_eq!(format!("{:?}", new), format!("{:?}", old).replacen("OldEnv", "Env", 1));
+        prop_assert_eq!(
+            format!("{:?}", new),
+            format!("{:?}", old).replacen("OldEnv", "Env", 1)
+        );
         Ok(())
     }
 

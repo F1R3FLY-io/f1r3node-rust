@@ -6,10 +6,9 @@ use std::sync::{Arc, LazyLock, Mutex};
 use mettail_elab::canonical::RhoValue;
 use mettail_grammar_core::{CategoryId, DynamicValue, GrammarCoreV1, SyntaxItem};
 use mettail_oslf_image::{
-    Comparator,
-    generate, Cause, Checker, Condition, CostSchedule, Engine, Label, Literal, LogicDeclaration,
-    LogicImage, Matching, ResolvedLabel, Sort, Sorted, SortedCondition, Term, TypedVariable,
-    Verdict as Checked, Written,
+    generate, Cause, Checker, Comparator, Condition, CostSchedule, Engine, Label, Literal,
+    LogicDeclaration, LogicImage, Matching, ResolvedLabel, Sort, Sorted, SortedCondition, Term,
+    TypedVariable, Verdict as Checked, Written,
 };
 use mettail_rholang_codegen::{
     decode_dynamic_native_label, encode_dynamic_native_label, is_ground_marker_par,
@@ -40,8 +39,8 @@ use super::f1r3lang_ddl::{
     RuntimeTemplatePiece,
 };
 use super::f1r3lang_ground::{
-    collection_term, collections_final, leaf_term, term_scalar, value_leaves, written_with, Processes,
-    PROCESS_LABEL, SCALAR_LABEL,
+    collection_term, collections_final, leaf_term, term_scalar, value_leaves, written_with,
+    Processes, PROCESS_LABEL, SCALAR_LABEL,
 };
 use super::f1r3lang_holes::{hole_choice, read_template, SortOrder, TemplateReading};
 use super::f1r3lang_theory_store::{stored_theory, StoredTheory};
@@ -50,9 +49,7 @@ use super::matcher::spatial_matcher::{SpatialMatcherContext, StepBudget};
 use super::rho_type::{RhoByteArray, RhoList, RhoNumber, RhoString};
 use super::substitute::{Substitute, SubstituteTrait};
 
-pub fn logic_declaration() -> LogicDeclaration {
-    LogicDeclaration::default()
-}
+pub fn logic_declaration() -> LogicDeclaration { LogicDeclaration::default() }
 
 pub struct TheoryLogic {
     pub image: LogicImage,
@@ -88,13 +85,9 @@ pub struct LogicImages {
 }
 
 impl LogicImages {
-    pub fn new() -> Self {
-        Self::default()
-    }
+    pub fn new() -> Self { Self::default() }
 
-    pub fn builds(&self) -> u64 {
-        self.builds.load(Ordering::Relaxed)
-    }
+    pub fn builds(&self) -> u64 { self.builds.load(Ordering::Relaxed) }
 
     pub fn logic(&self, theory: &StoredTheory) -> Result<Arc<TheoryLogic>, String> {
         let mut images = self
@@ -178,10 +171,9 @@ fn label_literal(label: &str) -> Option<Literal> {
 
 pub fn ground_term(term: &Term) -> Option<GroundTerm> {
     match term {
-        Term::Variable(name) => Some(GroundTerm::new(
-            FREE_VAR_REFLECT_LABEL,
-            vec![GroundTerm::nullary(name.clone())],
-        )),
+        Term::Variable(name) => Some(GroundTerm::new(FREE_VAR_REFLECT_LABEL, vec![
+            GroundTerm::nullary(name.clone()),
+        ])),
         Term::Apply(label, arguments) => arguments
             .iter()
             .map(ground_term)
@@ -302,18 +294,12 @@ pub struct NodeSchedule<'a> {
     pub processes: &'a Processes,
 }
 
-fn price(cost: Cost) -> u64 {
-    u64::try_from(cost.value).unwrap_or(u64::MAX)
-}
+fn price(cost: Cost) -> u64 { u64::try_from(cost.value).unwrap_or(u64::MAX) }
 
 impl CostSchedule for NodeSchedule<'_> {
-    fn boolean_and(&self) -> u64 {
-        price(boolean_and_cost())
-    }
+    fn boolean_and(&self) -> u64 { price(boolean_and_cost()) }
 
-    fn boolean_or(&self) -> u64 {
-        price(boolean_or_cost())
-    }
+    fn boolean_or(&self) -> u64 { price(boolean_or_cost()) }
 
     fn match_steps(&self, steps: u64) -> u64 {
         match usize::try_from(steps) {
@@ -339,13 +325,9 @@ pub struct NodeEngine<'a> {
     pub processes: &'a Processes,
 }
 
-fn wildcard_hole(index: usize) -> String {
-    format!("_#{index}")
-}
+fn wildcard_hole(index: usize) -> String { format!("_#{index}") }
 
-fn is_wildcard_hole(name: &str) -> bool {
-    name.starts_with("_#")
-}
+fn is_wildcard_hole(name: &str) -> bool { name.starts_with("_#") }
 
 fn number_wildcards(term: &Term, next: &mut usize) -> Term {
     match term {
@@ -536,7 +518,9 @@ impl Engine for NodeEngine<'_> {
             ),
         );
         let substitute = Substitute {
-            cost: CostAccounting::empty_cost(), matches_as_reduced: false };
+            cost: CostAccounting::empty_cost(),
+            matches_as_reduced: false,
+        };
         let reduct = substitute.substitute(template, 0, &env).ok()?;
         read_value(self.label, &reduct, self.processes)
     }

@@ -8,7 +8,7 @@ use super::cell::{cell_amount, make_cell};
 use super::channel::{wallet_channel_id_of, wallet_channel_of};
 use super::kind::TokenKind;
 use super::owner::WalletOwner;
-use super::{RevAmount, RevStackError, MAX_AMOUNT};
+use super::{RevAmount, RevStackError};
 
 pub trait CellStore: Send + Sync {
     fn get_data(&self, channel: &Par) -> Vec<Datum<ListParWithRandom>>;
@@ -70,7 +70,7 @@ impl RevStacks {
     pub fn cells(&self) -> &dyn CellStore { self.store.as_ref() }
 
     pub fn deposit(&self, owner: &WalletOwner, amount: RevAmount) -> Result<(), RevStackError> {
-        if amount == 0 {
+        if amount.is_zero() {
             return Ok(());
         }
         let (channel, id) = self.locate(owner);
@@ -96,12 +96,39 @@ impl RevStacks {
         Ok(total)
     }
 
+    pub fn settle_net(
+        &self,
+        owner: &WalletOwner,
+        credit: RevAmount,
+        debit: RevAmount,
+    ) -> Result<RevAmount, RevStackError> {
+        let (channel, id) = self.locate(owner);
+        let _guard = self.lock(&id);
+        let (count, total) = self.read_cells(&channel)?;
+        let remaining = match credit.checked_sub(debit) {
+            Some(gain) => total.checked_add(gain).ok_or(RevStackError::Overflow)?,
+            None => {
+                let loss = debit.checked_sub(credit).ok_or(RevStackError::Overflow)?;
+                total
+                    .checked_sub(loss)
+                    .ok_or(RevStackError::InsufficientFunds {
+                        balance: total.checked_add(credit).unwrap_or(RevAmount::MAX),
+                        requested: debit,
+                    })?
+            }
+        };
+        if count > 1 || !credit.is_zero() || remaining != total {
+            self.rewrite(&channel, count, remaining)?;
+        }
+        Ok(remaining)
+    }
+
     pub fn spend(
         &self,
         owner: &WalletOwner,
         amount: RevAmount,
     ) -> Result<RevAmount, RevStackError> {
-        self.spend_keeping(owner, amount, 0)
+        self.spend_keeping(owner, amount, RevAmount::ZERO)
     }
 
     pub fn spend_keeping(
@@ -131,7 +158,7 @@ impl RevStacks {
         to: &WalletOwner,
         amount: RevAmount,
     ) -> Result<RevAmount, RevStackError> {
-        self.transfer_keeping(from, to, amount, 0)
+        self.transfer_keeping(from, to, amount, RevAmount::ZERO)
     }
 
     pub fn transfer_keeping(
@@ -141,7 +168,7 @@ impl RevStacks {
         amount: RevAmount,
         keep: RevAmount,
     ) -> Result<RevAmount, RevStackError> {
-        if amount == 0 || amount > MAX_AMOUNT {
+        if amount.is_zero() {
             return Err(RevStackError::InvalidAmount(amount));
         }
         let remaining = self.spend_keeping(from, amount, keep)?;
@@ -165,23 +192,20 @@ impl RevStacks {
 
     fn read_cells(&self, channel: &Par) -> Result<(usize, RevAmount), RevStackError> {
         let data = self.store.get_data(channel);
-        let mut total: RevAmount = 0;
+        let mut total = RevAmount::ZERO;
         for datum in &data {
             let amount = cell_amount(datum).ok_or_else(|| {
                 RevStackError::CorruptWallet(
                     "a datum on the wallet channel is not an amount cell".into(),
                 )
             })?;
-            total = total
-                .checked_add(amount)
-                .filter(|t| *t <= MAX_AMOUNT)
-                .ok_or(RevStackError::Overflow)?;
+            total = total.checked_add(amount).ok_or(RevStackError::Overflow)?;
         }
         Ok((data.len(), total))
     }
 
     fn rewrite(&self, channel: &Par, count: usize, amount: RevAmount) -> Result<(), RevStackError> {
-        let cell = if amount > 0 {
+        let cell = if !amount.is_zero() {
             Some(make_cell(channel, amount)?)
         } else {
             None

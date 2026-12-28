@@ -22,7 +22,7 @@ use rholang::rust::interpreter::accounting::rev_stack::reserve::{
     clear_reservation, set_reservation, Reservation,
 };
 use rholang::rust::interpreter::accounting::rev_stack::{
-    wallet_channel_id, wallet_channel_id_of, HotStoreCells, WalletOwner,
+    wallet_channel_id, wallet_channel_id_of, HotStoreCells, RevAmount, WalletOwner,
 };
 use rholang::rust::interpreter::compiler::compiler::Compiler;
 #[cfg(feature = "f1r3lang-ddl")]
@@ -74,7 +74,7 @@ pub struct ExecutedBlock {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunMeter {
-    pub held: std::collections::BTreeMap<Vec<u8>, u64>,
+    pub held: std::collections::BTreeMap<Vec<u8>, RevAmount>,
 }
 
 impl From<Metered> for RunMeter {
@@ -983,6 +983,7 @@ impl BlockExecutor {
         block: &BlockMessage,
         prior: &Prior,
     ) -> Result<(BlockRecord, BlockTimings), CasperError> {
+        let block_started = std::time::Instant::now();
         if let Some(reason) = self.void_before_runs(block).await? {
             return Ok((
                 BlockRecord::voided(
@@ -1044,6 +1045,7 @@ impl BlockExecutor {
                     .with_failed_close()
             })
             .map_err(CasperError::RuntimeError)?;
+            record_block("play", block_started.elapsed(), block.body.deploys.len());
             return Ok((record, BlockTimings::default()));
         }
         let close_block_time = started.elapsed();
@@ -1072,6 +1074,7 @@ impl BlockExecutor {
             audit,
             record: started.elapsed(),
         };
+        record_block("play", block_started.elapsed(), block.body.deploys.len());
         Ok((record, timings))
     }
 
@@ -1238,6 +1241,7 @@ impl ExecutionBackend for BlockExecutor {
         block: &BlockMessage,
         prior: &Prior,
     ) -> Result<StateHash, CasperError> {
+        let block_started = std::time::Instant::now();
         if record.target() != &block.block_hash {
             return Err(mismatch("the record executes another block"));
         }
@@ -1358,6 +1362,7 @@ impl ExecutionBackend for BlockExecutor {
             return Err(mismatch("the close's cost"));
         }
         self.audit(block, &replayed.settlement, &post_root).await;
+        record_block("replay", block_started.elapsed(), block.body.deploys.len());
         Ok(post_root)
     }
 }
@@ -1387,6 +1392,16 @@ impl EnvelopeSums {
             ..PhaseTimings::default()
         }
     }
+}
+
+fn record_block(phase: &'static str, elapsed: std::time::Duration, envelopes: usize) {
+    use crate::rust::metrics_constants::{
+        CASPER_METRICS_SOURCE, V7_BLOCK_ENVELOPES_METRIC, V7_BLOCK_EXECUTION_TIME_METRIC,
+    };
+    metrics::histogram!(V7_BLOCK_EXECUTION_TIME_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => phase)
+        .record(elapsed.as_secs_f64());
+    metrics::histogram!(V7_BLOCK_ENVELOPES_METRIC, "source" => CASPER_METRICS_SOURCE, "phase" => phase)
+        .record(envelopes as f64);
 }
 
 fn record_envelope(
@@ -1481,16 +1496,14 @@ mod tests {
 
     #[cfg(feature = "f1r3lang-ddl")]
     mod with_terms {
-        use super::*;
-
         use rholang::rust::interpreter::accounting::rev_stack::RevAmount;
+
+        use super::*;
 
         struct Funded(RevAmount);
 
         impl crate::rust::v6::gate::WalletReader for Funded {
-            fn balance(&self, _: &WalletOwner) -> Result<RevAmount, CasperError> {
-                Ok(self.0)
-            }
+            fn balance(&self, _: &WalletOwner) -> Result<RevAmount, CasperError> { Ok(self.0) }
         }
 
         const SECOND_WALLET: &str = r#"new d(`rho:system:deployerId`), s : SystemF, k in {
@@ -1531,7 +1544,7 @@ mod tests {
             // tests/v6/region_spec.rs.
             for input in [&with_terms, &plain] {
                 let out = gate_block(
-                    &Funded(1_000_000),
+                    &Funded(RevAmount::from_u64(1_000_000)),
                     &BoundDemand,
                     std::slice::from_ref(input),
                 )

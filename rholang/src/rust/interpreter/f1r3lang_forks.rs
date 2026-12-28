@@ -6,9 +6,8 @@ use mettail_lalr_driver::{DriverError, Lexer, Parse, Stopped};
 use mettail_rholang_codegen::GroundTerm;
 
 use super::f1r3lang_ddl::{
-    value_ground_term_with_slots, InstalledTheory, ReflectionAllowance,
-    ReflectionUse, RuntimeTemplateHole, RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT,
-    TERM_BODY_BYTES,
+    value_ground_term_with_slots, InstalledTheory, ReflectionAllowance, ReflectionUse,
+    RuntimeTemplateHole, RuntimeTemplatePiece, DISTINCT_PARSES, PARSE_LIMIT, TERM_BODY_BYTES,
 };
 use super::f1r3lang_ground::WrittenScalar;
 use super::f1r3lang_holes::{choose_reading, HoleChoice, SortOrder};

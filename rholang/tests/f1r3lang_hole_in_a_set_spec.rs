@@ -98,11 +98,24 @@ async fn waiting(runtime: &RhoRuntimeImpl) -> (Par, String) {
         .expect("the receive waits on the typed channel")
 }
 
-async fn built_by_sending(runtime: &RhoRuntimeImpl, channel: Par, label: &str, sent: Par) -> Vec<Par> {
+async fn built_by_sending(
+    runtime: &RhoRuntimeImpl,
+    channel: Par,
+    label: &str,
+    sent: Par,
+) -> Vec<Par> {
     let before = stored_under(runtime, label).await;
     runtime
         .inj(
-            new_send_par(channel, vec![sent], false, Vec::new(), false, Vec::new(), false),
+            new_send_par(
+                channel,
+                vec![sent],
+                false,
+                Vec::new(),
+                false,
+                Vec::new(),
+                false,
+            ),
             Env::new(),
             Blake2b512Random::create_from_bytes(&[20; 32]),
         )
@@ -120,13 +133,18 @@ fn unit(label: &str) -> Par { node(label, "Unit", Vec::new()) }
 fn vee(label: &str) -> Par { node(label, "Vee", Vec::new()) }
 
 fn some(label: &str, elements: Vec<Par>) -> Par {
-    collections_final(label, node(label, "Some", vec![node(label, SET_LABEL, elements)]))
+    collections_final(
+        label,
+        node(label, "Some", vec![node(label, SET_LABEL, elements)]),
+    )
 }
 
 #[tokio::test]
 async fn a_term_built_with_a_hole_inside_a_set_is_the_set_with_the_value_and_is_marked_ground() {
     with_runtime("hole-in-a-set-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Sets", SETS), 1).await.is_empty());
+        assert!(run(&runtime, &install_deploy("Sets", SETS), 1)
+            .await
+            .is_empty());
         let errors = run(
             &runtime,
             "new s : Sets, out : Sets in { \
@@ -152,9 +170,12 @@ async fn a_term_built_with_a_hole_inside_a_set_is_the_set_with_the_value_and_is_
 }
 
 #[tokio::test]
-async fn a_receive_pattern_with_a_hole_inside_a_set_binds_the_hole_when_the_receive_is_under_another() {
+async fn a_receive_pattern_with_a_hole_inside_a_set_binds_the_hole_when_the_receive_is_under_another(
+) {
     with_runtime("hole-in-a-set-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Sets", SETS), 1).await.is_empty());
+        assert!(run(&runtime, &install_deploy("Sets", SETS), 1)
+            .await
+            .is_empty());
         let errors = run(
             &runtime,
             "new s : Sets, out : Sets in { \
@@ -175,7 +196,9 @@ async fn a_receive_pattern_with_a_hole_inside_a_set_binds_the_hole_when_the_rece
 #[tokio::test]
 async fn a_receive_pattern_with_a_hole_inside_a_set_binds_the_hole_at_the_top_level() {
     with_runtime("hole-in-a-set-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Sets", SETS), 1).await.is_empty());
+        assert!(run(&runtime, &install_deploy("Sets", SETS), 1)
+            .await
+            .is_empty());
         let errors = run(
             &runtime,
             "new s : Sets, out : Sets in { \
@@ -193,13 +216,18 @@ async fn a_receive_pattern_with_a_hole_inside_a_set_binds_the_hole_at_the_top_le
 }
 
 fn rows(label: &str, elements: Vec<Par>) -> Par {
-    collections_final(label, node(label, "Rows", vec![node(label, LIST_LABEL, elements)]))
+    collections_final(
+        label,
+        node(label, "Rows", vec![node(label, LIST_LABEL, elements)]),
+    )
 }
 
 #[tokio::test]
 async fn control_a_hole_inside_a_list_is_built_and_is_matched_under_another_receive() {
     with_runtime("hole-in-a-list-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Sets", SETS), 1).await.is_empty());
+        assert!(run(&runtime, &install_deploy("Sets", SETS), 1)
+            .await
+            .is_empty());
         let errors = run(
             &runtime,
             "new s : Sets, out : Sets in { \
@@ -230,7 +258,10 @@ fn pairs(label: &str, entries: Vec<(Par, Par)>) -> Par {
         .into_iter()
         .map(|(key, value)| node(label, MAP_ENTRY_LABEL, vec![key, value]))
         .collect();
-    collections_final(label, node(label, "Pairs", vec![node(label, MAP_LABEL, entries)]))
+    collections_final(
+        label,
+        node(label, "Pairs", vec![node(label, MAP_LABEL, entries)]),
+    )
 }
 
 fn marker_of(par: &Par) -> Par {
@@ -243,7 +274,9 @@ fn marker_of(par: &Par) -> Par {
 #[tokio::test]
 async fn a_hole_as_a_map_key_in_a_pattern_binds_the_key_and_a_map_is_built_with_holes() {
     with_runtime("hole-in-a-map-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Sets", SETS), 1).await.is_empty());
+        assert!(run(&runtime, &install_deploy("Sets", SETS), 1)
+            .await
+            .is_empty());
         let errors = run(
             &runtime,
             "new s : Sets, out : Sets in { \
@@ -256,13 +289,10 @@ async fn a_hole_as_a_map_key_in_a_pattern_binds_the_key_and_a_map_is_built_with_
         let (channel, label) = waiting(&runtime).await;
         let sent = pairs(&label, vec![(unit(&label), vee(&label))]);
         let built = built_by_sending(&runtime, channel, &label, sent).await;
-        let expected = pairs(
-            &label,
-            vec![
-                (unit(&label), unit(&label)),
-                (vee(&label), node(&label, "Wrap", vec![unit(&label)])),
-            ],
-        );
+        let expected = pairs(&label, vec![
+            (unit(&label), unit(&label)),
+            (vee(&label), node(&label, "Wrap", vec![unit(&label)])),
+        ]);
         assert_eq!(marker_of(&expected), ground_marker_tag_par(&label, true));
         assert_eq!(built, vec![expected]);
     })
@@ -272,7 +302,9 @@ async fn a_hole_as_a_map_key_in_a_pattern_binds_the_key_and_a_map_is_built_with_
 #[tokio::test]
 async fn a_map_pattern_with_a_hole_as_its_key_does_not_match_a_map_with_another_value() {
     with_runtime("hole-in-a-map-", |runtime| async move {
-        assert!(run(&runtime, &install_deploy("Sets", SETS), 1).await.is_empty());
+        assert!(run(&runtime, &install_deploy("Sets", SETS), 1)
+            .await
+            .is_empty());
         let errors = run(
             &runtime,
             "new s : Sets, out : Sets in { \
@@ -284,7 +316,11 @@ async fn a_map_pattern_with_a_hole_as_its_key_does_not_match_a_map_with_another_
         let (channel, label) = waiting(&runtime).await;
         let sent = pairs(&label, vec![(unit(&label), unit(&label))]);
         let built = built_by_sending(&runtime, channel, &label, sent.clone()).await;
-        assert_eq!(built, vec![sent], "the receive does not fire; the sent term stays");
+        assert_eq!(
+            built,
+            vec![sent],
+            "the receive does not fire; the sent term stays"
+        );
     })
     .await;
 }

@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use super::checkpoint::SoftCheckpoint;
 use super::errors::RSpaceError;
+use super::guard_walk::{self, GuardDebit, GuardTerm, ReceiveContent};
 use super::hashing::blake2b256_hash::Blake2b256Hash;
 use super::hashing::stable_hash_provider::hash;
 use super::history::history_reader::HistoryReader;
@@ -34,7 +35,6 @@ use super::rspace_interface::{
     ContResult, ISpace, MaybeConsumeResult, MaybeProduceCandidate, MaybeProduceResult, RSpaceResult,
 };
 use super::search_charge::{self, GuardSize, ReceiveNote, SearchWork, TermOperations};
-use super::guard_walk::{self, GuardDebit, GuardTerm, ReceiveContent};
 use super::striped_locks::{self, ChannelLockGuard};
 use super::trace::Log;
 use super::trace::event::{COMM, Consume, Event, IOEvent, Produce};
@@ -80,6 +80,7 @@ pub struct ReplayRSpace<C, P, A, K> {
     data_sizes: Arc<dashmap::DashMap<Blake2b256Hash, usize>>,
     receive_content: Arc<dashmap::DashMap<Blake2b256Hash, ReceiveContent<C, P, K>>>,
     data_content: Arc<dashmap::DashMap<Blake2b256Hash, A>>,
+    guard_recording: Arc<AtomicBool>,
     logger: Arc<Mutex<Box<dyn RSpaceLogger<C, P, A, K>>>>,
     replay_waiting_continuations_estimate: Arc<AtomicI64>,
     // Fixed-size striped locks — mirrors the RSpace fix in rspace.rs (PR #72).
@@ -328,13 +329,15 @@ where
                 .iter()
                 .map(|ch| striped_locks::channel_hash(ch))
                 .collect();
-            self.receive_content
-                .entry(consume_ref.hash.clone())
-                .or_insert_with(|| ReceiveContent {
-                    channels: channels.clone(),
-                    patterns: patterns.clone(),
-                    continuation: continuation.clone(),
-                });
+            if self.guard_recording.load(Ordering::Relaxed) {
+                self.receive_content
+                    .entry(consume_ref.hash.clone())
+                    .or_insert_with(|| ReceiveContent {
+                        channels: channels.clone(),
+                        patterns: patterns.clone(),
+                        continuation: continuation.clone(),
+                    });
+            }
             let _lock_guard = self.consume_lock(&channel_hashes).await;
 
             metrics::counter!("replay_rspace.consume.calls", "source" => "rspace").increment(1);
@@ -367,9 +370,11 @@ where
         self.data_sizes
             .entry(produce_ref.hash.clone())
             .or_insert(size);
-        self.data_content
-            .entry(produce_ref.hash.clone())
-            .or_insert_with(|| data.clone());
+        if self.guard_recording.load(Ordering::Relaxed) {
+            self.data_content
+                .entry(produce_ref.hash.clone())
+                .or_insert_with(|| data.clone());
+        }
         let _lock_guard = self.produce_lock(&channel).await;
         metrics::counter!("replay_rspace.produce.calls", "source" => "rspace").increment(1);
         let start = Instant::now();
@@ -495,6 +500,10 @@ where
         search_charge::walk_work(&*store, &operations, term)
     }
 
+    fn set_guard_recording(&self, enabled: bool) {
+        self.guard_recording.store(enabled, Ordering::Relaxed);
+    }
+
     async fn guard_replay(
         &self,
         pre_state: &SoftCheckpoint<C, P, A, K>,
@@ -539,15 +548,18 @@ where
         for mark in replay.marks {
             let waiting = store.get_continuations_arc(&mark.channels);
             let Some((index, stored)) = waiting.iter().enumerate().find(|(_, wc)| {
-                wc.source.hash == mark.receive
-                    && self.matcher.is_starved(&wc.continuation) != mark.starved
+                wc.source.hash == mark.receive &&
+                    self.matcher.is_starved(&wc.continuation) != mark.starved
             }) else {
                 return Err(RSpaceError::SearchMismatch(format!(
                     "receive {} is not waiting when its starved mark is set",
                     mark.receive
                 )));
             };
-            if let Some(marked) = self.matcher.marked_starved(&stored.continuation, mark.starved) {
+            if let Some(marked) = self
+                .matcher
+                .marked_starved(&stored.continuation, mark.starved)
+            {
                 let replaced = WaitingContinuation {
                     continuation: marked,
                     ..stored.as_ref().clone()
@@ -662,6 +674,7 @@ where
             channels: Arc::new(dashmap::DashMap::new()),
             receives: Arc::new(dashmap::DashMap::new()),
             data_sizes: Arc::new(dashmap::DashMap::new()),
+            guard_recording: Arc::new(AtomicBool::new(true)),
             receive_content: Arc::new(dashmap::DashMap::new()),
             data_content: Arc::new(dashmap::DashMap::new()),
             logger: Arc::new(Mutex::new(Box::new(BasicLogger::new()))),
@@ -697,6 +710,7 @@ where
             channels: Arc::new(dashmap::DashMap::new()),
             receives: Arc::new(dashmap::DashMap::new()),
             data_sizes: Arc::new(dashmap::DashMap::new()),
+            guard_recording: Arc::new(AtomicBool::new(true)),
             receive_content: Arc::new(dashmap::DashMap::new()),
             data_content: Arc::new(dashmap::DashMap::new()),
             logger: Arc::new(Mutex::new(logger)),
@@ -1245,6 +1259,7 @@ where
 
         if !metric_label.is_empty() {
             metrics::counter!(metric_label, "source" => REPLAY_RSPACE_METRICS_SOURCE).increment(1);
+            super::comm_throughput::record("replay");
         }
 
         // Call logger for reporting events
@@ -1309,6 +1324,25 @@ where
 
         // Mark the completion of spawn operation
         tracing::trace!(target: "f1r3fly.rspace.ops", mark = "finished-spawn", "spawn");
+        Ok(rspace)
+    }
+
+    pub fn spawn_with_logger(
+        &self,
+        root: &Blake2b256Hash,
+        logger: Box<dyn RSpaceLogger<C, P, A, K>>,
+    ) -> Result<Self, RSpaceError> {
+        let history_repo = self.get_history_repository();
+        let next_history = history_repo.reset(root)?;
+        let history_reader = next_history.get_history_reader(&next_history.root())?;
+        let hot_store = HotStoreInstances::create_from_hr(history_reader.base());
+        let rspace = Self::apply_with_logger(
+            Arc::new(next_history),
+            Arc::new(hot_store),
+            self.matcher.clone(),
+            logger,
+        );
+        rspace.restore_installs();
         Ok(rspace)
     }
 
@@ -1543,6 +1577,27 @@ mod tests {
         )
         .unwrap();
         replay
+    }
+
+    #[tokio::test]
+    async fn replay_keeps_payloads_only_when_guard_recording_is_enabled() {
+        let space = make_replay_rspace().await;
+        for enabled in [true, false, true] {
+            space.set_guard_recording(enabled);
+            space.rig(Vec::new()).await.unwrap();
+            space
+                .produce("out".into(), "data".into(), false)
+                .await
+                .unwrap();
+            space
+                .consume(vec!["in".into()], vec![Wildcard], "body".into(), false, BTreeSet::new())
+                .await
+                .unwrap();
+            assert_eq!(space.receive_content.len(), usize::from(enabled));
+            assert_eq!(space.data_content.len(), usize::from(enabled));
+            assert_eq!(space.receives.len(), 1);
+            assert_eq!(space.data_sizes.len(), 1);
+        }
     }
 
     // 32 par-branches, each calling produce() on its own private channels —

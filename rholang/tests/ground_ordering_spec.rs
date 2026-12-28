@@ -57,8 +57,12 @@ const KINDS: [(&str, &str, &str); 15] = [
     ("Float32", "-1.5f32", "1.6f32"),
 ];
 
-const ORDERED: [&str; 8] = ["true", "false", "true", "true", "false", "true", "false", "true"];
-const NOT_ORDERED: [&str; 8] = ["error", "error", "error", "error", "error", "true", "false", "true"];
+const ORDERED: [&str; 8] = [
+    "true", "false", "true", "true", "false", "true", "false", "true",
+];
+const NOT_ORDERED: [&str; 8] = [
+    "error", "error", "error", "error", "error", "true", "false", "true",
+];
 
 fn comparisons(low: &str, high: &str) -> [String; 8] {
     [
@@ -109,7 +113,11 @@ async fn rholang_orders_thirteen_of_the_fifteen_kinds_and_not_uri_or_byte_array(
             };
             for (expression, expected) in comparisons(low, high).iter().zip(expected) {
                 seed += 1;
-                assert_eq!(truth(&runtime, expression, seed).await, expected, "{kind}: {expression}");
+                assert_eq!(
+                    truth(&runtime, expression, seed).await,
+                    expected,
+                    "{kind}: {expression}"
+                );
             }
         }
     })

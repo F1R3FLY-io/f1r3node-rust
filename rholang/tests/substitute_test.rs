@@ -29,7 +29,10 @@ fn substitute_instance() -> Substitute {
     let cost = Cost::create(0, "substitute_test".to_string());
     let cost_manager = CostManager::new(cost);
 
-    Substitute { cost: cost_manager, matches_as_reduced: false }
+    Substitute {
+        cost: cost_manager,
+        matches_as_reduced: false,
+    }
 }
 
 fn generate_random_subsequence<T: Clone>(items: &[T]) -> Vec<T> {

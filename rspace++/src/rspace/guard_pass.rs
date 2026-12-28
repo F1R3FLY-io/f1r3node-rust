@@ -57,14 +57,23 @@ pub fn pass<P, A: Clone, K, C: PartialEq>(
     if channels.len() != patterns.len() || channels.len() != data.len() || channels.is_empty() {
         return Some(outcome);
     }
+    let required = arrived.and_then(|(channel, hash)| {
+        let mut positions = channels.iter().enumerate().filter(|(_, c)| *c == channel);
+        let (i, _) = positions.next()?;
+        positions.next().is_none().then_some((i, hash))
+    });
     let per_bind: Vec<Vec<Matched<A>>> = patterns
         .iter()
         .zip(data)
-        .map(|(pattern, on_channel)| {
+        .enumerate()
+        .map(|(bind, (pattern, on_channel))| {
             let mut matched: Vec<Matched<A>> = on_channel
                 .iter()
                 .enumerate()
                 .filter_map(|(index, datum)| {
+                    if required.is_some_and(|(i, hash)| i == bind && &datum.source.hash != hash) {
+                        return None;
+                    }
                     matcher.get(pattern, &datum.a).map(|value| Matched {
                         hash: datum.source.hash.clone(),
                         index,
@@ -78,6 +87,16 @@ pub fn pass<P, A: Clone, K, C: PartialEq>(
         .collect();
     if per_bind.iter().any(Vec::is_empty) {
         return Some(outcome);
+    }
+    let arrived = arrived.filter(|_| required.is_none());
+    if let Some((channel, hash)) = arrived {
+        if !channels
+            .iter()
+            .zip(&per_bind)
+            .any(|(c, matches)| c == channel && matches.iter().any(|m| &m.hash == hash))
+        {
+            return Some(outcome);
+        }
     }
     let budget = budget.map(|phlo| phlo.max(0));
     let mut choice = vec![0usize; per_bind.len()];
@@ -112,9 +131,8 @@ fn is_candidate<A, C: PartialEq>(
     arrived: Option<(&C, &Blake2b256Hash)>,
 ) -> bool {
     let picked = |bind: usize| &per_bind[bind][choice[bind]];
-    let distinct = (0..choice.len()).all(|i| {
-        (0..i).all(|j| channels[i] != channels[j] || picked(i).index != picked(j).index)
-    });
+    let distinct = (0..choice.len())
+        .all(|i| (0..i).all(|j| channels[i] != channels[j] || picked(i).index != picked(j).index));
     let new = match arrived {
         None => true,
         Some((channel, hash)) => {
@@ -147,6 +165,7 @@ mod tests {
     struct Toy {
         each: i64,
         seen: Mutex<Vec<Vec<i64>>>,
+        probes: Mutex<usize>,
     }
 
     impl Toy {
@@ -154,6 +173,7 @@ mod tests {
             Toy {
                 each,
                 seen: Mutex::new(Vec::new()),
+                probes: Mutex::new(0),
             }
         }
 
@@ -162,6 +182,7 @@ mod tests {
 
     impl Match<i64, i64, Option<i64>> for Toy {
         fn get(&self, pattern: &i64, datum: &i64) -> Option<i64> {
+            *self.probes.lock().unwrap() += 1;
             (datum >= pattern).then_some(*datum)
         }
 
@@ -261,6 +282,49 @@ mod tests {
         .unwrap();
         assert_eq!(outcome.candidates, 2);
         assert_eq!(toy.seen(), vec![vec![1, 20], vec![2, 20]]);
+        assert_eq!(*toy.probes.lock().unwrap(), 3);
+    }
+
+    #[test]
+    fn replay_stops_at_the_recorded_guard_budget() {
+        use crate::rspace::guard_walk::verify_charge;
+        use crate::rspace::trace::event::GuardCharge;
+
+        let toy = Toy::costing(4);
+        let data = [datum(1, 1), datum(2, 2), datum(3, 3), datum(4, 4)];
+        let receive = hash(5);
+        let charge = GuardCharge {
+            receive: receive.clone(),
+            phlo: 5,
+            starved: true,
+        };
+        let mut records = vec![charge.clone()];
+        let actual = verify_charge(&receive, &mut records, false, |budget| {
+            pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, budget)
+        })
+        .unwrap();
+        assert_eq!(actual, Some(charge));
+        assert!(records.is_empty());
+        assert_eq!(toy.seen(), vec![vec![1]]);
+    }
+
+    #[test]
+    fn a_repeated_channel_can_take_the_arrival_in_either_position() {
+        let toy = Toy::costing(1);
+        let data = [datum(1, 1), datum(2, 2), datum(3, 3)];
+        let arrived = hash(2);
+        let result = pass(
+            &toy,
+            &["c", "c"],
+            &[0, 0],
+            &GUARDED,
+            &[on(&data), on(&data)],
+            Some((&"c", &arrived)),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.candidates, 4);
+        assert_eq!(toy.seen(), vec![vec![1, 2], vec![2, 1], vec![2, 3], vec![3, 2]]);
     }
 
     #[test]
@@ -269,15 +333,13 @@ mod tests {
         let left = [datum(1, 1)];
         let right: [Datum<i64>; 0] = [];
         let outcome =
-            pass(&toy, &["c", "d"], &[0, 0], &GUARDED, &[on(&left), on(&right)], None, UNBOUNDED).unwrap();
-        assert_eq!(
-            outcome,
-            Outcome {
-                candidates: 0,
-                phlo: 0,
-                starved: false,
-            }
-        );
+            pass(&toy, &["c", "d"], &[0, 0], &GUARDED, &[on(&left), on(&right)], None, UNBOUNDED)
+                .unwrap();
+        assert_eq!(outcome, Outcome {
+            candidates: 0,
+            phlo: 0,
+            starved: false,
+        });
     }
 
     #[test]
@@ -285,7 +347,8 @@ mod tests {
         let toy = Toy::costing(1);
         let data = [datum(1, 1), datum(2, 2)];
         let outcome =
-            pass(&toy, &["c", "c"], &[0, 0], &GUARDED, &[on(&data), on(&data)], None, UNBOUNDED).unwrap();
+            pass(&toy, &["c", "c"], &[0, 0], &GUARDED, &[on(&data), on(&data)], None, UNBOUNDED)
+                .unwrap();
         assert_eq!(outcome.candidates, 2);
         assert_eq!(toy.seen(), vec![vec![1, 2], vec![2, 1]]);
     }
@@ -295,14 +358,11 @@ mod tests {
         let toy = Toy::costing(4);
         let data = [datum(10, 1), datum(20, 2), datum(30, 3)];
         let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, Some(10)).unwrap();
-        assert_eq!(
-            outcome,
-            Outcome {
-                candidates: 3,
-                phlo: 10,
-                starved: true,
-            }
-        );
+        assert_eq!(outcome, Outcome {
+            candidates: 3,
+            phlo: 10,
+            starved: true,
+        });
         assert_eq!(toy.seen(), vec![vec![10], vec![20]]);
     }
 
@@ -311,14 +371,11 @@ mod tests {
         let toy = Toy::costing(4);
         let data = [datum(10, 1), datum(20, 2)];
         let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, Some(8)).unwrap();
-        assert_eq!(
-            outcome,
-            Outcome {
-                candidates: 2,
-                phlo: 8,
-                starved: false,
-            }
-        );
+        assert_eq!(outcome, Outcome {
+            candidates: 2,
+            phlo: 8,
+            starved: false,
+        });
     }
 
     #[test]
@@ -326,15 +383,13 @@ mod tests {
         let toy = Toy::costing(4);
         let data = [datum(10, 1), datum(20, 2)];
         for budget in [0, -5] {
-            let outcome = pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, Some(budget)).unwrap();
-            assert_eq!(
-                outcome,
-                Outcome {
-                    candidates: 1,
-                    phlo: 0,
-                    starved: true,
-                }
-            );
+            let outcome =
+                pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], None, Some(budget)).unwrap();
+            assert_eq!(outcome, Outcome {
+                candidates: 1,
+                phlo: 0,
+                starved: true,
+            });
         }
         assert!(toy.seen().is_empty());
     }
@@ -345,15 +400,13 @@ mod tests {
         let data = [datum(10, 1)];
         let arrived = hash(9);
         let outcome =
-            pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], Some((&"c", &arrived)), Some(0)).unwrap();
-        assert_eq!(
-            outcome,
-            Outcome {
-                candidates: 0,
-                phlo: 0,
-                starved: false,
-            }
-        );
+            pass(&toy, &["c"], &[0], &GUARDED, &[on(&data)], Some((&"c", &arrived)), Some(0))
+                .unwrap();
+        assert_eq!(outcome, Outcome {
+            candidates: 0,
+            phlo: 0,
+            starved: false,
+        });
     }
 
     #[test]

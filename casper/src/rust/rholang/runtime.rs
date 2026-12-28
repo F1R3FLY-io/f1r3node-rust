@@ -184,7 +184,7 @@ fn system_deploy_consume_all_pattern() -> BindPattern {
 /// Diagnostic label for a system deploy (closeBlock / slash / precharge /
 /// refund). Called lazily inside tracing field evaluation, so it costs nothing
 /// unless the event is enabled.
-fn system_deploy_kind<S: SystemDeployTrait>(sd: &S) -> &'static str {
+pub(super) fn system_deploy_kind<S: SystemDeployTrait>(sd: &S) -> &'static str {
     let any = sd.as_any();
     if any.downcast_ref::<CloseBlockDeploy>().is_some() {
         "closeBlock"
@@ -518,7 +518,17 @@ impl RuntimeOps {
                     pk: deploy.pk.clone(),
                     rand: pre_charge_rand,
                 })
-                .await?;
+                .await
+                .map_err(|error| match error {
+                    CasperError::SystemRuntimeError(SystemDeployPlatformFailure::ConsumeFailed) => {
+                        CasperError::SystemRuntimeError(
+                            SystemDeployPlatformFailure::GasPaymentFailure(format!(
+                                "PreCharge returned no reply, deploy_sig={deploy_sig_hex}"
+                            )),
+                        )
+                    }
+                    other => other,
+                })?;
             metrics::histogram!(BLOCK_PLAY_DEPLOY_PRECHARGE_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                 .record(precharge_start.elapsed().as_secs_f64());
             if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
@@ -573,7 +583,17 @@ impl RuntimeOps {
                             refund_amount: pd.refund_amount(),
                             rand: refund_rand,
                         })
-                        .await?;
+                        .await
+                        .map_err(|error| match error {
+                            CasperError::SystemRuntimeError(
+                                SystemDeployPlatformFailure::ConsumeFailed,
+                            ) => CasperError::SystemRuntimeError(
+                                SystemDeployPlatformFailure::GasRefundFailure(format!(
+                                    "Refund returned no reply, deploy_sig={deploy_sig_hex}"
+                                )),
+                            ),
+                            other => other,
+                        })?;
                     metrics::histogram!(BLOCK_PLAY_DEPLOY_REFUND_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                         .record(refund_start.elapsed().as_secs_f64());
                     eval_collector_state.add(event_log, mergeable_channels);
@@ -1096,18 +1116,9 @@ impl RuntimeOps {
                     ),
                 )),
             },
-            None => {
-                // INSTRUMENT (temporary): dump the leftover replay COMMs — names
-                // the consume the closeBlock stalled on at replay.
-                if self.runtime.is_replay().await {
-                    if let Err(e) = self.runtime.check_replay_data().await {
-                        tracing::error!(target: "f1r3fly.casper.replay_block", kind = system_deploy_kind(system_deploy), "system-deploy ConsumeFailed replay stall (THIS is the deploy that returned None): {}", e);
-                    }
-                }
-                Err(CasperError::SystemRuntimeError(
-                    SystemDeployPlatformFailure::ConsumeFailed,
-                ))
-            }
+            None => Err(CasperError::SystemRuntimeError(
+                SystemDeployPlatformFailure::ConsumeFailed,
+            )),
         }?;
         if let Some(rss_kb) = crate::rust::util::rholang::mem_profiler::read_vm_rss_kb() {
             tracing::debug!(target: "f1r3fly.casper.mem_profile", step = "after_match_result", rss_kb);

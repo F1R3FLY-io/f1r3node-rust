@@ -77,7 +77,11 @@ async fn deploy(
         )
         .await
         .expect("evaluation runs");
-    assert!(result.errors.is_empty(), "deploy {seed}: {:?}", result.errors);
+    assert!(
+        result.errors.is_empty(),
+        "deploy {seed}: {:?}",
+        result.errors
+    );
 }
 
 async fn fired(runtime: &RhoRuntimeImpl) -> usize {
@@ -88,7 +92,11 @@ async fn fired(runtime: &RhoRuntimeImpl) -> usize {
 }
 
 // Both wallets hold a billion: enough for any send-side comm_need here.
-fn funded() -> Arc<MembraneMeter> { MembraneMeter::play(Arc::new(Gate { per_wallet: 1_000_000_000 })) }
+fn funded() -> Arc<MembraneMeter> {
+    MembraneMeter::play(Arc::new(Gate {
+        per_wallet: RevAmount::from_u64(1_000_000_000),
+    }))
+}
 
 // A send-side bound small enough for `funded`, and a sealed-receive bound
 // larger than any wallet, so only the receive-side need of a sealed COMM
@@ -120,7 +128,11 @@ async fn a_plain_cross_deploy_comm_is_admitted_when_both_wallets_cover_their_nee
     in_runtime(|runtime| async move {
         deploy(&runtime, PLAIN, &ALICE, 1, 1, SMALL_LIMIT, funded()).await;
         deploy(&runtime, SEND, &BOB, 2, 1, SMALL_LIMIT, funded()).await;
-        assert_eq!(fired(&runtime).await, 1, "an unsealed cross-deploy COMM is admitted");
+        assert_eq!(
+            fired(&runtime).await,
+            1,
+            "an unsealed cross-deploy COMM is admitted"
+        );
     })
     .await;
 }
@@ -135,7 +147,10 @@ async fn a_sealed_whole_receive_refuses_the_same_send_when_its_bound_exceeds_its
         deploy(&runtime, SEND, &BOB, 2, 1, SMALL_LIMIT, funded()).await;
         assert_eq!(fired(&runtime).await, 0, "the sealed receive takes no send");
         assert_eq!(
-            runtime.get_data(&RhoString::create_par("c".to_string())).await.len(),
+            runtime
+                .get_data(&RhoString::create_par("c".to_string()))
+                .await
+                .len(),
             1,
             "the send waits on the channel"
         );
@@ -150,7 +165,11 @@ async fn a_sealed_whole_receive_within_its_bound_takes_the_send() {
         // and made. Isolates the gate as the priced hold in admits_comm.
         deploy(&runtime, SEALED, &ALICE, 1, 1, SMALL_LIMIT, funded()).await;
         deploy(&runtime, SEND, &BOB, 2, 1, SMALL_LIMIT, funded()).await;
-        assert_eq!(fired(&runtime).await, 1, "a sealed COMM within its bound is admitted");
+        assert_eq!(
+            fired(&runtime).await,
+            1,
+            "a sealed COMM within its bound is admitted"
+        );
     })
     .await;
 }
@@ -160,7 +179,11 @@ async fn at_price_zero_the_sealed_receive_takes_the_send_whatever_its_bound() {
     in_runtime(|runtime| async move {
         deploy(&runtime, SEALED, &ALICE, 1, 0, HUGE_LIMIT, funded()).await;
         deploy(&runtime, SEND, &BOB, 2, 0, HUGE_LIMIT, funded()).await;
-        assert_eq!(fired(&runtime).await, 1, "a price-zero sealed COMM is admitted");
+        assert_eq!(
+            fired(&runtime).await,
+            1,
+            "a price-zero sealed COMM is admitted"
+        );
     })
     .await;
 }

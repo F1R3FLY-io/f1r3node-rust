@@ -5,7 +5,7 @@ use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::rhoapi::Par;
 use models::rust::normalizer_env::with_deployer_id;
 use rholang::rust::interpreter::accounting::costs::Cost;
-use rholang::rust::interpreter::accounting::rev_stack::{RevStacks, WalletOwner};
+use rholang::rust::interpreter::accounting::rev_stack::{RevAmount, RevStacks, WalletOwner};
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::{RhoBoolean, RhoNumber, RhoString, RhoTuple2};
 use rholang::rust::interpreter::system_processes::{BlockData, DeployData};
@@ -87,7 +87,9 @@ async fn replies(runtime: &RhoRuntimeImpl, channel: &str) -> Vec<(bool, Par)> {
 async fn holding_a_slot_name_is_the_authority_to_draw_on_its_stack() {
     let runtime = runtime().await;
     let (alice, bob) = (key(), key());
-    stacks(&runtime).deposit(&alice.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(1_000u64))
+        .unwrap();
     at_block(&runtime, 1, &alice).await;
     let term = format!(
         r#"new w(`rho:rev:wallet`), d(`rho:system:deployerId`), slot, funded, drawn in {{
@@ -114,7 +116,9 @@ async fn holding_a_slot_name_is_the_authority_to_draw_on_its_stack() {
 async fn a_grant_is_drawn_only_inside_its_window() {
     let runtime = runtime().await;
     let (sponsor, newcomer) = (key(), key());
-    stacks(&runtime).deposit(&sponsor.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&sponsor.owner, RevAmount::from(1_000u64))
+        .unwrap();
     at_block(&runtime, 1, &sponsor).await;
     run(
         &runtime,
@@ -177,8 +181,12 @@ async fn an_expired_grant_returns_each_funders_share() {
 
     let runtime = runtime().await;
     let (sponsor, carol, newcomer, anyone) = (key(), key(), key(), key());
-    stacks(&runtime).deposit(&sponsor.owner, 1_000).unwrap();
-    stacks(&runtime).deposit(&carol.owner, 1_000).unwrap();
+    stacks(&runtime)
+        .deposit(&sponsor.owner, RevAmount::from(1_000u64))
+        .unwrap();
+    stacks(&runtime)
+        .deposit(&carol.owner, RevAmount::from(1_000u64))
+        .unwrap();
     at_block(&runtime, 1, &sponsor).await;
     run(
         &runtime,

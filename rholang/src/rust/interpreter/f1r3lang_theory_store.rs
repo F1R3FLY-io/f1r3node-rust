@@ -2,8 +2,7 @@ use crypto::rust::hash::blake2b256::Blake2b256;
 use models::rhoapi::g_unforgeable::UnfInstance;
 use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{
-    BindPattern, GPrivate, GUnforgeable, ListParWithRandom, Par, ParWithRandom,
-    TaggedContinuation,
+    BindPattern, GPrivate, GUnforgeable, ListParWithRandom, Par, ParWithRandom, TaggedContinuation,
 };
 use models::rust::utils::new_wildcard_par;
 
@@ -57,7 +56,10 @@ impl TheoryInstallState {
 
     pub fn take_bound_refusals(&self) -> Vec<String> {
         std::mem::take(
-            &mut *self.bound_refusals.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+            &mut *self
+                .bound_refusals
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
         )
     }
 }
@@ -98,12 +100,14 @@ pub fn stored_theory(
     store: &dyn CellStore,
     hash: &[u8; 32],
 ) -> Result<Option<StoredTheory>, TheoryStoreError> {
-    Ok(read_single(store, &theory_value_channel(hash), VALUE_TAG)?.map(|canonical_value| {
-        StoredTheory {
-            hash: *hash,
-            canonical_value,
-        }
-    }))
+    Ok(
+        read_single(store, &theory_value_channel(hash), VALUE_TAG)?.map(|canonical_value| {
+            StoredTheory {
+                hash: *hash,
+                canonical_value,
+            }
+        }),
+    )
 }
 
 pub fn theory_name_channel(name: &str) -> Par { domain_channel(NAME_DOMAIN, name.as_bytes()) }
@@ -113,15 +117,27 @@ pub fn theory_value_channel(hash: &[u8; 32]) -> Par { domain_channel(VALUE_DOMAI
 pub fn theory_claim_channel(name: &str) -> Par { domain_channel(CLAIM_DOMAIN, name.as_bytes()) }
 
 pub fn theory_name_datum(name: &str, hash: &[u8; 32]) -> ListParWithRandom {
-    single(NAME_TAG, hash.to_vec(), fixed_random(NAME_DOMAIN, name.as_bytes()))
+    single(
+        NAME_TAG,
+        hash.to_vec(),
+        fixed_random(NAME_DOMAIN, name.as_bytes()),
+    )
 }
 
 pub fn theory_value_datum(theory: &StoredTheory) -> ListParWithRandom {
-    single(VALUE_TAG, theory.canonical_value.clone(), fixed_random(VALUE_DOMAIN, &theory.hash))
+    single(
+        VALUE_TAG,
+        theory.canonical_value.clone(),
+        fixed_random(VALUE_DOMAIN, &theory.hash),
+    )
 }
 
 pub fn theory_claim_token(name: &str) -> ListParWithRandom {
-    single(CLAIM_TAG, name.as_bytes().to_vec(), fixed_random(CLAIM_DOMAIN, name.as_bytes()))
+    single(
+        CLAIM_TAG,
+        name.as_bytes().to_vec(),
+        fixed_random(CLAIM_DOMAIN, name.as_bytes()),
+    )
 }
 
 pub fn theory_claim_pattern() -> BindPattern {
@@ -191,8 +207,12 @@ fn read_single(
             if RhoString::unapply(&t).as_deref() != Some(tag) || datum.persist {
                 return Err(malformed());
             }
-            RhoByteArray::unapply(&value).map(Some).ok_or_else(malformed)
+            RhoByteArray::unapply(&value)
+                .map(Some)
+                .ok_or_else(malformed)
         }
-        _ => Err(TheoryStoreError::Corrupt(format!("more than one {tag} datum"))),
+        _ => Err(TheoryStoreError::Corrupt(format!(
+            "more than one {tag} datum"
+        ))),
     }
 }

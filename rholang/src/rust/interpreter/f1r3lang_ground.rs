@@ -5,12 +5,10 @@ use mettail_rholang_codegen::{
     parse_reflected_tag, reflected_tag_string, FltPatternReflection, ReflectedCodecBudget,
     BOUND_VAR_REFLECT_LABEL,
 };
-use models::rhoapi::var::VarInstance;
 use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
-use models::rhoapi::{
-    EList, EMethod, EPathMap, ETuple, Expr, KeyValuePair, Par,
-};
+use models::rhoapi::var::VarInstance;
+use models::rhoapi::{EList, EMethod, EPathMap, ETuple, Expr, KeyValuePair, Par};
 use models::rust::par_map::ParMap;
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
 use models::rust::par_set::ParSet;
@@ -88,13 +86,9 @@ pub const SCALAR_SORTS: [&str; 15] = [
 
 pub const PROCESS_SORT: &str = "F1r3langProc";
 
-pub fn is_ground_sort(sort: &str) -> bool {
-    sort == PROCESS_SORT || SCALAR_SORTS.contains(&sort)
-}
+pub fn is_ground_sort(sort: &str) -> bool { sort == PROCESS_SORT || SCALAR_SORTS.contains(&sort) }
 
-pub fn is_scalar(par: &Par) -> bool {
-    scalar(par).is_some()
-}
+pub fn is_scalar(par: &Par) -> bool { scalar(par).is_some() }
 
 pub fn scalar_par(instance: ExprInstance) -> Par {
     Par::default().with_exprs(vec![Expr {
@@ -107,13 +101,17 @@ pub const PROCESS_LABEL: &str = "^process";
 pub const PROCESS_WRAPPER: &str = "^proc/1";
 
 fn hex_leaf(label: String, bytes: &[u8]) -> Term {
-    Term::Apply(label, vec![Term::Literal(Literal::String(hex::encode(bytes)))])
+    Term::Apply(label, vec![Term::Literal(Literal::String(hex::encode(
+        bytes,
+    )))])
 }
 
 fn hex_of(arguments: &[Term]) -> Option<&str> {
     match arguments {
         [Term::Literal(Literal::String(text))]
-            if text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
+            if text
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
         {
             Some(text)
         }
@@ -127,7 +125,10 @@ pub fn scalar_term(par: &Par) -> Option<Term> {
         ExprInstance::GBool(value) => Term::Literal(Literal::Boolean(*value)),
         ExprInstance::GInt(value) => Term::Literal(Literal::Integer(i128::from(*value))),
         ExprInstance::GString(text) => Term::Literal(Literal::String(text.clone())),
-        other => hex_leaf(format!("{SCALAR_LABEL}{}", sort_of(other)?), &par.encode_to_vec()),
+        other => hex_leaf(
+            format!("{SCALAR_LABEL}{}", sort_of(other)?),
+            &par.encode_to_vec(),
+        ),
     })
 }
 
@@ -217,9 +218,7 @@ impl Processes {
             .len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
 }
 
 fn wrapped_process<'p>(label: &str, par: &'p Par) -> Option<&'p Par> {
@@ -243,10 +242,9 @@ pub fn process_wrapper(label: &str, process: Par) -> Par {
 pub fn leaf_term(label: &str, par: &Par, processes: &Processes) -> Option<Term> {
     scalar_term(par).or_else(|| {
         let process = wrapped_process(label, par)?;
-        Some(Term::Apply(
-            PROCESS_LABEL.to_string(),
-            vec![Term::Literal(Literal::String(processes.keep(process)))],
-        ))
+        Some(Term::Apply(PROCESS_LABEL.to_string(), vec![Term::Literal(
+            Literal::String(processes.keep(process)),
+        )]))
     })
 }
 
@@ -269,7 +267,9 @@ pub fn is_ground_child(label: &str, child: &Par) -> bool {
             list.ps.get(1) == Some(&ground_marker_tag_par(label, true))
         }
         Some(_) => rho_collection(child).is_some_and(|collection| {
-            collection.elements().all(|element| is_ground_element(label, element))
+            collection
+                .elements()
+                .all(|element| is_ground_element(label, element))
         }),
         None => false,
     })
@@ -297,9 +297,7 @@ pub use mettail_grammar_core::{
 };
 pub const CAST_PREFIX: &str = "F1r3lang";
 
-pub fn cast_constructor(sort: &str) -> String {
-    format!("{CAST_PREFIX}{sort}")
-}
+pub fn cast_constructor(sort: &str) -> String { format!("{CAST_PREFIX}{sort}") }
 
 pub fn cast_sort(constructor: &str) -> Option<&'static str> {
     let sort = constructor.strip_prefix(CAST_PREFIX)?;
@@ -340,7 +338,10 @@ pub fn rho_collection(par: &Par) -> Option<RhoCollection<'_>> {
         ExprInstance::ESetBody(set) if set.remainder.is_none() => Some(RhoCollection::Set(&set.ps)),
         ExprInstance::EMapBody(map)
             if map.remainder.is_none()
-                && map.kvs.iter().all(|entry| entry.key.is_some() && entry.value.is_some()) =>
+                && map
+                    .kvs
+                    .iter()
+                    .all(|entry| entry.key.is_some() && entry.value.is_some()) =>
         {
             Some(RhoCollection::Map(&map.kvs))
         }
@@ -351,9 +352,7 @@ pub fn rho_collection(par: &Par) -> Option<RhoCollection<'_>> {
     }
 }
 
-fn is_zipper(par: &Par) -> bool {
-    matches!(only_expr(par), Some(ExprInstance::EZipperBody(_)))
-}
+fn is_zipper(par: &Par) -> bool { matches!(only_expr(par), Some(ExprInstance::EZipperBody(_))) }
 
 fn element_term(
     label: &str,
@@ -362,10 +361,9 @@ fn element_term(
     stored: &dyn Fn(&Par) -> Option<Term>,
 ) -> Option<Term> {
     if let Some(instance) = scalar(par) {
-        return Some(Term::Apply(
-            cast_constructor(sort_of(instance)?),
-            vec![scalar_term(par)?],
-        ));
+        return Some(Term::Apply(cast_constructor(sort_of(instance)?), vec![
+            scalar_term(par)?,
+        ]));
     }
     if let Some(read) = collection_term(label, par, processes, stored) {
         return read;
@@ -380,10 +378,9 @@ fn element_term(
     if is_zipper(par) || par.connective_used || !par.locally_free.is_empty() {
         return None;
     }
-    Some(Term::Apply(
-        PROCESS_LABEL.to_string(),
-        vec![Term::Literal(Literal::String(processes.keep(par)))],
-    ))
+    Some(Term::Apply(PROCESS_LABEL.to_string(), vec![Term::Literal(
+        Literal::String(processes.keep(par)),
+    )]))
 }
 
 pub fn collection_term(
@@ -406,7 +403,10 @@ pub fn collection_term(
             RhoCollection::Tuple(ps) => {
                 let mut elements = read(ps)?.into_iter();
                 let first = elements.next()?;
-                Term::Apply(TUPLE_CONSTRUCTOR.to_string(), vec![first, listed(elements.collect())])
+                Term::Apply(TUPLE_CONSTRUCTOR.to_string(), vec![
+                    first,
+                    listed(elements.collect()),
+                ])
             }
             RhoCollection::PathMap(ps) => {
                 Term::Apply(PATH_MAP_CONSTRUCTOR.to_string(), vec![listed(read(ps)?)])
@@ -416,13 +416,10 @@ pub fn collection_term(
                 entries
                     .iter()
                     .map(|entry| {
-                        Some(Term::Apply(
-                            MAP_ENTRY_LABEL.to_string(),
-                            vec![
-                                element_term(label, entry.key.as_ref()?, processes, stored)?,
-                                element_term(label, entry.value.as_ref()?, processes, stored)?,
-                            ],
-                        ))
+                        Some(Term::Apply(MAP_ENTRY_LABEL.to_string(), vec![
+                            element_term(label, entry.key.as_ref()?, processes, stored)?,
+                            element_term(label, entry.value.as_ref()?, processes, stored)?,
+                        ]))
                     })
                     .collect::<Option<Vec<_>>>()?,
             ),
@@ -438,9 +435,9 @@ fn bare_element(label: &str, element: Par) -> Par {
 }
 
 fn collection_par(original: &Par, instance: ExprInstance, elements: &[&Par]) -> Par {
-    let locally_free = elements
-        .iter()
-        .fold(Vec::new(), |free, element| union(free, element.locally_free.clone()));
+    let locally_free = elements.iter().fold(Vec::new(), |free, element| {
+        union(free, element.locally_free.clone())
+    });
     let mut par = original.clone();
     par.exprs = vec![Expr {
         expr_instance: Some(instance),
@@ -452,9 +449,9 @@ fn collection_par(original: &Par, instance: ExprInstance, elements: &[&Par]) -> 
 
 fn list_par(original: &Par, ps: Vec<Par>) -> Par {
     let refs: Vec<&Par> = ps.iter().collect();
-    let locally_free = refs
-        .iter()
-        .fold(Vec::new(), |free, element| union(free, element.locally_free.clone()));
+    let locally_free = refs.iter().fold(Vec::new(), |free, element| {
+        union(free, element.locally_free.clone())
+    });
     let connective_used = refs.iter().any(|element| element.connective_used);
     let list = EList {
         ps: ps.clone(),
@@ -467,9 +464,9 @@ fn list_par(original: &Par, ps: Vec<Par>) -> Par {
 
 fn tuple_par(original: &Par, ps: Vec<Par>) -> Par {
     let refs: Vec<&Par> = ps.iter().collect();
-    let locally_free = refs
-        .iter()
-        .fold(Vec::new(), |free, element| union(free, element.locally_free.clone()));
+    let locally_free = refs.iter().fold(Vec::new(), |free, element| {
+        union(free, element.locally_free.clone())
+    });
     let connective_used = refs.iter().any(|element| element.connective_used);
     let tuple = ETuple {
         ps: ps.clone(),
@@ -488,7 +485,11 @@ fn set_par(original: &Par, ps: Vec<Par>, remainder: Option<models::rhoapi::Var>)
     collection_par(original, ExprInstance::ESetBody(set), &refs)
 }
 
-fn map_par(original: &Par, entries: Vec<(Par, Par)>, remainder: Option<models::rhoapi::Var>) -> Par {
+fn map_par(
+    original: &Par,
+    entries: Vec<(Par, Par)>,
+    remainder: Option<models::rhoapi::Var>,
+) -> Par {
     let mut first: Vec<(Par, Par)> = Vec::with_capacity(entries.len());
     for (key, value) in entries {
         if !first.iter().any(|(kept, _)| kept == &key) {
@@ -504,9 +505,9 @@ fn map_par(original: &Par, entries: Vec<(Par, Par)>, remainder: Option<models::r
 
 fn path_map_par(original: &Par, ps: Vec<Par>) -> Par {
     let refs: Vec<&Par> = ps.iter().collect();
-    let locally_free = refs
-        .iter()
-        .fold(Vec::new(), |free, element| union(free, element.locally_free.clone()));
+    let locally_free = refs.iter().fold(Vec::new(), |free, element| {
+        union(free, element.locally_free.clone())
+    });
     let connective_used = refs.iter().any(|element| element.connective_used);
     let path_map = EPathMap {
         ps: ps.clone(),
@@ -662,11 +663,9 @@ fn final_elements(label: &str, ps: &[Par]) -> Option<Vec<Par>> {
 fn final_form(label: &str, par: &Par) -> Option<Par> {
     stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || match only_expr(par)? {
         ExprInstance::EListBody(list) => {
-            let tagged = list
-                .ps
-                .first()
-                .and_then(tag_of)
-                .and_then(|tag| parse_reflected_tag(&tag).map(|(theory, c)| (theory == label, c.to_string())));
+            let tagged = list.ps.first().and_then(tag_of).and_then(|tag| {
+                parse_reflected_tag(&tag).map(|(theory, c)| (theory == label, c.to_string()))
+            });
             match tagged {
                 Some((true, constructor)) => final_node(label, par, list, &constructor),
                 Some((false, _)) => None,
@@ -705,9 +704,7 @@ fn final_form(label: &str, par: &Par) -> Option<Par> {
     })
 }
 
-pub fn collections_final(label: &str, par: Par) -> Par {
-    final_form(label, &par).unwrap_or(par)
-}
+pub fn collections_final(label: &str, par: Par) -> Par { final_form(label, &par).unwrap_or(par) }
 
 pub fn node(label: &str, constructor: &str, children: Vec<Par>) -> Par {
     let tag = GPrivateBuilder::new_par_from_string(reflected_tag_string(label, constructor));
@@ -722,12 +719,17 @@ pub fn node(label: &str, constructor: &str, children: Vec<Par>) -> Par {
         locally_free = union(locally_free, child.locally_free.clone());
         elements.push(child);
     }
-    new_elist_par(elements, locally_free.clone(), false, None, locally_free, false)
+    new_elist_par(
+        elements,
+        locally_free.clone(),
+        false,
+        None,
+        locally_free,
+        false,
+    )
 }
 
-pub fn written(label: &str, term: &Term) -> Option<Par> {
-    written_with(label, term, None)
-}
+pub fn written(label: &str, term: &Term) -> Option<Par> { written_with(label, term, None) }
 
 pub fn written_with(label: &str, term: &Term, processes: Option<&Processes>) -> Option<Par> {
     stacker::maybe_grow(STACK_RED_ZONE, STACK_GROW_SIZE, || match term {
@@ -817,7 +819,10 @@ fn leaf_value(label: &str, par: &Par, processes: Option<&Processes>) -> Option<P
         let process = processes?.kept(&leaf_text(label, argument)?)?;
         return Some(process_wrapper(label, process));
     }
-    scalar_of_hex(constructor.strip_prefix(SCALAR_LABEL)?, &leaf_text(label, argument)?)
+    scalar_of_hex(
+        constructor.strip_prefix(SCALAR_LABEL)?,
+        &leaf_text(label, argument)?,
+    )
 }
 
 fn with_value_leaves(label: &str, par: &Par, processes: Option<&Processes>) -> Option<Par> {
@@ -845,7 +850,6 @@ fn with_value_leaves(label: &str, par: &Par, processes: Option<&Processes>) -> O
 pub fn value_leaves(label: &str, par: Par, processes: Option<&Processes>) -> Par {
     with_value_leaves(label, &par, processes).unwrap_or(par)
 }
-
 
 pub fn sort_of(instance: &ExprInstance) -> Option<&'static str> {
     Some(match instance {
@@ -889,7 +893,10 @@ pub fn formula_kind(par: &Par) -> Option<FormulaKind> {
         ExprInstance::GFixedPoint(value) => Some(value.scale),
         _ => None,
     };
-    Some(FormulaKind { sort: sort_of(instance)?, scale })
+    Some(FormulaKind {
+        sort: sort_of(instance)?,
+        scale,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1043,7 +1050,11 @@ impl SlotFill<'_> {
             }
             Some(ExprInstance::ESetBody(set)) => {
                 let (elements, has_hole, ground) = self.walk_all(set.ps.iter());
-                self.collection(set_par(par, elements, set.remainder.clone()), has_hole, ground)
+                self.collection(
+                    set_par(par, elements, set.remainder.clone()),
+                    has_hole,
+                    ground,
+                )
             }
             Some(ExprInstance::ETupleBody(tuple)) => {
                 let (elements, has_hole, ground) = self.walk_all(tuple.ps.iter());
@@ -1054,7 +1065,10 @@ impl SlotFill<'_> {
                 self.collection(path_map_par(par, elements), has_hole, ground)
             }
             Some(ExprInstance::EMapBody(map))
-                if map.kvs.iter().all(|entry| entry.key.is_some() && entry.value.is_some()) =>
+                if map
+                    .kvs
+                    .iter()
+                    .all(|entry| entry.key.is_some() && entry.value.is_some()) =>
             {
                 let (elements, has_hole, ground) = self.walk_all(
                     map.kvs
@@ -1066,7 +1080,11 @@ impl SlotFill<'_> {
                 while let (Some(key), Some(value)) = (elements.next(), elements.next()) {
                     entries.push((key, value));
                 }
-                self.collection(map_par(par, entries, map.remainder.clone()), has_hole, ground)
+                self.collection(
+                    map_par(par, entries, map.remainder.clone()),
+                    has_hole,
+                    ground,
+                )
             }
             _ => unchanged(is_scalar(par)),
         }
@@ -1118,9 +1136,10 @@ pub fn fill_written(
     let mut hole_bindings = Vec::new();
     let mut seen = Vec::new();
     for (name, level) in &reflected.hole_bindings {
-        let at = usize::try_from(*level).ok().filter(|at| *at < count).ok_or_else(|| {
-            format!("the hole {name} has the level {level} of {count}")
-        })?;
+        let at = usize::try_from(*level)
+            .ok()
+            .filter(|at| *at < count)
+            .ok_or_else(|| format!("the hole {name} has the level {level} of {count}"))?;
         match written.iter().find(|scalar| &scalar.slot == name) {
             Some(scalar) => {
                 if seen.contains(&name) {
