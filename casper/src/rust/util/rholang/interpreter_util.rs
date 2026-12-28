@@ -1,5 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/util/rholang/InterpreterUtil.scala
 
+use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -141,10 +142,13 @@ struct BaseLineageStats {
     height_cache_entries: usize,
 }
 
+const BASE_LINEAGE_PARENT_CACHE_SLOTS: usize = 16_384;
+
 struct BaseLineageAncestry<'a, D: BaseLineageDag> {
     dag: &'a D,
     heights: HashMap<BlockHash, i64>,
     parents: HashMap<BlockHash, Vec<BlockHash>>,
+    parent_cache_slots: usize,
     #[cfg(test)]
     stats: BaseLineageStats,
 }
@@ -155,6 +159,7 @@ impl<'a, D: BaseLineageDag> BaseLineageAncestry<'a, D> {
             dag,
             heights: HashMap::new(),
             parents: HashMap::new(),
+            parent_cache_slots: 0,
             #[cfg(test)]
             stats: BaseLineageStats::default(),
         }
@@ -173,18 +178,23 @@ impl<'a, D: BaseLineageDag> BaseLineageAncestry<'a, D> {
         Ok(number)
     }
 
-    fn parents(&mut self, hash: &BlockHash) -> Result<&[BlockHash], CasperError> {
+    fn parents(&mut self, hash: &BlockHash) -> Result<Cow<'_, [BlockHash]>, CasperError> {
         let dag = self.dag;
         match self.parents.entry(hash.clone()) {
-            Entry::Occupied(entry) => Ok(entry.into_mut().as_slice()),
+            Entry::Occupied(entry) => Ok(Cow::Borrowed(entry.into_mut().as_slice())),
             Entry::Vacant(entry) => {
                 let parents = dag.parents_unsafe(hash)?;
+                let slots = parents.capacity().saturating_add(1);
+                if slots > BASE_LINEAGE_PARENT_CACHE_SLOTS - self.parent_cache_slots {
+                    return Ok(Cow::Owned(parents));
+                }
+                self.parent_cache_slots += slots;
                 #[cfg(test)]
                 {
                     self.stats.parent_cache_entries += 1;
-                    self.stats.parent_cache_edges += parents.len();
+                    self.stats.parent_cache_edges += parents.capacity();
                 }
-                Ok(entry.insert(parents).as_slice())
+                Ok(Cow::Borrowed(entry.insert(parents).as_slice()))
             }
         }
     }
@@ -218,7 +228,7 @@ impl<'a, D: BaseLineageDag> BaseLineageAncestry<'a, D> {
             if self.block_number(&current)? <= stop_height {
                 continue;
             }
-            for parent in self.parents(&current)? {
+            for parent in self.parents(&current)?.iter() {
                 if visited.insert(parent.clone()) {
                     queue.push_back(parent.clone());
                 }
@@ -1268,6 +1278,22 @@ pub(crate) fn merge_scope_backstop_exceeded(floor_distance: i64) -> bool {
     floor_distance > MAX_FLOOR_DISTANCE_BLOCKS
 }
 
+fn check_merge_floor_distance(
+    floor_distance: i64,
+    floor_block_number: i64,
+    parents: usize,
+) -> Result<(), CasperError> {
+    if merge_scope_backstop_exceeded(floor_distance) {
+        return Err(CasperError::FloorDistanceExceeded {
+            distance: floor_distance,
+            cap: MAX_FLOOR_DISTANCE_BLOCKS,
+            floor_block: floor_block_number,
+            parents,
+        });
+    }
+    Ok(())
+}
+
 /// Resolve the floor for a merge derivation: from the caller's
 /// `FloorContext` when present, else derived from the frozen justification
 /// snapshot (same inputs, same result), plus the floor block's committed
@@ -1678,7 +1704,9 @@ pub async fn compute_parents_post_state(
                 "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
             )
             .record(floor_distance as f64);
-            if merge_scope_backstop_exceeded(floor_distance) {
+            if let Err(error) =
+                check_merge_floor_distance(floor_distance, floor_block_number, parents.len())
+            {
                 metrics::counter!(
                     crate::rust::metrics_constants::MERGE_SCOPE_BACKSTOP_ERROR_METRIC,
                     "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
@@ -1693,12 +1721,7 @@ pub async fn compute_parents_post_state(
                     n_parents = parents.len(),
                     "compute_parents_post_state backstop: floor distance exceeds cap; refusing the merge"
                 );
-                return Err(CasperError::FloorDistanceExceeded {
-                    distance: floor_distance,
-                    cap: MAX_FLOOR_DISTANCE_BLOCKS,
-                    floor_block: floor_block_number,
-                    parents: parents.len(),
-                });
+                return Err(error);
             }
 
             // The merge base is the MAIN PARENT, not the floor. A block extends

@@ -7,7 +7,10 @@ use models::rust::block_hash::BlockHash;
 use prost::bytes::Bytes;
 use shared::rust::store::key_value_store::MissingBlockContext;
 
-use super::{base_lineage_walk, base_lineage_walk_measured, BaseLineageDag, BaseLineageStats};
+use super::{
+    base_lineage_walk, base_lineage_walk_measured, check_merge_floor_distance, BaseLineageDag,
+    BaseLineageStats, BASE_LINEAGE_PARENT_CACHE_SLOTS, MAX_FLOOR_DISTANCE_BLOCKS,
+};
 use crate::rust::errors::CasperError;
 
 fn block(id: u32) -> BlockHash { Bytes::copy_from_slice(&id.to_be_bytes()) }
@@ -279,7 +282,7 @@ fn next_random(state: &mut u64) -> u64 {
     *state = state
         .wrapping_mul(6_364_136_223_846_793_005)
         .wrapping_add(1_442_695_040_888_963_407);
-    *state
+    *state >> 32
 }
 
 fn generated_dag(seed: u64, truncate: bool) -> (LineageDag, Vec<BlockHash>, BlockHash, i64) {
@@ -311,15 +314,21 @@ fn generated_dag(seed: u64, truncate: bool) -> (LineageDag, Vec<BlockHash>, Bloc
     }
     let parent_count = 1 + (next_random(&mut state) % 4) as usize;
     let mut parents = Vec::new();
-    for _ in 0..parent_count {
-        let id = (next_random(&mut state) % u64::from(node_count)) as u32;
+    while parents.len() < parent_count {
+        let id = 1 + (next_random(&mut state) % u64::from(node_count - 1)) as u32;
         let hash = block(id);
         if !parents.contains(&hash) {
             parents.push(hash);
         }
     }
-    let anchor = block((next_random(&mut state) % u64::from(node_count)) as u32);
-    let floor = (next_random(&mut state) % 4) as i64;
+    let anchor = parents[0].clone();
+    let mut ancestors = Vec::new();
+    let mut cursor = dag.main_parents[&anchor].clone();
+    while let Some(hash) = cursor {
+        ancestors.push(dag.numbers[&hash]);
+        cursor = dag.main_parents[&hash].clone();
+    }
+    let floor = ancestors[(next_random(&mut state) % ancestors.len() as u64) as usize];
     if truncate {
         let removed = 1 + (next_random(&mut state) % u64::from(node_count - 1)) as u32;
         dag.numbers.remove(&block(removed));
@@ -353,14 +362,21 @@ fn missing_metadata_and_cache_do_not_carry_to_the_next_walk() {
 
 #[test]
 fn generated_dags_match_the_oracle_including_truncation() {
+    let mut parent_counts = HashSet::new();
+    let mut floor_heights = HashSet::new();
+    let mut failures = 0;
     for seed in 0..200u64 {
         for truncate in [false, true] {
             let (dag, parents, anchor, floor) = generated_dag(seed, truncate);
+            assert_eq!(anchor, parents[0]);
+            parent_counts.insert(parents.len());
+            floor_heights.insert(floor);
             let actual = base_lineage_walk(&dag, &anchor, floor, &parents);
             let oracle = oracle_base_lineage_walk(&dag, &anchor, floor, &parents);
             match (actual, oracle) {
                 (Ok(actual), Ok(oracle)) => assert_eq!(actual, oracle, "seed={seed}"),
                 (Err(actual), Err(oracle)) => {
+                    failures += 1;
                     assert_eq!(actual.to_string(), oracle.to_string(), "seed={seed}");
                 }
                 (actual, oracle) => {
@@ -369,6 +385,101 @@ fn generated_dags_match_the_oracle_including_truncation() {
             }
         }
     }
+    assert_eq!(parent_counts, HashSet::from([1, 2, 3, 4]));
+    assert!(floor_heights.len() >= 3);
+    assert!(failures > 0);
+}
+
+#[test]
+fn fallback_anchor_at_the_floor_does_not_read_parent_lists() {
+    let mut dag = LineageDag::default();
+    dag.add(1, 1, &[]);
+    let floor = block(1);
+    let parents = [block(2), block(3)];
+
+    let actual = base_lineage_walk(&dag, &floor, 1, &parents).unwrap();
+    let original = oracle_base_lineage_walk(&dag, &floor, 1, &parents).unwrap();
+
+    assert_ne!(floor, parents[0]);
+    assert!(actual.is_empty());
+    assert_eq!(actual, original);
+    assert_eq!(dag.parent_reads(), 0);
+    assert!(dag.missing_reads().is_empty());
+}
+
+#[test]
+fn dense_dag_caps_retained_parent_slots_and_preserves_results_and_errors() {
+    let width = 100;
+    let depth = 8;
+    let mut dag = LineageDag::default();
+    dag.add(0, 0, &[]);
+    for height in 1..=depth {
+        dag.add(height, i64::from(height), &[height - 1]);
+    }
+    let mut previous_layer = vec![0];
+    for height in 1..=depth {
+        let layer: Vec<u32> = (0..width).map(|i| height * width + i).collect();
+        for id in &layer {
+            dag.add(*id, i64::from(height), &previous_layer);
+        }
+        previous_layer = layer;
+    }
+    let anchor = block(depth);
+    let parents = [anchor.clone(), block(previous_layer[0])];
+
+    let (actual, stats) = base_lineage_walk_measured(&dag, &anchor, 0, &parents).unwrap();
+    assert_eq!(
+        actual,
+        oracle_base_lineage_walk(&dag, &anchor, 0, &parents).unwrap()
+    );
+    assert!(
+        stats.parent_cache_entries + stats.parent_cache_edges <= BASE_LINEAGE_PARENT_CACHE_SLOTS
+    );
+    assert!(dag.parent_reads() > stats.parent_cache_entries);
+    assert!(
+        stats.parent_cache_entries + stats.parent_cache_edges + width as usize + 1
+            > BASE_LINEAGE_PARENT_CACHE_SLOTS
+    );
+
+    let missing_parent_list = block(2 * width);
+    dag.parents.remove(&missing_parent_list);
+    dag.reset_measured_reads();
+    let actual = base_lineage_walk(&dag, &anchor, 0, &parents).unwrap_err();
+    assert_eq!(dag.missing_reads(), vec![missing_parent_list.clone()]);
+    dag.reset_measured_reads();
+    let original = oracle_base_lineage_walk(&dag, &anchor, 0, &parents).unwrap_err();
+    assert_eq!(actual.to_string(), original.to_string());
+    assert_eq!(dag.missing_reads(), vec![missing_parent_list]);
+}
+
+#[test]
+fn floor_distance_at_limit_allows_the_walk() {
+    let depth = MAX_FLOOR_DISTANCE_BLOCKS;
+    let (dag, parents) = clustered_dag(2, depth as usize);
+    check_merge_floor_distance(depth, 0, parents.len()).unwrap();
+
+    let actual = base_lineage_walk(&dag, &parents[0], 0, &parents).unwrap();
+    assert_eq!(actual.len(), depth as usize);
+    assert_eq!(
+        actual,
+        oracle_base_lineage_walk(&dag, &parents[0], 0, &parents).unwrap()
+    );
+}
+
+#[test]
+fn floor_distance_above_limit_refuses_before_walking() {
+    let floor = 10;
+    let distance = 257;
+    let parents = 2;
+    let actual = check_merge_floor_distance(distance, floor, parents)
+        .expect_err("must reject above the floor-distance cap");
+    let original = CasperError::FloorDistanceExceeded {
+        distance,
+        cap: 256,
+        floor_block: floor,
+        parents,
+    };
+    assert_eq!(actual.to_string(), original.to_string());
 }
 
 fn clustered_dag(parent_count: usize, depth: usize) -> (LineageDag, Vec<BlockHash>) {
@@ -515,14 +626,5 @@ fn base_lineage_measurements() {
         4,
         &shallow_parents,
         5,
-    );
-    let (capped, capped_parents) = clustered_dag(100, 256);
-    measure_case(
-        "scope-cap-p100-d256",
-        &capped,
-        &block(256),
-        0,
-        &capped_parents,
-        1,
     );
 }

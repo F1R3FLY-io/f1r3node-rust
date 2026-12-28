@@ -203,7 +203,7 @@ Claim:
 {
   "artifact": {
     "path": "casper/src/rust/util/rholang/interpreter_util.rs",
-    "commit": "71934a68c8060d9605e9ad1c1259ace4604934d3",
+    "commit": "f4db081d08aac7313e90e3cbe7c9f83c71af3c10",
     "commit_is_base": true,
     "working_tree": true,
     "id": "casper-src-rust-util-rholang-interpreter-util-rs"
@@ -215,16 +215,16 @@ Claim:
     "kind": "tla+rocq+bisimilarity",
     "ref": "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256",
     "counterexample": null,
-    "detail": "Evidence is the source digest manifest of the Rocq project, the TLA+ model and configurations, and the area README; the Rocq gate checks it. Refutation: TLC 1.7.4 checks ReportCapture.cfg clean (1,032,687 distinct states) and each of five defect configurations fails on its named invariant with exit 12. Construction: Rocq 9.3.0 and coqchk; five MainTheorem theorems are closed under the global context. Binding: rspace++/tests/report_capture_bisim_spec.rs and casper/tests/batch1/report_capture_spec.rs, with three RED controls on production code. The review round of 2026-12-15 bounds the capture buffer by bytes, bounds pending encodes, requires enabled reporting, skips verification without a pre-state, and removes reports by generation; a skipped capture leaves no report, which the model contains. The pull request CI ran the tests of that round. The model and the proof did not change. Trusted assumptions A1 to A4 are in the claim. The review round of 2026-12-21 bounds the collection of the events: four capture slots and 256 MiB of events for each block. A replay without a slot is the replay without capture, and a trace beyond its limit is a failed report read; the model contains both. The rspace properties, the casper capture tests, and five new RED controls ran locally on 2026-12-21; the area README lists the results. The rspace property for repeated events with a diverging replay now accepts each end that a replay without capture also has. Maintainer acceptance is pending."
+    "detail": "The source manifest binds the formal evidence. The report capture area README records the verification results."
   },
   "waiver": null,
-  "verified_at": "2026-12-21T09:06:36Z",
+  "verified_at": "2026-12-28T10:15:04Z",
   "claim_id": "CLAIM-REPORT-CAPTURE-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "46405549-8bca-4c32-8920-dcc8eaad5963",
+  "verification_id": "de7c82e9-12c3-4f73-b13a-b82872718f47",
   "inputs": {
     "artifact": "casper/src/rust/util/rholang/interpreter_util.rs",
-    "source_sha256": "79811948eafab3b294250710ad25a274badc77cecc7060991cb52cac63257a05",
+    "source_sha256": "b4eb14caf06a0a5e25ce54b5e4501892171a985c355a65700bce9d4fd63e3558",
     "claim": {
       "path": "docs/claims/report-capture-replay-equivalence.md",
       "sha256": "c1e3d43d5103a6288cc1400633fc3b30aaae9b61909274844cbcb4805d9425e0"
