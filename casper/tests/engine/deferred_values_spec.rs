@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
@@ -8,6 +9,8 @@ use casper::rust::engine::deferred_values::{
 };
 use casper::rust::engine::engine::Engine;
 use casper::rust::engine::initializing::{HorizonRequester, TupleSpaceRequester};
+use casper::rust::engine::lfs_horizon_requester::MAX_IN_FLIGHT_REQUESTS;
+use casper::rust::engine::lfs_tuple_space_requester::StatePartPath;
 use casper::rust::engine::{
     lfs_horizon_requester, lfs_tuple_space_requester, runtime_state_requester,
 };
@@ -17,13 +20,13 @@ use futures::StreamExt;
 use models::routing::protocol::Message as ProtocolMessage;
 use models::routing::Protocol;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, ApprovedBlockCandidate, CasperMessage, DeferredItem, StoreItemsMessage,
+    ApprovedBlock, ApprovedBlockCandidate, CasperMessage, StoreItemsMessage,
     StoreItemsMessageRequest, StoreValuePart, StoreValuePartRequest,
 };
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::history::cold_store::{DataLeaf, PersistedData};
+use rspace_plus_plus::rspace::history::cold_store::{ContinuationsLeaf, DataLeaf, PersistedData};
 use rspace_plus_plus::rspace::history::history_repository::{
     HistoryRepositoryInstances, PREFIX_DATUM, PREFIX_KONT,
 };
@@ -90,15 +93,23 @@ fn state_with_small_values(store: &RSpaceStore) -> Blake2b256Hash {
     state_of(store, (0..10u8).map(|i| vec![i; 100]).collect())
 }
 
+fn state_with_a_dense_node(store: &RSpaceStore) -> Blake2b256Hash {
+    state_of(store, (0..200u8).map(|i| vec![i; 1024]).collect())
+}
+
 #[derive(Default)]
 struct Served {
     dropped: usize,
     deferred: usize,
     parts: usize,
+    parts_per_value: HashMap<Blake2b256Hash, usize>,
+    retained: HashSet<StatePartPath>,
+    peak_retained: usize,
 }
 
 struct Link<'a> {
     fixture: &'a TestFixture,
+    limit: u64,
     old_responder: bool,
     repeat: usize,
     corrupt_parts: bool,
@@ -111,6 +122,7 @@ impl<'a> Link<'a> {
         fixture.transport_layer.reset();
         Self {
             fixture,
+            limit: JOINER_LIMIT,
             old_responder: false,
             repeat: 1,
             corrupt_parts: false,
@@ -123,7 +135,7 @@ impl<'a> Link<'a> {
         self.fixture
             .rp_conf_ask
             .clone()
-            .with_max_stream_message_size(JOINER_LIMIT)
+            .with_max_stream_message_size(self.limit)
     }
 
     fn request_timeout(&self) -> Duration { Duration::from_millis(500) + self.delay * 5 }
@@ -163,12 +175,21 @@ impl<'a> Link<'a> {
     ) {
         {
             let mut served = self.served.lock().unwrap();
-            if items.clone().to_proto().encoded_len() as u64 > JOINER_LIMIT {
+            if items.clone().to_proto().encoded_len() as u64 > self.limit {
                 served.dropped += 1;
                 return;
             }
-            served.deferred += items.deferred_items.len();
-            served.parts += usize::from(items.value_part.is_some());
+            if items.deferred_data && served.retained.insert(items.start_path.clone()) {
+                served.deferred += 1;
+                served.peak_retained = served.peak_retained.max(served.retained.len());
+            }
+            if let Some(part) = &items.value_part {
+                served.parts += 1;
+                *served.parts_per_value.entry(part.key.clone()).or_default() += 1;
+                if part.offset + part.content.len() as u64 == part.size {
+                    served.retained.remove(&items.start_path);
+                }
+            }
         }
         if let Some(part) = items.value_part.as_mut().filter(|_| self.corrupt_parts) {
             let mut content = part.content.to_vec();
@@ -503,7 +524,7 @@ async fn only_a_joiner_that_accepts_deferred_values_gets_them() {
             else {
                 panic!("no page for {max_bytes} {accepts_deferred}");
             };
-            deferred += items.deferred_items.len();
+            deferred += usize::from(items.deferred_data);
             data += items.data_items.len();
             if items.last_path.len() <= 1 {
                 break;
@@ -570,15 +591,16 @@ async fn a_value_fetch_accepts_only_the_next_part_of_its_value() {
     let (importer, _) = importer_and_has_root(&store);
     let (key, value) = persisted(vec![9; 100]);
     let size = value.len() as u64;
-    let part = |offset: u64, content: &[u8]| StoreValuePart {
+    let sized = |offset: u64, content: &[u8], size: u64| StoreValuePart {
         key: key.clone(),
         offset,
         content: Bytes::copy_from_slice(content),
+        size,
     };
+    let part = |offset: u64, content: &[u8]| sized(offset, content, size);
     let fetch_as = |kind| {
         ValueFetch::new(vec![DeferredValue {
             key: key.clone(),
-            size,
             kind,
         }])
         .unwrap()
@@ -594,6 +616,8 @@ async fn a_value_fetch_accepts_only_the_next_part_of_its_value() {
         part(1, &value[1..]),
         part(0, &[]),
         part(0, &too_long),
+        sized(0, &value[..10], 0),
+        sized(0, &value[..10], MAX_VALUE_BYTES + 1),
     ] {
         assert_eq!(
             fetch.receive(ignored, &importer).await.unwrap(),
@@ -604,8 +628,21 @@ async fn a_value_fetch_accepts_only_the_next_part_of_its_value() {
 
     let mut corrupt = value.clone();
     corrupt[50] ^= 1;
+    assert_eq!(
+        fetch
+            .receive(part(0, &corrupt[..60]), &importer)
+            .await
+            .unwrap(),
+        PartOutcome::Advanced
+    );
+    assert_eq!(
+        fetch
+            .receive(sized(60, &corrupt[60..], size + 1), &importer)
+            .await
+            .unwrap(),
+        PartOutcome::Ignored
+    );
     for (offset, content, outcome) in [
-        (0, &corrupt[..60], PartOutcome::Advanced),
         (60, &corrupt[60..], PartOutcome::Repeated),
         (0, &value[..60], PartOutcome::Repeated),
         (60, &value[60..70], PartOutcome::Repeated),
@@ -641,36 +678,120 @@ async fn a_value_fetch_accepts_only_the_next_part_of_its_value() {
 }
 
 #[tokio::test]
-async fn held_values_are_not_fetched_and_impossible_sizes_are_refused() {
+async fn only_a_held_value_that_decodes_to_its_key_and_kind_is_not_fetched() {
     let store = private_store().await;
     let (importer, _) = importer_and_has_root(&store);
     let (held, value) = persisted(vec![1; 10]);
-    importer.set_data_items(vec![(held.clone(), value)]);
+    let (corrupt, _) = persisted(vec![2; 10]);
+    importer.set_data_items(vec![
+        (held.clone(), value),
+        (corrupt.clone(), b"not a value".to_vec()),
+    ]);
     let absent = Blake2b256Hash::new(b"absent");
-    let item = |key: &Blake2b256Hash, size| DeferredItem {
-        key: key.clone(),
-        size,
-    };
+    let missing =
+        |key: &Blake2b256Hash, kind| missing_values(vec![(key.clone(), kind)], importer.as_ref());
 
-    let missing = missing_values(
-        vec![item(&held, 5), item(&absent, 6)],
-        vec![PREFIX_KONT, PREFIX_DATUM],
-        importer.as_ref(),
-    );
-    assert_eq!(
-        missing,
-        Ok(vec![DeferredValue {
-            key: absent.clone(),
-            size: 6,
-            kind: PREFIX_DATUM,
-        }])
-    );
-    for size in [0, MAX_VALUE_BYTES + 1] {
-        assert!(missing_values(
-            vec![item(&absent, size)],
-            vec![PREFIX_DATUM],
-            importer.as_ref()
-        )
-        .is_err());
+    assert_eq!(missing(&held, PREFIX_DATUM), Vec::new());
+    for (key, kind) in [
+        (&held, PREFIX_KONT),
+        (&corrupt, PREFIX_DATUM),
+        (&absent, PREFIX_DATUM),
+    ] {
+        assert_eq!(missing(key, kind), vec![DeferredValue {
+            key: key.clone(),
+            kind,
+        }]);
     }
+}
+
+#[tokio::test]
+async fn a_held_value_of_another_kind_is_replaced_before_the_root_is_recorded() {
+    let fixture = TestFixture::with_own_rspace().await;
+    let root = state_with_one_large_value(&fixture.rspace_store);
+    let (key, value) = values(&export_chunks(&fixture.rspace_store, &root, 750).unwrap())
+        .into_iter()
+        .find(|(_, value)| value.len() > LARGE_VALUE_BYTES)
+        .unwrap();
+    let PersistedData::Data(DataLeaf { bytes }) = bincode::deserialize(&value).unwrap() else {
+        panic!("the large value is a datum");
+    };
+    let wrong_kind =
+        bincode::serialize(&PersistedData::Continuations(ContinuationsLeaf { bytes })).unwrap();
+
+    for sync in ["tuple space", "horizon"] {
+        let store = private_store().await;
+        store.cold.put_one(key.clone(), wrong_kind.clone()).unwrap();
+        let link = Link::new(&fixture);
+        let error = match sync {
+            "tuple space" => tuple_space_sync(&link, &store, &root, SYNC_DEADLINE).await,
+            _ => horizon_sync(&link, &store, vec![root.clone()], SYNC_DEADLINE).await,
+        };
+        assert!(error.is_none(), "{sync} sync failed: {error:?}");
+        assert_eq!(
+            store.cold.get_one(&key).unwrap().as_deref(),
+            Some(&value[..]),
+            "{sync} sync kept the value of another kind"
+        );
+        assert_same_state(&fixture.rspace_store, &store, &root);
+        assert_synced_in_parts(&link);
+    }
+}
+
+#[tokio::test]
+async fn a_page_of_many_values_fits_the_stream_limit_and_fetches_each_value_once() {
+    let fixture = TestFixture::with_own_rspace().await;
+    let root = state_with_a_dense_node(&fixture.rspace_store);
+    let leaves = values(&export_chunks(&fixture.rspace_store, &root, 750).unwrap()).len();
+    assert_eq!(leaves, 200);
+
+    for sync in ["tuple space", "horizon"] {
+        let link = Link {
+            limit: 16 * 1024,
+            ..Link::new(&fixture)
+        };
+        let store = private_store().await;
+        let error = match sync {
+            "tuple space" => tuple_space_sync(&link, &store, &root, SYNC_DEADLINE).await,
+            _ => horizon_sync(&link, &store, vec![root.clone()], SYNC_DEADLINE).await,
+        };
+        assert!(error.is_none(), "{sync} sync failed: {error:?}");
+        assert_same_state(&fixture.rspace_store, &store, &root);
+        assert_synced_in_parts(&link);
+        let served = link.served.lock().unwrap();
+        assert!(served.parts_per_value.len() <= leaves);
+        assert!(
+            served.parts_per_value.values().all(|&parts| parts == 1),
+            "{sync} sync fetched a value more than once"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_horizon_sync_retains_at_most_max_in_flight_pages_across_all_roots() {
+    let fixture = TestFixture::with_own_rspace().await;
+    let roots: Vec<Blake2b256Hash> = (0..3 * MAX_IN_FLIGHT_REQUESTS)
+        .map(|i| {
+            let large = (0..60_000).map(|j| ((i + j) % 251) as u8).collect();
+            state_of(&fixture.rspace_store, vec![vec![1; 10], large, vec![2; 10]])
+        })
+        .collect();
+    let link = Link::new(&fixture);
+    let store = private_store().await;
+
+    let error = horizon_sync(&link, &store, roots.clone(), SYNC_DEADLINE).await;
+    assert!(error.is_none(), "sync failed: {error:?}");
+    let (_, has_root) = importer_and_has_root(&store);
+    assert!(roots.iter().all(|root| has_root(root).unwrap()));
+    assert_same_state(&fixture.rspace_store, &store, &roots[0]);
+    assert_same_state(&fixture.rspace_store, &store, roots.last().unwrap());
+
+    let served = link.served.lock().unwrap();
+    assert_eq!(served.dropped, 0);
+    assert!(served.deferred >= roots.len());
+    assert!(served.parts_per_value.values().all(|&parts| parts >= 3));
+    assert!(
+        served.peak_retained <= MAX_IN_FLIGHT_REQUESTS,
+        "{} pages were held at once",
+        served.peak_retained
+    );
 }

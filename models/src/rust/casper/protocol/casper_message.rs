@@ -1854,11 +1854,6 @@ pub struct StoreValuePart {
     pub key: Blake2b256Hash,
     pub offset: u64,
     pub content: ByteString,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DeferredItem {
-    pub key: Blake2b256Hash,
     pub size: u64,
 }
 
@@ -1918,7 +1913,7 @@ pub struct StoreItemsMessage {
     pub history_items: Vec<(Blake2b256Hash, ByteString)>,
     pub data_items: Vec<(Blake2b256Hash, ByteString)>,
     pub page_take: i32,
-    pub deferred_items: Vec<DeferredItem>,
+    pub deferred_data: bool,
     pub value_part: Option<StoreValuePart>,
 }
 
@@ -1944,7 +1939,7 @@ impl StoreItemsMessage {
              {:?}, last: {:?})",
             history_size,
             data_size,
-            self.deferred_items.len(),
+            self.deferred_data,
             self.value_part
                 .map(|part| (part.offset, part.content.len())),
             start,
@@ -1985,16 +1980,7 @@ impl StoreItemsMessage {
                 })
                 .collect(),
             page_take: proto.page_take,
-            deferred_items: proto
-                .deferred_items
-                .into_iter()
-                .map(|item| {
-                    Ok(DeferredItem {
-                        key: store_value_key(&item.key)?,
-                        size: store_value_size("size", item.size)?,
-                    })
-                })
-                .collect::<Result<_, String>>()?,
+            deferred_data: proto.deferred_data,
             value_part: proto
                 .value_part
                 .map(|part| {
@@ -2002,6 +1988,7 @@ impl StoreItemsMessage {
                         key: store_value_key(&part.key)?,
                         offset: store_value_size("offset", part.offset)?,
                         content: part.content,
+                        size: store_value_size("size", part.size)?,
                     })
                 })
                 .transpose()?,
@@ -2029,18 +2016,12 @@ impl StoreItemsMessage {
                 })
                 .collect(),
             page_take: self.page_take,
-            deferred_items: self
-                .deferred_items
-                .into_iter()
-                .map(|item| DeferredItemProto {
-                    key: item.key.bytes().into(),
-                    size: i64::try_from(item.size).unwrap_or(i64::MAX),
-                })
-                .collect(),
+            deferred_data: self.deferred_data,
             value_part: self.value_part.map(|part| StoreValuePartProto {
                 key: part.key.bytes().into(),
                 offset: i64::try_from(part.offset).unwrap_or(i64::MAX),
                 content: part.content,
+                size: i64::try_from(part.size).unwrap_or(i64::MAX),
             }),
         }
     }
@@ -2849,14 +2830,12 @@ mod tests {
             history_items: vec![(hash32(3), Bytes::from_static(b"history"))],
             data_items: vec![(hash32(4), Bytes::from_static(b"data"))],
             page_take: 7,
-            deferred_items: vec![DeferredItem {
-                key: hash32(5),
-                size: 8,
-            }],
+            deferred_data: true,
             value_part: Some(StoreValuePart {
                 key: hash32(6),
                 offset: 9,
                 content: Bytes::from_static(b"part"),
+                size: 13,
             }),
         };
         assert_eq!(
@@ -2925,24 +2904,18 @@ mod tests {
             };
             assert!(StoreItemsMessageRequest::from_proto(request).is_err());
 
-            let deferred = StoreItemsMessageProto {
-                deferred_items: vec![DeferredItemProto {
-                    key: key.clone().into(),
-                    size: number,
-                }],
-                ..Default::default()
-            };
-            assert!(StoreItemsMessage::from_proto(deferred).is_err());
-
-            let part = StoreItemsMessageProto {
-                value_part: Some(StoreValuePartProto {
-                    key: key.into(),
-                    offset: number,
-                    content: Bytes::new(),
-                }),
-                ..Default::default()
-            };
-            assert!(StoreItemsMessage::from_proto(part).is_err());
+            for (offset, size) in [(number, 1), (0, number)] {
+                let part = StoreItemsMessageProto {
+                    value_part: Some(StoreValuePartProto {
+                        key: key.clone().into(),
+                        offset,
+                        content: Bytes::new(),
+                        size,
+                    }),
+                    ..Default::default()
+                };
+                assert!(StoreItemsMessage::from_proto(part).is_err());
+            }
         }
     }
 

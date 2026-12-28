@@ -181,6 +181,8 @@ impl Requests {
 
     fn rejected(&mut self, path: StatePartPath) { self.queue.push_back(path); }
 
+    fn resume(&mut self, path: StatePartPath) { self.queue.push_front(path); }
+
     fn imported(&mut self, path: &StatePartPath) {
         self.wanted.remove(path);
         self.done += 1;
@@ -264,7 +266,7 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                 history_items,
                 data_items,
                 page_take,
-                deferred_items,
+                deferred_data,
                 value_part,
             } = message;
             if let Some(part) = value_part {
@@ -285,8 +287,7 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                 continue;
             };
             if let Wanted::Node(node) = &wanted {
-                let empty =
-                    history_items.is_empty() && data_items.is_empty() && deferred_items.is_empty();
+                let empty = history_items.is_empty() && data_items.is_empty() && !deferred_data;
                 if empty && last_path == start_path && self.roots.contains(node) {
                     return Err(CasperError::RuntimeError(format!(
                         "LFS forward-horizon: bootstrap signalled empty/missing root {} \
@@ -307,20 +308,20 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                         .map(|(hash, bytes)| (hash, bytes.to_vec()))
                         .collect()
                 };
-                let page = ValidPage {
+                let mut page = ValidPage {
                     path: start_path,
                     last_path,
                     wanted,
                     history_items: bytes(history_items),
                     data_items: bytes(data_items),
-                    deferred_keys: deferred_items.iter().map(|item| item.key.clone()).collect(),
+                    deferred_keys: Vec::new(),
                 };
-                let validated = RSpaceImporterInstance::page_take(PAGE_SIZE, page_take)
-                    .and_then(|take| {
+                let validated =
+                    RSpaceImporterInstance::page_take(PAGE_SIZE, page_take).and_then(|take| {
                         RSpaceImporterInstance::validate_page(
                             &page.history_items,
                             &page.data_items,
-                            &page.deferred_keys,
+                            deferred_data,
                             page.path.clone(),
                             &page.last_path,
                             take,
@@ -328,12 +329,13 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
                             kind,
                             importer.clone(),
                         )
-                    })
-                    .map_err(|error| error.to_string())
-                    .and_then(|kinds| missing_values(deferred_items, kinds, importer.as_ref()));
+                    });
                 match validated {
-                    Ok(deferred) => Ok((page, deferred)),
-                    Err(error) => Err((page.path, error)),
+                    Ok(deferred) => {
+                        page.deferred_keys = deferred.iter().map(|(key, _)| key.clone()).collect();
+                        Ok((page, missing_values(deferred, importer.as_ref())))
+                    }
+                    Err(error) => Err((page.path, error.to_string())),
                 }
             }));
         }
@@ -419,7 +421,7 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
         match ValueFetch::new(deferred) {
             None => accepted.push(page),
             Some(fetch) => {
-                self.requests.rejected(page.path.clone());
+                self.requests.resume(page.path.clone());
                 self.held
                     .insert(page.path.clone(), HeldPage { page, fetch });
             }
@@ -443,7 +445,7 @@ impl<T: HorizonRequesterOps> HorizonSync<T> {
             PartOutcome::Ignored => None,
             PartOutcome::Repeated | PartOutcome::Advanced => {
                 self.requests.received(path);
-                self.requests.rejected(path.clone());
+                self.requests.resume(path.clone());
                 None
             }
             PartOutcome::Complete => {

@@ -110,29 +110,29 @@ impl RSpaceExporterItems {
         })
     }
 
-    pub fn defer_large_values(
-        page: &mut BoundedPage,
-        max_bytes: u64,
-    ) -> Vec<(Blake2b256Hash, u64)> {
+    pub fn defer_large_values(page: &mut BoundedPage, max_bytes: u64) -> bool {
         if max_bytes == 0 {
-            return Vec::new();
+            return false;
         }
+        let item_bytes = |(_, value): &(Blake2b256Hash, ByteVector)| {
+            value.len() as u64 + STORE_ITEM_OVERHEAD_BYTES
+        };
         let items = &mut page.data.items;
         let mut page_bytes = page
             .history
             .items
             .iter()
             .chain(items.iter())
-            .map(|(_, value)| value.len() as u64 + STORE_ITEM_OVERHEAD_BYTES)
+            .map(item_bytes)
             .sum::<u64>();
         items.sort_by_key(|(_, value)| value.len());
-        let mut deferred = Vec::new();
+        let mut deferred = false;
         while page_bytes > max_bytes {
-            let Some((key, value)) = items.pop() else {
+            let Some(item) = items.pop() else {
                 break;
             };
-            page_bytes -= value.len() as u64;
-            deferred.push((key, value.len() as u64));
+            page_bytes -= item_bytes(&item);
+            deferred = true;
         }
         deferred
     }
@@ -142,7 +142,7 @@ impl RSpaceExporterItems {
         key: Blake2b256Hash,
         offset: u64,
         max_bytes: u64,
-    ) -> Result<ByteVector, RadixTreeError> {
+    ) -> Result<(ByteVector, u64), RadixTreeError> {
         let Some((_, mut value)) = exporter
             .get_data_items(vec![key.clone()])
             .map_err(RadixTreeError::KvStoreError)?
@@ -160,7 +160,7 @@ impl RSpaceExporterItems {
         let end = offset.saturating_add(max_bytes).min(size);
         value.truncate(end as usize);
         value.drain(..offset as usize);
-        Ok(value)
+        Ok((value, size))
     }
 
     pub fn last_path(nodes: &[TrieNode<Blake2b256Hash>]) -> Option<NodePath> {

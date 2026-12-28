@@ -19,6 +19,8 @@ pub trait RSpaceImporter: TrieImporter + Send + Sync {
     fn get_history_item(&self, hash: KeyHash) -> Option<ByteVector>;
 
     fn has_data_items(&self, hashes: &[KeyHash]) -> Vec<bool>;
+
+    fn get_data_item(&self, hash: &KeyHash) -> Option<ByteVector>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -124,7 +126,7 @@ impl RSpaceImporterInstance {
         Self::validate_page(
             history_items,
             data_items,
-            &[],
+            false,
             start_path,
             last_path,
             chunk_size,
@@ -139,14 +141,14 @@ impl RSpaceImporterInstance {
     pub fn validate_page(
         history_items: &[(Blake2b256Hash, ByteVector)],
         data_items: &[(Blake2b256Hash, ByteVector)],
-        deferred_keys: &[Blake2b256Hash],
+        deferred_data: bool,
         start_path: Vec<(Blake2b256Hash, Option<u8>)>,
         last_path: &[(Blake2b256Hash, Option<u8>)],
         chunk_size: i32,
         skip: i32,
         leaf_kind: Option<u8>,
         get_from_history: Arc<dyn RSpaceImporter>,
-    ) -> Result<Vec<u8>, StateItemsError> {
+    ) -> Result<Vec<(Blake2b256Hash, u8)>, StateItemsError> {
         let received_history_size = history_items.len() as i32;
         let is_end = || received_history_size < chunk_size;
 
@@ -224,16 +226,21 @@ impl RSpaceImporterInstance {
             return Err(StateItemsError::HistoryItemsCorrupted);
         }
 
-        let data_item_keys: Vec<Blake2b256Hash> = data_items
-            .iter()
-            .map(|item| &item.0)
-            .chain(deferred_keys)
-            .cloned()
-            .collect();
-        // TODO: This might need to check ordering too
-        if !check_same_elements(data_item_keys, data_keys) {
+        let inline_keys: HashSet<&Blake2b256Hash> = data_items.iter().map(|item| &item.0).collect();
+        let expected_keys: HashSet<&Blake2b256Hash> = data_keys.iter().collect();
+        let inline_expected = if deferred_data {
+            inline_keys.is_subset(&expected_keys)
+        } else {
+            inline_keys == expected_keys
+        };
+        if !inline_expected {
             return Err(StateItemsError::DataItemsCorrupted);
         }
+        let mut seen = HashSet::new();
+        let deferred_keys: Vec<&Blake2b256Hash> = data_keys
+            .iter()
+            .filter(|key| !inline_keys.contains(key) && seen.insert(*key))
+            .collect();
 
         let mut leaf_kinds: HashMap<Blake2b256Hash, HashSet<Option<u8>>> = HashMap::new();
         for (hash, key) in leaf_keys {
@@ -256,7 +263,7 @@ impl RSpaceImporterInstance {
             .map_err(StateItemsError::InvalidDataItem)?;
 
         deferred_keys
-            .iter()
+            .into_iter()
             .map(|hash| {
                 let kinds = leaf_kinds
                     .get(hash)
@@ -264,7 +271,7 @@ impl RSpaceImporterInstance {
                     .flatten()
                     .collect::<Vec<_>>();
                 match kinds.as_slice() {
-                    [Some(kind)] => Ok(*kind),
+                    [Some(kind)] => Ok((hash.clone(), *kind)),
                     _ => Err(StateItemsError::InvalidDataItem(kind_mismatch(hash))),
                 }
             })

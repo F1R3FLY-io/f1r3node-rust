@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
 use models::rust::casper::protocol::casper_message::{
-    DeferredItem, StoreItemsMessage, StoreValuePart, StoreValuePartRequest,
+    StoreItemsMessage, StoreValuePart, StoreValuePartRequest,
 };
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
@@ -62,7 +62,7 @@ struct Chunk {
     start_path: StatePartPath,
     last_path: StatePartPath,
     page_take: i32,
-    deferred_items: Vec<DeferredItem>,
+    deferred_data: bool,
 }
 
 struct HeldChunk {
@@ -203,7 +203,7 @@ impl Core {
             history_items,
             data_items,
             page_take,
-            deferred_items,
+            deferred_data,
             value_part: _,
         } = message;
 
@@ -253,7 +253,7 @@ impl Core {
             start_path,
             last_path,
             page_take,
-            deferred_items,
+            deferred_data,
         };
         Some((chunk, history_items, data_items))
     }
@@ -485,11 +485,11 @@ pub fn spawn<T: TransportLayer + Send + Sync + 'static>(
                         .into_iter()
                         .collect(),
                     None => match core.accept(message) {
-                        Some((mut chunk, history_items, data_items)) => {
+                        Some((chunk, history_items, data_items)) => {
                             let validated = validate_store_items(
                                 history_items,
                                 data_items,
-                                std::mem::take(&mut chunk.deferred_items),
+                                chunk.deferred_data,
                                 chunk.start_path.clone(),
                                 chunk.last_path.clone(),
                                 PAGE_SIZE,
@@ -560,6 +560,8 @@ mod tests {
         fn has_data_items(&self, hashes: &[Blake2b256Hash]) -> Vec<bool> {
             vec![false; hashes.len()]
         }
+
+        fn get_data_item(&self, _hash: &Blake2b256Hash) -> Option<Vec<u8>> { None }
     }
 
     fn core_with_store() -> (Core, Arc<Mutex<HashSet<Blake2b256Hash>>>) {

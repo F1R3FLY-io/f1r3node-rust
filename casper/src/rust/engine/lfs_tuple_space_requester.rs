@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use futures::Stream;
 use imbl::HashMap;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, DeferredItem, StoreItemsMessage, StoreItemsPrunedResponse, StoreValuePart,
+    ApprovedBlock, StoreItemsMessage, StoreItemsPrunedResponse, StoreValuePart,
     StoreValuePartRequest,
 };
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -89,7 +89,7 @@ pub trait TupleSpaceRequesterOps: Send + Sync {
         &self,
         history_items: StoreItems,
         data_items: StoreItems,
-        deferred_items: Vec<DeferredItem>,
+        deferred_data: bool,
         start_path: StatePartPath,
         last_path: StatePartPath,
         page_take: i32,
@@ -98,7 +98,7 @@ pub trait TupleSpaceRequesterOps: Send + Sync {
         validate_store_items(
             history_items,
             data_items,
-            deferred_items,
+            deferred_data,
             start_path,
             last_path,
             PAGE_SIZE,
@@ -148,7 +148,7 @@ pub struct ValidChunk {
 pub async fn validate_store_items(
     history_items: StoreItems,
     data_items: StoreItems,
-    deferred_items: Vec<DeferredItem>,
+    deferred_data: bool,
     start_path: StatePartPath,
     last_path: StatePartPath,
     page_size: i32,
@@ -156,14 +156,12 @@ pub async fn validate_store_items(
     get_from_history: Arc<dyn RSpaceImporter>,
 ) -> Result<ValidChunk, CasperError> {
     tokio::task::spawn_blocking(move || {
-        let deferred_keys: Vec<Blake2b256Hash> =
-            deferred_items.iter().map(|item| item.key.clone()).collect();
-        let kinds = RSpaceImporterInstance::page_take(page_size, page_take)
+        let deferred = RSpaceImporterInstance::page_take(page_size, page_take)
             .and_then(|take| {
                 RSpaceImporterInstance::validate_page(
                     &history_items,
                     &data_items,
-                    &deferred_keys,
+                    deferred_data,
                     start_path,
                     &last_path,
                     take,
@@ -173,8 +171,7 @@ pub async fn validate_store_items(
                 )
             })
             .map_err(|e| CasperError::RuntimeError(e.to_string()))?;
-        let deferred = missing_values(deferred_items, kinds, get_from_history.as_ref())
-            .map_err(CasperError::RuntimeError)?;
+        let deferred = missing_values(deferred, get_from_history.as_ref());
         Ok(ValidChunk {
             complete: last_path.len() == 1,
             history_items,
@@ -369,7 +366,7 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             history_items,
             data_items,
             page_take,
-            deferred_items,
+            deferred_data,
             value_part,
         } = message;
 
@@ -414,7 +411,7 @@ impl<T: TupleSpaceRequesterOps> TupleSpaceStreamProcessor<T> {
             .validate_tuple_space_items(
                 history_items,
                 data_items,
-                deferred_items,
+                deferred_data,
                 start_path.clone(),
                 last_path.clone(),
                 page_take,

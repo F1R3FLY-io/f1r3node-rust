@@ -255,7 +255,7 @@ impl TupleSpaceRequesterOps for MockTupleSpaceRequesterOps {
         &self,
         history_items: StoreItems,
         data_items: StoreItems,
-        _deferred_items: Vec<models::rust::casper::protocol::casper_message::DeferredItem>,
+        _deferred_data: bool,
         start_path: StatePartPath,
         _last_path: StatePartPath,
         _page_take: i32,
@@ -443,6 +443,8 @@ impl RSpaceImporter for MockRSpaceImporter {
     }
 
     fn has_data_items(&self, hashes: &[KeyHash]) -> Vec<bool> { vec![true; hashes.len()] }
+
+    fn get_data_item(&self, _hash: &KeyHash) -> Option<ByteVector> { None }
 }
 
 /// Creates test setup

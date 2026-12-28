@@ -15,7 +15,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
     self, ApprovedBlock, ApprovedBlockCandidate, BlockPrunedResponse, BlockRequest, CasperMessage,
-    DeferredItem, FinalizedFloorSeed, HasBlock, HasBlockRequest, StoreItemsMessageRequest,
+    FinalizedFloorSeed, HasBlock, HasBlockRequest, StoreItemsMessageRequest,
     StoreItemsPrunedResponse, StoreValuePart, StoreValuePartRequest,
 };
 use models::rust::casper::protocol::packet_type_tag::encoded_block_message_packet;
@@ -1335,7 +1335,7 @@ fn export_store_items(
         value_part,
     } = request;
     if let Some(StoreValuePartRequest { key, offset }) = value_part {
-        let content =
+        let (content, size) =
             RSpaceExporterItems::get_value_part(exporter, key.clone(), offset, max_bytes)?;
         return Ok(casper_message::StoreItemsMessage {
             start_path,
@@ -1343,6 +1343,7 @@ fn export_store_items(
                 key,
                 offset,
                 content: content.into(),
+                size,
             }),
             ..Default::default()
         });
@@ -1355,11 +1356,8 @@ fn export_store_items(
         take,
         max_bytes,
     )?;
-    let deferred = if accepts_deferred {
-        RSpaceExporterItems::defer_large_values(&mut page, max_bytes)
-    } else {
-        Vec::new()
-    };
+    let deferred_data =
+        accepts_deferred && RSpaceExporterItems::defer_large_values(&mut page, max_bytes);
     let bytes = |items: Vec<(Blake2b256Hash, Vec<u8>)>| {
         items
             .into_iter()
@@ -1372,10 +1370,7 @@ fn export_store_items(
         history_items: bytes(page.history.items),
         data_items: bytes(page.data.items),
         page_take: page.page_take.unwrap_or(0),
-        deferred_items: deferred
-            .into_iter()
-            .map(|(key, size)| DeferredItem { key, size })
-            .collect(),
+        deferred_data,
         value_part: None,
     })
 }

@@ -11,7 +11,7 @@ use casper::rust::errors::CasperError;
 use futures::StreamExt;
 use models::casper::{BlockMessageProto, BodyProto, HeaderProto, RChainStateProto};
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, ApprovedBlockCandidate, BlockMessage, DeferredItem, StoreItemsMessage,
+    ApprovedBlock, ApprovedBlockCandidate, BlockMessage, StoreItemsMessage,
     StoreItemsPrunedResponse,
 };
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -145,7 +145,7 @@ impl TupleSpaceRequesterOps for LfbOps {
         &self,
         history_items: StoreItems,
         data_items: StoreItems,
-        _deferred_items: Vec<DeferredItem>,
+        _deferred_data: bool,
         _start_path: StatePartPath,
         _last_path: StatePartPath,
         _page_take: i32,

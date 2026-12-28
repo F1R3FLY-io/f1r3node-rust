@@ -812,7 +812,7 @@ async fn a_truncated_page_validates_only_with_its_page_take() {
 }
 
 #[tokio::test]
-async fn a_page_validates_with_exactly_its_deferred_keys() {
+async fn a_deferred_page_names_each_value_it_leaves_out_once() {
     let (space1, exporter1, importer1, _, _, _) = test_setup().await;
     let root = state_with_large_values(&space1).await;
     let start_path = vec![(root, None)];
@@ -825,27 +825,18 @@ async fn a_page_validates_with_exactly_its_deferred_keys() {
     )
     .unwrap();
     let take = page.page_take.unwrap();
+    let full = page.data.items.clone();
     let max_bytes = page_bytes(&page.history.items) + page_bytes(&page.data.items);
-    assert!(RSpaceExporterItems::defer_large_values(&mut page, 0).is_empty());
-    assert!(RSpaceExporterItems::defer_large_values(&mut page, max_bytes).is_empty());
+    assert!(!RSpaceExporterItems::defer_large_values(&mut page, 0));
+    assert!(!RSpaceExporterItems::defer_large_values(&mut page, max_bytes));
+    assert!(RSpaceExporterItems::defer_large_values(&mut page, max_bytes - 1));
+    assert_eq!(page.data.items.len(), full.len() - 1);
 
-    let kept_before = page.data.items.len();
-    let deferred = RSpaceExporterItems::defer_large_values(&mut page, max_bytes - 1);
-    assert_eq!(deferred.len(), 1);
-    assert_eq!(page.data.items.len(), kept_before - 1);
-    assert!(
-        page.data
-            .items
-            .iter()
-            .all(|(_, value)| value.len() as u64 <= deferred[0].1),
-        "the largest value is deferred first"
-    );
-
-    let validate = |deferred: &[Blake2b256Hash]| {
+    let validate = |data_items: &[(Blake2b256Hash, Vec<u8>)], deferred_data: bool| {
         RSpaceImporterInstance::validate_page(
             &page.history.items,
-            &page.data.items,
-            deferred,
+            data_items,
+            deferred_data,
             start_path.clone(),
             &page.history.last_path,
             take,
@@ -854,13 +845,27 @@ async fn a_page_validates_with_exactly_its_deferred_keys() {
             importer1.clone(),
         )
     };
-    let key = deferred[0].0.clone();
-    assert_eq!(validate(std::slice::from_ref(&key)).unwrap().len(), 1);
-    assert_eq!(validate(&[]), Err(StateItemsError::DataItemsCorrupted));
-    assert_eq!(
-        validate(&[key, Blake2b256Hash::new(b"not in the page")]),
-        Err(StateItemsError::DataItemsCorrupted)
+    let deferred = validate(&page.data.items, true).unwrap();
+    assert_eq!(deferred.len(), 1);
+    let (key, _) = &deferred[0];
+    let largest = full.iter().find(|(k, _)| k == key).unwrap().1.len();
+    assert!(
+        page.data
+            .items
+            .iter()
+            .all(|(k, value)| k != key && value.len() <= largest)
     );
+    assert_eq!(validate(&page.data.items, false), Err(StateItemsError::DataItemsCorrupted));
+    assert_eq!(validate(&full, true), Ok(Vec::new()));
+
+    let mut foreign = page.data.items.clone();
+    foreign.push((Blake2b256Hash::new(b"not in the page"), vec![1]));
+    assert_eq!(validate(&foreign, true), Err(StateItemsError::DataItemsCorrupted));
+
+    let all = validate(&[], true).unwrap();
+    let distinct: HashSet<&Blake2b256Hash> = all.iter().map(|(key, _)| key).collect();
+    assert_eq!(distinct.len(), all.len());
+    assert_eq!(distinct, full.iter().map(|(key, _)| key).collect());
 }
 
 #[tokio::test]

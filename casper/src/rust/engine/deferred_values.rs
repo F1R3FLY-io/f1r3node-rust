@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use models::rust::casper::protocol::casper_message::{
-    DeferredItem, StoreItemsMessageRequest, StoreValuePart, StoreValuePartRequest,
+    StoreItemsMessageRequest, StoreValuePart, StoreValuePartRequest,
 };
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_importer::{RSpaceImporter, RSpaceImporterInstance};
@@ -45,36 +45,22 @@ pub fn value_part_request(
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeferredValue {
     pub key: Blake2b256Hash,
-    pub size: u64,
     pub kind: u8,
 }
 
 pub fn missing_values(
-    items: Vec<DeferredItem>,
-    kinds: Vec<u8>,
+    deferred: Vec<(Blake2b256Hash, u8)>,
     importer: &dyn RSpaceImporter,
-) -> Result<Vec<DeferredValue>, String> {
-    if let Some(item) = items
-        .iter()
-        .find(|item| !(1..=MAX_VALUE_BYTES).contains(&item.size))
-    {
-        return Err(format!(
-            "Deferred value {} has an invalid size of {} bytes",
-            item.key, item.size
-        ));
-    }
-    let keys: Vec<Blake2b256Hash> = items.iter().map(|item| item.key.clone()).collect();
-    Ok(items
+) -> Vec<DeferredValue> {
+    deferred
         .into_iter()
-        .zip(kinds)
-        .zip(importer.has_data_items(&keys))
-        .filter(|(_, held)| !held)
-        .map(|((item, kind), _)| DeferredValue {
-            key: item.key,
-            size: item.size,
-            kind,
+        .filter(|(key, kind)| {
+            !importer.get_data_item(key).is_some_and(|value| {
+                RSpaceImporterInstance::validate_data_item(key, &value, *kind).is_ok()
+            })
         })
-        .collect())
+        .map(|(key, kind)| DeferredValue { key, kind })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +75,7 @@ pub enum PartOutcome {
 pub struct ValueFetch {
     values: VecDeque<DeferredValue>,
     buffer: Vec<u8>,
+    size: Option<u64>,
     furthest: u64,
 }
 
@@ -97,6 +84,7 @@ impl ValueFetch {
         (!values.is_empty()).then(|| Self {
             values: values.into(),
             buffer: Vec::new(),
+            size: None,
             furthest: 0,
         })
     }
@@ -122,21 +110,27 @@ impl ValueFetch {
             return Ok(PartOutcome::Ignored);
         }
         let end = received + part.content.len() as u64;
-        if part.content.is_empty() || end > value.size {
+        let size = self.size.unwrap_or(part.size);
+        if part.content.is_empty()
+            || part.size != size
+            || !(1..=MAX_VALUE_BYTES).contains(&size)
+            || end > size
+        {
             tracing::warn!(
                 key = %part.key,
                 offset = part.offset,
                 bytes = part.content.len(),
-                size = value.size,
+                size = part.size,
                 "Ignoring a value part that does not fit its value"
             );
             return Ok(PartOutcome::Ignored);
         }
 
+        self.size = Some(size);
         self.buffer.extend_from_slice(&part.content);
         let advanced = end > self.furthest;
         self.furthest = self.furthest.max(end);
-        if end < value.size {
+        if end < size {
             return Ok(if advanced {
                 PartOutcome::Advanced
             } else {
@@ -144,8 +138,9 @@ impl ValueFetch {
             });
         }
 
-        let DeferredValue { key, kind, .. } = value.clone();
+        let DeferredValue { key, kind } = value.clone();
         let bytes = std::mem::take(&mut self.buffer);
+        self.size = None;
         let importer = importer.clone();
         let imported = tokio::task::spawn_blocking(move || {
             RSpaceImporterInstance::validate_data_item(&key, &bytes, kind)
