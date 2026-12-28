@@ -1,0 +1,51 @@
+{
+  "schema": "cbc-bounded-policy-checks/v1",
+  "claim": "CLAIM-SOAK-RELEASE-GATE-001",
+  "result": "passed",
+  "verified_at": "2026-12-25T18:21:36Z",
+  "base_revision": "a809a88cac4019d50294db52b7c8684a577eed35",
+  "migration": {
+    "previous_release_id": "CLAIM-SOAK-GATE-001",
+    "release_specification": "docs/claims/soak-release-gates.md",
+    "unchanged_formal_specification": "docs/claims/soak-formal-gate.md"
+  },
+  "inputs": {
+    "docs/claims/soak-release-gates.md": "59be6487f98a3787bc7c7c4c256026d094f48c93bdbb1862990db46ecbbb3ec1",
+    "docs/claims/soak-formal-gate.md": "8a4ea8738cdeb6e100d475c4f18eb33992a0dbeed56b929f69047ef3b7140b8a",
+    ".github/scripts/report-soak-gate.sh": "b50dce7ce5d7c48663b5b98f53676057e17d18e5862fa3ea48f206fc35d3fd55",
+    ".github/scripts/ca-soak-dispatch.sh": "68e8ae11a78955dc58d6079fc6d353e55d9d219e6c4bdbe13b25863ec129f3de",
+    ".github/scripts/tag-ca-release.sh": "207bfeace20bf0bc286267bc1764d5a91d8a23ea8ced647b23f525741c4744a1",
+    ".github/scripts/test-soak-gate.sh": "7fe1ed64834467ed95c900ebdf3cfee10039b766cc8ec20545819647958dd50f",
+    ".github/scripts/test-ca-soak-dispatch.sh": "2655ad6f2fc610cbf4682592879dea496363e89bb3477a50e176ceaf1d00c0b2",
+    ".github/scripts/test-soak-schedule-routing.sh": "e28fa53d495066d409d6ef12be3838254c62fd20702bf1a701aabc40a9da8c3d",
+    ".github/scripts/check-workflow-invariants.sh": "06fda01ec54c77a6ed7f5e313ea6b28fb4f267b3fa9d0c9798683d14ae34a5f5",
+    ".github/workflows/ca-soak-dispatch.yml": "6d05acdd7ded17690e0d7e1e9f575628a6f8a24106ff01c945582d748362742c",
+    ".github/workflows/merge-recovery-soak.yml": "1c0aa3688a6ee3aef5172c0e658a716a307de7ff3a5f410d37d032106ea48bf6",
+    ".github/workflows/soak-checkpoint-publish.yml": "6c936cedb556803676be5584dc8dfda49bb5ad5197d4ae2b01629c5f9a38f616",
+    ".github/actions/soak-segment/action.yml": "27c08d8aa7b69919158785aa37632b8599e44d7ffb85abbb84bc682455d94163",
+    ".mergify.yml": "a28dd5ff8d61cb87d522a95f873c7b36f9757b71137e95e66d2e0aec6437d28b"
+  },
+  "checks": [
+    {
+      "command": "bash .github/scripts/test-soak-gate.sh",
+      "exit_code": 0,
+      "output_sha256": "a83a3739e3f021598b0fa172e1c0cb7b0432055bbbbbf32b06bb3e96e8fa80eb"
+    },
+    {
+      "command": "bash .github/scripts/test-ca-soak-dispatch.sh",
+      "exit_code": 0,
+      "output_sha256": "a67f43dcfe32925c825808308362f160b0807d13880ab39e86ce294f3d185fcf"
+    },
+    {
+      "command": "bash .github/scripts/test-soak-schedule-routing.sh",
+      "exit_code": 0,
+      "output_sha256": "1955dd886f80818ea810640cf0c8122041c240f071db44e781c71c8735980889"
+    },
+    {
+      "command": "bash .github/scripts/check-workflow-invariants.sh",
+      "exit_code": 0,
+      "output_sha256": "5c76a119778988a23884dddd00653251f532e077d1dc8b2e1f4a8f061b906dd5"
+    }
+  ],
+  "limitations": "Local script fixtures and workflow checks only. Hosted verification, live soaks and maintainer approval remain separate."
+}
