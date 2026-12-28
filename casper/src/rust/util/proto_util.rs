@@ -28,30 +28,38 @@ use crate::rust::errors::CasperError;
 
 pub fn get_main_chain_until_depth(
     block_store: &KeyValueBlockStore,
-    estimate: BlockMessage,
-    mut acc: Vec<BlockMessage>,
+    dag: &KeyValueDagRepresentation,
+    mut current: BlockMessage,
     depth: i32,
 ) -> Result<Vec<BlockMessage>, KvStoreError> {
-    let parents_hashes = parent_hashes(&estimate);
-    let maybe_main_parent_hash = parents_hashes.first();
-    match maybe_main_parent_hash {
-        Some(main_parent_hash) => {
-            let updated_estimate = block_store.get_unsafe(main_parent_hash);
-            let depth_delta = block_number(&updated_estimate) - block_number(&estimate);
-            let new_depth = depth + depth_delta as i32;
-            if new_depth <= 0 {
-                acc.push(estimate);
-                Ok(acc)
-            } else {
-                acc.push(estimate);
-                get_main_chain_until_depth(block_store, updated_estimate, acc, new_depth)
-            }
+    let min_height = block_number(&current).saturating_sub(i64::from(depth) - 1);
+    let mut chain = Vec::new();
+    while block_number(&current) > min_height {
+        let parents = &current.header.parents_hash_list;
+        let Some(main_parent) = parents.first() else {
+            break;
+        };
+        if parents.len() > 1
+            && dag
+                .block_number(main_parent)?
+                .is_some_and(|h| h < min_height)
+        {
+            break;
         }
-        None => {
-            acc.push(estimate);
-            Ok(acc)
+        let parent = block_store
+            .get(main_parent)?
+            .ok_or_else(|| KvStoreError::MissingBlock {
+                hash: main_parent.clone(),
+                context: MissingBlockContext::new("get_main_chain_until_depth"),
+            })?;
+        if !(min_height..block_number(&current)).contains(&block_number(&parent)) {
+            break;
         }
+        chain.push(current);
+        current = parent;
     }
+    chain.push(current);
+    Ok(chain)
 }
 
 pub fn creator_justification_block_message(block: &BlockMessage) -> Option<Justification> {
