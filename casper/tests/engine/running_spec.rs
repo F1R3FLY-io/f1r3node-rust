@@ -953,6 +953,7 @@ mod tests {
                 skip: 0,
                 take: 750,
                 max_bytes: 0,
+                ..Default::default()
             })
         };
 
@@ -1049,6 +1050,7 @@ mod tests {
                             skip: 0,
                             take: 750,
                             max_bytes,
+                            ..Default::default()
                         }),
                     )
                     .await
@@ -1159,6 +1161,7 @@ mod tests {
                         history_items: vec![],
                         data_items: vec![],
                         page_take: 0,
+                        ..Default::default()
                     },
                 ),
             )
@@ -1236,6 +1239,7 @@ mod tests {
                 skip,
                 take,
                 max_bytes: 0,
+                ..Default::default()
             })
         };
 
