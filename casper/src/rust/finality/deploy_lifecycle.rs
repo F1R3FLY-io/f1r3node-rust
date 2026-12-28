@@ -1197,6 +1197,77 @@ mod tests {
         assert!(!effect_in_state_of(&store, &a.block_hash, &sig_f, 0).expect("walk"));
     }
 
+    #[tokio::test]
+    async fn merged_accounting_effects_do_not_finalize_failed_executions() {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+        use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
+        use rspace_plus_plus::rspace::merger::event_log_index::EventLogIndex;
+        use rspace_plus_plus::rspace::merger::state_change::StateChange;
+        use shared::rust::hashable_set::HashableSet;
+
+        use crate::rust::merging::deploy_chain_index::{DeployChainIndex, DeployIdWithCost};
+
+        let mut kvm = InMemoryStoreManager::new();
+        let store = KeyValueBlockStore::create_from_kvm(&mut kvm).await.unwrap();
+        let storage = BlockDagKeyValueStorage::new(&mut kvm).await.unwrap();
+        let genesis = block_at(0, vec![], 0);
+        let base = block_at(1, vec![genesis.block_hash.clone()], 1);
+        let mut side = block_at(1, vec![genesis.block_hash.clone()], 2);
+        let (unfunded, mut precharge) = processed(101, true);
+        precharge.system_deploy_error = Some("Insufficient funds".into());
+        let (aborted, mut execution) = processed(102, true);
+        execution.cost.cost = 17;
+        let (funding, success) = processed(103, false);
+        side.body.deploys = vec![precharge, execution, success];
+        let mut chain = DeployChainIndex::from_parts(
+            HashableSet(
+                side.body
+                    .deploys
+                    .iter()
+                    .map(|pd| DeployIdWithCost {
+                        deploy_id: pd.deploy.sig.clone(),
+                        cost: pd.cost.cost,
+                    })
+                    .collect(),
+            ),
+            Blake2b256Hash::from_bytes(vec![1; 32]),
+            EventLogIndex::empty(),
+            StateChange::empty(),
+            side.block_hash.clone(),
+            1,
+        );
+        chain.failed_deploys = HashSet::from([unfunded.clone(), aborted.clone()]);
+        let mut merged = block_at(2, vec![base.block_hash.clone(), side.block_hash.clone()], 3);
+        merged.body.merge_base = base.block_hash.clone();
+        merged.body.applied_from_scope = chain.successful_user_sigs().cloned().collect();
+        let tip = block_at(3, vec![merged.block_hash.clone()], 4);
+        store.put_block_message(&genesis).unwrap();
+        storage.insert(&genesis, InsertMode::Approved).unwrap();
+        for block in [&base, &side, &merged, &tip] {
+            store.put_block_message(block).unwrap();
+            storage.insert(block, InsertMode::Normal).unwrap();
+        }
+        let dag = storage.get_representation().unwrap();
+        let mut memo = LineageMemo::default();
+        settle(&dag, &store, &merged.block_hash, 1, Some(1), &mut memo).unwrap();
+        assert_eq!(
+            dag.deploy_terminal(&funding).unwrap().unwrap().state,
+            TerminalState::Finalized
+        );
+        for sig in [&unfunded, &aborted] {
+            assert!(dag.deploy_terminal(sig).unwrap().is_none());
+        }
+        settle(&dag, &store, &tip.block_hash, 1, Some(1), &mut memo).unwrap();
+        for sig in [&unfunded, &aborted] {
+            assert_eq!(
+                dag.deploy_terminal(sig).unwrap().unwrap().state,
+                TerminalState::Failed
+            );
+        }
+    }
+
     /// The bound stops the walk: an execution below `min_height` is
     /// invisible by construction, so the walk need not read it.
     #[tokio::test]

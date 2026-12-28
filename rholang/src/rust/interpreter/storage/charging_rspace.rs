@@ -220,6 +220,10 @@ impl ChargingRSpace {
 
             async fn take_event_log(&self) -> Log { self.space.take_event_log().await }
 
+            fn record_replay_events_until_drain(&self) {
+                self.space.record_replay_events_until_drain()
+            }
+
             async fn revert_to_soft_checkpoint(
                 &self,
                 checkpoint: SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,

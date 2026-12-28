@@ -83,3 +83,47 @@ Claim:
   }
 }
 ```
+
+## Claim FAILED-DEPLOY-ACCOUNTING
+
+- **Status:** discharged
+- **Adapter:** rust-regression
+- **Commit:** ba53cb11346f8ca6e152faa01a09141158a162e3
+- **Verified:** 2026-12-21T14:40:50.589894+00:00
+
+Claim:
+
+> Cost-accounted replay rejects failed-deploy logs with inconsistent status, cost or user event boundaries before replaying the deploy.
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/rholang/replay_runtime.rs",
+    "commit": "557be439ff9ccdb5a4dd0750c849c49547d029e6",
+    "commit_is_base": true,
+    "working_tree": true
+  },
+  "claim": "Cost-accounted replay rejects failed-deploy logs with inconsistent status, cost or user event boundaries before replaying the deploy.",
+  "adapter": "rust-regression",
+  "status": "discharged",
+  "evidence": {
+    "kind": "rust-binding-tests",
+    "ref": "docs/cbc-evidence/failed-deploy-merge-accounting.md"
+  },
+  "verified_at": "2026-12-23T09:02:04Z",
+  "claim_id": "FAILED-DEPLOY-ACCOUNTING",
+  "schema": "cbc-claim/v1",
+  "verification_id": "7fb14862-8e84-45f6-93bd-f2b5d38e9c31",
+  "inputs": {
+    "artifact": "casper/src/rust/rholang/replay_runtime.rs",
+    "source_sha256": "975a3f4206466ae6c69f3adf484c38089c6f25939a388ff2744c094708cca8b0",
+    "claim": {
+      "path": "docs/claims/failed-deploy-merge-accounting.md",
+      "sha256": "661c9c4ecc63e7773da0cb22fa0f5b96ca1ae779c707665c8c4f73b3a52a486e"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/failed-deploy-merge-accounting.md": "42dd5d2d3100885fbfe61fa0a26e86763e448a7308b86d208306d0327af9571e"
+  }
+}
+```

@@ -29,6 +29,7 @@ pub struct DeployIdWithCost {
 #[derive(Debug, Clone)]
 pub struct DeployChainIndex {
     pub deploys_with_cost: HashableSet<DeployIdWithCost>,
+    pub(crate) failed_deploys: HashSet<Bytes>,
     post_state_hash: Blake2b256Hash,
     pub user_event_log_index: Arc<EventLogIndex>,
     pub system_event_log_index: Arc<EventLogIndex>,
@@ -51,6 +52,14 @@ pub struct DeployChainIndex {
 }
 
 impl DeployChainIndex {
+    pub(crate) fn successful_user_sigs(&self) -> impl Iterator<Item = &Bytes> {
+        self.deploys_with_cost
+            .0
+            .iter()
+            .map(|deploy| &deploy.deploy_id)
+            .filter(|sig| !is_system_deploy_id(sig) && !self.failed_deploys.contains(*sig))
+    }
+
     pub fn new<C, P, A, K>(
         deploys: &HashableSet<DeployIndex>,
         pre_state_hash: &Blake2b256Hash,
@@ -108,6 +117,7 @@ impl DeployChainIndex {
 
         Ok(Self {
             deploys_with_cost: HashableSet(deploys_with_cost),
+            failed_deploys: HashSet::new(),
             post_state_hash: post_state_hash.clone(),
             user_event_log_index: Arc::new(user_event_log_index),
             system_event_log_index: Arc::new(system_event_log_index),
@@ -144,6 +154,7 @@ impl DeployChainIndex {
             .collect();
         DeployChainIndex {
             deploys_with_cost,
+            failed_deploys: HashSet::new(),
             post_state_hash,
             user_event_log_index: Arc::new(user_event_log_index),
             system_event_log_index: Arc::new(system_event_log_index),
@@ -275,6 +286,7 @@ mod tests {
 
         DeployChainIndex {
             deploys_with_cost: HashableSet(deploys_with_cost),
+            failed_deploys: HashSet::new(),
             post_state_hash: Blake2b256Hash::from_bytes(vec![post_state_seed; 32]),
             user_event_log_index: Arc::new(EventLogIndex::empty()),
             system_event_log_index: Arc::new(EventLogIndex::empty()),
