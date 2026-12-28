@@ -304,6 +304,7 @@ mod tests {
     fn make_event_entry() -> ReplayCacheEntry {
         ReplayCacheEntry::new(
             vec![Event::Produce(ProduceEvent {
+                guard_charges: vec![],
                 channels_hash: prost::bytes::Bytes::from_static(b"channel"),
                 hash: prost::bytes::Bytes::from_static(b"hash"),
                 persistent: false,
@@ -422,6 +423,7 @@ mod tests {
 
         let entry = ReplayCacheEntry::new(
             vec![Event::Produce(ProduceEvent {
+                guard_charges: vec![],
                 channels_hash: slice.clone(),
                 hash: slice.clone(),
                 persistent: false,
@@ -568,6 +570,7 @@ mod tests {
         fn sized_entry(payload_len: usize, with_event: bool) -> ReplayCacheEntry {
             let event_log = if with_event {
                 vec![Event::Produce(ProduceEvent {
+                    guard_charges: vec![],
                     channels_hash: prost::bytes::Bytes::from_static(b"channel"),
                     hash: prost::bytes::Bytes::from_static(b"hash"),
                     persistent: false,

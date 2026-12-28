@@ -783,6 +783,7 @@ mod merge_algebra_p2_tests {
     fn mk_produce(id: u8) -> Produce { Produce::new(mk_hash(id), mk_hash(id), false) }
     fn mk_consume(id: u8) -> Consume {
         Consume {
+            guard_charges: vec![],
             channel_hashes: vec![mk_hash(id)],
             hash: mk_hash(id),
             persistent: false,
@@ -888,6 +889,7 @@ mod event_log_index_new_tests {
 
     fn mk_consume(id: u8, persistent: bool) -> Consume {
         Consume {
+            guard_charges: vec![],
             channel_hashes: vec![mk_hash(id)],
             hash: mk_hash(100 + id),
             persistent,
@@ -1039,6 +1041,7 @@ mod fold_equivalence_tests {
 
     fn consume(id: u8) -> Consume {
         Consume {
+            guard_charges: vec![],
             channel_hashes: vec![mk_hash(id)],
             hash: mk_hash(200 + id),
             persistent: id.is_multiple_of(2),

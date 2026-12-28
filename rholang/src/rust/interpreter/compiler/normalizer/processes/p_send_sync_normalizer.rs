@@ -59,7 +59,7 @@ pub fn normalize_p_send_sync<'ast>(
         // Create bind for the pattern: _ <- name_var
         let bind = Bind::Linear {
             lhs: rholang_parser::ast::Names {
-                names: smallvec::SmallVec::from_vec(vec![wildcard]),
+                names: vec![wildcard],
                 remainder: None,
             },
             rhs: rholang_parser::ast::Source::Simple { name: name_var },
@@ -91,6 +91,7 @@ pub fn normalize_p_send_sync<'ast>(
             name: identifier_str,
             pos: span.start,
         },
+        theory: None,
         uri: None,
     };
 
@@ -135,7 +136,7 @@ mod tests {
 
         let channel = Name::NameVar(Var::Wildcard);
 
-        let messages = smallvec::SmallVec::new();
+        let messages = Vec::new();
 
         let cont = rholang_parser::ast::SyncSendCont::Empty;
 

@@ -8,6 +8,7 @@ use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use rspace_plus_plus::rspace::checkpoint::{Checkpoint, SoftCheckpoint};
 use rspace_plus_plus::rspace::errors::RSpaceError;
+use rspace_plus_plus::rspace::guard_walk::GuardDebit;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::hot_store::HotStore;
 use rspace_plus_plus::rspace::internal::{Datum, Row, WaitingContinuation};
@@ -27,6 +28,7 @@ use crate::rust::interpreter::accounting::costs::{
 use crate::rust::interpreter::accounting::rev_stack::seal;
 use crate::rust::interpreter::accounting::{_cost, membrane};
 use crate::rust::interpreter::errors::InterpreterError;
+use crate::rust::interpreter::guard;
 use crate::rust::interpreter::nesting::check_nesting;
 
 pub struct ChargingRSpace;
@@ -63,7 +65,7 @@ pub async fn reissued<F: std::future::Future>(operation: F) -> F::Output {
     REISSUE.scope((), operation).await
 }
 
-fn is_reissue() -> bool { REISSUE.try_with(|_| ()).is_ok() }
+pub(crate) fn is_reissue() -> bool { REISSUE.try_with(|_| ()).is_ok() }
 
 impl ChargingRSpace {
     pub fn charging_rspace<T>(
@@ -78,6 +80,34 @@ impl ChargingRSpace {
             space: T,
             cost: _cost,
             search_charger: SearchCharger,
+        }
+
+        impl<T> ChargingRSpace<T> {
+            async fn metered<F: std::future::Future>(&self, operation: F) -> F::Output {
+                guard::accounted(
+                    self.cost.clone(),
+                    search_charge::charged(self.search_charger.clone(), operation),
+                )
+                .await
+            }
+        }
+
+        #[cfg(feature = "f1r3lang-ddl")]
+        impl<T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>> ChargingRSpace<T> {
+            async fn with_theories<F: std::future::Future>(&self, operation: F) -> F::Output {
+                crate::rust::interpreter::f1r3lang_oslf::with_cells(
+                    self.space.hot_store(),
+                    operation,
+                )
+                .await
+            }
+        }
+
+        #[cfg(not(feature = "f1r3lang-ddl"))]
+        impl<T: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>> ChargingRSpace<T> {
+            async fn with_theories<F: std::future::Future>(&self, operation: F) -> F::Output {
+                operation.await
+            }
         }
 
         #[async_trait]
@@ -102,25 +132,28 @@ impl ChargingRSpace {
                 let (consume_storage, reserve) =
                     consume_issue(&channels, &patterns, &continuation, persist);
                 let channels_count = channels.len() as i64;
-                let reissue = is_reissue() && self.cost.storage_left_in_space().is_none();
+                let reissue = is_reissue() && !self.cost.charges_storage_left_in_space();
                 if !precharged && !reissue {
                     self.cost
                         .charge_reserving(consume_storage.clone(), reserve)?;
                 }
 
                 let id = consume_id_bytes(&continuation)?;
-                if self.cost.storage_left_in_space().is_some() {
-                    let consume_res = search_charge::charged(
-                        self.search_charger.clone(),
-                        self.space
-                            .consume(channels, patterns, continuation, persist, peeks),
-                    )
-                    .await?;
+                if self.cost.charges_storage_left_in_space() {
+                    let consume_res = self
+                        .metered(self.with_theories(self.space.consume(
+                            channels,
+                            patterns,
+                            continuation,
+                            persist,
+                            peeks,
+                        )))
+                        .await?;
                     match consume_res.as_ref() {
                         Some((cont, data_list)) => {
                             left_in_space_match(cont, data_list, &Trigger::Consume, &self.cost)?
                         }
-                        None => match with_rule(&self.cost, |rule| {
+                        None => match with_rule(&self.cost, &id, |rule| {
                             rule.left_continuation(&id, seal::current())
                         }) {
                             true => membrane::settling(|| {
@@ -133,12 +166,15 @@ impl ChargingRSpace {
                     }
                     return Ok(consume_res);
                 }
-                let consume_res = search_charge::charged(
-                    self.search_charger.clone(),
-                    self.space
-                        .consume(channels, patterns, continuation, persist, peeks),
-                )
-                .await?;
+                let consume_res = self
+                    .metered(self.with_theories(self.space.consume(
+                        channels,
+                        patterns,
+                        continuation,
+                        persist,
+                        peeks,
+                    )))
+                    .await?;
 
                 handle_result(
                     consume_res
@@ -166,20 +202,20 @@ impl ChargingRSpace {
                 check_nesting(&channel)?;
                 check_nesting(&data)?;
                 let precharged = membrane::take_precharged();
-                if self.cost.storage_left_in_space().is_some() {
+                if self.cost.charges_storage_left_in_space() {
                     let id = data.random_state.clone();
-                    let restored = with_rule(&self.cost, |rule| rule.restores(&id));
+                    let restored = with_rule(&self.cost, &id, |rule| rule.restores(&id));
                     let (produce_storage, reserve) = produce_issue(&channel, &data, persist);
                     if !restored && !precharged {
                         self.cost
                             .charge_reserving(produce_storage.clone(), reserve)?;
                     }
-                    with_rule(&self.cost, |rule| rule.announce_datum(&id, seal::current()));
-                    let produce_res = search_charge::charged(
-                        self.search_charger.clone(),
-                        self.space.produce(channel, data, persist),
-                    )
-                    .await?;
+                    with_rule(&self.cost, &id, |rule| {
+                        rule.announce_datum(&id, seal::current())
+                    });
+                    let produce_res = self
+                        .metered(self.with_theories(self.space.produce(channel, data, persist)))
+                        .await?;
                     match produce_res.as_ref() {
                         Some((cont, data_list, _)) => left_in_space_match(
                             cont,
@@ -190,7 +226,7 @@ impl ChargingRSpace {
                             },
                             &self.cost,
                         )?,
-                        None if !restored => match with_rule(&self.cost, |rule| {
+                        None if !restored => match with_rule(&self.cost, &id, |rule| {
                             rule.left_datum(&id, seal::current())
                         }) {
                             true => membrane::settling(|| self.cost.charge(event_storage_cost(1)))?,
@@ -202,7 +238,7 @@ impl ChargingRSpace {
                         },
                         None => {}
                     }
-                    with_rule(&self.cost, |rule| rule.withdraw_announcement(&id));
+                    with_rule(&self.cost, &id, |rule| rule.withdraw_announcement(&id));
                     return Ok(produce_res);
                 }
 
@@ -213,11 +249,9 @@ impl ChargingRSpace {
                 }
 
                 let id = data.random_state.clone();
-                let produce_res = search_charge::charged(
-                    self.search_charger.clone(),
-                    self.space.produce(channel, data, persist),
-                )
-                .await?;
+                let produce_res = self
+                    .metered(self.with_theories(self.space.produce(channel, data, persist)))
+                    .await?;
                 handle_result(
                     produce_res
                         .as_ref()
@@ -362,6 +396,19 @@ impl ChargingRSpace {
                 term_log: std::ops::Range<usize>,
             ) -> Result<Vec<SearchWork>, RSpaceError> {
                 self.space.search_work(pre_state, term_log).await
+            }
+
+            fn set_guard_recording(&self, enabled: bool) {
+                self.space.set_guard_recording(enabled);
+            }
+
+            async fn guard_replay(
+                &self,
+                pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+                term_log: std::ops::Range<usize>,
+            ) -> Result<Vec<GuardDebit<TaggedContinuation>>, RSpaceError> {
+                self.with_theories(self.space.guard_replay(pre_state, term_log))
+                    .await
             }
 
             async fn is_replay(&self) -> bool { self.space.is_replay().await }
@@ -587,12 +634,10 @@ enum Trigger {
 
 fn with_rule<T: Default>(
     cost: &_cost,
+    id: &[u8],
     f: impl FnOnce(&mut crate::rust::interpreter::accounting::storage_rule::LeftInSpace) -> T,
 ) -> T {
-    cost.storage_left_in_space()
-        .as_mut()
-        .map(f)
-        .unwrap_or_default()
+    cost.with_storage_left_in_space(id, f)
 }
 
 fn refund(cost: &_cost, amount: i64, operation: &'static str) -> Result<(), InterpreterError> {
@@ -623,7 +668,7 @@ fn left_in_space_match(
                     .map(seal::SealRecord::from_proto)
                 {
                     Some(Ok(record)) => Some(record),
-                    _ => with_rule(cost, |rule| rule.datum_payer(id)).flatten(),
+                    _ => with_rule(cost, id, |rule| rule.datum_payer(id)).flatten(),
                 },
             }
         })
@@ -635,7 +680,7 @@ fn left_in_space_match(
         Trigger::Produce { .. } if cont.persistent => {}
         Trigger::Produce { .. } => {
             let id = consume_id_bytes(&cont.continuation)?;
-            if let Some(payer) = with_rule(cost, |rule| rule.removed_continuation(&id)) {
+            if let Some(payer) = with_rule(cost, &id, |rule| rule.removed_continuation(&id)) {
                 let amount =
                     consume_storage.value + event_storage_cost(cont.channels.len() as i64).value;
                 seal::within_now(payer, || refund(cost, amount, "consume storage refund"))?;
@@ -657,7 +702,7 @@ fn left_in_space_match(
             }
             _ if data.persistent => {}
             _ => {
-                if let Some(payer) = with_rule(cost, |rule| rule.removed_datum(id)) {
+                if let Some(payer) = with_rule(cost, id, |rule| rule.removed_datum(id)) {
                     let amount = storage_cost_produce(channel, &data.removed_datum).value
                         + event_storage_cost(1).value;
                     seal::within_now(payer, || refund(cost, amount, "produces storage refund"))?;

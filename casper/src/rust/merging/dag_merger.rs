@@ -2420,6 +2420,7 @@ mod tests {
         let data_hash =
             stable_hash_provider::hash_produce(channel_hash.bytes(), &par_with_rnd, false);
         let produce = Produce {
+            guard_charges: vec![],
             channel_hash: channel_hash.clone(),
             hash: data_hash,
             persistent: false,
@@ -3096,6 +3097,7 @@ mod tests {
         // The produce the consumer consumes — present only in the dependent
         // arm, which is what puts the two chains in one branch.
         let carried = Produce {
+            guard_charges: vec![],
             channel_hash: cell.clone(),
             hash: Blake2b256Hash::from_bytes(vec![0xaa; 32]),
             persistent: false,

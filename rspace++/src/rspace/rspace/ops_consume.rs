@@ -39,15 +39,29 @@ where
         let _span = tracing::info_span!(target: "f1r3fly.rspace", LOCKED_CONSUME_SPAN).entered();
         tracing::trace!(target: "f1r3fly.rspace.ops", mark = "started-locked-consume", "locked_consume");
 
-        let t0 = Instant::now();
-        self.log_consume(consume_ref);
-        metrics::counter!("rspace.consume.log_ns", "source" => RSPACE_METRICS_SOURCE)
-            .increment(t0.elapsed().as_nanos() as u64);
-
         let t1 = Instant::now();
         let channel_to_indexed_data = self.fetch_channel_to_index_data(channels);
         metrics::counter!("rspace.consume.fetch_data_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t1.elapsed().as_nanos() as u64);
+
+        let guard_charge = self.guard_receive_arrival(
+            channels,
+            patterns,
+            continuation,
+            &channel_to_indexed_data,
+            &consume_ref.hash,
+        );
+        let starved = guard_charge.as_ref().is_some_and(|charge| charge.starved);
+        let t0 = Instant::now();
+        match guard_charge {
+            Some(charge) => self.log_consume(&Consume {
+                guard_charges: vec![charge],
+                ..consume_ref.clone()
+            }),
+            None => self.log_consume(consume_ref),
+        }
+        metrics::counter!("rspace.consume.log_ns", "source" => RSPACE_METRICS_SOURCE)
+            .increment(t0.elapsed().as_nanos() as u64);
         let pattern_sizes: Vec<usize> = patterns
             .iter()
             .map(|pattern| self.matcher.pattern_size(pattern))
@@ -77,6 +91,23 @@ where
             work += SearchWork::of_guard(combinations, total_size, guard, 1);
         }
         search_charge::charge(work, self.search_charging_required())?;
+
+        if starved {
+            let marked = self
+                .matcher
+                .marked_starved(continuation, true)
+                .unwrap_or_else(|| continuation.clone());
+            self.store_waiting_continuation(channels.to_vec(), WaitingContinuation {
+                patterns: patterns.to_vec(),
+                continuation: marked,
+                persist,
+                peeks: peeks.clone(),
+                source: consume_ref.clone(),
+                pattern_sizes,
+                guard_size,
+            });
+            return Ok(None);
+        }
 
         let t2 = Instant::now();
         let zipped: Vec<(C, P)> = channels

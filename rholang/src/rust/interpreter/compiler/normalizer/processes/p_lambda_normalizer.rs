@@ -4,7 +4,6 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::{ELambda, Expr, Par};
 use rholang_parser::ast::{AnnProc, Id};
 use rholang_parser::SourcePos;
-use smallvec::SmallVec;
 
 use crate::rust::interpreter::compiler::exports::{
     IdContextPos, ProcVisitInputs, ProcVisitOutputs,
@@ -24,7 +23,7 @@ use crate::rust::interpreter::util::{filter_and_adjust_bitset, prepend_expr};
 /// `ELambda` with a `paramTypes` field. For now, typed and untyped
 /// lambdas produce identical proto representations.
 pub fn normalize_p_lambda<'ast>(
-    params: &SmallVec<[(Id<'ast>, Option<AnnProc<'ast>>); 1]>,
+    params: &[(Id<'ast>, Option<AnnProc<'ast>>)],
     body: &'ast AnnProc<'ast>,
     input: ProcVisitInputs,
     env: &HashMap<String, Par>,

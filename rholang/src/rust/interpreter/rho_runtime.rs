@@ -276,6 +276,12 @@ pub trait RhoRuntime: HasCost {
         pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
         term_log: std::ops::Range<usize>,
     ) -> Result<Vec<SearchWork>, InterpreterError>;
+
+    async fn guard_replay(
+        &self,
+        pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+        term_log: std::ops::Range<usize>,
+    ) -> Result<i64, InterpreterError>;
 }
 
 /*
@@ -528,9 +534,29 @@ impl RhoRuntime for RhoRuntimeImpl {
         let start = Instant::now();
         let i = InterpreterImpl::new(self.cost.clone(), self.merge_chs.clone());
         let reducer = &self.reducer;
+        reducer.theory_installs.take_bound_refusals();
         let res = i
             .inj_attempt(reducer, term, initial_phlo, normalizer_env, rand)
             .await;
+        let refused_as_bound = reducer.theory_installs.take_bound_refusals();
+        let res = match res {
+            Ok(mut result) if result.errors.is_empty() && !refused_as_bound.is_empty() => {
+                let unbound = reducer.space.hot_store().and_then(|hot_store| {
+                    super::f1r3lang_theory_store::unbound_among(
+                        &super::accounting::rev_stack::HotStoreCells(hot_store),
+                        &refused_as_bound,
+                    )
+                });
+                if let Some(name) = unbound {
+                    result.errors.push(InterpreterError::BugFoundError(format!(
+                        "f1r3lang theory install: recorded install: the name `{name}` was \
+                         refused as bound and is not bound at the end of the deploy"
+                    )));
+                }
+                Ok(result)
+            }
+            other => other,
+        };
         metrics::histogram!(EVALUATE_TIME_METRIC, "source" => RUNTIME_METRICS_SOURCE)
             .record(start.elapsed().as_secs_f64());
         res
@@ -793,6 +819,7 @@ impl RhoRuntime for RhoRuntimeImpl {
     }
 
     async fn rig(&self, log: Log) -> Result<(), InterpreterError> {
+        self.reducer.space.set_guard_recording(self.seal_records());
         self.reducer.space.rig(log).await?;
         Ok(())
     }
@@ -808,6 +835,41 @@ impl RhoRuntime for RhoRuntimeImpl {
         term_log: std::ops::Range<usize>,
     ) -> Result<Vec<SearchWork>, InterpreterError> {
         Ok(self.reducer.space.search_work(pre_state, term_log).await?)
+    }
+
+    async fn guard_replay(
+        &self,
+        pre_state: &SoftCheckpoint<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+        term_log: std::ops::Range<usize>,
+    ) -> Result<i64, InterpreterError> {
+        if !self.seal_records() {
+            return Ok(0);
+        }
+        let debits = self.reducer.space.guard_replay(pre_state, term_log).await?;
+        let meter = self
+            .reducer
+            .funding
+            .lock()
+            .map(|f| f.clone())
+            .unwrap_or(None);
+        let mut total: i64 = 0;
+        for debit in debits {
+            let Some(record) =
+                super::guard::charge_on(meter.as_deref(), &debit.continuation, debit.phlo)
+            else {
+                return Err(InterpreterError::RSpaceError(
+                    rspace_plus_plus::rspace::errors::RSpaceError::SearchMismatch(format!(
+                        "the payer of a guard does not cover a recorded charge of {} phlo",
+                        debit.phlo
+                    )),
+                ));
+            };
+            self.cost
+                .comm_ledger()
+                .on_work_of(Some(&record), debit.phlo);
+            total = total.saturating_add(debit.phlo);
+        }
+        Ok(total)
     }
 }
 
@@ -886,6 +948,8 @@ where
             tagged_cont: Some(TaggedCont::ScalaBodyRef(body_ref)),
             guard: None,
             seal: None,
+            guard_collections: false,
+            starved: false,
         };
 
         for space in &mut spaces {
@@ -1037,6 +1101,25 @@ fn std_system_processes() -> Vec<Definition> {
                 Box::new(move |args| {
                     let ctx = ctx.clone();
                     Box::pin(async move { ctx.system_processes.clone().rev_bond_admin(args).await })
+                })
+            }),
+            remainder: None,
+        },
+        #[cfg(feature = "f1r3lang-ddl")]
+        Definition {
+            urn: super::f1r3lang_theory_store::THEORY_INSTALL_URN.to_string(),
+            fixed_channel: FixedChannels::f1r3lang_theory_install(),
+            arity: 3,
+            body_ref: BodyRefs::F1R3LANG_THEORY_INSTALL,
+            handler: Box::new(|ctx| {
+                Box::new(move |args| {
+                    let ctx = ctx.clone();
+                    Box::pin(async move {
+                        ctx.system_processes
+                            .clone()
+                            .f1r3lang_theory_install(args)
+                            .await
+                    })
                 })
             }),
             remainder: None,
@@ -1708,7 +1791,11 @@ async fn setup_reducer(
         merge_chs,
         mergeable_tags,
         cost: cost.clone(),
-        substitute: Substitute { cost: cost.clone() },
+        theory_installs: Arc::default(),
+        substitute: Substitute {
+            cost: cost.clone(),
+            matches_as_reduced: false,
+        },
         single_term_evaluations: Arc::new(AtomicU64::new(0)),
         yielded_single_term_evaluations: Arc::new(AtomicU64::new(0)),
         spawned_eval_tasks: Arc::new(AtomicU64::new(0)),

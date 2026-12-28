@@ -280,6 +280,7 @@ impl RholangMergingLogic {
 
         // Create produce
         let produce = Produce {
+            guard_charges: vec![],
             channel_hash: channel_hash.clone(),
             hash: data_hash,
             persistent: false,

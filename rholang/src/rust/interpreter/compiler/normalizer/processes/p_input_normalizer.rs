@@ -178,6 +178,7 @@ pub fn normalize_p_input<'ast>(
                                             name: parser.ast_builder().alloc_str(&identifier),
                                             pos: SourcePos { line: 0, col: 0 },
                                         },
+                                        theory: None,
                                         uri: None,
                                     });
 
@@ -466,6 +467,20 @@ pub fn normalize_p_input<'ast>(
                 .collect()
         }
 
+        // A term pattern in which a hole appears more than once (T-3e) asks
+        // that the values of its appearances be equal. The pairs are
+        // collected here and joined to the receive's condition below.
+        #[cfg(feature = "f1r3lang-ddl")]
+        let (processed_patterns, hole_equalities, term_variables) = {
+            use crate::rust::interpreter::compiler::theory_check;
+            let ((processed, pairs), variables) = theory_check::collecting_term_variables(|| {
+                theory_check::collecting_equalities(|| {
+                    process_patterns(patterns, input.clone(), env, parser)
+                })
+            });
+            (processed?, pairs, variables)
+        };
+        #[cfg(not(feature = "f1r3lang-ddl"))]
         let processed_patterns = process_patterns(patterns, input.clone(), env, parser)?;
         let processed_sources = process_sources(sources, input.clone(), env, parser)?;
         let (sources_par, sources_free, sources_locally_free, sources_connective_used) =
@@ -531,8 +546,67 @@ pub fn normalize_p_input<'ast>(
         // the guard against the same scope as the body — the merged-bind
         // free map has been absorbed into bound_map_chain, so guard and
         // body see the same de Bruijn levels.
-        let guard_result = match receipts[0].guard.as_ref().map(|g| g) {
-            Some(guard) => Some(normalize_ann_proc(
+        #[cfg(feature = "f1r3lang-ddl")]
+        let scope_of_condition = body_env.clone();
+        #[cfg(feature = "f1r3lang-ddl")]
+        let earlier: Vec<_> = {
+            use crate::rust::interpreter::compiler::theory_check;
+            theory_check::enclosing()
+                .into_iter()
+                .filter_map(|earlier| {
+                    let bound = scope_of_condition.get(&earlier.variable.name)?;
+                    (bound.source_span == earlier.bound_at).then(|| {
+                        (
+                            earlier.variable,
+                            models::rust::utils::new_boundvar_par(
+                                bound.index as i32,
+                                models::create_bit_vector(&[bound.index]),
+                                false,
+                            ),
+                        )
+                    })
+                })
+                .collect()
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
+        let membrane = receipts[0].guard.as_ref().and_then(|guard| {
+            crate::rust::interpreter::compiler::where_check::under_a_membrane(
+                guard,
+                &term_variables,
+                &earlier,
+            )
+        });
+        #[cfg(feature = "f1r3lang-ddl")]
+        let where_guard = match membrane.or(receipts[0].guard.as_ref()) {
+            Some(guard) => crate::rust::interpreter::compiler::where_check::where_guard(
+                parser,
+                guard,
+                &term_variables,
+                |name| receive_binds_free_map.get(name).map(|bound| bound.level),
+                !hole_equalities.is_empty(),
+                receive_binds_free_map.next_level,
+                &earlier,
+            )?,
+            None => None,
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
+        let written_guard = match (&where_guard, membrane) {
+            (Some(_), None) => None,
+            _ => receipts[0].guard.as_ref(),
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
+        let (where_guard, lowered_inside) = match membrane {
+            Some(_) => (None, where_guard),
+            None => (where_guard, None),
+        };
+        #[cfg(not(feature = "f1r3lang-ddl"))]
+        let written_guard = receipts[0].guard.as_ref();
+        let normalize_guard = |guard| {
+            crate::rust::interpreter::compiler::guard_check::holds_what_a_guard_evaluates(
+                guard,
+                crate::rust::interpreter::compiler::guard_check::Guarded::Receive,
+            )?;
+            normalize_ann_proc(
                 guard,
                 ProcVisitInputs {
                     par: Par::default(),
@@ -541,35 +615,129 @@ pub fn normalize_p_input<'ast>(
                 },
                 env,
                 parser,
-            )?),
+            )
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
+        let guard_result = match (written_guard, membrane, lowered_inside) {
+            (Some(guard), Some(condition), Some(lowered)) => Some(
+                crate::rust::interpreter::compiler::where_check::with_lowered(
+                    condition,
+                    lowered,
+                    || normalize_guard(guard),
+                )?,
+            ),
+            (Some(guard), _, _) => Some(normalize_guard(guard)?),
+            (None, _, _) => None,
+        };
+        #[cfg(not(feature = "f1r3lang-ddl"))]
+        let guard_result = match written_guard {
+            Some(guard) => Some(normalize_guard(guard)?),
             None => None,
         };
 
         // Process body
-        let proc_visit_outputs = normalize_ann_proc(
-            body,
-            ProcVisitInputs {
-                par: Par::default(),
-                bound_map_chain: body_env,
-                free_map: guard_result
-                    .as_ref()
-                    .map(|gr| gr.free_map.clone())
-                    .unwrap_or(sources_free),
-            },
-            env,
-            parser,
-        )?;
+        let normalize_body = || {
+            normalize_ann_proc(
+                body,
+                ProcVisitInputs {
+                    par: Par::default(),
+                    bound_map_chain: body_env.clone(),
+                    free_map: guard_result
+                        .as_ref()
+                        .map(|gr| gr.free_map.clone())
+                        .unwrap_or(sources_free),
+                },
+                env,
+                parser,
+            )
+        };
+        #[cfg(feature = "f1r3lang-ddl")]
+        let proc_visit_outputs = {
+            use crate::rust::interpreter::compiler::theory_check;
+            let received = term_variables
+                .iter()
+                .filter_map(|variable| {
+                    Some(theory_check::Earlier {
+                        variable: variable.clone(),
+                        bound_at: body_env.get(&variable.name)?.source_span,
+                    })
+                })
+                .collect();
+            theory_check::within_a_receive(received, normalize_body)?
+        };
+        #[cfg(not(feature = "f1r3lang-ddl"))]
+        let proc_visit_outputs = normalize_body()?;
 
         let bind_count = receive_binds_free_map.count_no_wildcards();
 
         let guard_par = guard_result.as_ref().map(|gr| gr.par.clone());
-        let guard_locally_free = guard_result
+        // Each repeated hole adds `first == later` to the condition, in
+        // front of the program's own `where`, in the same scope. The
+        // condition is evaluated and priced as any other.
+        #[cfg(feature = "f1r3lang-ddl")]
+        let guard_par = {
+            use models::rhoapi::expr::ExprInstance;
+            use models::rhoapi::{EAnd, EEq, Expr};
+            use models::rust::utils::new_boundvar_par;
+
+            use crate::rust::interpreter::util::prepend_expr;
+
+            let depth = scope_of_condition.depth() as i32;
+            let expression = |instance: ExprInstance| {
+                prepend_expr(
+                    Par::default(),
+                    Expr {
+                        expr_instance: Some(instance),
+                    },
+                    depth,
+                )
+            };
+            let mut condition: Option<Par> = None;
+            for (first, later) in &hole_equalities {
+                let variable = |name: &str| {
+                    scope_of_condition.get(name).map(|bound| {
+                        new_boundvar_par(
+                            bound.index as i32,
+                            models::create_bit_vector(&[bound.index]),
+                            false,
+                        )
+                    })
+                };
+                let (Some(first), Some(later)) = (variable(first), variable(later)) else {
+                    return Err(InterpreterError::BugFoundError(format!(
+                        "repeated hole `{first}` is not in the scope of its receive's condition"
+                    )));
+                };
+                let equal = expression(ExprInstance::EEqBody(EEq {
+                    p1: Some(first),
+                    p2: Some(later),
+                }));
+                condition = Some(match condition {
+                    None => equal,
+                    Some(so_far) => expression(ExprInstance::EAndBody(EAnd {
+                        p1: Some(so_far),
+                        p2: Some(equal),
+                    })),
+                });
+            }
+            match (condition, guard_par.or(where_guard)) {
+                (Some(equalities), Some(written)) => {
+                    Some(expression(ExprInstance::EAndBody(EAnd {
+                        p1: Some(equalities),
+                        p2: Some(written),
+                    })))
+                }
+                (Some(equalities), None) => Some(equalities),
+                (None, written) => written,
+            }
+        };
+        let guard_locally_free = guard_par
             .as_ref()
-            .map(|gr| gr.par.locally_free.clone())
+            .map(|guard| guard.locally_free.clone())
             .unwrap_or_default();
-        let guard_connective_used = guard_result
+        let guard_connective_used = guard_par
             .as_ref()
-            .map(|gr| gr.par.connective_used)
+            .map(|guard| guard.connective_used)
             .unwrap_or(false);
 
         Ok(ProcVisitOutputs {
@@ -645,10 +813,10 @@ mod tests {
 
         let bind = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
+                names: vec![
                     ParBuilderUtil::create_ast_name_var("x"),
                     ParBuilderUtil::create_ast_name_var("y"),
-                ]),
+                ],
                 remainder: None,
             },
             rhs: Source::Simple { name: channel },
@@ -751,7 +919,7 @@ mod tests {
 
         let bind = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![pattern]),
+                names: vec![pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: channel },
@@ -815,10 +983,7 @@ mod tests {
 
         let bind1 = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
-                    ParBuilderUtil::create_ast_name_var("x1"),
-                    y1_pattern,
-                ]),
+                names: vec![ParBuilderUtil::create_ast_name_var("x1"), y1_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: nil_channel },
@@ -833,10 +998,7 @@ mod tests {
 
         let bind2 = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
-                    ParBuilderUtil::create_ast_name_var("x2"),
-                    y2_pattern,
-                ]),
+                names: vec![ParBuilderUtil::create_ast_name_var("x2"), y2_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: one_channel },
@@ -967,10 +1129,7 @@ mod tests {
 
         let bind1 = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
-                    ParBuilderUtil::create_ast_name_var("x1"),
-                    y1_pattern,
-                ]),
+                names: vec![ParBuilderUtil::create_ast_name_var("x1"), y1_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: nil_channel },
@@ -984,10 +1143,7 @@ mod tests {
 
         let bind2 = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![
-                    ParBuilderUtil::create_ast_name_var("x2"),
-                    y1_pattern2,
-                ]),
+                names: vec![ParBuilderUtil::create_ast_name_var("x2"), y1_pattern2],
                 remainder: None,
             },
             rhs: Source::Simple { name: one_channel },

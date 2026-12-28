@@ -120,6 +120,7 @@ pub async fn replay_charged<R: RhoRuntime>(
     let mut result = replay
         .evaluate(term, initial_phlo.clone(), normalizer_env, rand)
         .await?;
+    replay.guard_replay(&pre_state, term_log.clone()).await?;
     if result.pays_for_search() {
         let work = replay.search_work(&pre_state, term_log).await?;
         result.charge_search(

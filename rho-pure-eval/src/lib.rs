@@ -23,10 +23,15 @@
 mod env;
 mod error;
 mod eval;
+mod meter;
 
 pub use env::Env;
 pub use error::EvalError;
-pub use eval::{eval, variable_references};
+pub use eval::{eval, eval_metered, variable_references, variable_references_with};
+pub use meter::{
+    Collections, Evaluating, Matched, Meter, Operated, Operation, Order, Ordered, Stopped,
+    Unmetered, Work,
+};
 
 #[cfg(test)]
 mod tests;

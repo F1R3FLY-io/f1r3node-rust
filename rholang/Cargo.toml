@@ -27,10 +27,19 @@ path = "src/bin/scaling_report.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+mettail-elab = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
+mettail-grammar-core = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
+mettail-prattail = { package = "prattail", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
+mettail-rholang-codegen = { package = "rholang-codegen", git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
+mettail-oslf-image = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
+mettail-lalr = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
+mettail-lalr-driver = { git = "https://github.com/F1R3FLY-io/mettail-rust", rev = "8617ef98311f49623bdb90a261fc4bb7668c216a", optional = true }
+blake3 = { version = "1", optional = true }
 crypto = { path = "../crypto" }
 models = { path = "../models" }
 rho-pure-eval = { path = "../rho-pure-eval" }
 shared = { path = "../shared" }
+arc-swap = { workspace = true }
 rspace_plus_plus = { path = "../rspace++" }
 itertools = { workspace = true }
 serde = { workspace = true }
@@ -62,7 +71,6 @@ smallvec = { version = "1.15.1", features = [
 	"union",
 	"const_generics",
 	"const_new",
-	"may_dangle",
 ] }
 typed-arena = "2.0.2"
 num-bigint = { workspace = true, features = ["serde"] }
@@ -92,11 +100,25 @@ async-trait = { workspace = true }
 # code they verify.  See `fileio-test-fixtures/src/lib.rs` for the
 # T-06 rationale.
 fileio-test-fixtures = { path = "fileio-test-fixtures" }
+blake3 = "1"
 pretty_assertions = "1.3.0"
 proptest = { workspace = true }
 rand = { workspace = true }
 
 [features]
+# f1r3lang DDL parser and elaborator (Module/Theory declarations), the installed-language
+# table, the runtime parser backend and the reflection of a parsed term to a Par, all from
+# mettail-rust, and the rho:f1r3lang:theory:install system process. Off by default. No charging.
+f1r3lang-ddl = [
+	"dep:mettail-elab",
+	"dep:mettail-grammar-core",
+	"dep:mettail-prattail",
+	"dep:mettail-rholang-codegen",
+	"dep:mettail-oslf-image",
+	"dep:mettail-lalr",
+	"dep:mettail-lalr-driver",
+	"dep:blake3",
+]
 scaling-probes = ["shared/scaling-probes"]
 chromadb = [
 	"dep:chroma",

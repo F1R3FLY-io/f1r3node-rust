@@ -196,7 +196,7 @@ mod tests {
         // Create bind: @=x <- @Nil
         let bind = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![pattern_name]),
+                names: vec![pattern_name],
                 remainder: None,
             },
             rhs: Source::Simple { name: channel_name },

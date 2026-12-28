@@ -167,12 +167,39 @@ impl Interpreter for InterpreterImpl {
                     mark = "started-build-normalized-term",
                     "inj_attempt"
                 );
-                let compiled = match elaboration.clone() {
+                let compile = || match elaboration.clone() {
                     Some(origin) => {
                         Compiler::source_to_adt_elaborated(term, normalizer_env, origin)
                     }
                     None => Compiler::source_to_adt_with_normalizer_env(term, normalizer_env),
                 };
+                // The theory check (T-3d) runs inside the compile step, the
+                // same step in play and in replay. Theories are the ones
+                // installed in this deploy's space as it stands before the
+                // deploy runs. Each term body is charged at the parsing rate
+                // before it is parsed.
+                #[cfg(feature = "f1r3lang-ddl")]
+                let compiled = {
+                    use super::accounting::rev_stack::HotStoreCells;
+                    use super::compiler::theory_check::{
+                        self, InstalledTheories, TheoryContext, TheoryLookup,
+                    };
+                    let context = reducer.space.hot_store().map(|store| {
+                        let cost = self.c.clone();
+                        let lookup: Arc<dyn TheoryLookup> =
+                            Arc::new(InstalledTheories(HotStoreCells(store)));
+                        TheoryContext {
+                            lookup,
+                            charge: Arc::new(move |body: &str| {
+                                cost.charge(super::accounting::costs::parsing_cost(body))
+                            }),
+                            allowance_per_byte: theory_check::CONVERSION_ALLOWANCE_PER_BYTE,
+                        }
+                    });
+                    theory_check::within(context, compile)
+                };
+                #[cfg(not(feature = "f1r3lang-ddl"))]
+                let compiled = compile();
                 let result = match compiled {
                     Ok(p) => {
                         event!(
@@ -191,7 +218,15 @@ impl Interpreter for InterpreterImpl {
                         Err(self.handle_error(
                             initial_phlo.clone(),
                             parsing_cost.clone(),
-                            InterpreterError::ParserError(e.to_string()),
+                            match e {
+                                // From the theory check: the deploy ran out
+                                // of phlo paying for a term body, or a term
+                                // or typed channel was not accepted. Kept as
+                                // they are so each is billed by its own rule.
+                                e @ (InterpreterError::OutOfPhlogistonsError
+                                | InterpreterError::TheoryError { .. }) => e,
+                                e => InterpreterError::ParserError(e.to_string()),
+                            },
                         ))
                     }
                 };
@@ -281,6 +316,14 @@ impl InterpreterImpl {
                     mergeable: HashMap::new(),
                 })
             }
+
+            // A theory error is found after the source and some term bodies
+            // have been charged for parsing: the deploy pays what was charged.
+            InterpreterError::TheoryError { .. } => Ok(EvaluateResult {
+                cost: self.net_cost(&initial_cost),
+                errors: vec![error],
+                mergeable: HashMap::new(),
+            }),
 
             // For Out Of Phlogistons error initial cost is used because evaluated cost can be higher
             // all phlos are consumed

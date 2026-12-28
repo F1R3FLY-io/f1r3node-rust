@@ -5,7 +5,6 @@ use models::rhoapi::{EPi, Expr, Par};
 use models::rust::utils::union;
 use rholang_parser::ast::{AnnProc, Id};
 use rholang_parser::SourcePos;
-use smallvec::SmallVec;
 
 use crate::rust::interpreter::compiler::exports::{
     IdContextPos, ProcVisitInputs, ProcVisitOutputs,
@@ -22,7 +21,7 @@ use crate::rust::interpreter::util::{filter_and_adjust_bitset, prepend_expr};
 /// typechecker: a Pi flows as an opaque type-level value, reducible to
 /// itself under WHNF.
 pub fn normalize_p_pi<'ast>(
-    params: &SmallVec<[(Id<'ast>, AnnProc<'ast>); 1]>,
+    params: &[(Id<'ast>, AnnProc<'ast>)],
     codomain: &'ast AnnProc<'ast>,
     input: ProcVisitInputs,
     env: &HashMap<String, Par>,

@@ -62,6 +62,12 @@ pub fn normalize_p_match<'ast>(
         // case body (pattern bindings absorbed into bound_map_chain).
         // No syntactic check on the guard's content (see plan §3.8) —
         // bool-ness is enforced at runtime by the matcher in Phase 6.
+        if let Some(guard) = guard {
+            crate::rust::interpreter::compiler::guard_check::holds_what_a_guard_evaluates(
+                guard,
+                crate::rust::interpreter::compiler::guard_check::Guarded::Case,
+            )?;
+        }
         let guard_result = match guard {
             Some(g) => Some(normalize_ann_proc(
                 g,
@@ -345,7 +351,7 @@ mod tests {
 
         let bind = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![x_pattern]),
+                names: vec![x_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: nil_source },
@@ -468,7 +474,7 @@ mod tests {
 
         let bind = Bind::Linear {
             lhs: Names {
-                names: smallvec::SmallVec::from_vec(vec![match_pattern]),
+                names: vec![match_pattern],
                 remainder: None,
             },
             rhs: Source::Simple { name: nil_source },

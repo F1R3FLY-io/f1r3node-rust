@@ -36,6 +36,7 @@ use crate::rspace::trace::event::Produce;
 mod ispace_impl;
 mod locks;
 mod ops_consume;
+mod ops_guard;
 mod ops_install;
 mod ops_produce;
 pub(crate) mod ops_sweep;

@@ -31,7 +31,7 @@ lazy_static! {
     .unwrap();
 }
 
-fn preprocess_floats(source: &str) -> String {
+pub(crate) fn preprocess_floats(source: &str) -> String {
     FLOAT_RE
         .replace_all(source, |caps: &regex::Captures| {
             if let Some(float) = caps.name("float") {
@@ -92,6 +92,20 @@ impl Compiler {
         })
     }
 
+    /// The skeleton of a program that uses typed channels or terms (G-1):
+    /// see `theory_check::as_skeleton`. For a program that uses neither it
+    /// is the compiled program. For the gate's reading of a deploy; never
+    /// to be run.
+    #[cfg(feature = "f1r3lang-ddl")]
+    pub fn source_to_skeleton_with_normalizer_env(
+        source: &str,
+        normalizer_env: HashMap<String, Par>,
+    ) -> Result<Par, InterpreterError> {
+        super::theory_check::as_skeleton(|| {
+            Self::source_to_adt_with_normalizer_env(source, normalizer_env)
+        })
+    }
+
     pub fn source_to_adt_with_normalizer_env(
         source: &str,
         normalizer_env: HashMap<String, Par>,
@@ -104,6 +118,9 @@ impl Compiler {
             validated::Validated::Good(procs) => {
                 if procs.len() == 1 {
                     let proc = procs.into_iter().next().unwrap();
+                    // Before elaboration and normalization, so that it runs
+                    // ahead of the two "not yet checked" refusals.
+                    let notes = super::sort_check::check_noting(&proc)?;
                     let proc = if super::normalizer::cost_accounting::elaborate::current()
                         .is_some_and(|e| e.pass)
                     {
@@ -111,7 +128,22 @@ impl Compiler {
                     } else {
                         proc
                     };
-                    Self::normalize_term(proc, normalizer_env, &parser)
+                    #[cfg(feature = "f1r3lang-ddl")]
+                    let unsettled_refuse = !super::theory_check::in_skeleton();
+                    #[cfg(not(feature = "f1r3lang-ddl"))]
+                    let unsettled_refuse = true;
+                    super::sort_check::with_notes(notes, unsettled_refuse, || {
+                        #[cfg(feature = "f1r3lang-ddl")]
+                        let normalized =
+                            super::theory_check::with_source(&preprocessed_source, || {
+                                super::theory_check::reading_ahead(&parser, &proc, || {
+                                    Self::normalize_term(proc, normalizer_env, &parser)
+                                })
+                            });
+                        #[cfg(not(feature = "f1r3lang-ddl"))]
+                        let normalized = Self::normalize_term(proc, normalizer_env, &parser);
+                        normalized
+                    })
                 } else {
                     Err(InterpreterError::ParserError(format!(
                         "Expected single process, got {}",

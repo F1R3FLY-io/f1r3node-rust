@@ -269,11 +269,7 @@ impl ParBuilderUtil {
         names: Vec<Name<'ast>>,
         remainder: Option<Var<'ast>>,
     ) -> Names<'ast> {
-        use smallvec::SmallVec;
-        Names {
-            names: SmallVec::from_vec(names),
-            remainder,
-        }
+        Names { names, remainder }
     }
 
     // Helper for creating Contract
@@ -302,12 +298,17 @@ impl ParBuilderUtil {
         let name_decls: Vec<NameDecl<'ast>> = decls
             .into_iter()
             .map(|var| match var {
-                Var::Id(id) => NameDecl { id, uri: None },
+                Var::Id(id) => NameDecl {
+                    id,
+                    theory: None,
+                    uri: None,
+                },
                 Var::Wildcard => NameDecl {
                     id: Id {
                         name: "_",
                         pos: SourcePos { line: 0, col: 0 },
                     },
+                    theory: None,
                     uri: None,
                 },
             })
@@ -453,6 +454,7 @@ impl ParBuilderUtil {
                 name,
                 pos: SourcePos { line: 0, col: 0 },
             },
+            theory: None,
             uri: None,
         }
     }

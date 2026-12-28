@@ -24,10 +24,16 @@ thread_local! {
 }
 
 pub fn within<R>(elaboration: Option<Elaboration>, f: impl FnOnce() -> R) -> R {
-    let previous = ELABORATION.with(|cell| cell.replace(elaboration));
-    let result = f();
-    ELABORATION.with(|cell| cell.replace(previous));
-    result
+    struct Restore(Option<Option<Elaboration>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                ELABORATION.with(|cell| cell.replace(previous));
+            }
+        }
+    }
+    let _restore = Restore(Some(ELABORATION.with(|cell| cell.replace(elaboration))));
+    f()
 }
 
 pub fn current() -> Option<Elaboration> { ELABORATION.with(|cell| cell.borrow().clone()) }
@@ -206,11 +212,22 @@ fn seal<'ast>(
     parser: &'ast RholangParser<'ast>,
 ) -> Result<AnnProc<'ast>, InterpreterError> {
     let builder = parser.ast_builder();
+    if let Proc::Par { .. } = p.proc {
+        let mut spine = Vec::new();
+        let mut leftmost = p;
+        while let Proc::Par { left, right } = leftmost.proc {
+            spine.push((*right, leftmost.span));
+            leftmost = *left;
+        }
+        let mut sealed = seal(leftmost, sig, limit, parser)?;
+        while let Some((right, span)) = spine.pop() {
+            sealed = builder
+                .alloc_par(sealed, seal(right, sig, limit, parser)?)
+                .ann(span);
+        }
+        return Ok(sealed);
+    }
     let rebuilt = match p.proc {
-        Proc::Par { left, right } => builder.alloc_par(
-            seal(*left, sig, limit, parser)?,
-            seal(*right, sig, limit, parser)?,
-        ),
         Proc::IfThenElse {
             condition,
             if_true,

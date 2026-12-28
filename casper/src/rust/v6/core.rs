@@ -1392,6 +1392,7 @@ mod tests {
         let produce = Event::Produce(ProduceEvent {
             channels_hash: h("close"),
             hash: h("produce"),
+            guard_charges: Vec::new(),
             persistent: false,
             times_repeated: 0,
             is_deterministic: true,
@@ -1401,6 +1402,7 @@ mod tests {
         let consume = Event::Consume(ConsumeEvent {
             channels_hashes: vec![h("close")],
             hash: h("consume"),
+            guard_charges: Vec::new(),
             persistent: false,
         });
         let event_list = if run_by.is_multiple_of(2) {

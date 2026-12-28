@@ -14,7 +14,7 @@ use models::rhoapi::tagged_continuation::TaggedCont;
 use models::rhoapi::var::VarInstance;
 use models::rhoapi::{
     cost_signature, BindPattern, Bundle, CostSignature, CostSignatureCompound, CostSignedTerm,
-    CostStack, EAnd, EDiv, EEq, EGt, EGte, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus,
+    CostStack, EAnd, EDiv, EEq, EGt, EGte, EList, ELt, ELte, EMatches, EMethod, EMinus,
     EMinusMinus, EMod, EMult, ENeq, EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus, ESet, ETuple,
     EVar, EZipper, Expr, GPrivate, GUnforgeable, If, KeyValuePair, ListParWithRandom, Match, New,
     Par, ParWithRandom, Receive, ReceiveBind, Send, TaggedContinuation, Var,
@@ -41,14 +41,8 @@ use tokio::sync::RwLock;
 use tokio::task::{JoinError, JoinHandle};
 
 use super::accounting::costs::{
-    bigint_comparison_cost, bigint_division_cost, bigint_modulo_cost, bigint_multiplication_cost,
-    bigint_negation_cost, bigint_subtraction_cost, bigint_sum_cost, bigrat_comparison_cost,
-    bigrat_division_cost, bigrat_multiplication_cost, bigrat_negation_cost,
-    bigrat_subtraction_cost, bigrat_sum_cost, boolean_and_cost, boolean_or_cost,
-    byte_array_append_cost, collection_eval_cost, comparison_cost, division_cost,
-    equality_check_cost, list_append_cost, match_steps_cost, method_call_cost, modulo_cost,
-    multiplication_cost, new_bindings_cost, op_call_cost, receive_eval_cost, send_eval_cost,
-    string_append_cost, string_comparison_cost, subtraction_cost, sum_cost, var_eval_cost,
+    boolean_and_cost, boolean_or_cost, collection_eval_cost, match_steps_cost, method_call_cost,
+    new_bindings_cost, op_call_cost, receive_eval_cost, send_eval_cost, var_eval_cost,
 };
 use super::accounting::rev_stack::journal::{
     journal_open, journaled_transfers, record, JournalEntry,
@@ -62,6 +56,7 @@ use super::accounting::rev_stack::reserve::reservation;
 use super::accounting::rev_stack::seal::{self, Origin, SealKind, SealRecord};
 use super::accounting::rev_stack::{RevAmount, RevStackError, RevStacks, WalletOwner};
 use super::accounting::{_cost, membrane};
+use super::comparison::{equal, ordered, Comparator};
 use super::dispatch::{DispatchType, RhoDispatch, RholangAndScalaDispatcher};
 use super::env::Env;
 use super::errors::InterpreterError;
@@ -73,13 +68,14 @@ use super::metrics_constants::{
     REDUCER_EVAL_SEND_CALLS_METRIC, REDUCER_EVAL_SEND_TIME_NS_METRIC, RHOLANG_METRICS_SOURCE,
 };
 use super::nesting::{check_nesting, MAX_EVALUATION_DEPTH};
+use super::operation::{self, Operated, Operator};
 use super::rho_runtime::RhoISpace;
 use super::rho_type::{bigint_to_bytes, bytes_to_bigint, RhoExpression, RhoUnforgeable};
 use super::storage::charging_rspace::{consume_issue, produce_issue, reissued};
 use super::substitute::{Substitute, SubstituteTrait};
 use super::system_processes::DeployData;
 use super::util::GeneratedMessage;
-use super::{unwrap_option_ref, unwrap_option_safe};
+use super::{guard, unwrap_option_ref, unwrap_option_safe};
 use crate::rust::interpreter::accounting::costs::{
     add_cost, bytes_to_hex_cost, concat_bytes_cost, decode_utf8_cost, diff_cost, hex_to_bytes_cost,
     interpolate_cost, keys_method_cost, length_method_cost, lookup_cost, match_eval_cost,
@@ -386,6 +382,7 @@ pub struct DebruijnInterpreter {
     pub(crate) merge_chs: Arc<RwLock<HashMap<Par, MergeType>>>,
     pub(crate) mergeable_tags: Arc<HashMap<Par, MergeType>>,
     pub cost: _cost,
+    pub theory_installs: Arc<super::f1r3lang_theory_store::TheoryInstallState>,
     pub substitute: Substitute,
     pub(crate) single_term_evaluations: Arc<AtomicU64>,
     pub(crate) yielded_single_term_evaluations: Arc<AtomicU64>,
@@ -640,6 +637,7 @@ impl DebruijnInterpreter {
     /// evaluated operations and the charged cost do not change. If this future
     /// is dropped, the scope closes and every deferred task is aborted.
     pub async fn inj(&self, par: Par, rand: Blake2b512Random) -> Result<(), InterpreterError> {
+        let _running = self.cost.running();
         let scope = Arc::new(DeferredDispatches::default());
         let _close_on_drop = CloseOnDrop(scope.clone());
         let env = Env::new();
@@ -907,6 +905,8 @@ impl DebruijnInterpreter {
         if let Some(firing) = membrane::firing() {
             let continuation = TaggedContinuation {
                 tagged_cont: Some(TaggedCont::ParBody(body.clone())),
+                guard_collections: guard.is_some(),
+                starved: false,
                 guard: guard.clone(),
                 seal: self.continuation_seal(&body)?,
             };
@@ -957,6 +957,8 @@ impl DebruijnInterpreter {
             TaggedContinuation {
                 seal: self.continuation_seal(&body)?,
                 tagged_cont: Some(TaggedCont::ParBody(body)),
+                guard_collections: guard.is_some(),
+                starved: false,
                 guard,
             },
             persistent,
@@ -1387,15 +1389,18 @@ impl DebruijnInterpreter {
             self.check_region_signature(signature, None, env).await?;
         }
 
-        // Optional `where`-clause guard. Substituted at depth=1 so any
-        // variables in scope at the receive site (but not pattern-bound)
-        // get replaced with their values, while pattern-bound free vars
-        // stay as free vars for the matcher to fill in. Stored once on
-        // the TaggedContinuation so it sees every bound variable across
-        // every bind. Plan §7.12.
+        let guard_env = env.shift(receive.bind_count);
         let subst_guard = match receive.condition {
             Some(c) if c != Par::default() => {
-                Some(self.substitute.substitute_and_charge(c, 1, env)?)
+                let sealed = guard::sealed(&c);
+                if let Some(term) = sealed {
+                    self.check_guard_seal(term, &guard_env).await?;
+                }
+                Some(
+                    self.substitute
+                        .as_guard()
+                        .substitute_and_charge(c, 0, &guard_env)?,
+                )
             }
             _ => None,
         };
@@ -1437,6 +1442,19 @@ impl DebruijnInterpreter {
             0,
             &env.shift(receive.bind_count),
         )?;
+
+        if subst_guard.is_some() && self.new_protocol_version() && seal::current().is_none() {
+            let mut printer = super::pretty_printer::PrettyPrinter::new();
+            let names = binds
+                .iter()
+                .map(|(_, channel)| printer.build_channel_string(channel))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(InterpreterError::ReduceError(format!(
+                "a guarded receive on {names} is refused: it is outside every seal, so its \
+                 guard has no payer"
+            )));
+        }
 
         self.consume(
             binds,
@@ -1494,7 +1512,7 @@ impl DebruijnInterpreter {
         target: &Par,
         pattern: Par,
     ) -> Result<Option<models::rust::utils::FreeMap>, InterpreterError> {
-        let available = self.cost.get().value.max(0) as usize;
+        let available = self.cost.left().max(0) as usize;
         let budget = StepBudget::new(available);
         let matched =
             SpatialMatcherContext::with_budget(budget.clone()).match_result(target, pattern);
@@ -1542,7 +1560,7 @@ impl DebruijnInterpreter {
             // next case. `Some(empty Par)` means no guard, as in eval_receive
             // and Matcher::check_commit.
             let guard_passes = match &case.guard {
-                Some(g) if g != &Par::default() => match rho_pure_eval::eval(g, &case_env) {
+                Some(g) if g != &Par::default() => match self.eval_case_guard(g, &case_env) {
                     Ok(result) => extract_bool(&result) == Some(true),
                     Err(_) => false,
                 },
@@ -1778,6 +1796,16 @@ impl DebruijnInterpreter {
 
     fn seals_recorded(&self) -> bool { self.seal_records.load(Ordering::Relaxed) }
 
+    fn new_protocol_version(&self) -> bool { self.seals_recorded() }
+
+    fn eval_case_guard(
+        &self,
+        guard: &Par,
+        env: &Env<Par>,
+    ) -> Result<Par, rho_pure_eval::EvalError> {
+        rho_pure_eval::eval_metered(guard, env, &mut super::guard::CaseGuard)
+    }
+
     fn stored_seal(&self) -> Option<models::rhoapi::SealRecordProto> {
         if self.seals_recorded() {
             seal::current().map(|record| record.to_proto())
@@ -1919,6 +1947,31 @@ impl DebruijnInterpreter {
             SealKind::Signed
         };
         Ok((owner, kind))
+    }
+
+    async fn check_guard_seal(
+        &self,
+        term: &CostSignedTerm,
+        env: &Env<Par>,
+    ) -> Result<(), InterpreterError> {
+        let signature = unwrap_option_safe(term.signature.clone())?;
+        let condition = unwrap_option_ref(&term.body)?;
+        let written_here = match (seal::current(), &term.seal) {
+            (Some(record), Some(term_seal)) => {
+                term_seal.origin.as_slice() == record.origin_digest()
+            }
+            _ => false,
+        };
+        if !written_here && names_a_signer(&signature) {
+            return Err(InterpreterError::ReduceError(
+                "a sealed guard is refused: it names a signer by index outside the origin that \
+                 wrote it"
+                    .to_string(),
+            ));
+        }
+        self.check_region_signature(signature, Some(condition), env)
+            .await
+            .map(|_| ())
     }
 
     async fn eval_cost_stack(
@@ -2170,149 +2223,18 @@ impl DebruijnInterpreter {
         expr: &Expr,
         env: &Env<Par>,
     ) -> Result<Expr, InterpreterError> {
-        let relop = |p1: &Par,
-                     p2: &Par,
-                     relopb: fn(bool, bool) -> bool,
-                     relopi: fn(i64, i64) -> bool,
-                     relops: fn(String, String) -> bool| {
+        let relop = |p1: &Par, p2: &Par, comparator: Comparator| {
             let v1 = self.eval_single_expr(p1, env)?;
             let v2 = self.eval_single_expr(p2, env)?;
-
-            match (
-                v1.expr_instance.clone().unwrap(),
-                v2.expr_instance.clone().unwrap(),
-            ) {
-                (ExprInstance::GBool(b1), ExprInstance::GBool(b2)) => {
-                    self.cost.charge(comparison_cost())?;
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopb(b1, b2))),
-                    })
-                }
-
-                (ExprInstance::GInt(i1), ExprInstance::GInt(i2)) => {
-                    self.cost.charge(comparison_cost())?;
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopi(i1, i2))),
-                    })
-                }
-
-                (ExprInstance::GUint64(u1), ExprInstance::GUint64(u2)) => {
-                    self.cost.charge(comparison_cost())?;
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopi(u1.cmp(&u2) as i64, 0))),
-                    })
-                }
-
-                (ExprInstance::GInt32(u1), ExprInstance::GInt32(u2)) => {
-                    self.cost.charge(comparison_cost())?;
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopi(u1.cmp(&u2) as i64, 0))),
-                    })
-                }
-
-                (ExprInstance::GUint32(u1), ExprInstance::GUint32(u2)) => {
-                    self.cost.charge(comparison_cost())?;
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopi(u1.cmp(&u2) as i64, 0))),
-                    })
-                }
-
-                (ExprInstance::GUint16(u1), ExprInstance::GUint16(u2)) => {
-                    self.cost.charge(comparison_cost())?;
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopi(u1.cmp(&u2) as i64, 0))),
-                    })
-                }
-
-                (ExprInstance::GUint8(u1), ExprInstance::GUint8(u2)) => {
-                    self.cost.charge(comparison_cost())?;
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopi(u1.cmp(&u2) as i64, 0))),
-                    })
-                }
-
-                (ExprInstance::GString(s1), ExprInstance::GString(s2)) => {
-                    self.cost
-                        .charge(string_comparison_cost(s1.len(), s2.len()))?;
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relops(s1, s2))),
-                    })
-                }
-
-                (ExprInstance::GDouble(d1), ExprInstance::GDouble(d2)) => {
-                    self.cost.charge(comparison_cost())?;
-                    let f1 = f64::from_bits(d1);
-                    let f2 = f64::from_bits(d2);
-                    if f1.is_nan() || f2.is_nan() {
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::GBool(false)),
-                        })
-                    } else {
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::GBool(relopi(
-                                f1.partial_cmp(&f2).map_or(0, |o| o as i64),
-                                0,
-                            ))),
-                        })
-                    }
-                }
-
-                (ExprInstance::GFloat32(d1), ExprInstance::GFloat32(d2)) => {
-                    self.cost.charge(comparison_cost())?;
-                    let f1 = f32::from_bits(d1);
-                    let f2 = f32::from_bits(d2);
-                    if f1.is_nan() || f2.is_nan() {
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::GBool(false)),
-                        })
-                    } else {
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::GBool(relopi(
-                                f1.partial_cmp(&f2).map_or(0, |o| o as i64),
-                                0,
-                            ))),
-                        })
-                    }
-                }
-
-                (ExprInstance::GBigInt(b1), ExprInstance::GBigInt(b2)) => {
-                    self.cost
-                        .charge(bigint_comparison_cost(b1.len(), b2.len()))?;
-                    let cmp = compare_twos_complement_bytes(&b1, &b2);
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopi(cmp as i64, 0))),
-                    })
-                }
-
-                (ExprInstance::GBigRat(r1), ExprInstance::GBigRat(r2)) => {
-                    self.cost.charge(bigrat_comparison_cost(
-                        r1.numerator.len(),
-                        r1.denominator.len(),
-                        r2.numerator.len(),
-                        r2.denominator.len(),
-                    ))?;
-                    let cmp = compare_big_rationals(&r1, &r2);
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopi(cmp as i64, 0))),
-                    })
-                }
-
-                (ExprInstance::GFixedPoint(fp1), ExprInstance::GFixedPoint(fp2)) => {
-                    self.cost.charge(bigint_comparison_cost(
-                        fp1.unscaled.len(),
-                        fp2.unscaled.len(),
-                    ))?;
-                    let cmp = compare_fixed_points(&fp1, &fp2)?;
-                    Ok(Expr {
-                        expr_instance: Some(ExprInstance::GBool(relopi(cmp as i64, 0))),
-                    })
-                }
-
-                _ => Err(InterpreterError::ReduceError(format!(
-                    "Unexpected compare: {:?} vs. {:?}",
-                    v1, v2
-                ))),
-            }
+            let holds = ordered(
+                comparator,
+                v1.expr_instance.as_ref().unwrap(),
+                v2.expr_instance.as_ref().unwrap(),
+                |cost| self.cost.charge(cost),
+            )?;
+            Ok(Expr {
+                expr_instance: Some(ExprInstance::GBool(holds)),
+            })
         };
 
         match &expr.expr_instance {
@@ -2386,158 +2308,24 @@ impl DebruijnInterpreter {
 
                 ExprInstance::ENegBody(eneg) => {
                     let v = self.eval_single_expr(eneg.p.as_ref().unwrap(), env)?;
-                    match v.expr_instance.unwrap() {
-                        ExprInstance::GInt(i) => {
-                            let result = i.checked_neg().ok_or_else(|| {
-                                InterpreterError::ReduceError(
-                                    "Arithmetic overflow in negation".to_string(),
-                                )
-                            })?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GInt(result)),
-                            })
-                        }
-                        ExprInstance::GInt32(i) => {
-                            let result = i.checked_neg().ok_or_else(|| {
-                                InterpreterError::ReduceError(
-                                    "Arithmetic overflow in negation".to_string(),
-                                )
-                            })?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GInt32(result)),
-                            })
-                        }
-                        ExprInstance::GDouble(bits) => {
-                            let f = f64::from_bits(bits);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GDouble((-f).to_bits())),
-                            })
-                        }
-                        ExprInstance::GFloat32(bits) => {
-                            let f = f32::from_bits(bits);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GFloat32((-f).to_bits())),
-                            })
-                        }
-                        ExprInstance::GBigInt(bytes) => {
-                            self.cost.charge(bigint_negation_cost(bytes.len()))?;
-                            make_bigint_expr(negate_twos_complement(&bytes), "negation")
-                        }
-                        ExprInstance::GBigRat(rat) => {
-                            self.cost
-                                .charge(bigrat_negation_cost(rat.numerator.len()))?;
-                            make_bigrat_expr(
-                                models::rhoapi::GBigRational {
-                                    numerator: negate_twos_complement(&rat.numerator),
-                                    denominator: rat.denominator,
-                                },
-                                "negation",
-                            )
-                        }
-                        ExprInstance::GFixedPoint(fp) => {
-                            self.cost.charge(bigint_negation_cost(fp.unscaled.len()))?;
-                            make_fixedpoint_expr(
-                                models::rhoapi::GFixedPoint {
-                                    unscaled: negate_twos_complement(&fp.unscaled),
-                                    scale: fp.scale,
-                                },
-                                "negation",
-                            )
-                        }
-                        other => Err(InterpreterError::OperatorNotDefined {
-                            op: "neg".to_string(),
-                            other_type: get_type(other),
-                        }),
-                    }
+                    operation::negate(v.expr_instance.unwrap(), |cost| self.cost.charge(cost))
                 }
 
                 ExprInstance::EMultBody(EMult { p1, p2 }) => {
                     let v1 = self.eval_single_expr(p1.as_ref().unwrap(), env)?;
                     let v2 = self.eval_single_expr(p2.as_ref().unwrap(), env)?;
 
-                    if let (Some(lhs), Some(rhs)) = (&v1.expr_instance, &v2.expr_instance) {
-                        if is_sized_int_pair(lhs, rhs) {
-                            self.cost.charge(multiplication_cost())?;
-                            return Ok(Expr {
-                                expr_instance: Some(eval_sized_int_op(SizedIntOp::Mul, lhs, rhs)?),
-                            });
-                        }
-                    }
-
-                    match (v1.expr_instance.unwrap(), v2.expr_instance.unwrap()) {
-                        (ExprInstance::GInt(lhs), ExprInstance::GInt(rhs)) => {
-                            self.cost.charge(multiplication_cost())?;
-                            let result = lhs.checked_mul(rhs).ok_or_else(|| {
-                                InterpreterError::ReduceError(format!(
-                                    "Arithmetic overflow in multiplication: {} * {}",
-                                    lhs, rhs
-                                ))
-                            })?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GInt(result)),
-                            })
-                        }
-                        (ExprInstance::GDouble(d1), ExprInstance::GDouble(d2)) => {
-                            self.cost.charge(multiplication_cost())?;
-                            let result = f64::from_bits(d1) * f64::from_bits(d2);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GDouble(result.to_bits())),
-                            })
-                        }
-                        (ExprInstance::GFloat32(d1), ExprInstance::GFloat32(d2)) => {
-                            self.cost.charge(multiplication_cost())?;
-                            let result = f32::from_bits(d1) * f32::from_bits(d2);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GFloat32(result.to_bits())),
-                            })
-                        }
-                        (ExprInstance::GBigInt(b1), ExprInstance::GBigInt(b2)) => {
-                            self.cost
-                                .charge(bigint_multiplication_cost(b1.len(), b2.len()))?;
-                            make_bigint_expr(multiply_twos_complement(&b1, &b2), "multiplication")
-                        }
-                        (ExprInstance::GBigRat(r1), ExprInstance::GBigRat(r2)) => {
-                            self.cost.charge(bigrat_multiplication_cost(
-                                r1.numerator.len(),
-                                r1.denominator.len(),
-                                r2.numerator.len(),
-                                r2.denominator.len(),
-                            ))?;
-                            make_bigrat_expr(multiply_big_rationals(&r1, &r2), "multiplication")
-                        }
-                        (ExprInstance::GFixedPoint(fp1), ExprInstance::GFixedPoint(fp2)) => {
-                            if fp1.scale != fp2.scale {
-                                return Err(InterpreterError::OperatorExpectedError {
-                                    op: "*".to_string(),
-                                    expected: format!("FixedPoint(p{})", fp1.scale),
-                                    other_type: format!("FixedPoint(p{})", fp2.scale),
-                                });
-                            }
-                            self.cost.charge(bigint_multiplication_cost(
-                                fp1.unscaled.len(),
-                                fp2.unscaled.len(),
-                            ))?;
-                            make_fixedpoint_expr(
-                                multiply_fixed_points(&fp1, &fp2),
-                                "multiplication",
-                            )
-                        }
-                        (lhs, rhs) => {
-                            let lhs_type = get_type(lhs);
-                            let rhs_type = get_type(rhs);
-                            if lhs_type == rhs_type {
-                                Err(InterpreterError::OperatorNotDefined {
-                                    op: "*".to_string(),
-                                    other_type: lhs_type,
-                                })
-                            } else {
-                                Err(InterpreterError::OperatorExpectedError {
-                                    op: "*".to_string(),
-                                    expected: lhs_type,
-                                    other_type: rhs_type,
-                                })
-                            }
-                        }
+                    let operated = operation::operate(
+                        Operator::Mult,
+                        v1.expr_instance.unwrap(),
+                        v2.expr_instance.unwrap(),
+                        |cost| self.cost.charge(cost),
+                    )?;
+                    match operated {
+                        Operated::Value(value) => Ok(value),
+                        Operated::ByMethod(..) => Err(InterpreterError::BugFoundError(
+                            "an operator that has no method was given to a method".to_string(),
+                        )),
                     }
                 }
 
@@ -2545,104 +2333,17 @@ impl DebruijnInterpreter {
                     let v1 = self.eval_single_expr(p1.as_ref().unwrap(), env)?;
                     let v2 = self.eval_single_expr(p2.as_ref().unwrap(), env)?;
 
-                    if let (Some(lhs), Some(rhs)) = (&v1.expr_instance, &v2.expr_instance) {
-                        if is_sized_int_pair(lhs, rhs) {
-                            self.cost.charge(division_cost())?;
-                            return Ok(Expr {
-                                expr_instance: Some(eval_sized_int_op(SizedIntOp::Div, lhs, rhs)?),
-                            });
-                        }
-                    }
-
-                    match (v1.expr_instance.unwrap(), v2.expr_instance.unwrap()) {
-                        (ExprInstance::GInt(lhs), ExprInstance::GInt(rhs)) => {
-                            self.cost.charge(division_cost())?;
-                            if rhs == 0 {
-                                return Err(InterpreterError::ReduceError(
-                                    "Division by zero".to_string(),
-                                ));
-                            }
-                            if lhs == i64::MIN && rhs == -1 {
-                                return Err(InterpreterError::ReduceError(
-                                    "Arithmetic overflow in division".to_string(),
-                                ));
-                            }
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GInt(lhs / rhs)),
-                            })
-                        }
-                        (ExprInstance::GDouble(d1), ExprInstance::GDouble(d2)) => {
-                            self.cost.charge(division_cost())?;
-                            let result = f64::from_bits(d1) / f64::from_bits(d2);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GDouble(result.to_bits())),
-                            })
-                        }
-                        (ExprInstance::GFloat32(d1), ExprInstance::GFloat32(d2)) => {
-                            self.cost.charge(division_cost())?;
-                            let result = f32::from_bits(d1) / f32::from_bits(d2);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GFloat32(result.to_bits())),
-                            })
-                        }
-                        (ExprInstance::GBigInt(b1), ExprInstance::GBigInt(b2)) => {
-                            self.cost.charge(bigint_division_cost(b1.len(), b2.len()))?;
-                            if is_zero_twos_complement(&b2) {
-                                return Err(InterpreterError::ReduceError(
-                                    "Division by zero".to_string(),
-                                ));
-                            }
-                            make_bigint_expr(divide_twos_complement(&b1, &b2), "division")
-                        }
-                        (ExprInstance::GBigRat(r1), ExprInstance::GBigRat(r2)) => {
-                            self.cost.charge(bigrat_division_cost(
-                                r1.numerator.len(),
-                                r1.denominator.len(),
-                                r2.numerator.len(),
-                                r2.denominator.len(),
-                            ))?;
-                            if is_zero_twos_complement(&r2.numerator) {
-                                return Err(InterpreterError::ReduceError(
-                                    "Division by zero".to_string(),
-                                ));
-                            }
-                            make_bigrat_expr(divide_big_rationals(&r1, &r2), "division")
-                        }
-                        (ExprInstance::GFixedPoint(fp1), ExprInstance::GFixedPoint(fp2)) => {
-                            if fp1.scale != fp2.scale {
-                                return Err(InterpreterError::OperatorExpectedError {
-                                    op: "/".to_string(),
-                                    expected: format!("FixedPoint(p{})", fp1.scale),
-                                    other_type: format!("FixedPoint(p{})", fp2.scale),
-                                });
-                            }
-                            self.cost.charge(bigint_division_cost(
-                                fp1.unscaled.len(),
-                                fp2.unscaled.len(),
-                            ))?;
-                            if is_zero_twos_complement(&fp2.unscaled) {
-                                return Err(InterpreterError::ReduceError(
-                                    "Division by zero".to_string(),
-                                ));
-                            }
-                            make_fixedpoint_expr(divide_fixed_points(&fp1, &fp2), "division")
-                        }
-                        (lhs, rhs) => {
-                            let lhs_type = get_type(lhs);
-                            let rhs_type = get_type(rhs);
-                            if lhs_type == rhs_type {
-                                Err(InterpreterError::OperatorNotDefined {
-                                    op: "/".to_string(),
-                                    other_type: lhs_type,
-                                })
-                            } else {
-                                Err(InterpreterError::OperatorExpectedError {
-                                    op: "/".to_string(),
-                                    expected: lhs_type,
-                                    other_type: rhs_type,
-                                })
-                            }
-                        }
+                    let operated = operation::operate(
+                        Operator::Div,
+                        v1.expr_instance.unwrap(),
+                        v2.expr_instance.unwrap(),
+                        |cost| self.cost.charge(cost),
+                    )?;
+                    match operated {
+                        Operated::Value(value) => Ok(value),
+                        Operated::ByMethod(..) => Err(InterpreterError::BugFoundError(
+                            "an operator that has no method was given to a method".to_string(),
+                        )),
                     }
                 }
 
@@ -2650,106 +2351,17 @@ impl DebruijnInterpreter {
                     let v1 = self.eval_single_expr(p1.as_ref().unwrap(), env)?;
                     let v2 = self.eval_single_expr(p2.as_ref().unwrap(), env)?;
 
-                    if let (Some(lhs), Some(rhs)) = (&v1.expr_instance, &v2.expr_instance) {
-                        if is_sized_int_pair(lhs, rhs) {
-                            self.cost.charge(modulo_cost())?;
-                            return Ok(Expr {
-                                expr_instance: Some(eval_sized_int_op(SizedIntOp::Mod, lhs, rhs)?),
-                            });
-                        }
-                    }
-
-                    match (v1.expr_instance.unwrap(), v2.expr_instance.unwrap()) {
-                        (ExprInstance::GInt(lhs), ExprInstance::GInt(rhs)) => {
-                            self.cost.charge(modulo_cost())?;
-                            if rhs == 0 {
-                                return Err(InterpreterError::ReduceError(
-                                    "Modulo by zero".to_string(),
-                                ));
-                            }
-                            if lhs == i64::MIN && rhs == -1 {
-                                return Err(InterpreterError::ReduceError(
-                                    "Arithmetic overflow in modulo".to_string(),
-                                ));
-                            }
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GInt(lhs % rhs)),
-                            })
-                        }
-                        (ExprInstance::GDouble(_), ExprInstance::GDouble(_))
-                        | (ExprInstance::GFloat32(_), ExprInstance::GFloat32(_)) => {
-                            Err(InterpreterError::ReduceError(
-                                "Modulus not defined on floating point".to_string(),
-                            ))
-                        }
-                        (ExprInstance::GBigInt(b1), ExprInstance::GBigInt(b2)) => {
-                            self.cost.charge(bigint_modulo_cost(b1.len(), b2.len()))?;
-                            if is_zero_twos_complement(&b2) {
-                                return Err(InterpreterError::ReduceError(
-                                    "Modulo by zero".to_string(),
-                                ));
-                            }
-                            make_bigint_expr(modulo_twos_complement(&b1, &b2), "%")
-                        }
-                        (ExprInstance::GBigRat(_), ExprInstance::GBigRat(r2)) => {
-                            if is_zero_twos_complement(&r2.numerator) {
-                                return Err(InterpreterError::ReduceError(
-                                    "Modulo by zero".to_string(),
-                                ));
-                            }
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GBigRat(
-                                    models::rhoapi::GBigRational {
-                                        numerator: vec![0],
-                                        denominator: vec![1],
-                                    },
-                                )),
-                            })
-                        }
-                        (ExprInstance::GFixedPoint(fp1), ExprInstance::GFixedPoint(fp2)) => {
-                            if fp1.scale != fp2.scale {
-                                return Err(InterpreterError::OperatorExpectedError {
-                                    op: "%".to_string(),
-                                    expected: format!("FixedPoint(p{})", fp1.scale),
-                                    other_type: format!("FixedPoint(p{})", fp2.scale),
-                                });
-                            }
-                            self.cost.charge(bigint_modulo_cost(
-                                fp1.unscaled.len(),
-                                fp2.unscaled.len(),
-                            ))?;
-                            if is_zero_twos_complement(&fp2.unscaled) {
-                                return Err(InterpreterError::ReduceError(
-                                    "Modulo by zero".to_string(),
-                                ));
-                            }
-                            let ua = bytes_to_bigint(&fp1.unscaled);
-                            let ub = bytes_to_bigint(&fp2.unscaled);
-                            let remainder = &ua % &ub;
-                            make_fixedpoint_expr(
-                                models::rhoapi::GFixedPoint {
-                                    unscaled: bigint_to_bytes(&remainder),
-                                    scale: fp1.scale,
-                                },
-                                "%",
-                            )
-                        }
-                        (lhs, rhs) => {
-                            let lhs_type = get_type(lhs);
-                            let rhs_type = get_type(rhs);
-                            if lhs_type == rhs_type {
-                                Err(InterpreterError::OperatorNotDefined {
-                                    op: "%".to_string(),
-                                    other_type: lhs_type,
-                                })
-                            } else {
-                                Err(InterpreterError::OperatorExpectedError {
-                                    op: "%".to_string(),
-                                    expected: lhs_type,
-                                    other_type: rhs_type,
-                                })
-                            }
-                        }
+                    let operated = operation::operate(
+                        Operator::Mod,
+                        v1.expr_instance.unwrap(),
+                        v2.expr_instance.unwrap(),
+                        |cost| self.cost.charge(cost),
+                    )?;
+                    match operated {
+                        Operated::Value(value) => Ok(value),
+                        Operated::ByMethod(..) => Err(InterpreterError::BugFoundError(
+                            "an operator that has no method was given to a method".to_string(),
+                        )),
                     }
                 }
 
@@ -2757,111 +2369,35 @@ impl DebruijnInterpreter {
                     let v1 = self.eval_single_expr(p1.as_ref().unwrap(), env)?;
                     let v2 = self.eval_single_expr(p2.as_ref().unwrap(), env)?;
 
-                    if let (Some(lhs), Some(rhs)) = (&v1.expr_instance, &v2.expr_instance) {
-                        if is_sized_int_pair(lhs, rhs) {
-                            self.cost.charge(sum_cost())?;
-                            return Ok(Expr {
-                                expr_instance: Some(eval_sized_int_op(SizedIntOp::Add, lhs, rhs)?),
-                            });
-                        }
-                    }
+                    let operated = operation::operate(
+                        Operator::Plus,
+                        v1.expr_instance.unwrap(),
+                        v2.expr_instance.unwrap(),
+                        |cost| self.cost.charge(cost),
+                    )?;
+                    match operated {
+                        Operated::Value(value) => Ok(value),
+                        Operated::ByMethod(left, right) => match (left, right) {
+                            (ExprInstance::ESetBody(lhs), rhs) => {
+                                self.cost.charge(op_call_cost())?;
+                                let result_par = self.add_method().apply(
+                                    Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(ExprInstance::ESetBody(lhs)),
+                                    }]),
+                                    vec![Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(rhs),
+                                    }])],
+                                    env,
+                                )?;
 
-                    match (v1.expr_instance.unwrap(), v2.expr_instance.unwrap()) {
-                        (ExprInstance::GInt(lhs), ExprInstance::GInt(rhs)) => {
-                            self.cost.charge(sum_cost())?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GInt(lhs.wrapping_add(rhs))),
-                            })
-                        }
-
-                        (ExprInstance::GDouble(d1), ExprInstance::GDouble(d2)) => {
-                            self.cost.charge(sum_cost())?;
-                            let result = f64::from_bits(d1) + f64::from_bits(d2);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GDouble(result.to_bits())),
-                            })
-                        }
-
-                        (ExprInstance::GFloat32(d1), ExprInstance::GFloat32(d2)) => {
-                            self.cost.charge(sum_cost())?;
-                            let result = f32::from_bits(d1) + f32::from_bits(d2);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GFloat32(result.to_bits())),
-                            })
-                        }
-
-                        (ExprInstance::GBigInt(b1), ExprInstance::GBigInt(b2)) => {
-                            self.cost.charge(bigint_sum_cost(b1.len(), b2.len()))?;
-                            make_bigint_expr(add_twos_complement(&b1, &b2), "+")
-                        }
-
-                        (ExprInstance::GBigRat(r1), ExprInstance::GBigRat(r2)) => {
-                            self.cost.charge(bigrat_sum_cost(
-                                r1.numerator.len(),
-                                r1.denominator.len(),
-                                r2.numerator.len(),
-                                r2.denominator.len(),
-                            ))?;
-                            make_bigrat_expr(add_big_rationals(&r1, &r2), "+")
-                        }
-
-                        (ExprInstance::GFixedPoint(fp1), ExprInstance::GFixedPoint(fp2)) => {
-                            if fp1.scale != fp2.scale {
-                                return Err(InterpreterError::OperatorExpectedError {
-                                    op: "+".to_string(),
-                                    expected: format!("FixedPoint(p{})", fp1.scale),
-                                    other_type: format!("FixedPoint(p{})", fp2.scale),
-                                });
+                                let result_expr = self.eval_single_expr(&result_par, env)?;
+                                Ok(result_expr)
                             }
-                            self.cost
-                                .charge(bigint_sum_cost(fp1.unscaled.len(), fp2.unscaled.len()))?;
-                            make_fixedpoint_expr(
-                                models::rhoapi::GFixedPoint {
-                                    unscaled: add_twos_complement(&fp1.unscaled, &fp2.unscaled),
-                                    scale: fp1.scale,
-                                },
-                                "+",
-                            )
-                        }
 
-                        (ExprInstance::ESetBody(lhs), rhs) => {
-                            self.cost.charge(op_call_cost())?;
-                            let result_par = self.add_method().apply(
-                                Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(ExprInstance::ESetBody(lhs)),
-                                }]),
-                                vec![Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(rhs),
-                                }])],
-                                env,
-                            )?;
-
-                            let result_expr = self.eval_single_expr(&result_par, env)?;
-                            Ok(result_expr)
-                        }
-
-                        (ExprInstance::GInt(_), other)
-                        | (ExprInstance::GUint64(_), other)
-                        | (ExprInstance::GInt32(_), other)
-                        | (ExprInstance::GUint32(_), other)
-                        | (ExprInstance::GUint16(_), other)
-                        | (ExprInstance::GUint8(_), other)
-                        | (ExprInstance::GDouble(_), other)
-                        | (ExprInstance::GFloat32(_), other)
-                        | (ExprInstance::GBigInt(_), other)
-                        | (ExprInstance::GBigRat(_), other)
-                        | (ExprInstance::GFixedPoint(_), other) => {
-                            Err(InterpreterError::OperatorExpectedError {
-                                op: "+".to_string(),
-                                expected: "matching numeric types".to_string(),
-                                other_type: get_type(other),
-                            })
-                        }
-
-                        (other, _) => Err(InterpreterError::OperatorNotDefined {
-                            op: "+".to_string(),
-                            other_type: get_type(other),
-                        }),
+                            _ => Err(InterpreterError::BugFoundError(
+                                "an operator that has no method was given to a method".to_string(),
+                            )),
+                        },
                     }
                 }
 
@@ -2869,167 +2405,69 @@ impl DebruijnInterpreter {
                     let v1 = self.eval_single_expr(p1.as_ref().unwrap(), env)?;
                     let v2 = self.eval_single_expr(p2.as_ref().unwrap(), env)?;
 
-                    if let (Some(lhs), Some(rhs)) = (&v1.expr_instance, &v2.expr_instance) {
-                        if is_sized_int_pair(lhs, rhs) {
-                            self.cost.charge(subtraction_cost())?;
-                            return Ok(Expr {
-                                expr_instance: Some(eval_sized_int_op(SizedIntOp::Sub, lhs, rhs)?),
-                            });
-                        }
-                    }
+                    let operated = operation::operate(
+                        Operator::Minus,
+                        v1.expr_instance.unwrap(),
+                        v2.expr_instance.unwrap(),
+                        |cost| self.cost.charge(cost),
+                    )?;
+                    match operated {
+                        Operated::Value(value) => Ok(value),
+                        Operated::ByMethod(left, right) => match (left, right) {
+                            (ExprInstance::EMapBody(lhs), rhs) => {
+                                self.cost.charge(op_call_cost())?;
+                                let result_par = self.delete_method().apply(
+                                    Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(ExprInstance::EMapBody(lhs)),
+                                    }]),
+                                    vec![Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(rhs),
+                                    }])],
+                                    env,
+                                )?;
 
-                    match (v1.expr_instance.unwrap(), v2.expr_instance.unwrap()) {
-                        (ExprInstance::GInt(lhs), ExprInstance::GInt(rhs)) => {
-                            self.cost.charge(subtraction_cost())?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GInt(lhs.wrapping_sub(rhs))),
-                            })
-                        }
-
-                        (ExprInstance::GDouble(d1), ExprInstance::GDouble(d2)) => {
-                            self.cost.charge(subtraction_cost())?;
-                            let result = f64::from_bits(d1) - f64::from_bits(d2);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GDouble(result.to_bits())),
-                            })
-                        }
-
-                        (ExprInstance::GFloat32(d1), ExprInstance::GFloat32(d2)) => {
-                            self.cost.charge(subtraction_cost())?;
-                            let result = f32::from_bits(d1) - f32::from_bits(d2);
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GFloat32(result.to_bits())),
-                            })
-                        }
-
-                        (ExprInstance::GBigInt(b1), ExprInstance::GBigInt(b2)) => {
-                            self.cost
-                                .charge(bigint_subtraction_cost(b1.len(), b2.len()))?;
-                            make_bigint_expr(subtract_twos_complement(&b1, &b2), "-")
-                        }
-
-                        (ExprInstance::GBigRat(r1), ExprInstance::GBigRat(r2)) => {
-                            self.cost.charge(bigrat_subtraction_cost(
-                                r1.numerator.len(),
-                                r1.denominator.len(),
-                                r2.numerator.len(),
-                                r2.denominator.len(),
-                            ))?;
-                            make_bigrat_expr(subtract_big_rationals(&r1, &r2), "-")
-                        }
-
-                        (ExprInstance::GFixedPoint(fp1), ExprInstance::GFixedPoint(fp2)) => {
-                            if fp1.scale != fp2.scale {
-                                return Err(InterpreterError::OperatorExpectedError {
-                                    op: "-".to_string(),
-                                    expected: format!("FixedPoint(p{})", fp1.scale),
-                                    other_type: format!("FixedPoint(p{})", fp2.scale),
-                                });
+                                let result_expr = self.eval_single_expr(&result_par, env)?;
+                                Ok(result_expr)
                             }
-                            self.cost.charge(bigint_subtraction_cost(
-                                fp1.unscaled.len(),
-                                fp2.unscaled.len(),
-                            ))?;
-                            make_fixedpoint_expr(
-                                models::rhoapi::GFixedPoint {
-                                    unscaled: subtract_twos_complement(
-                                        &fp1.unscaled,
-                                        &fp2.unscaled,
-                                    ),
-                                    scale: fp1.scale,
-                                },
-                                "-",
-                            )
-                        }
 
-                        (ExprInstance::EMapBody(lhs), rhs) => {
-                            self.cost.charge(op_call_cost())?;
-                            let result_par = self.delete_method().apply(
-                                Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(ExprInstance::EMapBody(lhs)),
-                                }]),
-                                vec![Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(rhs),
-                                }])],
-                                env,
-                            )?;
+                            (ExprInstance::ESetBody(lhs), rhs) => {
+                                self.cost.charge(op_call_cost())?;
+                                let result_par = self.delete_method().apply(
+                                    Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(ExprInstance::ESetBody(lhs)),
+                                    }]),
+                                    vec![Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(rhs),
+                                    }])],
+                                    env,
+                                )?;
 
-                            let result_expr = self.eval_single_expr(&result_par, env)?;
-                            Ok(result_expr)
-                        }
+                                let result_expr = self.eval_single_expr(&result_par, env)?;
+                                Ok(result_expr)
+                            }
 
-                        (ExprInstance::ESetBody(lhs), rhs) => {
-                            self.cost.charge(op_call_cost())?;
-                            let result_par = self.delete_method().apply(
-                                Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(ExprInstance::ESetBody(lhs)),
-                                }]),
-                                vec![Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(rhs),
-                                }])],
-                                env,
-                            )?;
-
-                            let result_expr = self.eval_single_expr(&result_par, env)?;
-                            Ok(result_expr)
-                        }
-
-                        (ExprInstance::GInt(_), other)
-                        | (ExprInstance::GUint64(_), other)
-                        | (ExprInstance::GInt32(_), other)
-                        | (ExprInstance::GUint32(_), other)
-                        | (ExprInstance::GUint16(_), other)
-                        | (ExprInstance::GUint8(_), other)
-                        | (ExprInstance::GDouble(_), other)
-                        | (ExprInstance::GFloat32(_), other)
-                        | (ExprInstance::GBigInt(_), other)
-                        | (ExprInstance::GBigRat(_), other)
-                        | (ExprInstance::GFixedPoint(_), other) => {
-                            Err(InterpreterError::OperatorExpectedError {
-                                op: "-".to_string(),
-                                expected: "matching numeric types".to_string(),
-                                other_type: get_type(other),
-                            })
-                        }
-
-                        (other, _) => Err(InterpreterError::OperatorNotDefined {
-                            op: "-".to_string(),
-                            other_type: get_type(other),
-                        }),
+                            _ => Err(InterpreterError::BugFoundError(
+                                "an operator that has no method was given to a method".to_string(),
+                            )),
+                        },
                     }
                 }
 
-                ExprInstance::ELtBody(ELt { p1, p2 }) => relop(
-                    p1.as_ref().unwrap(),
-                    p2.as_ref().unwrap(),
-                    |b1: bool, b2: bool| !b1 & b2,
-                    |i1: i64, i2: i64| i1 < i2,
-                    |s1: String, s2: String| s1 < s2,
-                ),
+                ExprInstance::ELtBody(ELt { p1, p2 }) => {
+                    relop(p1.as_ref().unwrap(), p2.as_ref().unwrap(), Comparator::Lt)
+                }
 
-                ExprInstance::ELteBody(ELte { p1, p2 }) => relop(
-                    p1.as_ref().unwrap(),
-                    p2.as_ref().unwrap(),
-                    |b1: bool, b2: bool| b1 <= b2,
-                    |i1: i64, i2: i64| i1 <= i2,
-                    |s1: String, s2: String| s1 <= s2,
-                ),
+                ExprInstance::ELteBody(ELte { p1, p2 }) => {
+                    relop(p1.as_ref().unwrap(), p2.as_ref().unwrap(), Comparator::Lte)
+                }
 
-                ExprInstance::EGtBody(EGt { p1, p2 }) => relop(
-                    p1.as_ref().unwrap(),
-                    p2.as_ref().unwrap(),
-                    |b1: bool, b2: bool| b1 & !b2,
-                    |i1: i64, i2: i64| i1 > i2,
-                    |s1: String, s2: String| s1 > s2,
-                ),
+                ExprInstance::EGtBody(EGt { p1, p2 }) => {
+                    relop(p1.as_ref().unwrap(), p2.as_ref().unwrap(), Comparator::Gt)
+                }
 
-                ExprInstance::EGteBody(EGte { p1, p2 }) => relop(
-                    p1.as_ref().unwrap(),
-                    p2.as_ref().unwrap(),
-                    |b1: bool, b2: bool| b1 >= b2,
-                    |i1: i64, i2: i64| i1 >= i2,
-                    |s1: String, s2: String| s1 >= s2,
-                ),
+                ExprInstance::EGteBody(EGte { p1, p2 }) => {
+                    relop(p1.as_ref().unwrap(), p2.as_ref().unwrap(), Comparator::Gte)
+                }
 
                 ExprInstance::EEqBody(EEq { p1, p2 }) => {
                     let v1 = self.eval_expr(p1.as_ref().unwrap(), env)?;
@@ -3037,13 +2475,7 @@ impl DebruijnInterpreter {
                     // TODO: build an equality operator that takes in an environment. - OLD
                     let sv1 = self.substitute.substitute_and_charge(v1, 0, env)?;
                     let sv2 = self.substitute.substitute_and_charge(v2, 0, env)?;
-                    self.cost.charge(equality_check_cost(&sv1, &sv2))?;
-
-                    let result = if par_contains_nan_double(&sv1) || par_contains_nan_double(&sv2) {
-                        false
-                    } else {
-                        sv1 == sv2
-                    };
+                    let result = equal(Comparator::Eq, &sv1, &sv2, |cost| self.cost.charge(cost))?;
                     Ok(Expr {
                         expr_instance: Some(ExprInstance::GBool(result)),
                     })
@@ -3054,13 +2486,7 @@ impl DebruijnInterpreter {
                     let v2 = self.eval_expr(p2.as_ref().unwrap(), env)?;
                     let sv1 = self.substitute.substitute_and_charge(v1, 0, env)?;
                     let sv2 = self.substitute.substitute_and_charge(v2, 0, env)?;
-                    self.cost.charge(equality_check_cost(&sv1, &sv2))?;
-
-                    let result = if par_contains_nan_double(&sv1) || par_contains_nan_double(&sv2) {
-                        true
-                    } else {
-                        sv1 != sv2
-                    };
+                    let result = equal(Comparator::Neq, &sv1, &sv2, |cost| self.cost.charge(cost))?;
                     Ok(Expr {
                         expr_instance: Some(ExprInstance::GBool(result)),
                     })
@@ -3103,74 +2529,6 @@ impl DebruijnInterpreter {
                 }
 
                 ExprInstance::EPercentPercentBody(EPercentPercent { p1, p2 }) => {
-                    fn eval_to_string_pair(
-                        key_expr: Expr,
-                        value_expr: Expr,
-                    ) -> Result<(String, String), InterpreterError> {
-                        match (
-                            key_expr.expr_instance.unwrap(),
-                            value_expr.expr_instance.unwrap(),
-                        ) {
-                            (
-                                ExprInstance::GString(key_string),
-                                ExprInstance::GString(value_string),
-                            ) => Ok((key_string, value_string)),
-
-                            (ExprInstance::GString(key_string), ExprInstance::GInt(value_int)) => {
-                                Ok((key_string, value_int.to_string()))
-                            }
-
-                            (
-                                ExprInstance::GString(key_string),
-                                ExprInstance::GBool(value_bool),
-                            ) => Ok((key_string, value_bool.to_string())),
-
-                            (ExprInstance::GString(key_string), ExprInstance::GUri(uri)) => {
-                                Ok((key_string, uri))
-                            }
-
-                            // TODO: Add cases for other ground terms as well? Maybe it would be better
-                            // to implement cats.Show for all ground terms. - OLD
-                            (ExprInstance::GString(_), value) => {
-                                Err(InterpreterError::ReduceError(format!(
-                                    "Error: interpolation doesn't support {:?}",
-                                    get_type(value),
-                                )))
-                            }
-
-                            _ => Err(InterpreterError::ReduceError(
-                                "Error: interpolation Map should only contain String keys"
-                                    .to_string(),
-                            )),
-                        }
-                    }
-
-                    fn interpolate(string: &str, key_value_pairs: &[(String, String)]) -> String {
-                        let mut result = String::new();
-                        let mut current = string.to_string();
-
-                        while !current.is_empty() {
-                            let mut found = false;
-
-                            for (k, v) in key_value_pairs {
-                                if current.starts_with(&format!("${{{}}}", k)) {
-                                    result.push_str(v);
-                                    current = current.split_at(k.len() + 3).1.to_string();
-                                    found = true;
-
-                                    break;
-                                }
-                            }
-
-                            if !found {
-                                result.push(current.chars().next().unwrap());
-                                current.remove(0);
-                            }
-                        }
-
-                        result
-                    }
-
                     self.cost.charge(op_call_cost())?;
                     let v1 = self.eval_single_expr(p1.as_ref().unwrap(), env)?;
                     let v2 = self.eval_single_expr(p2.as_ref().unwrap(), env)?;
@@ -3186,7 +2544,7 @@ impl DebruijnInterpreter {
                                             .eval_single_expr(unwrap_option_ref(&kv.key)?, env)?;
                                         let value_expr = self
                                             .eval_single_expr(unwrap_option_ref(&kv.value)?, env)?;
-                                        let result = eval_to_string_pair(key_expr, value_expr)?;
+                                        let result = operation::string_pair(key_expr, value_expr)?;
                                         Ok(result)
                                     })
                                     .collect::<Result<Vec<_>, InterpreterError>>()?;
@@ -3197,10 +2555,9 @@ impl DebruijnInterpreter {
                                 ))?;
 
                                 Ok(Expr {
-                                    expr_instance: Some(ExprInstance::GString(interpolate(
-                                        &lhs,
-                                        &key_value_pairs,
-                                    ))),
+                                    expr_instance: Some(ExprInstance::GString(
+                                        operation::interpolate(&lhs, &key_value_pairs),
+                                    )),
                                 })
                             } else {
                                 Ok(Expr {
@@ -3229,101 +2586,47 @@ impl DebruijnInterpreter {
                     let v1 = self.eval_single_expr(p1.as_ref().unwrap(), env)?;
                     let v2 = self.eval_single_expr(p2.as_ref().unwrap(), env)?;
 
-                    match (v1.expr_instance.unwrap(), v2.expr_instance.unwrap()) {
-                        (ExprInstance::GString(lhs), ExprInstance::GString(rhs)) => {
-                            self.cost
-                                .charge(string_append_cost(lhs.len() as i64, rhs.len() as i64))?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GString(lhs + &rhs)),
-                            })
-                        }
+                    let operated = operation::operate(
+                        Operator::PlusPlus,
+                        v1.expr_instance.unwrap(),
+                        v2.expr_instance.unwrap(),
+                        |cost| self.cost.charge(cost),
+                    )?;
+                    match operated {
+                        Operated::Value(value) => Ok(value),
+                        Operated::ByMethod(left, right) => match (left, right) {
+                            (ExprInstance::EMapBody(lhs), ExprInstance::EMapBody(rhs)) => {
+                                let result_par = self.union_method().apply(
+                                    Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(ExprInstance::EMapBody(lhs)),
+                                    }]),
+                                    vec![Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(ExprInstance::EMapBody(rhs)),
+                                    }])],
+                                    env,
+                                )?;
+                                let result_expr = self.eval_single_expr(&result_par, env)?;
+                                Ok(result_expr)
+                            }
 
-                        (ExprInstance::GByteArray(lhs), ExprInstance::GByteArray(rhs)) => {
-                            self.cost
-                                .charge(byte_array_append_cost(lhs.len(), rhs.len()))?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::GByteArray(
-                                    lhs.into_iter().chain(rhs.into_iter()).collect(),
-                                )),
-                            })
-                        }
+                            (ExprInstance::ESetBody(lhs), ExprInstance::ESetBody(rhs)) => {
+                                let result_par = self.union_method().apply(
+                                    Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(ExprInstance::ESetBody(lhs)),
+                                    }]),
+                                    vec![Par::default().with_exprs(vec![Expr {
+                                        expr_instance: Some(ExprInstance::ESetBody(rhs)),
+                                    }])],
+                                    env,
+                                )?;
+                                let result_expr = self.eval_single_expr(&result_par, env)?;
+                                Ok(result_expr)
+                            }
 
-                        (ExprInstance::EListBody(lhs), ExprInstance::EListBody(rhs)) => {
-                            self.cost.charge(list_append_cost(lhs.ps.len()))?;
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::EListBody(EList {
-                                    ps: lhs.ps.into_iter().chain(rhs.ps.into_iter()).collect(),
-                                    locally_free: union(lhs.locally_free, rhs.locally_free),
-                                    connective_used: lhs.connective_used || rhs.connective_used,
-                                    remainder: None,
-                                })),
-                            })
-                        }
-
-                        (ExprInstance::EMapBody(lhs), ExprInstance::EMapBody(rhs)) => {
-                            let result_par = self.union_method().apply(
-                                Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(ExprInstance::EMapBody(lhs)),
-                                }]),
-                                vec![Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(ExprInstance::EMapBody(rhs)),
-                                }])],
-                                env,
-                            )?;
-                            let result_expr = self.eval_single_expr(&result_par, env)?;
-                            Ok(result_expr)
-                        }
-
-                        (ExprInstance::ESetBody(lhs), ExprInstance::ESetBody(rhs)) => {
-                            let result_par = self.union_method().apply(
-                                Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(ExprInstance::ESetBody(lhs)),
-                                }]),
-                                vec![Par::default().with_exprs(vec![Expr {
-                                    expr_instance: Some(ExprInstance::ESetBody(rhs)),
-                                }])],
-                                env,
-                            )?;
-                            let result_expr = self.eval_single_expr(&result_par, env)?;
-                            Ok(result_expr)
-                        }
-
-                        (ExprInstance::GString(_), other) => {
-                            Err(InterpreterError::OperatorExpectedError {
-                                op: "++".to_string(),
-                                expected: String::from("String"),
-                                other_type: get_type(other),
-                            })
-                        }
-
-                        (ExprInstance::EListBody(_), other) => {
-                            Err(InterpreterError::OperatorExpectedError {
-                                op: "++".to_string(),
-                                expected: String::from("List"),
-                                other_type: get_type(other),
-                            })
-                        }
-
-                        (ExprInstance::EMapBody(_), other) => {
-                            Err(InterpreterError::OperatorExpectedError {
-                                op: "++".to_string(),
-                                expected: String::from("Map"),
-                                other_type: get_type(other),
-                            })
-                        }
-
-                        (ExprInstance::ESetBody(_), other) => {
-                            Err(InterpreterError::OperatorExpectedError {
-                                op: "++".to_string(),
-                                expected: String::from("Set"),
-                                other_type: get_type(other),
-                            })
-                        }
-
-                        (other, _) => Err(InterpreterError::OperatorNotDefined {
-                            op: String::from("++"),
-                            other_type: get_type(other),
-                        }),
+                            _ => Err(InterpreterError::BugFoundError(
+                                "an operator that has no method was given to a method".to_string(),
+                            )),
+                        },
                     }
                 }
 
@@ -4049,34 +3352,14 @@ impl DebruijnInterpreter {
                     other_expr.expr_instance.clone().unwrap(),
                 ) {
                     (ExprInstance::ESetBody(base_set), ExprInstance::ESetBody(other_set)) => {
-                        self.outer
-                            .cost
-                            .charge(union_cost(other_set.ps.len() as i64))?;
-
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::ESetBody(ESet {
-                                ps: ParSetTypeMapper::union(base_set.ps, other_set.ps),
-                                connective_used: base_set.connective_used
-                                    || other_set.connective_used,
-                                locally_free: union(base_set.locally_free, other_set.locally_free),
-                                remainder: None,
-                            })),
+                        operation::united_sets(base_set, other_set, |cost| {
+                            self.outer.cost.charge(cost)
                         })
                     }
 
                     (ExprInstance::EMapBody(base_map), ExprInstance::EMapBody(other_map)) => {
-                        self.outer
-                            .cost
-                            .charge(union_cost(other_map.kvs.len() as i64))?;
-
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::EMapBody(EMap {
-                                kvs: ParMapTypeMapper::union(base_map.kvs, other_map.kvs),
-                                connective_used: base_map.connective_used
-                                    || other_map.connective_used,
-                                locally_free: union(base_map.locally_free, other_map.locally_free),
-                                remainder: None,
-                            })),
+                        operation::united_maps(base_map, other_map, |cost| {
+                            self.outer.cost.charge(cost)
                         })
                     }
 
@@ -4151,17 +3434,8 @@ impl DebruijnInterpreter {
                     other_expr.expr_instance.clone().unwrap(),
                 ) {
                     (ExprInstance::ESetBody(base_set), ExprInstance::ESetBody(other_set)) => {
-                        self.outer
-                            .cost
-                            .charge(diff_cost(other_set.ps.len() as i64))?;
-
-                        Ok(Expr {
-                            expr_instance: Some(ExprInstance::ESetBody(
-                                ParSetTypeMapper::canonical_eset(ParSetTypeMapper::diff(
-                                    base_set.ps,
-                                    &other_set.ps,
-                                )),
-                            )),
+                        operation::set_without(base_set, other_set, |cost| {
+                            self.outer.cost.charge(cost)
                         })
                     }
 
@@ -6839,18 +6113,7 @@ impl DebruijnInterpreter {
             fn add(&self, base_expr: Expr, par: Par) -> Result<Expr, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
-                        ExprInstance::ESetBody(mut eset) => {
-                            ParSetTypeMapper::insert(&mut eset.ps, &par);
-
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::ESetBody(ESet {
-                                    ps: eset.ps,
-                                    connective_used: eset.connective_used || par.connective_used,
-                                    locally_free: union(eset.locally_free, par.locally_free),
-                                    remainder: None,
-                                })),
-                            })
-                        }
+                        ExprInstance::ESetBody(eset) => Ok(operation::added_to_set(eset, par)),
 
                         other => Err(InterpreterError::MethodNotDefined {
                             method: String::from("add"),
@@ -6901,31 +6164,9 @@ impl DebruijnInterpreter {
             fn delete(&self, base_expr: Expr, par: Par) -> Result<Expr, InterpreterError> {
                 match base_expr.expr_instance {
                     Some(expr_instance) => match expr_instance {
-                        ExprInstance::ESetBody(mut eset) => {
-                            ParSetTypeMapper::remove(&mut eset.ps, &par);
+                        ExprInstance::ESetBody(eset) => Ok(operation::removed_from_set(eset, par)),
 
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::ESetBody(ESet {
-                                    ps: eset.ps,
-                                    connective_used: eset.connective_used || par.connective_used,
-                                    locally_free: union(eset.locally_free, par.locally_free),
-                                    remainder: None,
-                                })),
-                            })
-                        }
-
-                        ExprInstance::EMapBody(mut emap) => {
-                            ParMapTypeMapper::remove(&mut emap.kvs, &par);
-
-                            Ok(Expr {
-                                expr_instance: Some(ExprInstance::EMapBody(EMap {
-                                    kvs: emap.kvs,
-                                    connective_used: emap.connective_used || par.connective_used,
-                                    locally_free: union(emap.locally_free, par.locally_free),
-                                    remainder: None,
-                                })),
-                            })
-                        }
+                        ExprInstance::EMapBody(emap) => Ok(operation::removed_from_map(emap, par)),
 
                         other => Err(InterpreterError::MethodNotDefined {
                             method: String::from("delete"),
@@ -7428,6 +6669,92 @@ impl DebruijnInterpreter {
         }
 
         Box::new(ToBigIntMethod { outer: self })
+    }
+
+    #[cfg(feature = "f1r3lang-ddl")]
+    fn element_ground_method<'a>(&'a self) -> Box<dyn Method + 'a> {
+        struct ElementGroundMethod<'a> {
+            outer: &'a DebruijnInterpreter,
+        }
+
+        impl<'a> Method for ElementGroundMethod<'a> {
+            fn apply(
+                &self,
+                p: Par,
+                args: Vec<Par>,
+                _env: &Env<Par>,
+            ) -> Result<Par, InterpreterError> {
+                if !args.is_empty() {
+                    return Err(InterpreterError::MethodArgumentNumberMismatch {
+                        method: String::from(super::element_ground::METHOD),
+                        expected: 0,
+                        actual: args.len(),
+                    });
+                }
+                super::element_ground::check(&p, || self.outer.cost.charge(match_steps_cost(1)))?;
+                Ok(p)
+            }
+        }
+
+        Box::new(ElementGroundMethod { outer: self })
+    }
+
+    #[cfg(feature = "f1r3lang-ddl")]
+    fn scalar_kind_method<'a>(&'a self) -> Box<dyn Method + 'a> {
+        struct ScalarKindMethod<'a> {
+            outer: &'a DebruijnInterpreter,
+        }
+
+        impl<'a> Method for ScalarKindMethod<'a> {
+            fn apply(
+                &self,
+                p: Par,
+                args: Vec<Par>,
+                _env: &Env<Par>,
+            ) -> Result<Par, InterpreterError> {
+                let [kind] = args.as_slice() else {
+                    return Err(InterpreterError::MethodArgumentNumberMismatch {
+                        method: String::from(super::scalar_kind::METHOD),
+                        expected: 1,
+                        actual: args.len(),
+                    });
+                };
+                self.outer.cost.charge(match_steps_cost(1))?;
+                super::scalar_kind::check(&p, kind)?;
+                Ok(p)
+            }
+        }
+
+        Box::new(ScalarKindMethod { outer: self })
+    }
+
+    #[cfg(feature = "f1r3lang-ddl")]
+    fn collection_kind_method<'a>(&'a self) -> Box<dyn Method + 'a> {
+        struct CollectionKindMethod<'a> {
+            outer: &'a DebruijnInterpreter,
+        }
+
+        impl<'a> Method for CollectionKindMethod<'a> {
+            fn apply(
+                &self,
+                p: Par,
+                args: Vec<Par>,
+                _env: &Env<Par>,
+            ) -> Result<Par, InterpreterError> {
+                let [kind] = args.as_slice() else {
+                    return Err(InterpreterError::MethodArgumentNumberMismatch {
+                        method: String::from(super::collection_kind::METHOD),
+                        expected: 1,
+                        actual: args.len(),
+                    });
+                };
+                self.outer.cost.charge(match_steps_cost(1))?;
+                super::collection_kind::check(&p, kind)?;
+                Ok(p)
+            }
+        }
+
+        Box::new(CollectionKindMethod { outer: self })
     }
 
     fn slice_method<'a>(&'a self) -> Box<dyn Method + 'a> {
@@ -7994,6 +7321,12 @@ impl DebruijnInterpreter {
             "toMap" => self.to_map_method(),
             "toString" => self.to_string_method(),
             "toBigInt" => self.to_bigint_method(),
+            #[cfg(feature = "f1r3lang-ddl")]
+            super::element_ground::METHOD => self.element_ground_method(),
+            #[cfg(feature = "f1r3lang-ddl")]
+            super::scalar_kind::METHOD => self.scalar_kind_method(),
+            #[cfg(feature = "f1r3lang-ddl")]
+            super::collection_kind::METHOD => self.collection_kind_method(),
             _ => return None,
         };
         Some(method)
@@ -8258,7 +7591,11 @@ impl DebruijnInterpreter {
             merge_chs,
             mergeable_tags,
             cost: cost.clone(),
-            substitute: Substitute { cost: cost.clone() },
+            theory_installs: Arc::default(),
+            substitute: Substitute {
+                cost: cost.clone(),
+                matches_as_reduced: false,
+            },
             single_term_evaluations: Arc::new(AtomicU64::new(0)),
             yielded_single_term_evaluations: Arc::new(AtomicU64::new(0)),
             spawned_eval_tasks: Arc::new(AtomicU64::new(0)),
@@ -8278,7 +7615,7 @@ impl DebruijnInterpreter {
     }
 }
 
-fn get_type(expr_instance: ExprInstance) -> String {
+pub(crate) fn get_type(expr_instance: ExprInstance) -> String {
     match expr_instance {
         ExprInstance::GBool(_) => String::from("bool"),
         ExprInstance::GInt(_) => String::from("int"),
@@ -8329,7 +7666,7 @@ fn get_type(expr_instance: ExprInstance) -> String {
 }
 
 #[derive(Clone, Copy)]
-enum SizedIntOp {
+pub(crate) enum SizedIntOp {
     Add,
     Sub,
     Mul,
@@ -8359,7 +7696,7 @@ impl SizedIntOp {
     }
 }
 
-fn is_sized_int_pair(lhs: &ExprInstance, rhs: &ExprInstance) -> bool {
+pub(crate) fn is_sized_int_pair(lhs: &ExprInstance, rhs: &ExprInstance) -> bool {
     matches!(
         (lhs, rhs),
         (ExprInstance::GUint64(_), ExprInstance::GUint64(_))
@@ -8411,7 +7748,7 @@ macro_rules! sized_int_op {
     }};
 }
 
-fn eval_sized_int_op(
+pub(crate) fn eval_sized_int_op(
     op: SizedIntOp,
     lhs: &ExprInstance,
     rhs: &ExprInstance,
@@ -8450,7 +7787,7 @@ fn get_unforgeable_type(inf_instance: &UnfInstance) -> String {
     }
 }
 
-fn par_contains_nan_double(par: &Par) -> bool {
+pub(crate) fn par_contains_nan_double(par: &Par) -> bool {
     par.exprs.iter().any(|e| match &e.expr_instance {
         Some(ExprInstance::GDouble(bits)) => f64::from_bits(*bits).is_nan(),
         Some(ExprInstance::GFloat32(bits)) => f32::from_bits(*bits).is_nan(),
@@ -8465,13 +7802,13 @@ fn par_contains_nan_double(par: &Par) -> bool {
     })
 }
 
-fn make_bigint_expr(bytes: Vec<u8>, _op: &str) -> Result<Expr, InterpreterError> {
+pub(crate) fn make_bigint_expr(bytes: Vec<u8>, _op: &str) -> Result<Expr, InterpreterError> {
     Ok(Expr {
         expr_instance: Some(ExprInstance::GBigInt(bytes)),
     })
 }
 
-fn make_bigrat_expr(
+pub(crate) fn make_bigrat_expr(
     rat: models::rhoapi::GBigRational,
     _op: &str,
 ) -> Result<Expr, InterpreterError> {
@@ -8480,7 +7817,7 @@ fn make_bigrat_expr(
     })
 }
 
-fn make_fixedpoint_expr(
+pub(crate) fn make_fixedpoint_expr(
     fp: models::rhoapi::GFixedPoint,
     _op: &str,
 ) -> Result<Expr, InterpreterError> {
@@ -8489,41 +7826,41 @@ fn make_fixedpoint_expr(
     })
 }
 
-fn is_zero_twos_complement(bytes: &[u8]) -> bool {
+pub(crate) fn is_zero_twos_complement(bytes: &[u8]) -> bool {
     bytes.is_empty() || bytes.iter().all(|&b| b == 0)
 }
 
-fn negate_twos_complement(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn negate_twos_complement(bytes: &[u8]) -> Vec<u8> {
     let n = bytes_to_bigint(bytes);
     bigint_to_bytes(&(-n))
 }
 
-fn add_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
+pub(crate) fn add_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
     let result = bytes_to_bigint(a) + bytes_to_bigint(b);
     bigint_to_bytes(&result)
 }
 
-fn subtract_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
+pub(crate) fn subtract_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
     let result = bytes_to_bigint(a) - bytes_to_bigint(b);
     bigint_to_bytes(&result)
 }
 
-fn multiply_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
+pub(crate) fn multiply_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
     let result = bytes_to_bigint(a) * bytes_to_bigint(b);
     bigint_to_bytes(&result)
 }
 
-fn divide_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
+pub(crate) fn divide_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
     let result = bytes_to_bigint(a) / bytes_to_bigint(b);
     bigint_to_bytes(&result)
 }
 
-fn modulo_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
+pub(crate) fn modulo_twos_complement(a: &[u8], b: &[u8]) -> Vec<u8> {
     let result = bytes_to_bigint(a) % bytes_to_bigint(b);
     bigint_to_bytes(&result)
 }
 
-fn compare_twos_complement_bytes(a: &[u8], b: &[u8]) -> i32 {
+pub(crate) fn compare_twos_complement_bytes(a: &[u8], b: &[u8]) -> i32 {
     match bytes_to_bigint(a).cmp(&bytes_to_bigint(b)) {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
@@ -8545,7 +7882,7 @@ fn bigrat_to_proto(r: &num_rational::BigRational) -> models::rhoapi::GBigRationa
     }
 }
 
-fn compare_big_rationals(
+pub(crate) fn compare_big_rationals(
     a: &models::rhoapi::GBigRational,
     b: &models::rhoapi::GBigRational,
 ) -> i32 {
@@ -8556,35 +7893,35 @@ fn compare_big_rationals(
     }
 }
 
-fn add_big_rationals(
+pub(crate) fn add_big_rationals(
     a: &models::rhoapi::GBigRational,
     b: &models::rhoapi::GBigRational,
 ) -> models::rhoapi::GBigRational {
     bigrat_to_proto(&(bytes_to_bigrat(a) + bytes_to_bigrat(b)))
 }
 
-fn subtract_big_rationals(
+pub(crate) fn subtract_big_rationals(
     a: &models::rhoapi::GBigRational,
     b: &models::rhoapi::GBigRational,
 ) -> models::rhoapi::GBigRational {
     bigrat_to_proto(&(bytes_to_bigrat(a) - bytes_to_bigrat(b)))
 }
 
-fn multiply_big_rationals(
+pub(crate) fn multiply_big_rationals(
     a: &models::rhoapi::GBigRational,
     b: &models::rhoapi::GBigRational,
 ) -> models::rhoapi::GBigRational {
     bigrat_to_proto(&(bytes_to_bigrat(a) * bytes_to_bigrat(b)))
 }
 
-fn divide_big_rationals(
+pub(crate) fn divide_big_rationals(
     a: &models::rhoapi::GBigRational,
     b: &models::rhoapi::GBigRational,
 ) -> models::rhoapi::GBigRational {
     bigrat_to_proto(&(bytes_to_bigrat(a) / bytes_to_bigrat(b)))
 }
 
-fn compare_fixed_points(
+pub(crate) fn compare_fixed_points(
     a: &models::rhoapi::GFixedPoint,
     b: &models::rhoapi::GFixedPoint,
 ) -> Result<i32, InterpreterError> {
@@ -8598,7 +7935,7 @@ fn compare_fixed_points(
     Ok(compare_twos_complement_bytes(&a.unscaled, &b.unscaled))
 }
 
-fn multiply_fixed_points(
+pub(crate) fn multiply_fixed_points(
     a: &models::rhoapi::GFixedPoint,
     b: &models::rhoapi::GFixedPoint,
 ) -> models::rhoapi::GFixedPoint {
@@ -8623,7 +7960,7 @@ fn multiply_fixed_points(
     }
 }
 
-fn divide_fixed_points(
+pub(crate) fn divide_fixed_points(
     a: &models::rhoapi::GFixedPoint,
     b: &models::rhoapi::GFixedPoint,
 ) -> models::rhoapi::GFixedPoint {

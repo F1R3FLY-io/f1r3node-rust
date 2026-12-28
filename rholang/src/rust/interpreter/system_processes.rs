@@ -207,6 +207,8 @@ impl FixedChannels {
 
     pub fn rev_bond_admin() -> Par { byte_name(72) }
 
+    pub fn f1r3lang_theory_install() -> Par { byte_name(73) }
+
     pub fn reg_lookup() -> Par { byte_name(14) }
 
     pub fn reg_insert_random() -> Par { byte_name(15) }
@@ -488,6 +490,7 @@ impl BodyRefs {
     pub const REV_GENESIS: i64 = 70;
     pub const REV_BOND: i64 = 71;
     pub const REV_BOND_ADMIN: i64 = 72;
+    pub const F1R3LANG_THEORY_INSTALL: i64 = 73;
     pub const REG_OPS: i64 = 15;
     pub const SYS_AUTHTOKEN_OPS: i64 = 16;
     pub const REG_OPS_V1: i64 = 17;
@@ -621,6 +624,7 @@ pub fn non_deterministic_ops() -> HashSet<i64> {
         BodyRefs::OLLAMA_GENERATE,
         BodyRefs::OLLAMA_MODELS,
         BodyRefs::CHROMA_QUERY,
+        BodyRefs::F1R3LANG_THEORY_INSTALL,
         // File I/O: every fs_* syscall reply must be replay-cached so a
         // follower's Oracular-echo path (dispatch_via_trait step 4) sees
         // byte-identical `previous_output` and produces a matching
@@ -1256,6 +1260,42 @@ impl SystemProcesses {
         };
 
         produce(&[response], ack).await
+    }
+
+    #[cfg(feature = "f1r3lang-ddl")]
+    pub async fn f1r3lang_theory_install(
+        &self,
+        contract_args: (Vec<ListParWithRandom>, bool, Vec<Par>),
+    ) -> Result<Vec<Par>, InterpreterError> {
+        let Some((produce, is_replay, previous_output, args)) =
+            self.is_contract_call().unapply(contract_args)
+        else {
+            return Err(illegal_argument_error("f1r3lang_theory_install"));
+        };
+        let [name_par, source_par, ack] = args.as_slice() else {
+            return Err(illegal_argument_error("f1r3lang_theory_install"));
+        };
+        let Some(name) = RhoString::unapply(name_par) else {
+            return Err(illegal_argument_error("f1r3lang_theory_install"));
+        };
+        let Some(source) = RhoString::unapply(source_par)
+            .map(String::into_bytes)
+            .or_else(|| RhoByteArray::unapply(source_par))
+        else {
+            return Err(illegal_argument_error("f1r3lang_theory_install"));
+        };
+        let reducer = self.dispatcher.reducer()?;
+        let output = super::f1r3lang_ddl::perform_theory_install(
+            &reducer.space,
+            &reducer.cost,
+            &reducer.theory_installs,
+            &name,
+            &source,
+            is_replay.then_some(previous_output.as_slice()),
+        )
+        .await?;
+        produce(&output[..1], ack).await?;
+        Ok(output)
     }
 
     pub async fn rev_bond(

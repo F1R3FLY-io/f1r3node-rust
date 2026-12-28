@@ -93,6 +93,46 @@ pub enum InterpreterError {
         source_span: rholang_parser::SourceSpan,
     },
 
+    /// `new s : Theory in ...`: the declaration parses, but nothing checks a
+    /// channel against a theory yet, so the program is refused rather than
+    /// run as if the annotation were not there.
+    TypedChannelNotYetChecked {
+        channel: String,
+        theory: String,
+        source_span: rholang_parser::SourceSpan,
+    },
+
+    /// `lambda:Term`...``: a foreign-language term parses, but nothing checks
+    /// or evaluates its guest text yet, so the program is refused.
+    ForeignTermNotYetChecked {
+        selector: String,
+        ty: String,
+        source_span: rholang_parser::SourceSpan,
+    },
+
+    /// The sort check: a typed channel carries terms of its theory only and
+    /// every other channel carries rho terms only. `rule` is the number of
+    /// the rule violated (1 to 5, then 6: a typed channel bound to a URI,
+    /// and 7: a hole that is not a single identifier); `channel` is `(none)` when no channel is
+    /// involved.
+    SortError {
+        rule: u8,
+        channel: String,
+        theory: String,
+        problem: String,
+        source_span: rholang_parser::SourceSpan,
+    },
+
+    /// The theory check: a typed channel or a foreign-language term that
+    /// the installed theories do not accept. `ty` is empty when the program
+    /// wrote none.
+    TheoryError {
+        theory: String,
+        ty: String,
+        problem: String,
+        source_span: rholang_parser::SourceSpan,
+    },
+
     UnexpectedNameContext {
         var_name: String,
         proc_var_source_span: rholang_parser::SourceSpan,
@@ -346,6 +386,64 @@ impl fmt::Display for InterpreterError {
                     f,
                     "Receiving on the same channels is currently not allowed (at {}).",
                     source_span
+                )
+            }
+
+            InterpreterError::TypedChannelNotYetChecked {
+                channel,
+                theory,
+                source_span,
+            } => {
+                write!(
+                    f,
+                    "Channel {} is declared at theory {} (at {}): typed channels are not yet checked.",
+                    channel, theory, source_span
+                )
+            }
+
+            InterpreterError::SortError {
+                rule,
+                channel,
+                theory,
+                problem,
+                source_span,
+            } => {
+                write!(
+                    f,
+                    "Sort error (rule {}): {} (channel {}, theory {}, at {}).",
+                    rule, problem, channel, theory, source_span
+                )
+            }
+
+            InterpreterError::TheoryError {
+                theory,
+                ty,
+                problem,
+                source_span,
+            } => {
+                if theory.is_empty() {
+                    return write!(f, "Theory error: {} (at {}).", problem, source_span);
+                }
+                write!(
+                    f,
+                    "Theory error: {} (theory {}{}{}, at {}).",
+                    problem,
+                    theory,
+                    if ty.is_empty() { "" } else { ", type " },
+                    ty,
+                    source_span
+                )
+            }
+
+            InterpreterError::ForeignTermNotYetChecked {
+                selector,
+                ty,
+                source_span,
+            } => {
+                write!(
+                    f,
+                    "Foreign-language term {}:{} (at {}): foreign-language terms are not yet checked.",
+                    selector, ty, source_span
                 )
             }
 
@@ -678,6 +776,28 @@ mod tests {
                 InterpreterError::ReceiveOnSameChannelsError { source_span: s },
                 format!(
                     "Receiving on the same channels is currently not allowed (at {}).",
+                    s
+                ),
+            ),
+            (
+                InterpreterError::TypedChannelNotYetChecked {
+                    channel: "s".to_string(),
+                    theory: "SystemF.Term".to_string(),
+                    source_span: s,
+                },
+                format!(
+                    "Channel s is declared at theory SystemF.Term (at {}): typed channels are not yet checked.",
+                    s
+                ),
+            ),
+            (
+                InterpreterError::ForeignTermNotYetChecked {
+                    selector: "lambda".to_string(),
+                    ty: "SystemF.Term".to_string(),
+                    source_span: s,
+                },
+                format!(
+                    "Foreign-language term lambda:SystemF.Term (at {}): foreign-language terms are not yet checked.",
                     s
                 ),
             ),

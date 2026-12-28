@@ -53,7 +53,7 @@ fn add(map: &mut BTreeMap<Vec<u8>, RevAmount>, key: &[u8], amount: RevAmount) {
     *entry = entry.saturating_add(amount);
 }
 
-fn priced(phlo: i64, price: u64) -> RevAmount {
+pub(in crate::rust::interpreter) fn priced(phlo: i64, price: u64) -> RevAmount {
     RevAmount::from(phlo.max(0) as u128 * price as u128)
 }
 
@@ -87,6 +87,16 @@ impl MembraneMeter {
     pub fn gates(&self, record: &SealRecord) -> bool { self.funding.gates(record) }
 
     pub fn is_replay(&self) -> bool { self.replay }
+
+    pub fn available(&self, wallet: &WalletOwner) -> RevAmount {
+        let held = self
+            .held
+            .lock()
+            .ok()
+            .and_then(|held| held.get(&wallet.canonical_bytes()).copied())
+            .unwrap_or(RevAmount::ZERO);
+        self.funding.limit(wallet).saturating_sub(held)
+    }
 
     pub fn attribution(&self) -> (Duration, u64) {
         (

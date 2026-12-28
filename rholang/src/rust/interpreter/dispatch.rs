@@ -10,7 +10,7 @@ use super::accounting::rev_stack::seal;
 use super::env::Env;
 use super::errors::InterpreterError;
 use super::reduce::DebruijnInterpreter;
-use super::system_processes::{non_deterministic_ops, RhoDispatchMap};
+use super::system_processes::{non_deterministic_ops, BodyRefs, RhoDispatchMap};
 use super::unwrap_option_safe;
 
 pub fn build_env(data_list: Vec<ListParWithRandom>) -> Env<Par> {
@@ -119,6 +119,11 @@ impl RholangAndScalaDispatcher {
                                     is_non_deterministic,
                                     output,
                                 ),
+                                Err(InterpreterError::OutOfPhlogistonsError)
+                                    if _ref == BodyRefs::F1R3LANG_THEORY_INSTALL =>
+                                {
+                                    Err(InterpreterError::OutOfPhlogistonsError)
+                                }
                                 Err(e) if is_non_deterministic => {
                                     // Non-deterministic process failed - return FailedNonDeterministicCall
                                     // so the produce event can be marked as failed for replay safety

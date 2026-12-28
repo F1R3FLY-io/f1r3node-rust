@@ -17,6 +17,7 @@ fn produce_on(channel: &String, seed: u8) -> Produce {
 
 fn consume_on(channel: &String, seed: u8) -> Consume {
     Consume {
+        guard_charges: vec![],
         channel_hashes: vec![hash(channel)],
         hash: Blake2b256Hash::from_bytes(vec![seed; 32]),
         persistent: false,

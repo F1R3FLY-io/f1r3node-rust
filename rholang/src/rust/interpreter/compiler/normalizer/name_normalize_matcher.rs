@@ -479,7 +479,7 @@ mod tests {
             pos: SourcePos { line: 1, col: 1 },
         }));
 
-        let mut names_vec = smallvec::SmallVec::new();
+        let mut names_vec = Vec::new();
         names_vec.push(name);
 
         let names = Names {
@@ -516,7 +516,7 @@ mod tests {
             pos: SourcePos { line: 1, col: 1 },
         }));
 
-        let mut names_vec = smallvec::SmallVec::new();
+        let mut names_vec = Vec::new();
         names_vec.push(name_x);
         names_vec.push(name_y);
 
@@ -563,7 +563,7 @@ mod tests {
             pos: SourcePos { line: 1, col: 1 },
         });
 
-        let mut names_vec = smallvec::SmallVec::new();
+        let mut names_vec = Vec::new();
         names_vec.push(name);
 
         let names = Names {
@@ -599,7 +599,7 @@ mod tests {
 
         let remainder_wildcard = Var::Wildcard;
 
-        let mut names_vec = smallvec::SmallVec::new();
+        let mut names_vec = Vec::new();
         names_vec.push(name);
 
         let names = Names {
@@ -631,7 +631,7 @@ mod tests {
         });
 
         let names = Names {
-            names: smallvec::SmallVec::new(),
+            names: Vec::new(),
             remainder: Some(remainder_var),
         };
 

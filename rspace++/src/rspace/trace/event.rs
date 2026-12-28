@@ -106,6 +106,15 @@ pub struct Produce {
     /// non-deterministic process. Used for replay safety of external
     /// service calls (OpenAI, Ollama, gRPC).
     pub failed: bool,
+    #[serde(skip)]
+    pub guard_charges: Vec<GuardCharge>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Arbitrary, Default)]
+pub struct GuardCharge {
+    pub receive: Blake2b256Hash,
+    pub phlo: i64,
+    pub starved: bool,
 }
 
 impl PartialEq for Produce {
@@ -137,6 +146,7 @@ impl Produce {
             is_deterministic: true,
             output_value: vec![],
             failed: false,
+            guard_charges: vec![],
         }
     }
 
@@ -148,6 +158,7 @@ impl Produce {
             is_deterministic: true,
             output_value: vec![],
             failed: false,
+            guard_charges: vec![],
         }
     }
 
@@ -173,23 +184,37 @@ impl Produce {
 
 // The 'Arbitrary' macro is needed here for proptest in hot_store_spec.rs
 // The 'Default' macro is needed here for hot_store_spec.rs
-#[derive(
-    Serialize,
-    Deserialize,
-    Clone,
-    Debug,
-    PartialEq,
-    Eq,
-    Arbitrary,
-    Hash,
-    Default,
-    Ord,
-    PartialOrd
-)]
+#[derive(Serialize, Deserialize, Clone, Debug, Arbitrary, Default)]
 pub struct Consume {
     pub channel_hashes: Vec<Blake2b256Hash>,
     pub hash: Blake2b256Hash,
     pub persistent: bool,
+    #[serde(skip)]
+    pub guard_charges: Vec<GuardCharge>,
+}
+
+impl Consume {
+    fn identity(&self) -> (&Vec<Blake2b256Hash>, &Blake2b256Hash, bool) {
+        (&self.channel_hashes, &self.hash, self.persistent)
+    }
+}
+
+impl PartialEq for Consume {
+    fn eq(&self, other: &Self) -> bool { self.identity() == other.identity() }
+}
+
+impl Eq for Consume {}
+
+impl std::hash::Hash for Consume {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) { self.identity().hash(state); }
+}
+
+impl Ord for Consume {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering { self.identity().cmp(&other.identity()) }
+}
+
+impl PartialOrd for Consume {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
 }
 
 impl Consume {
@@ -204,6 +229,7 @@ impl Consume {
             channel_hashes.iter().map(|hash| hash.bytes()).collect();
         let hash = hash_consume(channels_encoded_sorted, patterns, &continuation, persistent);
         Consume {
+            guard_charges: vec![],
             channel_hashes,
             hash,
             persistent,
