@@ -1,6 +1,7 @@
 pub mod approve_block_protocol;
 pub mod block_approver_protocol;
 pub mod casper_launch;
+pub mod deferred_values;
 pub mod engine;
 pub mod engine_cell;
 pub mod engine_with_casper;
