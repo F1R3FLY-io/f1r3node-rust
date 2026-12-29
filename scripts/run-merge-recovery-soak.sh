@@ -6,6 +6,15 @@ SYSTEM_INTEGRATION_DIR="${SYSTEM_INTEGRATION_DIR:?SYSTEM_INTEGRATION_DIR is requ
 OUTPUT_DIR="${SOAK_OUTPUT_DIR:-/tmp/merge-recovery-soak}"
 TARGET_REF="${SOAK_TARGET_REF:-unknown}"
 TARGET_SHA="${SOAK_TARGET_SHA:-unknown}"
+PROTOCOL_VERSION="${F1R3FLY_PROTOCOL_VERSION:-}"
+if [ -z "$PROTOCOL_VERSION" ] && [ -f "$SYSTEM_INTEGRATION_DIR/conf/rust.conf" ]; then
+	PROTOCOL_VERSION="$(awk '/^[[:space:]]*protocol-version[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/, ""); print $1}' "$SYSTEM_INTEGRATION_DIR/conf/rust.conf")"
+fi
+if [ -n "$PROTOCOL_VERSION" ] && ! [[ "$PROTOCOL_VERSION" =~ ^[1-9][0-9]*$ ]]; then
+	printf 'Expected a positive integer for the soak protocol version.\n' >&2
+	exit 2
+fi
+PROTOCOL_VERSION="${PROTOCOL_VERSION:-null}"
 TRIGGER_SOURCE="${SOAK_TRIGGER_SOURCE:-manual}"
 SLOT_DELAY_SECONDS="${SOAK_SLOT_DELAY_SECONDS:-0}"
 if ! [[ "$SLOT_DELAY_SECONDS" =~ ^[0-9]+$ ]]; then
@@ -62,6 +71,11 @@ fi
 INFLIGHT_ITERATION=0
 INFLIGHT_BENCHMARK=0
 if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
+	if [ -f "$OUTPUT_DIR/.soak-checkpoint-state.json" ] &&
+		! jq -e --argjson protocol "$PROTOCOL_VERSION" '.protocol_version == $protocol' "$OUTPUT_DIR/.soak-checkpoint-state.json" >/dev/null; then
+		printf 'Cannot resume a soak with a different protocol version.\n' >&2
+		exit 2
+	fi
 	if [ ! -f "$STATE_FILE" ] || [ -L "$STATE_FILE" ] || [ "$(wc -c <"$STATE_FILE")" -gt 4096 ]; then
 		printf 'The saved soak state must be a regular file of at most 4096 bytes.\n' >&2
 		exit 2
@@ -1018,6 +1032,7 @@ persist_soak_state() {
 		--arg manifest_digest "$CASPER_MANIFEST_DIGEST" \
 		--argjson slot_delay "$SLOT_DELAY_SECONDS" \
 		--arg version "$VERSION" \
+		--argjson protocol "$PROTOCOL_VERSION" \
 		--argjson started_at "$STARTED_AT" \
 		--argjson requested_seconds "$DURATION_SECONDS" \
 		--argjson iterations "$ITERATIONS" \
@@ -1027,7 +1042,7 @@ persist_soak_state() {
 		'{target_ref: $target_ref, target_sha: $target_sha,
       trigger_source: $trigger_source, slot_delay_seconds: $slot_delay,
       manifest_digest: (if $manifest_digest == "" then null else $manifest_digest end),
-      version: $version, started_at: $started_at,
+      version: $version, protocol_version: $protocol, started_at: $started_at,
       requested_seconds: $requested_seconds, iterations: $iterations,
       failures: $failures, bench_segments: $bench_segments,
       bench_failures: $bench_failures}'
@@ -2642,6 +2657,7 @@ if command -v jq >/dev/null; then
 		SOAK_TRIGGER_SOURCE="$TRIGGER_SOURCE" \
 		SOAK_SLOT_DELAY_SECONDS="$SLOT_DELAY_SECONDS" \
 		SOAK_VERSION="$VERSION" \
+		SOAK_PROTOCOL_VERSION="$PROTOCOL_VERSION" \
 		SOAK_STARTED_AT="$STARTED_AT" \
 		SOAK_FINISHED_AT="$FINISHED_AT" \
 		SOAK_DURATION_SECONDS="$DURATION_SECONDS" \
@@ -2664,6 +2680,7 @@ if command -v jq >/dev/null; then
 				--arg trigger_source "$TRIGGER_SOURCE" \
 				--argjson slot_delay "$SLOT_DELAY_SECONDS" \
 				--arg version "$VERSION" \
+				--argjson protocol "$PROTOCOL_VERSION" \
 				--argjson started "$STARTED_AT" \
 				--argjson finished "$FINISHED_AT" \
 				--argjson requested "$DURATION_SECONDS" \
@@ -2671,7 +2688,7 @@ if command -v jq >/dev/null; then
 				--argjson failures "$FAILURES" \
 				--argjson bench_segments "$BENCH_SEGMENTS" \
 				--argjson bench_failures "$BENCH_FAILURES" \
-				'{target_ref: $target_ref, target_sha: $target_sha, version: $version,
+				'{target_ref: $target_ref, target_sha: $target_sha, version: $version, protocol_version: $protocol,
           trigger_source: $trigger_source, slot_delay_seconds: $slot_delay,
           started_at: $started, finished_at: $finished,
           requested_seconds: $requested,

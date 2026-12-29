@@ -33,7 +33,8 @@ fi
 exec "$REAL_SOAK_HARNESS_BIN" "\$@"
 SH
 chmod +x "$TMP/harness/casper-soak"
-mkdir -p "$TMP/bin" "$TMP/system-integration"
+mkdir -p "$TMP/bin" "$TMP/system-integration/conf"
+printf 'protocol-version = 1\n' >"$TMP/system-integration/conf/rust.conf"
 cat >"$TMP/bin/poetry" <<'SH'
 #!/usr/bin/env bash
 trap 'exit 143' TERM INT
@@ -179,6 +180,7 @@ PATH="$TMP/bin:$PATH" \
 	FAKE_DATA_DIR="$TMP/system-integration/integration-tests/data" \
 	FAKE_ARCHIVE_DIR="$TMP/system-integration/integration-tests/log-archive" \
 	SOAK_DURATION_SECONDS=120 \
+	F1R3FLY_PROTOCOL_VERSION=7 \
 	SOAK_COMM_THROUGHPUT=1 \
 	SYSTEM_INTEGRATION_DIR="$TMP/system-integration" \
 	SOAK_OUTPUT_DIR="$TMP/output" \
@@ -196,6 +198,7 @@ done
 test -e "$TMP/output/iteration-00001-docker/.started"
 jq -e '
   .target_ref == "unknown"
+  and .protocol_version == 7
   and .target_sha == "unknown"
   and (.started_at | type) == "number"
   and .requested_seconds == 120
@@ -248,6 +251,7 @@ grep -q '^early_exit_reason=host_protection_breach$' "$TMP/output/summary.txt"
 jq -e '
   .iterations == 1
   and .failures == 1
+  and .protocol_version == 7
   and .rss_peak_mb == 768
   and .cpu_peak_pct == 30
   and .cpu_peak_core_grid_pct == {"validator1": {"0": 7.5, "1": 42}, "validator2": {"all": 20}}
@@ -297,7 +301,8 @@ for _ in $(seq 1 20); do
 	sleep 0.25
 done
 live_pid "$(cat "$TMP/unrelated.pid")"
-mkdir -p "$TMP/si2"
+mkdir -p "$TMP/si2/conf"
+printf '  protocol-version = 1\n' >"$TMP/si2/conf/rust.conf"
 PATH="$TMP/bin:$PATH" \
 	FAKE_POETRY_PID_FILE="$TMP/fake-poetry-2.pid" \
 	FAKE_WRITER_PID_FILE="$TMP/fake-writer-2.pid" \
@@ -372,6 +377,7 @@ gzip -dc "$TMP/output2/iteration-00001-docker/node-metrics-timeseries.csv.gz" |
 jq -e '
   .iterations == 1
   and .failures == 0
+  and .protocol_version == 1
   and .providers.docker == {iterations: 1, failures: 0, avg_duration_s: .providers.docker.avg_duration_s}
   and .rss_peak_mb == 768
   and .cpu_peak_pct == 30

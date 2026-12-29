@@ -160,6 +160,7 @@ recover_checkpoint_summary() {
 		SOAK_TRIGGER_SOURCE="$(jq -r '.trigger_source' "$state")" \
 		SOAK_SLOT_DELAY_SECONDS="$(jq -r '.slot_delay_seconds' "$state")" \
 		SOAK_VERSION="$(jq -r '.version' "$state")" \
+		SOAK_PROTOCOL_VERSION="$(jq -c '.protocol_version' "$state")" \
 		SOAK_STARTED_AT="$(jq -r '.started_at' "$state")" \
 		SOAK_FINISHED_AT="$finished_at" \
 		SOAK_DURATION_SECONDS="$(jq -r '.requested_seconds' "$state")" \
@@ -214,8 +215,23 @@ if [ "$interrupted" != null ]; then
 fi
 
 BASELINE_FILE="$NULL_JSON"
-if [ -n "$BASELINE_JSON" ] && [ -s "$BASELINE_JSON" ]; then
-	BASELINE_FILE="$BASELINE_JSON"
+PROTOCOL_VERSION="$(jq -c '.protocol_version' "$PASSIVE_FILE")"
+if ! [[ "$PROTOCOL_VERSION" =~ ^[1-9][0-9]*$ ]]; then
+	PROTOCOL_VERSION=null
+fi
+if [ "$SOAK_STATUS" = complete ] && [ "$BASELINE_LOOKUP" = found ]; then
+	if [ ! -s "$BASELINE_JSON" ] || [ "$PROTOCOL_VERSION" = null ]; then
+		BASELINE_LOOKUP=failed
+	elif ! compatible="$(jq -ser --arg series "$SOAK_SERIES" --argjson protocol "$PROTOCOL_VERSION" '
+		if length != 1 or (.[0].run | type) != "object" then error("invalid baseline report")
+		elif (.[0].run.series // .[0].run.kind) == $series and .[0].run.protocol_version == $protocol
+		then "found" else "bootstrap" end' "$BASELINE_JSON")"; then
+		BASELINE_LOOKUP=failed
+	elif [ "$compatible" = found ]; then
+		BASELINE_FILE="$BASELINE_JSON"
+	else
+		BASELINE_LOOKUP=bootstrap
+	fi
 fi
 
 PROTECTION_BREACH=false
@@ -231,6 +247,7 @@ jq -n \
 	--argjson run_attempt "$RUN_ATTEMPT" \
 	--arg kind "$SOAK_KIND" \
 	--arg series "$SOAK_SERIES" \
+	--argjson protocol "$PROTOCOL_VERSION" \
 	--argjson duration "$DURATION_SECONDS" \
 	--argjson retry_attempt "$RETRY_ATTEMPT" \
 	--argjson window "$WINDOW_SECONDS" \
@@ -257,6 +274,7 @@ jq -n \
         run_attempt: $run_attempt,
         kind: $kind,
         series: $series,
+        protocol_version: $protocol,
         target_ref: ($passive.target_ref // "unknown"),
         target_sha: ($passive.target_sha // "unknown"),
         # How the run was triggered and how late it started relative to its
@@ -538,12 +556,13 @@ jq -r \
   | "# \(if .run.series == "ca-release" then "CA Release" elif .run.kind == "daily" then "Daily" elif .run.kind == "weekend" then "Weekend" else "Soak" end) Soak Benchmark Report",
   "",
   "- **Date:** \(.run.date)",
+  "- **Soak protocol:** \(if .run.protocol_version == null then "unknown" else "Protocol \(.run.protocol_version)" end)",
   "- **Target:** `\(.run.target_ref)` @ `\(.run.target_sha[0:12])`",
   ("- **Run:** \(.run.run_id), \(.run.duration_seconds)s soak"
     + (if .run.restarted
        then " — restarted; covered \((.run.elapsed_seconds // 0) / 3600 | floor)h of the \(.run.window_seconds / 3600 | floor)h window"
        else "" end)),
-  "- **Baseline:** \($verdict.baseline_run.date // (if $verdict.baseline_lookup == "failed" then "lookup failed (no comparison)" else "none (bootstrap)" end))",
+  "- **Baseline:** \($verdict.baseline_run.date // (if $verdict.baseline_lookup == "failed" then "lookup failed (no comparison)" elif $verdict.bootstrap then "no compatible baseline (bootstrap)" else "no comparison" end))",
   (if .run.capacity_outcome != null then "- **Capacity escalation:** \(.run.capacity_outcome)" else empty end),
   "- **Dashboard:** \($dashboard)",
   "",
@@ -554,7 +573,7 @@ jq -r \
   "",
   "## Passive soak metrics (whole run)",
   "",
-  "| metric | this week | last week |",
+  "| metric | this run | baseline |",
   "|---|---|---|",
   "| iterations | \(.passive.iterations // null | fmt) | \($bp.iterations | fmt) |",
   "| failure rate | \(.passive.failure_rate // null | fmt) | \($bp.failure_rate | fmt) |",
@@ -568,7 +587,7 @@ jq -r \
   "",
   "## Active benchmark segments (controlled-rate, medians)",
   "",
-  "| metric | this week | last week |",
+  "| metric | this run | baseline |",
   "|---|---|---|",
   "| segments ok | \(.active.segments_ok)/\(.active.segments_attempted // .active.segments_total)\(if (.active.segments_failed // 0) > 0 then " (\(.active.segments_failed) failed)" else "" end) | \($ba.segments_ok | fmt)/\(($ba.segments_attempted // $ba.segments_total) | fmt) |",
   "| p50 latency (ms) | \(.active.p50_ms | fmt) | \($ba.p50_ms | fmt) |",

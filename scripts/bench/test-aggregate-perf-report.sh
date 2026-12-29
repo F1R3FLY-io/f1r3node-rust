@@ -63,6 +63,7 @@ cat >"$TMP/recovered/.soak-checkpoint-state.json" <<'JSON'
 {
   "target_ref": "dev",
   "target_sha": "fedcba9876543210",
+  "protocol_version": 7,
   "trigger_source": "manual",
   "slot_delay_seconds": 0,
   "version": "0.4.43",
@@ -79,6 +80,7 @@ SOAK_DIR="$TMP/recovered" OUT_DIR="$TMP/recovered-report" RUN_ID=9 RUN_ATTEMPT=2
 	SOAK_STATUS=in_progress CAPACITY_OUTCOME=cancelled \
 	"$ROOT/scripts/bench/aggregate-perf-report.sh"
 jq -e '.verdict == "in_progress" and .run.capacity_outcome == "cancelled"
+  and .run.protocol_version == 7
   and (.failures | length == 2 and any(. == "capacity escalation was cancelled"))' \
 	"$TMP/recovered-report/verdict.json" >/dev/null
 jq -e '
@@ -112,6 +114,7 @@ grep -q 'no valid summary or recoverable persisted state' "$TMP/unrecoverable.lo
 
 mkdir -p "$TMP/passing" "$TMP/passing-report"
 jq '.failures = 0 | .failure_rate = 0 | .providers.docker.failures = 0
+	| .protocol_version = 1
 	| .shard_up_seconds = 90' \
 	"$TMP/failed/summary.json" >"$TMP/passing/summary.json"
 SOAK_DIR="$TMP/passing" OUT_DIR="$TMP/passing-report" RUN_ID=2 RUN_ATTEMPT=1 \
@@ -286,6 +289,7 @@ jq -e '.run.kind == "daily" and .run.series == "daily"' \
 
 mkdir -p "$TMP/ca-release" "$TMP/ca-release-report"
 jq '.target_ref = "1111111111111111111111111111111111111111"
+  | .protocol_version = 7
   | .finalization_p50_ms = 20000 | .finalization_p95_ms = 26000' \
 	"$TMP/passing/summary.json" >"$TMP/ca-release/summary.json"
 SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-report" RUN_ID=11 RUN_ATTEMPT=1 \
@@ -300,6 +304,38 @@ jq -e '.run.series == "ca-release" and .bootstrap == true and .verdict == "pass"
 jq -e '.label == "soak · ca-release"' "$TMP/ca-release-report/badge.json" >/dev/null
 jq -e '.baseline_lookup == "bootstrap"' "$TMP/ca-release-report/verdict.json" >/dev/null
 jq -e '.baseline_lookup == "found"' "$TMP/large-baselined-report/verdict.json" >/dev/null
+grep -q 'Protocol 7' "$TMP/ca-release-report/perf-report.md"
+for protocol in 1 null '"7"' 7; do
+	jq --argjson protocol "$protocol" '.run.protocol_version = $protocol | .passive.finalization_p95_ms = 20000' \
+		"$TMP/ca-release-report/weekly-summary.json" >"$TMP/baseline.json"
+	SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/comparison" RUN_ID=12 SOAK_KIND=weekend SOAK_SERIES=ca-release \
+		BASELINE_LOOKUP=found BASELINE_JSON="$TMP/baseline.json" "$ROOT/scripts/bench/aggregate-perf-report.sh"
+	if [ "$protocol" = 7 ]; then
+		jq -e '.verdict == "regress" and .baseline_run.protocol_version == 7
+		  and (.failures | any(contains("finalization p95")))' "$TMP/comparison/verdict.json" >/dev/null
+	else
+		jq -e '.verdict == "pass" and .bootstrap and .baseline_run == null and .baseline_lookup == "bootstrap"' \
+			"$TMP/comparison/verdict.json" >/dev/null
+		grep -q 'no compatible baseline' "$TMP/comparison/perf-report.md"
+	fi
+done
+mkdir -p "$TMP/boundary"
+for latency in 24000 24001; do
+	jq --argjson latency "$latency" '.finalization_p95_ms = $latency' \
+		"$TMP/ca-release/summary.json" >"$TMP/boundary/summary.json"
+	SOAK_DIR="$TMP/boundary" OUT_DIR="$TMP/comparison" RUN_ID=12 SOAK_KIND=weekend SOAK_SERIES=ca-release \
+		BASELINE_JSON="$TMP/baseline.json" "$ROOT/scripts/bench/aggregate-perf-report.sh"
+	jq -e --argjson latency "$latency" '.baseline_lookup == "found" and
+	  .verdict == (if $latency == 24000 then "pass" else "regress" end)' "$TMP/comparison/verdict.json" >/dev/null
+done
+jq '.run.series = "weekend"' "$TMP/baseline.json" >"$TMP/other-series.json"
+SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/comparison" RUN_ID=12 SOAK_KIND=weekend SOAK_SERIES=ca-release \
+	BASELINE_JSON="$TMP/other-series.json" "$ROOT/scripts/bench/aggregate-perf-report.sh"
+jq -e '.bootstrap and .baseline_run == null' "$TMP/comparison/verdict.json" >/dev/null
+printf '{}\n' >"$TMP/invalid.json"
+SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/comparison" RUN_ID=12 SOAK_KIND=weekend SOAK_SERIES=ca-release \
+	BASELINE_LOOKUP_REQUIRED=true BASELINE_JSON="$TMP/invalid.json" "$ROOT/scripts/bench/aggregate-perf-report.sh" 2>"$TMP/invalid.log"
+jq -e '.baseline_lookup == "failed" and .verdict == "regress"' "$TMP/comparison/verdict.json" >/dev/null
 
 SOAK_DIR="$TMP/ca-release" OUT_DIR="$TMP/ca-release-checkpoint" RUN_ID=16 RUN_ATTEMPT=1 \
 	SOAK_KIND=weekend SOAK_SERIES=ca-release DURATION_SECONDS=216000 WINDOW_SECONDS=216000 \

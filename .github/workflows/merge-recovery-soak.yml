@@ -2707,7 +2707,7 @@ jobs:
           base_code=000
           for attempt in 1 2 3 4 5; do
             base_code="$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -w '%{http_code}' \
-              -o /tmp/soak-history.json \
+              -o "$RUNNER_TEMP/soak-history.json" \
               "${DASHBOARD_URL}data/history${SERIES_SUFFIX}.json?cb=${cb}-${attempt}")" || base_code=000
             case "$base_code" in
               200|404) break ;;
@@ -2717,13 +2717,17 @@ jobs:
           export BASELINE_LOOKUP=failed
           case "$base_code" in
             200)
-              if jq -e 'type == "array"' /tmp/soak-history.json >/dev/null 2>&1; then
+              protocol="$(jq -c '.protocol_version' "$SOAK_DIR/summary.json" 2>/dev/null || true)"
+              if ! [[ "$protocol" =~ ^[1-9][0-9]*$ ]]; then
+                echo "::warning::cannot select a baseline without the effective soak protocol"
+              elif jq -e 'type == "array"' "$RUNNER_TEMP/soak-history.json" >/dev/null 2>&1; then
                 # Restarted runs are excluded from baseline duty: they cover
                 # a partial span, so their lower iteration count and peak RSS
                 # would make the next full-window run look like a regression
                 # purely because the spans differ.
-                jq --arg run_id "$RUN_ID" --arg series "$SOAK_SERIES" \
+                jq --arg run_id "$RUN_ID" --arg series "$SOAK_SERIES" --argjson protocol "$protocol" \
                   '[.[] | select((.run.series // .run.kind) == $series)
+                        | select(.run.protocol_version == $protocol)
                         | select(.run.status == "complete")
                         | select((.run.restarted // false) | not)
                         | select((.run.protection_breach // false) | not)
@@ -2732,12 +2736,12 @@ jobs:
                         | select((.run.elapsed_seconds | type) == "number" and .run.elapsed_seconds >= .run.duration_seconds)
                         | select((.run.run_id // "" | tostring) as $id | $id != "" and $id != "unknown" and $id != $run_id)]
                    | sort_by(.run.date // "") | last // empty' \
-                  /tmp/soak-history.json > /tmp/soak-baseline.json
-                if [ -s /tmp/soak-baseline.json ]; then
-                  export BASELINE_JSON=/tmp/soak-baseline.json
+                  "$RUNNER_TEMP/soak-history.json" > "$RUNNER_TEMP/soak-baseline.json"
+                if [ -s "$RUNNER_TEMP/soak-baseline.json" ]; then
+                  export BASELINE_JSON="$RUNNER_TEMP/soak-baseline.json"
                   BASELINE_LOOKUP=found
                 else
-                  echo "no completed baseline yet (bootstrap run)"
+                  echo "no compatible baseline for $SOAK_SERIES protocol $protocol (bootstrap run)"
                   BASELINE_LOOKUP=bootstrap
                 fi
               else
