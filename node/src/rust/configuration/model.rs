@@ -197,6 +197,16 @@ pub struct ApiServer {
     )]
     pub report_cache_retention_blocks: u32,
 
+    #[serde(rename = "report-capture-in-validation", default)]
+    pub report_capture_in_validation: bool,
+
+    #[serde(
+        rename = "report-capture-verify-every",
+        default,
+        deserialize_with = "de_report_capture_verify_every"
+    )]
+    pub report_capture_verify_every: u32,
+
     #[serde(rename = "exploratory-deploy-max-concurrent")]
     pub exploratory_deploy_max_concurrent: usize,
     #[serde(rename = "exploratory-deploy-phlo-limit")]
@@ -225,6 +235,9 @@ pub struct ApiServer {
 pub struct Storage {
     #[serde(rename = "data-dir")]
     pub data_dir: PathBuf,
+
+    #[serde(default, rename = "cold-store-compression")]
+    pub cold_store_compression: bool,
 
     /// File I/O FIP static provisioning: operator-declared
     /// `oracle-static-files` / `oracle-static-dirs` /
@@ -260,6 +273,34 @@ pub struct Storage {
     pub cli_consensus_static_dirs: Vec<CliStaticDirArg>,
 }
 
+#[cfg(test)]
+mod cold_store_compression_tests {
+    use super::Storage;
+
+    #[test]
+    fn cold_compression_is_explicit_and_disabled_for_legacy_configuration() {
+        let legacy: Storage = hocon::HoconLoader::new()
+            .load_str("data-dir = node-data")
+            .unwrap()
+            .resolve()
+            .unwrap();
+        assert!(!legacy.cold_store_compression);
+        let enabled: Storage = hocon::HoconLoader::new()
+            .load_str("data-dir = node-data\ncold-store-compression = true")
+            .unwrap()
+            .resolve()
+            .unwrap();
+        assert!(enabled.cold_store_compression);
+        let serialized = serde_json::to_value(&enabled).unwrap();
+        assert_eq!(serialized["cold-store-compression"], true);
+        assert!(hocon::HoconLoader::new()
+            .load_str("data-dir = node-data\ncold-store-compression = 12")
+            .unwrap()
+            .resolve::<Storage>()
+            .is_err());
+    }
+}
+
 /// TLS configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TlsConf {
@@ -290,6 +331,8 @@ impl From<TlsConf> for comm::rust::transport::tls_conf::TlsConf {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Metrics {
     pub prometheus: bool,
+    #[serde(rename = "comm-throughput", default)]
+    pub comm_throughput: bool,
     pub influxdb: bool,
     #[serde(rename = "influxdb-udp")]
     pub influxdb_udp: bool,
@@ -511,14 +554,24 @@ where D: serde::Deserializer<'de> {
 
 // The HOCON deserializer casts integers, so a negative or too large value
 // would wrap into the u32 range; read it as i64 and check the range.
-fn de_report_cache_retention<'de, D>(deserializer: D) -> Result<u32, D::Error>
+fn de_checked_u32<'de, D>(deserializer: D, key: &str) -> Result<u32, D::Error>
 where D: serde::Deserializer<'de> {
     use serde::de::Error as _;
     let value = i64::deserialize(deserializer)?;
     u32::try_from(value).map_err(|_| {
         D::Error::custom(format!(
-            "report-cache-retention-blocks must be between 0 and {}, got {value}",
+            "{key} must be between 0 and {}, got {value}",
             u32::MAX
         ))
     })
+}
+
+fn de_report_cache_retention<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where D: serde::Deserializer<'de> {
+    de_checked_u32(deserializer, "report-cache-retention-blocks")
+}
+
+fn de_report_capture_verify_every<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where D: serde::Deserializer<'de> {
+    de_checked_u32(deserializer, "report-capture-verify-every")
 }

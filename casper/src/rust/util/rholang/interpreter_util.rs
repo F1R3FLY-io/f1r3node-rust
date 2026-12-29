@@ -628,23 +628,47 @@ async fn replay_block(
     let mut attempts = 0;
     const MAX_RETRIES: usize = 3;
 
+    let report_capture = runtime_manager.report_capture();
+
     loop {
         // Call the async replay_compute_state method
-        let replay_result = runtime_manager
-            .replay_compute_state(
-                &initial_state_hash,
-                internal_deploys.clone(),
-                internal_system_deploys.clone(),
-                &block_data,
-                Some(invalid_blocks.clone()),
-                is_genesis,
-            )
-            .await;
+        let replay_result = if let Some(buffer) = &report_capture {
+            runtime_manager
+                .replay_compute_state_capturing_report(
+                    buffer,
+                    &initial_state_hash,
+                    internal_deploys.clone(),
+                    internal_system_deploys.clone(),
+                    &block_data,
+                    Some(invalid_blocks.clone()),
+                    is_genesis,
+                )
+                .await
+        } else {
+            runtime_manager
+                .replay_compute_state(
+                    &initial_state_hash,
+                    internal_deploys.clone(),
+                    internal_system_deploys.clone(),
+                    &block_data,
+                    Some(invalid_blocks.clone()),
+                    is_genesis,
+                )
+                .await
+                .map(|state_hash| (state_hash, None))
+        };
 
         match replay_result {
-            Ok(computed_state_hash) => {
+            Ok((computed_state_hash, captured_report)) => {
                 // Check if computed hash matches expected hash
                 if computed_state_hash == block.body.state.post_state_hash {
+                    if let (Some(buffer), Some(captured)) = (&report_capture, captured_report) {
+                        runtime_manager.submit_captured_report(
+                            buffer,
+                            block.block_hash.clone(),
+                            captured,
+                        );
+                    }
                     // Success - hashes match
                     return Ok(Either::Right(computed_state_hash));
                 } else if attempts >= MAX_RETRIES {
@@ -1369,11 +1393,12 @@ pub async fn compute_parents_post_state(
                 }
             }
 
-            let mut parent_hashes_for_key: Vec<BlockHash> =
-                parents.iter().map(|p| p.block_hash.clone()).collect();
-            parent_hashes_for_key.sort();
+            let main_parent_hash = parent_hashes[0].clone();
+            let mut sorted_secondary_parent_hashes = parent_hashes[1..].to_vec();
+            sorted_secondary_parent_hashes.sort();
             let cache_key = super::runtime_manager::ParentsPostStateCacheKey {
-                sorted_parent_hashes: parent_hashes_for_key,
+                main_parent_hash: main_parent_hash.clone(),
+                sorted_secondary_parent_hashes,
                 snapshot_lfb_hash: s.last_finalized_block().clone(),
                 // BTreeMap iteration is key-ordered, so this is deterministic.
                 sorted_latest_messages: latest_messages
@@ -1389,13 +1414,13 @@ pub async fn compute_parents_post_state(
                 tracing::debug!(
                     target: "f1r3fly.casper.compute_parents_post_state.cache",
                     "compute_parents_post_state cache hit: parents={}, rejected_deploys={}",
-                    cache_key.sorted_parent_hashes.len(),
+                    parents.len(),
                     cached.rejected_user.len()
                 );
                 tracing::debug!(
                     target: "f1r3fly.casper.compute_parents_post_state.timing",
                     "compute_parents_post_state timing: path=cache_hit, parents={}, cache_lookup_ms={}, total_ms={}",
-                    cache_key.sorted_parent_hashes.len(),
+                    parents.len(),
                     cache_lookup_elapsed.as_millis(),
                     total_started.elapsed().as_millis()
                 );
@@ -1435,7 +1460,7 @@ pub async fn compute_parents_post_state(
                     b.body.state.block_number,
                     &b.body.deploys,
                     &b.body.system_deploys,
-                    &Blake2b256Hash::from_bytes_prost(&b.body.state.pre_state_hash),
+                    &Blake2b256Hash::from_bytes_prost(&proto_util::pre_state_hash(&b)),
                     &Blake2b256Hash::from_bytes_prost(&b.body.state.post_state_hash),
                     &mergeable_chs,
                 )
@@ -1521,7 +1546,6 @@ pub async fn compute_parents_post_state(
             // The floor is still derived — it is the finality clock, the bonds
             // committee, and the validity-window key — it is just no longer the
             // base.
-            let main_parent_hash = parent_hashes[0].clone();
             let main_parent_block = block_store.get(&main_parent_hash)?.ok_or_else(|| {
                 CasperError::RuntimeError(format!(
                     "main parent {} not in block store (DAG/store desync)",
@@ -1839,6 +1863,7 @@ pub async fn compute_parents_post_state(
                                 block_store,
                                 &scope_anchor_hash,
                                 settled_walk_bound,
+                                "scope-anchor settled-probe body read",
                             )?;
                         metrics::histogram!(PARENTS_POST_STATE_SETTLED_INDEX_BUILD_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                             .record(build_started.elapsed().as_secs_f64());

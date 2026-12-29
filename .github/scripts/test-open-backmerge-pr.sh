@@ -25,6 +25,18 @@ mkdir -p "$TMP/bin"
 cat >"$TMP/bin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$GH_LOG"
+if [ "$1 $2" = "api repos/example/repo/git/commits" ]; then
+	[ "${GH_FAIL_COMMIT:-0}" = 0 ] || exit 1
+	[ "$#" = 8 ] && [ "$3" = -f ] && [ "$5" = -f ] && [ "$7" = -f ] || exit 2
+	parent="${8#parents[]=}"
+	tree="${6#tree=}"
+	[ "$4" = "message=chore(ci): sync dev $parent into ca-canary" ] || exit 3
+	[ "$tree" = "$(git rev-parse "$parent^{tree}")" ] || exit 4
+	marker="$(git -c user.name=Test -c user.email=test@example.com commit-tree "$tree" -p "$parent" -m "${4#message=}")" || exit 5
+	jq -n --arg sha "$marker" --arg tree "$tree" --arg parent "$parent" \
+		'{sha:$sha,tree:{sha:$tree},parents:[{sha:$parent}]}' | jq "${GH_COMMIT_RESULT:-.}"
+	exit $?
+fi
 if [ "$1 $2" = "pr list" ]; then printf '%s\n' "${GH_OPEN_BACKMERGE:-}"; exit "${GH_FAIL_PR_LIST:-0}"; fi
 if [ "${GH_FAIL_REF:-0}" = 1 ] && [ "$1" = api ] && [ "$2" != -X ]; then exit 1; fi
 if [ "${GH_FAIL_PR_CREATE:-0}" = 1 ] && [ "$1 $2" = "pr create" ]; then exit 1; fi
@@ -227,9 +239,25 @@ git_quiet -C "$TMP/seed" push --quiet origin HEAD:refs/heads/dev
 sync_sha="$(git -C "$TMP/seed" rev-parse HEAD)"
 sync_branch="ca/sync-dev-${sync_sha:0:12}"
 
+for mutation in '.sha=.parents[0].sha' '.parents=[]' '.parents+=.parents' '.tree.sha="wrong"' '.sha=null'; do
+	: >"$TMP/gh.log"
+	if GH_COMMIT_RESULT="$mutation" run_sync_tool 20261020-1401 >"$TMP/out" 2>"$TMP/err"; then
+		fail "sync accepted an invalid commit response: $mutation"
+	fi
+	if grep -Eq 'git/refs|^pr create' "$TMP/gh.log"; then fail "invalid sync created a branch or PR"; fi
+done
+: >"$TMP/gh.log"
+if GH_FAIL_COMMIT=1 run_sync_tool 20261020-1401 >"$TMP/out" 2>"$TMP/err"; then fail "ignored a commit API failure"; fi
+if grep -Eq 'git/refs|^pr create' "$TMP/gh.log"; then fail "failed sync fell back to dev"; fi
+
 : >"$TMP/gh.log"
 out="$(run_sync_tool 20261020-1401)"
-[[ "$out" == *"Created $sync_branch at ${sync_sha:0:9} (origin/dev, 1 commits not on ca-canary)"* ]] ||
+marker="$(sed -n "s|^api repos/example/repo/git/refs -f ref=refs/heads/$sync_branch -f sha=||p" "$TMP/gh.log")"
+[[ "$marker" =~ ^[0-9a-f]{40}$ && "$marker" != "$sync_sha" ]] || fail "sync reused the promotion head"
+[ "$(git -C "$TMP/work" show -s --format=%P "$marker")" = "$sync_sha" ] || fail "sync lost the dev parent"
+git -C "$TMP/work" diff --exit-code "$sync_sha" "$marker" || fail "sync changed the source tree"
+grep -Fq "Merges \`dev\` at \`${sync_sha:0:9}\`" "$TMP/gh.log" || fail "PR lost its source SHA"
+[[ "$out" == *"Created $sync_branch at ${marker:0:9}"* ]] ||
 	fail "the sync branch was not reported: $out"
 grep -q '^pr list --repo example/repo --base ca-canary --state open ' "$TMP/gh.log" ||
 	fail "the open sync pull requests to ca-canary were not listed: $(cat "$TMP/gh.log")"
@@ -247,6 +275,11 @@ grep -Fq '@Mergifyio queue' "$TMP/gh.log" ||
 if grep -q -- '--label ca-soak' "$TMP/gh.log"; then
 	fail "the sync pull request started a soak: $(cat "$TMP/gh.log")"
 fi
+
+: >"$TMP/gh.log"
+BACKMERGE_TRIGGERED_BY=octo-cat run_sync_tool 20261020-1401 >/dev/null
+grep -Fq "parents[]=$sync_sha" "$TMP/gh.log" || fail "workflow sync omitted its own head"
+grep -Fq '@octo-cat started this sync' "$TMP/gh.log" || fail "lost workflow initiator"
 
 : >"$TMP/gh.log"
 run_ca_tool 20261020-1402 >/dev/null
@@ -310,4 +343,4 @@ for bad_url in '' 'https://github.com/other/repo/pull/42' 'pull request opened';
 	fi
 done
 
-printf 'PASS: just backmerge opens the dev pull request from backmerge/master-<sha> at the master commit, just ca-backmerge opens the ca-canary pull request from backmerge/ca-release-<sha> at the ca-release commit, just ca-sync opens the ca-canary pull request from ca/sync-dev-<sha> at the dev commit with ci-heavy and without ca-soak, marks the scheduled ca-release back-merge for Mergify and refuses any other scheduled pair, other branch pairs are refused, skips when the target contains the source, refuses a second open pull request of the same kind, reports a failed branch creation for the same master commit, names the user who started the workflow, and deletes the branch when the pull request fails, and asks Mergify to update the pull request it opened, by its URL only.\n'
+printf 'PASS: just backmerge opens the dev pull request from backmerge/master-<sha> at the master commit, just ca-backmerge opens the ca-canary pull request from backmerge/ca-release-<sha> at the ca-release commit, just ca-sync opens the ca-canary pull request from ca/sync-dev-<sha> at a distinct commit with the dev tree, ci-heavy and without ca-soak, marks the scheduled ca-release back-merge for Mergify and refuses any other scheduled pair, other branch pairs are refused, skips when the target contains the source, refuses a second open pull request of the same kind, reports a failed branch creation for the same master commit, names the user who started the workflow, and deletes the branch when the pull request fails, and asks Mergify to update the pull request it opened, by its URL only.\n'

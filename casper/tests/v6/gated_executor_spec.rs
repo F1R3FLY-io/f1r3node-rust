@@ -57,6 +57,17 @@ fn party() -> Party {
 }
 
 async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
+    let funded: Vec<_> = funded
+        .iter()
+        .map(|(p, b)| (*p, num_bigint::BigInt::from(*b)))
+        .collect();
+    let (rm, root, _) = shard_of(&funded).await;
+    (rm, root)
+}
+
+async fn shard_of(
+    funded: &[(&Party, num_bigint::BigInt)],
+) -> (Arc<RuntimeManager>, StateHash, Vec<WalletOwner>) {
     let rm = mk_runtime_manager("v6-settlement", Some(Genesis::default_mergeable_tags_arc())).await;
     let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(1));
     genesis.version = PROTOCOL_V7;
@@ -64,8 +75,7 @@ async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
         .iter()
         .map(|(p, balance)| Vault {
             vault_address: VaultAddress::from_public_key(&p.pk).unwrap(),
-            initial_balance: shared::rust::token_amount::TokenAmount::new((*balance).into())
-                .unwrap(),
+            initial_balance: shared::rust::token_amount::TokenAmount::new(balance.clone()).unwrap(),
         })
         .collect();
     let block = Genesis::create_genesis_block_with_policy(
@@ -75,7 +85,17 @@ async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, StateHash) {
     )
     .await
     .unwrap();
-    (Arc::new(rm), block.body.state.post_state_hash.clone())
+    let bonds = genesis
+        .proof_of_stake
+        .validators
+        .iter()
+        .map(|v| bond_owner(&v.pk.bytes))
+        .collect();
+    (
+        Arc::new(rm),
+        block.body.state.post_state_hash.clone(),
+        bonds,
+    )
 }
 
 fn envelope(term: &str, ts: i64, who: &Party, limit: i64, price: i64) -> Signed<DeployData> {
@@ -240,6 +260,122 @@ async fn a_run_cannot_spend_the_rev_its_block_has_committed() {
     assert!(paid > 0);
     assert_eq!(balance(&rm, settled, &alice).await, 4_000 - paid);
     assert_eq!(played.settlement.transfers.len(), 1);
+}
+
+type PhaseSamples = Vec<(String, String, Vec<f64>)>;
+
+fn phase_histograms(snapshotter: &metrics_util::debugging::Snapshotter) -> PhaseSamples {
+    snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter_map(|(key, _, _, value)| {
+            let phase = key
+                .key()
+                .labels()
+                .find(|label| label.key() == "phase")?
+                .value()
+                .to_string();
+            match value {
+                metrics_util::debugging::DebugValue::Histogram(samples) => Some((
+                    key.key().name().to_string(),
+                    phase,
+                    samples.into_iter().map(|s| s.into_inner()).collect(),
+                )),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn phase_histogram(samples: &PhaseSamples, name: &str, phase: &str) -> Vec<f64> {
+    samples
+        .iter()
+        .filter(|(n, p, _)| n == name && p == phase)
+        .flat_map(|(_, _, values)| values.iter().copied())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_block_records_its_wall_clock_time_and_envelope_count_in_play_and_replay() {
+    use casper::rust::v6::backend::ExecutionBackend;
+    use casper::rust::v6::block_record::BlockRecord;
+    use casper::rust::v6::executor::BlockExecutor;
+    use casper::rust::v6::record::ExecutionRecord;
+    use models::rust::casper::protocol::casper_message::{
+        BlockMessage, Body, F1r3flyState, Header, ProcessedDeploy,
+    };
+    use prost::bytes::Bytes;
+
+    let recorder = metrics_util::debugging::DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    let (alice, bob, proposer) = (party(), party(), party());
+    let (rm, pre) = shard(&[(&alice, 100_000)]).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    let deploys = vec![
+        ProcessedDeploy::empty(envelope(TWO_COMMS, 1, &alice, 1_000, 3)),
+        ProcessedDeploy::empty(envelope(ONE_COMM, 2, &bob, 1_000, 1)),
+        ProcessedDeploy::empty(envelope(ONE_COMM, 3, &alice, 1_000, 2)),
+    ];
+    let b = BlockMessage {
+        block_hash: Bytes::from_static(b"v6-timed-block"),
+        header: Header {
+            parents_hash_list: vec![],
+            timestamp: 1,
+            version: 1,
+            extra_bytes: Bytes::new(),
+            chain_id: Bytes::new(),
+        },
+        body: Body {
+            state: F1r3flyState {
+                pre_state_hash: Bytes::new(),
+                post_state_hash: Bytes::new(),
+                bonds: vec![],
+                block_number: 1,
+            },
+            deploys,
+            rejected_deploys: vec![],
+            system_deploys: vec![],
+            extra_bytes: Bytes::new(),
+            applied_from_scope: vec![],
+            merge_base: Bytes::new(),
+            v6: None,
+        },
+        justifications: vec![],
+        sender: proposer.pk.bytes.clone(),
+        seq_num: 1,
+        sig: Bytes::new(),
+        sig_algorithm: String::new(),
+        shard_id: "root".to_string(),
+        extra_bytes: Bytes::new(),
+    };
+    let record = executor
+        .execute(&pre, &b)
+        .await
+        .expect("the block executes");
+    let decoded = BlockRecord::decode(&record.encode()).unwrap();
+    assert_eq!(
+        &executor.replay(&decoded, &b).await.unwrap(),
+        record.post_root()
+    );
+
+    let samples = phase_histograms(&snapshotter);
+    for phase in ["play", "replay"] {
+        let times = phase_histogram(&samples, "v7.block.execution.time", phase);
+        let envelope_times = phase_histogram(&samples, "v7.envelope.time", phase);
+        assert_eq!(times.len(), 1, "{phase}: one time for the block");
+        assert_eq!(envelope_times.len(), 2, "{phase}");
+        assert!(
+            envelope_times.iter().all(|t| *t <= times[0]),
+            "{phase}: each envelope time {envelope_times:?} is part of the block time {times:?}"
+        );
+        assert_eq!(
+            phase_histogram(&samples, "v7.block.envelopes", phase),
+            vec![3.0],
+            "{phase}: the envelope count of the block"
+        );
+    }
 }
 
 #[tokio::test]
@@ -854,6 +990,60 @@ async fn amounts_above_u64_survive_a_process_restart_and_replay_to_the_same_root
         .await
         .expect("the block replays after the restart");
     assert_eq!(&replayed, record.post_root());
+}
+
+#[tokio::test]
+async fn a_self_transfer_near_the_maximum_settles_conserves_and_replays() {
+    let (alice, proposer) = (party(), party());
+    let half: num_bigint::BigInt = num_bigint::BigInt::from(1u8) << 255;
+    let funded: num_bigint::BigInt = &half + 1_000_000u32;
+    let (rm, pre, bonds) =
+        shard_of(&[(&alice, funded.clone()), (&proposer, 1_000_000u32.into())]).await;
+    let executor = BlockExecutor::new(rm.clone(), 2);
+    let term = format!(
+        r#"new w(`rho:rev:wallet`), deployerId(`rho:system:deployerId`), sent in {{
+             w!("transfer", (*deployerId, "{}", {half}n), *sent)
+           }}"#,
+        alice.address
+    );
+    let b = message(
+        b"v6-self-transfer",
+        vec![envelope(&term, 1, &alice, 50_000, 1)],
+        &proposer,
+    );
+    let record = executor
+        .execute(&pre, &b)
+        .await
+        .expect("the block executes");
+    assert_eq!(record.executed()[0].outcome, EnvelopeOutcome::Completed);
+    let settlement = record.settlement().unwrap();
+    let half = RevAmount::try_from(&half).unwrap();
+    assert!(settlement
+        .transfers
+        .iter()
+        .any(|t| t.to == alice.owner && t.amount == half));
+    let funded = RevAmount::try_from(&funded).unwrap();
+    assert_eq!(
+        read_wallet_balance(&rm, record.post_root(), &alice.owner)
+            .await
+            .unwrap(),
+        funded.checked_sub(settlement.debited()).unwrap()
+    );
+    let mut wallets = vec![
+        alice.owner.clone(),
+        proposer.owner.clone(),
+        compute_wallet_owner(),
+    ];
+    wallets.extend(bonds);
+    for root in [record.pre_root(), record.post_root()] {
+        let audit = audit(Arc::new(cells_at(&rm, root).await.unwrap()), &wallets).unwrap();
+        assert!(audit.conserved(), "{audit:?}");
+    }
+    let decoded = BlockRecord::decode(&record.encode()).unwrap();
+    assert_eq!(
+        &executor.replay(&decoded, &b).await.unwrap(),
+        record.post_root()
+    );
 }
 
 #[tokio::test]

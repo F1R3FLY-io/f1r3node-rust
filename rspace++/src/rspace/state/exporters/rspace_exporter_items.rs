@@ -14,6 +14,14 @@ pub struct StoreItems<KeyHash, Value> {
     pub last_path: Vec<(KeyHash, Option<Byte>)>,
 }
 
+pub const STORE_ITEM_OVERHEAD_BYTES: u64 = 48;
+
+pub struct BoundedPage {
+    pub history: StoreItems<Blake2b256Hash, ByteVector>,
+    pub data: StoreItems<Blake2b256Hash, ByteVector>,
+    pub page_take: Option<i32>,
+}
+
 pub struct RSpaceExporterItems;
 
 impl RSpaceExporterItems {
@@ -68,6 +76,38 @@ impl RSpaceExporterItems {
         };
 
         Ok((history, data))
+    }
+
+    pub fn get_history_and_data_within(
+        exporter: Arc<dyn RSpaceExporter>,
+        start_path: Vec<(Blake2b256Hash, Option<Byte>)>,
+        skip: i32,
+        take: i32,
+        max_bytes: u64,
+    ) -> Result<BoundedPage, RadixTreeError> {
+        if max_bytes > 0 {
+            if let Some(page) =
+                exporter.get_page_within(start_path.clone(), skip, take, max_bytes)?
+            {
+                return Ok(BoundedPage {
+                    history: StoreItems {
+                        items: page.history,
+                        last_path: page.last_path.clone(),
+                    },
+                    data: StoreItems {
+                        items: page.data,
+                        last_path: page.last_path,
+                    },
+                    page_take: page.page_take,
+                });
+            }
+        }
+        let (history, data) = Self::get_history_and_data(exporter, start_path, skip, take)?;
+        Ok(BoundedPage {
+            history,
+            data,
+            page_take: None,
+        })
     }
 
     pub fn last_path(nodes: &[TrieNode<Blake2b256Hash>]) -> Option<NodePath> {

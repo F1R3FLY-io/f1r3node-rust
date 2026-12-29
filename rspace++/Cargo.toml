@@ -46,6 +46,7 @@ multiset = "0.0.5"
 rholang-parser = { workspace = true }
 validated = { workspace = true }
 metrics = { workspace = true }
+lz4_flex = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dependencies.uuid]
@@ -54,6 +55,9 @@ features = [
 	"fast-rng",          # Use a faster (but still sufficiently random) RNG
 	"macro-diagnostics", # Enable better diagnostics for compile-time UUIDs
 ]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["thread", "time"] }
 
 [dev-dependencies]
 test-env-helpers = "0.2.2"

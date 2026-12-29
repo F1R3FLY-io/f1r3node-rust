@@ -209,3 +209,89 @@ This record moved from `docs/cbc-evidence/scripts-ci-check-tla-invariants-sh.md`
   }
 }
 ```
+
+
+## Claim CLAIM-CASPER-PARENT-CACHE-001
+
+```json
+{
+  "artifact": {
+    "path": "scripts/ci/check-tla-invariants.sh",
+    "commit": "ab431e72c08e09ab6cd42b42844786feb9db4a4b",
+    "commit_is_base": true,
+    "working_tree": true
+  },
+  "claim_id": "CLAIM-CASPER-PARENT-CACHE-001",
+  "claim": "Both TLC tiers check the fixed key and require the old key to violate Inv_CacheMatchesFresh with a trace and exit code 12.",
+  "adapter": "tlc-and-gate-fixture",
+  "status": "discharged",
+  "evidence": {
+    "kind": "gate-regression",
+    "ref": "scripts/ci/test-check-tla-invariants.sh",
+    "counterexample": null,
+    "detail": "The workflow fixture checked both configurations in the PR and full tiers. The PR suite passed 22 positive configurations and all 113 expected violations. The old key failed on the second state.",
+    "invariant": "Inv_CacheMatchesFresh",
+    "formal_red_exit": 12,
+    "formal_green_exit": 0,
+    "green_exit": 0
+  },
+  "previous_record": {
+    "commit": "ab431e72c08e09ab6cd42b42844786feb9db4a4b",
+    "sha256": "962c2011f24a6daaba2add1eca072f9cb554948c951329830a7bd4ee88532dc4"
+  },
+  "verified_at": "2026-12-16T04:03:18Z",
+  "schema": "cbc-claim/v1",
+  "verification_id": "b209bb56-9d85-4d4d-a488-3a511b5ae90f",
+  "inputs": {
+    "artifact": "scripts/ci/check-tla-invariants.sh",
+    "source_sha256": "cf94ed5aee66bfd160738e3086c72b659e7c6260b871ebfd93eda23cd69bee9f",
+    "claim": {
+      "path": "docs/claims/casper-parent-state-cache.md",
+      "sha256": "2071abe362639327bf6fdb87795b60b5a9389c1dc968bc266c0b71ac95f07878"
+    }
+  },
+  "evidence_files": {
+    "scripts/ci/test-check-tla-invariants.sh": "0611bc9b953d85dcf3240a14e1ee868b43b46262aa8b333db82b95d83a151167"
+  }
+}
+```
+
+
+## Claim CLAIM-REPORT-CAPTURE-REGISTRATION-001
+
+```json
+{
+  "artifact": {
+    "path": "scripts/ci/check-tla-invariants.sh",
+    "commit": "71934a68c8060d9605e9ad1c1259ace4604934d3",
+    "commit_is_base": true,
+    "working_tree": true,
+    "id": "scripts-ci-check-tla-invariants-sh"
+  },
+  "claim": "CLAIM-REPORT-CAPTURE-REGISTRATION-001 (docs/claims/report-capture-model-registration.md): the TLA+ gate runs the report capture model and its five negative controls in both tiers, the fixture checks both tiers, and the Rocq runner checks the source digest manifest, builds ReportCapture, and counts five closed theorems.",
+  "adapter": "embedded",
+  "status": "discharged",
+  "evidence": {
+    "kind": "gate-run",
+    "ref": "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256",
+    "counterexample": null,
+    "detail": "check-tla-invariants.sh --soak-pr passed 21 clean configurations and 112 negative controls with the report capture entries before the dev merge; the merge added the finalized_floor/MC_ParentStateCache branch next to the report capture branch. test-check-tla-invariants.sh passed. check-formal-invariants.sh --rocq passed with five closed ReportCapture theorems, and a scratch Admitted made it fail. The manifest check passed on the committed sources and failed after one added byte in Capture.v. The full gates after the merge and the manifest check run in the pull request CI. On 2026-12-21 the manifest was refreshed after a change of the area README, and its check passed. The gate scripts, the model, and the proof did not change. Maintainer acceptance is pending."
+  },
+  "waiver": null,
+  "verified_at": "2026-12-21T09:06:36Z",
+  "claim_id": "CLAIM-REPORT-CAPTURE-REGISTRATION-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "b52e8ca7-48a5-4f44-9a19-cb03de0c1f39",
+  "inputs": {
+    "artifact": "scripts/ci/check-tla-invariants.sh",
+    "source_sha256": "ae059c7345b2076f765ea5bb4057fa7e948b3419116cdedea9b974f609559232",
+    "claim": {
+      "path": "docs/claims/report-capture-model-registration.md",
+      "sha256": "eeddf73253533f3583aaa87aaebb302156e25170113a8793d2fbcbed740e56ff"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/runs/report-capture-20261217-01/sources.sha256": "0dc0c6dd8ac837a30ce92e56768d9969182f28f5f84393f3af78736f1f1815f5"
+  }
+}
+```

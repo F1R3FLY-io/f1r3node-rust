@@ -322,24 +322,35 @@ pub fn apply(
             stacks.combine(owner).map_err(native)?;
         }
     }
+    let mut payers: BTreeMap<(TokenKind, Vec<u8>), (WalletOwner, RevAmount, RevAmount)> =
+        BTreeMap::new();
+    for t in &settlement.transfers {
+        if let Some(from) = t.from.payer() {
+            let flow = payers
+                .entry((t.kind.clone(), from.canonical_bytes()))
+                .or_insert_with(|| (from.clone(), RevAmount::ZERO, RevAmount::ZERO));
+            flow.2 = flow.2.checked_add(t.amount).ok_or_else(overflow)?;
+        }
+    }
     for t in &settlement.transfers {
         if t.from == Source::Mint && t.kind.is_rev() {
             return Err(CasperError::RuntimeError(
                 "a settlement cannot mint REV".into(),
             ));
         }
-        stacks
-            .of_kind(&t.kind)
-            .deposit(&t.to, t.amount)
-            .map_err(native)?;
-    }
-    for t in &settlement.transfers {
-        if let Some(from) = t.from.payer() {
-            stacks
+        match payers.get_mut(&(t.kind.clone(), t.to.canonical_bytes())) {
+            Some(flow) => flow.1 = flow.1.checked_add(t.amount).ok_or_else(overflow)?,
+            None => stacks
                 .of_kind(&t.kind)
-                .spend(from, t.amount)
-                .map_err(native)?;
+                .deposit(&t.to, t.amount)
+                .map_err(native)?,
         }
+    }
+    for ((kind, _), (owner, credit, debit)) in &payers {
+        stacks
+            .of_kind(kind)
+            .settle_net(owner, *credit, *debit)
+            .map_err(native)?;
     }
     settle_funders(store.as_ref(), settlement, owners).map_err(native)?;
     stacks
@@ -810,6 +821,9 @@ impl Settlement {
                 if comm != Some(c.comm_rev) || compute != Some(c.compute_rev) {
                     return Err("a recorded charge is not its phlo times its price".to_string());
                 }
+                if c.comm_rev.checked_add(c.compute_rev).is_none() {
+                    return Err("a recorded charge overflows".to_string());
+                }
                 Ok(EnvelopeCharge {
                     envelope_sig: c.envelope_id,
                     wallet: c.wallet.to_vec(),
@@ -1041,6 +1055,34 @@ mod proto_tests {
         bad.transfers[1].from =
             Bytes::from(WalletOwner::Unforgeable(vec![5; 32]).canonical_bytes());
         assert!(Settlement::from_proto(bad).is_err());
+    }
+
+    #[test]
+    fn a_recorded_charge_whose_parts_pass_u64_together_is_refused() {
+        let mut s = settlement();
+        let half = 1u64 << 63;
+        s.charges = vec![EnvelopeCharge {
+            envelope_sig: Bytes::from_static(b"a"),
+            wallet: vec![1; 32],
+            phlo_price: 4,
+            comm_phlo: 1 << 61,
+            comm_rev: half,
+            compute_phlo: 1 << 61,
+            compute_rev: half,
+        }];
+        s.debits = BTreeMap::from([(vec![1; 32], RevAmount::from(2 * half as u128))]);
+        s.proposer_credit = RevAmount::from(half);
+        s.compute_credit = RevAmount::from(half);
+        assert!(s.is_balanced());
+        assert_eq!(
+            Settlement::from_proto(s.to_proto()),
+            Err("a recorded charge overflows".to_string())
+        );
+        s.charges[0].compute_phlo -= 1;
+        s.charges[0].compute_rev -= 4;
+        s.compute_credit = RevAmount::from(half - 4);
+        s.debits = BTreeMap::from([(vec![1; 32], RevAmount::from(2 * half as u128 - 4))]);
+        assert_eq!(Settlement::from_proto(s.to_proto()), Ok(s));
     }
 
     fn wide_settlement() -> Settlement {

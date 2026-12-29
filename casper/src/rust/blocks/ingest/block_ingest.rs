@@ -208,6 +208,15 @@ impl IngestHandle {
         }
     }
 
+    /// The recorded floor does not put this node below the horizon: the floor
+    /// is cleared and the blocks held back by it can be fetched again.
+    pub async fn horizon_refuted(&self) -> Result<(), CasperError> {
+        self.inputs
+            .send(IngestInput::HorizonRefuted)
+            .await
+            .map_err(|_| CasperError::RuntimeError("block ingest has stopped".to_string()))
+    }
+
     /// `peer` sent a block message that failed the integrity check. It never
     /// waits: when the owner's input is full the strike is dropped and counted.
     pub fn misbehaved(&self, peer: PeerNode, strike: Strike) {

@@ -25,7 +25,12 @@ pub fn initialize_diagnostics(
     let metrics_interval = conf.metrics.tick_interval;
 
     let prometheus_reporter = if conf.metrics.prometheus {
-        Some(new_prometheus_reporter::NewPrometheusReporter::initialize()?)
+        let reporter = new_prometheus_reporter::NewPrometheusReporter::initialize()?;
+        #[cfg(target_os = "linux")]
+        if conf.metrics.comm_throughput {
+            rspace_plus_plus::rspace::comm_throughput::enable();
+        }
+        Some(reporter)
     } else {
         None
     };

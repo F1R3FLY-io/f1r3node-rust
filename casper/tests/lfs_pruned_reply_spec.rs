@@ -133,6 +133,7 @@ impl TupleSpaceRequesterOps for LfbOps {
                 last_path: Vec::new(),
                 history_items: Vec::new(),
                 data_items: Vec::new(),
+                page_take: 0,
             })
             .await
             .unwrap();
@@ -145,6 +146,7 @@ impl TupleSpaceRequesterOps for LfbOps {
         data_items: StoreItems,
         _start_path: StatePartPath,
         _last_path: StatePartPath,
+        _page_take: i32,
         _importer: Arc<dyn RSpaceImporter>,
     ) -> Result<ValidChunk, CasperError> {
         Ok(ValidChunk {

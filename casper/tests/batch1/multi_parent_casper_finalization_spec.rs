@@ -382,3 +382,46 @@ async fn finalization_does_not_pass_a_directly_finalized_block_above_the_effecti
         lfb.body.state.block_number
     );
 }
+
+#[tokio::test]
+async fn a_missing_body_above_the_effective_anchor_is_counted_as_its_own_refusal_kind() {
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+    let (node, chain) = unfinalized_standalone_chain().await;
+    assert!(
+        node.block_store
+            .remove_if_matches(&chain[0])
+            .expect("block store delete"),
+        "the block above the anchor keeps its metadata but loses its body"
+    );
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let _guard = metrics::set_default_local_recorder(&recorder);
+    node.casper.finalize().await.expect("finalizer cycle");
+
+    let mut refusals: HashMap<String, u64> = HashMap::new();
+    for (key, (_, _, value)) in snapshotter.snapshot().into_hashmap() {
+        if key.key().name() != casper::rust::metrics_constants::COMMIT_LFB_REFUSALS_METRIC {
+            continue;
+        }
+        let kind = key
+            .key()
+            .labels()
+            .find(|label| label.key() == "kind")
+            .map(|label| label.value().to_owned())
+            .expect("a refusal carries its kind");
+        if let DebugValue::Counter(count) = value {
+            *refusals.entry(kind).or_default() += count;
+        }
+    }
+    assert!(
+        refusals.get("body_not_held").copied().unwrap_or(0) >= 1,
+        "the missing body is counted as body_not_held, got {refusals:?}"
+    );
+    assert_eq!(
+        refusals.get("state_changed").copied().unwrap_or(0),
+        0,
+        "the missing body is not counted as a state change, got {refusals:?}"
+    );
+}

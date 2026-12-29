@@ -1,0 +1,3 @@
+/tmp/tmp.zkCW4c6VRQ/home/.tla/tla2tools.jar: OK
+TLC setup: bounded download, checksum verification, and setup failure controls passed.
+Formal gate: positive round trips, workflow wiring, and 55 exact-exit refusal controls passed.

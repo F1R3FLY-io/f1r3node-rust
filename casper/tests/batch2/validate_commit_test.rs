@@ -206,7 +206,7 @@ async fn validate_commit_refuses_an_off_main_chain_candidate_under_halt_policy()
         // and every direct child is on the main chain by definition — the
         // predicate's main-chain refusal cannot fire from the root.
         dag_store
-            .commit_lfb(b1.block_hash.clone(), 0.5, |_| Ok(()))
+            .commit_lfb(b1.block_hash.clone(), 0.5, |_, _| Ok(()))
             .expect("advance lfb to b1");
 
         let dag = dag_store.get_representation().expect("dag representation");

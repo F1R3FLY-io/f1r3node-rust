@@ -25,6 +25,7 @@ shift
 case "$endpoint" in
     repos/example/repo/pulls/20) jq -r "$2" "$FIXTURE_DIR/pull.json" ;;
     repos/example/repo/pulls/20/commits\?per_page=100) printf '[]' | jq -r "$2" ;;
+    repos/example/repo/commits/*) jq -r "$2" "$FIXTURE_DIR/marker.json" ;;
     repos/example/repo/branches/*)
         [ "${FAIL_SOURCE:-0}" = 0 ] || exit 19
         [ "${endpoint##*/}" = "$EXPECTED_SOURCE" ]
@@ -307,4 +308,54 @@ run TEAM_EXEMPT="$HEAD_SHA"
 [ "$status" -ne 0 ] || fail 'a PR-only team helper ratified its author'
 grep -q 'unratified identity:.*member@example.com' "$TMP/err" || fail 'the member author check did not run'
 
+SOURCE_TIP="$TEAM_SOURCE"
+HEAD_REF="ca/sync-dev-${TEAM_SOURCE:0:12}"
+PR_AUTHOR='f1r3node-promotion[bot]'
+PR_AUTHOR_TYPE=Bot
+marker_message="chore(ci): sync dev $TEAM_SOURCE into ca-canary"
+marker_commit() {
+	GIT_AUTHOR_NAME="$PR_AUTHOR" GIT_AUTHOR_EMAIL='123+f1r3node-promotion[bot]@users.noreply.github.com' \
+		git -C "$TMP/repo" commit-tree "$1^{tree}" -p "$TEAM_SOURCE" -m "$2"
+}
+marker="$(marker_commit "$TEAM_SOURCE" "$marker_message")"
+marker_api() {
+	jq -n --arg sha "$1" --arg login "$PR_AUTHOR" \
+		'{sha:$sha,author:{login:$login,type:"Bot"},commit:{verification:{verified:true}}}' |
+		jq "${2:-.}" >"$TMP/marker.json"
+}
+HEAD_SHA="$marker"
+fixture
+marker_api "$marker"
+run
+[ "$status" -eq 0 ] || { cat "$TMP/out" "$TMP/err"; fail 'verified sync marker failed'; }
+for change in '.author.login="other[bot]"' '.author.type="User"' '.commit.verification.verified=false' '.sha="wrong"'; do
+	marker_api "$marker" "$change"
+	run
+	[ "$status" -ne 0 ] || fail "sync accepted $change"
+done
+marker_api "$marker"
+BASE_SHA="$TARGET"
+HEAD_SHA="$(git -C "$TMP/repo" commit-tree "$TEAM_SOURCE^{tree}" -p "$marker" -p "$TARGET" -m update)"
+fixture
+run
+[ "$status" -eq 0 ] || { cat "$TMP/out" "$TMP/err"; fail 'base update lost the verified marker'; }
+BASE_SHA="$ACCEPTED"
+extra_parent="$(GIT_AUTHOR_NAME="$PR_AUTHOR" GIT_AUTHOR_EMAIL='123+f1r3node-promotion[bot]@users.noreply.github.com' \
+	git -C "$TMP/repo" commit-tree "$TEAM_SOURCE^{tree}" -p "$TEAM_SOURCE" -p "$TARGET" -m "$marker_message")"
+for HEAD_SHA in "$extra_parent" "$(marker_commit "$BASE" "$marker_message")" "$(marker_commit "$TEAM_SOURCE" 'unrelated commit')"; do
+	fixture
+	marker_api "$HEAD_SHA"
+	run
+	[ "$status" -ne 0 ] || fail 'exempted a changed parent list, tree or message'
+	grep -Fq 'unratified identity: f1r3node-promotion[bot]' "$TMP/err" || fail 'the marker author check did not run'
+done
+HEAD_SHA="$marker"
+marker_api "$marker"
+PR_AUTHOR='other[bot]' fixture
+run PR_AUTHOR='other[bot]'
+[ "$status" -ne 0 ] || fail 'wrong PR author received a sync exemption'
+HEAD_REF=ca/sync-dev-000000000000
+fixture
+run
+[ "$status" -ne 0 ] || fail 'wrong branch received a sync exemption'
 printf 'PASS: workflow transfers use verified shared source policy and preserve identity restrictions.\n'

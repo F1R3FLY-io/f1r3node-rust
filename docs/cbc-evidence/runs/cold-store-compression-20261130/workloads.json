@@ -1,0 +1,2817 @@
+{
+  "body_bytes": 65536,
+  "iterations": 16,
+  "leaves": 8,
+  "measurements": [
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 6600520,
+        "p50_ns": 2152903,
+        "p95_ns": 6600520,
+        "p99_ns": 6600520,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 107626,
+        "p50_ns": 44684,
+        "p95_ns": 107626,
+        "p99_ns": 107626,
+        "samples": 16
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 14448771,
+        "p50_ns": 4214630,
+        "p95_ns": 14448771,
+        "p99_ns": 14448771,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.187467477,
+      "workers": 1
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 4739126,
+        "p50_ns": 2106268,
+        "p95_ns": 4739126,
+        "p99_ns": 4739126,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 104764,
+        "p50_ns": 48416,
+        "p95_ns": 104764,
+        "p99_ns": 104764,
+        "samples": 16
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 13395992,
+        "p50_ns": 4172067,
+        "p95_ns": 13395992,
+        "p99_ns": 13395992,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.177944517,
+      "workers": 1
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 8555684,
+        "p50_ns": 2595698,
+        "p95_ns": 8555684,
+        "p99_ns": 8555684,
+        "samples": 16
+      },
+      "compressed_rows": 8,
+      "export": {
+        "max_ns": 6601316,
+        "p50_ns": 1068902,
+        "p95_ns": 6601316,
+        "p99_ns": 6601316,
+        "samples": 16
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4024,
+      "replay": {
+        "max_ns": 15465584,
+        "p50_ns": 5122229,
+        "p95_ns": 15465584,
+        "p99_ns": 15465584,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.280569114,
+      "workers": 1
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 5200922,
+        "p50_ns": 2225674,
+        "p95_ns": 4756721,
+        "p99_ns": 5200922,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 107788,
+        "p50_ns": 62953,
+        "p95_ns": 107113,
+        "p99_ns": 107788,
+        "samples": 32
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 14819154,
+        "p50_ns": 4408203,
+        "p95_ns": 14784076,
+        "p99_ns": 14819154,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.216524181,
+      "workers": 2
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 7327748,
+        "p50_ns": 2315496,
+        "p95_ns": 7077929,
+        "p99_ns": 7327748,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 122531,
+        "p50_ns": 61182,
+        "p95_ns": 121281,
+        "p99_ns": 122531,
+        "samples": 32
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 15190287,
+        "p50_ns": 4622436,
+        "p95_ns": 12090343,
+        "p99_ns": 15190287,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.237255582,
+      "workers": 2
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 4815743,
+        "p50_ns": 2723306,
+        "p95_ns": 4762603,
+        "p99_ns": 4815743,
+        "samples": 32
+      },
+      "compressed_rows": 16,
+      "export": {
+        "max_ns": 3715253,
+        "p50_ns": 1208816,
+        "p95_ns": 3138316,
+        "p99_ns": 3715253,
+        "samples": 32
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 8048,
+      "replay": {
+        "max_ns": 16214044,
+        "p50_ns": 5432794,
+        "p95_ns": 11000024,
+        "p99_ns": 16214044,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.272418898,
+      "workers": 2
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 7085570,
+        "p50_ns": 2179940,
+        "p95_ns": 4171666,
+        "p99_ns": 7085570,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 124380,
+        "p50_ns": 71031,
+        "p95_ns": 80329,
+        "p99_ns": 124380,
+        "samples": 64
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 15685195,
+        "p50_ns": 4488101,
+        "p95_ns": 8171955,
+        "p99_ns": 15685195,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.234645029,
+      "workers": 4
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 7179157,
+        "p50_ns": 2289353,
+        "p95_ns": 4596784,
+        "p99_ns": 7179157,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 96724,
+        "p50_ns": 73491,
+        "p95_ns": 85030,
+        "p99_ns": 96724,
+        "samples": 64
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 9289679,
+        "p50_ns": 4757128,
+        "p95_ns": 7800464,
+        "p99_ns": 9289679,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.210343331,
+      "workers": 4
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 9251595,
+        "p50_ns": 3450139,
+        "p95_ns": 4967804,
+        "p99_ns": 9251595,
+        "samples": 64
+      },
+      "compressed_rows": 32,
+      "export": {
+        "max_ns": 5723301,
+        "p50_ns": 2062851,
+        "p95_ns": 2981407,
+        "p99_ns": 5723301,
+        "samples": 64
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 2286630,
+        "p50_ns": 123008,
+        "p95_ns": 932928,
+        "p99_ns": 1632889,
+        "samples": 198
+      },
+      "physical_value_bytes": 16096,
+      "replay": {
+        "max_ns": 16843179,
+        "p50_ns": 9369293,
+        "p95_ns": 10284797,
+        "p99_ns": 16843179,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.31613301,
+      "workers": 4
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 17135712,
+        "p50_ns": 3609262,
+        "p95_ns": 6034778,
+        "p99_ns": 13565663,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 191547,
+        "p50_ns": 78745,
+        "p95_ns": 131783,
+        "p99_ns": 150512,
+        "samples": 128
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 13460960,
+        "p50_ns": 7894569,
+        "p95_ns": 9439634,
+        "p99_ns": 13262584,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.294977557,
+      "workers": 8
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 19802830,
+        "p50_ns": 3916572,
+        "p95_ns": 16288478,
+        "p99_ns": 19740058,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 330768,
+        "p50_ns": 83308,
+        "p95_ns": 99189,
+        "p99_ns": 150442,
+        "samples": 128
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 29852116,
+        "p50_ns": 9024097,
+        "p95_ns": 25711156,
+        "p99_ns": 28976496,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.411219501,
+      "workers": 8
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 12430234,
+        "p50_ns": 3677402,
+        "p95_ns": 6945676,
+        "p99_ns": 9512825,
+        "samples": 128
+      },
+      "compressed_rows": 64,
+      "export": {
+        "max_ns": 15121131,
+        "p50_ns": 2779436,
+        "p95_ns": 9571677,
+        "p99_ns": 13111742,
+        "samples": 128
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 9524111,
+        "p50_ns": 248722,
+        "p95_ns": 2118332,
+        "p99_ns": 5217917,
+        "samples": 1117
+      },
+      "physical_value_bytes": 32192,
+      "replay": {
+        "max_ns": 29283669,
+        "p50_ns": 10704898,
+        "p95_ns": 21578484,
+        "p99_ns": 26290892,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.459595939,
+      "workers": 8
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 14765778,
+        "p50_ns": 9942461,
+        "p95_ns": 14765778,
+        "p99_ns": 14765778,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1036064,
+        "p50_ns": 626350,
+        "p95_ns": 1036064,
+        "p99_ns": 1036064,
+        "samples": 16
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 10579404,
+        "p50_ns": 6283723,
+        "p95_ns": 10579404,
+        "p99_ns": 10579404,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.358488732,
+      "workers": 1
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 9888708,
+        "p50_ns": 9170002,
+        "p95_ns": 9888708,
+        "p99_ns": 9888708,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 981737,
+        "p50_ns": 621300,
+        "p95_ns": 981737,
+        "p99_ns": 981737,
+        "samples": 16
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 8771696,
+        "p50_ns": 6194082,
+        "p95_ns": 8771696,
+        "p99_ns": 8771696,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.330244776,
+      "workers": 1
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 9762573,
+        "p50_ns": 7705433,
+        "p95_ns": 9762573,
+        "p99_ns": 9762573,
+        "samples": 16
+      },
+      "compressed_rows": 8,
+      "export": {
+        "max_ns": 3909762,
+        "p50_ns": 1086626,
+        "p95_ns": 3909762,
+        "p99_ns": 3909762,
+        "samples": 16
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4024,
+      "replay": {
+        "max_ns": 15947416,
+        "p50_ns": 7043880,
+        "p95_ns": 15947416,
+        "p99_ns": 15947416,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.358142532,
+      "workers": 1
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 15948048,
+        "p50_ns": 12151230,
+        "p95_ns": 15365768,
+        "p99_ns": 15948048,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1341103,
+        "p50_ns": 625058,
+        "p95_ns": 1314776,
+        "p99_ns": 1341103,
+        "samples": 32
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 22274768,
+        "p50_ns": 7285537,
+        "p95_ns": 21570432,
+        "p99_ns": 22274768,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.427245241,
+      "workers": 2
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 20076258,
+        "p50_ns": 10464175,
+        "p95_ns": 17699545,
+        "p99_ns": 20076258,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1355209,
+        "p50_ns": 817797,
+        "p95_ns": 1344017,
+        "p99_ns": 1355209,
+        "samples": 32
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 23117393,
+        "p50_ns": 7793622,
+        "p95_ns": 14935765,
+        "p99_ns": 23117393,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.415109363,
+      "workers": 2
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 14389458,
+        "p50_ns": 9068790,
+        "p95_ns": 12419281,
+        "p99_ns": 14389458,
+        "samples": 32
+      },
+      "compressed_rows": 16,
+      "export": {
+        "max_ns": 2258832,
+        "p50_ns": 1174357,
+        "p95_ns": 2105024,
+        "p99_ns": 2258832,
+        "samples": 32
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 8048,
+      "replay": {
+        "max_ns": 17922050,
+        "p50_ns": 7754638,
+        "p95_ns": 11500416,
+        "p99_ns": 17922050,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.396346714,
+      "workers": 2
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 17750993,
+        "p50_ns": 12710933,
+        "p95_ns": 17421845,
+        "p99_ns": 17750993,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1369862,
+        "p50_ns": 629292,
+        "p95_ns": 1333904,
+        "p99_ns": 1369862,
+        "samples": 64
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 14815735,
+        "p50_ns": 7762707,
+        "p95_ns": 13462610,
+        "p99_ns": 14815735,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.449718269,
+      "workers": 4
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 21755744,
+        "p50_ns": 13520612,
+        "p95_ns": 17666274,
+        "p99_ns": 21755744,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1345329,
+        "p50_ns": 632079,
+        "p95_ns": 1320517,
+        "p99_ns": 1345329,
+        "samples": 64
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 14429587,
+        "p50_ns": 8429131,
+        "p95_ns": 13929420,
+        "p99_ns": 14429587,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.463434785,
+      "workers": 4
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 21588038,
+        "p50_ns": 11041822,
+        "p95_ns": 17640963,
+        "p99_ns": 21588038,
+        "samples": 64
+      },
+      "compressed_rows": 32,
+      "export": {
+        "max_ns": 2220064,
+        "p50_ns": 1183262,
+        "p95_ns": 2164228,
+        "p99_ns": 2220064,
+        "samples": 64
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 1062426,
+        "p50_ns": 134646,
+        "p95_ns": 504231,
+        "p99_ns": 1062426,
+        "samples": 60
+      },
+      "physical_value_bytes": 16096,
+      "replay": {
+        "max_ns": 16720665,
+        "p50_ns": 8558534,
+        "p95_ns": 11283193,
+        "p99_ns": 16720665,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.444046851,
+      "workers": 4
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 27997113,
+        "p50_ns": 17504179,
+        "p95_ns": 23450713,
+        "p99_ns": 27149447,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1413011,
+        "p50_ns": 715164,
+        "p95_ns": 1352668,
+        "p99_ns": 1407346,
+        "samples": 128
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 20681071,
+        "p50_ns": 11053097,
+        "p95_ns": 15862750,
+        "p99_ns": 20038633,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.596949614,
+      "workers": 8
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 33729309,
+        "p50_ns": 18709164,
+        "p95_ns": 27553483,
+        "p99_ns": 29924232,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1588861,
+        "p50_ns": 1144040,
+        "p95_ns": 1389489,
+        "p99_ns": 1554332,
+        "samples": 128
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 22798775,
+        "p50_ns": 12522122,
+        "p95_ns": 18649556,
+        "p99_ns": 22608397,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.644884251,
+      "workers": 8
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 24263427,
+        "p50_ns": 15401858,
+        "p95_ns": 20040359,
+        "p99_ns": 23230934,
+        "samples": 128
+      },
+      "compressed_rows": 64,
+      "export": {
+        "max_ns": 5434509,
+        "p50_ns": 1608331,
+        "p95_ns": 3665832,
+        "p99_ns": 4288855,
+        "samples": 128
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 11373698,
+        "p50_ns": 171888,
+        "p95_ns": 1640863,
+        "p99_ns": 3102094,
+        "samples": 729
+      },
+      "physical_value_bytes": 32192,
+      "replay": {
+        "max_ns": 17262753,
+        "p50_ns": 11389309,
+        "p95_ns": 15392198,
+        "p99_ns": 17086193,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 0,
+      "wall_seconds": 0.600704164,
+      "workers": 8
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 6431400,
+        "p50_ns": 2657669,
+        "p95_ns": 6431400,
+        "p99_ns": 6431400,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 144416,
+        "p50_ns": 62756,
+        "p95_ns": 144416,
+        "p99_ns": 144416,
+        "samples": 16
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 21282280,
+        "p50_ns": 5612934,
+        "p95_ns": 21282280,
+        "p99_ns": 21282280,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.223583133,
+      "workers": 1
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 8861719,
+        "p50_ns": 3491706,
+        "p95_ns": 8861719,
+        "p99_ns": 8861719,
+        "samples": 16
+      },
+      "compressed_rows": 8,
+      "export": {
+        "max_ns": 2992607,
+        "p50_ns": 1131399,
+        "p95_ns": 2992607,
+        "p99_ns": 2992607,
+        "samples": 16
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4024,
+      "replay": {
+        "max_ns": 15024218,
+        "p50_ns": 5316114,
+        "p95_ns": 15024218,
+        "p99_ns": 15024218,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.285865202,
+      "workers": 1
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 6847344,
+        "p50_ns": 2142889,
+        "p95_ns": 6847344,
+        "p99_ns": 6847344,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 115115,
+        "p50_ns": 53275,
+        "p95_ns": 115115,
+        "p99_ns": 115115,
+        "samples": 16
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 18839547,
+        "p50_ns": 4414582,
+        "p95_ns": 18839547,
+        "p99_ns": 18839547,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.224315378,
+      "workers": 1
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 6988963,
+        "p50_ns": 2080647,
+        "p95_ns": 4452556,
+        "p99_ns": 6988963,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 120511,
+        "p50_ns": 72322,
+        "p95_ns": 118731,
+        "p99_ns": 120511,
+        "samples": 32
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 12922950,
+        "p50_ns": 4665349,
+        "p95_ns": 9411216,
+        "p99_ns": 12922950,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.236098285,
+      "workers": 2
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 9905395,
+        "p50_ns": 2552486,
+        "p95_ns": 8927429,
+        "p99_ns": 9905395,
+        "samples": 32
+      },
+      "compressed_rows": 16,
+      "export": {
+        "max_ns": 4536447,
+        "p50_ns": 1066516,
+        "p95_ns": 4071323,
+        "p99_ns": 4536447,
+        "samples": 32
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 8048,
+      "replay": {
+        "max_ns": 14981944,
+        "p50_ns": 5068388,
+        "p95_ns": 14864461,
+        "p99_ns": 14981944,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.276455188,
+      "workers": 2
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 6570944,
+        "p50_ns": 2261121,
+        "p95_ns": 4843730,
+        "p99_ns": 6570944,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 116729,
+        "p50_ns": 74975,
+        "p95_ns": 103252,
+        "p99_ns": 116729,
+        "samples": 32
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 13281569,
+        "p50_ns": 4724300,
+        "p95_ns": 8061901,
+        "p99_ns": 13281569,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.205721393,
+      "workers": 2
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 5383060,
+        "p50_ns": 2276388,
+        "p95_ns": 4557945,
+        "p99_ns": 5383060,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 147086,
+        "p50_ns": 75891,
+        "p95_ns": 92773,
+        "p99_ns": 147086,
+        "samples": 64
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 14638626,
+        "p50_ns": 4923073,
+        "p95_ns": 8629943,
+        "p99_ns": 14638626,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.238269188,
+      "workers": 4
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 5388019,
+        "p50_ns": 3647740,
+        "p95_ns": 4683346,
+        "p99_ns": 5388019,
+        "samples": 64
+      },
+      "compressed_rows": 32,
+      "export": {
+        "max_ns": 2947250,
+        "p50_ns": 2068003,
+        "p95_ns": 2764998,
+        "p99_ns": 2947250,
+        "samples": 64
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 1803688,
+        "p50_ns": 134752,
+        "p95_ns": 524507,
+        "p99_ns": 1103042,
+        "samples": 215
+      },
+      "physical_value_bytes": 16096,
+      "replay": {
+        "max_ns": 13302431,
+        "p50_ns": 9473945,
+        "p95_ns": 10367373,
+        "p99_ns": 13302431,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.330573364,
+      "workers": 4
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 6960636,
+        "p50_ns": 2886158,
+        "p95_ns": 4700754,
+        "p99_ns": 6960636,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 135481,
+        "p50_ns": 72332,
+        "p95_ns": 102416,
+        "p99_ns": 135481,
+        "samples": 64
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 14638210,
+        "p50_ns": 6609677,
+        "p95_ns": 10686885,
+        "p99_ns": 14638210,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.221152457,
+      "workers": 4
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 10782772,
+        "p50_ns": 3406470,
+        "p95_ns": 4804231,
+        "p99_ns": 10766760,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 208665,
+        "p50_ns": 81999,
+        "p95_ns": 137078,
+        "p99_ns": 202484,
+        "samples": 128
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 29464175,
+        "p50_ns": 7837378,
+        "p95_ns": 11691718,
+        "p99_ns": 26485080,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.299032488,
+      "workers": 8
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 9243581,
+        "p50_ns": 3554072,
+        "p95_ns": 5142436,
+        "p99_ns": 9187752,
+        "samples": 128
+      },
+      "compressed_rows": 64,
+      "export": {
+        "max_ns": 8827124,
+        "p50_ns": 2992077,
+        "p95_ns": 5867263,
+        "p99_ns": 7909046,
+        "samples": 128
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 17858218,
+        "p50_ns": 222183,
+        "p95_ns": 1520660,
+        "p99_ns": 4551560,
+        "samples": 1334
+      },
+      "physical_value_bytes": 32192,
+      "replay": {
+        "max_ns": 29928658,
+        "p50_ns": 10497101,
+        "p95_ns": 22136942,
+        "p99_ns": 24380316,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.435487502,
+      "workers": 8
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 17315681,
+        "p50_ns": 3491777,
+        "p95_ns": 5442276,
+        "p99_ns": 9796515,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 266267,
+        "p50_ns": 81189,
+        "p95_ns": 133301,
+        "p99_ns": 166882,
+        "samples": 128
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 32427309,
+        "p50_ns": 7844541,
+        "p95_ns": 10031346,
+        "p99_ns": 22235119,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.291410255,
+      "workers": 8
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 14532671,
+        "p50_ns": 9418576,
+        "p95_ns": 14532671,
+        "p99_ns": 14532671,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1192703,
+        "p50_ns": 625994,
+        "p95_ns": 1192703,
+        "p99_ns": 1192703,
+        "samples": 16
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 11308126,
+        "p50_ns": 6144562,
+        "p95_ns": 11308126,
+        "p99_ns": 11308126,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.355827867,
+      "workers": 1
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 9841930,
+        "p50_ns": 7261173,
+        "p95_ns": 9841930,
+        "p99_ns": 9841930,
+        "samples": 16
+      },
+      "compressed_rows": 8,
+      "export": {
+        "max_ns": 2075203,
+        "p50_ns": 1074409,
+        "p95_ns": 2075203,
+        "p99_ns": 2075203,
+        "samples": 16
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4024,
+      "replay": {
+        "max_ns": 11064010,
+        "p50_ns": 6726223,
+        "p95_ns": 11064010,
+        "p99_ns": 11064010,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.3311747,
+      "workers": 1
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 16081013,
+        "p50_ns": 9722981,
+        "p95_ns": 16081013,
+        "p99_ns": 16081013,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1282035,
+        "p50_ns": 626183,
+        "p95_ns": 1282035,
+        "p99_ns": 1282035,
+        "samples": 16
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 15145279,
+        "p50_ns": 6255217,
+        "p95_ns": 15145279,
+        "p99_ns": 15145279,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.377057139,
+      "workers": 1
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 16274842,
+        "p50_ns": 9900953,
+        "p95_ns": 14353633,
+        "p99_ns": 16274842,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1386509,
+        "p50_ns": 670460,
+        "p95_ns": 1294915,
+        "p99_ns": 1386509,
+        "samples": 32
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 13615390,
+        "p50_ns": 8041512,
+        "p95_ns": 11030385,
+        "p99_ns": 13615390,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.418705644,
+      "workers": 2
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 13408927,
+        "p50_ns": 8883672,
+        "p95_ns": 13192864,
+        "p99_ns": 13408927,
+        "samples": 32
+      },
+      "compressed_rows": 16,
+      "export": {
+        "max_ns": 2235828,
+        "p50_ns": 1098336,
+        "p95_ns": 2227543,
+        "p99_ns": 2235828,
+        "samples": 32
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 8048,
+      "replay": {
+        "max_ns": 14099015,
+        "p50_ns": 7582306,
+        "p95_ns": 12789079,
+        "p99_ns": 14099015,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.386572593,
+      "workers": 2
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 13549338,
+        "p50_ns": 10215925,
+        "p95_ns": 12834053,
+        "p99_ns": 13549338,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1332972,
+        "p50_ns": 639560,
+        "p95_ns": 1293639,
+        "p99_ns": 1332972,
+        "samples": 32
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 12885631,
+        "p50_ns": 7699802,
+        "p95_ns": 11239945,
+        "p99_ns": 12885631,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.397753887,
+      "workers": 2
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 21543097,
+        "p50_ns": 12637189,
+        "p95_ns": 17793074,
+        "p99_ns": 21543097,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1550664,
+        "p50_ns": 645264,
+        "p95_ns": 1360392,
+        "p99_ns": 1550664,
+        "samples": 64
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 16156672,
+        "p50_ns": 8279218,
+        "p95_ns": 13536577,
+        "p99_ns": 16156672,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.472979206,
+      "workers": 4
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 15698886,
+        "p50_ns": 9703458,
+        "p95_ns": 14956343,
+        "p99_ns": 15698886,
+        "samples": 64
+      },
+      "compressed_rows": 32,
+      "export": {
+        "max_ns": 2181189,
+        "p50_ns": 1178050,
+        "p95_ns": 1960302,
+        "p99_ns": 2181189,
+        "samples": 64
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 1074876,
+        "p50_ns": 257290,
+        "p95_ns": 777289,
+        "p99_ns": 1074876,
+        "samples": 53
+      },
+      "physical_value_bytes": 16096,
+      "replay": {
+        "max_ns": 13847429,
+        "p50_ns": 8487074,
+        "p95_ns": 11357500,
+        "p99_ns": 13847429,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.434280037,
+      "workers": 4
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 22810070,
+        "p50_ns": 13952077,
+        "p95_ns": 18951572,
+        "p99_ns": 22810070,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 2540709,
+        "p50_ns": 629595,
+        "p95_ns": 1518833,
+        "p99_ns": 2540709,
+        "samples": 64
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 22955899,
+        "p50_ns": 7568125,
+        "p95_ns": 19087484,
+        "p99_ns": 22955899,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.495026046,
+      "workers": 4
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 26753039,
+        "p50_ns": 17655133,
+        "p95_ns": 23760543,
+        "p99_ns": 25684602,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 2177210,
+        "p50_ns": 720691,
+        "p95_ns": 1365405,
+        "p99_ns": 1539234,
+        "samples": 128
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 18633883,
+        "p50_ns": 10881647,
+        "p95_ns": 15692005,
+        "p99_ns": 18599601,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.617059866,
+      "workers": 8
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 23938294,
+        "p50_ns": 15766633,
+        "p95_ns": 21633635,
+        "p99_ns": 23589023,
+        "samples": 128
+      },
+      "compressed_rows": 64,
+      "export": {
+        "max_ns": 7179638,
+        "p50_ns": 1653727,
+        "p95_ns": 2590518,
+        "p99_ns": 6470318,
+        "samples": 128
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 10431388,
+        "p50_ns": 220472,
+        "p95_ns": 1964109,
+        "p99_ns": 4159541,
+        "samples": 457
+      },
+      "physical_value_bytes": 32192,
+      "replay": {
+        "max_ns": 21716064,
+        "p50_ns": 11246613,
+        "p95_ns": 15598005,
+        "p99_ns": 20262787,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.621371289,
+      "workers": 8
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 28959438,
+        "p50_ns": 16847023,
+        "p95_ns": 25775703,
+        "p99_ns": 28265921,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1749293,
+        "p50_ns": 840731,
+        "p95_ns": 1435956,
+        "p99_ns": 1617007,
+        "samples": 128
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 23349149,
+        "p50_ns": 11188938,
+        "p95_ns": 16844525,
+        "p99_ns": 19570494,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 1,
+      "wall_seconds": 0.616980399,
+      "workers": 8
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 5019370,
+        "p50_ns": 2585751,
+        "p95_ns": 5019370,
+        "p99_ns": 5019370,
+        "samples": 16
+      },
+      "compressed_rows": 8,
+      "export": {
+        "max_ns": 3922870,
+        "p50_ns": 1066938,
+        "p95_ns": 3922870,
+        "p99_ns": 3922870,
+        "samples": 16
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4024,
+      "replay": {
+        "max_ns": 17777644,
+        "p50_ns": 5010111,
+        "p95_ns": 17777644,
+        "p99_ns": 17777644,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.239191324,
+      "workers": 1
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 6811714,
+        "p50_ns": 2472255,
+        "p95_ns": 6811714,
+        "p99_ns": 6811714,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 102111,
+        "p50_ns": 63001,
+        "p95_ns": 102111,
+        "p99_ns": 102111,
+        "samples": 16
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 14808210,
+        "p50_ns": 5032076,
+        "p95_ns": 14808210,
+        "p99_ns": 14808210,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.234060277,
+      "workers": 1
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 6345741,
+        "p50_ns": 3215893,
+        "p95_ns": 6345741,
+        "p99_ns": 6345741,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 124835,
+        "p50_ns": 72745,
+        "p95_ns": 124835,
+        "p99_ns": 124835,
+        "samples": 16
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 14679629,
+        "p50_ns": 7136503,
+        "p95_ns": 14679629,
+        "p99_ns": 14679629,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.227640014,
+      "workers": 1
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 7091365,
+        "p50_ns": 2541222,
+        "p95_ns": 4513988,
+        "p99_ns": 7091365,
+        "samples": 32
+      },
+      "compressed_rows": 16,
+      "export": {
+        "max_ns": 2698314,
+        "p50_ns": 1073021,
+        "p95_ns": 2210861,
+        "p99_ns": 2698314,
+        "samples": 32
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 8048,
+      "replay": {
+        "max_ns": 12123614,
+        "p50_ns": 5054232,
+        "p95_ns": 11445495,
+        "p99_ns": 12123614,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.253445513,
+      "workers": 2
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 4539645,
+        "p50_ns": 2244319,
+        "p95_ns": 4501440,
+        "p99_ns": 4539645,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 138287,
+        "p50_ns": 67959,
+        "p95_ns": 119120,
+        "p99_ns": 138287,
+        "samples": 32
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 14172944,
+        "p50_ns": 4794868,
+        "p95_ns": 14037875,
+        "p99_ns": 14172944,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.22947067,
+      "workers": 2
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 6489865,
+        "p50_ns": 2109865,
+        "p95_ns": 6164589,
+        "p99_ns": 6489865,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 116536,
+        "p50_ns": 63176,
+        "p95_ns": 89049,
+        "p99_ns": 116536,
+        "samples": 32
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 10983184,
+        "p50_ns": 5205531,
+        "p95_ns": 9621857,
+        "p99_ns": 10983184,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.204731715,
+      "workers": 2
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 7913368,
+        "p50_ns": 2653763,
+        "p95_ns": 4438188,
+        "p99_ns": 7913368,
+        "samples": 64
+      },
+      "compressed_rows": 32,
+      "export": {
+        "max_ns": 4264016,
+        "p50_ns": 1289694,
+        "p95_ns": 2494768,
+        "p99_ns": 4264016,
+        "samples": 64
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 1680586,
+        "p50_ns": 120864,
+        "p95_ns": 787795,
+        "p99_ns": 1478841,
+        "samples": 161
+      },
+      "physical_value_bytes": 16096,
+      "replay": {
+        "max_ns": 16979793,
+        "p50_ns": 6165854,
+        "p95_ns": 10341490,
+        "p99_ns": 16979793,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.289706213,
+      "workers": 4
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 6974749,
+        "p50_ns": 2460399,
+        "p95_ns": 4305478,
+        "p99_ns": 6974749,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 113515,
+        "p50_ns": 73256,
+        "p95_ns": 87099,
+        "p99_ns": 113515,
+        "samples": 64
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 12166864,
+        "p50_ns": 5057238,
+        "p95_ns": 9115247,
+        "p99_ns": 12166864,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.262411818,
+      "workers": 4
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 6467195,
+        "p50_ns": 2814620,
+        "p95_ns": 4195086,
+        "p99_ns": 6467195,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 107032,
+        "p50_ns": 75900,
+        "p95_ns": 101403,
+        "p99_ns": 107032,
+        "samples": 64
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 11671135,
+        "p50_ns": 5167061,
+        "p95_ns": 8528474,
+        "p99_ns": 11671135,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.218964463,
+      "workers": 4
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 9922945,
+        "p50_ns": 3388914,
+        "p95_ns": 5136802,
+        "p99_ns": 6247507,
+        "samples": 128
+      },
+      "compressed_rows": 64,
+      "export": {
+        "max_ns": 15297934,
+        "p50_ns": 3502760,
+        "p95_ns": 7836188,
+        "p99_ns": 13619566,
+        "samples": 128
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 8833166,
+        "p50_ns": 240995,
+        "p95_ns": 1586572,
+        "p99_ns": 4816434,
+        "samples": 1430
+      },
+      "physical_value_bytes": 32192,
+      "replay": {
+        "max_ns": 34083658,
+        "p50_ns": 10923245,
+        "p95_ns": 18883803,
+        "p99_ns": 28432975,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.440835,
+      "workers": 8
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 16243727,
+        "p50_ns": 3510561,
+        "p95_ns": 4633837,
+        "p99_ns": 7269824,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 203010,
+        "p50_ns": 80630,
+        "p95_ns": 126583,
+        "p99_ns": 194221,
+        "samples": 128
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 21217892,
+        "p50_ns": 8069588,
+        "p95_ns": 9841016,
+        "p99_ns": 17226731,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.289111172,
+      "workers": 8
+    },
+    {
+      "backend": "memory",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 16890367,
+        "p50_ns": 3441925,
+        "p95_ns": 7309262,
+        "p99_ns": 16690244,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 259342,
+        "p50_ns": 83817,
+        "p95_ns": 150075,
+        "p99_ns": 258250,
+        "samples": 128
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 22160329,
+        "p50_ns": 7964018,
+        "p95_ns": 19324124,
+        "p99_ns": 20973666,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.32325464,
+      "workers": 8
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 12155322,
+        "p50_ns": 7136506,
+        "p95_ns": 12155322,
+        "p99_ns": 12155322,
+        "samples": 16
+      },
+      "compressed_rows": 8,
+      "export": {
+        "max_ns": 2641920,
+        "p50_ns": 1083655,
+        "p95_ns": 2641920,
+        "p99_ns": 2641920,
+        "samples": 16
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4024,
+      "replay": {
+        "max_ns": 13535457,
+        "p50_ns": 6865252,
+        "p95_ns": 13535457,
+        "p99_ns": 13535457,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.348385156,
+      "workers": 1
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 11555286,
+        "p50_ns": 9533535,
+        "p95_ns": 11555286,
+        "p99_ns": 11555286,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1261071,
+        "p50_ns": 683144,
+        "p95_ns": 1261071,
+        "p99_ns": 1261071,
+        "samples": 16
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 10790207,
+        "p50_ns": 9937672,
+        "p95_ns": 10790207,
+        "p99_ns": 10790207,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.375078327,
+      "workers": 1
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 526072,
+      "checkpoint": {
+        "max_ns": 10168525,
+        "p50_ns": 9460402,
+        "p95_ns": 10168525,
+        "p99_ns": 10168525,
+        "samples": 16
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1044571,
+        "p50_ns": 667976,
+        "p95_ns": 1044571,
+        "p99_ns": 1044571,
+        "samples": 16
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 526072,
+      "replay": {
+        "max_ns": 14001124,
+        "p50_ns": 6467482,
+        "p95_ns": 14001124,
+        "p99_ns": 14001124,
+        "samples": 16
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.361528629,
+      "workers": 1
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 12925454,
+        "p50_ns": 8145701,
+        "p95_ns": 11561522,
+        "p99_ns": 12925454,
+        "samples": 32
+      },
+      "compressed_rows": 16,
+      "export": {
+        "max_ns": 3451234,
+        "p50_ns": 1074663,
+        "p95_ns": 2165762,
+        "p99_ns": 3451234,
+        "samples": 32
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 8048,
+      "replay": {
+        "max_ns": 16151764,
+        "p50_ns": 6872058,
+        "p95_ns": 14013954,
+        "p99_ns": 16151764,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.370372107,
+      "workers": 2
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 14853806,
+        "p50_ns": 10479546,
+        "p95_ns": 13727318,
+        "p99_ns": 14853806,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1358109,
+        "p50_ns": 654693,
+        "p95_ns": 1351838,
+        "p99_ns": 1358109,
+        "samples": 32
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 13706677,
+        "p50_ns": 7970134,
+        "p95_ns": 13543119,
+        "p99_ns": 13706677,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.38651975,
+      "workers": 2
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 1052144,
+      "checkpoint": {
+        "max_ns": 14437457,
+        "p50_ns": 10039425,
+        "p95_ns": 13741315,
+        "p99_ns": 14437457,
+        "samples": 32
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1449414,
+        "p50_ns": 625945,
+        "p95_ns": 1321961,
+        "p99_ns": 1449414,
+        "samples": 32
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 1052144,
+      "replay": {
+        "max_ns": 10942785,
+        "p50_ns": 6399336,
+        "p95_ns": 10205725,
+        "p99_ns": 10942785,
+        "samples": 32
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.384028866,
+      "workers": 2
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 18164486,
+        "p50_ns": 10978738,
+        "p95_ns": 15226211,
+        "p99_ns": 18164486,
+        "samples": 64
+      },
+      "compressed_rows": 32,
+      "export": {
+        "max_ns": 2949901,
+        "p50_ns": 1129603,
+        "p95_ns": 2191244,
+        "p99_ns": 2949901,
+        "samples": 64
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 2537844,
+        "p50_ns": 130169,
+        "p95_ns": 536635,
+        "p99_ns": 2537844,
+        "samples": 72
+      },
+      "physical_value_bytes": 16096,
+      "replay": {
+        "max_ns": 14862386,
+        "p50_ns": 8649432,
+        "p95_ns": 12395506,
+        "p99_ns": 14862386,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.449240294,
+      "workers": 4
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 25052907,
+        "p50_ns": 14126988,
+        "p95_ns": 20635815,
+        "p99_ns": 25052907,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 2275575,
+        "p50_ns": 669042,
+        "p95_ns": 1339794,
+        "p99_ns": 2275575,
+        "samples": 64
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 20088926,
+        "p50_ns": 8184426,
+        "p95_ns": 15008879,
+        "p99_ns": 20088926,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.500044402,
+      "workers": 4
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 2104288,
+      "checkpoint": {
+        "max_ns": 22364550,
+        "p50_ns": 12351902,
+        "p95_ns": 18401116,
+        "p99_ns": 22364550,
+        "samples": 64
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1345149,
+        "p50_ns": 621809,
+        "p95_ns": 1338289,
+        "p99_ns": 1345149,
+        "samples": 64
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 2104288,
+      "replay": {
+        "max_ns": 12616885,
+        "p50_ns": 7974112,
+        "p95_ns": 12173693,
+        "p99_ns": 12616885,
+        "samples": 64
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.43032054,
+      "workers": 4
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 27329346,
+        "p50_ns": 16398062,
+        "p95_ns": 23011757,
+        "p99_ns": 26524839,
+        "samples": 128
+      },
+      "compressed_rows": 64,
+      "export": {
+        "max_ns": 8177035,
+        "p50_ns": 1974523,
+        "p95_ns": 3635321,
+        "p99_ns": 7794032,
+        "samples": 128
+      },
+      "mode": "compressed",
+      "permit_wait": {
+        "max_ns": 6353076,
+        "p50_ns": 190347,
+        "p95_ns": 2233340,
+        "p99_ns": 4599507,
+        "samples": 528
+      },
+      "physical_value_bytes": 32192,
+      "replay": {
+        "max_ns": 25275156,
+        "p50_ns": 11959758,
+        "p95_ns": 18292297,
+        "p99_ns": 22489219,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.643852508,
+      "workers": 8
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 36797639,
+        "p50_ns": 18415164,
+        "p95_ns": 26933643,
+        "p99_ns": 35655382,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1531110,
+        "p50_ns": 794658,
+        "p95_ns": 1368540,
+        "p99_ns": 1461564,
+        "samples": 128
+      },
+      "mode": "legacy-unwrapped",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 21245587,
+        "p50_ns": 10947842,
+        "p95_ns": 16657833,
+        "p99_ns": 20509035,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.624862455,
+      "workers": 8
+    },
+    {
+      "backend": "lmdb",
+      "canonical_value_bytes": 4208576,
+      "checkpoint": {
+        "max_ns": 24524949,
+        "p50_ns": 17309939,
+        "p95_ns": 21972793,
+        "p99_ns": 24374538,
+        "samples": 128
+      },
+      "compressed_rows": 0,
+      "export": {
+        "max_ns": 1670155,
+        "p50_ns": 694917,
+        "p95_ns": 1384045,
+        "p99_ns": 1474038,
+        "samples": 128
+      },
+      "mode": "disabled",
+      "permit_wait": {
+        "max_ns": 0,
+        "p50_ns": 0,
+        "p95_ns": 0,
+        "p99_ns": 0,
+        "samples": 0
+      },
+      "physical_value_bytes": 4208576,
+      "replay": {
+        "max_ns": 20994396,
+        "p50_ns": 10608448,
+        "p95_ns": 16218856,
+        "p99_ns": 19367665,
+        "samples": 128
+      },
+      "root": "761451089f71394ee1109c845a2db1a39c303ef579d0c316b1515d3e910a4255",
+      "round": 2,
+      "wall_seconds": 0.597828505,
+      "workers": 8
+    }
+  ],
+  "schema": "cold-store-workloads/v1",
+  "warmup": 2
+}

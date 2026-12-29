@@ -88,6 +88,8 @@ From FinalizedFloor Require Import MainTheorem.
 From FinalizedFloor Require Import GuardBridge.
 From FinalizedFloor Require Import CliqueOracle.
 From FinalizedFloor Require Import SettledEffectProbe.
+From FinalizedFloor Require Import Merge.
+Print Assumptions parent_state_key_sound.
 Print Assumptions finalized_floor_merge_correct.
 Print Assumptions finalized_floor_selection_correct.
 Print Assumptions finalized_floor_arithmetic_correct.
@@ -116,6 +118,7 @@ EOF
     if [[ "$n_closed" == "$n_expected" ]]; then
       pass "all $n_expected headline results axiom-free:"
       printf '         - %s\n' \
+        "parent_state_key_sound" \
         "6 capstones: merge, selection, arithmetic, phase7, A9 ftexact, G2 ftprovenance (θ_ppm on-chain provenance + widened [-den,den] overflow envelope)" \
         "guard⇒AdjDC bridge: guard_constant_committee_transparent, upgo_finalized, chain_adj_AdjDC" \
         "C1/C5 sweep: finalized_floor_thetaexact_advance_correct, Finalized_ft_refines_Finalized, snap_extends_snap_advances" \
@@ -175,6 +178,18 @@ if [[ -f "$TLC_JAR" ]] || command -v tlc >/dev/null 2>&1; then
     else
       fail "TLA+ scan bug failed for the wrong reason (see /tmp/ff_tlc_scan_bug.log)"
     fi
+  fi
+  if tlc_run "$(tlc_metadir ff_cache)" "$TLA_DIR/MC_ParentStateCache.cfg" "$TLA_DIR/ParentStateCache.tla" >/tmp/ff_cache.log 2>&1; then
+    pass "TLA+ parent cache preserves the merge base"
+  else
+    fail "TLA+ parent cache check failed (see /tmp/ff_cache.log)"
+  fi
+  cache_rc=0
+  tlc_run "$(tlc_metadir ff_cache_pre)" "$TLA_DIR/MC_ParentStateCache_pre_fix.cfg" "$TLA_DIR/ParentStateCache.tla" >/tmp/ff_cache_pre.log 2>&1 || cache_rc=$?
+  if [[ $cache_rc -eq 12 ]] && grep -q "Inv_CacheMatchesFresh is violated" /tmp/ff_cache_pre.log; then
+    pass "TLA+ pre-fix parent cache reproduces a merge-base collision"
+  else
+    fail "Expected a merge-base collision (see /tmp/ff_cache_pre.log)"
   fi
 else
   skip "no TLC jar (\$TLC_JAR) or 'tlc' on PATH"

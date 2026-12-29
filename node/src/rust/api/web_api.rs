@@ -31,7 +31,7 @@ use utoipa::ToSchema;
 
 use crate::rust::api::serde_types::block_info::BlockInfoSerde;
 use crate::rust::api::serde_types::blocks_by_heights_response::BlocksByHeightsResponseSerde;
-use crate::rust::api::serde_types::deploy_info::TransferInfoSerde;
+use crate::rust::api::serde_types::deploy_info::{DeployInfoSerde, TransferInfoSerde};
 use crate::rust::api::serde_types::light_block_info::LightBlockInfoSerde;
 use crate::rust::web::block_info_enricher::extract_transfers_from_report;
 use crate::rust::web::version_info::get_version_info_str;
@@ -439,6 +439,49 @@ impl WebApiImpl {
         }
     }
 
+    async fn validator_bonds(
+        &self,
+        block_hash: Option<String>,
+    ) -> Result<(
+        HashMap<String, TokenAmount>,
+        HashMap<String, TokenAmount>,
+        LightBlockInfo,
+    )> {
+        let term = r#"new return, rl(`rho:registry:lookup`), poSCh, ownCh, effectiveCh in {
+  rl!(`rho:system:pos`, *poSCh) |
+  for(@(_, PoS) <- poSCh) {
+    @PoS!("getBonds", *ownCh) |
+    @PoS!("getEffectiveBonds", *effectiveCh) |
+    for(@own <- ownCh & @effective <- effectiveCh) {
+      return!((own, effective))
+    }
+  }
+}"#;
+        let (pars, block, _) = BlockAPI::exploratory_deploy(
+            &self.engine_cell,
+            term.to_string(),
+            block_hash,
+            false,
+            self.dev_mode,
+            None,
+            Vec::new(),
+        )
+        .await?;
+        let Some(RhoExpr::ExprTuple { data }) =
+            pars.into_iter().next().and_then(expr_from_par_proto)
+        else {
+            return Err(eyre!("Expected validator bond maps from PoS"));
+        };
+        let [own, effective] = data.as_slice() else {
+            return Err(eyre!("Expected self and effective bond maps from PoS"));
+        };
+        Ok((
+            parse_amount_map("getBonds", own)?,
+            parse_amount_map("getEffectiveBonds", effective)?,
+            block,
+        ))
+    }
+
     async fn get_pos_value(&self, method: &str, resolved_hash: &str) -> Result<RhoExpr> {
         let term = format!(
             r#"new return, rl(`rho:registry:lookup`), poSCh in {{
@@ -515,6 +558,14 @@ impl WebApiImpl {
                 return;
             }
         };
+        self.enrich_deploys(deploys, block_hash_bytes).await;
+    }
+
+    async fn enrich_deploys(
+        &self,
+        deploys: &mut [DeployInfoSerde],
+        block_hash_bytes: prost::bytes::Bytes,
+    ) {
         // Serves the cached report when there is one and replays only when the
         // reporter is idle: block_report_if_idle refuses rather than queues, so
         // a read arriving during catch-up returns without waiting instead of
@@ -791,10 +842,10 @@ impl WebApi for WebApiImpl {
         let max_attempts = find_deploy_max_attempts();
 
         // Retry loop: deploy may not be visible in DAG immediately after submission
-        let light_block: LightBlockInfo = {
+        let lookup = {
             let mut attempt: u16 = 1;
             loop {
-                match BlockAPI::find_deploy(&self.engine_cell, &deploy_id_bytes).await {
+                match BlockAPI::find_deploy_details(&self.engine_cell, &deploy_id_bytes).await {
                     Ok(block) => break block,
                     Err(err) => {
                         let not_found = err.downcast_ref::<DeployNotFoundError>().is_some();
@@ -816,95 +867,42 @@ impl WebApi for WebApiImpl {
                 }
             }
         };
-        let known_block_hash = hex::decode(&light_block.block_hash)
-            .map(prost::bytes::Bytes::from)
-            .map_err(|e| eyre!("Invalid block hash returned by findDeploy: {}", e))?;
-        let light_block = LightBlockInfoSerde::from(light_block);
 
-        // Always fetch full block to get deploy execution details
-        let block_info = self
-            .get_block(light_block.block_hash.clone(), ViewMode::Full)
-            .await?;
-
-        let deploys = block_info
-            .deploys
-            .ok_or_else(|| eyre!("Block {} returned without deploys", light_block.block_hash))?;
-
-        let deploy = deploys
-            .into_iter()
-            .find(|d| d.sig == deploy_id)
-            .ok_or_else(|| {
-                eyre!(
-                    "Deploy {} found in block {} but not in deploy list",
-                    deploy_id,
-                    light_block.block_hash
-                )
-            })?;
-
-        let is_full = view == ViewMode::Full;
-        let finalization = BlockAPI::deploy_finalization_status_with_known_block(
-            &self.engine_cell,
-            &deploy_id_bytes,
-            Some(&known_block_hash),
-        )
-        .await?;
-
-        Ok(DeployResponse {
+        let mut response = DeployResponse {
             deploy_id,
-            block_hash: light_block.block_hash,
-            block_number: light_block.block_number,
-            timestamp: light_block.timestamp,
-            cost: deploy.cost,
-            errored: deploy.errored,
-            is_finalized: light_block.is_finalized,
-            finalization_state: deploy_state_json_label(finalization.state).to_string(),
-            rejection_count: finalization.rejection_count,
-            deployer: if is_full {
-                Some(deploy.deployer.clone())
-            } else {
-                None
-            },
-            term: if is_full {
-                Some(deploy.term.clone())
-            } else {
-                None
-            },
-            system_deploy_error: if is_full {
-                Some(deploy.system_deploy_error.clone())
-            } else {
-                None
-            },
-            phlo_price: if is_full {
-                Some(deploy.phlo_price)
-            } else {
-                None
-            },
-            phlo_limit: if is_full {
-                Some(deploy.phlo_limit)
-            } else {
-                None
-            },
-            sig_algorithm: if is_full {
-                Some(deploy.sig_algorithm.clone())
-            } else {
-                None
-            },
-            valid_after_block_number: if is_full {
-                Some(deploy.valid_after_block_number)
-            } else {
-                None
-            },
-            transfers: if is_full {
-                deploy.transfers.clone()
-            } else {
-                None
-            },
-            parameters: if is_full {
-                deploy.parameters
-            } else {
-                Vec::new()
-            },
-        })
+            block_hash: hex::encode(&lookup.block_hash),
+            block_number: lookup.block_number,
+            timestamp: lookup.timestamp,
+            cost: lookup.deploy.cost.cost,
+            errored: lookup.deploy.is_failed,
+            is_finalized: lookup.is_finalized,
+            finalization_state: deploy_state_json_label(lookup.finalization_state).to_string(),
+            rejection_count: lookup.rejection_count,
+            deployer: None,
+            term: None,
+            system_deploy_error: None,
+            phlo_price: None,
+            phlo_limit: None,
+            sig_algorithm: None,
+            valid_after_block_number: None,
+            transfers: None,
+            parameters: Vec::new(),
+        };
+        if view == ViewMode::Full {
+            let mut deploy = DeployInfoSerde::try_from(lookup.deploy.to_deploy_info())?;
+            self.enrich_deploys(std::slice::from_mut(&mut deploy), lookup.block_hash)
+                .await;
+            response.deployer = Some(deploy.deployer);
+            response.term = Some(deploy.term);
+            response.system_deploy_error = Some(deploy.system_deploy_error);
+            response.phlo_price = Some(deploy.phlo_price);
+            response.phlo_limit = Some(deploy.phlo_limit);
+            response.sig_algorithm = Some(deploy.sig_algorithm);
+            response.valid_after_block_number = Some(deploy.valid_after_block_number);
+            response.transfers = deploy.transfers;
+            response.parameters = deploy.parameters;
+        }
+        Ok(response)
     }
 
     async fn exploratory_deploy(
@@ -1056,12 +1054,10 @@ impl WebApi for WebApiImpl {
     ) -> Result<BalanceResponse> {
         let (term, parameters) = balance_query_term(self.wallet_path, &address)?;
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1074,8 +1070,8 @@ impl WebApi for WebApiImpl {
         Ok(BalanceResponse {
             address,
             balance,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1091,12 +1087,10 @@ impl WebApi for WebApiImpl {
             value: RholangValue::Uri(uri.clone()),
         }];
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1109,17 +1103,13 @@ impl WebApi for WebApiImpl {
         Ok(RegistryResponse {
             uri,
             data,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
     async fn get_validators(&self, block_hash: Option<String>) -> Result<ValidatorsResponse> {
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-        let self_bonds = self.get_pos_amount_map("getBonds", &resolved_hash).await?;
-        let effective_bonds = self
-            .get_pos_amount_map("getEffectiveBonds", &resolved_hash)
-            .await?;
+        let (self_bonds, effective_bonds, block) = self.validator_bonds(block_hash).await?;
 
         let mut validators = Vec::new();
         for (public_key, effective_stake) in effective_bonds {
@@ -1148,8 +1138,8 @@ impl WebApi for WebApiImpl {
             total_stake,
             total_self_stake,
             total_delegated_stake,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1232,8 +1222,6 @@ impl WebApi for WebApiImpl {
         block_hash: Option<String>,
         deployer: Option<String>,
     ) -> Result<EstimateCostResponse> {
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
         let deployer_pk = deployer
             .map(|hex_str| {
                 validate_and_decode_pubkey(&hex_str).map(|bytes| PublicKey::from_bytes(&bytes))
@@ -1246,10 +1234,10 @@ impl WebApi for WebApiImpl {
             DeployerIdentity::Ephemeral
         };
 
-        let (_pars, _block, cost) = BlockAPI::exploratory_deploy(
+        let (_pars, block, cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             deployer_pk,
@@ -1260,8 +1248,8 @@ impl WebApi for WebApiImpl {
         Ok(EstimateCostResponse {
             cost: cost.cost,
             charges: cost.charges,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
             deployer_identity,
         })
     }
@@ -1275,12 +1263,10 @@ impl WebApi for WebApiImpl {
 }"#
         .to_string();
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-
-        let (pars, _block, _cost) = BlockAPI::exploratory_deploy(
+        let (pars, block, _cost) = BlockAPI::exploratory_deploy(
             &self.engine_cell,
             term,
-            Some(resolved_hash.clone()),
+            block_hash,
             false,
             self.dev_mode,
             None,
@@ -1296,8 +1282,8 @@ impl WebApi for WebApiImpl {
 
         Ok(EpochRewardsResponse {
             rewards,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 
@@ -1308,11 +1294,7 @@ impl WebApi for WebApiImpl {
     ) -> Result<ValidatorStatusResponse> {
         let _ = validate_and_decode_pubkey(&pubkey)?;
 
-        let (resolved_hash, block_number) = self.resolve_block(block_hash).await?;
-        let self_bonds = self.get_pos_amount_map("getBonds", &resolved_hash).await?;
-        let effective_bonds = self
-            .get_pos_amount_map("getEffectiveBonds", &resolved_hash)
-            .await?;
+        let (self_bonds, effective_bonds, block) = self.validator_bonds(block_hash).await?;
         let self_stake = self_bonds.get(&pubkey).cloned();
         let effective_stake = effective_bonds.get(&pubkey).cloned();
         let is_bonded = self_stake.as_ref().is_some_and(|stake| !stake.is_zero());
@@ -1329,8 +1311,8 @@ impl WebApi for WebApiImpl {
             stake: effective_stake,
             self_stake,
             delegated_stake,
-            block_number,
-            block_hash: resolved_hash,
+            block_number: block.block_number,
+            block_hash: block.block_hash,
         })
     }
 

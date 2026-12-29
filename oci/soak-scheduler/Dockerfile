@@ -4,7 +4,7 @@ RUN dnf install -y bash curl jq openssl tzdata \
     && dnf clean all
 COPY --from=fnproject/hotwrap@sha256:bf6303d7d216581c0e760f33dd74c3cdea83edad69f3d9614b7f573ba62c22b4 /hotwrap /hotwrap
 WORKDIR /function
-COPY --chown=oracle:oracle handler.sh ./
+COPY --chown=oracle:oracle handler.sh github-app.sh ./
 RUN chmod 755 /function/handler.sh /hotwrap
 USER oracle
 CMD ["/function/handler.sh"]

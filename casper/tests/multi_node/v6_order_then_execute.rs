@@ -1,15 +1,18 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use casper::rust::api::block_api::BlockAPI;
 use casper::rust::api::deploy_finalization_status::DeployFinalizationState;
+use casper::rust::casper::MultiParentCasper;
 use casper::rust::util::construct_deploy;
+use casper::rust::util::rspace_history_gc::prune_history_once;
 use casper::rust::v6::receipt::OfferedStatus;
 use casper::rust::v6::record::ExecutionRecord;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::DeployData;
 
-use crate::helper::test_node::TestNode;
+use crate::helper::test_node::{ShardOverrides, TestNode, V6TestConfig};
 use crate::helper::v6_network::{
     broadcast, cited_records, engine, propose, propose_and_broadcast, tick_until_idle,
     wait_for_finality, wait_for_order, wake_until,
@@ -339,6 +342,125 @@ async fn a_deploy_above_the_block_demand_cap_is_refused_at_admission() {
     ));
 }
 
+#[tokio::test]
+async fn a_deploy_that_cannot_pay_for_parsing_its_term_is_refused_at_admission() {
+    use casper::rust::casper::{Casper, DeployError};
+    use casper::rust::v6::resource_policy::DEFAULT_DEMAND_CAP;
+    use rspace_plus_plus::rspace::history::Either;
+
+    let genesis = genesis().await;
+    let deploys = Deploys::new(&genesis);
+    let node = TestNode::create_v6_network_with_block_deploys(genesis, 1, 1)
+        .await
+        .unwrap()
+        .remove(0);
+
+    let offer = |offset: i64, term: String, phlo_limit: i64| {
+        construct_deploy::source_deploy(
+            term,
+            deploys.now + offset,
+            Some(phlo_limit),
+            None,
+            None,
+            None,
+            Some(deploys.shard_id.clone()),
+        )
+        .unwrap()
+    };
+    let padded = |len: usize| {
+        let term = format!("Nil // {}", "x".repeat(len - 7));
+        assert_eq!(term.len(), len);
+        term
+    };
+    let refusal = |result: Either<DeployError, _>| match result {
+        Either::Left(DeployError::ParsingError(reason)) => reason,
+        other => panic!("expected a parsing-cost refusal, got {:?}", other),
+    };
+
+    let reason = refusal(
+        node.casper
+            .deploy(offer(1, padded(2_000), 1_999), None)
+            .unwrap(),
+    );
+    assert!(
+        reason.starts_with("phlo_limit_below_parsing_cost:"),
+        "{reason}"
+    );
+
+    let over_cap = DEFAULT_DEMAND_CAP as usize + 1;
+    let reason = refusal(
+        node.casper
+            .deploy(offer(2, padded(over_cap), DEFAULT_DEMAND_CAP), None)
+            .unwrap(),
+    );
+    assert!(reason.contains("split it"), "{reason}");
+
+    let at_cap = padded(DEFAULT_DEMAND_CAP as usize);
+    let reason = refusal(
+        node.casper
+            .deploy(offer(4, at_cap.clone(), DEFAULT_DEMAND_CAP - 1), None)
+            .unwrap(),
+    );
+    assert!(reason.contains("leaves no phlo for execution"), "{reason}");
+    assert!(matches!(
+        node.casper
+            .deploy(offer(5, at_cap, DEFAULT_DEMAND_CAP), None)
+            .unwrap(),
+        Either::Right(_)
+    ));
+
+    assert!(matches!(
+        node.casper
+            .deploy(offer(3, padded(2_000), 100_000), None)
+            .unwrap(),
+        Either::Right(_)
+    ));
+}
+
+#[tokio::test]
+async fn a_known_deploy_that_cannot_pay_for_parsing_keeps_its_duplicate_and_eviction_answers() {
+    use block_storage::rust::deploy::key_value_deploy_storage::MempoolEviction;
+    use casper::rust::casper::{Casper, DeployError, MultiParentCasper};
+    use rspace_plus_plus::rspace::history::Either;
+
+    let genesis = genesis().await;
+    let deploys = Deploys::new(&genesis);
+    let node = TestNode::create_v6_network_with_block_deploys(genesis, 1, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    let term = "Nil // accepted before the parsing-cost check".to_string();
+    let phlo_limit = term.len() as i64 - 1;
+    let known = construct_deploy::source_deploy(
+        term,
+        deploys.now + 1,
+        Some(phlo_limit),
+        None,
+        None,
+        None,
+        Some(deploys.shard_id.clone()),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        node.casper.deploy(known.clone(), None).unwrap(),
+        Either::Left(DeployError::ParsingError(_))
+    ));
+    node.deploy_storage.add(vec![known.clone()]).unwrap();
+    assert!(matches!(
+        node.casper.deploy(known.clone(), None).unwrap(),
+        Either::Left(DeployError::DuplicateDeploy(id)) if id == known.sig.to_vec()
+    ));
+    assert_eq!(
+        node.casper.evict_pending_deploy(&known.sig, None).unwrap(),
+        MempoolEviction::Removed
+    );
+    assert!(matches!(
+        node.casper.deploy(known, None).unwrap(),
+        Either::Left(DeployError::Evicted)
+    ));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_lfb_follows_the_attested_canonical_roots_below_the_order_floor() {
     let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;
@@ -368,6 +490,106 @@ async fn the_lfb_follows_the_attested_canonical_roots_below_the_order_floor() {
         );
         node.block_dag_storage.check_floor_order().unwrap();
     }
+}
+
+#[tokio::test]
+async fn an_unreadable_ancestor_refuses_the_state_floor_and_the_order_still_advances() {
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+    use crate::helper::test_node::{ShardOverrides, V6TestConfig};
+
+    let genesis = crate::helper::v6_network::v6_genesis_with(Some(3)).await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        v6: Some(V6TestConfig::default()),
+        finalization_rate: Some(0),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let height = |node: &TestNode, hash: &BlockHash| {
+        node.block_dag_storage
+            .get_representation()
+            .unwrap()
+            .block_number(hash)
+            .unwrap()
+            .expect("a block in the DAG")
+    };
+
+    let mut state = None;
+    for round in 0..60 {
+        let extra = vec![deploys.deploy(&format!(r#"@"held"!({})"#, round), round % 2)];
+        propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        for node in &nodes[1..] {
+            node.casper.finalize().await.expect("finalizer cycle");
+        }
+        wake_until(&nodes, 5, |_| false).await;
+        let order = nodes[0].block_dag_storage.order_floor().unwrap();
+        let peer_order = nodes[1].block_dag_storage.order_floor().unwrap();
+        let lfb = nodes[0]
+            .block_dag_storage
+            .get_representation()
+            .unwrap()
+            .last_finalized_block();
+        if let Some(candidate) = engine(&nodes[0]).state_floor().await.unwrap() {
+            if height(&nodes[0], &candidate) >= height(&nodes[0], &lfb) + 2
+                && height(&nodes[1], &peer_order) > height(&nodes[0], &order)
+            {
+                state = Some(candidate);
+                break;
+            }
+        }
+        nodes[0].casper.finalize().await.expect("finalizer cycle");
+    }
+    let state = state.expect("node 0 never had a state floor candidate two blocks above its LFB");
+
+    let node = &nodes[0];
+    let dag = node.block_dag_storage.get_representation().unwrap();
+    let lfb_before = dag.last_finalized_block();
+    let order_before = node.block_dag_storage.order_floor().unwrap();
+    let ancestor = dag.lookup_unsafe(&state).unwrap().parents[0].clone();
+    assert!(
+        !dag.is_finalized(&ancestor).unwrap(),
+        "fixture: the candidate finalizes its main parent"
+    );
+    node.block_dag_storage
+        .remove_block_metadata_row_for_tests(&ancestor)
+        .expect("remove metadata row");
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    {
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        node.casper.finalize().await.expect("finalizer cycle");
+    }
+
+    let dag = node.block_dag_storage.get_representation().unwrap();
+    assert_eq!(
+        dag.last_finalized_block(),
+        lfb_before,
+        "the state floor stays put"
+    );
+    let order_after = node.block_dag_storage.order_floor().unwrap();
+    assert!(
+        height(node, &order_after) > height(node, &order_before),
+        "the order floor advances past the held candidate"
+    );
+    let mut state_changed = 0;
+    for (key, (_, _, value)) in snapshotter.snapshot().into_hashmap() {
+        let refusal = key.key().name()
+            == casper::rust::metrics_constants::COMMIT_LFB_REFUSALS_METRIC
+            && key
+                .key()
+                .labels()
+                .any(|label| label.key() == "kind" && label.value() == "state_changed");
+        if let (true, DebugValue::Counter(count)) = (refusal, value) {
+            state_changed += count;
+        }
+    }
+    assert!(
+        state_changed >= 1,
+        "the refusal is counted as state_changed"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -439,4 +661,342 @@ async fn protocol_7_exposes_attested_data_continuations_and_a_completed_verdict(
         .await
         .unwrap();
     assert_eq!(status.state, DeployFinalizationState::Finalized);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_gc_keeps_the_state_the_protocol_7_executor_runs_on() {
+    let genesis = genesis().await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        v6: Some(V6TestConfig {
+            start_engine: false,
+            ..V6TestConfig::default()
+        }),
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let mut blocks = Vec::new();
+    for round in 0..3 {
+        let extra = vec![deploys.deploy(&format!(r#"@"gc"!({})"#, round), round % 2)];
+        let block = propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        blocks.push(block.block_hash.clone());
+    }
+    let mut round = 0;
+    while !nodes
+        .iter()
+        .all(|node| engine(node).executed(&blocks[0]).is_some())
+    {
+        assert!(round < 60, "the engines never executed the first block");
+        let block = propose_and_broadcast(&mut nodes, round % 3, &[]).await;
+        blocks.push(block.block_hash.clone());
+        for node in &nodes {
+            tick_until_idle(node, 1_000).await;
+        }
+        round += 1;
+    }
+    let executed_before: Vec<usize> = nodes
+        .iter()
+        .map(|node| engine(node).canonical_len())
+        .collect();
+
+    for node in &nodes {
+        let dag = node.block_dag_storage.get_representation().unwrap();
+        let runtime_manager = Arc::new(node.runtime_manager.clone());
+        let mut conf = node.casper.casper_shard_conf().clone();
+        conf.enable_history_pruning = true;
+        conf.max_parent_depth = 0;
+        conf.mergeable_channels_gc_depth_buffer = 0;
+        for _ in 0..3 {
+            prune_history_once(&dag, &node.block_store, &runtime_manager, &conf)
+                .expect("a history GC pass");
+        }
+    }
+
+    let mut round = 0;
+    while nodes
+        .iter()
+        .zip(&executed_before)
+        .any(|(node, before)| engine(node).canonical_len() < before + 2)
+    {
+        assert!(
+            round < 60,
+            "the engines stopped executing after the history GC passes"
+        );
+        let extra = vec![deploys.deploy(&format!(r#"@"after-gc"!({})"#, round), round % 2)];
+        let block = propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        blocks.push(block.block_hash.clone());
+        for node in &nodes {
+            tick_until_idle(node, 1_000).await;
+        }
+        round += 1;
+    }
+    assert_roots_agree(&nodes, &blocks);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn history_gc_stops_when_a_root_of_the_executor_suffix_cannot_be_read() {
+    use casper::rust::v6::genesis_policy::read_genesis_policy;
+
+    let genesis = genesis().await;
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        v6: Some(V6TestConfig {
+            start_engine: false,
+            ..V6TestConfig::default()
+        }),
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let mut blocks = Vec::new();
+    let mut round = 0;
+    while engine(&nodes[0]).canonical_len() < 6 {
+        assert!(round < 60, "the engine never fixed enough blocks");
+        let extra = vec![deploys.deploy(&format!(r#"@"lost"!({})"#, round), round % 2)];
+        let block = propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        blocks.push(block);
+        for node in &nodes {
+            tick_until_idle(node, 1_000).await;
+        }
+        round += 1;
+    }
+
+    let node = &nodes[0];
+    let lfb = node.block_dag_storage.last_finalized_block().unwrap();
+    let lfb_number = node
+        .block_store
+        .get(&lfb)
+        .unwrap()
+        .unwrap()
+        .body
+        .state
+        .block_number;
+    let db = node.block_dag_storage.v6_executor_state();
+    let (lost, root, row) = blocks
+        .iter()
+        .rev()
+        .filter(|block| block.body.state.block_number > lfb_number)
+        .find_map(|block| {
+            let root = engine(node).executed(&block.block_hash)?;
+            let row = db.to_map().unwrap().into_iter().find(|(key, value)| {
+                key.ends_with(&block.block_hash) && value.as_slice() == root.as_ref()
+            })?;
+            db.delete(vec![row.0.clone()]).unwrap();
+            if engine(node).executed(&block.block_hash).is_some() {
+                db.put(vec![row]).unwrap();
+                return None;
+            }
+            Some((block.block_hash.clone(), root, row))
+        })
+        .expect("a fixed block between the LFB and the last canonical block");
+    assert!(engine(node).executed(&lost).is_none());
+
+    let dag = node.block_dag_storage.get_representation().unwrap();
+    let runtime_manager = Arc::new(node.runtime_manager.clone());
+    let mut conf = node.casper.casper_shard_conf().clone();
+    conf.enable_history_pruning = true;
+    conf.max_parent_depth = 0;
+    conf.mergeable_channels_gc_depth_buffer = 0;
+    for _ in 0..3 {
+        let error = prune_history_once(&dag, &node.block_store, &runtime_manager, &conf)
+            .expect_err("the pass stops when a live root is unknown");
+        assert!(error.to_string().contains("live executor roots"), "{error}");
+    }
+    assert!(
+        read_genesis_policy(&runtime_manager, &root).await.is_ok(),
+        "the root of the lost row is still readable"
+    );
+
+    let truncated = (row.0.clone(), row.1[..row.1.len() - 1].to_vec());
+    db.put(vec![truncated]).unwrap();
+    assert_eq!(
+        engine(node).executed(&lost).map(|root| root.len()),
+        Some(31)
+    );
+    for _ in 0..3 {
+        let error = prune_history_once(&dag, &node.block_store, &runtime_manager, &conf)
+            .expect_err("the pass stops when a live root is malformed");
+        assert!(error.to_string().contains("live executor roots"), "{error}");
+    }
+    assert!(
+        read_genesis_policy(&runtime_manager, &root).await.is_ok(),
+        "the root of the truncated row is still readable"
+    );
+
+    db.put(vec![row]).unwrap();
+    for _ in 0..3 {
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &conf)
+            .expect("a history GC pass");
+    }
+    assert!(read_genesis_policy(&runtime_manager, &root).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_protocol_7_node_restarts_after_history_gc_swept_its_stored_approved_state() {
+    use casper::rust::casper::hash_set_casper;
+    use casper::rust::estimator::Estimator;
+    use casper::rust::heartbeat_signal::new_heartbeat_signal_ref;
+    use casper::rust::v6::genesis_policy::read_genesis_policy;
+    use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
+    use shared::rust::shared::f1r3fly_events::F1r3flyEvents;
+
+    let custom = ShardResourcePolicy {
+        demand_cap: 2_000_000,
+        max_envelopes: 7,
+        ..ShardResourcePolicy::default()
+    };
+    custom.check().unwrap();
+    let mut parameters =
+        crate::util::genesis_builder::GenesisBuilder::build_genesis_parameters_with_defaults(
+            None,
+            Some(3),
+        );
+    parameters.2.version = PROTOCOL_V7;
+    let genesis = crate::util::genesis_builder::GenesisBuilder::new()
+        .with_policy(custom)
+        .build_genesis_in_own_scope(parameters)
+        .await
+        .expect("a protocol-7 genesis with a custom policy");
+    let approved = genesis.genesis_block.clone();
+    let mut deploys = Deploys::new(&genesis);
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 3, ShardOverrides {
+        v6: Some(V6TestConfig {
+            start_engine: false,
+            ..V6TestConfig::default()
+        }),
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let mut round = 0;
+    while engine(&nodes[0]).canonical_len() < 4
+        || nodes[0]
+            .block_store
+            .get(&nodes[0].block_dag_storage.last_finalized_block().unwrap())
+            .unwrap()
+            .unwrap()
+            .body
+            .state
+            .post_state_hash
+            == approved.body.state.post_state_hash
+    {
+        assert!(round < 60, "the finalized state never left genesis");
+        let extra = vec![deploys.deploy(&format!(r#"@"restart"!({})"#, round), round % 2)];
+        propose_and_broadcast(&mut nodes, round % 3, &extra).await;
+        for node in &nodes {
+            tick_until_idle(node, 1_000).await;
+        }
+        round += 1;
+    }
+
+    let node = &nodes[0];
+    let approved_state = &approved.body.state.post_state_hash;
+    let runtime_manager = Arc::new(node.runtime_manager.clone());
+    let shard_conf = node.casper.casper_shard_conf().clone();
+    let policy = read_genesis_policy(&runtime_manager, approved_state)
+        .await
+        .expect("the approved state answers before the GC runs");
+    let dag = node.block_dag_storage.get_representation().unwrap();
+    let mut gc_conf = shard_conf.clone();
+    gc_conf.enable_history_pruning = true;
+    gc_conf.max_parent_depth = 0;
+    gc_conf.mergeable_channels_gc_depth_buffer = 0;
+    for _ in 0..3 {
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &gc_conf)
+            .expect("a history GC pass");
+    }
+    assert!(
+        read_genesis_policy(&runtime_manager, approved_state)
+            .await
+            .is_err(),
+        "the GC swept the approved state"
+    );
+
+    let mut restart_conf = shard_conf.clone();
+    restart_conf.max_phlo_limit = 50_000_000;
+    restart_conf.max_user_deploys_per_block = 500;
+    let ingest = node.ingest.lock().await.handle();
+    let restarted = hash_set_casper(
+        ingest,
+        F1r3flyEvents::new(),
+        runtime_manager,
+        Estimator::apply(),
+        node.block_store.clone(),
+        node.block_dag_storage.clone(),
+        (*node.deploy_storage).clone(),
+        node.rejected_deploy_buffer.clone(),
+        None,
+        restart_conf,
+        approved,
+        new_heartbeat_signal_ref(),
+    )
+    .await
+    .expect("the node restarts from its stored approved block");
+    assert_eq!(policy, Some(custom), "the genesis holds the custom policy");
+    assert!(custom.demand_cap < ShardResourcePolicy::default().demand_cap);
+    assert_eq!(
+        restarted.casper_shard_conf().max_phlo_limit,
+        custom.demand_cap
+    );
+    assert_eq!(
+        restarted.casper_shard_conf().max_user_deploys_per_block,
+        custom.max_envelopes as u32
+    );
+    let resumed = restarted.v6.expect("the protocol 7 executor runs");
+    assert_eq!(resumed.canonical_len(), engine(node).canonical_len());
+}
+
+#[tokio::test]
+async fn the_genesis_cache_keeps_a_custom_policy_apart_from_the_default_one() {
+    use casper::rust::v6::genesis_policy::read_genesis_policy;
+    use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V7};
+
+    use crate::util::genesis_builder::GenesisBuilder;
+
+    let custom = ShardResourcePolicy {
+        demand_cap: 3_000_000,
+        max_envelopes: 9,
+        ..ShardResourcePolicy::default()
+    };
+    custom.check().unwrap();
+    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(2));
+    parameters.2.version = PROTOCOL_V7;
+    let default = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters.clone()))
+        .await
+        .expect("a protocol-7 genesis with the default policy");
+    let customized = GenesisBuilder::new()
+        .with_policy(custom)
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("a protocol-7 genesis with a custom policy");
+
+    for (genesis, expected) in [
+        (default, ShardResourcePolicy::default()),
+        (customized, custom),
+    ] {
+        let state = genesis.genesis_block.body.state.post_state_hash.clone();
+        let nodes = TestNode::create_network_with_overrides(genesis, 1, ShardOverrides {
+            v6: Some(V6TestConfig {
+                start_engine: false,
+                ..V6TestConfig::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            read_genesis_policy(&nodes[0].runtime_manager, &state)
+                .await
+                .expect("the genesis state answers"),
+            Some(expected)
+        );
+    }
 }
