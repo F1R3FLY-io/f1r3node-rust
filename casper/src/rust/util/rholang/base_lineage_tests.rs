@@ -3,20 +3,25 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem::size_of;
 use std::time::{Duration, Instant};
 
+use block_storage::rust::dag::ancestry::{DagAncestryStats, DagAncestryStore};
 use models::rust::block_hash::BlockHash;
 use prost::bytes::Bytes;
-use shared::rust::store::key_value_store::MissingBlockContext;
+use shared::rust::dag::observation_work::{NoopWork, WorkMeter};
+use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 
 use super::{
     base_lineage_walk, base_lineage_walk_measured, check_merge_floor_distance, BaseLineageDag,
-    BaseLineageStats, BASE_LINEAGE_PARENT_CACHE_SLOTS, MAX_FLOOR_DISTANCE_BLOCKS,
+    BASE_LINEAGE_PARENT_CACHE_SLOTS, MAX_FLOOR_DISTANCE_BLOCKS,
 };
 use crate::rust::errors::CasperError;
 
 fn block(id: u32) -> BlockHash { Bytes::copy_from_slice(&id.to_be_bytes()) }
 
-fn missing(hash: &BlockHash) -> CasperError {
-    CasperError::BlockNotHeld(hash.clone(), MissingBlockContext::new("base lineage test"))
+fn missing(hash: &BlockHash) -> KvStoreError {
+    KvStoreError::MissingBlock {
+        hash: hash.clone(),
+        context: MissingBlockContext::new("base lineage test"),
+    }
 }
 
 #[derive(Clone, Default)]
@@ -63,8 +68,8 @@ impl LineageDag {
     fn missing_reads(&self) -> Vec<BlockHash> { self.missing_reads.borrow().clone() }
 }
 
-impl BaseLineageDag for LineageDag {
-    fn block_number_unsafe(&self, hash: &BlockHash) -> Result<i64, CasperError> {
+impl DagAncestryStore for LineageDag {
+    fn block_number_unsafe(&self, hash: &BlockHash) -> Result<i64, KvStoreError> {
         self.number_reads.set(self.number_reads.get() + 1);
         match self.numbers.get(hash).copied() {
             Some(number) => Ok(number),
@@ -75,7 +80,12 @@ impl BaseLineageDag for LineageDag {
         }
     }
 
-    fn parents_unsafe(&self, hash: &BlockHash) -> Result<Vec<BlockHash>, CasperError> {
+    fn parents_metered<W: WorkMeter>(
+        &self,
+        meter: &W,
+        hash: &BlockHash,
+    ) -> Result<Vec<BlockHash>, KvStoreError> {
+        meter.lookup()?;
         self.parent_reads.set(self.parent_reads.get() + 1);
         match self.parents.get(hash) {
             Some(parents) => Ok(parents.clone()),
@@ -85,7 +95,9 @@ impl BaseLineageDag for LineageDag {
             }
         }
     }
+}
 
+impl BaseLineageDag for LineageDag {
     fn main_parent(&self, hash: &BlockHash) -> Result<Option<BlockHash>, CasperError> {
         Ok(self.main_parents.get(hash).cloned().flatten())
     }
@@ -120,7 +132,7 @@ fn oracle_is_dag_ancestor(
         }
         dag.oracle_parent_reads
             .set(dag.oracle_parent_reads.get() + 1);
-        let parents = dag.parents_unsafe(&current)?;
+        let parents = dag.parents_metered(&NoopWork, &current)?;
         for parent in parents {
             if visited.insert(parent.clone()) {
                 queue.push_back(parent.clone());
@@ -524,7 +536,7 @@ fn disjoint_dag(parent_count: usize, depth: usize) -> (LineageDag, Vec<BlockHash
     (dag, parents)
 }
 
-fn cache_bytes(stats: &BaseLineageStats) -> usize {
+fn cache_bytes(stats: &DagAncestryStats) -> usize {
     let hash_size = size_of::<BlockHash>();
     let vec_size = size_of::<Vec<BlockHash>>();
     let map_overhead = 24usize;

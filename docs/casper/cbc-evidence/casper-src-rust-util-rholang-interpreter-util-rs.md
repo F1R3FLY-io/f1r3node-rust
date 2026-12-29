@@ -203,7 +203,7 @@ Claim:
 {
   "artifact": {
     "path": "casper/src/rust/util/rholang/interpreter_util.rs",
-    "commit": "f4db081d08aac7313e90e3cbe7c9f83c71af3c10",
+    "commit": "dceea70845a58e82926833c295691eb7ce1288e8",
     "commit_is_base": true,
     "working_tree": true,
     "id": "casper-src-rust-util-rholang-interpreter-util-rs"
@@ -218,13 +218,13 @@ Claim:
     "detail": "The source manifest binds the formal evidence. The report capture area README records the verification results."
   },
   "waiver": null,
-  "verified_at": "2026-12-28T10:15:04Z",
+  "verified_at": "2026-12-29T07:44:56Z",
   "claim_id": "CLAIM-REPORT-CAPTURE-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "de7c82e9-12c3-4f73-b13a-b82872718f47",
+  "verification_id": "e41aebcf-3a81-4be3-a0b5-54c61b524b2f",
   "inputs": {
     "artifact": "casper/src/rust/util/rholang/interpreter_util.rs",
-    "source_sha256": "b4eb14caf06a0a5e25ce54b5e4501892171a985c355a65700bce9d4fd63e3558",
+    "source_sha256": "b2adb0c5cd224be2d9ff1f33d5b546db9c3d77b1e1dd414ee7b0640243554b1c",
     "claim": {
       "path": "docs/claims/report-capture-replay-equivalence.md",
       "sha256": "c1e3d43d5103a6288cc1400633fc3b30aaae9b61909274844cbcb4805d9425e0"

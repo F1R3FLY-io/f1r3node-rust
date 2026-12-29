@@ -1,10 +1,11 @@
 // See casper/src/main/scala/coop/rchain/casper/util/rholang/InterpreterUtil.scala
 
-use std::borrow::Cow;
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+#[cfg(test)]
+use block_storage::rust::dag::ancestry::DagAncestryStats;
+use block_storage::rust::dag::ancestry::{DagAncestry, DagAncestryStore};
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer;
 use block_storage::rust::key_value_block_store::{DeployIdentity, KeyValueBlockStore};
@@ -110,141 +111,25 @@ fn block_in_base_merge_scope(
     Ok(!dag.is_dag_ancestor(hash, base_hash)?)
 }
 
-trait BaseLineageDag {
-    fn block_number_unsafe(&self, hash: &BlockHash) -> Result<i64, CasperError>;
-    fn parents_unsafe(&self, hash: &BlockHash) -> Result<Vec<BlockHash>, CasperError>;
+trait BaseLineageDag: DagAncestryStore {
     fn main_parent(&self, hash: &BlockHash) -> Result<Option<BlockHash>, CasperError>;
 }
 
 impl BaseLineageDag for KeyValueDagRepresentation {
-    fn block_number_unsafe(&self, hash: &BlockHash) -> Result<i64, CasperError> {
-        KeyValueDagRepresentation::block_number_unsafe(self, hash).map_err(CasperError::from)
-    }
-
-    fn parents_unsafe(&self, hash: &BlockHash) -> Result<Vec<BlockHash>, CasperError> {
-        Ok(KeyValueDagRepresentation::lookup_unsafe(self, hash)
-            .map_err(CasperError::from)?
-            .parents)
-    }
-
     fn main_parent(&self, hash: &BlockHash) -> Result<Option<BlockHash>, CasperError> {
         KeyValueDagRepresentation::main_parent(self, hash).map_err(CasperError::from)
     }
 }
 
-#[cfg(test)]
-#[derive(Debug, Default, Clone, Copy)]
-struct BaseLineageStats {
-    visits: usize,
-    ancestor_checks: usize,
-    parent_cache_entries: usize,
-    parent_cache_edges: usize,
-    height_cache_entries: usize,
-}
-
 const BASE_LINEAGE_PARENT_CACHE_SLOTS: usize = 16_384;
 
-struct BaseLineageAncestry<'a, D: BaseLineageDag> {
-    dag: &'a D,
-    heights: HashMap<BlockHash, i64>,
-    parents: HashMap<BlockHash, Vec<BlockHash>>,
-    parent_cache_slots: usize,
-    #[cfg(test)]
-    stats: BaseLineageStats,
-}
-
-impl<'a, D: BaseLineageDag> BaseLineageAncestry<'a, D> {
-    fn new(dag: &'a D) -> Self {
-        Self {
-            dag,
-            heights: HashMap::new(),
-            parents: HashMap::new(),
-            parent_cache_slots: 0,
-            #[cfg(test)]
-            stats: BaseLineageStats::default(),
-        }
-    }
-
-    fn block_number(&mut self, hash: &BlockHash) -> Result<i64, CasperError> {
-        if let Some(number) = self.heights.get(hash) {
-            return Ok(*number);
-        }
-        let number = self.dag.block_number_unsafe(hash)?;
-        self.heights.insert(hash.clone(), number);
-        #[cfg(test)]
-        {
-            self.stats.height_cache_entries += 1;
-        }
-        Ok(number)
-    }
-
-    fn parents(&mut self, hash: &BlockHash) -> Result<Cow<'_, [BlockHash]>, CasperError> {
-        let dag = self.dag;
-        match self.parents.entry(hash.clone()) {
-            Entry::Occupied(entry) => Ok(Cow::Borrowed(entry.into_mut().as_slice())),
-            Entry::Vacant(entry) => {
-                let parents = dag.parents_unsafe(hash)?;
-                let slots = parents.capacity().saturating_add(1);
-                if slots > BASE_LINEAGE_PARENT_CACHE_SLOTS - self.parent_cache_slots {
-                    return Ok(Cow::Owned(parents));
-                }
-                self.parent_cache_slots += slots;
-                #[cfg(test)]
-                {
-                    self.stats.parent_cache_entries += 1;
-                    self.stats.parent_cache_edges += parents.capacity();
-                }
-                Ok(Cow::Borrowed(entry.insert(parents).as_slice()))
-            }
-        }
-    }
-
-    fn is_ancestor(
-        &mut self,
-        ancestor: &BlockHash,
-        descendant: &BlockHash,
-    ) -> Result<bool, CasperError> {
-        #[cfg(test)]
-        {
-            self.stats.ancestor_checks += 1;
-        }
-        if ancestor == descendant {
-            return Ok(true);
-        }
-        let stop_height = self.block_number(ancestor)?;
-        let mut visited: HashSet<BlockHash> = HashSet::new();
-        let mut queue: VecDeque<BlockHash> = VecDeque::new();
-        visited.insert(descendant.clone());
-        queue.push_back(descendant.clone());
-
-        while let Some(current) = queue.pop_front() {
-            #[cfg(test)]
-            {
-                self.stats.visits += 1;
-            }
-            if current == *ancestor {
-                return Ok(true);
-            }
-            if self.block_number(&current)? <= stop_height {
-                continue;
-            }
-            for parent in self.parents(&current)?.iter() {
-                if visited.insert(parent.clone()) {
-                    queue.push_back(parent.clone());
-                }
-            }
-        }
-        Ok(false)
-    }
-}
-
-fn base_lineage_walk_inner<'a, D: BaseLineageDag>(
+fn base_lineage_walk_inner<'a, D: BaseLineageDag, const MEASURE: bool>(
     dag: &'a D,
     scope_anchor_hash: &BlockHash,
     floor_block_number: i64,
     parent_hashes: &[BlockHash],
-) -> Result<(HashSet<BlockHash>, BaseLineageAncestry<'a, D>), CasperError> {
-    let mut ancestry = BaseLineageAncestry::new(dag);
+) -> Result<(HashSet<BlockHash>, DagAncestry<'a, D, MEASURE>), CasperError> {
+    let mut ancestry = DagAncestry::cached(dag, BASE_LINEAGE_PARENT_CACHE_SLOTS);
     let mut base_lineage_blocks: HashSet<BlockHash> = HashSet::new();
     let mut cursor = Some(scope_anchor_hash.clone());
     while let Some(hash) = cursor {
@@ -274,7 +159,13 @@ fn base_lineage_walk<D: BaseLineageDag>(
     floor_block_number: i64,
     parent_hashes: &[BlockHash],
 ) -> Result<HashSet<BlockHash>, CasperError> {
-    Ok(base_lineage_walk_inner(dag, scope_anchor_hash, floor_block_number, parent_hashes)?.0)
+    Ok(base_lineage_walk_inner::<_, false>(
+        dag,
+        scope_anchor_hash,
+        floor_block_number,
+        parent_hashes,
+    )?
+    .0)
 }
 
 #[cfg(test)]
@@ -283,10 +174,14 @@ fn base_lineage_walk_measured<D: BaseLineageDag>(
     scope_anchor_hash: &BlockHash,
     floor_block_number: i64,
     parent_hashes: &[BlockHash],
-) -> Result<(HashSet<BlockHash>, BaseLineageStats), CasperError> {
-    let (blocks, ancestry) =
-        base_lineage_walk_inner(dag, scope_anchor_hash, floor_block_number, parent_hashes)?;
-    Ok((blocks, ancestry.stats))
+) -> Result<(HashSet<BlockHash>, DagAncestryStats), CasperError> {
+    let (blocks, ancestry) = base_lineage_walk_inner::<_, true>(
+        dag,
+        scope_anchor_hash,
+        floor_block_number,
+        parent_hashes,
+    )?;
+    Ok((blocks, ancestry.stats()))
 }
 
 /// Per-sig canonical disposition facts over one operation's parent cone.
