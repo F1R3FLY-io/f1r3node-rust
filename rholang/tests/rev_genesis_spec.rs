@@ -7,7 +7,7 @@ use models::rust::normalizer_env::with_deployer_id;
 use rholang::rust::interpreter::accounting::costs::Cost;
 use rholang::rust::interpreter::accounting::rev_stack::genesis::genesis_supply;
 use rholang::rust::interpreter::accounting::rev_stack::{
-    HotStoreCells, RevAmount, RevStacks, WalletOwner,
+    wallet_channel, CellStore, HotStoreCells, RevAmount, RevStacks, WalletOwner,
 };
 use rholang::rust::interpreter::rho_runtime::{RhoRuntime, RhoRuntimeImpl};
 use rholang::rust::interpreter::rho_type::{
@@ -387,6 +387,56 @@ async fn the_amount_rules_install_once_and_only_before_the_first_mint() {
     assert!(!amounts(&runtime, &genesis, 256, "twice").await);
 }
 
+async fn credits(runtime: &RhoRuntimeImpl, signer: &Key, rules: &str, out: &str) -> bool {
+    let term = format!(r#"new g(`rho:rev:genesis`) in {{ g!("credits", {rules}, "{out}") }}"#);
+    assert!(eval_as(runtime, signer, &term).await.is_empty());
+    answer(runtime, out).await.0
+}
+
+#[tokio::test]
+async fn the_credit_rules_install_once_and_only_before_the_first_mint() {
+    let late = runtime().await;
+    let _genesis = late.enter_genesis_phase();
+    let (genesis, alice) = (key(), key());
+    let mint = genesis_call("mint", &[wallet_line(&alice, "1")], "first");
+    assert!(eval_as(&late, &genesis, &mint).await.is_empty());
+    assert!(answer(&late, "first").await.0);
+    assert!(!credits(&late, &genesis, r#""combined""#, "late").await);
+
+    let runtime = runtime().await;
+    let _genesis = runtime.enter_genesis_phase();
+    assert!(!credits(&runtime, &genesis, r#""separate""#, "other").await);
+    assert!(!credits(&runtime, &genesis, "1", "number").await);
+    assert!(credits(&runtime, &genesis, r#""combined""#, "once").await);
+    assert!(!credits(&runtime, &genesis, r#""combined""#, "twice").await);
+}
+
+#[tokio::test]
+async fn a_wallet_holds_one_cell_for_all_its_credits_only_under_the_combined_rules() {
+    for (combined, cells) in [(false, 3), (true, 1)] {
+        let runtime = runtime().await;
+        let _genesis = runtime.enter_genesis_phase();
+        let (genesis, alice) = (key(), key());
+        if combined {
+            assert!(credits(&runtime, &genesis, r#""combined""#, "rules").await);
+        }
+        let hot = std::sync::Arc::new(HotStoreCells(runtime.reducer.space.hot_store().unwrap()));
+        let stacks = RevStacks::new(hot.clone());
+        for amount in [5u64, 7, 11] {
+            stacks
+                .deposit(&alice.owner, RevAmount::from(amount))
+                .unwrap();
+        }
+        let channel = wallet_channel(&alice.owner);
+        assert_eq!(hot.get_data(&channel).len(), cells, "combined: {combined}");
+        assert_eq!(stacks.balance(&alice.owner).unwrap(), 23);
+        assert_eq!(
+            stacks.spend(&alice.owner, RevAmount::from(3u64)).unwrap(),
+            20
+        );
+    }
+}
+
 fn bond_of(runtime: &RhoRuntimeImpl, key: &Key) -> RevAmount {
     rholang::rust::interpreter::accounting::rev_stack::bond::bond_balance(
         std::sync::Arc::new(HotStoreCells(runtime.reducer.space.hot_store().unwrap())),
@@ -551,4 +601,48 @@ async fn genesis_refuses_negative_and_too_wide_amounts() {
     assert_eq!(stacks(&runtime).balance(&alice.owner).unwrap(), 0);
     assert_eq!(bond_of(&runtime, &v1), 0);
     assert_eq!(supply(&runtime), 0);
+}
+
+#[tokio::test]
+async fn a_balance_call_on_a_wallet_with_a_missing_leaf_stops_without_a_reply() {
+    let mut kvm = InMemoryStoreManager::new();
+    let store = kvm.r_space_stores().await.unwrap();
+    let cold = store.cold.clone();
+    let (mut runtime, _, _) = create_runtimes(store, false, &mut Vec::new()).await;
+    let alice = key();
+    let leaves_before: std::collections::HashSet<_> = cold.to_map().unwrap().into_keys().collect();
+    stacks(&runtime)
+        .deposit(&alice.owner, RevAmount::from(10u64))
+        .unwrap();
+    let funded = runtime.create_checkpoint().await.root;
+    let wallet_leaves: Vec<_> = cold
+        .to_map()
+        .unwrap()
+        .into_iter()
+        .filter(|(k, _)| !leaves_before.contains(k))
+        .collect();
+    assert_eq!(wallet_leaves.len(), 1);
+    let term = format!(
+        r#"new w(`rho:rev:wallet`) in {{ w!("balance", "{}", "out") }}"#,
+        alice.address
+    );
+
+    cold.delete(wallet_leaves.iter().map(|(k, _)| k.clone()).collect())
+        .unwrap();
+    runtime.reset(&funded).await.unwrap();
+    let errors = eval_as(&runtime, &alice, &term).await;
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("REV state is unavailable")),
+        "got: {errors:?}"
+    );
+    assert!(take(&runtime, "out").await.is_empty());
+
+    cold.put(wallet_leaves).unwrap();
+    runtime.reset(&funded).await.unwrap();
+    assert!(eval_as(&runtime, &alice, &term).await.is_empty());
+    let (ok, balance) = answer(&runtime, "out").await;
+    assert!(ok);
+    assert_eq!(RhoNumber::unapply(&balance), Some(10));
 }

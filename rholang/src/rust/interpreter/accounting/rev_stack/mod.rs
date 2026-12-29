@@ -26,7 +26,7 @@ pub use channel::{wallet_channel, wallet_channel_id, wallet_channel_id_of, walle
 pub use kind::TokenKind;
 pub use ops::{CellStore, HotStoreCells, RevStacks};
 pub use owner::WalletOwner;
-pub use rules::AmountRules;
+pub use rules::{AmountRules, CreditRules};
 
 pub const MAX_AMOUNT: RevAmount = RevAmount::MAX;
 
