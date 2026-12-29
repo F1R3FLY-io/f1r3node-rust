@@ -250,6 +250,7 @@ async fn run_validation_steps(
     if let Either::Left(error) = Validate::main_parent_cited_by_justifications(
         block,
         &this.approved_block.block_hash,
+        snapshot.chain_id(),
         snapshot.dag(),
         this.casper_shard_conf.max_parent_depth,
     ) {
@@ -363,9 +364,12 @@ async fn statement_fault(
             }
         }
     }
-    if let Some(fault) =
-        recovery::commitments_fault(block, snapshot.dag(), shard_conf.epoch_length)?
-    {
+    if let Some(fault) = recovery::commitments_fault(
+        block,
+        snapshot.chain_id(),
+        snapshot.dag(),
+        shard_conf.epoch_length,
+    )? {
         return Ok(Some(fault.to_string()));
     }
     if !block
@@ -846,8 +850,19 @@ pub(crate) fn dispatch_handle_invalid_block(
                 )
             });
             if commits {
-                match crate::rust::recovery::lie_evidence(block, dag, &this.block_store) {
-                    Ok(Some(evidence)) => {
+                let genesis = super::snapshot::chain_id(this)?;
+                // One lie is kept per offender, so evidence no slash accepts,
+                // as from a block of another chain, must not replace one.
+                let proven = |evidence: &_| {
+                    crate::rust::slashing_authorization::liar_proven_by(
+                        evidence,
+                        &this.casper_shard_conf.shard_name,
+                        &genesis,
+                    )
+                    .is_ok()
+                };
+                match crate::rust::recovery::lie_evidence(block, &genesis, dag, &this.block_store) {
+                    Ok(Some(evidence)) if proven(&evidence) => {
                         tracing::warn!(
                             target: "f1r3fly.slashing",
                             offender = %PrettyPrinter::build_string_bytes(&block.sender),
@@ -861,7 +876,7 @@ pub(crate) fn dispatch_handle_invalid_block(
                         )
                         .increment(1);
                     }
-                    Ok(None) => {}
+                    Ok(_) => {}
                     Err(error) => tracing::warn!(
                         block = %PrettyPrinter::build_string_bytes(&block.block_hash),
                         "Could not judge the recovery commitments of a refused block: {error}"
