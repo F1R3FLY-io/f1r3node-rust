@@ -12,7 +12,7 @@ use super::dependency_tracker::{
     MAX_DISK_ENTRIES, MAX_VALIDATION_FAILURES,
 };
 use super::fetch_scheduler::{
-    FetchAction, FetchScheduler, NeedFacts, NeedOrigin, MAX_UNCITED_NEEDS,
+    FetchAction, FetchScheduler, NeedFacts, NeedOrigin, RetryState, MAX_UNCITED_NEEDS,
 };
 use super::ingest_view::IngestView;
 use super::peer_reputation::{PeerReputation, Strike, StrikeOutcome};
@@ -276,6 +276,12 @@ enum Shape {
     Invalid,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum RefusalRetry {
+    Reserved,
+    WaitingForRoom { size: usize },
+}
+
 /// The block ingest owner's state: what the node holds, what it needs, and
 /// which peers it ignores. Every input is handled synchronously and returns
 /// the effects for the owner task to carry out.
@@ -430,10 +436,17 @@ impl IngestState {
             IngestInput::Tick { connected } => {
                 self.tracker.forget_expired_quarantines(now_ms);
                 self.tracker.release_cooled(now_ms);
-                self.proactive_pass(&stores.pending_usage(), now_ms, &mut effects);
+                let area = stores.pending_usage();
+                self.proactive_pass(&area, now_ms, &mut effects);
                 effects.extend(
                     self.scheduler
-                        .due(now_ms, &connected, LOCAL_LOOKUPS_PER_TICK)
+                        .due_with_room(
+                            now_ms,
+                            &connected,
+                            LOCAL_LOOKUPS_PER_TICK,
+                            area.limits.max_blocks.saturating_sub(area.blocks),
+                            area.limits.max_bytes.saturating_sub(area.bytes),
+                        )
                         .into_iter()
                         .map(Effect::Fetch),
                 );
@@ -617,11 +630,30 @@ impl IngestState {
             }
             Refusal::Pending(_) if unsolicited => {}
             Refusal::Pending(PendingRefusal::AreaFull) => {
-                let reserve_at = effects.len();
-                if self.reactive_pass(&stores.pending_usage(), size, height, now_ms, effects) {
-                    self.reserve(&hash, &sender, size, reserve_at, stores, effects);
+                let retry_state = self.scheduler.retry_state(&hash);
+                let mut reserved = self.reserved.contains(&hash);
+                if reserved {
+                    let area = stores.pending_usage();
+                    let over_global =
+                        area.blocks > area.limits.max_blocks || area.bytes > area.limits.max_bytes;
+                    if over_global && !self.reconcile_reserved(&area, height, now_ms, effects) {
+                        self.reserved.remove(&hash);
+                        effects.push(Effect::ReleaseReservation(hash.clone()));
+                        reserved = false;
+                    }
+                } else {
+                    let reserve_at = effects.len();
+                    if self.reactive_pass(&stores.pending_usage(), size, height, now_ms, effects) {
+                        self.reserve(&hash, &sender, size, reserve_at, stores, effects);
+                    }
+                    reserved = self.reserved.contains(&hash);
                 }
-                self.keep_wanted(&hash, now_ms, stores);
+                let retry = if reserved {
+                    RefusalRetry::Reserved
+                } else {
+                    RefusalRetry::WaitingForRoom { size }
+                };
+                self.keep_wanted(&hash, now_ms, stores, Some(retry), retry_state);
             }
             Refusal::Pending(PendingRefusal::SenderLimitReached) => {
                 let reserve_at = effects.len();
@@ -654,7 +686,7 @@ impl IngestState {
                 if excess == 0 {
                     self.reserve(&hash, &sender, size, reserve_at, stores, effects);
                 }
-                self.keep_wanted(&hash, now_ms, stores);
+                self.keep_wanted(&hash, now_ms, stores, None, None);
             }
             Refusal::Pending(PendingRefusal::TooLarge) => {
                 self.scheduler.remove_block(&hash);
@@ -1015,16 +1047,31 @@ impl IngestState {
         self.evict_keeping(hash, true, reason, now_ms, effects);
     }
 
-    /// A refused requested block stays needed after the passes that made room
-    /// for it, which may have removed its last waiter, and is asked for again
-    /// without waiting out its re-request interval.
-    fn keep_wanted(&mut self, hash: &BlockHash, now_ms: u64, stores: &dyn StoreReads) {
+    fn keep_wanted(
+        &mut self,
+        hash: &BlockHash,
+        now_ms: u64,
+        stores: &dyn StoreReads,
+        retry: Option<RefusalRetry>,
+        retry_state: Option<RetryState>,
+    ) {
         if stores.in_dag(hash) || self.tracker.contains(hash) {
             return;
         }
         self.scheduler
             .need_block(hash, NeedOrigin::Requested, NeedFacts::default(), now_ms);
-        self.scheduler.hasten(hash, now_ms);
+        if let Some(state) = retry_state {
+            self.scheduler.restore_retry_state(hash, state);
+        }
+        match retry {
+            Some(RefusalRetry::Reserved) => {
+                self.scheduler.mark_reserved_retry(hash, now_ms);
+            }
+            Some(RefusalRetry::WaitingForRoom { size }) => {
+                self.scheduler.wait_for_room(hash, size);
+            }
+            None => self.scheduler.hasten(hash, now_ms),
+        }
     }
 
     fn evict_keeping(
@@ -1262,6 +1309,53 @@ impl IngestState {
             .into_iter()
             .chain(higher)
             .collect();
+        for (victim, victim_size) in victims {
+            if fits(blocks, bytes) {
+                break;
+            }
+            self.displace(&victim, EvictReason::RoomForRequested, now_ms, effects);
+            blocks = blocks.saturating_sub(1);
+            bytes = bytes.saturating_sub(victim_size);
+        }
+        fits(blocks, bytes)
+    }
+
+    fn reconcile_reserved(
+        &mut self,
+        area: &PendingUsage,
+        height: i64,
+        now_ms: u64,
+        effects: &mut Vec<Effect>,
+    ) -> bool {
+        let limits = area.limits;
+        let mut blocks = area.blocks;
+        let mut bytes = area.bytes;
+        let fits =
+            |blocks: usize, bytes: usize| blocks <= limits.max_blocks && bytes <= limits.max_bytes;
+        let higher: Vec<(BlockHash, usize)> = self
+            .tracker
+            .victims(BodyAt::Pending, VictimClass::Solicited, None)
+            .into_iter()
+            .filter(|(victim, _)| {
+                self.tracker.meta(victim).expect("a victim is held").height > height
+            })
+            .collect();
+        let victims: Vec<(BlockHash, usize)> = self
+            .tracker
+            .victims(BodyAt::Pending, VictimClass::Unsolicited, None)
+            .into_iter()
+            .chain(higher)
+            .collect();
+        let freeable_blocks = victims.len();
+        let freeable_bytes = victims
+            .iter()
+            .fold(0usize, |sum, (_, size)| sum.saturating_add(*size));
+        if !fits(
+            blocks.saturating_sub(freeable_blocks),
+            bytes.saturating_sub(freeable_bytes),
+        ) {
+            return false;
+        }
         for (victim, victim_size) in victims {
             if fits(blocks, bytes) {
                 break;

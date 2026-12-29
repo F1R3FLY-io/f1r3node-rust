@@ -83,6 +83,7 @@ async fn check_checkpoint_retention(serve_descendants: bool) {
             skip: 0,
             take: 750,
             max_bytes: 0,
+            ..Default::default()
         })
     };
     let sent_packet_type = || {
