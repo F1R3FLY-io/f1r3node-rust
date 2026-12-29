@@ -13,7 +13,9 @@ use rholang::rust::build::compile_rholang_source::{
     CompiledRholangSource, CompiledRholangTemplate,
 };
 use rholang::rust::interpreter::accounting::rev_stack::amount::amount_literal;
-use rholang::rust::interpreter::accounting::rev_stack::rules::WIDE_AMOUNT_BITS;
+use rholang::rust::interpreter::accounting::rev_stack::rules::{
+    COMBINED_CREDITS, WIDE_AMOUNT_BITS,
+};
 use rholang::rust::interpreter::accounting::rev_stack::RevAmount;
 
 use super::proof_of_stake::ProofOfStake;
@@ -436,6 +438,23 @@ pub fn rev_amounts_generator(timestamp: i64, shard_id: &str) -> Signed<DeployDat
             "<synthetic rev amounts generator>".to_string(),
         )
         .expect("Failed to compile the REV amounts generator"),
+        VAULTS_GENERATOR_PK,
+        timestamp,
+        shard_id,
+    )
+}
+
+pub fn rev_credits_generator(timestamp: i64, shard_id: &str) -> Signed<DeployData> {
+    let code = format!(
+        "new revGenesis(`rho:rev:genesis`), ret in {{ revGenesis!(\"credits\", \"{COMBINED_CREDITS}\", *ret) }}"
+    );
+    to_deploy(
+        CompiledRholangSource::new(
+            code,
+            HashMap::new(),
+            "<synthetic rev credits generator>".to_string(),
+        )
+        .expect("Failed to compile the REV credits generator"),
         VAULTS_GENERATOR_PK,
         timestamp,
         shard_id,

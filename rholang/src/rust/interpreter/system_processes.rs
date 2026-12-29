@@ -612,6 +612,10 @@ impl BodyRefs {
     pub const FS_MKDIR: i64 = 41;
 }
 
+fn rev_state_error(e: rev_stack::RevStackError) -> InterpreterError {
+    InterpreterError::ReduceError(format!("the REV state is unavailable: {e}"))
+}
+
 pub fn non_deterministic_ops() -> HashSet<i64> {
     HashSet::from([
         BodyRefs::GPT4,
@@ -1254,6 +1258,7 @@ impl SystemProcesses {
         ) else {
             return Err(illegal_argument_error("rev_wallet"));
         };
+        let response = response.map_err(rev_state_error)?;
 
         produce(&[response], ack).await
     }
@@ -1288,6 +1293,7 @@ impl SystemProcesses {
         ) else {
             return Err(illegal_argument_error("rev_bond"));
         };
+        let response = response.map_err(rev_state_error)?;
 
         produce(&[response], ack).await
     }
@@ -1315,6 +1321,7 @@ impl SystemProcesses {
         ) else {
             return Err(illegal_argument_error("rev_bond_admin"));
         };
+        let response = response.map_err(rev_state_error)?;
 
         produce(&[response], ack).await
     }
