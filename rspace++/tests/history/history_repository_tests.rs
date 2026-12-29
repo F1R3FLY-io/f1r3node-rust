@@ -1427,6 +1427,8 @@ impl RSpaceImporter for EmptyImporter {
     fn get_history_item(&self, _hash: KeyHash) -> Option<ByteVector> { todo!() }
 
     fn has_data_items(&self, _hashes: &[KeyHash]) -> Vec<bool> { todo!() }
+
+    fn get_data_item(&self, _hash: &KeyHash) -> Option<ByteVector> { todo!() }
 }
 
 impl TrieImporter for EmptyImporter {
