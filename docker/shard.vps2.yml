@@ -70,6 +70,7 @@ services:
       - --bootstrap=rnode://${BOOTSTRAP_NODE_ID}@${BOOTSTRAP_HOST}?protocol=40400&discovery=40404
       - --validator-public-key=${VALIDATOR1_PUBLIC_KEY}
       - --validator-private-key=${VALIDATOR1_PRIVATE_KEY}
+      - --signing-record-path=/var/lib/rnode-signing/record
       - --genesis-validator
     ports:
       - "40410:40410"
@@ -78,6 +79,7 @@ services:
       - "40415:40415"
     volumes:
       - validator1-data:/var/lib/rnode/
+      - validator1-signing:/var/lib/rnode-signing/
       - ./conf/validator1-remote.conf:/var/lib/rnode/rnode.conf:ro
       - ./conf/default.conf:/var/lib/rnode/default.conf:ro
       - ./genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt:ro
@@ -101,6 +103,7 @@ services:
       - --bootstrap=rnode://${BOOTSTRAP_NODE_ID}@${BOOTSTRAP_HOST}?protocol=40400&discovery=40404
       - --validator-public-key=${VALIDATOR2_PUBLIC_KEY}
       - --validator-private-key=${VALIDATOR2_PRIVATE_KEY}
+      - --signing-record-path=/var/lib/rnode-signing/record
       - --genesis-validator
     ports:
       - "40420:40420"
@@ -109,6 +112,7 @@ services:
       - "40425:40425"
     volumes:
       - validator2-data:/var/lib/rnode/
+      - validator2-signing:/var/lib/rnode-signing/
       - ./conf/validator2-remote.conf:/var/lib/rnode/rnode.conf:ro
       - ./conf/default.conf:/var/lib/rnode/default.conf:ro
       - ./genesis/wallets.txt:/var/lib/rnode/genesis/wallets.txt:ro
@@ -179,7 +183,9 @@ services:
 
 volumes:
   validator1-data:
+  validator1-signing:
   validator2-data:
+  validator2-signing:
   readonly-data:
   deploy-queue1-data:
   deploy-queue2-data:

@@ -27,7 +27,7 @@ async fn check_missing_reply(method: &str) {
     assert!(matches!(
         block.body.system_deploys.last(),
         Some(ProcessedSystemDeploy::Succeeded {
-            system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+            system_deploy: SystemDeployData::CloseBlockSystemDeployData { .. },
             ..
         })
     ));

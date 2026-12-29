@@ -1733,6 +1733,7 @@ async fn build_block_with_invalid_justification(
         post_state_hash: Bytes::new(),
         bonds: proto_util::bonds(&ctx.genesis.genesis_block),
         block_number: 1,
+        floor: None,
     };
 
     let header = Header {
@@ -1758,6 +1759,7 @@ async fn build_block_with_invalid_justification(
         extra_bytes: Bytes::new(),
         applied_from_scope: vec![],
         merge_base: Bytes::new(),
+        statements: Vec::new(),
     };
 
     let serialized_justifications = vec![Justification {

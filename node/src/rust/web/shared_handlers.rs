@@ -18,6 +18,7 @@ use casper::rust::api::block_api::{
     ValidatorNotBondedError,
 };
 use casper::rust::api::block_report_api::BlockReportAPI;
+use casper::rust::blocks::proposer::propose_result::NotReadyReason;
 use casper::rust::casper::DeployError;
 use casper::rust::errors::CasperError;
 use comm::rust::discovery::node_discovery::NodeDiscovery;
@@ -122,7 +123,8 @@ pub struct ApiErrorResponse {
     /// `rholang_execution_error`, `aggregate_error`
     ///
     /// **409 Conflict:**
-    /// `no_new_deploys`, `duplicate_deploy`
+    /// `no_new_deploys`, `duplicate_deploy`, `not_ready` with reason
+    /// `foreign_signer` (body: [`NotReadyErrorResponse`])
     ///
     /// **500 Internal Server Error:**
     /// `interpreter_internal_error`, `signing_error`, `replay_failure`,
@@ -138,7 +140,8 @@ pub struct ApiErrorResponse {
     /// `block_unavailable` — the DAG knows the hash but the body is
     /// not in the store and the retention sweep has not advanced past
     /// its height (LFS backfill horizon, pending-body race). Retry
-    /// may succeed.
+    /// may succeed. `not_ready` — the node may not sign a block yet; the
+    /// body is a [`NotReadyErrorResponse`] naming the reason.
     ///
     /// **504 Gateway Timeout:**
     /// `exploratory_timeout`
@@ -170,6 +173,19 @@ pub struct PrunedStateErrorResponse {
     pub retention_floor: i64,
 }
 
+/// Body of a `not_ready` propose refusal: the node may not sign a block yet.
+/// 503 while it catches up; 409 for `foreign_signer`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct NotReadyErrorResponse {
+    /// Machine-readable error kind; always `not_ready` for this body.
+    pub error: String,
+    /// Human-readable description, naming what the node waits on.
+    pub message: String,
+    /// Why the node may not sign yet: `history_incomplete`,
+    /// `behind_network`, `own_block_pending`, `recovering` or `foreign_signer`.
+    pub reason: String,
+}
+
 pub struct AppError(pub eyre::Error);
 
 // Tell axum how to convert `AppError` into a response.
@@ -182,6 +198,10 @@ impl IntoResponse for AppError {
         // the HTTP path emits 410 Gone with a body carrying the same
         // fields so a client walking either surface can reuse one parser.
         if let Some(response) = render_pruned_state(&self.0) {
+            tracing::debug!("API error: {:#}", self.0);
+            return response;
+        }
+        if let Some(response) = render_not_ready(&self.0) {
             tracing::debug!("API error: {:#}", self.0);
             return response;
         }
@@ -225,6 +245,36 @@ impl IntoResponse for AppError {
 
         response
     }
+}
+
+/// Status of a `not_ready` refusal: the node is catching up and a retry can
+/// succeed, except when another process signs with its key, which only an
+/// operator can resolve.
+fn not_ready_status(reason: NotReadyReason) -> StatusCode {
+    match reason {
+        NotReadyReason::ForeignSigner => StatusCode::CONFLICT,
+        NotReadyReason::HistoryIncomplete
+        | NotReadyReason::BehindNetwork { .. }
+        | NotReadyReason::OwnBlockPending
+        | NotReadyReason::Recovering => StatusCode::SERVICE_UNAVAILABLE,
+    }
+}
+
+/// Walk the error chain for a `not_ready` propose refusal and build its body,
+/// which names the reason. Returns `None` for every other error.
+fn render_not_ready(err: &eyre::Error) -> Option<Response> {
+    let reason = err.chain().find_map(|cause| {
+        match cause.downcast_ref::<ProposeRefusedError>()?.refusal {
+            ProposeRefusal::NotReady(reason) => Some(reason),
+            _ => None,
+        }
+    })?;
+    let body = NotReadyErrorResponse {
+        error: "not_ready".to_string(),
+        message: err.to_string(),
+        reason: reason.as_str().to_string(),
+    };
+    Some((not_ready_status(reason), Json(body)).into_response())
 }
 
 /// Walk the error chain for a [`PrunedStateError`] and build its typed
@@ -538,12 +588,7 @@ fn classify_error(err: &eyre::Error) -> (StatusCode, &'static str, String) {
                 ProposeRefusal::TooFarAheadOfLastFinalized => {
                     (StatusCode::CONFLICT, "too_far_ahead_of_finalized")
                 }
-                ProposeRefusal::HistoryIncomplete => {
-                    (StatusCode::SERVICE_UNAVAILABLE, "history_incomplete")
-                }
-                ProposeRefusal::BehindNetwork => {
-                    (StatusCode::SERVICE_UNAVAILABLE, "behind_network")
-                }
+                ProposeRefusal::NotReady(reason) => (not_ready_status(reason), "not_ready"),
                 ProposeRefusal::MissingBlock => (StatusCode::SERVICE_UNAVAILABLE, "missing_block"),
                 ProposeRefusal::FloorDistanceHold => {
                     (StatusCode::SERVICE_UNAVAILABLE, "floor_distance_hold")
@@ -587,6 +632,7 @@ fn classify_casper_error(err: &CasperError) -> (StatusCode, &'static str, String
         ),
 
         SigningError(_) => internal("signing_error"),
+        SigningRecord(_) => internal("signing_record_error"),
         // Issue #1256: an exhausted LMDB env is retryable, not a node fault.
         // A full deploy pool surfaces via `DeployError::PoolStorageFull`; this
         // arm catches `MapFull` leaking from other KV paths and gives clients
@@ -1068,6 +1114,7 @@ mod tests {
             InvalidHashError, InvalidPublicKeyError, LatestBlockMessageError, NoNewDeploysError,
             ProposeReadOnlyError, ProposeRefusal, ProposeRefusedError, ValidatorNotBondedError,
         };
+        use casper::rust::blocks::proposer::propose_result::NotReadyReason;
         use casper::rust::casper::DeployError;
         use casper::rust::errors::CasperError;
         use rholang::rust::interpreter::errors::InterpreterError;
@@ -1320,34 +1367,61 @@ mod tests {
                     ProposeRefusal::NotBonded,
                     StatusCode::CONFLICT,
                     "validator_not_bonded",
+                    None,
                 ),
                 (
                     ProposeRefusal::NotEnoughNewBlocks,
                     StatusCode::CONFLICT,
                     "not_enough_new_blocks",
+                    None,
                 ),
                 (
                     ProposeRefusal::TooFarAheadOfLastFinalized,
                     StatusCode::CONFLICT,
                     "too_far_ahead_of_finalized",
+                    None,
                 ),
                 (
-                    ProposeRefusal::HistoryIncomplete,
+                    ProposeRefusal::NotReady(NotReadyReason::HistoryIncomplete),
                     StatusCode::SERVICE_UNAVAILABLE,
-                    "history_incomplete",
+                    "not_ready",
+                    Some("history_incomplete"),
+                ),
+                (
+                    ProposeRefusal::NotReady(NotReadyReason::BehindNetwork {
+                        local_tip: 12,
+                        network_height: 40,
+                    }),
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "not_ready",
+                    Some("behind_network"),
+                ),
+                (
+                    ProposeRefusal::NotReady(NotReadyReason::OwnBlockPending),
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "not_ready",
+                    Some("own_block_pending"),
+                ),
+                (
+                    ProposeRefusal::NotReady(NotReadyReason::ForeignSigner),
+                    StatusCode::CONFLICT,
+                    "not_ready",
+                    Some("foreign_signer"),
                 ),
                 (
                     ProposeRefusal::MissingBlock,
                     StatusCode::SERVICE_UNAVAILABLE,
                     "missing_block",
+                    None,
                 ),
                 (
                     ProposeRefusal::FloorDistanceHold,
                     StatusCode::SERVICE_UNAVAILABLE,
                     "floor_distance_hold",
+                    None,
                 ),
             ];
-            for (refusal, status, kind) in cases {
+            for (refusal, status, kind, reason) in cases {
                 let message = format!("Failure: refused {:?} (seqNum 3)", refusal);
                 let error = eyre::Report::new(ProposeRefusedError {
                     refusal,
@@ -1364,6 +1438,10 @@ mod tests {
                 let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(body["error"], kind);
                 assert_eq!(body["message"], message);
+                match reason {
+                    Some(reason) => assert_eq!(body["reason"], reason),
+                    None => assert!(body.get("reason").is_none(), "{kind} names no reason"),
+                }
             }
         }
 

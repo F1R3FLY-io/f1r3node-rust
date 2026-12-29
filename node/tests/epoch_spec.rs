@@ -125,6 +125,7 @@ async fn epoch_router(chain_quarantine: i32, local_quarantine: i32) -> (Router, 
         10000,
         local_quarantine,
         Arc::new(AtomicBool::new(true)),
+        None,
     );
     let events = F1r3flyEvents::new();
     let state = AppState::new(

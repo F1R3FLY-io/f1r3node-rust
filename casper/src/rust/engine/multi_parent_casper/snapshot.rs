@@ -338,8 +338,16 @@ pub(crate) async fn compute_snapshot(
     // Phase 12 (PERF-5): `latest_message_hashes()` returns an owned
     // `imbl::HashMap` already (refcount-bump clone). Use `into_iter` to
     // collect by ownership rather than re-cloning every key/value.
-    let latest_msgs_hashes: HashMap<Validator, BlockHash> =
+    let mut latest_msgs_hashes: HashMap<Validator, BlockHash> =
         dag.latest_message_hashes().into_iter().collect();
+    if let Some(identity) = &this.validator_id {
+        crate::rust::recovery::cite_committed(
+            &mut latest_msgs_hashes,
+            &identity.public_key.bytes,
+            &dag,
+            &chain_id(this)?,
+        )?;
+    }
     let validator_capacity = latest_msgs_hashes.len();
     let invalid_latest_msgs = dag.invalid_latest_messages_from_hashes(&latest_msgs_hashes)?;
     // Phase 12 (PERF-7): each subsequent collection is bounded by the

@@ -70,7 +70,7 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
                 required_sigs: 0,
             },
             sigs: Vec::new(),
-            floor_seed: None,
+            anchor_proof: None,
         },
         Arc::new(|| Box::pin(async { Ok(()) })),
         false,
@@ -87,6 +87,11 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
         .unwrap();
     let dag = BlockDagKeyValueStorage::new(&mut stores).await.unwrap();
     dag.record_genesis_hash(serving_node.genesis.block_hash.clone())
+        .unwrap();
+    // The joiner holds the genesis it pins, from which it reads the shard's
+    // rules before it judges an anchor.
+    block_store
+        .put_block_message(&serving_node.genesis)
         .unwrap();
     let (ingest, _ports) = IngestHandle::open(block_store.clone(), dag.clone()).unwrap();
     let deploy_store = key_value_deploy_storage_from_dyn(&mut stores)
@@ -118,6 +123,7 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
         ingest,
         conf.clone(),
         None,
+        None,
         Arc::new(|| Box::pin(async { Ok(()) })),
         block_tx,
         block_rx,
@@ -130,6 +136,7 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
         runtime.clone(),
         serving_node.casper.estimator.clone(),
         new_heartbeat_signal_ref(),
+        None,
         None,
         None,
     ));
@@ -245,9 +252,7 @@ async fn check_pruning_retries(repeat_checkpoint: bool) {
             assert!(
                 matches!(
                     request,
-                    CasperMessage::BlockRequest(_)
-                        | CasperMessage::StoreItemsMessageRequest(_)
-                        | CasperMessage::FloorCacheRequest(_)
+                    CasperMessage::BlockRequest(_) | CasperMessage::StoreItemsMessageRequest(_)
                 ),
                 "unexpected request during restore: {request:?}"
             );

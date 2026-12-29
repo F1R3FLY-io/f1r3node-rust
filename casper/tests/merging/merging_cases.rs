@@ -63,6 +63,7 @@ async fn two_deploys_executed_inside_single_state_transition_should_be_dependent
                         state_transition_creator.clone(),
                         seq_num,
                     ),
+                    handoff_record: None,
                 },
             ),
         ];
