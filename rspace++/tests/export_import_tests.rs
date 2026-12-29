@@ -812,6 +812,63 @@ async fn a_truncated_page_validates_only_with_its_page_take() {
 }
 
 #[tokio::test]
+async fn a_deferred_page_names_each_value_it_leaves_out_once() {
+    let (space1, exporter1, importer1, _, _, _) = test_setup().await;
+    let root = state_with_large_values(&space1).await;
+    let start_path = vec![(root, None)];
+    let mut page = RSpaceExporterItems::get_history_and_data_within(
+        exporter1,
+        start_path.clone(),
+        0,
+        750,
+        128 * 1024,
+    )
+    .unwrap();
+    let take = page.page_take.unwrap();
+    let full = page.data.items.clone();
+    let max_bytes = page_bytes(&page.history.items) + page_bytes(&page.data.items);
+    assert!(!RSpaceExporterItems::defer_large_values(&mut page, 0));
+    assert!(!RSpaceExporterItems::defer_large_values(&mut page, max_bytes));
+    assert!(RSpaceExporterItems::defer_large_values(&mut page, max_bytes - 1));
+    assert_eq!(page.data.items.len(), full.len() - 1);
+
+    let validate = |data_items: &[(Blake2b256Hash, Vec<u8>)], deferred_data: bool| {
+        RSpaceImporterInstance::validate_page(
+            &page.history.items,
+            data_items,
+            deferred_data,
+            start_path.clone(),
+            &page.history.last_path,
+            take,
+            0,
+            None,
+            importer1.clone(),
+        )
+    };
+    let deferred = validate(&page.data.items, true).unwrap();
+    assert_eq!(deferred.len(), 1);
+    let (key, _) = &deferred[0];
+    let largest = full.iter().find(|(k, _)| k == key).unwrap().1.len();
+    assert!(
+        page.data
+            .items
+            .iter()
+            .all(|(k, value)| k != key && value.len() <= largest)
+    );
+    assert_eq!(validate(&page.data.items, false), Err(StateItemsError::DataItemsCorrupted));
+    assert_eq!(validate(&full, true), Ok(Vec::new()));
+
+    let mut foreign = page.data.items.clone();
+    foreign.push((Blake2b256Hash::new(b"not in the page"), vec![1]));
+    assert_eq!(validate(&foreign, true), Err(StateItemsError::DataItemsCorrupted));
+
+    let all = validate(&[], true).unwrap();
+    let distinct: HashSet<&Blake2b256Hash> = all.iter().map(|(key, _)| key).collect();
+    assert_eq!(distinct.len(), all.len());
+    assert_eq!(distinct, full.iter().map(|(key, _)| key).collect());
+}
+
+#[tokio::test]
 async fn malformed_radix_bytes_at_the_start_path_are_an_error_not_a_panic() {
     let (_, _, _, _, _, importer2) = test_setup().await;
     let malformed = vec![0x00, 0x05, 0xAA];

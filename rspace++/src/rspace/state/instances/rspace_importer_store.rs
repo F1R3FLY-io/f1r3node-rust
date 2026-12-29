@@ -48,6 +48,15 @@ impl RSpaceImporter for RSpaceImporterImpl {
             .contains(&hashes.iter().map(|hash| hash.bytes()).collect())
             .expect("RSpace Importer: value store lookup failed")
     }
+
+    fn get_data_item(&self, hash: &KeyHash) -> Option<ByteVector> {
+        self.value_store
+            .get(&vec![hash.bytes()])
+            .expect("RSpace Importer: value store get failed")
+            .into_iter()
+            .next()
+            .flatten()
+    }
 }
 
 impl TrieImporter for RSpaceImporterImpl {
