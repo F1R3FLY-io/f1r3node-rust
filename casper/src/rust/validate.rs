@@ -106,8 +106,10 @@ pub struct Validate;
 /// Whether a block's justifications cite one of its parents. A parent is cited
 /// when it is the block the block justifies for its sender, or, for a sender
 /// the block does not justify, when its sender's chain leads back to the block
-/// one of its justified blocks cites for that sender. A placeholder for a
-/// sender that never proposed cites nothing.
+/// one of its justified blocks cites for that sender. A justified block that
+/// names no block of the sender was made before it saw one, as when a
+/// validator's first block ends its term: it cites a parent at most
+/// `max_parent_depth` below it, inside the margin block-store GC keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ParentCitation {
     Cited,
@@ -1485,8 +1487,10 @@ impl Validate {
     pub(crate) fn parent_citation(
         dag: &KeyValueDagRepresentation,
         root: &BlockHash,
+        genesis: &BlockHash,
         parent: &BlockHash,
         justifications: &[Justification],
+        max_parent_depth: i32,
     ) -> Result<ParentCitation, KvStoreError> {
         if parent == root {
             return Ok(ParentCitation::Cited);
@@ -1520,22 +1524,30 @@ impl Validate {
         }
 
         let mut unknown = None;
-        for justification in justifications {
+        for justification in justifications
+            .iter()
+            .filter(|justification| justification.latest_block_hash != *genesis)
+        {
             let Some(justified) = dag.lookup(&justification.latest_block_hash)? else {
                 unknown.get_or_insert(justification.latest_block_hash.clone());
                 continue;
             };
-            for inner in justified
+            let cited = justified
                 .justifications
                 .iter()
-                .filter(|inner| inner.validator == *sender)
-            {
-                match Self::sender_chain_reaches(dag, &parent_meta, &inner.latest_block_hash)? {
-                    Ok(true) => return Ok(ParentCitation::Cited),
-                    Ok(false) => {}
-                    Err(missing) => {
-                        unknown.get_or_insert(missing);
-                    }
+                .find(|inner| inner.validator == *sender && inner.latest_block_hash != *genesis);
+            let reaches = match cited {
+                Some(cited) => {
+                    Self::sender_chain_reaches(dag, &parent_meta, &cited.latest_block_hash)?
+                }
+                None => Ok(justified.block_number - parent_meta.block_number
+                    <= i64::from(max_parent_depth)),
+            };
+            match reaches {
+                Ok(true) => return Ok(ParentCitation::Cited),
+                Ok(false) => {}
+                Err(missing) => {
+                    unknown.get_or_insert(missing);
                 }
             }
         }
@@ -1596,11 +1608,19 @@ impl Validate {
         b: &BlockMessage,
         root: &BlockHash,
         dag: &KeyValueDagRepresentation,
+        max_parent_depth: i32,
     ) -> ValidBlockProcessing {
         let Some(main_parent) = b.header.parents_hash_list.first() else {
             return Either::Right(ValidBlock::Valid);
         };
-        match Self::parent_citation(dag, root, main_parent, &b.justifications) {
+        match Self::parent_citation(
+            dag,
+            root,
+            &b.header.chain_id,
+            main_parent,
+            &b.justifications,
+            max_parent_depth,
+        ) {
             Ok(ParentCitation::Cited) => Either::Right(ValidBlock::Valid),
             Ok(ParentCitation::Uncited(reason)) => {
                 tracing::warn!("{}", Self::ignore(b, &reason));
@@ -2486,7 +2506,8 @@ mod parent_citation_tests {
         a3: BlockMessage,
         b1: BlockMessage,
         c1: BlockMessage,
-        d1: BlockMessage,
+        c2: BlockMessage,
+        d2: BlockMessage,
     }
 
     async fn fixture() -> Fixture {
@@ -2517,11 +2538,12 @@ mod parent_citation_tests {
         let a3 = block(&a, 3, 3, &a2, vec![cite(&a, &a2)]);
         let b1 = block(&b, 1, 3, &a2, vec![cite(&a, &a2)]);
         let c1 = block(&c, 1, 1, &genesis, Vec::new());
-        let d1 = block(&d, 1, 1, &genesis, vec![cite(&a, &genesis)]);
+        let c2 = block(&c, 2, 9, &c1, vec![cite(&c, &c1)]);
+        let d2 = block(&d, 1, 9, &genesis, vec![cite(&a, &genesis)]);
         storage
             .insert(&genesis, InsertMode::Approved)
             .expect("insert genesis");
-        for held in [&a1, &a2, &a3, &b1, &c1, &d1] {
+        for held in [&a1, &a2, &a3, &b1, &c1, &c2, &d2] {
             storage.insert(held, InsertMode::Normal).expect("insert");
         }
         storage
@@ -2542,7 +2564,8 @@ mod parent_citation_tests {
             a3,
             b1,
             c1,
-            d1,
+            c2,
+            d2,
         }
     }
 
@@ -2551,8 +2574,25 @@ mod parent_citation_tests {
         parent: &BlockHash,
         justifications: &[Justification],
     ) -> ParentCitation {
-        Validate::parent_citation(&f.dag, &f.genesis.block_hash, parent, justifications)
-            .expect("metadata reads")
+        citation_within(f, parent, justifications, 0)
+    }
+
+    fn citation_within(
+        f: &Fixture,
+        parent: &BlockHash,
+        justifications: &[Justification],
+        max_parent_depth: i32,
+    ) -> ParentCitation {
+        let genesis = &f.genesis.block_hash;
+        Validate::parent_citation(
+            &f.dag,
+            genesis,
+            genesis,
+            parent,
+            justifications,
+            max_parent_depth,
+        )
+        .expect("metadata reads")
     }
 
     #[tokio::test]
@@ -2590,11 +2630,15 @@ mod parent_citation_tests {
     }
 
     #[tokio::test]
-    async fn a_parent_whose_sender_nothing_cites_is_uncited() {
+    async fn a_parent_whose_sender_nothing_cites_is_cited_only_within_the_parent_depth() {
         let f = fixture().await;
-        let justifications = [cite(&f.c, &f.c1)];
+        let justifications = [cite(&f.c, &f.c2)];
+        assert_eq!(
+            citation_within(&f, &f.a2.block_hash, &justifications, 7),
+            ParentCitation::Cited
+        );
         assert!(matches!(
-            citation(&f, &f.a2.block_hash, &justifications),
+            citation_within(&f, &f.a2.block_hash, &justifications, 6),
             ParentCitation::Uncited(_)
         ));
     }
@@ -2610,11 +2654,24 @@ mod parent_citation_tests {
     }
 
     #[tokio::test]
-    async fn a_parent_whose_sender_a_justified_block_holds_as_never_having_proposed_is_uncited() {
+    async fn a_first_block_is_cited_by_a_justified_block_made_before_it_within_the_parent_depth() {
         let f = fixture().await;
-        let justifications = [cite(&f.d, &f.d1)];
+        let justifications = [cite(&f.d, &f.d2)];
+        assert_eq!(
+            citation_within(&f, &f.a1.block_hash, &justifications, 8),
+            ParentCitation::Cited
+        );
         assert!(matches!(
-            citation(&f, &f.a1.block_hash, &justifications),
+            citation_within(&f, &f.a1.block_hash, &justifications, 7),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_validator_justified_as_never_having_proposed_cites_no_parent() {
+        let f = fixture().await;
+        assert!(matches!(
+            citation_within(&f, &f.a1.block_hash, &[cite(&f.d, &f.genesis)], i32::MAX),
             ParentCitation::Uncited(_)
         ));
     }

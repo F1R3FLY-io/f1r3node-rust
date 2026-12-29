@@ -251,6 +251,7 @@ async fn run_validation_steps(
         block,
         &this.approved_block.block_hash,
         snapshot.dag(),
+        this.casper_shard_conf.max_parent_depth,
     ) {
         return Ok(Either::Left(error));
     }
