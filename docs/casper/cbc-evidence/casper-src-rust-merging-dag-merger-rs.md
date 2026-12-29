@@ -140,3 +140,41 @@ Claim:
   "verified_at": "2026-12-02T02:07:32Z"
 }
 ```
+
+
+## Claim PR1515-REJECTED-ANCESTRY
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/merging/dag_merger.rs",
+    "commit": "78c545b9062fd312fbe09b0946f880379b52c47d",
+    "commit_is_base": true,
+    "working_tree": true
+  },
+  "claim": "In the Rust fixtures, the rejection probe preserves the ordered strict-ancestry result or first error. A shallow match after a miss adds at most six metadata reads for either parent order at depths 4, 32 and 99. Duplicate parent edges count against the probe budget before queue growth.",
+  "adapter": "rust-regression",
+  "status": "discharged",
+  "evidence": {
+    "kind": "rust-binding-tests",
+    "ref": "docs/cbc-evidence/rejected-ancestry.md",
+    "detail": "The new test failed on the depth-first probe with 208 reads versus 7. The breadth-first probe and ordered fallback used 11 or 14 reads at each tested depth. The ordered result, missing-parent and duplicate-edge tests passed. This record covers only the Rust fixtures. It does not record maintainer acceptance."
+  },
+  "waiver": null,
+  "verified_at": "2026-12-25T15:00:53Z",
+  "claim_id": "PR1515-REJECTED-ANCESTRY",
+  "schema": "cbc-claim/v1",
+  "verification_id": "6c7d4e7a-264d-4cad-8a27-010c0cc35bd0",
+  "inputs": {
+    "artifact": "casper/src/rust/merging/dag_merger.rs",
+    "source_sha256": "7b203d1914050fa8b2e6252b59ed7b44e61638f9d77d36b4fc5e62473328c946",
+    "claim": {
+      "path": "docs/claims/rejected-ancestry.md",
+      "sha256": "8ba12680c65378c347ec824a7374df025645a3b10ba671562bb90ff5c90c6881"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/rejected-ancestry.md": "f662636c10350feb310f6853f15a1880622746570ad96a80d7e4d87208ea433c"
+  }
+}
+```
