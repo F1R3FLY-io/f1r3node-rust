@@ -516,6 +516,11 @@ impl SettlePass {
                         if let WalkEnd::Gap(mut gap) = end {
                             gap.lowest_read = gap.lowest_read.min(lowest_read);
                             gap_lowest_read = Some(crossed_restore_horizon(&gap));
+                        } else {
+                            gap_lowest_read = last
+                                .gap_lowest_read
+                                .map(|previous| previous.min(min_below))
+                                .filter(|&covered_from| min_valid_after < covered_from);
                         }
                     }
                 }
@@ -2612,14 +2617,11 @@ mod settle_and_release_tests {
                 .discard_lifecycle_events_if(sig, |_| true)
                 .expect("discard"));
         }
-    }
 
-    /// A deploy whose carrier was missing at the last walk keeps that walk's
-    /// answer only until a later walk reads its carrier. The lower walk that
-    /// a new row starts records it, so it is finalized as by a fresh walk.
-    #[tokio::test]
-    async fn a_lower_walk_records_a_sig_whose_carrier_the_last_walk_could_not_read() {
-        async fn settle(populated: bool) -> (Option<TerminalState>, Option<TerminalState>) {
+        async fn settle_after_restore(
+            restore_from: usize,
+            populated: bool,
+        ) -> (Option<TerminalState>, Option<TerminalState>) {
             let restored = valid_after(8, 18);
             let late = valid_after(9, 15);
             let fixture = SplitWalkFixture::new(
@@ -2640,7 +2642,7 @@ mod settle_and_release_tests {
                 "its carrier is missing"
             );
 
-            for block in &fixture.chain[17..=20] {
+            for block in &fixture.chain[restore_from..=20] {
                 fixture
                     .block_store
                     .put_block_message(block)
@@ -2653,14 +2655,23 @@ mod settle_and_release_tests {
             if !populated {
                 memo = LineageMemo::default();
             }
-            fixture.settle_at(31, &mut memo).await;
+            let settled = fixture.settle_at(31, &mut memo).await;
+            if restore_from == 16 {
+                assert_eq!(settled.walked, 17, "walk #31 through #15");
+            }
             (fixture.verdict(&restored.sig), fixture.verdict(&late.sig))
         }
+    }
 
-        let with_memo = settle(true).await;
+    /// A deploy whose carrier was missing at the last walk keeps that walk's
+    /// answer only until a later walk reads its carrier. The lower walk that
+    /// a new row starts records it, so it is finalized as by a fresh walk.
+    #[tokio::test]
+    async fn a_lower_walk_records_a_sig_whose_carrier_the_last_walk_could_not_read() {
+        let with_memo = SplitWalkFixture::settle_after_restore(17, true).await;
         assert_eq!(
             with_memo,
-            settle(false).await,
+            SplitWalkFixture::settle_after_restore(17, false).await,
             "the memo changes no verdict"
         );
         assert_eq!(
@@ -2668,6 +2679,66 @@ mod settle_and_release_tests {
             (Some(TerminalState::Finalized), None),
             "the restored carrier finalizes its sig, and the sig valid below the gap stays pending"
         );
+    }
+
+    #[tokio::test]
+    async fn a_completed_lower_walk_settles_a_failed_row_after_history_is_restored() {
+        let with_memo = SplitWalkFixture::settle_after_restore(16, true).await;
+        assert_eq!(
+            with_memo,
+            SplitWalkFixture::settle_after_restore(16, false).await
+        );
+        assert_eq!(
+            with_memo,
+            (Some(TerminalState::Finalized), Some(TerminalState::Failed))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_completed_lower_walk_caches_coverage_only_down_to_its_bound() {
+        for populated in [true, false] {
+            let older = valid_after(13, 9);
+            let late = valid_after(14, 20);
+            let fixture = SplitWalkFixture::new(
+                23,
+                vec![
+                    (10, processed(older.clone(), true)),
+                    (21, processed(late.clone(), true)),
+                ],
+                |number| number != 10 && number != 20,
+            )
+            .await;
+            fixture.hide_row(&late.sig);
+            let mut memo = LineageMemo::default();
+            fixture.settle_at(21, &mut memo).await;
+            assert_eq!(fixture.verdict(&older.sig), None);
+
+            fixture
+                .block_store
+                .put_block_message(&fixture.chain[20])
+                .expect("restore block");
+            fixture
+                .dag_storage
+                .record_deploy_events(&fixture.chain[21])
+                .expect("record the late row");
+            if !populated {
+                memo = LineageMemo::default();
+            }
+            let covered = fixture.settle_at(22, &mut memo).await;
+            assert_eq!(fixture.verdict(&older.sig), None);
+            assert_eq!(fixture.verdict(&late.sig), None, "still contestable");
+            if populated {
+                assert_eq!(covered.walked, 3, "walk #22 through #20");
+            } else {
+                memo = LineageMemo::default();
+            }
+            let next = fixture.settle_at(23, &mut memo).await;
+            if populated {
+                assert_eq!(next.walked, 1, "only #23 is new");
+            }
+            assert_eq!(fixture.verdict(&older.sig), None, "#10 is still missing");
+            assert_eq!(fixture.verdict(&late.sig), Some(TerminalState::Failed));
+        }
     }
 
     /// A lower walk that reads no block does not hide what the walk above
