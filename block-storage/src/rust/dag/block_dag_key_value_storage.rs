@@ -107,6 +107,8 @@ pub enum InsertMode {
 
 #[derive(Clone)]
 pub struct KeyValueDagRepresentation {
+    #[cfg(any(test, feature = "test-internals"))]
+    pub(crate) held_ancestor_calls: Arc<AtomicU64>,
     pub(crate) history: Option<Arc<DagHistoryIndex>>,
     pub(crate) view_sequence: u64,
     pub(crate) view_max_height: Option<i64>,
@@ -185,6 +187,7 @@ impl DagFixture {
             "fixtures must be detached from durable publication"
         );
         KeyValueDagRepresentation {
+            held_ancestor_calls: Arc::new(AtomicU64::new(0)),
             history: None,
             view_sequence: self.view_sequence,
             view_max_height: self.view_max_height,
@@ -1281,6 +1284,8 @@ impl KeyValueDagRepresentation {
         block_hash: BlockHash,
         filter_f: impl Fn(&BlockHash) -> Result<bool, KvStoreError>,
     ) -> Result<HashSet<BlockHash>, KvStoreError> {
+        #[cfg(any(test, feature = "test-internals"))]
+        self.held_ancestor_calls.fetch_add(1, Ordering::Relaxed);
         let mut result = HashSet::new();
         let mut current_level = vec![self.lookup_unsafe(&block_hash)?];
 
@@ -1351,6 +1356,8 @@ impl KeyValueDagRepresentation {
 /// outside this file in non-test code, you are introducing a bug.
 #[derive(Clone)]
 pub struct BlockDagKeyValueStorage {
+    #[cfg(any(test, feature = "test-internals"))]
+    held_ancestor_calls: Arc<AtomicU64>,
     pub(crate) persistence: Option<Arc<DagPersistence>>,
     /// Global lock to ensure atomic snapshots, similar to Scala's lock.withPermit.
     /// This prevents race conditions during concurrent DAG modifications.
@@ -1794,6 +1801,8 @@ impl BlockDagKeyValueStorage {
 
         let store_mirror = DagStoreMirror::load(&latest_messages_db)?;
         Ok(Self {
+            #[cfg(any(test, feature = "test-internals"))]
+            held_ancestor_calls: Arc::new(AtomicU64::new(0)),
             persistence: Some(persistence),
             global_lock: Arc::new(PlRwLock::new(())),
             finalization_snapshot_lock: Arc::new(AsyncRwLock::new(())),
@@ -1930,6 +1939,7 @@ impl BlockDagKeyValueStorage {
         let store_mirror = DagStoreMirror::load(&latest_messages_index)
             .expect("load the latest-message and invalid-block stores");
         Self {
+            held_ancestor_calls: Arc::new(AtomicU64::new(0)),
             persistence: None,
             global_lock,
             finalization_snapshot_lock: Arc::new(AsyncRwLock::new(())),
@@ -2092,6 +2102,8 @@ impl BlockDagKeyValueStorage {
         drop(block_metadata_index_guard);
 
         Ok(KeyValueDagRepresentation {
+            #[cfg(any(test, feature = "test-internals"))]
+            held_ancestor_calls: self.held_ancestor_calls.clone(),
             history: self.persistence.as_ref().map(|p| p.history.clone()),
             view_sequence,
             view_max_height,
@@ -2685,6 +2697,30 @@ impl BlockDagKeyValueStorage {
             Result<&HashSet<BlockHash>, &KvStoreError>,
         ) -> Result<(), crate::rust::dag::finalization_commit::CommitRefusal>,
     {
+        self.commit_lfb_checked(directly, ft_value, |_| Ok(()), validate)
+    }
+
+    #[cfg(any(test, feature = "test-internals"))]
+    pub fn held_ancestor_calls_for_tests(&self) -> u64 {
+        self.held_ancestor_calls.load(Ordering::Relaxed)
+    }
+
+    pub fn commit_lfb_checked<P, V>(
+        &self,
+        directly: BlockHash,
+        ft_value: f32,
+        prevalidate: P,
+        validate: V,
+    ) -> Result<crate::rust::dag::finalization_commit::CommitOutcome, KvStoreError>
+    where
+        P: FnOnce(
+            &KeyValueDagRepresentation,
+        ) -> Result<(), crate::rust::dag::finalization_commit::CommitRefusal>,
+        V: FnOnce(
+            &KeyValueDagRepresentation,
+            Result<&HashSet<BlockHash>, &KvStoreError>,
+        ) -> Result<(), crate::rust::dag::finalization_commit::CommitRefusal>,
+    {
         use crate::rust::dag::finalization_commit::{
             commit_epoch_key, CommitOutcome, CommitRefusal, FinalizationCommitMarker, LfbPointer,
             LFB_POINTER_KEY,
@@ -2708,6 +2744,9 @@ impl BlockDagKeyValueStorage {
                         ),
                     )));
                 }
+            }
+            if let Err(refusal) = prevalidate(&dag) {
+                return Ok(CommitOutcome::Refused(refusal));
             }
             let finalizing = dag
                 .held_ancestors(directly.clone(), |hash| {
@@ -3013,6 +3052,101 @@ mod tests {
     };
 
     use super::*;
+
+    #[tokio::test]
+    async fn prevalidation_refusal_skips_ancestry_and_valid_commit_walks_once() {
+        use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+        use crate::rust::dag::finalization_commit::{CommitOutcome, CommitRefusal};
+
+        let mut manager = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new_with_hot_window(&mut manager, i64::MAX / 2)
+            .await
+            .unwrap();
+        let mut blocks = Vec::new();
+        for height in 0..=2 {
+            let parents = blocks
+                .last()
+                .map(|hash: &BlockHash| vec![hash.clone()])
+                .unwrap_or_default();
+            let block = models::rust::block_implicits::get_random_block(
+                Some(height),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(parents),
+                Some(vec![]),
+                None,
+                None,
+                Some(vec![]),
+                None,
+                None,
+            );
+            storage
+                .insert(
+                    &block,
+                    if height == 0 {
+                        InsertMode::Approved
+                    } else {
+                        InsertMode::Normal
+                    },
+                )
+                .unwrap();
+            blocks.push(block.block_hash);
+        }
+        let walks_before = storage.held_ancestor_calls_for_tests();
+        let refused = storage
+            .commit_lfb_checked(
+                blocks[2].clone(),
+                0.5,
+                |_| Err(CommitRefusal::StateChanged("stale".into())),
+                |_, _| panic!("ancestry validation must not run"),
+            )
+            .unwrap();
+        assert!(matches!(
+            refused,
+            CommitOutcome::Refused(CommitRefusal::StateChanged(_))
+        ));
+        assert_eq!(storage.held_ancestor_calls_for_tests(), walks_before);
+        assert_eq!(
+            storage.get_representation().unwrap().last_finalized_block(),
+            blocks[0]
+        );
+
+        let mut seen = None;
+        let committed = storage
+            .commit_lfb_checked(
+                blocks[2].clone(),
+                0.5,
+                |_| Ok(()),
+                |_, ancestors| {
+                    seen = Some(ancestors.unwrap().clone());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        let CommitOutcome::Committed(marker) = committed else {
+            panic!("expected a commit")
+        };
+        assert_eq!(storage.held_ancestor_calls_for_tests(), walks_before + 1);
+        assert_eq!(
+            seen.unwrap(),
+            marker
+                .indirect_sorted
+                .into_iter()
+                .map(|hash| hash.0)
+                .collect()
+        );
+        storage
+            .get_representation()
+            .unwrap()
+            .held_ancestors(blocks[2].clone(), |_| Ok(true))
+            .unwrap();
+        assert_eq!(storage.held_ancestor_calls_for_tests(), walks_before + 2);
+    }
 
     const DAG_STORES: [&str; 20] = [
         "block-metadata",

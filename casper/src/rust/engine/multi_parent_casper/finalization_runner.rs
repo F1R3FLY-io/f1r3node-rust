@@ -961,17 +961,21 @@ async fn adopt(
             })
     } else {
         ctx.block_dag_storage
-            .commit_lfb(new_lfb.hash.clone(), ft_value, |dag_now, finalizing| {
-                validate_commit(
-                    dag_now,
-                    &ctx.block_store,
-                    current,
-                    sigma,
-                    new_lfb,
-                    ftt,
-                    alin,
-                )
-                .and_then(|()| {
+            .commit_lfb_checked(
+                new_lfb.hash.clone(),
+                ft_value,
+                |dag_now| {
+                    validate_commit(
+                        dag_now,
+                        &ctx.block_store,
+                        current,
+                        sigma,
+                        new_lfb,
+                        ftt,
+                        alin,
+                    )
+                },
+                |dag_now, finalizing| {
                     require_bodies_above_anchor(
                         dag_now,
                         &ctx.block_store,
@@ -979,8 +983,8 @@ async fn adopt(
                         finalizing,
                         ctx.effective_anchor.load(Ordering::Acquire),
                     )
-                })
-            })
+                },
+            )
             .map(Some)
     };
     let persisted: Result<bool, KvStoreError> = match outcome {

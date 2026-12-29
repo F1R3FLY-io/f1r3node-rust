@@ -993,6 +993,8 @@ impl DetachedDagSnapshot {
         frontier_index.put(frontier_rows).map_err(read_failed)?;
 
         let representation = KeyValueDagRepresentation {
+            #[cfg(any(test, feature = "test-internals"))]
+            held_ancestor_calls: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             history: None,
             view_sequence: u64::MAX,
             view_max_height: None,

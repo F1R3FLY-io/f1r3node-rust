@@ -4554,3 +4554,129 @@ mod containment_history_tests {
         assert_eq!(selected.hash, cold);
     }
 }
+#[cfg(test)]
+mod finalization_commit_tests {
+    use block_storage::rust::dag::block_dag_key_value_storage::{
+        BlockDagKeyValueStorage, InsertMode,
+    };
+    use block_storage::rust::dag::finalization_commit::{CommitOutcome, CommitRefusal};
+    use models::rust::block_implicits::get_random_block;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    use super::*;
+    use crate::rust::engine::multi_parent_casper::finalization_runner::{
+        validate_commit, ALinPolicy,
+    };
+    use crate::rust::finality::floor_runner::snapshot_id;
+
+    #[tokio::test]
+    async fn stale_snapshot_skips_ancestry_and_preserves_last_finalized_block() {
+        let mut manager = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new_with_hot_window(&mut manager, i64::MAX / 2)
+            .await
+            .unwrap();
+        let store = KeyValueBlockStore::create_from_kvm(&mut manager)
+            .await
+            .unwrap();
+        let mut blocks = Vec::new();
+        for height in 0..=2 {
+            let parents = blocks
+                .last()
+                .map(
+                    |b: &models::rust::casper::protocol::casper_message::BlockMessage| {
+                        vec![b.block_hash.clone()]
+                    },
+                )
+                .unwrap_or_default();
+            let block = get_random_block(
+                Some(height),
+                Some(height as i32),
+                None,
+                None,
+                Some(vec![9; models::rust::validator::LENGTH].into()),
+                None,
+                Some(height),
+                Some(parents),
+                Some(vec![]),
+                Some(vec![]),
+                Some(vec![]),
+                Some(vec![]),
+                Some("test".into()),
+                None,
+            );
+            store.put_block_message(&block).unwrap();
+            storage
+                .insert(
+                    &block,
+                    if height == 0 {
+                        InsertMode::Approved
+                    } else {
+                        InsertMode::Normal
+                    },
+                )
+                .unwrap();
+            blocks.push(block);
+        }
+        let threshold = FtThreshold::from_f32_lossy(0.0);
+        let before = storage.get_representation().unwrap();
+        let sigma = snapshot_id(&before, threshold).unwrap();
+        let derived = Floor {
+            hash: blocks[0].block_hash.clone(),
+            block_number: 0,
+        };
+        let candidate = Floor {
+            hash: blocks[2].block_hash.clone(),
+            block_number: 2,
+        };
+        let next = get_random_block(
+            Some(3),
+            Some(3),
+            None,
+            None,
+            Some(vec![9; models::rust::validator::LENGTH].into()),
+            None,
+            Some(3),
+            Some(vec![candidate.hash.clone()]),
+            Some(vec![]),
+            Some(vec![]),
+            Some(vec![]),
+            Some(vec![]),
+            Some("test".into()),
+            None,
+        );
+        store.put_block_message(&next).unwrap();
+        storage.insert(&next, InsertMode::Normal).unwrap();
+        assert_ne!(
+            snapshot_id(&storage.get_representation().unwrap(), threshold).unwrap(),
+            sigma
+        );
+        let walks_before = storage.held_ancestor_calls_for_tests();
+        let result = storage
+            .commit_lfb_checked(
+                candidate.hash.clone(),
+                0.0,
+                |dag| {
+                    validate_commit(
+                        dag,
+                        &store,
+                        &derived,
+                        sigma,
+                        &candidate,
+                        threshold,
+                        ALinPolicy::Halt,
+                    )
+                },
+                |_, _| panic!("ancestry validation must not run"),
+            )
+            .unwrap();
+        assert!(
+            matches!(&result, CommitOutcome::Refused(CommitRefusal::StateChanged(message)) if message.contains("snapshot changed")),
+            "{result:?}"
+        );
+        assert_eq!(storage.held_ancestor_calls_for_tests(), walks_before);
+        assert_eq!(
+            storage.get_representation().unwrap().last_finalized_block(),
+            derived.hash
+        );
+    }
+}
