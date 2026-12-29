@@ -100,6 +100,7 @@ async fn checkpoint_block_with(
             post_state_hash: checkpoint.post_state_hash,
             bonds: checkpoint.bonds,
             block_number: next_block_num,
+            floor: None,
         },
         deploys: checkpoint.deploys,
         rejected_deploys: checkpoint.rejected_deploys,
@@ -107,6 +108,7 @@ async fn checkpoint_block_with(
         extra_bytes: Bytes::new(),
         applied_from_scope: checkpoint.applied_from_scope,
         merge_base: checkpoint.merge_base.unwrap_or_default(),
+        statements: Vec::new(),
     };
     tamper(&mut body);
     let header = Header {

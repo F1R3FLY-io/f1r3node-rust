@@ -5,6 +5,7 @@ use std::time::Duration;
 use casper::rust::blocks::proposer::propose_result::{ProposeFailure, ProposeStatus};
 use casper::rust::blocks::proposer::proposer::{new_proposer, ProposerResult};
 use casper::rust::casper::Casper;
+use casper::rust::signing_record::SigningRecord;
 use casper::rust::state::instances::ProposerState;
 use casper::rust::util::construct_deploy;
 use node::rust::instances::proposer_instance::ProposerInstance;
@@ -43,8 +44,17 @@ async fn proposer_handles_heartbeat_after_missing_precharge_reply() {
         node.casper.deploy(deploy, None).unwrap(),
         Either::Right(_)
     ));
+    let identity = node.validator_id_opt.clone().unwrap();
+    let record_dir = tempfile::tempdir().unwrap();
+    let signing_record = Arc::new(
+        SigningRecord::open(
+            &record_dir.path().join("record"),
+            &identity.public_key.bytes,
+        )
+        .unwrap(),
+    );
     let proposer = new_proposer(
-        node.validator_id_opt.clone().unwrap(),
+        identity,
         None,
         node.runtime_manager.clone(),
         node.block_store.clone(),
@@ -55,6 +65,7 @@ async fn proposer_handles_heartbeat_after_missing_precharge_reply() {
         node.rp_conf.clone(),
         F1r3flyEvents::new(),
         true,
+        signing_record,
     );
     let (tx, rx) = mpsc::channel(2);
     let worker = ProposerInstance::new(

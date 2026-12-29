@@ -572,6 +572,7 @@ async fn run_block_creator_phase_split_memory_profile() {
                     validator_identity.public_key.clone(),
                     next_seq_num,
                 ),
+                handoff_record: None,
             })]
         };
 

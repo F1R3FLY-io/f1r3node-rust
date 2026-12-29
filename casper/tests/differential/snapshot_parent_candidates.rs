@@ -140,8 +140,10 @@ async fn snapshots_handle_withdrawal_gc_and_rebonding_with_the_same_key() {
     let mut gc_conf = nodes[1].casper.casper_shard_conf().clone();
     gc_conf.enable_block_store_gc = true;
     let mut removed = None;
+    let mut next_to_leaving = None;
     for round in 0..60 {
         let block = nodes[1 + round % 3].create_block_unsafe(&[]).await.unwrap();
+        let next_to_leaving = next_to_leaving.get_or_insert(block.block_hash.clone());
         for node in &mut nodes {
             assert!(matches!(
                 node.add_block(block.clone()).await.unwrap(),
@@ -192,18 +194,20 @@ async fn snapshots_handle_withdrawal_gc_and_rebonding_with_the_same_key() {
             .await
             .unwrap();
         }
-        if nodes[1]
-            .block_store
-            .get(&last_leaving.block_hash)
-            .unwrap()
-            .is_none()
-        {
+        if nodes[1].block_store.get(next_to_leaving).unwrap().is_none() {
+            assert!(
+                nodes[1]
+                    .block_store
+                    .discard_stored(&last_leaving.block_hash)
+                    .unwrap(),
+                "GC keeps a retired validator's last body"
+            );
             removed = Some((before, dag));
             break;
         }
     }
-    let (before, dag) = removed
-        .expect("ordinary GC must remove the retired validator's old body once its exit is final");
+    let (before, dag) =
+        removed.expect("ordinary GC must pass the retired validator's last block once it left");
     assert!(dag.lookup(&last_leaving.block_hash).unwrap().is_some());
     let after = nodes[1]
         .casper
