@@ -70,12 +70,8 @@ if [ "$CASPER_RUNTIME" -eq 1 ]; then
 fi
 INFLIGHT_ITERATION=0
 INFLIGHT_BENCHMARK=0
+SAVED_PROTOCOL_VERSION=""
 if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
-	if [ -f "$OUTPUT_DIR/.soak-checkpoint-state.json" ] &&
-		! jq -e --argjson protocol "$PROTOCOL_VERSION" '.protocol_version == $protocol' "$OUTPUT_DIR/.soak-checkpoint-state.json" >/dev/null; then
-		printf 'Cannot resume a soak with a different protocol version.\n' >&2
-		exit 2
-	fi
 	if [ ! -f "$STATE_FILE" ] || [ -L "$STATE_FILE" ] || [ "$(wc -c <"$STATE_FILE")" -gt 4096 ]; then
 		printf 'The saved soak state must be a regular file of at most 4096 bytes.\n' >&2
 		exit 2
@@ -85,7 +81,7 @@ if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
 		saved_key="${saved_line%%=*}"
 		saved_value="${saved_line#*=}"
 		case "$saved_key" in
-			STARTED_AT|ITERATIONS|FAILURES|SEGMENT|BENCH_SEGMENTS|BENCH_FAILURES|INFLIGHT_ITERATION|INFLIGHT_BENCHMARK|MANIFEST_BOUND|RUNTIME_BOUND) ;;
+			STARTED_AT|ITERATIONS|FAILURES|SEGMENT|BENCH_SEGMENTS|BENCH_FAILURES|INFLIGHT_ITERATION|INFLIGHT_BENCHMARK|MANIFEST_BOUND|RUNTIME_BOUND|SAVED_PROTOCOL_VERSION) ;;
 			*) printf 'The saved soak state contains an unknown field.\n' >&2; exit 2 ;;
 		esac
 		if [[ " $saved_keys " == *" $saved_key "* ]] ||
@@ -104,6 +100,20 @@ if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
 	done
 	if [ "$STARTED_AT" -lt 1 ] || [ "$SEGMENT" -lt 1 ]; then
 		printf 'The saved start time and segment must be positive.\n' >&2
+		exit 2
+	fi
+	if [ -n "$SAVED_PROTOCOL_VERSION" ] && [ "$SAVED_PROTOCOL_VERSION" != "$PROTOCOL_VERSION" ]; then
+		printf 'Cannot resume a soak with a different protocol version.\n' >&2
+		exit 2
+	fi
+	if [ -f "$OUTPUT_DIR/.soak-checkpoint-state.json" ]; then
+		if ! jq -e --argjson protocol "$PROTOCOL_VERSION" '.protocol_version == $protocol' "$OUTPUT_DIR/.soak-checkpoint-state.json" >/dev/null; then
+			printf 'The checkpoint protocol does not match the current protocol.\n' >&2
+			exit 2
+		fi
+	elif [ -z "$SAVED_PROTOCOL_VERSION" ] && [ "$PROTOCOL_VERSION" != null ] &&
+		{ [ "$ITERATIONS" -gt 0 ] || [ "${BENCH_SEGMENTS:-0}" -gt 0 ]; }; then
+		printf 'Cannot identify the protocol of the saved soak measurements.\n' >&2
 		exit 2
 	fi
 	if { [ "$MANIFEST_BOUND" -ne 0 ] && [ "$MANIFEST_BOUND" -ne 1 ]; } ||
@@ -1005,6 +1015,9 @@ if [ -n "$NODE_REPO_DIR" ] && [ -f "$NODE_REPO_DIR/node/Cargo.toml" ]; then
 fi
 
 emit_soak_state() {
+	if [ "$PROTOCOL_VERSION" != null ]; then
+		printf 'SAVED_PROTOCOL_VERSION=%s\n' "$PROTOCOL_VERSION"
+	fi
 	if [ "$CASPER_RUNTIME" -eq 1 ]; then
 		printf 'RUNTIME_BOUND=1\n'
 	fi

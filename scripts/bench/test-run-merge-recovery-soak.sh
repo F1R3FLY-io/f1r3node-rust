@@ -196,6 +196,7 @@ for _ in $(seq 1 20); do
 	sleep 0.25
 done
 test -e "$TMP/output/iteration-00001-docker/.started"
+grep -qx 'SAVED_PROTOCOL_VERSION=7' "$TMP/output/.soak-state"
 jq -e '
   .target_ref == "unknown"
   and .protocol_version == 7
@@ -917,12 +918,24 @@ grep -q "harness archive reset incomplete for $TMP/si5/integration-tests/log-arc
 	{ cat "$TMP/driver5.log" >&2; echo 'the failed archive reset was not logged' >&2; exit 1; }
 test -s "$TMP/si5/integration-tests/log-archive/session-1/validator1.log"
 
-for state_case in valid interrupted executable duplicate unknown missing overflow; do
+for state_case in valid interrupted matching legacy changed unbound benchmark conflict executable duplicate unknown missing overflow; do
 	state_output="$TMP/state-$state_case"
 	mkdir -p "$state_output"
 	printf 'STARTED_AT=1\nITERATIONS=0\nFAILURES=0\nSEGMENT=1\n' >"$state_output/.soak-state"
 	case "$state_case" in
-		interrupted) printf 'STARTED_AT=1\nITERATIONS=49\nINFLIGHT_ITERATION=1\nFAILURES=1\nSEGMENT=1\n' >"$state_output/.soak-state" ;;
+		interrupted) printf 'STARTED_AT=1\nITERATIONS=49\nINFLIGHT_ITERATION=1\nFAILURES=1\nSEGMENT=1\nSAVED_PROTOCOL_VERSION=1\n' >"$state_output/.soak-state" ;;
+		matching|legacy|changed|unbound|conflict)
+			printf 'STARTED_AT=1\nITERATIONS=1\nFAILURES=0\nSEGMENT=1\n' >"$state_output/.soak-state"
+			case "$state_case" in
+				matching|conflict) printf 'SAVED_PROTOCOL_VERSION=1\n' >>"$state_output/.soak-state" ;;
+				legacy) printf '{"protocol_version":1}\n' >"$state_output/.soak-checkpoint-state.json" ;;
+				changed) printf 'SAVED_PROTOCOL_VERSION=7\n' >>"$state_output/.soak-state" ;;
+			esac
+			if [ "$state_case" = conflict ]; then
+				printf '{"protocol_version":7}\n' >"$state_output/.soak-checkpoint-state.json"
+			fi
+			;;
+		benchmark) printf 'BENCH_SEGMENTS=1\n' >>"$state_output/.soak-state" ;;
 		executable) printf 'printf executed >"$OUTPUT_DIR/executed"\nexit 2\n' >>"$state_output/.soak-state" ;;
 		duplicate) printf 'ITERATIONS=0\n' >>"$state_output/.soak-state" ;;
 		unknown) printf 'UNRECOGNIZED=0\n' >>"$state_output/.soak-state" ;;
@@ -933,13 +946,15 @@ for state_case in valid interrupted executable duplicate unknown missing overflo
 	status=0
 	timeout --signal=TERM --kill-after=2 15 env PATH="$TMP/bin:$PATH" \
 		FAKE_POETRY_PID_FILE="$TMP/state-child.pid" \
-		SOAK_DURATION_SECONDS=1 SYSTEM_INTEGRATION_DIR="$TMP/system-integration" \
+		SOAK_DURATION_SECONDS=1 F1R3FLY_PROTOCOL_VERSION=1 SYSTEM_INTEGRATION_DIR="$TMP/system-integration" \
 		SOAK_OUTPUT_DIR="$state_output" SOAK_RSS_CEILING_MB=0 \
 		SOAK_HOST_FREE_FLOOR_MB=0 SOAK_DISK_FREE_FLOOR_MB=0 \
 		"$ROOT/scripts/run-merge-recovery-soak.sh" >"$TMP/state-$state_case.log" 2>&1 || status=$?
-	if [ "$state_case" = valid ]; then
+	if [[ "$state_case" = valid || "$state_case" = matching || "$state_case" = legacy ]]; then
 		[ "$status" -eq 0 ] || { cat "$TMP/state-$state_case.log" >&2; exit 1; }
 		grep -q '^SEGMENT=2$' "$state_output/.soak-state"
+		grep -qx 'SAVED_PROTOCOL_VERSION=1' "$state_output/.soak-state"
+		jq -e '.protocol_version == 1' "$state_output/.soak-checkpoint-state.json" >/dev/null
 	elif [ "$state_case" = interrupted ]; then
 		[ "$status" -eq 1 ] || { cat "$TMP/state-$state_case.log" >&2; exit 1; }
 		grep -q '^interrupted_iteration: iteration 49 ' "$state_output/early-exit.txt"
