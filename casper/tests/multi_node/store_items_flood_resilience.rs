@@ -44,6 +44,7 @@ fn store_items_request_packet(root: &Blake2b256Hash, skip: i32, take: i32) -> Pa
         skip,
         take,
         max_bytes: 0,
+        ..Default::default()
     }
     .to_proto()
     .mk_packet()

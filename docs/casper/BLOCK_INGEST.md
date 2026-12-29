@@ -92,6 +92,8 @@ A requested block that the area refuses because its sender is at its limit takes
 
 When either pass makes room for a refused block, the area reserves that room for it before the evictions free it. Every other block counts the reserved room as taken. The reservation ends when the block arrives or when the node no longer needs it.
 
+When a requested block gets `AreaFull`, the reply releases its network slot. If the owner cannot reserve space, the block waits for room and peer announcements still supply candidates without shortening the retry interval while the area stays full. If space is reserved, the reservation stays in the pending area and the retry waits for a free network slot; the completed reply does not occupy one. A repeated `AreaFull` with an existing reservation does not run the reactive pass or reserve the same room again. Each tick can retry sooner when a free network slot and enough unreserved bytes are available, allowing for retries in flight. The 500 ms minimum still applies. The regular deadline allows progress even if the area remains full.
+
 An evicted block that others wait on becomes a need again. It keeps the peer that pushed it.
 
 ## Bodies on disk
