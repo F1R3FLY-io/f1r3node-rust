@@ -8328,9 +8328,15 @@ impl DebruijnInterpreter {
 
         // The locally_free cache carried over from `par` may now be stale;
         // the matcher substitutes before it relies on it.
-        Ok(evaled_exprs
+        let mut rest = par.clone_with_exprs(Vec::new());
+        // Methods compare their arguments as they are, so the variables of a bundle are resolved
+        // here. The substitution that follows charges for the result as before.
+        rest.bundles = rest
+            .bundles
             .into_iter()
-            .fold(par.clone_with_exprs(Vec::new()), concatenate_pars))
+            .map(|bundle| self.substitute.substitute_no_sort(bundle, 0, env))
+            .collect::<Result<_, _>>()?;
+        Ok(evaled_exprs.into_iter().fold(rest, concatenate_pars))
     }
 
     pub fn new(
