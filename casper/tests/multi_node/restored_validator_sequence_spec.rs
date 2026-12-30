@@ -1182,10 +1182,11 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
         .get_representation()
         .expect("dag");
     assert_eq!(
-        commitments_fault(&block, &dag, epoch_length).expect("judged"),
+        commitments_fault(&block, &block.header.chain_id, &dag, epoch_length).expect("judged"),
         None
     );
-    let refused = commitments_fault(&lie, &dag, epoch_length).expect("judged");
+    let refused =
+        commitments_fault(&lie, &lie.header.chain_id, &dag, epoch_length).expect("judged");
     assert!(
         matches!(
             refused,
@@ -1205,7 +1206,7 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
     let mut fetched = Vec::new();
     let restored_verdict = loop {
         let window_dag = window.block_dag_storage.get_representation().expect("dag");
-        match commitments_fault(&lie, &window_dag, epoch_length) {
+        match commitments_fault(&lie, &lie.header.chain_id, &window_dag, epoch_length) {
             Err(casper::rust::errors::CasperError::BlockNotHeld(hash, _)) => {
                 assert!(
                     fetched.len() < 8,
@@ -2241,6 +2242,24 @@ async fn a_committer_whose_floor_finalized_a_later_block_is_slashed_for_committi
         }),
         "a commitment its previous block already made"
     );
+
+    let mut of_another_chain = lying.clone();
+    of_another_chain.header.chain_id = Bytes::from_static(&[9; 32]);
+    let mut of_another_shard = lying.clone();
+    of_another_shard.shard_id = "another".to_string();
+    for foreign in [of_another_chain, of_another_shard] {
+        let foreign = identity.sign_block(&foreign);
+        let verdict = nodes[2].add_block(foreign).await.expect("process");
+        assert!(matches!(verdict, Either::Left(_)), "refused: {verdict:?}");
+        assert_eq!(
+            recovery_records(&nodes[2])
+                .lie_of(&lying.sender)
+                .expect("store")
+                .as_ref(),
+            Some(&evidence),
+            "a block of another chain or shard leaves the evidence that slashes its sender"
+        );
+    }
 }
 
 /// The committer's previous block cites the validator's second block; its
@@ -2851,11 +2870,12 @@ async fn a_node_without_the_recovery_asks_for_it_before_judging_a_kept_promise()
         .block_dag_storage
         .get_representation()
         .expect("dag");
-    let on_full = commitments_fault(&after, &full_dag, epoch_length).expect("full node");
+    let on_full = commitments_fault(&after, &after.header.chain_id, &full_dag, epoch_length)
+        .expect("full node");
     assert_eq!(on_full, None, "full node");
 
     let probe_dag = probe.block_dag_storage.get_representation().expect("dag");
-    match commitments_fault(&after, &probe_dag, epoch_length) {
+    match commitments_fault(&after, &after.header.chain_id, &probe_dag, epoch_length) {
         Err(CasperError::BlockNotHeld(hash, _)) => assert_eq!(
             hash, recovery.block_hash,
             "the node asks for the recovery the promise was kept by"
@@ -2865,7 +2885,8 @@ async fn a_node_without_the_recovery_asks_for_it_before_judging_a_kept_promise()
     admit_settled_from(&mut probe, &nodes[2], &recovery.block_hash);
     let probe_dag = probe.block_dag_storage.get_representation().expect("dag");
     assert_eq!(
-        commitments_fault(&after, &probe_dag, epoch_length).expect("judged"),
+        commitments_fault(&after, &after.header.chain_id, &probe_dag, epoch_length)
+            .expect("judged"),
         on_full,
         "as the full node, once it holds the recovery"
     );
@@ -3494,7 +3515,7 @@ async fn a_promise_to_a_target_its_block_builds_on_uncited_is_kept_by_that_block
     block.body.state.block_number += 1;
     block.body.statements = Vec::new();
     assert_eq!(
-        commitments_fault(&block, &dag, epoch_length).expect("judged"),
+        commitments_fault(&block, &block.header.chain_id, &dag, epoch_length).expect("judged"),
         None,
         "the block that no longer restates it is valid"
     );
