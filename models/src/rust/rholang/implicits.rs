@@ -103,21 +103,32 @@ pub fn single_unforgeable(p: &Par) -> Option<GUnforgeable> {
 }
 
 pub fn concatenate_pars(p: Par, mut that: Par) -> Par {
-    that.sends.extend(p.sends);
-    that.receives.extend(p.receives);
-    that.news.extend(p.news);
-    that.exprs.extend(p.exprs);
-    that.matches.extend(p.matches);
-    that.unforgeables.extend(p.unforgeables);
-    that.bundles.extend(p.bundles);
-    that.connectives.extend(p.connectives);
-    that.conditionals.extend(p.conditionals);
-    that.cost_signed_terms.extend(p.cost_signed_terms);
-    that.cost_stacks.extend(p.cost_stacks);
-    that.use_blocks.extend(p.use_blocks);
+    append(&mut that.sends, p.sends);
+    append(&mut that.receives, p.receives);
+    append(&mut that.news, p.news);
+    append(&mut that.exprs, p.exprs);
+    append(&mut that.matches, p.matches);
+    append(&mut that.unforgeables, p.unforgeables);
+    append(&mut that.bundles, p.bundles);
+    append(&mut that.connectives, p.connectives);
+    append(&mut that.conditionals, p.conditionals);
+    append(&mut that.cost_signed_terms, p.cost_signed_terms);
+    append(&mut that.cost_stacks, p.cost_stacks);
+    append(&mut that.use_blocks, p.use_blocks);
     that.locally_free = union(std::mem::take(&mut that.locally_free), p.locally_free);
     that.connective_used |= p.connective_used;
     that
+}
+
+/// Appends `more` to `list`. An empty list becomes `more` itself: to grow, it
+/// would reserve room for more elements than it gets, and a term keeps that
+/// room as long as it waits in the space.
+fn append<T>(list: &mut Vec<T>, more: Vec<T>) {
+    if list.is_empty() {
+        *list = more;
+    } else {
+        list.extend(more);
+    }
 }
 
 #[cfg(test)]
@@ -209,6 +220,14 @@ mod tests {
         ]);
         assert_eq!(combined.locally_free, vec![0b11]);
         assert!(combined.connective_used);
+    }
+
+    #[test]
+    fn concatenate_pars_reserves_no_room_in_an_empty_list() {
+        let combined = concatenate_pars(gint(1), Par::default());
+        assert_eq!(combined.exprs.capacity(), 1);
+        let combined = concatenate_pars(Par::default(), gint(1));
+        assert_eq!(combined.exprs.capacity(), 1);
     }
 
     #[test]

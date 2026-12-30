@@ -28,11 +28,11 @@ where
 {
     pub(super) fn locked_consume(
         &self,
-        channels: &[C],
-        patterns: &[P],
-        continuation: &K,
+        channels: Vec<C>,
+        patterns: Vec<P>,
+        continuation: K,
         persist: bool,
-        peeks: &BTreeSet<i32>,
+        peeks: BTreeSet<i32>,
         consume_ref: &Consume,
     ) -> Result<MaybeConsumeResult<C, P, A, K>, RSpaceError> {
         // Span[F].traceI("locked-consume") from Scala
@@ -45,14 +45,14 @@ where
             .increment(t0.elapsed().as_nanos() as u64);
 
         let t1 = Instant::now();
-        let channel_to_indexed_data = self.fetch_channel_to_index_data(channels);
+        let channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
         metrics::counter!("rspace.consume.fetch_data_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t1.elapsed().as_nanos() as u64);
         let pattern_sizes: Vec<usize> = patterns
             .iter()
             .map(|pattern| self.matcher.pattern_size(pattern))
             .collect();
-        let guard_size = self.matcher.guard_size(continuation);
+        let guard_size = self.matcher.guard_size(&continuation);
         let mut work = SearchWork::default();
         let totals: Vec<(usize, usize)> = channels
             .iter()
@@ -79,11 +79,7 @@ where
         search_charge::charge(work, self.search_charging_required())?;
 
         let t2 = Instant::now();
-        let zipped: Vec<(C, P)> = channels
-            .iter()
-            .cloned()
-            .zip(patterns.iter().cloned())
-            .collect();
+        let zipped: Vec<(&C, &P)> = channels.iter().zip(&patterns).collect();
         // DFS over per-channel spatial matches. On a `where`-guarded
         // receive, the predicate below rejects combinations whose bound
         // values don't pass the guard, and the search backtracks to the
@@ -94,16 +90,16 @@ where
             &self.matcher,
             &zipped,
             &channel_to_indexed_data,
-            |matched| self.matcher.check_commit(continuation, matched),
+            |matched| self.matcher.check_commit(&continuation, matched),
         );
         metrics::counter!("rspace.consume.match_ns", "source" => RSPACE_METRICS_SOURCE)
             .increment(t2.elapsed().as_nanos() as u64);
 
         let wk = WaitingContinuation {
-            patterns: patterns.to_vec(),
-            continuation: continuation.clone(),
+            patterns,
+            continuation,
             persist,
-            peeks: peeks.clone(),
+            peeks,
             source: consume_ref.clone(),
             pattern_sizes,
             guard_size,
@@ -119,7 +115,7 @@ where
                     COMM::new(
                         &data_candidates,
                         consume_ref.clone(),
-                        peeks.clone(),
+                        wk.peeks.clone(),
                         produce_counters_closure,
                     ),
                     CONSUME_COMM_LABEL,
@@ -132,7 +128,7 @@ where
             }
             None => {
                 let t3 = Instant::now();
-                self.store_waiting_continuation(channels.to_vec(), wk);
+                self.store_waiting_continuation(channels, wk);
                 metrics::counter!("rspace.consume.store_continuation_ns", "source" => RSPACE_METRICS_SOURCE)
                     .increment(t3.elapsed().as_nanos() as u64);
                 tracing::trace!(target: "f1r3fly.rspace.ops", mark = "finished-locked-consume", "locked_consume");
@@ -188,14 +184,14 @@ where
 
     pub(super) fn wrap_result(
         &self,
-        channels: &[C],
+        channels: Vec<C>,
         wk: WaitingContinuation<P, K>,
         data_candidates: Vec<ConsumeCandidate<C, A>>,
     ) -> MaybeConsumeResult<C, P, A, K> {
         let cont_result = ContResult {
             continuation: wk.continuation,
             persistent: wk.persist,
-            channels: channels.to_vec(),
+            channels,
             patterns: wk.patterns,
             peek: !wk.peeks.is_empty(),
         };

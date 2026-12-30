@@ -497,7 +497,7 @@ impl Substitute {
     where
         Self: SubstituteTrait<A>,
     {
-        terms
+        shrunk(terms)
             .into_iter()
             .map(|term| self.substitute(term, depth, env))
             .collect()
@@ -512,7 +512,7 @@ impl Substitute {
     where
         Self: SubstituteTrait<A>,
     {
-        terms
+        shrunk(terms)
             .into_iter()
             .map(|term| self.substitute_no_sort(term, depth, env))
             .collect()
@@ -1693,6 +1693,13 @@ fn finished(mut value: Par, env: &Env<Par>) -> Par {
     value
 }
 
+/// The list without room for more elements. A substitution in place keeps that
+/// room, and so does the space.
+fn shrunk<A>(mut terms: Vec<A>) -> Vec<A> {
+    terms.shrink_to_fit();
+    terms
+}
+
 fn set_bits_until(bits: Vec<u8>, until: i32) -> Vec<u8> {
     if until <= 0 {
         return Vec::new();
@@ -1713,6 +1720,32 @@ mod tests {
     fn substitute_instance() -> Substitute {
         Substitute {
             cost: CostManager::new(Cost::create(i64::MAX, "substitute unit test".to_string())),
+        }
+    }
+
+    #[test]
+    fn substitution_reserves_no_room_in_a_list() {
+        let mut ps = Vec::with_capacity(8);
+        ps.push(new_boundvar_par(0, vec![0b1], false));
+        let list = Par::default().with_exprs(vec![Expr {
+            expr_instance: Some(ExprInstance::EListBody(EList {
+                ps,
+                locally_free: vec![0b1],
+                connective_used: false,
+                remainder: None,
+            })),
+        }]);
+        let env = Env::new().put(new_gint_par(7, Vec::new(), false));
+
+        let done = substitute_instance().substitute_no_sort(list, 0, &env);
+        let done = done.expect("the variable is bound");
+        assert_eq!(done.exprs.capacity(), 1);
+        match &done.exprs[0].expr_instance {
+            Some(ExprInstance::EListBody(list)) => {
+                assert_eq!(list.ps, vec![new_gint_par(7, Vec::new(), false)]);
+                assert_eq!(list.ps.capacity(), 1);
+            }
+            other => panic!("not a list: {other:?}"),
         }
     }
 

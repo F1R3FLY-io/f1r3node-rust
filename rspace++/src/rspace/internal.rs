@@ -95,7 +95,7 @@ pub struct ConsumeCandidate<C, A: Clone> {
 #[derive(Debug)]
 pub struct ProduceCandidate<C, P: Clone, A: Clone, K: Clone> {
     pub channels: Vec<C>,
-    pub continuation: WaitingContinuation<P, K>,
+    pub continuation: std::sync::Arc<WaitingContinuation<P, K>>,
     pub continuation_index: i32,
     pub data_candidates: Vec<ConsumeCandidate<C, A>>,
 }

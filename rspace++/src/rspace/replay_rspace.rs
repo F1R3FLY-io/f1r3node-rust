@@ -824,11 +824,7 @@ where
                 Ok(self.store_waiting_continuation(channels, wk))
             }
             Some(comms_list) => {
-                let channel_patterns: Vec<(C, P)> = channels
-                    .iter()
-                    .cloned()
-                    .zip(wk.patterns.iter().cloned())
-                    .collect();
+                let channel_patterns: Vec<(&C, &P)> = channels.iter().zip(&wk.patterns).collect();
                 match self.get_comm_and_consume_candidates(&channel_patterns, &comms_list) {
                     None => {
                         tracing::trace!(target: "f1r3fly.rspace.ops", channels = ?consume_ref.channel_hashes, n_recorded_comms = comms_list.len(), "replay.consume STALL-B: recorded COMM exists but matching produce data not present (produce diverged / missing in merged pre-state)");
@@ -893,7 +889,7 @@ where
 
     fn get_comm_and_consume_candidates<'c>(
         &self,
-        channel_patterns: &[(C, P)],
+        channel_patterns: &[(&C, &P)],
         comms: &'c [Arc<COMM>],
     ) -> Option<(&'c COMM, Vec<ConsumeCandidate<C, A>>)> {
         self.get_comm_or_candidate(comms, |comm| self.run_matcher_consume(channel_patterns, comm))
@@ -901,12 +897,12 @@ where
 
     fn run_matcher_consume(
         &self,
-        channel_patterns: &[(C, P)],
+        channel_patterns: &[(&C, &P)],
         comm: &COMM,
     ) -> Option<Vec<ConsumeCandidate<C, A>>> {
         let channel_to_indexed_data_map: HashMap<C, IndexedData<A>> = channel_patterns
             .iter()
-            .map(|(c, _)| {
+            .map(|&(c, _)| {
                 let filtered_data = self
                     .get_store()
                     .get_data_arc(c)
@@ -1078,7 +1074,7 @@ where
             peeks,
             source: consume_ref,
             ..
-        } = &continuation;
+        } = &*continuation;
 
         let produce_counters_closure = |produces: &[Produce]| self.produce_counters(produces);
         let comm_ref = COMM::new(
@@ -1107,6 +1103,7 @@ where
 
         self.remove_matched_datum_and_join(&channels, &data_candidates);
         self.remove_bindings_for(comm_ref);
+        let continuation = Arc::try_unwrap(continuation).unwrap_or_else(|shared| (*shared).clone());
         self.wrap_result(channels, continuation, data_candidates)
     }
 
@@ -1308,11 +1305,7 @@ where
         } else {
             let consume_ref = Consume::create(&channels, &patterns, &continuation, true);
             let channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
-            let zipped: Vec<(C, P)> = channels
-                .iter()
-                .cloned()
-                .zip(patterns.iter().cloned())
-                .collect();
+            let zipped: Vec<(&C, &P)> = channels.iter().zip(&patterns).collect();
             // Installs run at startup against an empty store, so there is no
             // guard to evaluate; the predicate is the default-true no-op.
             let options: Option<Vec<ConsumeCandidate<C, A>>> = self.extract_data_candidates(

@@ -214,7 +214,7 @@ where
         metrics::counter!("rspace.consume.calls", "source" => RSPACE_METRICS_SOURCE).increment(1);
         let start = Instant::now();
         let result =
-            self.locked_consume(&channels, &patterns, &continuation, persist, &peeks, &consume_ref);
+            self.locked_consume(channels, patterns, continuation, persist, peeks, &consume_ref);
         let duration = start.elapsed();
         metrics::histogram!("comm_consume_time_seconds", "source" => RSPACE_METRICS_SOURCE)
             .record(duration.as_secs_f64());

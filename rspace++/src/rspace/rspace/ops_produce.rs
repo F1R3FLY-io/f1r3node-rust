@@ -181,7 +181,7 @@ where
             peeks,
             source: consume_ref,
             ..
-        } = &continuation;
+        } = &*continuation;
 
         let produce_counters_closure = |produces: &[Produce]| self.produce_counters(produces);
         self.log_comm(
@@ -201,7 +201,8 @@ where
 
         self.remove_matched_datum_and_join(&channels, &data_candidates);
 
-        self.wrap_result(&channels, continuation, data_candidates)
+        let continuation = Arc::try_unwrap(continuation).unwrap_or_else(|shared| (*shared).clone());
+        self.wrap_result(channels, continuation, data_candidates)
     }
 
     fn store_data(&self, channel: &C, datum: Datum<A>) -> MaybeProduceResult<C, P, A, K> {

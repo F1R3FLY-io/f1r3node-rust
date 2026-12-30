@@ -1,6 +1,6 @@
 // See rspace/src/main/scala/coop/rchain/rspace/SpaceMatcher.scala
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::r#match::Match;
 use super::rspace_interface::ISpace;
@@ -52,7 +52,7 @@ where
     fn extract_data_candidates<F>(
         &self,
         matcher: &Box<dyn Match<P, A, K>>,
-        channel_pattern_pairs: &[(C, P)],
+        channel_pattern_pairs: &[(&C, &P)],
         channel_to_indexed_data: &HashMap<C, IndexedData<A>>,
         check_commit: F,
     ) -> Option<Vec<ConsumeCandidate<C, A>>>
@@ -68,7 +68,7 @@ where
         let mut per_channel: Vec<Vec<MatchEntry<A>>> =
             Vec::with_capacity(channel_pattern_pairs.len());
         for (channel, pattern) in channel_pattern_pairs {
-            let data = channel_to_indexed_data.get(channel)?;
+            let data = channel_to_indexed_data.get(*channel)?;
             let mut matches: Vec<MatchEntry<A>> = Vec::new();
             for (data_idx, (datum, data_index)) in data.iter().enumerate() {
                 probes += 1;
@@ -108,7 +108,7 @@ where
         // vector (same as `MatchEntry::data_idx`). A persistent datum can
         // be reused across binds of the same channel, so it is never
         // inserted into `used`.
-        let mut used: HashSet<(C, usize)> = HashSet::new();
+        let mut used: Vec<(&C, usize)> = Vec::with_capacity(channel_pattern_pairs.len());
         if dfs_over_matches(
             channel_pattern_pairs,
             &per_channel,
@@ -124,7 +124,7 @@ where
                 .map(|((mut matches, &match_idx), (channel, _))| {
                     let entry = matches.swap_remove(match_idx);
                     ConsumeCandidate {
-                        channel: channel.clone(),
+                        channel: (*channel).clone(),
                         datum: entry.datum,
                         removed_datum: entry.removed_datum,
                         datum_index: entry.datum_index,
@@ -153,11 +153,8 @@ where
                 continue;
             }
             let __pair_start = std::time::Instant::now();
-            let channel_pattern_pairs: Vec<(C, P)> = channels
-                .iter()
-                .cloned()
-                .zip(cont.patterns.iter().cloned())
-                .collect();
+            let channel_pattern_pairs: Vec<(&C, &P)> =
+                channels.iter().zip(&cont.patterns).collect();
             metrics::counter!(RSPACE_MATCHER_EXTRACT_FIRST_MATCH_PAIR_CONSTRUCTION_NS_METRIC, "source" => RSPACE_METRICS_SOURCE)
                 .increment(__pair_start.elapsed().as_nanos() as u64);
 
@@ -177,9 +174,7 @@ where
                     .increment(1);
                 return Some(ProduceCandidate {
                     channels,
-                    // Deref-clone the inner continuation only on a successful
-                    // match — failed probes never deep-clone.
-                    continuation: (**cont).clone(),
+                    continuation: cont.clone(),
                     continuation_index: *index,
                     data_candidates,
                 });
@@ -194,16 +189,16 @@ where
 /// `check_commit` at the leaf. Same-channel joins are handled by the
 /// `used` set, which blocks the same non-persistent datum from being
 /// consumed by two binds of the same channel.
-fn dfs_over_matches<C, A, F>(
-    channel_pattern_pairs: &[(C, impl Sized)],
+fn dfs_over_matches<'c, C, A, F>(
+    channel_pattern_pairs: &[(&'c C, impl Sized)],
     per_channel: &[Vec<MatchEntry<A>>],
     check_commit: &F,
     idx: usize,
-    used: &mut HashSet<(C, usize)>,
+    used: &mut Vec<(&'c C, usize)>,
     acc: &mut Vec<usize>,
 ) -> bool
 where
-    C: Clone + std::hash::Hash + Eq,
+    C: Eq,
     A: Clone,
     F: Fn(&[A]) -> bool,
 {
@@ -218,16 +213,19 @@ where
             .collect();
         return check_commit(&matched);
     }
-    let (channel, _) = &channel_pattern_pairs[idx];
+    let channel = channel_pattern_pairs[idx].0;
     for (match_idx, entry) in per_channel[idx].iter().enumerate() {
         // A non-persistent datum already consumed by an earlier bind on
         // the same channel cannot be consumed again. Persistent datums
         // are not tracked — they can appear in multiple binds.
-        if !entry.datum.persist && used.contains(&(channel.clone(), entry.data_idx)) {
+        if !entry.datum.persist &&
+            used.iter()
+                .any(|(other, data_idx)| *data_idx == entry.data_idx && *other == channel)
+        {
             continue;
         }
         let mark = if !entry.datum.persist {
-            used.insert((channel.clone(), entry.data_idx));
+            used.push((channel, entry.data_idx));
             true
         } else {
             false
@@ -238,7 +236,7 @@ where
         }
         acc.pop();
         if mark {
-            used.remove(&(channel.clone(), entry.data_idx));
+            used.pop();
         }
     }
     false
@@ -326,7 +324,7 @@ mod tests {
         let matched = space.extract_first_match(&matcher, channels, candidates, data);
 
         assert_eq!(
-            matched.map(|candidate| candidate.continuation.continuation),
+            matched.map(|candidate| candidate.continuation.continuation.clone()),
             Some("second".to_string())
         );
     }
@@ -343,7 +341,8 @@ mod tests {
                 .unwrap();
         let matcher: Box<dyn Match<Pattern, String, String>> = Box::new(PatternMatch);
 
-        let pairs = vec![("c".to_string(), Pattern::Any)];
+        let channel = "c".to_string();
+        let pairs = vec![(&channel, &Pattern::Any)];
         let data = HashMap::from([("c".to_string(), vec![
             (datum("c", "reject"), 0),
             (datum("c", "reject"), 1),
@@ -372,10 +371,9 @@ mod tests {
                 .unwrap();
         let matcher: Box<dyn Match<Pattern, String, String>> = Box::new(PatternMatch);
 
-        let pairs = vec![
-            ("a".to_string(), Pattern::Any),
-            ("b".to_string(), Pattern::Exactly("will-never-match".to_string())),
-        ];
+        let (a, b) = ("a".to_string(), "b".to_string());
+        let never = Pattern::Exactly("will-never-match".to_string());
+        let pairs = vec![(&a, &Pattern::Any), (&b, &never)];
         let data = HashMap::from([
             ("a".to_string(), vec![(datum("a", "x"), 0)]),
             ("b".to_string(), vec![(datum("b", "y"), 0)]),
@@ -423,7 +421,8 @@ mod tests {
             Box::new(CountingMatch(calls.clone()));
 
         let data_per_channel = 10usize;
-        let pairs = vec![("a".to_string(), Pattern::Any), ("b".to_string(), Pattern::Any)];
+        let (a, b) = ("a".to_string(), "b".to_string());
+        let pairs = vec![(&a, &Pattern::Any), (&b, &Pattern::Any)];
         let data = HashMap::from([
             (
                 "a".to_string(),

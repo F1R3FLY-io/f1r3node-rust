@@ -41,11 +41,7 @@ where
         }
         let consume_ref = Consume::create(&channels, &patterns, &continuation, true);
         let channel_to_indexed_data = self.fetch_channel_to_index_data(&channels);
-        let zipped: Vec<(C, P)> = channels
-            .iter()
-            .cloned()
-            .zip(patterns.iter().cloned())
-            .collect();
+        let zipped: Vec<(&C, &P)> = channels.iter().zip(&patterns).collect();
         // Installs run at startup against an empty store, so there is no
         // guard to evaluate; the predicate is the default-true no-op.
         let options: Option<Vec<ConsumeCandidate<C, A>>> =

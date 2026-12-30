@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -56,7 +57,7 @@ const HOT_STORE_HISTORY_CACHE_METRICS_UPDATE_INTERVAL_MS: u64 = 250;
 // keeping the shard count (and therefore snapshot cost) bounded and small.
 const NUM_SHARDS: usize = 256;
 
-fn shard_of<K: Hash>(k: &K) -> usize {
+fn shard_of<K: Hash + ?Sized>(k: &K) -> usize {
     use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     k.hash(&mut hasher);
@@ -103,7 +104,11 @@ where
         }
     }
 
-    fn get(&self, k: &K) -> Option<V> {
+    fn get<Q>(&self, k: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
         self.shards[shard_of(k)]
             .read()
             .expect("shard read lock")
@@ -111,7 +116,11 @@ where
             .cloned()
     }
 
-    fn contains_key(&self, k: &K) -> bool {
+    fn contains_key<Q>(&self, k: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
         self.shards[shard_of(k)]
             .read()
             .expect("shard read lock")
@@ -130,7 +139,8 @@ where
     // the DashMap::entry() Occupied/Vacant pattern used throughout the
     // original produce/consume methods -- one shard-scoped write lock, one
     // in-place (COW) mutation of that shard's persistent map.
-    fn with_entry<R>(&self, k: &K, f: impl FnOnce(&mut imbl::HashMap<K, V>) -> R) -> R {
+    fn with_entry<Q, R>(&self, k: &Q, f: impl FnOnce(&mut imbl::HashMap<K, V>) -> R) -> R
+    where Q: Hash + ?Sized {
         let idx = shard_of(k);
         let mut guard = self.shards[idx].write().expect("shard write lock");
         f(&mut guard)
@@ -468,10 +478,9 @@ where
     fn get_continuations_arc(&self, channels: &[C]) -> Vec<Arc<WaitingContinuation<P, K>>> {
         metrics::counter!(HOT_STORE_GET_CONT_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
-        let channels_vec = channels.to_vec();
         // Cloning a Vec<Arc<_>> is just refcount bumps — no continuation-body clone.
-        let continuations = self.continuations.get(&channels_vec);
-        let installed = self.installed_continuations.get(&channels_vec);
+        let continuations = self.continuations.get(channels);
+        let installed = self.installed_continuations.get(channels);
 
         match (continuations, installed) {
             (Some(conts), Some(inst)) => {
@@ -487,7 +496,7 @@ where
                 let from_history: Vec<Arc<WaitingContinuation<P, K>>> =
                     self.get_cont_from_history_store(channels);
                 self.continuations
-                    .insert(channels_vec, from_history.clone());
+                    .insert(channels.to_vec(), from_history.clone());
                 let mut result = Vec::with_capacity(from_history.len() + 1);
                 result.push(inst);
                 result.extend(from_history);
@@ -499,7 +508,7 @@ where
                 let from_history: Vec<Arc<WaitingContinuation<P, K>>> =
                     self.get_cont_from_history_store(channels);
                 self.continuations
-                    .insert(channels_vec, from_history.clone());
+                    .insert(channels.to_vec(), from_history.clone());
                 from_history
             }
         }
@@ -510,9 +519,8 @@ where
         metrics::counter!(HOT_STORE_PUT_CONT_CALLS_METRIC, "source" => RSPACE_METRICS_SOURCE)
             .increment(1);
 
-        let channels_vec = channels.to_vec();
-        self.continuations.with_entry(&channels_vec, |map| {
-            match map.get_mut(&channels_vec) {
+        self.continuations.with_entry(channels, |map| {
+            match map.get_mut(channels) {
                 Some(existing) => {
                     metrics::counter!(HOT_STORE_PUT_CONT_EXISTING_COUNT_METRIC, "source" => RSPACE_METRICS_SOURCE)
                         .increment(existing.len() as u64);
@@ -526,7 +534,7 @@ where
                     metrics::counter!(HOT_STORE_PUT_CONT_EXISTING_COUNT_METRIC, "source" => RSPACE_METRICS_SOURCE)
                         .increment(new_continuations.len() as u64);
                     new_continuations.insert(0, Arc::new(wc));
-                    map.insert(channels_vec.clone(), new_continuations);
+                    map.insert(channels.to_vec(), new_continuations);
                 }
             }
         });
@@ -542,8 +550,7 @@ where
     }
 
     fn remove_continuation(&self, channels: &[C], index: i32) -> Option<()> {
-        let channels_vec = channels.to_vec();
-        let is_installed = self.installed_continuations.contains_key(&channels_vec);
+        let is_installed = self.installed_continuations.contains_key(channels);
         let removing_installed = is_installed && index == 0;
         let removed_index = if is_installed { index - 1 } else { index };
 
@@ -553,7 +560,7 @@ where
         }
 
         self.continuations
-            .with_entry(&channels_vec, |map| match map.get_mut(&channels_vec) {
+            .with_entry(channels, |map| match map.get_mut(channels) {
                 Some(existing) => {
                     let len = existing.len();
                     let out_of_bounds = removed_index < 0 || removed_index as usize >= len;
@@ -577,7 +584,7 @@ where
                         from_history.remove(removed_index as usize);
                         Some(())
                     };
-                    map.insert(channels_vec.clone(), from_history);
+                    map.insert(channels.to_vec(), from_history);
                     result
                 }
             })
@@ -738,12 +745,11 @@ where
 
     fn remove_join(&self, channel: &C, join: &[C]) -> Option<()> {
         let has_join_in_state = self.joins.contains_key(channel);
-        let join_vec = join.to_vec();
         // Only emptiness matters here — avoid deep-cloning continuations.
-        let do_remove = if self.installed_continuations.contains_key(&join_vec) {
+        let do_remove = if self.installed_continuations.contains_key(join) {
             false
         } else {
-            match self.continuations.get(&join_vec).map(|v| v.len()) {
+            match self.continuations.get(join).map(|v| v.len()) {
                 Some(len) => len == 0,
                 None => self.get_cont_from_history_store(join).is_empty(),
             }
