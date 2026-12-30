@@ -96,19 +96,15 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_default_mode(rhoSpec, _, ackCh) = {{
-      for(@r <- @fs!?("openFile", "target", {{}})) {{
-        match r {{
-          [true, _cap] => {{
-            rhoSpec!("assert", (true, "==", true),
-              "openFile with empty options succeeds (mode defaults to r)",
-              *ackCh)
-          }}
-          _ => {{
-            rhoSpec!("assert", (r, "==", "[true, _cap]"),
-              "openFile with empty options must return [true, cap]",
-              *ackCh)
-          }}
-        }}
+      try @[_cap] <- @fs!?("openFile", "target", {{}}) {{
+        rhoSpec!("assert", (true, "==", true),
+          "openFile with empty options succeeds (mode defaults to r)",
+          *ackCh)
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _cap]"),
+          "openFile with empty options must return [true, cap]",
+          *ackCh)
       }}
     }}
   }}
@@ -155,19 +151,15 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_no_mode_key(rhoSpec, _, ackCh) = {{
-      for(@r <- @fs!?("openFile", "target", {{"other": "value"}})) {{
-        match r {{
-          [true, _cap] => {{
-            rhoSpec!("assert", (true, "==", true),
-              "openFile with non-mode options defaults to r",
-              *ackCh)
-          }}
-          _ => {{
-            rhoSpec!("assert", (r, "==", "[true, _cap]"),
-              "openFile with non-mode options must return [true, cap]",
-              *ackCh)
-          }}
-        }}
+      try @[_cap] <- @fs!?("openFile", "target", {{"other": "value"}}) {{
+        rhoSpec!("assert", (true, "==", true),
+          "openFile with non-mode options defaults to r",
+          *ackCh)
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _cap]"),
+          "openFile with non-mode options must return [true, cap]",
+          *ackCh)
       }}
     }}
   }}
@@ -226,26 +218,47 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_all_modes(rhoSpec, _, ackCh) = {{
-      for(@rR   <- @fs!?("openFile", "target", {{"mode": "r"}});
-          @rRW  <- @fs!?("openFile", "target", {{"mode": "r+"}});
-          @rW   <- @fs!?("openFile", "target", {{"mode": "w"}});
-          @rWP  <- @fs!?("openFile", "target", {{"mode": "w+"}});
-          @rA   <- @fs!?("openFile", "target", {{"mode": "a"}});
-          @rAP  <- @fs!?("openFile", "target", {{"mode": "a+"}})) {{
-        match [rR, rRW, rW, rWP, rA, rAP] {{
-          [[true, _], [true, _], [true, _], [true, _], [true, _], [true, _]] => {{
-            rhoSpec!("assert", (true, "==", true),
-              "every non-exclusive mode on rw bundle returns [true, cap]",
-              *ackCh)
-          }}
-          _ => {{
-            rhoSpec!("assert",
-              ([rR, rRW, rW, rWP, rA, rAP], "==",
-               "[[true,_], [true,_], [true,_], [true,_], [true,_], [true,_]]"),
-              "every non-exclusive mode must succeed on rw bundle",
-              *ackCh)
-          }}
-        }}
+      // Nested try/catch per mode; a failure on any mode fires the
+      // innermost catch that was reached, so a regression dropping
+      // one mode yields a specific (code, msg) assertion.
+      try @[_rR]  <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+      try @[_rRW] <- @fs!?("openFile", "target", {{"mode": "r+"}}) {{
+      try @[_rW]  <- @fs!?("openFile", "target", {{"mode": "w"}}) {{
+      try @[_rWP] <- @fs!?("openFile", "target", {{"mode": "w+"}}) {{
+      try @[_rA]  <- @fs!?("openFile", "target", {{"mode": "a"}}) {{
+      try @[_rAP] <- @fs!?("openFile", "target", {{"mode": "a+"}}) {{
+        rhoSpec!("assert", (true, "==", true),
+          "every non-exclusive mode on rw bundle returns [true, cap]",
+          *ackCh)
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _]"),
+          "openFile mode \"a+\" must succeed on rw bundle", *ackCh)
+      }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _]"),
+          "openFile mode \"a\" must succeed on rw bundle", *ackCh)
+      }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _]"),
+          "openFile mode \"w+\" must succeed on rw bundle", *ackCh)
+      }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _]"),
+          "openFile mode \"w\" must succeed on rw bundle", *ackCh)
+      }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _]"),
+          "openFile mode \"r+\" must succeed on rw bundle", *ackCh)
+      }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _]"),
+          "openFile mode \"r\" must succeed on rw bundle", *ackCh)
       }}
     }}
   }}
@@ -306,15 +319,26 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_stdin_default(rhoSpec, _, ackCh) = {{
-      for(@[true, stdin] <- @fs!?("stdin")) {{
-        for(@r <- @stdin!?("noSuchMethod", 1)) {{
+      try @[stdin] <- @fs!?("stdin") {{
+        // The method call fails by design — catch is the asserted path.
+        try <- @stdin!?("noSuchMethod", 1) {{
+          rhoSpec!("assert", ([true], "==",
+            [false, "FSERR_UNSUPPORTED",
+             "unknown method or not supported on Stdin"]),
+            "Stdin unknown-method must NOT return success", *ackCh)
+        }}
+        catch @[code, msg] {{
           rhoSpec!("assert",
-            (r, "==",
+            ([false, code, msg], "==",
              [false, "FSERR_UNSUPPORTED",
               "unknown method or not supported on Stdin"]),
             "Stdin unknown-method returns pinned FSERR_UNSUPPORTED tuple",
             *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, stdin]"),
+          "Fs.stdin must return the stdin cap", *ackCh)
       }}
     }}
   }}
@@ -357,15 +381,25 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_stdout_default(rhoSpec, _, ackCh) = {{
-      for(@[true, stdout] <- @fs!?("stdout")) {{
-        for(@r <- @stdout!?("noSuchMethod", 1)) {{
+      try @[stdout] <- @fs!?("stdout") {{
+        try <- @stdout!?("noSuchMethod", 1) {{
+          rhoSpec!("assert", ([true], "==",
+            [false, "FSERR_UNSUPPORTED",
+             "unknown method or not supported on Stdout"]),
+            "Stdout unknown-method must NOT return success", *ackCh)
+        }}
+        catch @[code, msg] {{
           rhoSpec!("assert",
-            (r, "==",
+            ([false, code, msg], "==",
              [false, "FSERR_UNSUPPORTED",
               "unknown method or not supported on Stdout"]),
             "Stdout unknown-method returns pinned FSERR_UNSUPPORTED tuple",
             *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, stdout]"),
+          "Fs.stdout must return the stdout cap", *ackCh)
       }}
     }}
   }}
@@ -435,19 +469,15 @@ in {{
     contract test_versioned_uri(rhoSpec, _, ackCh) = {{
       // fs is the bundle+ around the Fs unforgeable name.  Send
       // "stdin" to it and verify the reply is [true, cap].
-      for (@r <- @fs!?("stdin")) {{
-        match r {{
-          [true, _cap] => {{
-            rhoSpec!("assert", (true, "==", true),
-              "versioned URN resolves to a functional Fs cap",
-              *ackCh)
-          }}
-          _ => {{
-            rhoSpec!("assert", (r, "==", "[true, _]"),
-              "Fs.stdin via versioned URN must return [true, cap]",
-              *ackCh)
-          }}
-        }}
+      try @[_cap] <- @fs!?("stdin") {{
+        rhoSpec!("assert", (true, "==", true),
+          "versioned URN resolves to a functional Fs cap",
+          *ackCh)
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _]"),
+          "Fs.stdin via versioned URN must return [true, cap]",
+          *ackCh)
       }}
     }}
   }}
@@ -513,19 +543,15 @@ in {{
       // alloc is the Allocator cap.  Call allocBytes(128) and
       // verify [true, buf] is returned — proves the cap is
       // functional (not Nil / stripped / wrongly-typed).
-      for (@r <- @alloc!?("allocBytes", 128)) {{
-        match r {{
-          [true, _buf] => {{
-            rhoSpec!("assert", (true, "==", true),
-              "buffer versioned URN resolves to a functional Allocator cap",
-              *ackCh)
-          }}
-          _ => {{
-            rhoSpec!("assert", (r, "==", "[true, _]"),
-              "Allocator.allocBytes via versioned URN must return [true, buf]",
-              *ackCh)
-          }}
-        }}
+      try @[_buf] <- @alloc!?("allocBytes", 128) {{
+        rhoSpec!("assert", (true, "==", true),
+          "buffer versioned URN resolves to a functional Allocator cap",
+          *ackCh)
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, _]"),
+          "Allocator.allocBytes via versioned URN must return [true, buf]",
+          *ackCh)
       }}
     }}
   }}

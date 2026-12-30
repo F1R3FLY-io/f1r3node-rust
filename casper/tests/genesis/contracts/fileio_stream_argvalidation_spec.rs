@@ -100,8 +100,8 @@ in {{
   for(@(_, fs) <- fsCh) {{
     contract noop(returnCh, @acc, @_v) = {{ returnCh!(acc) }} |
     contract test_foldconcurrent_argval(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, byteStream] <- @file!?("bytes")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[byteStream] <- @file!?("bytes") {{
           for(@rZero <- @byteStream!?("foldConcurrent", 0, *noop, 0)) {{
             for(@rNeg <- @byteStream!?("foldConcurrent", 0, *noop, -1)) {{
               for(@rNonInt <- @byteStream!?("foldConcurrent", 0, *noop, "seven")) {{
@@ -118,6 +118,14 @@ in {{
             }}
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, byteStream]"),
+            "file.bytes() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -168,8 +176,8 @@ in {{
     contract noopMap(returnCh, @v) = {{ returnCh!(v) }} |
     contract noopReduce(returnCh, @acc, @_m) = {{ returnCh!(acc) }} |
     contract test_mapreduce_argval(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, byteStream] <- @file!?("bytes")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[byteStream] <- @file!?("bytes") {{
           for(@rZero <- @byteStream!?("mapReduce", *noopMap, *noopReduce, 0, 0)) {{
             for(@rNeg <- @byteStream!?("mapReduce", *noopMap, *noopReduce, 0, -1)) {{
               for(@rNonInt <- @byteStream!?("mapReduce", *noopMap, *noopReduce, 0, "seven")) {{
@@ -186,6 +194,14 @@ in {{
             }}
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, byteStream]"),
+            "file.bytes() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -239,13 +255,21 @@ in {{
       returnCh!(acc + byte.nth(0))
     }} |
     contract test_workers_one(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, byteStream] <- @file!?("bytes")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[byteStream] <- @file!?("bytes") {{
           for(@r <- @byteStream!?("foldConcurrent", 0, *plus, 1)) {{
             rhoSpec!("assert", (r, "==", [true, {expected_sum}]),
               "foldConcurrent(0, plus, 1) sums to expected total", *ackCh)
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, byteStream]"),
+            "file.bytes() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -301,14 +325,22 @@ in {{
       returnCh!(acc + sq)
     }} |
     contract test_mr_workers_one(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, byteStream] <- @file!?("bytes")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[byteStream] <- @file!?("bytes") {{
           for(@r <- @byteStream!?("mapReduce", *mapSquare, *plus, 0, 1)) {{
             rhoSpec!("assert", (r, "==", [true, {expected_sum_sq}]),
               "mapReduce(mapSquare, plus, 0, 1) sums squares to expected total",
               *ackCh)
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, byteStream]"),
+            "file.bytes() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -360,13 +392,21 @@ in {{
       returnCh!(acc + byte.nth(0))
     }} |
     contract test_empty_fc(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, byteStream] <- @file!?("bytes")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[byteStream] <- @file!?("bytes") {{
           for(@r <- @byteStream!?("foldConcurrent", 42, *plus, 4)) {{
             rhoSpec!("assert", (r, "==", [true, 42]),
               "foldConcurrent over empty stream returns init unchanged", *ackCh)
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, byteStream]"),
+            "file.bytes() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -421,13 +461,21 @@ in {{
       returnCh!(acc + sq)
     }} |
     contract test_empty_mr(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, byteStream] <- @file!?("bytes")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[byteStream] <- @file!?("bytes") {{
           for(@r <- @byteStream!?("mapReduce", *mapSquare, *plus, 99, 4)) {{
             rhoSpec!("assert", (r, "==", [true, 99]),
               "mapReduce over empty stream returns init unchanged", *ackCh)
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, byteStream]"),
+            "file.bytes() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -487,8 +535,8 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_chunk_cap(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, byteStream] <- @file!?("bytes")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[byteStream] <- @file!?("bytes") {{
           for(@rAtCap <- @byteStream!?("chunk", 65536)) {{
             for(@rJustOverCap <- @byteStream!?("chunk", 65537)) {{
               for(@rFarOverCap <- @byteStream!?("chunk", 1000000)) {{
@@ -514,6 +562,14 @@ in {{
             }}
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, byteStream]"),
+            "file.bytes() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
