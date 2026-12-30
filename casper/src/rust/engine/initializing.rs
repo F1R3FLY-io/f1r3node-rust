@@ -211,7 +211,8 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
     /// Handed through to Running: routes incoming `StoreItemsMessage`s to the
     /// runtime state requester once this node is past its restore.
-    state_items_tx: Option<mpsc::Sender<StoreItemsMessage>>,
+    state_items_tx:
+        Option<tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>>,
     /// Routes incoming `FloorCacheResponse`s to `request_floor_cache`. Created
     /// internally; both halves live here like the other sync channels.
     floor_cache_tx: Arc<Mutex<Option<mpsc::Sender<FloorCacheResponse>>>>,
@@ -448,7 +449,9 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         runtime_manager: Arc<RuntimeManager>,
         estimator: Estimator,
         heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
-        state_items_tx: Option<mpsc::Sender<StoreItemsMessage>>,
+        state_items_tx: Option<
+            tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>,
+        >,
         stored_approved_block: Option<ApprovedBlock>,
     ) -> Self {
         let (floor_cache_tx, floor_cache_rx) =

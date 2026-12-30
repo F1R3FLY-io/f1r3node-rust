@@ -268,9 +268,7 @@ pub async fn transition_to_running<U: TransportLayer + Send + Sync + Clone + 'st
     engine_cell: &EngineCell,
     event_log: &F1r3flyEvents,
     state_items_tx: Option<
-        tokio::sync::mpsc::Sender<
-            models::rust::casper::protocol::casper_message::StoreItemsMessage,
-        >,
+        tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>,
     >,
 ) -> Result<(), CasperError> {
     let approved_block_info =
@@ -364,7 +362,9 @@ pub async fn transition_to_initializing<U: TransportLayer + Send + Sync + Clone 
     runtime_manager_arc: &Arc<RuntimeManager>,
     estimator: &Estimator,
     heartbeat_signal_ref: &crate::rust::heartbeat_signal::HeartbeatSignalRef,
-    state_items_tx: Option<mpsc::Sender<StoreItemsMessage>>,
+    state_items_tx: Option<
+        tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>,
+    >,
     // Observer / validator's stored approved block, present on resume
     // with on-disk data. Routed into `Initializing::on_approved_block`
     // where the startup horizon probe decides whether to short-circuit

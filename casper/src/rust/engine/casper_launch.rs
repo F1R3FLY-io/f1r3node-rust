@@ -81,11 +81,8 @@ pub struct CasperLaunchImpl<T: TransportLayer + Send + Sync + Clone + 'static> {
     /// validator's genesis block carries the same operator-visible
     /// cap bundle.
     fs_bundle: Vec<crate::rust::genesis::contracts::fs_genesis::BundleEntry>,
-    state_items_tx: Option<
-        tokio::sync::mpsc::Sender<
-            models::rust::casper::protocol::casper_message::StoreItemsMessage,
-        >,
-    >,
+    state_items_tx:
+        Option<tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>>,
 }
 
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
@@ -265,9 +262,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
         deploy_heartbeat_wake: bool,
         fs_bundle: Vec<crate::rust::genesis::contracts::fs_genesis::BundleEntry>,
         state_items_tx: Option<
-            tokio::sync::mpsc::Sender<
-                models::rust::casper::protocol::casper_message::StoreItemsMessage,
-            >,
+            tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>,
         >,
     ) -> Self {
         // Scala equivalent: val casperShardConf = CasperShardConf(...)

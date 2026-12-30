@@ -369,6 +369,54 @@ fn a_held_block_above_the_anchor_stays_held_for_validation_when_the_node_request
 }
 
 #[test]
+fn pruned_state_root_waits_for_the_horizon_verdict_before_retrying() {
+    for verdict in [IngestInput::HorizonRefuted, IngestInput::Attached {
+        anchor_height: 50,
+    }] {
+        let (mut s, view) = state();
+        let dag = dag_with(&[0]);
+        let root = Blake2b256Hash::new(b"pruned root");
+        let other = Blake2b256Hash::new(b"other root");
+
+        for (block, missing) in [(9, &root), (10, &other)] {
+            s.handle(received(meta(block, 51, &[0])), 0, &dag);
+            assert_eq!(s.next_dispatch(), Some((hash(block), Work::Validate)));
+            s.handle(
+                IngestInput::Outcome {
+                    hash: hash(block),
+                    outcome: WorkOutcome::AwaitingState(missing.clone()),
+                },
+                0,
+                &dag,
+            );
+            if block == 9 {
+                assert!(fetches(&tick(&mut s, 0, &[], &dag))
+                    .contains(&FetchAction::FetchStateRoot(root.clone())));
+                s.handle(
+                    IngestInput::StateFetch {
+                        root: root.clone(),
+                        result: StateFetchResult::Dropped(StateFetchDrop::Pruned {
+                            retention_floor: 40,
+                        }),
+                    },
+                    1,
+                    &dag,
+                );
+            }
+        }
+
+        assert_eq!(view.below_horizon_floor(), Some(40));
+        let effects = tick(&mut s, 1_000, &[], &dag);
+        assert_eq!(fetches(&effects), vec![FetchAction::FetchStateRoot(other)]);
+        s.handle(verdict, 1_001, &dag);
+        assert_eq!(view.below_horizon_floor(), None);
+        assert!(
+            fetches(&tick(&mut s, 1_001, &[], &dag)).contains(&FetchAction::FetchStateRoot(root))
+        );
+    }
+}
+
+#[test]
 fn a_block_below_the_anchor_awaiting_a_state_root_is_admitted_as_settled_history_when_requested() {
     let (mut s, _) = state();
     let dag = dag_with(&[0]);

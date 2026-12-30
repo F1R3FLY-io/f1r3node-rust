@@ -27,7 +27,9 @@ use std::time::{Duration, Instant};
 
 use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
-use models::rust::casper::protocol::casper_message::{StoreItemsMessage, StoreItemsMessageRequest};
+use models::rust::casper::protocol::casper_message::{
+    StoreItemsMessage, StoreItemsMessageRequest, StoreItemsPrunedResponse,
+};
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::state::rspace_importer::RSpaceImporter;
 use tokio::sync::mpsc;
@@ -323,6 +325,20 @@ impl Core {
             .collect()
     }
 
+    fn on_pruned(&mut self, reply: StoreItemsPrunedResponse) {
+        let Some(root) = self.path_to_root.get(&reply.start_path).cloned() else {
+            tracing::debug!("state requester: prune reply for unknown or stale path");
+            return;
+        };
+        tracing::info!(%root, retention_floor = reply.retention_floor, "state requester: bootstrap reported the requested path pruned");
+        self.drop_root(
+            &root,
+            StateFetchResult::Dropped(StateFetchDrop::Pruned {
+                retention_floor: reply.retention_floor,
+            }),
+        );
+    }
+
     fn drop_root(&mut self, root: &Blake2b256Hash, outcome: StateFetchResult) {
         if let Some(pending) = self.pending.remove(root) {
             for path in pending.outstanding {
@@ -360,12 +376,17 @@ impl<T: TransportLayer + Send + Sync> HorizonRequesterOps for BootstrapChunkSend
     }
 }
 
+pub enum StateReply {
+    Chunk(StoreItemsMessage),
+    Pruned(StoreItemsPrunedResponse),
+}
+
 /// The handles the rest of the node holds: `fetch_tx` for naming missing
-/// roots, `items_tx` for routing incoming [`StoreItemsMessage`]s from Running,
+/// roots, `items_tx` for routing incoming state replies from Running,
 /// and `results` for how each named root was resolved.
 pub struct StateRequesterHandles {
     pub fetch_tx: mpsc::Sender<Blake2b256Hash>,
-    pub items_tx: mpsc::Sender<StoreItemsMessage>,
+    pub items_tx: mpsc::Sender<StateReply>,
     pub results: mpsc::UnboundedReceiver<(Blake2b256Hash, StateFetchResult)>,
 }
 
@@ -377,7 +398,7 @@ pub fn spawn<T: TransportLayer + Send + Sync + 'static>(
     has_root: HasRootFn,
 ) -> StateRequesterHandles {
     let (fetch_tx, mut fetch_rx) = mpsc::channel::<Blake2b256Hash>(256);
-    let (items_tx, mut items_rx) = mpsc::channel::<StoreItemsMessage>(64);
+    let (items_tx, mut items_rx) = mpsc::channel::<StateReply>(64);
     let (results_tx, results) = mpsc::unbounded_channel();
     let sender = BootstrapChunkSender { transport, rp_conf };
 
@@ -388,21 +409,27 @@ pub fn spawn<T: TransportLayer + Send + Sync + 'static>(
         loop {
             let mut to_request: Vec<StatePartPath> = tokio::select! {
                 biased;
-                Some(message) = items_rx.recv() => match core.accept(message) {
-                    Some((chunk, history_items, data_items)) => {
-                        let validated = validate_store_items(
-                            history_items,
-                            data_items,
-                            chunk.start_path.clone(),
-                            chunk.last_path.clone(),
-                            PAGE_SIZE,
-                            chunk.page_take,
-                            importer.clone(),
-                        )
-                        .await;
-                        core.on_validated(chunk, validated).into_iter().collect()
+                Some(reply) = items_rx.recv() => match reply {
+                    StateReply::Pruned(reply) => {
+                        core.on_pruned(reply);
+                        Vec::new()
                     }
-                    None => Vec::new(),
+                    StateReply::Chunk(message) => match core.accept(message) {
+                        Some((chunk, history_items, data_items)) => {
+                            let validated = validate_store_items(
+                                history_items,
+                                data_items,
+                                chunk.start_path.clone(),
+                                chunk.last_path.clone(),
+                                PAGE_SIZE,
+                                chunk.page_take,
+                                importer.clone(),
+                            )
+                            .await;
+                            core.on_validated(chunk, validated).into_iter().collect()
+                        }
+                        None => Vec::new(),
+                    },
                 },
                 Some(root) = fetch_rx.recv() => core.on_fetch(root).into_iter().collect(),
                 _ = resend.tick() => core.on_tick(),
