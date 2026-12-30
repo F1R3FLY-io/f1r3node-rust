@@ -56,8 +56,7 @@ pub fn hash_consume<P: Serialize, K: Serialize>(
     encoded_channels.push(encoded_continuation);
     encoded_channels.push(encoded_persist);
 
-    let encoded = bincode::serialize(&encoded_channels).unwrap();
-    Blake2b256Hash::new(&encoded)
+    Blake2b256Hash::new(&encode_parts(&encoded_channels))
 }
 
 pub fn hash_produce<A: Serialize>(
@@ -70,6 +69,33 @@ pub fn hash_produce<A: Serialize>(
 
     let encoded_vec = vec![encoded_channel, encoded_datum, encoded_persist];
 
-    let encoded = bincode::serialize(&encoded_vec).unwrap();
-    Blake2b256Hash::new(&encoded)
+    Blake2b256Hash::new(&encode_parts(&encoded_vec))
+}
+
+/// The bytes that bincode gives for `parts`, which it would write one by one.
+fn encode_parts(parts: &[Vec<u8>]) -> Vec<u8> {
+    let size = parts.iter().map(|part| 8 + part.len()).sum::<usize>();
+    let mut encoded = Vec::with_capacity(8 + size);
+    encoded.extend_from_slice(&(parts.len() as u64).to_le_bytes());
+    for part in parts {
+        encoded.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        encoded.extend_from_slice(part);
+    }
+    encoded
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn parts_are_encoded_as_bincode_does(
+            parts in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..300), 0..6)
+        ) {
+            prop_assert_eq!(encode_parts(&parts), bincode::serialize(&parts).unwrap());
+        }
+    }
 }
