@@ -26,7 +26,7 @@ use models::rust::par_set_type_mapper::ParSetTypeMapper;
 use models::rust::pathmap_crate_type_mapper::PathMapCrateTypeMapper;
 use models::rust::pathmap_zipper::RholangReadZipper;
 use models::rust::rholang::implicits::{concatenate_pars, single_bundle, single_expr};
-use models::rust::rholang::value::is_sorted_value;
+use models::rust::rholang::value::{is_sorted_value, is_sorted_value_but_for_free};
 use models::rust::sorted_par_hash_set::SortedParHashSet;
 use models::rust::string_ops::StringOps;
 use models::rust::utils::{
@@ -3793,7 +3793,7 @@ impl DebruijnInterpreter {
 
                 self.outer.cost.charge(nth_method_call_cost())?;
                 let nth = self.outer.eval_to_i64(&args[0], env)? as usize;
-                let v = self.outer.eval_single_expr(&p, env)?;
+                let v = self.outer.eval_own_single_expr(p, env)?;
 
                 match v.expr_instance.unwrap() {
                     ExprInstance::EListBody(EList { ps, .. }) => self.local_nth(&ps, nth),
@@ -4266,7 +4266,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let other_expr = self.outer.eval_single_expr(&args[0], env)?;
                     let result = self.union(&base_expr, &other_expr)?;
                     Ok(Par::default().with_exprs(vec![result]))
@@ -4366,7 +4366,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let other_expr = self.outer.eval_single_expr(&args[0], env)?;
                     let result = self.diff(&base_expr, &other_expr)?;
                     Ok(Par::default().with_exprs(vec![result]))
@@ -4440,7 +4440,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let other_par = &args[0];
                     let other_expr = self.outer.eval_single_expr(other_par, env)?;
                     let result = self.intersection(&base_expr, &other_expr)?;
@@ -4515,7 +4515,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let other_par = &args[0];
                     let other_expr = self.outer.eval_single_expr(other_par, env)?;
                     let result = self.restriction(&base_expr, &other_expr)?;
@@ -4619,7 +4619,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let n_par = &args[0];
                     let n = self.outer.eval_to_i64(n_par, env)?;
                     let result = self.drop_head(&base_expr, n)?;
@@ -4671,7 +4671,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let other_expr = self.outer.eval_single_expr(&args[0], env)?;
                     let result = self.run(&base_expr, &other_expr)?;
                     Ok(Par::default().with_exprs(vec![result]))
@@ -4727,7 +4727,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.create_read_zipper(&base_expr)?;
                 Ok(Par::default().with_exprs(vec![result]))
@@ -4796,7 +4796,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let path = self.outer.eval_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.create_read_zipper_at(&base_expr, &path)?;
@@ -4850,7 +4850,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.create_write_zipper(&base_expr)?;
                 Ok(Par::default().with_exprs(vec![result]))
@@ -4916,7 +4916,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let path = self.outer.eval_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.create_write_zipper_at(&base_expr, &path)?;
@@ -4975,7 +4975,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let path = self.outer.eval_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.descend_to(&base_expr, &path)?;
@@ -5062,7 +5062,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(lookup_cost())?;
                 self.get_leaf(&base_expr)
             }
@@ -5143,7 +5143,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(lookup_cost())?;
                 self.get_subtrie(&base_expr)
             }
@@ -5199,7 +5199,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let value = self.outer.eval_expr(&args[0], env)?;
                 self.outer.cost.charge(add_cost())?;
                 let result = self.set_leaf(&base_expr, &value)?;
@@ -5499,7 +5499,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let source_par = self.outer.eval_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.set_subtrie(&base_expr, &source_par)?;
@@ -5580,7 +5580,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(remove_cost())?;
                 let result = self.remove_leaf(&base_expr)?;
                 Ok(Par::default().with_exprs(vec![result]))
@@ -5681,7 +5681,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(remove_cost())?;
                 let result = self.remove_branches(&base_expr)?;
                 Ok(Par::default().with_exprs(vec![result]))
@@ -5788,7 +5788,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let source_expr = self.outer.eval_single_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.graft(&base_expr, &source_expr)?;
@@ -5954,7 +5954,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let source_expr = self.outer.eval_single_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.join_into(&base_expr, &source_expr)?;
@@ -6048,7 +6048,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let path_par = self.outer.eval_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 self.at_path(&base_expr, &path_par)
@@ -6119,7 +6119,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.path_exists(&base_expr)?;
 
@@ -6196,7 +6196,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let path_par = self.outer.eval_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.create_path(&base_expr, &path_par)?;
@@ -6287,7 +6287,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(remove_cost())?;
                 let result = self.prune_path(&base_expr)?;
                 Ok(Par::default().with_exprs(vec![result]))
@@ -6335,7 +6335,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let result = self.reset(&base_expr)?;
                 Ok(Par::default().with_exprs(vec![result]))
@@ -6389,7 +6389,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 self.ascend_one(&base_expr)
             }
@@ -6464,7 +6464,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let steps_par = self.outer.eval_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 self.ascend(&base_expr, &steps_par)
@@ -6562,7 +6562,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 let count = self.child_count(&base_expr)?;
 
@@ -6651,7 +6651,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 self.descend_first(&base_expr)
             }
@@ -6758,7 +6758,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let idx_par = self.outer.eval_expr(&args[0], env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 self.descend_indexed(&base_expr, &idx_par)
@@ -6858,7 +6858,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 self.to_next_sibling(&base_expr)
             }
@@ -6957,7 +6957,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 self.outer.cost.charge(union_cost(1))?;
                 self.to_prev_sibling(&base_expr)
             }
@@ -7018,7 +7018,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let element = self.outer.eval_expr(&args[0], env)?;
                     self.outer.cost.charge(add_cost())?;
                     let result = self.add(base_expr, element)?;
@@ -7093,7 +7093,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let element = self.outer.eval_expr(&args[0], env)?;
                     //TODO(mateusz.gorski): think whether deletion of an element from the collection should dependent on the collection type/size - OLD
                     self.outer.cost.charge(remove_cost())?;
@@ -7155,7 +7155,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let element = self.outer.eval_expr(&args[0], env)?;
                     self.outer.cost.charge(lookup_cost())?;
                     let result = self.contains(base_expr, element)?;
@@ -7209,7 +7209,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let key = self.outer.eval_expr(&args[0], env)?;
                     self.outer.cost.charge(lookup_cost())?;
                     let result = self.get(base_expr, key)?;
@@ -7267,7 +7267,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let key = self.outer.eval_expr(&args[0], env)?;
                     let default = self.outer.eval_expr(&args[1], env)?;
                     self.outer.cost.charge(lookup_cost())?;
@@ -7327,7 +7327,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let key = self.outer.eval_expr(&args[0], env)?;
                     let value = self.outer.eval_expr(&args[1], env)?;
                     self.outer.cost.charge(add_cost())?;
@@ -7400,7 +7400,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     self.outer.cost.charge(keys_method_cost())?;
                     let result = self.keys(base_expr)?;
                     Ok(result)
@@ -7458,7 +7458,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let result = self.size(base_expr)?;
                     self.outer.cost.charge(size_method_cost(result.0))?;
                     Ok(result.1)
@@ -7512,7 +7512,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     self.outer.cost.charge(length_method_cost())?;
                     let result = self.length(base_expr)?;
                     Ok(Par::default().with_exprs(vec![result]))
@@ -7542,7 +7542,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     });
                 }
-                let base_expr = self.outer.eval_single_expr(&p, env)?;
+                let base_expr = self.outer.eval_own_single_expr(p, env)?;
                 let result = match base_expr.expr_instance {
                     Some(ExprInstance::GInt(v)) => {
                         new_gbigint_expr(bigint_to_bytes(&num_bigint::BigInt::from(v)))
@@ -7645,7 +7645,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let from_arg = self.outer.eval_to_i64(&args[0], env)?;
                     let to_arg = self.outer.eval_to_i64(&args[1], env)?;
                     self.outer.cost.charge(slice_cost(to_arg))?;
@@ -7708,7 +7708,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let n_arg = self.outer.eval_to_i64(&args[0], env)?;
                     self.outer.cost.charge(take_cost(n_arg))?;
                     let result = self.take(base_expr, n_arg as usize)?;
@@ -7823,7 +7823,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let result = self.to_list(base_expr)?;
                     Ok(result)
                 }
@@ -7915,7 +7915,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let result = self.to_set(base_expr)?;
                     Ok(result)
                 }
@@ -8016,7 +8016,7 @@ impl DebruijnInterpreter {
                         actual: args.len(),
                     })
                 } else {
-                    let base_expr = self.outer.eval_single_expr(&p, env)?;
+                    let base_expr = self.outer.eval_own_single_expr(p, env)?;
                     let result = self.to_map(base_expr)?;
                     Ok(result)
                 }
@@ -8135,6 +8135,17 @@ impl DebruijnInterpreter {
             _ => return None,
         };
         Some(method)
+    }
+
+    /// [`Self::eval_single_expr`] of a term that is not needed any more: a finished
+    /// value is taken out of it as it is.
+    fn eval_own_single_expr(&self, mut p: Par, env: &Env<Par>) -> Result<Expr, InterpreterError> {
+        if p.exprs.len() == 1 && is_sorted_value_but_for_free(&p) {
+            let _level = EvaluationDepth::enter()?;
+            self.charge_value(&p)?;
+            return Ok(p.exprs.pop().expect("the only expression"));
+        }
+        self.eval_single_expr(&p, env)
     }
 
     fn eval_single_expr(&self, p: &Par, env: &Env<Par>) -> Result<Expr, InterpreterError> {
