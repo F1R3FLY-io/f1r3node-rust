@@ -298,9 +298,9 @@ impl Core {
     fn on_tick(&mut self) -> Vec<StatePartPath> {
         let available: Vec<_> = self
             .pending
-            .keys()
-            .filter(|root| self.has_root(root))
-            .cloned()
+            .iter()
+            .filter(|(root, pending)| pending.chunks_imported == 0 && self.has_root(root))
+            .map(|(root, _)| root.clone())
             .collect();
         for root in available {
             tracing::info!(%root, "state requester: requested root is now available locally");

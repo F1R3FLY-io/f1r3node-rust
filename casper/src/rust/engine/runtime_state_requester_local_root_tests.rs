@@ -37,3 +37,24 @@ fn a_root_available_at_the_deadline_is_imported_without_a_resend() {
         StateFetchResult::Imported
     )]);
 }
+
+#[test]
+fn a_root_visible_after_the_first_page_still_needs_the_remaining_pages() {
+    let (mut core, recorded) = core_with_store();
+    let requested = root(0xE0);
+    let first = core.on_fetch(requested.clone()).unwrap();
+    let cursor = vec![(root(0x11), Some(3))];
+    let next = deliver(&mut core, chunk(first, cursor, 1), true).unwrap();
+    recorded.lock().unwrap().insert(requested.clone());
+    core.pending.get_mut(&requested).unwrap().sent_at -= RESEND_INTERVAL;
+
+    let retries = core.on_tick();
+    assert!(core.take_outcomes().is_empty());
+    assert_eq!(retries, vec![next.clone()]);
+
+    assert!(deliver(&mut core, chunk(next.clone(), next, 1), true).is_none());
+    assert_eq!(core.take_outcomes(), vec![(
+        requested,
+        StateFetchResult::Imported
+    )]);
+}
