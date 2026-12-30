@@ -6,13 +6,12 @@ use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::var::VarInstance;
 use models::rhoapi::{
     Bundle, Connective, ConnectiveBody, CostSignature, CostSignatureCompound, CostSignedTerm,
-    CostStack, EAnd, EApp, EDiv, EEq, EFree, EGt, EGte, ELambda, EList, ELt, ELte, EMatches,
+    CostStack, EAnd, EApp, EDiv, EEq, EFree, EGt, EGte, ELambda, EList, ELt, ELte, EMap, EMatches,
     EMethod, EMinus, EMinusMinus, EMod, EMult, ENeg, ENeq, ENot, EOr, EPercentPercent, EPi, EPlus,
     EPlusPlus, ETuple, EVar, Expr, If, Match, MatchCase, New, Par, QuerySpec, Receive, ReceiveBind,
     Send, SendParams, SpaceAnnotation, UseBlock, Var, VarRef,
 };
 use models::rust::bundle_ops::BundleOps;
-use models::rust::par_map::ParMap;
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
 use models::rust::par_set::ParSet;
 use models::rust::par_set_type_mapper::ParSetTypeMapper;
@@ -25,9 +24,8 @@ use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::receive_sort_matcher::ReceiveSortMatcher;
 use models::rust::rholang::sorter::send_sort_matcher::SendSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
-use models::rust::rholang::value::is_sorted_value_but_for_free;
+use models::rust::rholang::value::{is_sorted_pattern_but_for_free, is_sorted_value_but_for_free};
 use models::rust::sorted_par_hash_set::SortedParHashSet;
-use models::rust::sorted_par_map::SortedParMap;
 use models::rust::utils::union;
 use rspace_plus_plus::rspace::history::Either;
 use shared::rust::stack::with_stack_headroom;
@@ -526,19 +524,21 @@ impl SubstituteTrait<Par> for Substitute {
         depth: i32,
         env: &Env<Par>,
     ) -> Result<Par, InterpreterError> {
-        if is_sorted_value_but_for_free(&term) {
+        if is_finished(&term, depth) {
             return Ok(finished(term, env));
         }
         with_stack_headroom(|| self.substitute_par_level(term, depth, env))
     }
 
     fn substitute(&self, term: Par, depth: i32, env: &Env<Par>) -> Result<Par, InterpreterError> {
-        if is_sorted_value_but_for_free(&term) {
+        if is_finished(&term, depth) {
             return Ok(finished(term, env));
         }
-        self.substitute_no_sort(term, depth, env)
-            .map(|p| ParSortMatcher::sort_match(&p))
-            .map(|st| st.term)
+        let substituted = with_stack_headroom(|| self.substitute_par_level(term, depth, env))?;
+        if is_finished(&substituted, depth) {
+            return Ok(substituted);
+        }
+        Ok(ParSortMatcher::sort_match(&substituted).term)
     }
 }
 
@@ -1116,10 +1116,7 @@ impl SubstituteTrait<Expr> for Substitute {
             }
 
             ExprInstance::EMapBody(emap) => {
-                let par_map = ParMapTypeMapper::emap_to_par_map(emap);
-                let _ps = par_map
-                    .ps
-                    .sorted_list
+                let _ps = ParMapTypeMapper::sorted_entries(emap.kvs)
                     .into_iter()
                     .map(|(k, v)| {
                         let p1 = self.substitute(k, depth, env)?;
@@ -1129,14 +1126,12 @@ impl SubstituteTrait<Expr> for Substitute {
                     .collect::<Result<Vec<(Par, Par)>, InterpreterError>>()?;
 
                 Ok(Expr {
-                    expr_instance: Some(ExprInstance::EMapBody(ParMapTypeMapper::par_map_to_emap(
-                        ParMap {
-                            ps: SortedParMap::create_from_vec(_ps),
-                            connective_used: par_map.connective_used,
-                            locally_free: set_bits_until(par_map.locally_free, env.shift),
-                            remainder: par_map.remainder,
-                        },
-                    ))),
+                    expr_instance: Some(ExprInstance::EMapBody(EMap {
+                        kvs: ParMapTypeMapper::sorted_kvs(_ps),
+                        connective_used: emap.connective_used,
+                        locally_free: set_bits_until(emap.locally_free, env.shift),
+                        remainder: emap.remainder,
+                    })),
                 })
             }
 
@@ -1540,10 +1535,7 @@ impl SubstituteTrait<Expr> for Substitute {
             }
 
             ExprInstance::EMapBody(emap) => {
-                let par_map = ParMapTypeMapper::emap_to_par_map(emap);
-                let _ps = par_map
-                    .ps
-                    .sorted_list
+                let _ps = ParMapTypeMapper::sorted_entries(emap.kvs)
                     .into_iter()
                     .map(|(k, v)| {
                         let p1 = self.substitute_no_sort(k, depth, env)?;
@@ -1553,14 +1545,12 @@ impl SubstituteTrait<Expr> for Substitute {
                     .collect::<Result<Vec<(Par, Par)>, InterpreterError>>()?;
 
                 Ok(Expr {
-                    expr_instance: Some(ExprInstance::EMapBody(ParMapTypeMapper::par_map_to_emap(
-                        ParMap {
-                            ps: SortedParMap::create_from_vec(_ps),
-                            connective_used: par_map.connective_used,
-                            locally_free: set_bits_until(par_map.locally_free, env.shift),
-                            remainder: par_map.remainder,
-                        },
-                    ))),
+                    expr_instance: Some(ExprInstance::EMapBody(EMap {
+                        kvs: ParMapTypeMapper::sorted_kvs(_ps),
+                        connective_used: emap.connective_used,
+                        locally_free: set_bits_until(emap.locally_free, env.shift),
+                        remainder: emap.remainder,
+                    })),
                 })
             }
 
@@ -1688,6 +1678,15 @@ impl SubstituteTrait<Expr> for Substitute {
     }
 }
 
+/// Whether the substitution at `depth` and the sorter leave `term` as it is,
+/// but for its own `locally_free`.
+fn is_finished(term: &Par, depth: i32) -> bool {
+    match depth {
+        0 => is_sorted_value_but_for_free(term),
+        _ => is_sorted_pattern_but_for_free(term),
+    }
+}
+
 fn finished(mut value: Par, env: &Env<Par>) -> Par {
     value.locally_free = set_bits_until(value.locally_free, env.shift);
     value
@@ -1711,6 +1710,8 @@ fn set_bits_until(bits: Vec<u8>, until: i32) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use models::rust::par_map::ParMap;
+    use models::rust::sorted_par_map::SortedParMap;
     use models::rust::utils::{new_boundvar_par, new_freevar_par, new_gint_par};
 
     use super::*;

@@ -1,4 +1,5 @@
 //! Finished values: evaluation, substitution and sorting give them back as they are.
+//! Finished patterns: substitution inside a pattern and sorting do.
 
 use std::cmp::Ordering;
 
@@ -6,7 +7,9 @@ use shared::rust::stack::with_stack_headroom;
 
 use crate::rhoapi::expr::ExprInstance;
 use crate::rhoapi::g_unforgeable::UnfInstance;
+use crate::rhoapi::var::VarInstance;
 use crate::rhoapi::{Expr, Par};
+use crate::rust::rholang::sorter::score_tree::Score;
 
 /// Whether `par` is known to be a closed value in sorted form: at most one
 /// ground term, name, bundle or collection of such values in each `Par`, and
@@ -17,8 +20,19 @@ pub fn is_sorted_value(par: &Par) -> bool {
 
 /// [`is_sorted_value`] for any `locally_free` of `par` itself, where the
 /// evaluation of a variable leaves the index of the variable.
-pub fn is_sorted_value_but_for_free(par: &Par) -> bool {
-    if par.connective_used
+pub fn is_sorted_value_but_for_free(par: &Par) -> bool { is_sorted::<false>(par) }
+
+/// Whether `par` is known to be a sorted pattern without variables of its
+/// surroundings: a finished value, or one with free variables, wildcards and
+/// remainders in it. `false` only means that it is not known.
+pub fn is_sorted_pattern_but_for_free(par: &Par) -> bool { is_sorted::<true>(par) }
+
+fn is_sorted_inside<const PATTERN: bool>(par: &Par) -> bool {
+    par.locally_free.is_empty() && is_sorted::<PATTERN>(par)
+}
+
+fn is_sorted<const PATTERN: bool>(par: &Par) -> bool {
+    if par.connective_used && !PATTERN
         || par.exprs.len() + par.unforgeables.len() + par.bundles.len() > 1
         || !par.sends.is_empty()
         || !par.receives.is_empty()
@@ -33,7 +47,7 @@ pub fn is_sorted_value_but_for_free(par: &Par) -> bool {
         return false;
     }
     match (par.exprs.first(), par.bundles.first()) {
-        (Some(expr), _) => is_sorted_expr(expr),
+        (Some(expr), _) => is_sorted_expr::<PATTERN>(expr, par.connective_used),
         // Substitution merges a bundle in a bundle.
         (_, Some(bundle)) => bundle
             .body
@@ -43,8 +57,10 @@ pub fn is_sorted_value_but_for_free(par: &Par) -> bool {
     }
 }
 
-fn is_sorted_expr(expr: &Expr) -> bool {
-    let all = |ps: &[Par]| with_stack_headroom(|| ps.iter().all(is_sorted_value));
+/// `is_pattern` is the flag of the `Par` around `expr`. Substitution sets it
+/// if `expr` has it, so then it must be set already.
+fn is_sorted_expr<const PATTERN: bool>(expr: &Expr, is_pattern: bool) -> bool {
+    let all = |ps: &[Par]| with_stack_headroom(|| ps.iter().all(is_sorted_inside::<PATTERN>));
     match &expr.expr_instance {
         Some(
             ExprInstance::GBool(_)
@@ -55,27 +71,38 @@ fn is_sorted_expr(expr: &Expr) -> bool {
         ) => true,
         Some(ExprInstance::EListBody(list)) => {
             list.locally_free.is_empty()
-                && !list.connective_used
-                && list.remainder.is_none()
+                && (is_pattern || !list.connective_used)
+                && (PATTERN || list.remainder.is_none())
                 && all(&list.ps)
         }
         Some(ExprInstance::ETupleBody(tuple)) => {
-            tuple.locally_free.is_empty() && !tuple.connective_used && all(&tuple.ps)
+            tuple.locally_free.is_empty()
+                && (is_pattern || !tuple.connective_used)
+                && all(&tuple.ps)
+        }
+        Some(ExprInstance::EVarBody(var)) => {
+            PATTERN
+                && is_pattern
+                && matches!(
+                    var.v.as_ref().and_then(|v| v.var_instance.as_ref()),
+                    Some(VarInstance::FreeVar(_) | VarInstance::Wildcard(_))
+                )
         }
         Some(ExprInstance::ESetBody(set)) => {
             set.locally_free.is_empty()
                 && !set.connective_used
                 && set.remainder.is_none()
-                && all(&set.ps)
+                && set.ps.iter().all(is_sorted_value)
                 && set.ps.is_sorted_by(comes_before)
         }
         Some(ExprInstance::EMapBody(map)) => {
-            let sorted = |par: &Option<Par>| par.as_ref().is_some_and(is_sorted_value);
+            let key = |par: &Option<Par>| par.as_ref().is_some_and(is_sorted_value);
+            let value = |par: &Option<Par>| par.as_ref().is_some_and(is_sorted_inside::<PATTERN>);
             map.locally_free.is_empty()
-                && !map.connective_used
-                && map.remainder.is_none()
+                && (is_pattern || !map.connective_used)
+                && (PATTERN || map.remainder.is_none())
                 && with_stack_headroom(|| {
-                    (map.kvs.iter()).all(|kv| sorted(&kv.key) && sorted(&kv.value))
+                    (map.kvs.iter()).all(|kv| key(&kv.key) && value(&kv.value))
                 })
                 && (map.kvs.iter().flat_map(|kv| &kv.key)).is_sorted_by(|a, b| comes_before(a, b))
         }
@@ -85,14 +112,42 @@ fn is_sorted_expr(expr: &Expr) -> bool {
 
 fn comes_before(a: &Par, b: &Par) -> bool { order(a, b) == Some(Ordering::Less) }
 
+/// Whether the keys of `entries` are finished values, each before the next.
+pub fn has_sorted_keys(entries: &[(Par, Par)]) -> bool {
+    entries.iter().all(|(key, _)| is_sorted_value(key))
+        && entries.is_sorted_by(|(a, _), (b, _)| comes_before(a, b))
+}
+
+fn kind(value: &Par) -> Option<i32> {
+    match value.exprs.first()?.expr_instance.as_ref()? {
+        ExprInstance::GBool(_) => Some(Score::BOOL),
+        ExprInstance::GInt(_) => Some(Score::INT),
+        ExprInstance::GString(_) => Some(Score::STRING),
+        ExprInstance::GUri(_) => Some(Score::URI),
+        ExprInstance::EListBody(_) => Some(Score::ELIST),
+        ExprInstance::ETupleBody(_) => Some(Score::ETUPLE),
+        ExprInstance::ESetBody(_) => Some(Score::ESET),
+        ExprInstance::EMapBody(_) => Some(Score::EMAP),
+        ExprInstance::GByteArray(_) => Some(Score::EBYTEARR),
+        _ => None,
+    }
+}
+
 /// The order in which the sorter puts two finished values, if it is known
-/// without their scores: for numbers, strings, private names, and bundles,
-/// lists and tuples of these.
+/// without their scores: for expressions of two kinds, and for numbers,
+/// strings, byte arrays, private names, and bundles, lists and tuples of
+/// these.
 fn order(a: &Par, b: &Par) -> Option<Ordering> {
+    if let (Some(a), Some(b)) = (kind(a), kind(b)) {
+        if a != b {
+            return Some(a.cmp(&b));
+        }
+    }
     if let ([a], [b]) = (&a.exprs[..], &b.exprs[..]) {
         return match (a.expr_instance.as_ref()?, b.expr_instance.as_ref()?) {
             (ExprInstance::GInt(a), ExprInstance::GInt(b)) => Some(a.cmp(b)),
             (ExprInstance::GString(a), ExprInstance::GString(b)) => Some(a.cmp(b)),
+            (ExprInstance::GByteArray(a), ExprInstance::GByteArray(b)) => Some(a.cmp(b)),
             (ExprInstance::EListBody(a), ExprInstance::EListBody(b)) => order_all(&a.ps, &b.ps),
             (ExprInstance::ETupleBody(a), ExprInstance::ETupleBody(b)) => order_all(&a.ps, &b.ps),
             _ => None,
@@ -126,7 +181,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::rhoapi::{Bundle, EList, ETuple, GPrivate, GUnforgeable};
+    use crate::rhoapi::{Bundle, EList, EMap, ESet, ETuple, GPrivate, GUnforgeable, KeyValuePair};
     use crate::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
     use crate::rust::rholang::sorter::score_tree::compare_score_trees;
     use crate::rust::rholang::sorter::sortable::Sortable;
@@ -143,6 +198,9 @@ mod tests {
             any::<bool>().prop_map(|x| expr(ExprInstance::GBool(x))),
             prop_oneof![-2i64..3, any::<i64>()].prop_map(|x| expr(ExprInstance::GInt(x))),
             "[abé]{0,2}".prop_map(|x| expr(ExprInstance::GString(x))),
+            "[ab]{0,2}".prop_map(|x| expr(ExprInstance::GUri(x))),
+            prop::collection::vec(prop_oneof![0u8..3, 126u8..130, any::<u8>()], 0..3)
+                .prop_map(|x| expr(ExprInstance::GByteArray(x))),
             prop::collection::vec(0u8..3, 1..3).prop_map(|id| {
                 Par::default().with_unforgeables(vec![GUnforgeable {
                     unf_instance: Some(UnfInstance::GPrivateBody(GPrivate { id })),
@@ -155,6 +213,21 @@ mod tests {
                 some.clone().prop_map(|ps| {
                     expr(ExprInstance::EListBody(EList {
                         ps,
+                        ..Default::default()
+                    }))
+                }),
+                some.clone().prop_map(|ps| {
+                    expr(ExprInstance::ESetBody(ESet {
+                        ps,
+                        ..Default::default()
+                    }))
+                }),
+                inner.clone().prop_map(|value| {
+                    expr(ExprInstance::EMapBody(EMap {
+                        kvs: vec![KeyValuePair {
+                            key: Some(value.clone()),
+                            value: Some(value),
+                        }],
                         ..Default::default()
                     }))
                 }),

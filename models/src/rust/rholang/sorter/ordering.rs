@@ -8,6 +8,8 @@ use super::par_sort_matcher::ParSortMatcher;
 use super::score_tree::{compare_score_trees, ScoreAtom, ScoredTerm, Tree};
 use super::sortable::Sortable;
 use crate::rhoapi::Par;
+use crate::rust::rholang::value::{has_sorted_keys, is_sorted_value};
+use crate::rust::sorted_par_map::SortedParMap;
 
 pub struct Ordering;
 
@@ -17,6 +19,20 @@ impl Ordering {
             ps.into_iter().map(ParSortMatcher::sort_match).collect();
         ScoredTerm::sort_vec(&mut ps_sorted);
         ps_sorted.into_iter().map(|st| st.term).collect()
+    }
+
+    /// The sorted list of a map with these entries; of two entries with the
+    /// same key, the map has the later one.
+    pub fn sort_entries(entries: Vec<(Par, Par)>) -> Vec<(Par, Par)> {
+        if !has_sorted_keys(&entries) {
+            return SortedParMap::create_from_vec(entries).sorted_list;
+        }
+        let sorted = |value: Par| match is_sorted_value(&value) {
+            true => value,
+            false => ParSortMatcher::sort_match(&value).term,
+        };
+        let entries = entries.into_iter();
+        entries.map(|(key, value)| (key, sorted(value))).collect()
     }
 
     pub fn sort_key_value_pair(key: &Par, value: &Par) -> ScoredTerm<(Par, Par)> {

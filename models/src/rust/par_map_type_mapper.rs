@@ -75,6 +75,17 @@ impl ParMapTypeMapper {
         }
     }
 
+    /// The entries of a map in sorted form, as a [`ParMap`] has them.
+    pub fn sorted_entries(kvs: Vec<KeyValuePair>) -> Vec<(Par, Par)> {
+        Ordering::sort_entries(kvs.into_iter().map(Self::unzip).collect())
+    }
+
+    /// The entries of the map that `entries` make.
+    pub fn sorted_kvs(entries: Vec<(Par, Par)>) -> Vec<KeyValuePair> {
+        let entries = Ordering::sort_entries(entries).into_iter();
+        entries.map(|(k, v)| Self::zip(k, v)).collect()
+    }
+
     pub fn emap_to_par_map(emap: EMap) -> ParMap {
         let ps: Vec<(Par, Par)> = emap.kvs.into_iter().map(Self::unzip).collect();
         ParMap::new(ps, emap.connective_used, emap.locally_free, emap.remainder)

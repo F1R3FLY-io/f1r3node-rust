@@ -19,7 +19,6 @@ use models::rhoapi::{
     EVar, EZipper, Expr, GPrivate, GUnforgeable, If, KeyValuePair, ListParWithRandom, Match, New,
     Par, ParWithRandom, Receive, ReceiveBind, Send, TaggedContinuation, Var,
 };
-use models::rust::par_map::ParMap;
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
 use models::rust::par_set::ParSet;
 use models::rust::par_set_type_mapper::ParSetTypeMapper;
@@ -28,7 +27,6 @@ use models::rust::pathmap_zipper::RholangReadZipper;
 use models::rust::rholang::implicits::{concatenate_pars, single_bundle, single_expr};
 use models::rust::rholang::value::is_sorted_value;
 use models::rust::sorted_par_hash_set::SortedParHashSet;
-use models::rust::sorted_par_map::SortedParMap;
 use models::rust::string_ops::StringOps;
 use models::rust::utils::{
     new_elist_par, new_emap_par, new_gbigint_expr, new_gint_expr, new_gint_par, new_gstring_par,
@@ -3560,16 +3558,13 @@ impl DebruijnInterpreter {
                         });
                     }
 
-                    let evaled_map = ParMap {
-                        ps: SortedParMap::create_from_vec(evaled_ps),
-                        connective_used: emap.connective_used,
-                        locally_free: emap.locally_free.clone(),
-                        remainder: emap.remainder.clone(),
-                    };
                     Ok(Expr {
-                        expr_instance: Some(ExprInstance::EMapBody(
-                            ParMapTypeMapper::par_map_to_emap(evaled_map),
-                        )),
+                        expr_instance: Some(ExprInstance::EMapBody(EMap {
+                            kvs: ParMapTypeMapper::sorted_kvs(evaled_ps),
+                            connective_used: emap.connective_used,
+                            locally_free: emap.locally_free.clone(),
+                            remainder: emap.remainder.clone(),
+                        })),
                     })
                 }
 
