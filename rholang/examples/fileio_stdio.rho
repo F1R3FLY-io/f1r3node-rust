@@ -44,40 +44,45 @@ new
 in {
   rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *fsCh) |
   for(@(_, fs) <- fsCh) {
-    for(@[true, stdin]  <- @fs!?("stdin");
-        @[true, stdout] <- @fs!?("stdout")) {
-      contract echoLoop(done) = {
-        for(@r <- @stdin!?("readLine")) {
-          match r {
-            [true, lineStream] => {
-              for(@wr <- @stdout!?("writeLine", lineStream)) {
-                match wr {
-                  [true] => echoLoop!(*done)
-                  _      => done!(("writeLine failed", wr))
-                }
-              }
+    try @[stdin] <- @fs!?("stdin") {
+      try @[stdout] <- @fs!?("stdout") {
+        contract echoLoop(done) = {
+          // Note: per FIP §930 / §1090 the current `Stdin.readLine`
+          // contract always replies `[true, streamHandle]` — EOS is
+          // observed by draining the returned CharStream, not at the
+          // outer readLine call.  A pre-EOF `readLine` returns a
+          // stream whose first `next()` yields `[false, "EOS", _]`.
+          // The catch branch here handles a hypothetical alternative
+          // Stdin variant that fires EOS at the outer call — e.g.
+          // `[false, "EOS", _]` — which decomposes to code="EOS".
+          try @[lineStream] <- @stdin!?("readLine") {
+            try <- @stdout!?("writeLine", lineStream) {
+              echoLoop!(*done)
             }
-            // Note: per FIP §930 / §1090 the current `Stdin.readLine`
-            // contract always replies `[true, streamHandle]` — EOS is
-            // observed by draining the returned CharStream, not at the
-            // outer readLine call.  A pre-EOF `readLine` returns a
-            // stream whose first `next()` yields `[false, "EOS", _]`.
-            // This outer `[false, "EOS", _]` arm is defensive against
-            // a hypothetical alternative Stdin variant that fires EOS
-            // at the outer call; the current implementation will
-            // instead fall through to the write-loop below and observe
-            // EOS through `writeLine`'s drain.  Slice 10c restructures
-            // this example to observe EOS through the drain and lands
-            // the full echo-loop E2E test.
-            [false, "EOS", _] => done!(("done, EOS", true))
-            _                 => done!(("readLine failed", r))
+            catch @[code, msg] {
+              done!(("writeLine failed", code, msg))
+            }
           }
+          catch @[code, _msg] {
+            match code {
+              "EOS" => done!(("done, EOS", true))
+              _     => done!(("readLine failed", code))
+            }
+          }
+        } |
+        new done in {
+          echoLoop!(*done) |
+          for(@_ <- done) { Nil }
         }
-      } |
-      new done in {
-        echoLoop!(*done) |
-        for(@_ <- done) { Nil }
       }
+      catch @[code, msg] {
+        // No way to signal through stdout here since that's what failed;
+        // fall through silently (the deploy exits with no output).
+        Nil | @"<fs-stdout-unresolved>"!((code, msg))
+      }
+    }
+    catch @[code, msg] {
+      Nil | @"<fs-stdin-unresolved>"!((code, msg))
     }
   }
 }

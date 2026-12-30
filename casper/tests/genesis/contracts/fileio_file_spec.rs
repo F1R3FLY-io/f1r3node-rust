@@ -103,7 +103,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_cursor_size_readn(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
         for(@rSeek0 <- @file!?("seek", 0, "set")) {{
           for(@rTell0 <- @file!?("tell")) {{
             for(@rSeek5 <- @file!?("seek", 5, "set")) {{
@@ -140,6 +140,10 @@ in {{
             }}
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile on read-only bundle must succeed", *ackCh)
       }}
     }}
   }}
@@ -191,7 +195,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_truncate_roundtrip(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r+"}})) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r+"}}) {{
         for(@rSize0 <- @file!?("size")) {{
           for(@rTrunc8 <- @file!?("truncate", 8)) {{
             for(@rSize1 <- @file!?("size")) {{
@@ -214,6 +218,10 @@ in {{
             }}
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile on rw bundle must succeed", *ackCh)
       }}
     }}
   }}
@@ -263,19 +271,27 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_truncate_read_only(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@r <- @file!?("truncate", 0)) {{
-          match r {{
-            [false, "FSERR_UNSUPPORTED", _] => {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try <- @file!?("truncate", 0) {{
+          rhoSpec!("assert", ([true], "==", "[false, FSERR_UNSUPPORTED, _]"),
+            "truncate on read-only file must NOT succeed", *ackCh)
+        }}
+        catch @[code, _msg] {{
+          match code {{
+            "FSERR_UNSUPPORTED" => {{
               rhoSpec!("assert", (true, "==", true),
                 "truncate on read-only file gates with FSERR_UNSUPPORTED", *ackCh)
             }}
             _ => {{
-              rhoSpec!("assert", (r, "==", "[false, FSERR_UNSUPPORTED, _]"),
+              rhoSpec!("assert", (code, "==", "FSERR_UNSUPPORTED"),
                 "truncate on read-only file gates with FSERR_UNSUPPORTED", *ackCh)
             }}
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile on read-only bundle must succeed", *ackCh)
       }}
     }}
   }}
@@ -331,7 +347,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_close_gates(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r+"}})) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r+"}}) {{
         for(@rClose <- @file!?("close")) {{
           for(@rSeek <- @file!?("seek", 0, "set")) {{
             for(@rTell <- @file!?("tell")) {{
@@ -361,6 +377,10 @@ in {{
             }}
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile on rw bundle must succeed", *ackCh)
       }}
     }}
   }}

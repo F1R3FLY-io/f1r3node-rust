@@ -40,40 +40,41 @@ in {
   rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *fsCh) |
   rl!(`rho:lang:buffer:1.0.0`, *allocCh) |
   for(@(_, fs) <- fsCh; @(_, alloc) <- allocCh) {
-    for(@[true, file] <- @fs!?("openFile", "target", {"mode": "r"});
-        @[true, rows] <- @alloc!?("allocRows", 128, 8192, "utf8")) {
-      for(@r <- @file!?("readLinesInto", rows)) {
-        match r {
-          [true, [n /\ Int, _meta]] => {
-            // Tail-recursive iteration: printRow(i, upto).
-            contract printRow(@i, @upto) = {
-              match i < upto {
-                false => stdout!(("done, printed", i, "lines"))
-                true  => {
-                  for(@innerReply <- @rows!?("getAt", i)) {
-                    match innerReply {
-                      [true, inner] => {
-                        for(@bytesReply <- @inner!?("toByteArray", 1073741824)) {
-                          match bytesReply {
-                            [true, lineBytes] => {
-                              stdout!((i, lineBytes.toUtf8String())) |
-                              printRow!(i + 1, upto)
-                            }
-                            _ => stdout!(("toByteArray failed at", i, bytesReply))
-                          }
-                        }
-                      }
-                      _ => stdout!(("getAt failed at", i, innerReply))
-                    }
+    try @[file] <- @fs!?("openFile", "target", {"mode": "r"}) {
+      try @[rows] <- @alloc!?("allocRows", 128, 8192, "utf8") {
+        try @[[n /\ Int, _meta]] <- @file!?("readLinesInto", rows) {
+          // Tail-recursive iteration: printRow(i, upto).
+          contract printRow(@i, @upto) = {
+            match i < upto {
+              false => stdout!(("done, printed", i, "lines"))
+              true  => {
+                try @[inner] <- @rows!?("getAt", i) {
+                  try @[lineBytes] <- @inner!?("toByteArray", 1073741824) {
+                    stdout!((i, lineBytes.toUtf8String())) |
+                    printRow!(i + 1, upto)
+                  }
+                  catch @[code, msg] {
+                    stdout!(("toByteArray failed at", i, code, msg))
                   }
                 }
+                catch @[code, msg] {
+                  stdout!(("getAt failed at", i, code, msg))
+                }
               }
-            } |
-            printRow!(0, n)
-          }
-          _ => stdout!(("readLinesInto failed", r))
+            }
+          } |
+          printRow!(0, n)
+        }
+        catch @[code, msg] {
+          stdout!(("readLinesInto failed", code, msg))
         }
       }
+      catch @[code, msg] {
+        stdout!(("allocRows failed", code, msg))
+      }
+    }
+    catch @[code, msg] {
+      stdout!(("openFile failed", code, msg))
     }
   }
 }
