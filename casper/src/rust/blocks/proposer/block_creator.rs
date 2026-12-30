@@ -668,6 +668,8 @@ struct RetryFrontierSearch {
 impl RetryFrontierSearch {
     const MAX_WATCHED: usize = 64;
     const MAX_PREFIX: usize = 16;
+    const CHECKPOINT_INTERVAL: i64 = 16;
+    const MAX_CHECKPOINTS: usize = 32;
     const MAX_QUEUE: usize = 8;
     const MAX_ANSWERS: usize = 256;
 
@@ -717,7 +719,12 @@ impl RetryFrontierSearch {
                 }
                 return Ok(true);
             }
-            if walk.visited.len() <= Self::MAX_PREFIX && walk.pending.len() <= Self::MAX_QUEUE {
+            let current_height = height(current)?;
+            if walk.checkpoints.len() < Self::MAX_CHECKPOINTS
+                && walk.pending.len() <= Self::MAX_QUEUE
+                && (walk.visited.len() <= Self::MAX_PREFIX
+                    || current_height % Self::CHECKPOINT_INTERVAL == 0)
+            {
                 let key = (target.clone(), walk.pending.iter().cloned().collect());
                 if let Some(&answer) = self.answers.get(&key) {
                     return Ok(answer);
@@ -725,7 +732,6 @@ impl RetryFrontierSearch {
                 walk.checkpoints.push(key.1);
             }
             let current = walk.pending.pop_front().unwrap();
-            let current_height = height(&current)?;
             if !pruned && current_height < walk.lowest_expanded && self.watched.contains(&current) {
                 self.remember(&current, &walk, true);
             }
@@ -8317,6 +8323,75 @@ mod tests {
                 assert_eq!(result, (Ok(count == 6), before, after), "{order:?}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn retry_frontier_reuses_history_after_unequal_branches_converge() {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+
+        let mut store = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new(&mut store).await.unwrap();
+        let hash = invalid_block_hash;
+        let genesis = test_block(hash(0), validator(0), vec![], 0, vec![]);
+        storage.insert(&genesis, InsertMode::Approved).unwrap();
+        let insert = |id, parents, height| {
+            let block = test_block(hash(id), validator(id), parents, height, vec![]);
+            storage.insert(&block, InsertMode::Normal).unwrap();
+        };
+        for id in 1..=97 {
+            if id == 33 {
+                insert(98, vec![hash(31)], 32);
+                insert(id, vec![hash(98), hash(32)], 33);
+            } else {
+                insert(id, vec![hash(id - 1)], i64::from(id));
+            }
+        }
+        let mut next = 99;
+        let mut tips = Vec::new();
+        for length in 16..=20 {
+            let mut parent = 97;
+            for step in 1..=length {
+                insert(next, vec![hash(parent)], 97 + step);
+                parent = next;
+                next += 1;
+            }
+            tips.push(parent);
+        }
+
+        let dag = storage.get_representation().unwrap();
+        let parents: Vec<_> = tips.iter().copied().map(hash).collect();
+        for order in [[8, 32], [32, 8]] {
+            let targets: Vec<_> = order
+                .into_iter()
+                .chain(tips.iter().rev().copied())
+                .map(|id| justification(id, hash(id)))
+                .collect();
+            let result = compare_retry_frontier(&dag, &parents, &targets);
+            assert_eq!(result, (Ok(false), 956, 344), "{order:?}");
+        }
+    }
+
+    #[test]
+    fn retry_frontier_keeps_walking_after_the_last_checkpoint() {
+        let hash = invalid_block_hash;
+        let mut search = RetryFrontierSearch::new(std::iter::empty());
+        let mut reads = 0;
+        let covered = search.covers(
+            &hash(0),
+            &hash(200),
+            |h| Ok(i64::from(h[0]) * RetryFrontierSearch::CHECKPOINT_INTERVAL),
+            |h| {
+                reads += 1;
+                Ok(vec![hash(h[0] - 1)])
+            },
+        );
+        assert_eq!(covered, Ok(true));
+        assert_eq!(reads, 200);
+        assert_eq!(search.answers.len(), RetryFrontierSearch::MAX_CHECKPOINTS);
+        let walk = search.continuation.expect("unpruned chain");
+        assert_eq!(walk.checkpoints.len(), RetryFrontierSearch::MAX_CHECKPOINTS);
     }
 
     #[test]

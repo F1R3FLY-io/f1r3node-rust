@@ -50,12 +50,24 @@ walk. The search makes no speculative storage reads. A later transient
 failure of a previously successful read falls outside the stable lookup
 assumption.
 
+## Later convergence
+
+Two tips can reach the same queue after different numbers of visits.
+The search checks the height of the first pending block after it checks
+that block for equality with the target. During the first 16 discoveries
+it considers each queue. Afterward it considers queues whose first block
+has a height divisible by 16. The same block has the same height on both
+walks, even when the tips start at different heights.
+
+Height only determines when to look for an answer. The target and the
+entire ordered queue must still match. If two walks share no sampled
+queue, both can still traverse the full history.
+
 ## Bounds
 
-The search keeps at most one ordinary queue and visited set, which can grow
-with the history. It watches hashes from the first 64 justifications. It
-copies a queue only while the visited set has at most 16 hashes and the
-queue has at most eight. Each walk therefore keeps at most 16 such copies.
-The proposal stores up to 256 answers. Reaching a limit disables that
-reuse opportunity. It never limits traversal. The proposer drops all search
-state when the coverage check ends and creates none without retry candidates.
+The search keeps at most one ordinary queue and visited set. These can grow
+with the history. It watches hashes from the first 64 justifications.
+A walk saves at most 32 queues of at most eight hashes each. The proposal
+stores at most 256 answers. When a limit prevents reuse, the walk continues.
+The proposer drops all search state at the end of the coverage check.
+It creates none without retry candidates.
