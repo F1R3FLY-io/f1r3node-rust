@@ -388,7 +388,7 @@ pub(crate) fn stage(
             source,
             size,
         },
-        removed_datum: a,
+        removed_datum: a.into(),
         datum_index: 0,
     });
     parts.stage(txn, ConsumeOutcome::Fire { data })

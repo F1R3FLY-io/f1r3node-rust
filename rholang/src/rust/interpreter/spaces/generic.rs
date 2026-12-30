@@ -2549,7 +2549,7 @@ pub(crate) fn receive_candidate(channel: Par, fire: ReceiveFire) -> ParCandidate
             source,
             size,
         },
-        removed_datum: a,
+        removed_datum: a.into(),
         datum_index: view_index,
     }
 }
@@ -7186,7 +7186,7 @@ mod tests {
                 pars: vec![int(value)],
                 ..ListParWithRandom::default()
             },
-            removed_datum: ListParWithRandom::default(),
+            removed_datum: ListParWithRandom::default().into(),
             persistent: false,
         };
         let fired_with =
@@ -7282,7 +7282,7 @@ mod tests {
                 pars: vec![int(value)],
                 ..ListParWithRandom::default()
             },
-            removed_datum: ListParWithRandom::default(),
+            removed_datum: ListParWithRandom::default().into(),
             persistent: false,
         };
         let fired_with =

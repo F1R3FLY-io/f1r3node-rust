@@ -800,7 +800,7 @@ pub(crate) fn stored_candidate(channel: Par, member: Member) -> ParCandidate {
             source,
             size,
         },
-        removed_datum: a,
+        removed_datum: a.into(),
         datum_index: view_index,
     }
 }

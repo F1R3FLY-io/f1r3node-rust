@@ -304,7 +304,7 @@ where S: ISpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>
             Some((cont, results)) if cont.peek => results
                 .iter()
                 .filter(|result| !result.persistent)
-                .map(|result| (result.channel.clone(), result.removed_datum.clone()))
+                .map(|result| (result.channel.clone(), (*result.removed_datum).clone()))
                 .collect(),
             _ => Vec::new(),
         };

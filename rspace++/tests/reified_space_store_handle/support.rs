@@ -455,7 +455,7 @@ pub fn candidates_from_results(
             .iter()
             .enumerate()
             .position(|(index, record)| {
-                record.a == result.removed_datum &&
+                record.a == *result.removed_datum &&
                     record.persist == result.persistent &&
                     record.source == source &&
                     (result.persistent || !claims.contains(&index))

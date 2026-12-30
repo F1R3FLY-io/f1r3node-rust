@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use super::r#match::Match;
 use super::rspace_interface::ISpace;
 use crate::rspace::internal::{
-    ConsumeCandidate, Datum, IndexedData, ProduceCandidate, WaitingContinuation,
+    ConsumeCandidate, Datum, IndexedData, ProduceCandidate, RemovedDatum, WaitingContinuation,
 };
 use crate::rspace::metrics_constants::{
     RSPACE_MATCHER_EXTRACT_FIRST_MATCH_CALLS_METRIC,
@@ -21,7 +21,7 @@ struct MatchEntry<A: Clone> {
     /// Used by the DFS to skip duplicate consumption on same-channel joins.
     data_idx: usize,
     datum: Datum<A>,
-    removed_datum: A,
+    removed_datum: RemovedDatum<A>,
     datum_index: i32,
 }
 
@@ -82,7 +82,7 @@ where
                             source: datum.source.clone(),
                             size: datum.size,
                         },
-                        removed_datum: datum.a.clone(),
+                        removed_datum: RemovedDatum::Stored(datum.clone()),
                         datum_index: *data_index,
                     });
                 }

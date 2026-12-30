@@ -577,7 +577,7 @@ mod tests {
                 .map(|(produce, record)| RSpaceResult {
                     channel: channel.clone(),
                     matched_datum: record.clone(),
-                    removed_datum: record.clone(),
+                    removed_datum: record.clone().into(),
                     persistent: produce.persistent,
                 })
                 .collect(),

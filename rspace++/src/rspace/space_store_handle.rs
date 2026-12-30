@@ -649,7 +649,7 @@ pub fn bind_candidate<C, A: Clone>(
             source: stored.source.clone(),
             size: stored.size,
         },
-        removed_datum: stored.a.clone(),
+        removed_datum: stored.a.clone().into(),
         datum_index: view_index,
     }
 }
@@ -672,7 +672,7 @@ pub fn incoming_candidate<C, A: Clone>(
             source,
             size: 0,
         },
-        removed_datum: data,
+        removed_datum: data.into(),
         datum_index: -1,
     }
 }
@@ -1384,7 +1384,7 @@ pub(crate) fn check_peeks(binds: usize, peeks: &BTreeSet<i32>) -> Result<(), Spa
 /// carries the size of that record, as the host matcher copies it.
 pub(crate) fn stored_record<C, A: Clone>(candidate: &ConsumeCandidate<C, A>) -> Datum<A> {
     Datum {
-        a: candidate.removed_datum.clone(),
+        a: (*candidate.removed_datum).clone(),
         persist: candidate.datum.persist,
         source: candidate.datum.source.clone(),
         size: candidate.datum.size,
@@ -3188,7 +3188,7 @@ fn check_incoming<C: Serialize, A: Clone + Serialize>(
                 let carries = channel_key(&candidate.channel)? == *key &&
                     candidate.datum.persist == persist &&
                     record_bytes(&candidate.datum.source)? == source_bytes &&
-                    record_bytes(&candidate.removed_datum)? == data_bytes;
+                    record_bytes(&*candidate.removed_datum)? == data_bytes;
                 if !carries {
                     return Err(SpaceTxnError::InvalidOperation(
                         "the incoming candidate does not carry the produced record",
@@ -4260,7 +4260,7 @@ where
                             removed: fire
                                 .candidates
                                 .iter()
-                                .map(|candidate| &candidate.removed_datum)
+                                .map(|candidate| &*candidate.removed_datum)
                                 .collect(),
                             channels: fire.channels.len(),
                             comm: &fire.comm,
@@ -4273,7 +4273,7 @@ where
                             removed: fire
                                 .candidates
                                 .iter()
-                                .map(|candidate| &candidate.removed_datum)
+                                .map(|candidate| &*candidate.removed_datum)
                                 .collect(),
                             channels: consume.channels.len(),
                             comm: &fire.comm,

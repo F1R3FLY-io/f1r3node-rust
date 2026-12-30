@@ -74,7 +74,7 @@ type DispatchFuture<'a> =
 
 /// The dispatch data of a fired continuation: `(channel, matched datum, removed datum,
 /// persistent)` for each bind.
-type DispatchData = Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>;
+type DispatchData = Vec<super::CommDatum>;
 
 /// The target of a send after routing.
 enum SendRoute {
@@ -4316,7 +4316,7 @@ mod tests {
             results: vec![RSpaceResult {
                 channel: string("rrs-4c-collection"),
                 matched_datum: datum(vec![int(value)]),
-                removed_datum: datum(vec![int(value)]),
+                removed_datum: datum(vec![int(value)]).into(),
                 persistent: false,
             }],
         }

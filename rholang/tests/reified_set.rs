@@ -324,7 +324,7 @@ fn delivery(name: &str, values: &[i64]) -> (String, Vec<Par>) {
 /// The record that the one result of the fire `index` of `outcome` removed.
 fn removed(outcome: &SpaceOutcome, index: usize) -> ListParWithRandom {
     match outcome.fires.get(index).map(|fire| fire.results.as_slice()) {
-        Some([result]) => result.removed_datum.clone(),
+        Some([result]) => (*result.removed_datum).clone(),
         other => panic!("fire {index} has one result: {other:?}"),
     }
 }

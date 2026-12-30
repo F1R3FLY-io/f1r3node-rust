@@ -2755,7 +2755,7 @@ impl Hits {
 fn fired_record(outcome: &SpaceOutcome) -> Result<ListParWithRandom, TestCaseError> {
     match outcome.fires.as_slice() {
         [fire] => match fire.results.as_slice() {
-            [result] => Ok(result.removed_datum.clone()),
+            [result] => Ok((*result.removed_datum).clone()),
             other => Err(failure(format!("one result: {other:?}"))),
         },
         other => Err(failure(format!("one fire: {other:?}"))),

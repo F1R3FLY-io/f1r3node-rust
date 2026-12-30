@@ -3145,7 +3145,7 @@ async fn space_store_handle_repeated_group_consume_fire_binds_distinct_records()
             for candidate in data {
                 let at = unbound
                     .iter()
-                    .position(|value| *value == candidate.removed_datum)
+                    .position(|value| *value == *candidate.removed_datum)
                     .expect("the fire binds a stored record");
                 unbound.remove(at);
             }

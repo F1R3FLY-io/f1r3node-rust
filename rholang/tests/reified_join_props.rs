@@ -3372,7 +3372,7 @@ fn prop_join_incoming_held() {
                 }
                 for at in incoming {
                     prop_assert_eq!(&channels[at], &op.channel);
-                    prop_assert_eq!(&data[at].removed_datum, &op.data);
+                    prop_assert_eq!(&*data[at].removed_datum, &op.data);
                 }
             }
             Ok(())
@@ -5448,7 +5448,7 @@ fn bound_records(
                     fire.continuation.clone(),
                     fire.results
                         .iter()
-                        .map(|result| result.removed_datum.clone())
+                        .map(|result| (*result.removed_datum).clone())
                         .collect(),
                 )
             })

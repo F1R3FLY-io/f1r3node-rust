@@ -4998,7 +4998,7 @@ impl<'r, Src: JoinSource> Engine<'r, Src> {
                 source: datum.source.clone(),
                 size: datum.size,
             },
-            removed_datum: datum.a.clone(),
+            removed_datum: datum.a.clone().into(),
             datum_index: view_index,
         });
         cx.lift(channels, patterns, continuation, candidates)

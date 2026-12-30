@@ -34,6 +34,7 @@ use models::rust::utils::{
     union,
 };
 use prost::Message;
+use rspace_plus_plus::rspace::internal::RemovedDatum;
 use rspace_plus_plus::rspace::merger::merging_logic::MergeType;
 use rspace_plus_plus::rspace::rspace_interface::FiredContinuation;
 use rspace_plus_plus::rspace::util::unpack_option_with_peek;
@@ -423,9 +424,18 @@ pub struct DebruijnInterpreter {
     pub funding: Arc<std::sync::Mutex<Option<Arc<seal::MembraneMeter>>>>,
 }
 
+/// The channel, the matched and the removed datum of one bind of a COMM, and
+/// whether the send stays.
+type CommDatum = (
+    Par,
+    ListParWithRandom,
+    RemovedDatum<ListParWithRandom>,
+    bool,
+);
+
 type Application = Option<(
     FiredContinuation<BindPattern, TaggedContinuation>,
-    Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
+    Vec<CommDatum>,
     bool,
 )>;
 
@@ -734,7 +744,7 @@ impl DebruijnInterpreter {
         &self,
         scope: Arc<DeferredDispatches>,
         continuation: FiredContinuation<BindPattern, TaggedContinuation>,
-        data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
+        data_list: Vec<CommDatum>,
         is_replay: bool,
         previous_output: Vec<Par>,
     ) {
@@ -755,7 +765,7 @@ impl DebruijnInterpreter {
     fn dispatch_task(
         &self,
         continuation: FiredContinuation<BindPattern, TaggedContinuation>,
-        data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
+        data_list: Vec<CommDatum>,
         is_replay: bool,
         previous_output: Vec<Par>,
     ) -> Option<DispatchFuture> {
@@ -780,7 +790,7 @@ impl DebruijnInterpreter {
     async fn dispatch_or_defer(
         &self,
         continuation: FiredContinuation<BindPattern, TaggedContinuation>,
-        data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
+        data_list: Vec<CommDatum>,
         is_replay: bool,
         previous_output: Vec<Par>,
     ) -> Result<DispatchType, InterpreterError> {
@@ -1061,14 +1071,14 @@ impl DebruijnInterpreter {
             .collect::<Result<Vec<_>, _>>()?;
 
         match res {
-            Some((continuation, data_list, peek)) => {
+            Some((continuation, mut data_list, peek)) => {
                 self.register_bitmask_channels(&data_list).await;
                 if let Some((chan, data)) = retry {
                     // When a persistent produce triggers a peek COMM, the non-persistent
                     // peeked data on other channels was removed by RSpace. Re-issue it
                     // to preserve peek semantics (data should remain after peek read).
                     let peeks = if peek {
-                        self.produce_peeks(data_list.clone())
+                        self.produce_peeks(&mut data_list)
                     } else {
                         Vec::new()
                     };
@@ -1084,7 +1094,7 @@ impl DebruijnInterpreter {
                     futures.extend(peeks);
                     join_comm_tasks(futures).await
                 } else if peek {
-                    let peeks = self.produce_peeks(data_list.clone());
+                    let peeks = self.produce_peeks(&mut data_list);
                     let mut futures: Vec<DispatchFuture> = self
                         .dispatch_task(continuation, data_list, is_replay, previous_output_as_par)
                         .into_iter()
@@ -1123,7 +1133,7 @@ impl DebruijnInterpreter {
             .collect::<Result<Vec<_>, _>>()?;
 
         match res {
-            Some((continuation, data_list, _peek)) => {
+            Some((continuation, mut data_list, _peek)) => {
                 if let Some((binds, body, guard)) = retry {
                     let mut futures: Vec<DispatchFuture> = self
                         .dispatch_task(continuation, data_list, is_replay, previous_output_as_par)
@@ -1136,7 +1146,7 @@ impl DebruijnInterpreter {
                     })));
                     join_comm_tasks(futures).await
                 } else if _peek {
-                    let peeks = self.produce_peeks(data_list.clone());
+                    let peeks = self.produce_peeks(&mut data_list);
                     let mut futures: Vec<DispatchFuture> = self
                         .dispatch_task(continuation, data_list, is_replay, previous_output_as_par)
                         .into_iter()
@@ -1160,7 +1170,7 @@ impl DebruijnInterpreter {
     fn dispatch<'a>(
         &'a self,
         continuation: FiredContinuation<BindPattern, TaggedContinuation>,
-        data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
+        data_list: Vec<CommDatum>,
         is_replay: bool,
         previous_output: Vec<Par>,
     ) -> Pin<
@@ -1178,7 +1188,7 @@ impl DebruijnInterpreter {
     async fn dispatch_inner(
         &self,
         continuation: FiredContinuation<BindPattern, TaggedContinuation>,
-        data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
+        data_list: Vec<CommDatum>,
         is_replay: bool,
         previous_output: Vec<Par>,
     ) -> Result<DispatchType, InterpreterError> {
@@ -1192,15 +1202,18 @@ impl DebruijnInterpreter {
             .await
     }
 
-    fn produce_peeks(
-        &self,
-        data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
-    ) -> Vec<DispatchFuture> {
+    /// Puts back what a peek removed. The dispatch needs only the matched data,
+    /// so the channels and the removed data move out of `data_list`.
+    fn produce_peeks(&self, data_list: &mut [CommDatum]) -> Vec<DispatchFuture> {
         data_list
-            .into_iter()
+            .iter_mut()
             .filter(|(_, _, _, persist)| !persist)
             .map(|(chan, _, removed_data, _)| {
                 let self_clone = self.clone();
+                let chan = std::mem::take(chan);
+                let removed_data =
+                    std::mem::replace(removed_data, ListParWithRandom::default().into())
+                        .into_owned();
                 let restored = removed_data.random_state.clone();
                 Box::pin(restore_scope(&restored, async move {
                     self_clone.produce(chan, removed_data, false).await
@@ -1224,10 +1237,7 @@ impl DebruijnInterpreter {
         }
     }
 
-    async fn register_bitmask_channels(
-        &self,
-        data_list: &[(Par, ListParWithRandom, ListParWithRandom, bool)],
-    ) {
+    async fn register_bitmask_channels(&self, data_list: &[CommDatum]) {
         for (chan, _, _, _) in data_list {
             if self.is_mergeable_channel(chan) == Some(MergeType::BitmaskOr) {
                 self.merge_chs

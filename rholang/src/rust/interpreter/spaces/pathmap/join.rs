@@ -1787,7 +1787,7 @@ impl<'a, D: Discipline> PrefixSource<'a, D> {
                 source: produce,
                 size,
             },
-            removed_datum: a,
+            removed_datum: a.into(),
             datum_index: view_index(index)?,
         });
         cx.retire(channels, patterns, continuation, candidates)

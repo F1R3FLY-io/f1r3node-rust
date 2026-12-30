@@ -6,23 +6,22 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
 
 use super::checkpoint::Checkpoint;
 use super::errors::RSpaceError;
 use super::gc_roots::GcRootRegistry;
 use super::hashing::blake2b256_hash::Blake2b256Hash;
 use super::hot_store::HotStore;
-use super::internal::{Datum, ProduceCandidate, Row, WaitingContinuation};
+use super::internal::{Datum, ProduceCandidate, RemovedDatum, Row, WaitingContinuation};
 use super::trace::Log;
 use super::trace::event::{COMM, Consume, Produce};
 use crate::rspace::checkpoint::SoftCheckpoint;
 
-#[derive(Serialize, Deserialize, Debug, Clone, Eq, PartialEq, Hash)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub struct RSpaceResult<C, A> {
     pub channel: C,
     pub matched_datum: A,
-    pub removed_datum: A,
+    pub removed_datum: RemovedDatum<A>,
     pub persistent: bool,
 }
 

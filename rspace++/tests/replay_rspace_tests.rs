@@ -176,7 +176,7 @@ async fn creating_a_comm_event_should_replay_correctly() {
     assert_eq!(result_produce.clone().unwrap().unwrap().1, vec![RSpaceResult {
         channel: channels[0].clone(),
         matched_datum: datum.clone(),
-        removed_datum: datum.clone(),
+        removed_datum: datum.clone().into(),
         persistent: false
     }]);
 
@@ -244,7 +244,7 @@ async fn creating_a_comm_event_with_peek_consume_first_should_replay_correctly()
     assert_eq!(result_produce.clone().unwrap().unwrap().1, vec![RSpaceResult {
         channel: channels[0].clone(),
         matched_datum: datum.clone(),
-        removed_datum: datum.clone(),
+        removed_datum: datum.clone().into(),
         persistent: false
     }]);
 
@@ -563,7 +563,7 @@ async fn creating_multiple_comm_events_with_peeking_a_produce_should_replay_corr
         vec![RSpaceResult {
             channel: channels[0].clone(),
             matched_datum: datum.clone(),
-            removed_datum: datum.clone(),
+            removed_datum: datum.clone().into(),
             persistent: false,
         }],
     ));
@@ -579,7 +579,7 @@ async fn creating_multiple_comm_events_with_peeking_a_produce_should_replay_corr
         vec![RSpaceResult {
             channel: channels[0].clone(),
             matched_datum: datum.clone(),
-            removed_datum: datum.clone(),
+            removed_datum: datum.clone().into(),
             persistent: false,
         }],
         Produce::create(&channels[0], &datum, false),

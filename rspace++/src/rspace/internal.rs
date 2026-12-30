@@ -14,7 +14,7 @@ use super::trace::event::{Consume, Produce};
 // The 'Arbitrary' macro is needed here for proptest in hot_store_spec.rs
 // The 'Default' macro is needed here for hot_store_spec.rs
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash, Arbitrary, Default)]
-pub struct Datum<A: Clone> {
+pub struct Datum<A> {
     pub a: A,
     pub persist: bool,
     pub source: Produce,
@@ -84,11 +84,64 @@ where
     }
 }
 
+/// The datum that a COMM removes from the space: a copy, or the one of the
+/// store.
+#[derive(Clone, Debug)]
+pub enum RemovedDatum<A> {
+    Copied(A),
+    Stored(std::sync::Arc<Datum<A>>),
+}
+
+impl<A: Clone> RemovedDatum<A> {
+    pub fn into_owned(self) -> A {
+        match self {
+            RemovedDatum::Copied(datum) => datum,
+            RemovedDatum::Stored(stored) => std::sync::Arc::try_unwrap(stored)
+                .map_or_else(|shared| shared.a.clone(), |own| own.a),
+        }
+    }
+}
+
+impl<A> std::ops::Deref for RemovedDatum<A> {
+    type Target = A;
+
+    fn deref(&self) -> &A {
+        match self {
+            RemovedDatum::Copied(datum) => datum,
+            RemovedDatum::Stored(stored) => &stored.a,
+        }
+    }
+}
+
+impl<A> From<A> for RemovedDatum<A> {
+    fn from(datum: A) -> Self { RemovedDatum::Copied(datum) }
+}
+
+impl<A: PartialEq> PartialEq for RemovedDatum<A> {
+    fn eq(&self, other: &Self) -> bool { **self == **other }
+}
+
+impl<A: Eq> Eq for RemovedDatum<A> {}
+
+impl<A: std::hash::Hash> std::hash::Hash for RemovedDatum<A> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) { (**self).hash(state) }
+}
+
+impl<A: Serialize> Serialize for RemovedDatum<A> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        (**self).serialize(serializer)
+    }
+}
+
+impl<A: PartialEq> PartialEq<A> for RemovedDatum<A> {
+    fn eq(&self, other: &A) -> bool { **self == *other }
+}
+
 #[derive(Clone, Debug)]
 pub struct ConsumeCandidate<C, A: Clone> {
     pub channel: C,
     pub datum: Datum<A>,
-    pub removed_datum: A,
+    pub removed_datum: RemovedDatum<A>,
     pub datum_index: i32,
 }
 

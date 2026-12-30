@@ -974,7 +974,7 @@ fn candidate(
             persist: source.persistent,
             source: source.clone(),
         },
-        removed_datum: data,
+        removed_datum: data.into(),
         datum_index: index,
     }
 }
@@ -1725,7 +1725,7 @@ fn reified_ordinary_regression_r5_event_struct_and_proto_bytes() {
                 source: source.clone(),
                 size: Matcher.data_size(data),
             },
-            removed_datum: data.clone(),
+            removed_datum: data.clone().into(),
             datum_index: index as i32,
         })
         .collect();

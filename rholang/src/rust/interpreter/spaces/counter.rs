@@ -294,7 +294,7 @@ pub(crate) fn take_request(
             source,
             size,
         },
-        removed_datum: a,
+        removed_datum: a.into(),
         datum_index: 0,
     });
     Ok(SpaceConsume {

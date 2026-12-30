@@ -1332,7 +1332,7 @@ async fn space_joins_incoming_binds_once() {
     let removed: Vec<ListParWithRandom> = fire
         .results
         .iter()
-        .map(|result| result.removed_datum.clone())
+        .map(|result| (*result.removed_datum).clone())
         .collect();
     let x = record::wrap_datum(0, &incoming.data);
     assert_eq!(fired(&outcome), vec![delivery("w", &[5])]);
