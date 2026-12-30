@@ -30,6 +30,7 @@ use rspace_plus_plus::rspace::trace::event::{Event as RspaceEvent, IOEvent};
 use shared::rust::store::key_value_store::KvStoreError;
 use shared::rust::ByteString;
 
+use crate::rust::api::block_read::BlockRead;
 use crate::rust::api::deploy_finalization_status::{self, DeployFinalizationState};
 use crate::rust::blocks::proposer::propose_result::{
     CheckProposeConstraintsFailure, NotReadyReason, ProposeFailure, ProposeResult, ProposeStatus,
@@ -2103,11 +2104,18 @@ impl BlockAPI {
     ) -> ApiErr<f32> {
         #[cfg(feature = "test-utils")]
         let _ = FAULT_TOLERANCE_CALLS.try_with(|calls| calls.set(calls.get() + 1));
-        let safety_oracle = CliqueOracleImpl;
-        match safety_oracle
-            .normalized_fault_tolerance(dag, block_hash)
-            .await
-        {
+        let result = if let Some(read) = BlockRead::current() {
+            use crate::rust::safety::clique_oracle::CliqueOracle;
+
+            let _permit = read.enter()?;
+            let latest = dag.latest_message_hashes().into_iter().collect();
+            CliqueOracle::ft_witnessed_metered(read.as_ref(), block_hash, dag, &latest).await
+        } else {
+            CliqueOracleImpl
+                .normalized_fault_tolerance(dag, block_hash)
+                .await
+        };
+        match result {
             Ok(ft) => Ok(ft),
             Err(KvStoreError::MissingBlock { hash, .. }) => {
                 tracing::debug!(
