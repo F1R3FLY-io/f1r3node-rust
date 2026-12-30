@@ -8,7 +8,8 @@ use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
 use models::rust::sorted_par_hash_set::SortedParHashSet;
 use models::rust::utils::{
-    new_boundvar_par, new_emethod_expr, new_eplus_par, new_gbool_par, new_gint_expr, new_gint_par,
+    new_boundvar_par, new_elist_par, new_emap_par, new_emethod_expr, new_eplus_par, new_eset_par,
+    new_gbool_par, new_gint_expr, new_gint_par, new_gstring_par, new_key_value_pair,
 };
 use prost::Message;
 
@@ -302,4 +303,64 @@ where
         f(unsorted.clone()),
         "Function did not return the same result for sorted and unsorted inputs"
     );
+}
+
+/// `{"key": value}`
+fn map_of(value: Par) -> Par {
+    let key = new_gstring_par("key".to_string(), Vec::new(), false);
+    let kvs = vec![new_key_value_pair(key, value)];
+    new_emap_par(kvs, Vec::new(), false, None, Vec::new(), false)
+}
+
+/// Values that differ only in a value of a map: in the map itself, in a map in
+/// that map, in a map in a list, and in a map in a set in a map.
+fn pars_with_different_map_values() -> Vec<[Par; 3]> {
+    let number = |value| new_gint_par(value, Vec::new(), false);
+    let list = |p| new_elist_par(vec![p], Vec::new(), false, None, Vec::new(), false);
+    let set = |p| new_eset_par(vec![p], Vec::new(), false, None, Vec::new(), false);
+    vec![
+        [1, 2, 3].map(|n| map_of(number(n))),
+        [1, 2, 3].map(|n| map_of(map_of(number(n)))),
+        [1, 2, 3].map(|n| list(map_of(number(n)))),
+        [1, 2, 3].map(|n| map_of(set(map_of(number(n))))),
+    ]
+}
+
+#[test]
+fn set_operations_tell_maps_with_different_values_apart() {
+    for [a, b, c] in pars_with_different_map_values() {
+        let canonical = |ps: Vec<Par>| SortedParHashSet::create_from_vec(ps).sorted_pars;
+        let set = canonical(vec![a.clone(), b.clone()]);
+
+        let all = canonical(vec![a.clone(), b.clone(), c.clone()]);
+        assert_eq!(inserted_ps(&set, &c), all, "{c:?}");
+        assert_eq!(removed_ps(&set, &c), set, "{c:?}");
+        assert_eq!(removed_ps(&set, &a), vec![b.clone()], "{a:?}");
+        assert_eq!(removed_ps(&set, &b), vec![a.clone()], "{b:?}");
+        assert_eq!(
+            ParSetTypeMapper::union(set.clone(), canonical(vec![b.clone(), c.clone()])),
+            all
+        );
+        assert_eq!(
+            ParSetTypeMapper::diff(set.clone(), &canonical(vec![b.clone(), c.clone()])),
+            vec![a.clone()]
+        );
+        assert_eq!(ParSetTypeMapper::diff(set.clone(), &[c]), set);
+    }
+}
+
+// Each set of the standard library has its own random hash seed, so each round
+// sorts the elements from another order.
+#[test]
+fn a_set_of_maps_has_one_order_for_every_hash_seed() {
+    for pars in pars_with_different_map_values() {
+        let first = SortedParHashSet::create_from_vec(pars.to_vec());
+        for round in 0..200 {
+            let mut pars = pars.to_vec();
+            pars.rotate_left(round % 3);
+            let next = SortedParHashSet::create_from_vec(pars);
+            assert_eq!(first, next, "round {round}");
+            assert_eq!(serialize_eset(&first), serialize_eset(&next));
+        }
+    }
 }

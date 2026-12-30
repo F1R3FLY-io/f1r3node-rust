@@ -11,7 +11,8 @@ use models::rust::rholang::sorter::sortable::Sortable;
 use models::rust::sorted_par_map::SortedParMap;
 use models::rust::test_utils::test_utils::sort;
 use models::rust::utils::{
-    new_boundvar_par, new_eset_par, new_gint_par, new_gstring_par, new_par_from_par_set,
+    new_boundvar_par, new_emap_par, new_eset_par, new_gint_par, new_gstring_par,
+    new_par_from_par_set,
 };
 use prost::Message;
 
@@ -326,6 +327,39 @@ fn canonical_map_operations_match_a_rebuilt_map() {
     assert_eq!(
         ParMapTypeMapper::diff(emap_of(&map.sorted_list).kvs, &other),
         kvs(vec![entry(1, "a")])
+    );
+}
+
+#[test]
+fn map_operations_tell_keys_with_different_map_values_apart() {
+    // The key `{"key": n}`
+    let key = |n: i64| {
+        let pair = (
+            new_gstring_par("key".to_string(), vec![], false),
+            new_gint_par(n, vec![], false),
+        );
+        new_emap_par(vec![to_kv_pair(pair)], vec![], false, None, vec![], false)
+    };
+    let entry = |n: i64| (key(n), new_gint_par(n, vec![], false));
+    let canonical = |entries: Vec<(Par, Par)>| SortedParMap::create_from_vec(entries).sorted_list;
+    let kvs = |entries: Vec<(Par, Par)>| emap_of(&canonical(entries)).kvs;
+    let map = SortedParMap::create_from_vec(vec![entry(1), entry(2)]);
+
+    let all = canonical(vec![entry(1), entry(2), entry(3)]);
+    assert_eq!(inserted(&map, &key(3), &entry(3).1), all);
+    assert_eq!(removed(&map, &key(3)), map.sorted_list);
+    assert_eq!(removed(&map, &key(1)), vec![entry(2)]);
+    assert_eq!(removed(&map, &key(2)), vec![entry(1)]);
+    assert_eq!(
+        ParMapTypeMapper::union(kvs(vec![entry(1), entry(2)]), kvs(vec![entry(2), entry(3)])),
+        emap_of(&all).kvs
+    );
+    assert_eq!(
+        ParMapTypeMapper::diff(
+            kvs(vec![entry(1), entry(2)]),
+            &kvs(vec![entry(2), entry(3)])
+        ),
+        kvs(vec![entry(1)])
     );
 }
 

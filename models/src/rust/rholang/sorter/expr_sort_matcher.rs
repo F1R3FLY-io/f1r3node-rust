@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::ordering::Ordering;
 use super::score_tree::ScoredTerm;
 use super::sortable::Sortable;
 use crate::rhoapi::expr::ExprInstance;
@@ -432,15 +431,22 @@ impl Sortable<Expr> for ExprSortMatcher {
                     // sorted entry recurses into it again, so every redundant
                     // pass multiplies the cost per level of map nesting.
                     let mut position: HashMap<Par, usize> = HashMap::with_capacity(emap.kvs.len());
-                    let mut sorted_pars: Vec<ScoredTerm<(Par, Par)>> =
+                    let mut sorted_pars: Vec<ScoredTerm<(Par, Par, Tree<ScoreAtom>)>> =
                         Vec::with_capacity(emap.kvs.len());
                     for kv in &emap.kvs {
-                        let scored = Ordering::sort_key_value_pair(
+                        let key = ParSortMatcher::sort_match(
                             kv.key.as_ref().expect("key field on KeyValuePair was None"),
+                        );
+                        let value = ParSortMatcher::sort_match(
                             kv.value
                                 .as_ref()
                                 .expect("value field on KeyValuePair was None"),
                         );
+                        // The key alone gives an entry its place.
+                        let scored = ScoredTerm {
+                            term: (key.term, value.term, value.score),
+                            score: key.score,
+                        };
                         match position.get(&scored.term.0) {
                             Some(&at) => sorted_pars[at] = scored,
                             None => {
@@ -453,19 +459,22 @@ impl Sortable<Expr> for ExprSortMatcher {
 
                     let remainder_score = remainder_score(&emap.remainder);
                     let connective_used_score: i64 = if emap.connective_used { 1 } else { 0 };
-                    let (kvs, pair_scores): (Vec<KeyValuePair>, Vec<Tree<ScoreAtom>>) = sorted_pars
-                        .into_iter()
-                        .map(|p| {
-                            let (key, value) = p.term;
-                            (
-                                KeyValuePair {
-                                    key: Some(key),
-                                    value: Some(value),
-                                },
-                                p.score,
-                            )
-                        })
-                        .unzip();
+
+                    // Maps that differ only in a value must have different scores. The values
+                    // come after the keys and the flag, so maps that differ there keep their
+                    // order.
+                    let mut kvs = Vec::with_capacity(sorted_pars.len());
+                    let mut key_scores = Vec::with_capacity(sorted_pars.len());
+                    let mut value_scores = Vec::with_capacity(sorted_pars.len());
+                    for entry in sorted_pars {
+                        let (key, value, value_score) = entry.term;
+                        kvs.push(KeyValuePair {
+                            key: Some(key),
+                            value: Some(value),
+                        });
+                        key_scores.push(entry.score);
+                        value_scores.push(value_score);
+                    }
 
                     construct_expr(
                         ExprInstance::EMapBody(EMap {
@@ -480,10 +489,11 @@ impl Sortable<Expr> for ExprSortMatcher {
                                 remainder_score,
                             ]
                             .into_iter()
-                            .chain(pair_scores)
+                            .chain(key_scores)
                             .chain(vec![Tree::<ScoreAtom>::create_leaf_from_i64(
                                 connective_used_score,
                             )])
+                            .chain(value_scores)
                             .collect(),
                         ),
                     )

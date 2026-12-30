@@ -848,9 +848,9 @@
     },
     "rholang/examples/tut-rcon-or.rho": {
       "outcome": "ok",
-      "prost_blake2b256": "5f862ad29558e4a40aff7ea6945884d6f8c89e36fb3bf8b68a94988b0bbbb5f5",
+      "prost_blake2b256": "821317a94cd91a601337e845cf8f54b4e2f2d4f44ae8ff8f30e3455ec1d8f3ec",
       "source_blake2b256": "e258bbfd77e601d9f55cac329fe596451e3631cce971983b15ac00d6915d1fc9",
-      "stable_hash": "c5d9a63b2ebb0171bb0936faa4788e39e196330ce252b5fa0d1cbbae71452a53"
+      "stable_hash": "fe9bc474a88a528eb20f1496bbc18c1fe1cefb0f93c5f33a1dcecbb78b0156bf"
     },
     "rholang/examples/tut-rcon.rho": {
       "outcome": "ok",

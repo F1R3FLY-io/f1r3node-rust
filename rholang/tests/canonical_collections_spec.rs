@@ -84,6 +84,30 @@ async fn keys_that_sort_alike_are_one_key() {
     .await;
 }
 
+// Two maps with the same keys and different values are two elements or two
+// keys.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn maps_with_different_values_are_different_elements_and_keys() {
+    assert_all_true(&[
+        ("setDiff", r#"Set({"c": 1}, {"c": 2}).diff(Set({"c": 2}, {"c": 3})) == Set({"c": 1})"#),
+        ("setRemove", r#"(Set({"c": 1}) -- Set({"c": 2})) == Set({"c": 1})"#),
+        ("setDelete", r#"Set({"c": 1}).delete({"c": 2}) == Set({"c": 1})"#),
+        ("setAdd", r#"Set({"c": 1}).add({"c": 2}).size() == 2"#),
+        ("setUnion", r#"Set({"c": 1}).union(Set({"c": 2})) == Set({"c": 1}, {"c": 2})"#),
+        ("setAppend", r#"(Set({"c": 1}) ++ Set({"c": 2})).size() == 2"#),
+        ("setOrder", r#"Set({"c": 2}, {"c": 1}) == Set({"c": 1}, {"c": 2})"#),
+        ("setToList", r#"[{"c": 2}, {"c": 1}].toSet().toList() == [{"c": 1}, {"c": 2}]"#),
+        ("setOfLists", r#"Set([1, ({"c": 1}, 2)]).diff(Set([1, ({"c": 2}, 2)])).size() == 1"#),
+        ("mapDiff", r#"{{"c": 1}: 1}.diff({{"c": 2}: 2}) == {{"c": 1}: 1}"#),
+        ("mapDelete", r#"{{"c": 1}: 1}.delete({"c": 2}) == {{"c": 1}: 1}"#),
+        ("mapSet", r#"{{"c": 1}: 1}.set({"c": 2}, 2) == {{"c": 1}: 1, {"c": 2}: 2}"#),
+        ("mapUnion", r#"{{"c": 1}: 1}.union({{"c": 2}: 2}) == {{"c": 1}: 1, {"c": 2}: 2}"#),
+        ("mapOfMaps", r#"Set({"k": {"c": 1}}).contains({"k": {"c": 2}}) == false and Set({"k": {"c": 1}}).delete({"k": {"c": 2}}).size() == 1"#),
+        ("mapOfSets", r#"Set({"k": Set({"c": 1})}).add({"k": Set({"c": 2})}).size() == 2"#),
+    ])
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lookups_find_keys_whatever_their_written_order() {
     assert_all_true(&[

@@ -1,7 +1,10 @@
 // See models/src/test/scala/coop/rchain/models/rholang/SortTest.scala - ScoredTermSpec
 
 use models::rhoapi::expr::ExprInstance;
-use models::rhoapi::{EList, EMethod, Expr, New, Par, Var};
+use models::rhoapi::var::VarInstance;
+use models::rhoapi::{
+    Bundle, EList, EMap, EMethod, ESet, ETuple, EVar, Expr, KeyValuePair, New, Par, Var,
+};
 use models::rust::par_map::ParMap;
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
 use models::rust::par_set::ParSet;
@@ -13,7 +16,7 @@ use models::rust::rholang::sorter::match_sort_matcher::MatchSortMatcher;
 use models::rust::rholang::sorter::new_sort_matcher::NewSortMatcher;
 use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::receive_sort_matcher::ReceiveSortMatcher;
-use models::rust::rholang::sorter::score_tree::{ScoreAtom, ScoredTerm, Tree};
+use models::rust::rholang::sorter::score_tree::{compare_score_trees, ScoreAtom, ScoredTerm, Tree};
 use models::rust::rholang::sorter::send_sort_matcher::SendSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
 use models::rust::rholang::sorter::var_sort_matcher::VarSortMatcher;
@@ -565,4 +568,134 @@ fn scored_term_should_sort_so_that_unequal_list_have_unequal_scores() {
         ExprSortMatcher::sort_match(&list_3).score,
         ExprSortMatcher::sort_match(&list_4).score
     );
+}
+
+/// Data and patterns of a few leaves, so that two of them are often nearly
+/// equal.
+fn data() -> impl Strategy<Value = Par> {
+    fn par(instance: ExprInstance) -> Par {
+        Par::default().with_exprs(vec![Expr {
+            expr_instance: Some(instance),
+        }])
+    }
+    fn variable(level: i32) -> Option<Var> {
+        Some(Var {
+            var_instance: Some(VarInstance::FreeVar(level)),
+        })
+    }
+    let leaf = prop_oneof![
+        1 => Just(Par::default()),
+        4 => (0i64..2).prop_map(|n| par(ExprInstance::GInt(n))),
+        2 => "[ab]?".prop_map(|s| par(ExprInstance::GString(s))),
+        1 => (0..2).prop_map(|n| par(ExprInstance::EVarBody(EVar { v: variable(n) }))),
+    ];
+    leaf.prop_recursive(3, 12, 2, |inner| {
+        let ps = || prop::collection::vec(inner.clone(), 0..3);
+        let kv = (inner.clone(), inner.clone()).prop_map(|(key, value)| KeyValuePair {
+            key: Some(key),
+            value: Some(value),
+        });
+        let kvs = prop::collection::vec(kv, 0..3);
+        let rest = || (prop::option::weighted(0.2, 0..2), prop::bool::weighted(0.2));
+        prop_oneof![
+            1 => ps().prop_map(|ps| ps.into_iter().fold(Par::default(), |mut all, p| {
+                all.exprs.extend(p.exprs);
+                all.bundles.extend(p.bundles);
+                all
+            })),
+            1 => (inner.clone(), any::<[bool; 2]>()).prop_map(|(body, [read_flag, write_flag])| {
+                Par::default().with_bundles(vec![Bundle {
+                    body: Some(body),
+                    read_flag,
+                    write_flag,
+                }])
+            }),
+            1 => ps().prop_map(|ps| {
+                par(ExprInstance::ETupleBody(ETuple {
+                    ps,
+                    ..Default::default()
+                }))
+            }),
+            1 => (ps(), rest()).prop_map(|(ps, (level, connective_used))| {
+                par(ExprInstance::EListBody(EList {
+                    ps,
+                    connective_used,
+                    remainder: level.and_then(variable),
+                    locally_free: Vec::new(),
+                }))
+            }),
+            2 => (ps(), rest()).prop_map(|(ps, (level, connective_used))| {
+                par(ExprInstance::ESetBody(ESet {
+                    ps,
+                    connective_used,
+                    remainder: level.and_then(variable),
+                    locally_free: Vec::new(),
+                }))
+            }),
+            4 => (kvs, rest()).prop_map(|(kvs, (level, connective_used))| {
+                par(ExprInstance::EMapBody(EMap {
+                    kvs,
+                    connective_used,
+                    remainder: level.and_then(variable),
+                    locally_free: Vec::new(),
+                }))
+            }),
+        ]
+    })
+}
+
+#[test]
+fn sorted_data_with_equal_scores_is_equal() {
+    let config = ProptestConfig {
+        cases: 4_000,
+        ..global_proptest_config()
+    };
+    proptest!(config, |(terms in prop::collection::vec(data(), 12))| {
+        let sorted: Vec<ScoredTerm<Par>> = terms.iter().map(ParSortMatcher::sort_match).collect();
+        for (index, x) in sorted.iter().enumerate() {
+            for y in &sorted[..index] {
+                assert_eq!(
+                    compare_score_trees(&x.score, &y.score).is_eq(),
+                    x.term == y.term,
+                    "{:?} and {:?}",
+                    x.term,
+                    y.term
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn a_map_is_ordered_by_all_its_keys_before_its_values() {
+    let number = |n: i64| {
+        Par::default().with_exprs(vec![Expr {
+            expr_instance: Some(ExprInstance::GInt(n)),
+        }])
+    };
+    let map = |entries: &[(i64, i64)]| {
+        let kvs = entries.iter().map(|(key, value)| KeyValuePair {
+            key: Some(number(*key)),
+            value: Some(number(*value)),
+        });
+        ExprSortMatcher::sort_match(&Expr {
+            expr_instance: Some(ExprInstance::EMapBody(EMap {
+                kvs: kvs.collect(),
+                ..Default::default()
+            })),
+        })
+    };
+    let expected = [
+        map(&[(1, 8)]),
+        map(&[(1, 9)]),
+        map(&[(1, 7), (2, 7)]),
+        map(&[(1, 7), (2, 8)]),
+        map(&[(1, 8), (2, 7)]),
+        map(&[(1, 0), (3, 0)]),
+        map(&[(2, 0)]),
+    ];
+    let mut sorted = expected.to_vec();
+    sorted.reverse();
+    ScoredTerm::sort_vec(&mut sorted);
+    assert_eq!(sorted, expected);
 }
