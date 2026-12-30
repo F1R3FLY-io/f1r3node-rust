@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use models::rhoapi::Par;
@@ -11,25 +12,21 @@ use super::spatial_matcher::StepBudget;
 /// and every element a split reads or copies spends `budget`, so the work of
 /// an enumeration is bounded by the budget whatever the shape of `par`. The
 /// iteration ends when the budget does.
-pub fn sub_pars(
-    par: &Par,
+pub fn sub_pars<'a>(
+    par: &'a Par,
     min: &ParCount,
     max: &ParCount,
     min_prune: &ParCount,
     max_prune: &ParCount,
     budget: &StepBudget,
-) -> SubPars {
+) -> SubPars<'a> {
     let lens = per_kind(&ParCount::new(par));
     let (min, max) = (per_kind(min), per_kind(max));
     let (min_prune, max_prune) = (per_kind(min_prune), per_kind(max_prune));
     let affordable = budget.spend(lens.iter().sum()).is_some();
 
     SubPars {
-        par: if affordable {
-            par.clone()
-        } else {
-            Par::default()
-        },
+        par,
         done: !affordable,
         cursors: std::array::from_fn(|kind| {
             let len = lens[kind] as isize;
@@ -182,15 +179,25 @@ impl SubsetCursor {
 
 /// The sub-pars of one par, sends varying slowest and bundles fastest. The
 /// complement of the current sub-par is built only when asked for.
-pub struct SubPars {
-    par: Par,
+pub struct SubPars<'a> {
+    par: &'a Par,
     done: bool,
     cursors: [SubsetCursor; 7],
     started: bool,
     budget: StepBudget,
 }
 
-impl SubPars {
+impl<'a> SubPars<'a> {
+    /// The next sub-par, borrowed if it is the whole par.
+    pub fn next_sub(&mut self) -> Option<Cow<'a, Par>> {
+        if self.done {
+            return None;
+        }
+        let sub = self.step().and_then(|()| self.sub());
+        self.done = sub.is_none();
+        sub
+    }
+
     fn step(&mut self) -> Option<()> {
         let budget = &self.budget;
         if !self.started {
@@ -211,7 +218,7 @@ impl SubPars {
     }
 
     /// The current sub-par, spending a step per element it copies.
-    fn sub(&self) -> Option<Par> {
+    fn sub(&self) -> Option<Cow<'a, Par>> {
         self.budget.spend(
             self.cursors
                 .iter()
@@ -219,8 +226,11 @@ impl SubPars {
                 .sum::<usize>()
                 + 1,
         )?;
+        if self.is_whole() {
+            return Some(Cow::Borrowed(self.par));
+        }
         let [sends, receives, news, exprs, matches, unforgeables, bundles] = &self.cursors;
-        Some(Par {
+        Some(Cow::Owned(Par {
             sends: sends.chosen(&self.par.sends),
             receives: receives.chosen(&self.par.receives),
             news: news.chosen(&self.par.news),
@@ -229,7 +239,22 @@ impl SubPars {
             unforgeables: unforgeables.chosen(&self.par.unforgeables),
             bundles: bundles.chosen(&self.par.bundles),
             ..Default::default()
-        })
+        }))
+    }
+
+    /// Whether the current sub-par is the par itself: it takes every element,
+    /// and the par has nothing that a sub-par leaves out.
+    fn is_whole(&self) -> bool {
+        self.cursors
+            .iter()
+            .all(|cursor| cursor.positions.len() == cursor.len)
+            && self.par.connectives.is_empty()
+            && self.par.conditionals.is_empty()
+            && self.par.locally_free.is_empty()
+            && !self.par.connective_used
+            && self.par.cost_signed_terms.is_empty()
+            && self.par.cost_stacks.is_empty()
+            && self.par.use_blocks.is_empty()
     }
 
     /// The complement of the sub-par last yielded, spending a step per element
@@ -254,15 +279,8 @@ impl SubPars {
     }
 }
 
-impl Iterator for SubPars {
+impl Iterator for SubPars<'_> {
     type Item = Par;
 
-    fn next(&mut self) -> Option<Par> {
-        if self.done {
-            return None;
-        }
-        let sub = self.step().and_then(|()| self.sub());
-        self.done = sub.is_none();
-        sub
-    }
+    fn next(&mut self) -> Option<Par> { self.next_sub().map(Cow::into_owned) }
 }

@@ -22,9 +22,6 @@ impl FoldMatch<Par, Par> for SpatialMatcherContext {
         plist: &[Par],
         remainder: Option<Var>,
     ) -> Option<Vec<Par>> {
-        // Iterative pair-walk over (tlist, plist) — index into the originals
-        // and clone only the per-iteration head pair that `spatial_match`
-        // consumes. Total Par clones: O(min(tlist.len(), plist.len())).
         metrics::counter!(RHOLANG_MATCHER_FOLD_MATCH_CALLS_METRIC, "source" => RHOLANG_METRICS_SOURCE)
             .increment(1);
         metrics::counter!(RHOLANG_MATCHER_FOLD_MATCH_RECURSION_DEPTH_TOTAL_METRIC, "source" => RHOLANG_METRICS_SOURCE)
@@ -32,7 +29,7 @@ impl FoldMatch<Par, Par> for SpatialMatcherContext {
 
         let n = tlist.len().min(plist.len());
         for i in 0..n {
-            self.spatial_match(tlist[i].clone(), plist[i].clone())?;
+            self.spatial_match(&tlist[i], &plist[i])?;
         }
 
         if tlist.len() == plist.len() {
@@ -80,10 +77,9 @@ impl FoldMatch<MatchCase, MatchCase> for SpatialMatcherContext {
         plist: &[MatchCase],
         remainder: Option<Var>,
     ) -> Option<Vec<MatchCase>> {
-        // Iterative pair-walk; head-pair clone per iteration, no tail-vec clone.
         let n = tlist.len().min(plist.len());
         for i in 0..n {
-            self.spatial_match(tlist[i].clone(), plist[i].clone())?;
+            self.spatial_match(&tlist[i], &plist[i])?;
         }
 
         if tlist.len() == plist.len() {

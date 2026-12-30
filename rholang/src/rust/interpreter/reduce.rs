@@ -1531,7 +1531,7 @@ impl DebruijnInterpreter {
         let available = self.cost.get().value.max(0) as usize;
         let budget = StepBudget::new(available);
         let matched =
-            SpatialMatcherContext::with_budget(budget.clone()).match_result(target, pattern);
+            SpatialMatcherContext::with_budget(budget.clone()).match_result(target, &pattern);
         self.cost
             .charge(match_steps_cost(available - budget.left()))?;
         if matched.is_none() && budget.exhausted() {

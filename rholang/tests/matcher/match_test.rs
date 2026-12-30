@@ -37,7 +37,7 @@ fn assert_spatial_match(
 
     let mut spatial_matcher =
         SpatialMatcherContext::new(target.encoded_len() + pattern.encoded_len());
-    let spatial_match_result = spatial_matcher.spatial_match(target, pattern);
+    let spatial_match_result = spatial_matcher.spatial_match(&target, &pattern);
     let result = spatial_matcher.free_map;
 
     match (spatial_match_result.is_some(), expected_captures) {

@@ -28,11 +28,16 @@ impl HasLocallyFree for Par {
     fn locally_free(&self, _depth: i32) -> Vec<u8> { self.locally_free.clone() }
 }
 
-impl HasLocallyFree for (Par, Par) {
-    fn connective_used(&self) -> bool { self.0.connective_used || self.1.connective_used }
+impl HasLocallyFree for KeyValuePair {
+    fn connective_used(&self) -> bool {
+        required(&self.key, "key").connective_used || required(&self.value, "value").connective_used
+    }
 
     fn locally_free(&self, depth: i32) -> Vec<u8> {
-        union(self.0.locally_free(depth), self.1.locally_free(depth))
+        union(
+            required(&self.key, "key").locally_free(depth),
+            required(&self.value, "value").locally_free(depth),
+        )
     }
 }
 
@@ -630,10 +635,14 @@ mod tests {
         assert!(par.connective_used());
         assert_eq!(par.locally_free(0), create_bit_vector(&[1]));
 
-        assert!((par.clone(), plain_par()).connective_used());
-        assert!(!(plain_par(), plain_par()).connective_used());
+        let pair = |key: &Par, value: Par| KeyValuePair {
+            key: Some(key.clone()),
+            value: Some(value),
+        };
+        assert!(pair(&par, plain_par()).connective_used());
+        assert!(!pair(&plain_par(), plain_par()).connective_used());
         assert_eq!(
-            (par, marked_par(2)).locally_free(0),
+            pair(&par, marked_par(2)).locally_free(0),
             union(create_bit_vector(&[1]), create_bit_vector(&[2]))
         );
 

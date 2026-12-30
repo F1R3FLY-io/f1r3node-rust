@@ -31,8 +31,6 @@ impl Match<BindPattern, ListParWithRandom, TaggedContinuation> for Matcher {
         let mut spatial_matcher =
             SpatialMatcherContext::new(data.encoded_len() + pattern.encoded_len());
 
-        // Match against borrowed pattern/data — fold_match clones only the
-        // per-element head pairs it actually walks, not the whole vectors.
         let fold_match_result =
             spatial_matcher.fold_match(&data.pars, &pattern.patterns, pattern.remainder.clone());
         let match_result = match fold_match_result {
