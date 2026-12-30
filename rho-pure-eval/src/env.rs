@@ -5,13 +5,16 @@
 //! position `(level + shift) - k - 1`, so the most recently pushed binding is
 //! `k = 0`. `shift` lets a sub-evaluator see all prior bindings without
 //! rebinding indices. Clones share structure, so handing an environment to a
-//! sub-evaluation does not copy its bindings.
+//! sub-evaluation does not copy its bindings. Each binding is behind an `Arc`,
+//! because a push onto a shared environment copies a chunk of the structure.
+
+use std::sync::Arc;
 
 use imbl::Vector;
 
 #[derive(Clone, Debug)]
 pub struct Env<A: Clone> {
-    bindings: Vector<A>,
+    bindings: Vector<Arc<A>>,
     pub shift: i32,
 }
 
@@ -33,7 +36,7 @@ impl<A: Clone> Env<A> {
     }
 
     pub fn put(mut self, a: A) -> Env<A> {
-        self.bindings.push_back(a);
+        self.bindings.push_back(Arc::new(a));
         self
     }
 
@@ -42,7 +45,7 @@ impl<A: Clone> Env<A> {
     /// pays for large match free-counts or long `new` lists.
     pub fn extended<I: IntoIterator<Item = A>>(&self, bindings: I) -> Env<A> {
         let mut out = self.clone();
-        out.bindings.extend(bindings);
+        out.bindings.extend(bindings.into_iter().map(Arc::new));
         out
     }
 
@@ -51,7 +54,7 @@ impl<A: Clone> Env<A> {
         usize::try_from(position)
             .ok()
             .and_then(|position| self.bindings.get(position))
-            .cloned()
+            .map(|a| A::clone(a))
     }
 
     pub fn shift(&self, j: i32) -> Env<A> {
