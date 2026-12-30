@@ -6,7 +6,7 @@ pub use shared::rust::stack::{MAX_EVALUATION_DEPTH, MAX_NESTING_DEPTH};
 use super::errors::InterpreterError;
 
 /// Fails when `value` nests `Par`s deeper than [`MAX_NESTING_DEPTH`]. The walk
-/// follows the derived `Serialize` implementations, so it reaches every field,
+/// follows the binary form, which has every nested `Par` and borrows its fields,
 /// and it stops as soon as the limit is passed, so a deeper value cannot make
 /// it recurse further.
 pub fn check_nesting<T: Serialize + ?Sized>(value: &T) -> Result<(), InterpreterError> {
@@ -87,6 +87,8 @@ impl<'p> ser::Serializer for &'p mut DepthProbe {
     type SerializeMap = Compound<'p>;
     type SerializeStruct = Compound<'p>;
     type SerializeStructVariant = Compound<'p>;
+
+    fn is_human_readable(&self) -> bool { false }
 
     fn serialize_bool(self, _: bool) -> Result<(), TooDeep> { Ok(()) }
 
@@ -171,10 +173,11 @@ impl<'p> ser::Serializer for &'p mut DepthProbe {
         })
     }
 
-    fn serialize_tuple_struct(self, _: &'static str, _: usize) -> Result<Compound<'p>, TooDeep> {
+    fn serialize_tuple_struct(self, name: &'static str, _: usize) -> Result<Compound<'p>, TooDeep> {
+        let entered_par = self.enter(name)?;
         Ok(Compound {
             probe: self,
-            entered_par: false,
+            entered_par,
         })
     }
 

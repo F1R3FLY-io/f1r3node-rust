@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::de::{self, SeqAccess, Visitor};
-use serde::ser::SerializeTuple;
+use serde::ser::{SerializeTuple, SerializeTupleStruct};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::rhoapi::tagged_continuation::TaggedCont;
@@ -111,24 +111,25 @@ impl Serialize for Par {
             flags |= USE_BLOCKS;
         }
         let len = 11 + if extended { 2 } else { 0 } + usize::from(with_use_blocks);
-        let mut tuple = serializer.serialize_tuple(len)?;
-        tuple.serialize_element(&self.sends)?;
-        tuple.serialize_element(&self.receives)?;
-        tuple.serialize_element(&self.news)?;
-        tuple.serialize_element(&self.exprs)?;
-        tuple.serialize_element(&self.matches)?;
-        tuple.serialize_element(&self.unforgeables)?;
-        tuple.serialize_element(&self.bundles)?;
-        tuple.serialize_element(&self.connectives)?;
-        tuple.serialize_element(&self.conditionals)?;
-        tuple.serialize_element(&EmptyBytes)?;
-        tuple.serialize_element(&flags)?;
+        // The name does not change the binary form. The check of the nesting counts it.
+        let mut tuple = serializer.serialize_tuple_struct("Par", len)?;
+        tuple.serialize_field(&self.sends)?;
+        tuple.serialize_field(&self.receives)?;
+        tuple.serialize_field(&self.news)?;
+        tuple.serialize_field(&self.exprs)?;
+        tuple.serialize_field(&self.matches)?;
+        tuple.serialize_field(&self.unforgeables)?;
+        tuple.serialize_field(&self.bundles)?;
+        tuple.serialize_field(&self.connectives)?;
+        tuple.serialize_field(&self.conditionals)?;
+        tuple.serialize_field(&EmptyBytes)?;
+        tuple.serialize_field(&flags)?;
         if extended {
-            tuple.serialize_element(&self.cost_signed_terms)?;
-            tuple.serialize_element(&self.cost_stacks)?;
+            tuple.serialize_field(&self.cost_signed_terms)?;
+            tuple.serialize_field(&self.cost_stacks)?;
         }
         if with_use_blocks {
-            tuple.serialize_element(&self.use_blocks)?;
+            tuple.serialize_field(&self.use_blocks)?;
         }
         tuple.end()
     }
