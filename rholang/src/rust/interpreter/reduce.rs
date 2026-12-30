@@ -26,6 +26,7 @@ use models::rust::par_set_type_mapper::ParSetTypeMapper;
 use models::rust::pathmap_crate_type_mapper::PathMapCrateTypeMapper;
 use models::rust::pathmap_zipper::RholangReadZipper;
 use models::rust::rholang::implicits::{concatenate_pars, single_bundle, single_expr};
+use models::rust::rholang::value::is_sorted_value;
 use models::rust::sorted_par_hash_set::SortedParHashSet;
 use models::rust::sorted_par_map::SortedParMap;
 use models::rust::string_ops::StringOps;
@@ -2167,6 +2168,10 @@ impl DebruijnInterpreter {
         match unwrap_option_ref(&expr.expr_instance)? {
             ExprInstance::EVarBody(evar) => {
                 let p = self.eval_var(unwrap_option_ref(&evar.v)?, env)?;
+                if is_sorted_value(&p) {
+                    self.charge_value(&p)?;
+                    return Ok(p);
+                }
                 self.eval_expr(&p, env)
             }
             ExprInstance::EMethodBody(emethod) => {
@@ -8294,6 +8299,27 @@ impl DebruijnInterpreter {
         par
     }
 
+    /// Charges what the evaluation of a finished value charges, in its order.
+    fn charge_value(&self, value: &Par) -> Result<(), InterpreterError> {
+        let Some(instance) = value.exprs.first().and_then(|e| e.expr_instance.as_ref()) else {
+            return Ok(());
+        };
+        match instance {
+            ExprInstance::EListBody(EList { ps, .. })
+            | ExprInstance::ETupleBody(ETuple { ps, .. })
+            | ExprInstance::ESetBody(ESet { ps, .. }) => {
+                self.cost.charge(collection_eval_cost(ps.len()))?;
+                with_stack_headroom(|| ps.iter().try_for_each(|p| self.charge_value(p)))
+            }
+            ExprInstance::EMapBody(EMap { kvs, .. }) => {
+                self.cost.charge(collection_eval_cost(2 * kvs.len()))?;
+                let mut parts = kvs.iter().flat_map(|kv| kv.key.iter().chain(&kv.value));
+                with_stack_headroom(|| parts.try_for_each(|p| self.charge_value(p)))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn update_locally_free_elist(&self, mut elist: EList) -> EList {
         elist.locally_free = elist
             .ps
@@ -8320,6 +8346,10 @@ impl DebruijnInterpreter {
      * Public here to be used in tests / Scala code has it as private but still able to use in tests?
      */
     pub fn eval_expr(&self, par: &Par, env: &Env<Par>) -> Result<Par, InterpreterError> {
+        if is_sorted_value(par) {
+            self.charge_value(par)?;
+            return Ok(par.clone());
+        }
         let evaled_exprs = par
             .exprs
             .iter()

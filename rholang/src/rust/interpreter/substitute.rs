@@ -25,6 +25,7 @@ use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::receive_sort_matcher::ReceiveSortMatcher;
 use models::rust::rholang::sorter::send_sort_matcher::SendSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
+use models::rust::rholang::value::is_sorted_value_but_for_free;
 use models::rust::sorted_par_hash_set::SortedParHashSet;
 use models::rust::sorted_par_map::SortedParMap;
 use models::rust::utils::union;
@@ -525,10 +526,16 @@ impl SubstituteTrait<Par> for Substitute {
         depth: i32,
         env: &Env<Par>,
     ) -> Result<Par, InterpreterError> {
+        if is_sorted_value_but_for_free(&term) {
+            return Ok(finished(term, env));
+        }
         with_stack_headroom(|| self.substitute_par_level(term, depth, env))
     }
 
     fn substitute(&self, term: Par, depth: i32, env: &Env<Par>) -> Result<Par, InterpreterError> {
+        if is_sorted_value_but_for_free(&term) {
+            return Ok(finished(term, env));
+        }
         self.substitute_no_sort(term, depth, env)
             .map(|p| ParSortMatcher::sort_match(&p))
             .map(|st| st.term)
@@ -1679,6 +1686,11 @@ impl SubstituteTrait<Expr> for Substitute {
             }),
         }
     }
+}
+
+fn finished(mut value: Par, env: &Env<Par>) -> Par {
+    value.locally_free = set_bits_until(value.locally_free, env.shift);
+    value
 }
 
 fn set_bits_until(bits: Vec<u8>, until: i32) -> Vec<u8> {
