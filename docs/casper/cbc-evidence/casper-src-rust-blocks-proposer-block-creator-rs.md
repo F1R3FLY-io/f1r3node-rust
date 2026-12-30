@@ -73,3 +73,37 @@ Claim:
   }
 }
 ```
+
+
+## Claim RETRY-FRONTIER-SEARCH
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/blocks/proposer/block_creator.rs",
+    "commit": "937a66289"
+  },
+  "claim": "In the regression cases, the block creator returns the same coverage decision or first storage error as an independent breadth-first search for each eligible pair. It reads fewer parent lists when different old messages share history. The claim covers these Rust tests on stable DAG metadata.",
+  "adapter": "rust-regression",
+  "status": "discharged",
+  "evidence": {
+    "kind": "rust-binding-tests",
+    "ref": "docs/cbc-evidence/retry-frontier-search.md"
+  },
+  "verified_at": "2026-12-30T15:56:10Z",
+  "claim_id": "RETRY-FRONTIER-SEARCH",
+  "schema": "cbc-claim/v1",
+  "verification_id": "d46d9924-7a6c-4eea-88da-2ab3fc419d4f",
+  "inputs": {
+    "artifact": "casper/src/rust/blocks/proposer/block_creator.rs",
+    "source_sha256": "2a008dabad79c76cd262ee7dc0f1e2e12078d8281efea18bf7fbab10f9bd9ab7",
+    "claim": {
+      "path": "docs/claims/retry-frontier-search.md",
+      "sha256": "be3d305bbf96a0c567aa154ac6f78c05620ca52a2bda32b134b52f41a2ea6c98"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/retry-frontier-search.md": "9a09a7a615bb6ef80a57b4fe3248aba1b679651a5a33e260ab2390a034853187"
+  }
+}
+```

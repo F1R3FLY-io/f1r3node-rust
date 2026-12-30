@@ -5,7 +5,7 @@
 //
 // See casper/src/main/scala/coop/rchain/casper/blocks/proposer/BlockCreator.scala
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
@@ -385,6 +385,19 @@ fn retry_frontier_deferral_lease_expired(next_block: i64, rejection_height: i64)
     next_block.saturating_sub(rejection_height) > RETRY_FRONTIER_DEFERRAL_LEASE_BLOCKS
 }
 
+fn retry_frontier_escape_reason(
+    next_block: i64,
+    rejection_height: Option<i64>,
+) -> Option<&'static str> {
+    match rejection_height {
+        None => Some("rejection_height_unknown"),
+        Some(height) if retry_frontier_deferral_lease_expired(next_block, height) => {
+            Some("deferral_lease_expired")
+        }
+        Some(_) => None,
+    }
+}
+
 /// The disposition-walk start validation uses for a block carrying these
 /// retries. A retry older than the tip window has its records below it.
 fn retry_walk_start(
@@ -623,6 +636,112 @@ fn next_checkpoint_retry_limit(err: &CasperError, current: usize) -> Option<usiz
         next_single_value_retry_limit(current)
     } else {
         None
+    }
+}
+
+struct RetryFrontierWalk {
+    parent: BlockHash,
+    pending: VecDeque<BlockHash>,
+    visited: HashSet<BlockHash>,
+    lowest_expanded: i64,
+    checkpoints: Vec<Vec<BlockHash>>,
+}
+
+impl RetryFrontierWalk {
+    fn new(parent: &BlockHash) -> Self {
+        Self {
+            parent: parent.clone(),
+            pending: VecDeque::from([parent.clone()]),
+            visited: HashSet::from([parent.clone()]),
+            lowest_expanded: i64::MAX,
+            checkpoints: Vec::new(),
+        }
+    }
+}
+
+struct RetryFrontierSearch {
+    watched: HashSet<BlockHash>,
+    answers: HashMap<(BlockHash, Vec<BlockHash>), bool>,
+    continuation: Option<RetryFrontierWalk>,
+}
+
+impl RetryFrontierSearch {
+    const MAX_WATCHED: usize = 64;
+    const MAX_PREFIX: usize = 16;
+    const MAX_QUEUE: usize = 8;
+    const MAX_ANSWERS: usize = 256;
+
+    fn new<'a>(justifications: impl Iterator<Item = &'a Justification>) -> Self {
+        Self {
+            watched: justifications
+                .take(Self::MAX_WATCHED)
+                .map(|j| j.latest_block_hash.clone())
+                .collect(),
+            answers: HashMap::new(),
+            continuation: None,
+        }
+    }
+
+    fn remember(&mut self, target: &BlockHash, walk: &RetryFrontierWalk, covered: bool) {
+        for queue in &walk.checkpoints {
+            if self.answers.len() == Self::MAX_ANSWERS {
+                break;
+            }
+            self.answers
+                .insert((target.clone(), queue.clone()), covered);
+        }
+    }
+
+    fn covers(
+        &mut self,
+        target: &BlockHash,
+        parent: &BlockHash,
+        mut height: impl FnMut(&BlockHash) -> Result<i64, KvStoreError>,
+        mut parents: impl FnMut(&BlockHash) -> Result<Vec<BlockHash>, KvStoreError>,
+    ) -> Result<bool, KvStoreError> {
+        if target == parent {
+            return Ok(true);
+        }
+        let stop = height(target)?;
+        let mut walk = self
+            .continuation
+            .take()
+            .filter(|w| w.parent == *parent && w.lowest_expanded > stop)
+            .unwrap_or_else(|| RetryFrontierWalk::new(parent));
+        let mut pruned = false;
+        while let Some(current) = walk.pending.front() {
+            if current == target {
+                self.remember(target, &walk, true);
+                if !pruned {
+                    self.continuation = Some(walk);
+                }
+                return Ok(true);
+            }
+            if walk.visited.len() <= Self::MAX_PREFIX && walk.pending.len() <= Self::MAX_QUEUE {
+                let key = (target.clone(), walk.pending.iter().cloned().collect());
+                if let Some(&answer) = self.answers.get(&key) {
+                    return Ok(answer);
+                }
+                walk.checkpoints.push(key.1);
+            }
+            let current = walk.pending.pop_front().unwrap();
+            let current_height = height(&current)?;
+            if !pruned && current_height < walk.lowest_expanded && self.watched.contains(&current) {
+                self.remember(&current, &walk, true);
+            }
+            if current_height <= stop {
+                pruned = true;
+                continue;
+            }
+            walk.lowest_expanded = walk.lowest_expanded.min(current_height);
+            for next in parents(&current)? {
+                if walk.visited.insert(next.clone()) {
+                    walk.pending.push_back(next);
+                }
+            }
+        }
+        self.remember(target, &walk, false);
+        Ok(false)
     }
 }
 
@@ -1407,16 +1526,27 @@ async fn prepare_user_deploys_with_policy(
         );
     }
     if !retry_candidates.is_empty() {
-        let retry_frontier_merged = retry_frontier_covering_parent(
-            casper_snapshot
-                .parents
-                .iter()
-                .map(|parent| &parent.block_hash),
-            casper_snapshot.justifications.iter(),
-            &casper_snapshot.invalid_blocks,
-            |hash| Ok(casper_snapshot.dag.lookup(hash)?.map(|meta| meta.sender)),
-            |target, parent| casper_snapshot.dag.is_dag_ancestor(target, parent),
-        )?;
+        let retry_frontier_merged = {
+            let dag = &casper_snapshot.dag;
+            let mut search = RetryFrontierSearch::new(casper_snapshot.justifications.iter());
+            retry_frontier_covering_parent(
+                casper_snapshot
+                    .parents
+                    .iter()
+                    .map(|parent| &parent.block_hash),
+                casper_snapshot.justifications.iter(),
+                &casper_snapshot.invalid_blocks,
+                |hash| Ok(dag.lookup(hash)?.map(|meta| meta.sender)),
+                |target, parent| {
+                    search.covers(
+                        target,
+                        parent,
+                        |hash| dag.block_number_unsafe(hash),
+                        |hash| dag.parents_unsafe(hash),
+                    )
+                },
+            )?
+        };
         if !retry_frontier_merged {
             let latest_message_count = casper_snapshot
                 .justifications
@@ -1443,14 +1573,7 @@ async fn prepare_user_deploys_with_policy(
                 // it escapes now: the gate (proposer and validators alike)
                 // still bounds validity, and an unbounded packaging deferral
                 // is the starvation the lease exists to stop.
-                let escape_reason = match rejection_height {
-                    None => Some("rejection_height_unknown"),
-                    Some(height) if retry_frontier_deferral_lease_expired(block_number, height) => {
-                        Some("deferral_lease_expired")
-                    }
-                    Some(_) => None,
-                };
-                if let Some(reason) = escape_reason {
+                if let Some(reason) = retry_frontier_escape_reason(block_number, rejection_height) {
                     tracing::info!(
                         target: "f1r3fly.casper.deploy_lifecycle",
                         event = "retry_frontier_escape",
@@ -7812,6 +7935,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn retry_frontier_unknown_height_and_lease_boundary_are_per_deploy() {
+        let reasons =
+            [Some(59), None, Some(58)].map(|height| retry_frontier_escape_reason(62, height));
+        assert_eq!(reasons, [
+            None,
+            Some("rejection_height_unknown"),
+            Some("deferral_lease_expired")
+        ]);
+    }
+
     #[tokio::test]
     async fn retry_frontier_defers_then_accepts_covering_parent_or_lease_escape() {
         use block_storage::rust::dag::block_dag_key_value_storage::{
@@ -7853,10 +7987,26 @@ mod tests {
             Some("test".to_string()),
         )
         .expect("retry deploy");
+        let older_retry = construct_deploy::source_deploy(
+            "@72!(72)".to_string(),
+            1_001,
+            None,
+            None,
+            None,
+            Some(20),
+            Some("test".to_string()),
+        )
+        .expect("older retry deploy");
+        let mut previous = test_block(invalid_block_hash(0xAF), validator(1), vec![], 58, vec![]);
+        previous.body.rejected_deploys = vec![RejectedDeploy {
+            sig: older_retry.sig.clone(),
+            duplicate: false,
+            carrier: previous.block_hash.clone(),
+        }];
         let mut floor = test_block(
             invalid_block_hash(0xB0),
             validator(1),
-            Vec::new(),
+            vec![previous.block_hash.clone()],
             59,
             Vec::new(),
         );
@@ -7881,9 +8031,12 @@ mod tests {
             60,
             Vec::new(),
         );
-        for block in [&floor, &left, &right] {
+        for block in [&previous, &floor, &left, &right] {
             block_store.put_block_message(block).expect("store block");
         }
+        dag_storage
+            .insert(&previous, InsertMode::Approved)
+            .expect("insert earlier rejection");
         dag_storage
             .insert(&floor, InsertMode::Approved)
             .expect("insert floor");
@@ -7894,6 +8047,12 @@ mod tests {
             .insert(&right, InsertMode::Normal)
             .expect("insert right parent");
         snapshot.dag = dag_storage.get_representation().expect("dag");
+        for parent in [&left, &right] {
+            snapshot
+                .dag
+                .put_cached_floor(parent.block_hash.clone(), floor.block_hash.clone())
+                .expect("both rejections are settled at height 59");
+        }
         snapshot.justifications = [
             Justification {
                 validator: validator(1),
@@ -7908,13 +8067,14 @@ mod tests {
         .collect();
         snapshot.parents = vec![left.clone(), right.clone()];
 
+        let retries = vec![retry.clone(), older_retry.clone()];
         deploy_storage
-            .add(vec![retry.clone()])
+            .add(retries.clone())
             .expect("seed deploy storage");
         rejected_deploy_buffer
             .lock()
             .expect("rejected buffer lock")
-            .add(vec![retry.clone()])
+            .add(retries)
             .expect("seed rejected buffer");
 
         let prepared = prepare_user_deploys(
@@ -7934,6 +8094,21 @@ mod tests {
             prepared.deploys.is_empty(),
             "merged-frontier retry packaging must defer a retry over visible sibling parents"
         );
+
+        let mixed = prepare_user_deploys(
+            &snapshot,
+            62,
+            10_000,
+            deploy_storage.clone(),
+            rejected_deploy_buffer.clone(),
+            &block_store,
+            true,
+            true,
+        )
+        .await
+        .expect("prepare retries aged three and four");
+        assert_eq!(mixed.selected_retry_count, 1);
+        assert_eq!(mixed.deploys, HashSet::from([older_retry]));
 
         let covering = test_block(
             invalid_block_hash(0xB3),
@@ -7964,6 +8139,7 @@ mod tests {
         .await
         .expect("prepare deploys with covering parent");
 
+        assert_eq!(prepared.selected_retry_count, 2);
         assert!(
             prepared
                 .deploys
@@ -8044,6 +8220,105 @@ mod tests {
         }
     }
 
+    fn compare_retry_frontier(
+        dag: &block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation,
+        parents: &[BlockHash],
+        targets: &[Justification],
+    ) -> (Result<bool, KvStoreError>, u64, u64) {
+        use std::sync::atomic::AtomicBool;
+        use std::time::{Duration, Instant};
+
+        use shared::rust::dag::observation_work::{CheckedWork, WorkLimits};
+
+        let meter = CheckedWork::new(
+            WorkLimits {
+                operations: 100_000,
+                allocated_bytes: 10_000_000,
+                clique_expansions: 1,
+                recursion_depth: 1,
+            },
+            Instant::now() + Duration::from_secs(60),
+            Arc::new(AtomicBool::new(false)),
+            0,
+            0,
+        )
+        .unwrap();
+        let sender = |hash: &BlockHash| Ok(dag.lookup(hash)?.map(|meta| meta.sender));
+        let reference = retry_frontier_covering_parent(
+            parents,
+            targets,
+            &HashMap::new(),
+            sender,
+            |target, parent| dag.is_dag_ancestor_metered(&meter, target, parent),
+        );
+        let mut reads = 0;
+        let mut search = RetryFrontierSearch::new(targets.iter());
+        let actual = retry_frontier_covering_parent(
+            parents,
+            targets,
+            &HashMap::new(),
+            sender,
+            |target, parent| {
+                search.covers(
+                    target,
+                    parent,
+                    |h| dag.block_number_unsafe(h),
+                    |h| {
+                        reads += 1;
+                        dag.parents_unsafe(h)
+                    },
+                )
+            },
+        );
+        assert_eq!(actual, reference);
+        (actual, meter.usage().0.metadata, reads)
+    }
+
+    #[tokio::test]
+    async fn retry_frontier_reuses_old_targets_across_siblings_in_both_orders() {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+
+        let mut store = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new(&mut store).await.unwrap();
+        let hash = invalid_block_hash;
+        let genesis = test_block(hash(0), validator(0), vec![], 0, vec![]);
+        storage.insert(&genesis, InsertMode::Approved).unwrap();
+        for id in 1..=101 {
+            let parent = (id - 1).min(96);
+            let block = test_block(
+                hash(id),
+                validator(id),
+                vec![hash(parent)],
+                i64::from(parent) + 1,
+                vec![],
+            );
+            storage.insert(&block, InsertMode::Normal).unwrap();
+        }
+        let merge = test_block(
+            hash(102),
+            validator(102),
+            vec![hash(97), hash(98)],
+            98,
+            vec![],
+        );
+        let dag = storage.insert(&merge, InsertMode::Normal).unwrap();
+        let parents: Vec<_> = (97..=102).map(hash).collect();
+        for (order, no_merge, merged) in [
+            ([8, 32, 97, 98], (770, 97), (930, 104)),
+            ([32, 8, 97, 98], (770, 97), (930, 104)),
+            ([97, 98, 8, 32], (0, 0), (160, 92)),
+        ] {
+            let mut targets: Vec<_> = (110..125).map(|id| justification(id, hash(0))).collect();
+            targets.extend(order.map(|id| justification(id, hash(id))));
+            for (count, (before, after)) in [(5, no_merge), (6, merged)] {
+                let result = compare_retry_frontier(&dag, &parents[..count], &targets);
+                assert_eq!(result, (Ok(count == 6), before, after), "{order:?}");
+            }
+        }
+    }
+
     #[test]
     fn retry_frontier_checks_ownership_before_deduplicating_shared_hashes() {
         let shared = invalid_block_hash(1);
@@ -8109,13 +8384,7 @@ mod tests {
                 justification(1, tip.block_hash.clone()),
                 justification(7, target),
             ];
-            retry_frontier_covering_parent(
-                std::iter::once(&tip.block_hash),
-                targets.iter(),
-                &HashMap::new(),
-                |hash| Ok(dag.lookup(hash)?.map(|meta| meta.sender)),
-                |target, parent| dag.is_dag_ancestor(target, parent),
-            )
+            compare_retry_frontier(&dag, std::slice::from_ref(&tip.block_hash), &targets).0
         };
 
         assert!(covers(genesis.block_hash).unwrap());
@@ -8124,6 +8393,77 @@ mod tests {
             covers(missing.clone()),
             Err(KvStoreError::MissingBlock { hash, .. }) if hash == missing
         ));
+    }
+
+    #[tokio::test]
+    async fn retry_frontier_restarts_after_pruning_and_preserves_pending_order() {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+
+        let mut store = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new(&mut store).await.unwrap();
+        let hash = invalid_block_hash;
+        for (id, parents, height) in [
+            (0, vec![], 0),
+            (10, vec![hash(0)], 10),
+            (11, vec![hash(1)], 10),
+            (12, vec![hash(11), hash(10)], 11),
+            (13, vec![hash(10), hash(11)], 11),
+            (14, vec![hash(11), hash(10)], 11),
+        ] {
+            let block = test_block(hash(id), validator(id), parents, height, vec![]);
+            storage.insert(&block, InsertMode::Approved).unwrap();
+        }
+        let dag = storage.get_representation().unwrap();
+        let check = |parents: &[BlockHash], targets: &[u8]| {
+            let targets: Vec<_> = targets
+                .iter()
+                .map(|&id| justification(id, hash(id)))
+                .collect();
+            compare_retry_frontier(&dag, parents, &targets).0
+        };
+        assert_eq!(check(&[hash(12)], &[10]), Ok(true));
+        assert_eq!(check(&[hash(13), hash(14)], &[0]), Ok(true));
+        assert_eq!(check(&[hash(13)], &[14, 1]), Ok(false));
+        for result in [
+            check(&[hash(12)], &[10, 0]),
+            check(&[hash(13), hash(14)], &[0, 14]),
+        ] {
+            assert!(matches!(
+                result,
+                Err(KvStoreError::MissingBlock { hash: missing, .. }) if missing == hash(1)
+            ));
+        }
+    }
+
+    #[test]
+    fn retry_frontier_cache_limits_leave_the_fallible_walk_available() {
+        let target = invalid_block_hash(0);
+        let mut search = RetryFrontierSearch::new(std::iter::empty());
+        let height = |hash: &BlockHash| Ok(if hash == &target { 0 } else { 1 });
+        for id in 0..=RetryFrontierSearch::MAX_ANSWERS {
+            let parent = Bytes::copy_from_slice(&id.to_le_bytes());
+            assert_eq!(
+                search.covers(&target, &parent, height, |_| Ok(vec![])),
+                Ok(false)
+            );
+        }
+        assert_eq!(search.answers.len(), RetryFrontierSearch::MAX_ANSWERS);
+        let tip = invalid_block_hash(100);
+        let failure = KvStoreError::IoError("first branch".into());
+        let result = search.covers(&target, &tip, height, |hash| {
+            if hash == &tip {
+                let mut parents: Vec<_> = (1..=RetryFrontierSearch::MAX_QUEUE)
+                    .map(|id| invalid_block_hash(id as u8))
+                    .collect();
+                parents.push(target.clone());
+                Ok(parents)
+            } else {
+                Err(failure.clone())
+            }
+        });
+        assert_eq!(result, Err(failure));
     }
 
     #[tokio::test]
