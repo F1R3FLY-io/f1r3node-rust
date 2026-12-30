@@ -138,6 +138,7 @@ pub enum StateFetchDrop {
     QueueFull,
     BudgetExhausted,
     PeerLacksRoot,
+    Pruned { retention_floor: i64 },
     Unverified,
     Deadline,
 }
@@ -366,10 +367,12 @@ impl IngestState {
             IngestInput::Attached { anchor_height } => {
                 self.anchor_height = Some(anchor_height);
                 self.unobtainable.clear();
+                self.scheduler.resume_pruned_roots();
                 self.view.clear_below_horizon();
             }
             IngestInput::HorizonRefuted => {
                 self.unobtainable.clear();
+                self.scheduler.resume_pruned_roots();
                 self.view.clear_below_horizon();
             }
             IngestInput::Received(meta) => self.received(meta, now_ms, stores, &mut effects),
@@ -424,6 +427,10 @@ impl IngestState {
                             &mut effects,
                         );
                     }
+                }
+                StateFetchResult::Dropped(StateFetchDrop::Pruned { retention_floor }) => {
+                    self.scheduler.root_pruned(&root);
+                    self.view.record_below_horizon(retention_floor);
                 }
                 StateFetchResult::Dropped(_) => self.scheduler.root_dropped(&root),
             },

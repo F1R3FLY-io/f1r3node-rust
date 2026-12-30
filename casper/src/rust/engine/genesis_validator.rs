@@ -67,11 +67,8 @@ pub struct GenesisValidator<T: TransportLayer + Send + Sync + Clone + 'static> {
     /// Handed through to Initializing on late-joiner recovery: a genesis
     /// validator that missed the ceremony LFS-restores like any joiner and
     /// needs the runtime state requester the same way.
-    state_items_tx: Option<
-        tokio::sync::mpsc::Sender<
-            models::rust::casper::protocol::casper_message::StoreItemsMessage,
-        >,
-    >,
+    state_items_tx:
+        Option<tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>>,
 }
 
 struct SeenCandidates {
@@ -134,9 +131,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> GenesisValidator<T> {
         estimator: Estimator,
         heartbeat_signal_ref: crate::rust::heartbeat_signal::HeartbeatSignalRef,
         state_items_tx: Option<
-            tokio::sync::mpsc::Sender<
-                models::rust::casper::protocol::casper_message::StoreItemsMessage,
-            >,
+            tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>,
         >,
     ) -> Self {
         Self {

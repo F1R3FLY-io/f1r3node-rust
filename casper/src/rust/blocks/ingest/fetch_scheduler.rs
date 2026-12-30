@@ -187,6 +187,7 @@ struct RootNeed {
     attempts: u32,
     next_due_ms: u64,
     in_flight: bool,
+    awaiting_horizon: bool,
 }
 
 /// What a removed block need carried.
@@ -396,6 +397,7 @@ impl FetchScheduler {
             attempts: 0,
             next_due_ms: now_ms,
             in_flight: false,
+            awaiting_horizon: false,
         });
     }
 
@@ -403,6 +405,19 @@ impl FetchScheduler {
     pub fn root_dropped(&mut self, root: &Blake2b256Hash) {
         if let Some(need) = self.roots.get_mut(root) {
             need.in_flight = false;
+        }
+    }
+
+    pub fn root_pruned(&mut self, root: &Blake2b256Hash) {
+        if let Some(need) = self.roots.get_mut(root) {
+            need.in_flight = false;
+            need.awaiting_horizon = true;
+        }
+    }
+
+    pub fn resume_pruned_roots(&mut self) {
+        for need in self.roots.values_mut() {
+            need.awaiting_horizon = false;
         }
     }
 
@@ -457,7 +472,7 @@ impl FetchScheduler {
         }
 
         for (root, need) in self.roots.iter_mut() {
-            if !need.in_flight && now_ms >= need.next_due_ms {
+            if !need.in_flight && !need.awaiting_horizon && now_ms >= need.next_due_ms {
                 need.in_flight = true;
                 need.next_due_ms = now_ms
                     + unresolved_rerequest_interval_ms(

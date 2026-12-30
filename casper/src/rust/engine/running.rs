@@ -25,7 +25,6 @@ use rspace_plus_plus::rspace::state::exporters::rspace_exporter_items::{
 };
 use rspace_plus_plus::rspace::state::rspace_exporter::RSpaceExporterInstance;
 use shared::rust::store::key_value_store::MissingBlockContext;
-use tokio::sync::mpsc;
 
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
 use crate::rust::blocks::ingest::checked_block::IntegrityFailure;
@@ -583,7 +582,12 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                     return Ok(());
                 }
                 if let Some(tx) = &self.state_items_tx {
-                    if tx.try_send(items).is_err() {
+                    if tx
+                        .try_send(
+                            crate::rust::engine::runtime_state_requester::StateReply::Chunk(items),
+                        )
+                        .is_err()
+                    {
                         tracing::warn!(
                             "state requester items queue full or closed; dropping chunk \
                              (the resend tick re-requests it)"
@@ -604,9 +608,24 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                     retention_floor = pruned.retention_floor,
                     "The bootstrap has pruned state this node requested."
                 );
-                self.ingest
-                    .view()
-                    .record_below_horizon(pruned.retention_floor);
+                if let Some(tx) = &self.state_items_tx {
+                    if tx
+                        .try_send(
+                            crate::rust::engine::runtime_state_requester::StateReply::Pruned(
+                                pruned,
+                            ),
+                        )
+                        .is_err()
+                    {
+                        tracing::warn!(
+                            "state requester reply queue full or closed; dropping prune reply"
+                        );
+                    }
+                } else {
+                    self.ingest
+                        .view()
+                        .record_below_horizon(pruned.retention_floor);
+                }
                 Ok(())
             }
             CasperMessage::FloorCacheRequest(req) => {
@@ -744,7 +763,8 @@ pub struct Running<T: TransportLayer + Send + Sync> {
     /// Routes incoming [`casper_message::StoreItemsMessage`]s to the runtime
     /// state requester. `None` on a node that cannot need one (genesis
     /// ceremony); without it those messages are dropped, as they always were.
-    state_items_tx: Option<mpsc::Sender<casper_message::StoreItemsMessage>>,
+    state_items_tx:
+        Option<tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>>,
     /// Phase 7b-1 (2026-08-27): snapshot chunk-fetch context, installed
     /// AFTER construction via [`install_snapshot_chunk_context`].  Uses
     /// `OnceLock` so the read-side lookup is lock-free (acquire-load).
@@ -889,7 +909,9 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
         disable_state_exporter: bool,
         transport: Arc<T>,
         conf: RPConf,
-        state_items_tx: Option<mpsc::Sender<casper_message::StoreItemsMessage>>,
+        state_items_tx: Option<
+            tokio::sync::mpsc::Sender<crate::rust::engine::runtime_state_requester::StateReply>,
+        >,
     ) -> Self {
         Running {
             ingest,
@@ -1307,13 +1329,9 @@ impl<T: TransportLayer + Send + Sync> Running<T> {
                     retention_floor,
                 };
                 self.transport
-                    .stream_message_in_slot(
-                        &self.conf,
-                        &peer,
-                        Arc::new(resp.to_proto()),
-                        queue_slot,
-                    )
+                    .send_message_to_peer(&self.conf, &peer, Arc::new(resp.to_proto()))
                     .await?;
+                tracing::debug!(%peer, "The peer transport accepted StoreItemsPrunedResponse");
                 return Ok(());
             }
             Err(error) => {

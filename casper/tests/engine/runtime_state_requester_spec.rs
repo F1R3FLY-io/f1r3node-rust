@@ -196,7 +196,7 @@ pub(crate) fn a_redirect_to_malformed_bytes(first: &StoreItemsMessage) -> [Store
 
 fn running(
     fixture: &TestFixture,
-    items_tx: mpsc::Sender<StoreItemsMessage>,
+    items_tx: mpsc::Sender<runtime_state_requester::StateReply>,
 ) -> Running<TransportLayerStub> {
     Running::new(
         fixture.ingest.clone(),
@@ -465,5 +465,10 @@ async fn store_items_from_a_peer_that_was_not_asked_are_dropped() {
         )
         .await
         .unwrap();
-    assert_eq!(items_rx.try_recv().ok(), Some(chunk));
+    assert!(
+        matches!(items_rx.try_recv(), Ok(runtime_state_requester::StateReply::Chunk(received)) if received == chunk)
+    );
 }
+
+#[path = "runtime_state_requester_pruned_spec.rs"]
+mod pruned_reply;
