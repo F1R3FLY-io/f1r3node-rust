@@ -840,7 +840,9 @@ where
                     .cloned()
                     .unwrap_or_else(|| ready.source.clone());
                 let fired = candidates.len();
-                let wrapped = self.space.wrap_result(channels, continuation, candidates);
+                let wrapped = self
+                    .space
+                    .wrap_result(channels, Arc::new(continuation), candidates);
                 fired_receipt(comm, wrapped, fired, Some(produce))?
             }
             (Some(fire), RowOutcome::Stored) => {
@@ -913,9 +915,9 @@ where
                 self.space.remove_bindings_for(comm.clone());
                 self.commit_row(*comm_at, false, ctx)?;
                 let fired = candidates.len();
-                let wrapped = self
-                    .space
-                    .wrap_result(ready.channels.clone(), wk, candidates);
+                let wrapped =
+                    self.space
+                        .wrap_result(ready.channels.clone(), Arc::new(wk), candidates);
                 fired_receipt(comm, wrapped, fired, None)?
             }
             (Some(fire), RowOutcome::Stored) => {

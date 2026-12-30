@@ -566,7 +566,7 @@ mod tests {
                 times_repeated: BTreeMap::new(),
             },
             continuation: ContResult {
-                continuation,
+                continuation: continuation.into(),
                 persistent: false,
                 channels,
                 patterns,

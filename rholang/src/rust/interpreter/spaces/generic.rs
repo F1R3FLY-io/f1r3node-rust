@@ -2915,7 +2915,8 @@ fn outcome(
                     ..
                 },
             ) => fires.push(SpaceFire {
-                continuation: record::into_continuation(continuation.continuation)?.continuation,
+                continuation: record::into_continuation(continuation.continuation.into_owned())?
+                    .continuation,
                 results,
             }),
             (
@@ -2936,8 +2937,10 @@ fn outcome(
                 }
                 results.truncate(binds);
                 fires.push(SpaceFire {
-                    continuation: record::into_continuation(continuation.continuation)?
-                        .continuation,
+                    continuation: record::into_continuation(
+                        continuation.continuation.into_owned(),
+                    )?
+                    .continuation,
                     results,
                 })
             }
@@ -2952,7 +2955,7 @@ fn outcome(
                 let record::JoinContinuationRecord {
                     slots,
                     continuation,
-                } = record::into_join_continuation(continuation.continuation)?;
+                } = record::into_join_continuation(continuation.continuation.into_owned())?;
                 fires.push(SpaceFire {
                     continuation,
                     results: record::restore_bind_order(&slots, results)?,
@@ -6247,7 +6250,7 @@ mod tests {
                 times_repeated: BTreeMap::new(),
             },
             continuation: ContResult {
-                continuation,
+                continuation: continuation.into(),
                 persistent: false,
                 channels: vec![int(1)],
                 patterns: vec![any()],
@@ -7195,7 +7198,7 @@ mod tests {
                     times_repeated: BTreeMap::new(),
                 },
                 continuation: ContResult {
-                    continuation: wrapped("k"),
+                    continuation: wrapped("k").into(),
                     persistent: false,
                     channels: vec![int(1); results.len()],
                     patterns: vec![any(); results.len()],
@@ -7298,7 +7301,7 @@ mod tests {
                         times_repeated: BTreeMap::new(),
                     },
                     continuation: ContResult {
-                        continuation,
+                        continuation: continuation.into(),
                         persistent: false,
                         channels: vec![int(1); results.len()],
                         patterns: vec![any(); results.len()],

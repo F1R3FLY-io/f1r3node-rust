@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use models::rhoapi::{
     Bundle, Connective, CostSignedTerm, Expr, If, Match, New, Par, Receive, Send, UseBlock,
 };
@@ -13,16 +15,33 @@ pub mod sbert_embeddings;
 
 // Helper enum. This is 'GeneratedMessage' in Scala
 #[derive(Clone, Debug)]
-pub enum GeneratedMessage {
-    Send(Send),
-    Receive(Receive),
-    New(New),
-    Match(Match),
-    Bundle(Bundle),
-    Expr(Expr),
-    CostSignedTerm(CostSignedTerm),
-    If(If),
-    UseBlock(UseBlock),
+pub enum GeneratedMessage<'a> {
+    Send(Cow<'a, Send>),
+    Receive(Cow<'a, Receive>),
+    New(Cow<'a, New>),
+    Match(Cow<'a, Match>),
+    Bundle(Cow<'a, Bundle>),
+    Expr(Cow<'a, Expr>),
+    CostSignedTerm(Cow<'a, CostSignedTerm>),
+    If(Cow<'a, If>),
+    UseBlock(Cow<'a, UseBlock>),
+}
+
+impl GeneratedMessage<'_> {
+    pub fn into_owned(self) -> GeneratedMessage<'static> {
+        use GeneratedMessage as Message;
+        match self {
+            Message::Send(term) => Message::Send(Cow::Owned(term.into_owned())),
+            Message::Receive(term) => Message::Receive(Cow::Owned(term.into_owned())),
+            Message::New(term) => Message::New(Cow::Owned(term.into_owned())),
+            Message::Match(term) => Message::Match(Cow::Owned(term.into_owned())),
+            Message::Bundle(term) => Message::Bundle(Cow::Owned(term.into_owned())),
+            Message::Expr(term) => Message::Expr(Cow::Owned(term.into_owned())),
+            Message::CostSignedTerm(term) => Message::CostSignedTerm(Cow::Owned(term.into_owned())),
+            Message::If(term) => Message::If(Cow::Owned(term.into_owned())),
+            Message::UseBlock(term) => Message::UseBlock(Cow::Owned(term.into_owned())),
+        }
+    }
 }
 
 // These two functions need to be under 'rholang' dir because of HasLocallyFree Trait.

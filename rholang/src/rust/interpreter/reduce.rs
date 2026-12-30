@@ -1,5 +1,6 @@
 // See See rholang/src/main/scala/coop/rchain/rholang/interpreter/Reduce.scala
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
@@ -16,8 +17,8 @@ use models::rhoapi::{
     cost_signature, BindPattern, Bundle, CostSignature, CostSignatureCompound, CostSignedTerm,
     CostStack, EAnd, EDiv, EEq, EGt, EGte, EList, ELt, ELte, EMap, EMatches, EMethod, EMinus,
     EMinusMinus, EMod, EMult, ENeq, EOr, EPathMap, EPercentPercent, EPlus, EPlusPlus, ESet, ETuple,
-    EVar, EZipper, Expr, GPrivate, GUnforgeable, If, KeyValuePair, ListParWithRandom, Match, New,
-    Par, ParWithRandom, Receive, ReceiveBind, Send, TaggedContinuation, Var,
+    EVar, EZipper, Expr, GPrivate, GUnforgeable, If, KeyValuePair, ListParWithRandom, Match,
+    MatchCase, New, Par, ParWithRandom, Receive, ReceiveBind, Send, TaggedContinuation, Var,
 };
 use models::rust::par_map_type_mapper::ParMapTypeMapper;
 use models::rust::par_set::ParSet;
@@ -34,6 +35,7 @@ use models::rust::utils::{
 };
 use prost::Message;
 use rspace_plus_plus::rspace::merger::merging_logic::MergeType;
+use rspace_plus_plus::rspace::rspace_interface::FiredContinuation;
 use rspace_plus_plus::rspace::util::unpack_option_with_peek;
 use shared::rust::stack::with_stack_headroom;
 use tokio::sync::RwLock;
@@ -422,10 +424,89 @@ pub struct DebruijnInterpreter {
 }
 
 type Application = Option<(
-    TaggedContinuation,
+    FiredContinuation<BindPattern, TaggedContinuation>,
     Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
     bool,
 )>;
+
+/// The terms of `par` that evaluation runs, in the order of their random states.
+fn terms_of(par: Cow<'_, Par>) -> Vec<GeneratedMessage<'_>> {
+    fn runs(expr: &Expr) -> bool {
+        matches!(
+            expr.expr_instance,
+            Some(ExprInstance::EVarBody(_) | ExprInstance::EMethodBody(_))
+        )
+    }
+    let mut terms = Vec::new();
+    macro_rules! collect {
+        ($par:ident, $iter:ident, $cow:path) => {
+            terms.extend($par.sends.$iter().map($cow).map(GeneratedMessage::Send));
+            terms.extend(
+                $par.receives
+                    .$iter()
+                    .map($cow)
+                    .map(GeneratedMessage::Receive),
+            );
+            terms.extend($par.news.$iter().map($cow).map(GeneratedMessage::New));
+            terms.extend($par.matches.$iter().map($cow).map(GeneratedMessage::Match));
+            terms.extend(
+                $par.conditionals
+                    .$iter()
+                    .map($cow)
+                    .map(GeneratedMessage::If),
+            );
+            terms.extend($par.bundles.$iter().map($cow).map(GeneratedMessage::Bundle));
+            terms.extend(
+                $par.cost_signed_terms
+                    .$iter()
+                    .map($cow)
+                    .map(GeneratedMessage::CostSignedTerm),
+            );
+            terms.extend(
+                $par.exprs
+                    .$iter()
+                    .filter(|expr| runs(expr))
+                    .map($cow)
+                    .map(GeneratedMessage::Expr),
+            );
+            terms.extend(
+                $par.use_blocks
+                    .$iter()
+                    .map($cow)
+                    .map(GeneratedMessage::UseBlock),
+            );
+        };
+    }
+    match par {
+        Cow::Owned(par) => {
+            collect!(par, into_iter, Cow::Owned);
+        }
+        Cow::Borrowed(par) => {
+            collect!(par, iter, Cow::Borrowed);
+        }
+    }
+    terms
+}
+
+/// A required part of `whole`: taken out of it, or borrowed as it is.
+fn part<'a, T: Clone, P: Clone>(
+    whole: Cow<'a, T>,
+    take: impl FnOnce(T) -> Option<P>,
+    borrow: impl FnOnce(&'a T) -> Option<&'a P>,
+) -> Option<Cow<'a, P>> {
+    match whole {
+        Cow::Owned(whole) => take(whole).map(Cow::Owned),
+        Cow::Borrowed(whole) => borrow(whole).map(Cow::Borrowed),
+    }
+}
+
+fn cases_of(mat: Cow<'_, Match>) -> impl Iterator<Item = Cow<'_, MatchCase>> {
+    let (own, borrowed) = match mat {
+        Cow::Owned(mat) => (mat.cases, &[][..]),
+        Cow::Borrowed(mat) => (Vec::new(), &mat.cases[..]),
+    };
+    (own.into_iter().map(Cow::Owned)).chain(borrowed.iter().map(Cow::Borrowed))
+}
 
 trait Method {
     fn apply(&self, p: Par, args: Vec<Par>, env: &Env<Par>) -> Result<Par, InterpreterError>;
@@ -479,68 +560,33 @@ impl DebruijnInterpreter {
         >,
     > {
         Box::pin(StackGrowingFuture {
+            inner: self.eval_inner(Cow::Owned(par), env, rand),
+        })
+    }
+
+    /// Evaluates `par`, which stays where it is if it is borrowed: only what
+    /// the evaluation keeps is copied, not the cases that do not match.
+    pub(super) fn eval_shared<'a>(
+        &'a self,
+        par: Cow<'a, Par>,
+        env: &'a Env<Par>,
+        rand: Blake2b512Random,
+    ) -> Pin<Box<dyn Future<Output = Result<(), InterpreterError>> + std::marker::Send + 'a>> {
+        Box::pin(StackGrowingFuture {
             inner: self.eval_inner(par, env, rand),
         })
     }
 
     async fn eval_inner(
         &self,
-        par: Par,
+        par: Cow<'_, Par>,
         env: &Env<Par>,
         rand: Blake2b512Random,
     ) -> Result<(), InterpreterError> {
         for stack in &par.cost_stacks {
             self.eval_cost_stack(stack, env).await?;
         }
-        let terms: Vec<GeneratedMessage> = vec![
-            par.sends
-                .into_iter()
-                .map(GeneratedMessage::Send)
-                .collect::<Vec<_>>(),
-            par.receives
-                .into_iter()
-                .map(GeneratedMessage::Receive)
-                .collect(),
-            par.news.into_iter().map(GeneratedMessage::New).collect(),
-            par.matches
-                .into_iter()
-                .map(GeneratedMessage::Match)
-                .collect(),
-            par.conditionals
-                .into_iter()
-                .map(GeneratedMessage::If)
-                .collect(),
-            par.bundles
-                .into_iter()
-                .map(GeneratedMessage::Bundle)
-                .collect(),
-            par.cost_signed_terms
-                .into_iter()
-                .map(GeneratedMessage::CostSignedTerm)
-                .collect(),
-            par.exprs
-                .into_iter()
-                .filter(|expr| match &expr.expr_instance {
-                    Some(expr_instance) => match expr_instance {
-                        ExprInstance::EVarBody(_) => true,
-                        ExprInstance::EMethodBody(_) => true,
-                        _ => false,
-                    },
-                    None => false,
-                })
-                .collect::<Vec<Expr>>()
-                .into_iter()
-                .map(GeneratedMessage::Expr)
-                .collect(),
-            par.use_blocks
-                .into_iter()
-                .map(GeneratedMessage::UseBlock)
-                .collect(),
-        ]
-        .into_iter()
-        .filter(|vec| !vec.is_empty())
-        .flatten()
-        .collect();
+        let terms = terms_of(par);
         fn split(id: i32, term_count: usize, rand: Blake2b512Random) -> Blake2b512Random {
             if term_count == 1 {
                 rand
@@ -590,6 +636,7 @@ impl DebruijnInterpreter {
                 .into_iter()
                 .enumerate()
                 .map(|(index, term)| {
+                    let term = term.into_owned();
                     let self_clone = self.clone();
                     let env_clone = env.clone();
                     let rand_split = split(index.try_into().unwrap(), term_count, rand.clone());
@@ -686,7 +733,7 @@ impl DebruijnInterpreter {
     fn spawn_deferred_dispatch(
         &self,
         scope: Arc<DeferredDispatches>,
-        continuation: TaggedContinuation,
+        continuation: FiredContinuation<BindPattern, TaggedContinuation>,
         data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
         is_replay: bool,
         previous_output: Vec<Par>,
@@ -707,7 +754,7 @@ impl DebruijnInterpreter {
     /// it as a future for `join_comm_tasks`.
     fn dispatch_task(
         &self,
-        continuation: TaggedContinuation,
+        continuation: FiredContinuation<BindPattern, TaggedContinuation>,
         data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
         is_replay: bool,
         previous_output: Vec<Par>,
@@ -732,7 +779,7 @@ impl DebruijnInterpreter {
 
     async fn dispatch_or_defer(
         &self,
-        continuation: TaggedContinuation,
+        continuation: FiredContinuation<BindPattern, TaggedContinuation>,
         data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
         is_replay: bool,
         previous_output: Vec<Par>,
@@ -1112,7 +1159,7 @@ impl DebruijnInterpreter {
 
     fn dispatch<'a>(
         &'a self,
-        continuation: TaggedContinuation,
+        continuation: FiredContinuation<BindPattern, TaggedContinuation>,
         data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
         is_replay: bool,
         previous_output: Vec<Par>,
@@ -1130,7 +1177,7 @@ impl DebruijnInterpreter {
 
     async fn dispatch_inner(
         &self,
-        continuation: TaggedContinuation,
+        continuation: FiredContinuation<BindPattern, TaggedContinuation>,
         data_list: Vec<(Par, ListParWithRandom, ListParWithRandom, bool)>,
         is_replay: bool,
         previous_output: Vec<Par>,
@@ -1248,7 +1295,7 @@ impl DebruijnInterpreter {
 
     async fn generated_message_eval(
         &self,
-        term: GeneratedMessage,
+        term: GeneratedMessage<'_>,
         env: &Env<Par>,
         rand: Blake2b512Random,
     ) -> Result<(), InterpreterError> {
@@ -1257,17 +1304,19 @@ impl DebruijnInterpreter {
 
     async fn generated_message_step(
         &self,
-        term: GeneratedMessage,
+        term: GeneratedMessage<'_>,
         env: &Env<Par>,
         rand: Blake2b512Random,
     ) -> Result<(), InterpreterError> {
         match term {
-            GeneratedMessage::UseBlock(term) => self.eval_use_block(term, env, rand).await,
+            GeneratedMessage::UseBlock(term) => {
+                self.eval_use_block(term.into_owned(), env, rand).await
+            }
             GeneratedMessage::Send(term) => {
                 metrics::counter!(REDUCER_EVAL_SEND_CALLS_METRIC, "source" => RHOLANG_METRICS_SOURCE)
                     .increment(1);
                 let start = std::time::Instant::now();
-                let result = self.eval_send(term, env, rand).await;
+                let result = self.eval_send(&term, env, rand).await;
                 metrics::counter!(REDUCER_EVAL_SEND_TIME_NS_METRIC, "source" => RHOLANG_METRICS_SOURCE)
                     .increment(start.elapsed().as_nanos() as u64);
                 result
@@ -1276,7 +1325,7 @@ impl DebruijnInterpreter {
                 metrics::counter!(REDUCER_EVAL_RECEIVE_CALLS_METRIC, "source" => RHOLANG_METRICS_SOURCE)
                     .increment(1);
                 let start = std::time::Instant::now();
-                let result = self.eval_receive(term, env, rand).await;
+                let result = self.eval_receive(term.into_owned(), env, rand).await;
                 metrics::counter!(REDUCER_EVAL_RECEIVE_TIME_NS_METRIC, "source" => RHOLANG_METRICS_SOURCE)
                     .increment(start.elapsed().as_nanos() as u64);
                 result
@@ -1300,9 +1349,10 @@ impl DebruijnInterpreter {
                 result
             }
             GeneratedMessage::If(term) => self.eval_if(term, env, rand).await,
-            GeneratedMessage::Bundle(term) => self.eval_bundle(term, env, rand).await,
+            GeneratedMessage::Bundle(term) => self.eval_bundle(term.into_owned(), env, rand).await,
             GeneratedMessage::CostSignedTerm(term) => {
-                self.eval_cost_signed_term(term, env, rand).await
+                self.eval_cost_signed_term(term.into_owned(), env, rand)
+                    .await
             }
             GeneratedMessage::Expr(term) => match &term.expr_instance {
                 Some(expr_instance) => match expr_instance {
@@ -1341,7 +1391,7 @@ impl DebruijnInterpreter {
      */
     async fn eval_send(
         &self,
-        send: Send,
+        send: &Send,
         env: &Env<Par>,
         rand: Blake2b512Random,
     ) -> Result<(), InterpreterError> {
@@ -1541,7 +1591,7 @@ impl DebruijnInterpreter {
     // TODO: review 'loop' matches 'tailRecM'
     async fn eval_match(
         &self,
-        mat: Match,
+        mat: Cow<'_, Match>,
         env: &Env<Par>,
         rand: Blake2b512Random,
     ) -> Result<(), InterpreterError> {
@@ -1560,10 +1610,14 @@ impl DebruijnInterpreter {
             .substitute
             .substitute_and_charge(evaled_target, 0, env)?;
 
-        for case in mat.cases {
+        for mut case in cases_of(mat) {
+            let pattern = match &mut case {
+                Cow::Owned(case) => case.pattern.take(),
+                Cow::Borrowed(case) => case.pattern.clone(),
+            };
             let pattern =
                 self.substitute
-                    .substitute_and_charge(unwrap_option_safe(case.pattern)?, 1, env)?;
+                    .substitute_and_charge(unwrap_option_safe(pattern)?, 1, env)?;
             let Some(free_map) = self.charged_match(&target, pattern)? else {
                 continue;
             };
@@ -1585,8 +1639,8 @@ impl DebruijnInterpreter {
             }
 
             return self
-                .eval(
-                    case.source
+                .eval_shared(
+                    part(case, |case| case.source, |case| case.source.as_ref())
                         .expect("MatchCase.source: protobuf no_box invariant"),
                     &case_env,
                     rand,
@@ -1598,7 +1652,7 @@ impl DebruijnInterpreter {
 
     async fn eval_if(
         &self,
-        conditional: If,
+        conditional: Cow<'_, If>,
         env: &Env<Par>,
         rand: Blake2b512Random,
     ) -> Result<(), InterpreterError> {
@@ -1614,9 +1668,8 @@ impl DebruijnInterpreter {
 
         match extract_bool(&subst_cond) {
             Some(true) => {
-                self.eval(
-                    conditional
-                        .if_true
+                self.eval_shared(
+                    part(conditional, |c| c.if_true, |c| c.if_true.as_ref())
                         .expect("If.if_true: normalizer post-condition"),
                     env,
                     rand,
@@ -1624,9 +1677,8 @@ impl DebruijnInterpreter {
                 .await
             }
             Some(false) => {
-                self.eval(
-                    conditional
-                        .if_false
+                self.eval_shared(
+                    part(conditional, |c| c.if_false, |c| c.if_false.as_ref())
                         .expect("If.if_false: normalizer post-condition"),
                     env,
                     rand,
@@ -1646,7 +1698,7 @@ impl DebruijnInterpreter {
     // TODO: Eliminate variable shadowing - OLD
     async fn eval_new(
         &self,
-        new: New,
+        new: Cow<'_, New>,
         env: Env<Par>,
         mut rand: Blake2b512Random,
     ) -> Result<(), InterpreterError> {
@@ -1774,7 +1826,12 @@ impl DebruijnInterpreter {
         };
 
         match alloc(new.bind_count as usize, new.uri.clone()) {
-            Ok(bound) => self.reified_new(new, &env, bound, rand).await,
+            Ok(bound) if new.space_types.is_empty() && self.space_ctx.is_none() => {
+                let body = part(new, |new| new.p, |new| new.p.as_ref());
+                self.eval_shared(unwrap_option_safe(body)?, &bound, rand)
+                    .await
+            }
+            Ok(bound) => self.reified_new(new.into_owned(), &env, bound, rand).await,
             Err(e) => Err(e),
         }
     }

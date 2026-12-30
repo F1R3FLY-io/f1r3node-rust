@@ -5340,7 +5340,7 @@ mod tests {
             bind_candidate("c".to_string(), &record("c", "p", true), "p".to_string(), 1),
         ];
         let continuation = ContResult {
-            continuation: "k".to_string(),
+            continuation: "k".to_string().into(),
             persistent: false,
             channels: names(&["a", "b", "c"]),
             patterns: names(&["_", "_", "_"]),

@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Debug;
 use std::hash::Hash;
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde::Serialize;
@@ -14,7 +15,9 @@ use crate::rspace::internal::*;
 use crate::rspace::metrics_constants::{
     CONSUME_COMM_LABEL, LOCKED_CONSUME_SPAN, RSPACE_METRICS_SOURCE,
 };
-use crate::rspace::rspace_interface::{ContResult, MaybeConsumeResult, RSpaceResult};
+use crate::rspace::rspace_interface::{
+    ContResult, FiredContinuation, MaybeConsumeResult, RSpaceResult,
+};
 use crate::rspace::search_charge::{self, SearchWork};
 use crate::rspace::space_matcher::SpaceMatcher;
 use crate::rspace::trace::event::{COMM, Consume, Produce};
@@ -124,7 +127,7 @@ where
                 metrics::counter!("rspace.consume.process_match_ns", "source" => RSPACE_METRICS_SOURCE)
                     .increment(t3.elapsed().as_nanos() as u64);
                 tracing::trace!(target: "f1r3fly.rspace.ops", mark = "finished-locked-consume", "locked_consume");
-                Ok(self.wrap_result(channels, wk, data_candidates))
+                Ok(self.wrap_result(channels, Arc::new(wk), data_candidates))
             }
             None => {
                 let t3 = Instant::now();
@@ -185,15 +188,24 @@ where
     pub(super) fn wrap_result(
         &self,
         channels: Vec<C>,
-        wk: WaitingContinuation<P, K>,
+        wk: Arc<WaitingContinuation<P, K>>,
         data_candidates: Vec<ConsumeCandidate<C, A>>,
     ) -> MaybeConsumeResult<C, P, A, K> {
+        let persistent = wk.persist;
+        let peek = !wk.peeks.is_empty();
+        let (continuation, patterns) = match Arc::try_unwrap(wk) {
+            Ok(wk) => (FiredContinuation::Taken(wk.continuation), wk.patterns),
+            Err(wk) => {
+                let patterns = wk.patterns.clone();
+                (FiredContinuation::Shared(wk), patterns)
+            }
+        };
         let cont_result = ContResult {
-            continuation: wk.continuation,
-            persistent: wk.persist,
+            continuation,
+            persistent,
             channels,
-            patterns: wk.patterns,
-            peek: !wk.peeks.is_empty(),
+            patterns,
+            peek,
         };
 
         let rspace_results = data_candidates

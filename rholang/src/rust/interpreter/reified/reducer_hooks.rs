@@ -1372,7 +1372,7 @@ impl DebruijnInterpreter {
                 (Ok([fire]), false) => {
                     let (continuation, data) = dispatch_parts(fire);
                     return self
-                        .dispatch_or_defer(continuation, data, is_replay, Vec::new())
+                        .dispatch_or_defer(continuation.into(), data, is_replay, Vec::new())
                         .await;
                 }
                 (Ok(fire), true) => Vec::from(fire),
@@ -1383,7 +1383,12 @@ impl DebruijnInterpreter {
             );
             for fire in fires {
                 let (continuation, data) = dispatch_parts(fire);
-                branches.extend(self.dispatch_task(continuation, data, is_replay, Vec::new()));
+                branches.extend(self.dispatch_task(
+                    continuation.into(),
+                    data,
+                    is_replay,
+                    Vec::new(),
+                ));
             }
             if let Some(SpaceReissue {
                 op,
@@ -4933,7 +4938,7 @@ mod tests {
         .expect("an annotated new builds");
         match fixture
             .reducer
-            .eval_new(new, Env::new(), rand(b"fs new"))
+            .eval_new(std::borrow::Cow::Owned(new), Env::new(), rand(b"fs new"))
             .await
         {
             Err(InterpreterError::ReduceError(message)) => {

@@ -167,7 +167,7 @@ async fn creating_a_comm_event_should_replay_correctly() {
     assert!(result_consume.unwrap().is_none());
     assert!(result_produce.clone().unwrap().is_some());
     assert_eq!(result_produce.clone().unwrap().unwrap().0, ContResult {
-        continuation: continuation.clone(),
+        continuation: continuation.clone().into(),
         persistent: false,
         channels: channels.clone(),
         patterns: patterns.clone(),
@@ -235,7 +235,7 @@ async fn creating_a_comm_event_with_peek_consume_first_should_replay_correctly()
     assert!(result_consume.unwrap().is_none());
     assert!(result_produce.clone().unwrap().is_some());
     assert_eq!(result_produce.clone().unwrap().unwrap().0, ContResult {
-        continuation: continuation.clone(),
+        continuation: continuation.clone().into(),
         persistent: false,
         channels: channels.clone(),
         patterns: patterns.clone(),
@@ -554,7 +554,7 @@ async fn creating_multiple_comm_events_with_peeking_a_produce_should_replay_corr
 
     let expected_consume_result = Some((
         ContResult {
-            continuation: continuation.clone(),
+            continuation: continuation.clone().into(),
             persistent: false,
             channels: channels.clone(),
             patterns: patterns.clone(),
@@ -570,7 +570,7 @@ async fn creating_multiple_comm_events_with_peeking_a_produce_should_replay_corr
 
     let expected_produce_result = Some((
         ContResult {
-            continuation: continuation.clone(),
+            continuation: continuation.clone().into(),
             persistent: false,
             channels: channels.clone(),
             patterns: patterns.clone(),

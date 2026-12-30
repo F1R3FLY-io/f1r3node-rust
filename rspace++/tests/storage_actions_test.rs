@@ -88,10 +88,11 @@ fn check_same_elements<T: Hash + Eq>(vec1: Vec<T>, vec2: Vec<T>) -> bool {
 fn run_k<C, P>(
     cont: Option<(ContResult<C, P, StringsCaptor>, Vec<RSpaceResult<C, String>>)>,
 ) -> Vec<Vec<String>> {
-    let mut cont_unwrapped = cont.unwrap();
+    let cont_unwrapped = cont.unwrap();
     let unpacked_tuple = unpack_tuple(&cont_unwrapped);
-    cont_unwrapped.0.continuation.run_k(unpacked_tuple.1);
-    let cont_results = cont_unwrapped.0.continuation.results();
+    let mut continuation = cont_unwrapped.0.continuation.into_owned();
+    continuation.run_k(unpacked_tuple.1);
+    let cont_results = continuation.results();
     let cloned_results: Vec<Vec<String>> = cont_results
         .iter()
         .map(|res| res.iter().map(|s| s.to_string()).collect())
@@ -103,10 +104,11 @@ fn run_k<C, P>(
 fn run_produce_k<C, P>(
     cont: Option<(ContResult<C, P, StringsCaptor>, Vec<RSpaceResult<C, String>>, Produce)>,
 ) -> Vec<Vec<String>> {
-    let mut cont_unwrapped = cont.unwrap();
+    let cont_unwrapped = cont.unwrap();
     let unpacked_tuple = unpack_produce_tuple(&cont_unwrapped);
-    cont_unwrapped.0.continuation.run_k(unpacked_tuple.1);
-    let cont_results = cont_unwrapped.0.continuation.results();
+    let mut continuation = cont_unwrapped.0.continuation.into_owned();
+    continuation.run_k(unpacked_tuple.1);
+    let cont_results = continuation.results();
     let cloned_results: Vec<Vec<String>> = cont_results
         .iter()
         .map(|res| res.iter().map(|s| s.to_string()).collect())

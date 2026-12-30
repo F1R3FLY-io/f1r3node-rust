@@ -4009,7 +4009,7 @@ const HOST_DRAWS: usize = 64;
 // True when the host outcome `outcome` of a produce fires the continuation
 // `continuation`.
 fn fires_continuation(outcome: &HostOutcome, continuation: &str) -> bool {
-    matches!(outcome, HostOutcome::Produced(Some((fired, _, _))) if fired.continuation == continuation)
+    matches!(outcome, HostOutcome::Produced(Some((fired, _, _))) if *fired.continuation == continuation)
 }
 
 // Decision 45 (Rule E, applied everywhere) with FR-10 (P4 amendment A1): the
@@ -4298,7 +4298,7 @@ async fn space_store_handle_peek_reoffer_equals_head_reproduce() {
             assert!(first.peek);
             assert_eq!(first.continuation, peeking);
             assert!(!second.peek);
-            assert_eq!(second.continuation, "take");
+            assert_eq!(*second.continuation, "take");
         }
         other => {
             panic!("expected HEAD to fire the peek waiter, then the taking waiter, got {:?}", other)

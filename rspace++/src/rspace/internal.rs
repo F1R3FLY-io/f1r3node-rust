@@ -44,7 +44,7 @@ where A: Clone + Serialize
 // The 'Arbitrary' macro is needed here for proptest in hot_store_spec.rs
 // The 'Default' macro is needed here for hot_store_spec.rs
 #[derive(Clone, Debug, Arbitrary, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
-pub struct WaitingContinuation<P: Clone, K: Clone> {
+pub struct WaitingContinuation<P, K> {
     pub patterns: Vec<P>,
     pub continuation: K,
     pub persist: bool,

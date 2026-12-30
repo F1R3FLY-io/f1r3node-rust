@@ -201,7 +201,6 @@ where
 
         self.remove_matched_datum_and_join(&channels, &data_candidates);
 
-        let continuation = Arc::try_unwrap(continuation).unwrap_or_else(|shared| (*shared).clone());
         self.wrap_result(channels, continuation, data_candidates)
     }
 

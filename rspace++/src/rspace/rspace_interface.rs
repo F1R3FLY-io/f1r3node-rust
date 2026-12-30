@@ -1,6 +1,8 @@
 // See rspace/src/main/scala/coop/rchain/rspace/ISpace.scala
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
+use std::ops::Deref;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -24,10 +26,56 @@ pub struct RSpaceResult<C, A> {
     pub persistent: bool,
 }
 
+/// The continuation of a COMM: taken out of the space, or shared with the
+/// receive that stays there.
+#[derive(Debug, Clone)]
+pub enum FiredContinuation<P, K> {
+    Taken(K),
+    Shared(Arc<WaitingContinuation<P, K>>),
+}
+
+impl<P, K: Clone> FiredContinuation<P, K> {
+    pub fn into_owned(self) -> K {
+        match self {
+            FiredContinuation::Taken(continuation) => continuation,
+            FiredContinuation::Shared(waiting) => waiting.continuation.clone(),
+        }
+    }
+}
+
+impl<P, K> Deref for FiredContinuation<P, K> {
+    type Target = K;
+
+    fn deref(&self) -> &K {
+        match self {
+            FiredContinuation::Taken(continuation) => continuation,
+            FiredContinuation::Shared(waiting) => &waiting.continuation,
+        }
+    }
+}
+
+impl<P, K> From<K> for FiredContinuation<P, K> {
+    fn from(continuation: K) -> Self { FiredContinuation::Taken(continuation) }
+}
+
+impl<P, K: PartialEq> PartialEq for FiredContinuation<P, K> {
+    fn eq(&self, other: &Self) -> bool { **self == **other }
+}
+
+impl<P, K: Eq> Eq for FiredContinuation<P, K> {}
+
+impl<P, K: PartialEq> PartialEq<K> for FiredContinuation<P, K> {
+    fn eq(&self, other: &K) -> bool { **self == *other }
+}
+
+impl<P, K: Hash> Hash for FiredContinuation<P, K> {
+    fn hash<H: Hasher>(&self, state: &mut H) { (**self).hash(state) }
+}
+
 // NOTE: On Scala side, they are defaulting "peek" to false
-#[derive(Debug, Clone, Serialize, Deserialize, Hash, Eq, PartialEq)]
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct ContResult<C, P, K> {
-    pub continuation: K,
+    pub continuation: FiredContinuation<P, K>,
     pub persistent: bool,
     pub channels: Vec<C>,
     pub patterns: Vec<P>,

@@ -1,9 +1,11 @@
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock, Weak};
 
 use crypto::rust::hash::blake2b512_random::Blake2b512Random;
 use models::rhoapi::tagged_continuation::TaggedCont;
-use models::rhoapi::{ListParWithRandom, Par, TaggedContinuation};
+use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use prost::Message;
+use rspace_plus_plus::rspace::rspace_interface::FiredContinuation;
 
 use super::accounting::membrane;
 use super::accounting::rev_stack::seal;
@@ -51,17 +53,30 @@ impl RholangAndScalaDispatcher {
 
     pub async fn dispatch(
         &self,
-        continuation: TaggedContinuation,
+        continuation: impl Into<FiredContinuation<BindPattern, TaggedContinuation>>,
         data_list: Vec<ListParWithRandom>,
         is_replay: bool,
         previous_output: Vec<Par>,
     ) -> Result<DispatchType, InterpreterError> {
         let span = membrane::AttributionSpan::start();
+        let mut continuation = continuation.into();
         let record = seal::of_continuation(&continuation)
             .map_err(|e| InterpreterError::ReduceError(e.to_string()))?;
-        match continuation.tagged_cont {
+        // A body of its own is taken apart; one that the space shares is read in place.
+        let own_body = match &mut continuation {
+            FiredContinuation::Taken(TaggedContinuation {
+                tagged_cont: Some(TaggedCont::ParBody(par_with_rand)),
+                ..
+            }) => par_with_rand.body.take(),
+            _ => None,
+        };
+        match &continuation.tagged_cont {
             Some(cont) => match cont {
                 TaggedCont::ParBody(par_with_rand) => {
+                    let body = match own_body {
+                        Some(body) => Cow::Owned(body),
+                        None => Cow::Borrowed(unwrap_option_safe(par_with_rand.body.as_ref())?),
+                    };
                     let mut randoms =
                         vec![Blake2b512Random::from_bytes(&par_with_rand.random_state)];
                     randoms.extend(
@@ -77,19 +92,16 @@ impl RholangAndScalaDispatcher {
 
                     let firing = match (seal::meter(), record.as_ref()) {
                         (Some(meter), Some(r)) if meter.gates(r) => {
-                            let (named, own) = seal::body_facts(
-                                &par_with_rand.random_state,
-                                par_with_rand.body.as_ref(),
-                                r,
-                            );
+                            let (named, own) =
+                                seal::body_facts(&par_with_rand.random_state, Some(&*body), r);
                             Some(membrane::Firing::bounded_by(r.clone(), &named, own))
                         }
                         _ => None,
                     };
                     drop(span);
-                    let body = unwrap_option_safe(par_with_rand.body)?;
                     let merged_rand = Blake2b512Random::merge(randoms);
-                    let evaluation = seal::within(record, reducer.eval(body, &env, merged_rand));
+                    let evaluation =
+                        seal::within(record, reducer.eval_shared(body, &env, merged_rand));
                     let evaluation = async move {
                         match history {
                             Some(history) => {
@@ -124,9 +136,9 @@ impl RholangAndScalaDispatcher {
                 }
                 TaggedCont::ScalaBodyRef(_ref) => {
                     drop(span);
-                    let is_non_deterministic = non_deterministic_ops().contains(&_ref);
+                    let is_non_deterministic = non_deterministic_ops().contains(_ref);
                     let dispatch_table = self._dispatch_table.read().await;
-                    match dispatch_table.get(&_ref) {
+                    match dispatch_table.get(_ref) {
                         Some(f) => {
                             match f((data_list, is_replay, previous_output)).await {
                                 Ok(output) => RholangAndScalaDispatcher::dispatch_type(
