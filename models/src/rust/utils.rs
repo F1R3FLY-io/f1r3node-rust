@@ -250,12 +250,9 @@ pub fn run_first<A>() -> Option<(FreeMap, A)> { None }
 pub fn attempt_opt(operation: Option<()>) -> Option<()> { operation.map(|_| ()) }
 
 // See rholang/src/main/scala/coop/rchain/rholang/interpreter/storage/package.scala - toSeq
-pub fn to_vec(fm: FreeMap, max: i32) -> Vec<Par> {
+pub fn to_vec(mut fm: FreeMap, max: i32) -> Vec<Par> {
     (0..max)
-        .map(|i| match fm.get(&i) {
-            Some(par) => par.clone(),
-            None => Par::default(),
-        })
+        .map(|i| fm.remove(&i).unwrap_or_default())
         .collect()
 }
 

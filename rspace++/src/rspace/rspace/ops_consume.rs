@@ -128,7 +128,7 @@ where
                 metrics::counter!("rspace.consume.process_match_ns", "source" => RSPACE_METRICS_SOURCE)
                     .increment(t3.elapsed().as_nanos() as u64);
                 tracing::trace!(target: "f1r3fly.rspace.ops", mark = "finished-locked-consume", "locked_consume");
-                Ok(self.wrap_result(channels, &wk, &data_candidates))
+                Ok(self.wrap_result(channels, wk, data_candidates))
             }
             None => {
                 let t3 = Instant::now();
@@ -189,23 +189,23 @@ where
     pub(super) fn wrap_result(
         &self,
         channels: &[C],
-        wk: &WaitingContinuation<P, K>,
-        data_candidates: &[ConsumeCandidate<C, A>],
+        wk: WaitingContinuation<P, K>,
+        data_candidates: Vec<ConsumeCandidate<C, A>>,
     ) -> MaybeConsumeResult<C, P, A, K> {
         let cont_result = ContResult {
-            continuation: wk.continuation.clone(),
+            continuation: wk.continuation,
             persistent: wk.persist,
             channels: channels.to_vec(),
-            patterns: wk.patterns.clone(),
+            patterns: wk.patterns,
             peek: !wk.peeks.is_empty(),
         };
 
         let rspace_results = data_candidates
-            .iter()
+            .into_iter()
             .map(|data_candidate| RSpaceResult {
-                channel: data_candidate.channel.clone(),
-                matched_datum: data_candidate.datum.a.clone(),
-                removed_datum: data_candidate.removed_datum.clone(),
+                channel: data_candidate.channel,
+                matched_datum: data_candidate.datum.a,
+                removed_datum: data_candidate.removed_datum,
                 persistent: data_candidate.datum.persist,
             })
             .collect();

@@ -211,7 +211,9 @@ where
             store.remove_continuation(channels, *index);
         }
         remove_matched_datum_and_join(store, channels, committed);
-        let wrapped = self.space.wrap_result(channels, continuation, candidates);
+        let wrapped = self
+            .space
+            .wrap_result(channels, continuation.clone(), candidates.to_vec());
         fired_receipt(comm.clone(), wrapped, candidates.len(), Some(source.clone()))
     }
 
@@ -256,7 +258,9 @@ where
                 self.space.log_comm(comm.clone(), CONSUME_COMM_LABEL);
                 events.push(Event::Comm(comm.clone()));
                 store_persistent_data(store, committed);
-                let wrapped = self.space.wrap_result(&ready.channels, &wk, candidates);
+                let wrapped = self
+                    .space
+                    .wrap_result(&ready.channels, wk, candidates.to_vec());
                 fired_receipt(comm.clone(), wrapped, candidates.len(), None)?
             }
         };

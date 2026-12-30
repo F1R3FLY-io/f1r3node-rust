@@ -117,16 +117,16 @@ where
             &mut used,
             &mut acc,
         ) {
-            let candidates: Vec<ConsumeCandidate<C, A>> = acc
-                .iter()
-                .enumerate()
-                .map(|(idx, &match_idx)| {
-                    let entry = &per_channel[idx][match_idx];
-                    let (channel, _) = &channel_pattern_pairs[idx];
+            let candidates: Vec<ConsumeCandidate<C, A>> = per_channel
+                .into_iter()
+                .zip(&acc)
+                .zip(channel_pattern_pairs)
+                .map(|((mut matches, &match_idx), (channel, _))| {
+                    let entry = matches.swap_remove(match_idx);
                     ConsumeCandidate {
                         channel: channel.clone(),
-                        datum: entry.datum.clone(),
-                        removed_datum: entry.removed_datum.clone(),
+                        datum: entry.datum,
+                        removed_datum: entry.removed_datum,
                         datum_index: entry.datum_index,
                     }
                 })
@@ -208,6 +208,9 @@ where
     F: Fn(&[A]) -> bool,
 {
     if idx == channel_pattern_pairs.len() {
+        if let [match_idx] = acc[..] {
+            return check_commit(std::slice::from_ref(&per_channel[0][match_idx].datum.a));
+        }
         let matched: Vec<A> = acc
             .iter()
             .enumerate()

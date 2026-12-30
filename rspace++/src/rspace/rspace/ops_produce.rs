@@ -201,7 +201,7 @@ where
 
         self.remove_matched_datum_and_join(&channels, &data_candidates);
 
-        self.wrap_result(&channels, &continuation, &data_candidates)
+        self.wrap_result(&channels, continuation, data_candidates)
     }
 
     fn store_data(&self, channel: &C, datum: Datum<A>) -> MaybeProduceResult<C, P, A, K> {
