@@ -52,59 +52,73 @@ in {
     // Alice and Bob each obtain a fresh File cap for the same
     // logical name.  Slice-27 fresh-mint guarantees fA and fB are
     // structurally distinct with independent cursors + kernel fds.
-    for(@[true, fA] <- @fs!?("openFile", "shared", {"mode": "r"});
-        @[true, fB] <- @fs!?("openFile", "shared", {"mode": "r"})) {
+    try @[fA] <- @fs!?("openFile", "shared", {"mode": "r"}) {
+      try @[fB] <- @fs!?("openFile", "shared", {"mode": "r"}) {
 
-      // Alice wraps fA in a revocable membrane, retaining the
-      // `revoked` switch (private, kept in Alice's scope).  A
-      // subordinate holding *tellMembrane sees only the forwarder
-      // method, not the switch, per spec §Ocap patterns > Membranes.
-      revoked!(false) |
-      contract tellMembrane(returnCh) = {
-        for (@r <<- revoked) {
-          match r {
-            true => returnCh!([false, "FSERR_REVOKED", "capability revoked"])
-            false => {
-              for (@reply <- @fA!?("tell")) {
-                returnCh!(reply)
+        // Alice wraps fA in a revocable membrane, retaining the
+        // `revoked` switch (private, kept in Alice's scope).  A
+        // subordinate holding *tellMembrane sees only the forwarder
+        // method, not the switch, per spec §Ocap patterns > Membranes.
+        revoked!(false) |
+        contract tellMembrane(returnCh) = {
+          for (@r <<- revoked) {
+            match r {
+              true => returnCh!([false, "FSERR_REVOKED", "capability revoked"])
+              false => {
+                try @[tellValue] <- @fA!?("tell") {
+                  returnCh!([true, tellValue])
+                }
+                catch @[code, msg] {
+                  returnCh!([false, code, msg])
+                }
               }
             }
           }
-        }
-      } |
+        } |
 
-      // Pre-revoke smoke: the membrane forwards to fA and returns
-      // fA's tell reply.
-      new preCh in {
-        tellMembrane!(*preCh) |
-        for(@preReply <- preCh) {
-          stdout!(("Alice's membrane pre-revoke tell:", preReply)) |
+        // Pre-revoke smoke: the membrane forwards to fA and returns
+        // fA's tell reply.
+        new preCh in {
+          tellMembrane!(*preCh) |
+          for(@preReply <- preCh) {
+            stdout!(("Alice's membrane pre-revoke tell:", preReply)) |
 
-          // Alice flips the revocation switch: consume the current
-          // value, re-publish `true`.
-          for(@_ <- revoked) {
-            revoked!(true) |
+            // Alice flips the revocation switch: consume the current
+            // value, re-publish `true`.
+            for(@_ <- revoked) {
+              revoked!(true) |
 
-            // Post-revoke: the membrane returns FSERR_REVOKED
-            // without ever calling into fA.
-            new postCh in {
-              tellMembrane!(*postCh) |
-              for(@postReply <- postCh) {
-                stdout!(("Alice's membrane post-revoke tell:", postReply)) |
+              // Post-revoke: the membrane returns FSERR_REVOKED
+              // without ever calling into fA.
+              new postCh in {
+                tellMembrane!(*postCh) |
+                for(@postReply <- postCh) {
+                  stdout!(("Alice's membrane post-revoke tell:", postReply)) |
 
-                // Bob calls fB directly (not through Alice's
-                // membrane).  Alice's revocation is invisible to Bob:
-                // fB is an independent agent with its own cursor.
-                for(@bobReply <- @fB!?("tell")) {
-                  stdout!(("Bob's independent cap post-Alice-revoke:", bobReply))
-                  // Expected: [true, 0] — Bob's fresh cap starts
-                  // at cursor 0, unaffected by anything Alice did.
+                  // Bob calls fB directly (not through Alice's
+                  // membrane).  Alice's revocation is invisible to Bob:
+                  // fB is an independent agent with its own cursor.
+                  try @[bobValue] <- @fB!?("tell") {
+                    stdout!(("Bob's independent cap post-Alice-revoke:",
+                             [true, bobValue]))
+                    // Expected: [true, 0] — Bob's fresh cap starts
+                    // at cursor 0, unaffected by anything Alice did.
+                  }
+                  catch @[code, msg] {
+                    stdout!(("Bob's tell failed", code, msg))
+                  }
                 }
               }
             }
           }
         }
       }
+      catch @[code, msg] {
+        stdout!(("openFile fB failed", code, msg))
+      }
+    }
+    catch @[code, msg] {
+      stdout!(("openFile fA failed", code, msg))
     }
   }
 }

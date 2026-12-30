@@ -88,7 +88,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_exists_reports_present_and_absent(rhoSpec, _, ackCh) = {{
-      for(@[true, dir] <- @fs!?("openDir", "shareddir", {{}})) {{
+      try @[dir] <- @fs!?("openDir", "shareddir", {{}}) {{
         for(@rPresent <- @dir!?("exists", "child.txt")) {{
           for(@rAbsent <- @dir!?("exists", "no-such-file.txt")) {{
             match [rPresent, rAbsent] {{
@@ -104,6 +104,10 @@ in {{
             }}
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -146,7 +150,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_openfile_mode_attenuation(rhoSpec, _, ackCh) = {{
-      for(@[true, dir] <- @fs!?("openDir", "shareddir", {{}})) {{
+      try @[dir] <- @fs!?("openDir", "shareddir", {{}}) {{
         for(@r <- @dir!?("openFile", "child.txt", {{"mode": "r+"}})) {{
           match r {{
             [false, "FSERR_UNSUPPORTED", _] => {{
@@ -161,6 +165,10 @@ in {{
             }}
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -209,15 +217,27 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_dir_openfile_readn_roundtrip(rhoSpec, _, ackCh) = {{
-      for(@[true, dir] <- @fs!?("openDir", "shareddir", {{}})) {{
-        for(@[true, file] <- @dir!?("openFile", "child.txt", {{"mode": "r"}})) {{
-          for(@[true, bytes] <- @file!?("readN", 64)) {{
+      try @[dir] <- @fs!?("openDir", "shareddir", {{}}) {{
+        try @[file] <- @dir!?("openFile", "child.txt", {{"mode": "r"}}) {{
+          try @[bytes] <- @file!?("readN", 64) {{
             // "hello dir spec".toUtf8Bytes() as hex.
             rhoSpec!("assert",
               (bytes, "==", "68656c6c6f2064697220737065".hexToBytes() ++ "63".hexToBytes()),
               "readN on Dir-opened child returns seeded content", *ackCh)
           }}
+          catch @[code, msg] {{
+            rhoSpec!("assert", ([false, code, msg], "==", "[true, bytes]"),
+              "File.readN must succeed", *ackCh)
+          }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+            "Dir.openFile must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -271,11 +291,15 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_remove_file(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("removeFile", "child.txt")) {{
           rhoSpec!("assert", (r, "==", [true]),
             "Dir.removeFile('child.txt') → [true]", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -342,13 +366,17 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_remove_dir_recursive(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("removeDir", "subdir", {{"recursive": true}})) {{
           // DD-RemoveDirReplyShape: subdir contains 2 files + subdir itself
           // = 3 filesystem entries removed.
           rhoSpec!("assert", (r, "==", [true, 3]),
             "Dir.removeDir('subdir', true) → [true, nDeleted=3]", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -423,7 +451,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_remove_dir_consensus_truncated(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("removeDir", "subdir", {{"recursive": true}})) {{
           // Native returns [true, 3, [[path, kind], ...]] for
           // Consensus recursive; Dir.rho unwraps to [true, 3].
@@ -433,6 +461,10 @@ in {{
             "Consensus recursive removeDir reply truncated to [true, 3]",
             *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -494,11 +526,15 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_rename(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("rename", "child.txt", "renamed.txt")) {{
           rhoSpec!("assert", (r, "==", [true]),
             "Dir.rename → [true]", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -562,13 +598,17 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_copy(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("copyFile", "child.txt", "copy.txt")) {{
           // Native fs_copyFile returns [true, nBytes]; content is
           // 7 bytes ("copy me" without a trailing newline).
           rhoSpec!("assert", (r, "==", [true, 7]),
             "Dir.copyFile → [true, 7]", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -1225,7 +1265,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_sorted_entries(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{}}) {{
         for(@r <- @d!?("sortedEntries")) {{
           match r {{
             [true, [recA, recB, recC]] => {{
@@ -1242,6 +1282,10 @@ in {{
             }}
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -1292,11 +1336,15 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_create_dir(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("createDir", "sub", {{}})) {{
           rhoSpec!("assert", (r, "==", [true]),
             "Dir.createDir('sub', {{}}) returns [true]", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -1347,11 +1395,15 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_create_dir_p(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("createDir", "a/b/c", {{"path": true}})) {{
           rhoSpec!("assert", (r, "==", [true]),
             "Dir.createDir('a/b/c', {{path:true}}) returns [true]", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -1401,7 +1453,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_create_dir_r_rejects(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{}}) {{
         for(@r <- @d!?("createDir", "sub", {{}})) {{
           match r {{
             [false, "FSERR_UNSUPPORTED", _] =>
@@ -1413,6 +1465,10 @@ in {{
                 "createDir on r-Dir returns FSERR_UNSUPPORTED", *ackCh)
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -1471,7 +1527,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_create_dir_already(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("createDir", "already", {{}})) {{
           match r {{
             [false, "FSERR_ALREADY_EXISTS", _] =>
@@ -1485,6 +1541,10 @@ in {{
                 *ackCh)
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -1543,11 +1603,15 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_create_dir_consensus(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("createDir", "trie/00", {{"path": true}})) {{
           rhoSpec!("assert", (r, "==", [true]),
             "Consensus Dir.createDir(path=true) returns [true]", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -1593,7 +1657,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_open_dir_p(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{"mode": "r+"}}) {{
         for(@r <- @d!?("openDir", "nested/deeper",
                        {{"path": true, "mode": "r+"}})) {{
           match r {{
@@ -1605,6 +1669,10 @@ in {{
                 "openDir path=true must mint a Dir cap", *ackCh)
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
@@ -1656,7 +1724,7 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_open_dir_p_rejects_r(rhoSpec, _, ackCh) = {{
-      for(@[true, d] <- @fs!?("openDir", "shareddir", {{}})) {{
+      try @[d] <- @fs!?("openDir", "shareddir", {{}}) {{
         for(@r <- @d!?("openDir", "x", {{"path": true}})) {{
           match r {{
             [false, "FSERR_UNSUPPORTED", _] =>
@@ -1668,6 +1736,10 @@ in {{
                 "openDir(path=true) on r-Dir is FSERR_UNSUPPORTED", *ackCh)
           }}
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed", *ackCh)
       }}
     }}
   }}
