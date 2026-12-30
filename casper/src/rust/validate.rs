@@ -1607,6 +1607,7 @@ impl Validate {
     pub fn main_parent_cited_by_justifications(
         b: &BlockMessage,
         root: &BlockHash,
+        genesis: &BlockHash,
         dag: &KeyValueDagRepresentation,
         max_parent_depth: i32,
     ) -> ValidBlockProcessing {
@@ -1616,7 +1617,7 @@ impl Validate {
         match Self::parent_citation(
             dag,
             root,
-            &b.header.chain_id,
+            genesis,
             main_parent,
             &b.justifications,
             max_parent_depth,

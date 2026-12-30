@@ -569,7 +569,7 @@ pub fn recovery_fault(
             highest: expected,
         }));
     }
-    let own_latest = block_depends_on(block, &block.sender, dag)?;
+    let own_latest = block_depends_on(block, &block.sender, &genesis.hash, dag)?;
     if own_latest.as_ref().map(|(hash, _)| hash)
         != (!recovered_to.is_empty()).then_some(recovered_to)
     {
@@ -1124,6 +1124,7 @@ fn line_chains(
 /// this node does not hold the blocks the proof needs.
 pub fn lie_evidence(
     block: &BlockMessage,
+    genesis: &BlockHash,
     dag: &KeyValueDagRepresentation,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
 ) -> Result<Option<LyingCommitmentEvidence>, CasperError> {
@@ -1133,7 +1134,7 @@ pub fn lie_evidence(
         return Ok(None);
     };
     let previous_hash = link.previous.justification.latest_block_hash.clone();
-    let previous = if previous_hash == block.header.chain_id {
+    let previous = if previous_hash == *genesis {
         None
     } else {
         match block_store.get(&previous_hash)? {
@@ -1271,13 +1272,14 @@ fn depended_on(
 fn block_depends_on(
     block: &BlockMessage,
     validator: &[u8],
+    genesis: &BlockHash,
     dag: &KeyValueDagRepresentation,
 ) -> Result<Option<(BlockHash, i32)>, CasperError> {
     depended_on(
         &block.justifications,
         &block.header.parents_hash_list,
         validator,
-        &block.header.chain_id,
+        genesis,
         dag,
     )
 }
@@ -1290,6 +1292,7 @@ fn block_depends_on(
 /// block of a target above the sequence number it committed to.
 pub fn commitments_fault(
     block: &BlockMessage,
+    genesis: &BlockHash,
     dag: &KeyValueDagRepresentation,
     epoch_length: i32,
 ) -> Result<Option<RecoveryFault>, CasperError> {
@@ -1299,7 +1302,7 @@ pub fn commitments_fault(
         .iter()
         .filter(|statement| matches!(statement, Statement::RecoveryCommitment { .. }))
         .collect();
-    let previous = match block_depends_on(block, &block.sender, dag)? {
+    let previous = match block_depends_on(block, &block.sender, genesis, dag)? {
         Some((previous, _)) => {
             let number = dag.lookup_unsafe(&previous)?.block_number;
             dag.recovery_commitments.commitments_of(number, &previous)?
@@ -1323,7 +1326,7 @@ pub fn commitments_fault(
         else {
             continue;
         };
-        let cited = block_depends_on(block, target, dag)?.map(|(hash, _)| hash);
+        let cited = block_depends_on(block, target, genesis, dag)?.map(|(hash, _)| hash);
         if live_in(*since_epoch, epoch) && !kept_by(&statement, cited.as_ref(), dag)? {
             inherited.push(statement);
         }
@@ -1332,7 +1335,7 @@ pub fn commitments_fault(
         let Statement::RecoveryCommitment { target, .. } = statement else {
             unreachable!("only commitments are carried")
         };
-        if let Some((depended_on, _)) = block_depends_on(block, target, dag)? {
+        if let Some((depended_on, _)) = block_depends_on(block, target, genesis, dag)? {
             if kept_by(statement, Some(&depended_on), dag)? {
                 return Ok(Some(RecoveryFault::RestatesKept {
                     target: target.clone(),
@@ -1374,7 +1377,7 @@ pub fn commitments_fault(
                 epoch,
             }));
         }
-        let depended_on = block_depends_on(block, target, dag)?;
+        let depended_on = block_depends_on(block, target, genesis, dag)?;
         if !inherited.contains(statement) {
             if !block
                 .body
