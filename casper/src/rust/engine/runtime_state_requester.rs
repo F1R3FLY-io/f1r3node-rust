@@ -296,6 +296,17 @@ impl Core {
 
     /// Periodic maintenance: paths to re-request, with expired roots dropped.
     fn on_tick(&mut self) -> Vec<StatePartPath> {
+        let available: Vec<_> = self
+            .pending
+            .keys()
+            .filter(|root| self.has_root(root))
+            .cloned()
+            .collect();
+        for root in available {
+            tracing::info!(%root, "state requester: requested root is now available locally");
+            self.drop_root(&root, StateFetchResult::Imported);
+        }
+
         let expired: Vec<Blake2b256Hash> = self
             .pending
             .iter()
@@ -432,6 +443,8 @@ pub fn spawn<T: TransportLayer + Send + Sync + 'static>(
 
 #[cfg(test)]
 mod tests {
+    include!("runtime_state_requester_local_root_tests.rs");
+
     use std::sync::Mutex;
 
     use rspace_plus_plus::rspace::shared::trie_importer::TrieImporter;
