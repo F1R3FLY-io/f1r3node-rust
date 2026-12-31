@@ -1914,6 +1914,19 @@ tasks:
       - "Tests cover mode expiry, re-entry, failed requests, actual block classification, and recovery timing after exempt blocks."
       - "Source-bound evidence covers heartbeat_proposer.rs and the proposer.rs nonempty-request enforcement. No historical discharge is reused for H1."
       - "Required verification and maintainer acceptance complete before this task is marked complete."
+  - id: TASK-021-29
+    title: "Reduce temporary allocations when the reducer collects terms"
+    status: in_progress
+    claimed_by: semyon-dev
+    claimed_at: 2026-12-31T11:38:00Z
+    branch: perf/1560-reducer-terms
+    pr_base_branch: dev
+    notes:
+      - "Issue #1560 covers term collection during play and replay. Issue #24 tracks overall throughput."
+    acceptance:
+      - "The reducer tests preserve term order, expression filtering and the effective term count at the split boundaries."
+      - "A release comparison on identical inputs shows fewer allocations or less time for term collection."
+      - "Cost accounting and replay tests pass."
 ---
 ```
 
