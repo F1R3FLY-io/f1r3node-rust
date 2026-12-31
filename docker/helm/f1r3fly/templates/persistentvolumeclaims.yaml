@@ -17,4 +17,21 @@ spec:
     requests:
       storage: 100Mi
 ---
+{{- if lt (int64 $index) $deployableReplicas }}
+{{/* The validator's signing record: a volume of its own, so losing or replacing the data claim leaves it */}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "f1r3fly.fullname" $ }}-signing-claim-{{ $index }}
+  labels:
+    {{- include "f1r3fly.labels" $ | nindent 4 }}
+spec:
+  storageClassName: {{ $.Values.persistence.storageClassName }}
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Mi
+---
+{{- end }}
 {{- end }}

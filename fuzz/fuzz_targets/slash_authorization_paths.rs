@@ -28,7 +28,7 @@ use casper::rust::slashing_authorization::{
 use casper::rust::util::proto_util;
 use libfuzzer_sys::fuzz_target;
 use models::rust::block_hash::BlockHash;
-use models::rust::casper::protocol::casper_message::BlockMessage;
+use models::rust::casper::protocol::casper_message::{BlockMessage, SlashEvidence};
 use models::rust::validator::Validator;
 use num_bigint::BigInt;
 use prost::bytes::Bytes;
@@ -135,7 +135,11 @@ fn slash(
         && !input.tamper
         && first_hash < second_hash
         && bonded(bonds, &offender);
-    (support::slash_deploy(evidence, &issuer), accepted, offender)
+    (
+        support::slash_deploy(SlashEvidence::Equivocation(evidence), &issuer),
+        accepted,
+        offender,
+    )
 }
 
 fuzz_target!(|input: Input| {
@@ -202,7 +206,10 @@ fuzz_target!(|input: Input| {
         .into_iter()
         .map(|(offender, (invalid, sibling))| AuthorizedSlashCandidate {
             offender,
-            evidence: support::evidence(&blocks[&invalid], &blocks[&sibling]),
+            evidence: SlashEvidence::Equivocation(support::evidence(
+                &blocks[&invalid],
+                &blocks[&sibling],
+            )),
         })
         .collect::<Vec<_>>();
     assert_eq!(

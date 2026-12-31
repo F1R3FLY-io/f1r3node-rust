@@ -38,6 +38,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
+use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::signatures::secp256k1::Secp256k1;
@@ -105,8 +106,10 @@ pub struct Validate;
 /// Whether a block's justifications cite one of its parents. A parent is cited
 /// when it is the block the block justifies for its sender, or, for a sender
 /// the block does not justify, when its sender's chain leads back to the block
-/// one of its justified blocks cites for that sender. A placeholder for a
-/// sender that never proposed cites nothing.
+/// one of its justified blocks cites for that sender. A justified block that
+/// names no block of the sender was made before it saw one, as when a
+/// validator's first block ends its term: it cites a parent at most
+/// `max_parent_depth` below it, inside the margin block-store GC keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ParentCitation {
     Cited,
@@ -176,17 +179,39 @@ impl Validate {
         )
     }
 
-    pub fn approved_block(approved_block: &ApprovedBlock) -> bool {
-        if matches!(
-            Self::block_hash(&approved_block.candidate.block),
-            Either::Left(_)
-        ) {
-            tracing::warn!(
-                "Received invalid ApprovedBlock message: the candidate block does not match its block hash."
-            );
-            return false;
+    /// Whether `approved_block` is proven on its chain: genesis by the
+    /// ceremony's signatures, a later block by its anchor proof against
+    /// `against`: the committee followed from the pinned genesis, with the
+    /// shard's epoch length and fault-tolerance threshold.
+    pub fn approved_block(
+        approved_block: &ApprovedBlock,
+        against: Option<(
+            &crate::rust::committee_handoff::CommitteeChain,
+            i32,
+            crate::rust::safety::clique_oracle::FtThreshold,
+        )>,
+    ) -> Result<(), String> {
+        let block = &approved_block.candidate.block;
+        if matches!(Self::block_hash(block), Either::Left(_)) {
+            return Err("its block does not match its hash".to_string());
         }
+        if block.header.parents_hash_list.is_empty() {
+            return if Self::ceremony_signatures(approved_block) {
+                Ok(())
+            } else {
+                Err("it does not carry enough valid ceremony signatures".to_string())
+            };
+        }
+        let proof = approved_block
+            .anchor_proof
+            .as_ref()
+            .ok_or("it carries no anchor proof")?;
+        let (chain, epoch_length, threshold) =
+            against.ok_or("its handoff records were not followed")?;
+        crate::rust::committee_handoff::verify_anchor(block, proof, chain, epoch_length, threshold)
+    }
 
+    fn ceremony_signatures(approved_block: &ApprovedBlock) -> bool {
         let candidate_bytes_digest =
             Blake2b256::hash(approved_block.clone().candidate.to_proto().encode_to_vec());
         let required_signatures = approved_block.candidate.required_sigs;
@@ -208,22 +233,10 @@ impl Validate {
             })
             .collect();
 
-        let log_msg = match signatures.is_empty() {
-            true => "ApprovedBlock is self-signed by ceremony master.".to_string(),
-            false => {
-                let sigs_str = signatures
-                    .iter()
-                    .map(|pk| {
-                        let hex_str = hex::encode(pk);
-                        format!("<{}...>", &hex_str[..10])
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("ApprovedBlock is signed by: {}", sigs_str)
-            }
-        };
-
-        tracing::info!("{}", log_msg);
+        tracing::info!(
+            "{}",
+            Self::approved_block_signers(approved_block, &signatures)
+        );
         let enough_sigs = signatures.len() >= required_signatures as usize;
 
         if !enough_sigs {
@@ -233,6 +246,22 @@ impl Validate {
         }
 
         enough_sigs
+    }
+
+    fn approved_block_signers(approved_block: &ApprovedBlock, signers: &HashSet<Bytes>) -> String {
+        if signers.is_empty() {
+            return format!(
+                "ApprovedBlock {} at height {} carries no signatures.",
+                PrettyPrinter::build_string_bytes(&approved_block.candidate.block.block_hash),
+                approved_block.candidate.block.body.state.block_number
+            );
+        }
+        let signers = signers
+            .iter()
+            .map(|pk| format!("<{}...>", &hex::encode(pk)[..10]))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("ApprovedBlock is signed by: {}", signers)
     }
 
     pub fn block_signature(b: &BlockMessage) -> bool {
@@ -1458,8 +1487,10 @@ impl Validate {
     pub(crate) fn parent_citation(
         dag: &KeyValueDagRepresentation,
         root: &BlockHash,
+        genesis: &BlockHash,
         parent: &BlockHash,
         justifications: &[Justification],
+        max_parent_depth: i32,
     ) -> Result<ParentCitation, KvStoreError> {
         if parent == root {
             return Ok(ParentCitation::Cited);
@@ -1493,22 +1524,30 @@ impl Validate {
         }
 
         let mut unknown = None;
-        for justification in justifications {
+        for justification in justifications
+            .iter()
+            .filter(|justification| justification.latest_block_hash != *genesis)
+        {
             let Some(justified) = dag.lookup(&justification.latest_block_hash)? else {
                 unknown.get_or_insert(justification.latest_block_hash.clone());
                 continue;
             };
-            for inner in justified
+            let cited = justified
                 .justifications
                 .iter()
-                .filter(|inner| inner.validator == *sender)
-            {
-                match Self::sender_chain_reaches(dag, &parent_meta, &inner.latest_block_hash)? {
-                    Ok(true) => return Ok(ParentCitation::Cited),
-                    Ok(false) => {}
-                    Err(missing) => {
-                        unknown.get_or_insert(missing);
-                    }
+                .find(|inner| inner.validator == *sender && inner.latest_block_hash != *genesis);
+            let reaches = match cited {
+                Some(cited) => {
+                    Self::sender_chain_reaches(dag, &parent_meta, &cited.latest_block_hash)?
+                }
+                None => Ok(justified.block_number - parent_meta.block_number
+                    <= i64::from(max_parent_depth)),
+            };
+            match reaches {
+                Ok(true) => return Ok(ParentCitation::Cited),
+                Ok(false) => {}
+                Err(missing) => {
+                    unknown.get_or_insert(missing);
                 }
             }
         }
@@ -1568,12 +1607,21 @@ impl Validate {
     pub fn main_parent_cited_by_justifications(
         b: &BlockMessage,
         root: &BlockHash,
+        genesis: &BlockHash,
         dag: &KeyValueDagRepresentation,
+        max_parent_depth: i32,
     ) -> ValidBlockProcessing {
         let Some(main_parent) = b.header.parents_hash_list.first() else {
             return Either::Right(ValidBlock::Valid);
         };
-        match Self::parent_citation(dag, root, main_parent, &b.justifications) {
+        match Self::parent_citation(
+            dag,
+            root,
+            genesis,
+            main_parent,
+            &b.justifications,
+            max_parent_depth,
+        ) {
             Ok(ParentCitation::Cited) => Either::Right(ValidBlock::Valid),
             Ok(ParentCitation::Uncited(reason)) => {
                 tracing::warn!("{}", Self::ignore(b, &reason));
@@ -1815,7 +1863,7 @@ impl Validate {
                     && matches!(
                         &b.body.system_deploys[0],
                         ProcessedSystemDeploy::Succeeded {
-                            system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+                            system_deploy: SystemDeployData::CloseBlockSystemDeployData { .. },
                             ..
                         }
                     );
@@ -2025,9 +2073,11 @@ impl Validate {
     ///
     /// Compares the justifications `b`'s own previous block cites for other
     /// validators against those `b` cites, and rejects any that move back to a
-    /// lower sequence number. Both blocks are signed and `b` cites the
-    /// previous one, so every node holding `b` reaches the same verdict. The
-    /// sender's own entry is not compared: the equivocation check judges it.
+    /// lower sequence number on one recovery line, or from a validator's
+    /// recovery back to the stale line it left. Both blocks are signed and `b`
+    /// cites the previous one, so every node holding `b` reaches the same
+    /// verdict. The sender's own entry is not compared: the equivocation check
+    /// judges it.
     /// A missing previous block or witness returns `Undecidable` with its hash.
     pub fn justification_regressions(
         b: &BlockMessage,
@@ -2101,7 +2151,27 @@ impl Validate {
                         }
                     };
 
-                    if new_justification.sequence_number < cur_justification.sequence_number {
+                    let regresses = if new_justification.sender == cur_justification.sender {
+                        match s.dag().recovered_side(
+                            ChainEnd::held(&new_justification),
+                            ChainEnd::held(&cur_justification),
+                        ) {
+                            Ok(Some(Side::First)) => false,
+                            Ok(Some(Side::Second)) => true,
+                            Ok(None) => {
+                                new_justification.sequence_number
+                                    < cur_justification.sequence_number
+                            }
+                            Err(e) => {
+                                return Either::Left(BlockError::from_validation_error(
+                                    CasperError::from(e),
+                                ))
+                            }
+                        }
+                    } else {
+                        new_justification.sequence_number < cur_justification.sequence_number
+                    };
+                    if regresses {
                         log_warn(cur_justification_hash, new_justification_hash, sender);
                         return Either::Left(BlockError::Invalid(
                             InvalidBlock::JustificationRegression,
@@ -2115,69 +2185,37 @@ impl Validate {
         }
     }
 
-    pub async fn bonds_cache_from_floor(
+    /// What a block packages from its finalized floor: the floor and frontier
+    /// it commits, and its bonds, the floor committee. `floor_ctx` is the
+    /// derivation from the block's own parents and justifications, absent
+    /// only for genesis.
+    pub async fn floor_packaging(
         b: &BlockMessage,
-        block_store: &KeyValueBlockStore,
-        snapshot: &dyn BlockValidationContext,
         runtime_manager: &RuntimeManager,
         floor_ctx: Option<&crate::rust::finality::floor_context::FloorContext>,
     ) -> ValidBlockProcessing {
-        let parent_hashes = b.header.parents_hash_list.clone();
-        if parent_hashes.is_empty() {
-            return Self::bonds_cache(b, runtime_manager).await;
-        }
-
-        let floor_state = match floor_ctx {
-            Some(ctx) => ctx.floor_state.clone(),
-            None => {
-                let latest_messages: BTreeMap<Validator, BlockHash> = b
-                    .justifications
-                    .iter()
-                    .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
-                    .collect();
-                let floor = match crate::rust::finality::floor::finalized_floor(
-                    snapshot.dag(),
-                    block_store,
-                    &parent_hashes,
-                    &latest_messages,
-                    crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                        snapshot.shard_conf().fault_tolerance_threshold_ppm,
-                    ),
-                )
-                .await
-                {
-                    Ok(floor) => floor,
-                    Err(ex) => {
-                        tracing::warn!("Failed to derive finalized floor for bonds cache: {}", ex);
-                        return Either::Left(BlockError::from_validation_error(ex));
-                    }
-                };
-                let floor_block = match block_store.get(&floor.hash) {
-                    Ok(Some(block)) => block,
-                    Ok(None) => {
-                        let err = CasperError::RuntimeError(format!(
-                            "finalized-floor block {} not in block store for bonds cache",
-                            PrettyPrinter::build_string_bytes(&floor.hash)
-                        ));
-                        tracing::warn!("{}", err);
-                        return Either::Left(BlockError::from_validation_error(err));
-                    }
-                    Err(ex) => {
-                        tracing::warn!(
-                            "Failed to read finalized-floor block for bonds cache: {}",
-                            ex
-                        );
-                        return Either::Left(BlockError::from_validation_error(ex.into()));
-                    }
-                };
-                proto_util::post_state_hash(&floor_block)
+        let Some(ctx) = floor_ctx else {
+            if b.body.state.floor.is_some() {
+                return Either::Left(BlockError::Invalid(InvalidBlock::InvalidFloor));
             }
+            return Self::bonds_cache(b, runtime_manager).await;
         };
+        if b.body.state.floor.as_ref() != Some(&ctx.committed()) {
+            tracing::warn!(
+                "{}",
+                Self::ignore(
+                    b,
+                    "the floor it commits is not the one its parents and justifications derive."
+                )
+            );
+            return Either::Left(BlockError::Invalid(InvalidBlock::InvalidFloor));
+        }
 
         // Same shared helper the proposer uses to package `block.bonds`, called on
         // the same floor state ⇒ the recomputed committee is identical by
         // construction (PLAY≡REPLAY); a mismatching block-bonds set is rejected.
-        match crate::rust::finality::floor::floor_committee(runtime_manager, &floor_state).await {
+        match crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state).await
+        {
             Ok(committee) => {
                 let bonds_set: HashSet<_> = proto_util::bonds(b)
                     .iter()
@@ -2211,7 +2249,7 @@ impl Validate {
         let bonds = proto_util::bonds(b);
         let tuplespace_hash = proto_util::post_state_hash(b);
 
-        match runtime_manager.compute_bonds(&tuplespace_hash).await {
+        match runtime_manager.current_committee(&tuplespace_hash).await {
             Ok(computed_bonds) => {
                 let bonds_set: HashSet<_> = bonds
                     .iter()
@@ -2327,25 +2365,56 @@ mod previous_hash_rule_tests {
                 required_sigs: 0,
             },
             sigs: vec![],
-            floor_seed: None,
+            anchor_proof: None,
         }
+    }
+
+    fn checked(block: &BlockMessage) -> Result<(), String> {
+        Validate::approved_block(&approved(block.clone()), None)
     }
 
     #[test]
     fn blocks_hashed_by_the_previous_rule_are_refused() {
         let mut block = get_random_block_default();
+        block.header.parents_hash_list = Vec::new();
         block.block_hash = previous_rule_hash(&block);
 
         assert!(matches!(
             Validate::block_hash(&block),
             Either::Left(BlockError::Invalid(InvalidBlock::InvalidBlockHash))
         ));
-        assert!(!Validate::approved_block(&approved(block.clone())));
+        assert!(checked(&block).is_err());
         assert!(ensure_compatible_approved_block(&approved(block.clone())).is_err());
 
         block.block_hash = proto_util::hash_block(&block);
-        assert!(Validate::approved_block(&approved(block.clone())));
+        assert_eq!(checked(&block), Ok(()));
         assert!(ensure_compatible_approved_block(&approved(block)).is_ok());
+    }
+
+    #[test]
+    fn an_approved_block_after_genesis_without_an_anchor_proof_is_refused() {
+        let mut block = get_random_block_default();
+        block.header.parents_hash_list = vec![vec![1; 32].into()];
+        block.block_hash = proto_util::hash_block(&block);
+
+        assert_eq!(
+            checked(&block),
+            Err("it carries no anchor proof".to_string())
+        );
+    }
+
+    #[test]
+    fn an_approved_block_without_signatures_is_described_as_unsigned() {
+        let mut block = get_random_block_default();
+        block.body.state.block_number = 42;
+
+        assert_eq!(
+            Validate::approved_block_signers(&approved(block.clone()), &HashSet::new()),
+            format!(
+                "ApprovedBlock {} at height 42 carries no signatures.",
+                PrettyPrinter::build_string_bytes(&block.block_hash)
+            )
+        );
     }
 }
 
@@ -2438,7 +2507,8 @@ mod parent_citation_tests {
         a3: BlockMessage,
         b1: BlockMessage,
         c1: BlockMessage,
-        d1: BlockMessage,
+        c2: BlockMessage,
+        d2: BlockMessage,
     }
 
     async fn fixture() -> Fixture {
@@ -2469,11 +2539,12 @@ mod parent_citation_tests {
         let a3 = block(&a, 3, 3, &a2, vec![cite(&a, &a2)]);
         let b1 = block(&b, 1, 3, &a2, vec![cite(&a, &a2)]);
         let c1 = block(&c, 1, 1, &genesis, Vec::new());
-        let d1 = block(&d, 1, 1, &genesis, vec![cite(&a, &genesis)]);
+        let c2 = block(&c, 2, 9, &c1, vec![cite(&c, &c1)]);
+        let d2 = block(&d, 1, 9, &genesis, vec![cite(&a, &genesis)]);
         storage
             .insert(&genesis, InsertMode::Approved)
             .expect("insert genesis");
-        for held in [&a1, &a2, &a3, &b1, &c1, &d1] {
+        for held in [&a1, &a2, &a3, &b1, &c1, &c2, &d2] {
             storage.insert(held, InsertMode::Normal).expect("insert");
         }
         storage
@@ -2494,7 +2565,8 @@ mod parent_citation_tests {
             a3,
             b1,
             c1,
-            d1,
+            c2,
+            d2,
         }
     }
 
@@ -2503,8 +2575,25 @@ mod parent_citation_tests {
         parent: &BlockHash,
         justifications: &[Justification],
     ) -> ParentCitation {
-        Validate::parent_citation(&f.dag, &f.genesis.block_hash, parent, justifications)
-            .expect("metadata reads")
+        citation_within(f, parent, justifications, 0)
+    }
+
+    fn citation_within(
+        f: &Fixture,
+        parent: &BlockHash,
+        justifications: &[Justification],
+        max_parent_depth: i32,
+    ) -> ParentCitation {
+        let genesis = &f.genesis.block_hash;
+        Validate::parent_citation(
+            &f.dag,
+            genesis,
+            genesis,
+            parent,
+            justifications,
+            max_parent_depth,
+        )
+        .expect("metadata reads")
     }
 
     #[tokio::test]
@@ -2542,11 +2631,15 @@ mod parent_citation_tests {
     }
 
     #[tokio::test]
-    async fn a_parent_whose_sender_nothing_cites_is_uncited() {
+    async fn a_parent_whose_sender_nothing_cites_is_cited_only_within_the_parent_depth() {
         let f = fixture().await;
-        let justifications = [cite(&f.c, &f.c1)];
+        let justifications = [cite(&f.c, &f.c2)];
+        assert_eq!(
+            citation_within(&f, &f.a2.block_hash, &justifications, 7),
+            ParentCitation::Cited
+        );
         assert!(matches!(
-            citation(&f, &f.a2.block_hash, &justifications),
+            citation_within(&f, &f.a2.block_hash, &justifications, 6),
             ParentCitation::Uncited(_)
         ));
     }
@@ -2562,11 +2655,24 @@ mod parent_citation_tests {
     }
 
     #[tokio::test]
-    async fn a_parent_whose_sender_a_justified_block_holds_as_never_having_proposed_is_uncited() {
+    async fn a_first_block_is_cited_by_a_justified_block_made_before_it_within_the_parent_depth() {
         let f = fixture().await;
-        let justifications = [cite(&f.d, &f.d1)];
+        let justifications = [cite(&f.d, &f.d2)];
+        assert_eq!(
+            citation_within(&f, &f.a1.block_hash, &justifications, 8),
+            ParentCitation::Cited
+        );
         assert!(matches!(
-            citation(&f, &f.a1.block_hash, &justifications),
+            citation_within(&f, &f.a1.block_hash, &justifications, 7),
+            ParentCitation::Uncited(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_validator_justified_as_never_having_proposed_cites_no_parent() {
+        let f = fixture().await;
+        assert!(matches!(
+            citation_within(&f, &f.a1.block_hash, &[cite(&f.d, &f.genesis)], i32::MAX),
             ParentCitation::Uncited(_)
         ));
     }

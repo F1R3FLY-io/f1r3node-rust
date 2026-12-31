@@ -116,6 +116,7 @@ impl GenesisCeremonyMasterSpec {
                         ingest,
                         casper_shard_conf,
                         validator_id,
+                        None,
                         true,
                         casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
                     )
@@ -275,6 +276,7 @@ async fn waiting_for_approved_block_loop_keeps_a_flat_stack() {
                             ingest,
                             casper_shard_conf,
                             validator_id,
+                            None,
                             true,
                             casper::rust::heartbeat_signal::new_heartbeat_signal_ref(),
                         ),

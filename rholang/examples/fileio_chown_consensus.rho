@@ -35,22 +35,22 @@ in {
   for(@(_, fs) <- fsCh) {
     // Open the operator-configured consensus-cap File.  Empty options
     // map means "use the bundle's provisioned mode" (here, "r").
-    for(@openReply <- @fs!?("openFile", "consensus-cap", {})) {
-      match openReply {
-        [true, fileCap] => {
-          // Attempt chown.  Owner "alice", group "users" — arbitrary
-          // strings, since the call short-circuits before reaching
-          // the host filesystem.
-          for(@chownReply <- @fileCap!?("chown", "alice", "users")) {
-            stdout!(("chown reply", chownReply))
-            // Expected shape:
-            //   [false, "FSERR_UNSUPPORTED", "chown requires a write-capable mode"]
-          }
-        }
-        _ => {
-          stdout!(("openFile failed", openReply))
-        }
+    try @[fileCap] <- @fs!?("openFile", "consensus-cap", {}) {
+      // Attempt chown.  Owner "alice", group "users" — arbitrary
+      // strings, since the call short-circuits before reaching
+      // the host filesystem.  The whole point of this example is
+      // the catch branch firing with FSERR_UNSUPPORTED.
+      try <- @fileCap!?("chown", "alice", "users") {
+        stdout!(("chown unexpectedly succeeded"))
       }
+      catch @[code, msg] {
+        stdout!(("chown reply", [false, code, msg]))
+        // Expected shape:
+        //   [false, "FSERR_UNSUPPORTED", "chown requires a write-capable mode"]
+      }
+    }
+    catch @[code, msg] {
+      stdout!(("openFile failed", code, msg))
     }
   }
 }

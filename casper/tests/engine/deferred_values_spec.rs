@@ -228,7 +228,7 @@ async fn tuple_space_sync(
             required_sigs: 0,
         },
         sigs: Vec::new(),
-        floor_seed: None,
+        anchor_proof: None,
     };
     let (importer, _) = importer_and_has_root(store);
     let (items_tx, items_rx) = mpsc::channel(64);
