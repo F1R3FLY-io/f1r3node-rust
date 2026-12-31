@@ -419,7 +419,9 @@ The finalizer operates under time budgets to avoid blocking the proposer. Cooper
 ### Fault Tolerance Values
 
 The clique oracle computes a normalized fault tolerance (FT) for a given view.
-When more than half the stake agrees, the formula is `(2 × clique weight − total stake) / total stake`.
+If validators with at most half the total stake agree, the oracle returns `-1.0`.
+Otherwise, it computes `(2 × maximum clique weight − total stake) / total stake`.
+The maximum clique can hold less than half the stake even when a majority agrees.
 The table shows values before the API applies its correction.
 
 | Maximum clique's share of stake | Normalized FT |
@@ -428,7 +430,7 @@ The table shows values before the API applies its correction.
 | 5/6 | 2/3 |
 | 3/4 | 0.5 |
 | 2/3 | 1/3 |
-| No majority agreement | -1.0 |
+| 5/12 | -1/6 |
 
 ### FT Caching
 
