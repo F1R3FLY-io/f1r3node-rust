@@ -108,6 +108,38 @@ async fn maps_with_different_values_are_different_elements_and_keys() {
     .await;
 }
 
+// Two zippers at different positions of one path map are two elements or two
+// keys.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn zippers_at_different_positions_are_different_elements_and_keys() {
+    let at =
+        |position: &str| format!(r#"{{|["a", "b"], ["c", "d"]|}}.readZipperAt(["{position}"])"#);
+    let [a, c] = [at("a"), at("c")];
+    let cases = [
+        ("setAdd", format!("Set({a}).add({c}).size() == 2")),
+        ("setDelete", format!("Set({a}).delete({c}) == Set({a})")),
+        (
+            "setUnion",
+            format!("Set({a}).union(Set({c})) == Set({c}, {a})"),
+        ),
+        (
+            "setDiff",
+            format!("Set({a}, {c}).diff(Set({c})) == Set({a})"),
+        ),
+        (
+            "setOrder",
+            format!("Set({a}, {c}).toList() == Set({c}, {a}).toList()"),
+        ),
+        ("mapSet", format!("{{{a}: 1}}.set({c}, 2).size() == 2")),
+        ("mapDelete", format!("{{{a}: 1}}.delete({c}).size() == 1")),
+        (
+            "mapUnion",
+            format!("{{{a}: 1}}.union({{{c}: 2}}).get({a}) == 1"),
+        ),
+    ];
+    assert_all_true(&cases.each_ref().map(|(name, case)| (*name, case.as_str()))).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn lookups_find_keys_whatever_their_written_order() {
     assert_all_true(&[

@@ -1,8 +1,10 @@
 use std::collections::HashSet;
 
 use models::create_bit_vector;
+use models::rhoapi::expr::ExprInstance;
 use models::rhoapi::g_unforgeable::UnfInstance;
-use models::rhoapi::{ESet, GPrivate, GUnforgeable, Par};
+use models::rhoapi::{EPathMap, ESet, EZipper, Expr, GPrivate, GUnforgeable, Par};
+use models::rust::par_map_type_mapper::ParMapTypeMapper;
 use models::rust::par_set_type_mapper::ParSetTypeMapper;
 use models::rust::rholang::sorter::par_sort_matcher::ParSortMatcher;
 use models::rust::rholang::sorter::sortable::Sortable;
@@ -312,9 +314,30 @@ fn map_of(value: Par) -> Par {
     new_emap_par(kvs, Vec::new(), false, None, Vec::new(), false)
 }
 
+/// A zipper over `{|["a"], ["c"], ["long"]|}` at `["at"]`
+fn zipper(at: &str, is_write_zipper: bool) -> Par {
+    let path = |segment: &str| {
+        let ps = vec![new_gstring_par(segment.to_string(), Vec::new(), false)];
+        new_elist_par(ps, Vec::new(), false, None, Vec::new(), false)
+    };
+    Par::default().with_exprs(vec![Expr {
+        expr_instance: Some(ExprInstance::EZipperBody(EZipper {
+            pathmap: Some(EPathMap {
+                ps: ["a", "c", "long"].map(path).to_vec(),
+                ..Default::default()
+            }),
+            current_path: vec![at.as_bytes().to_vec()],
+            is_write_zipper,
+            ..Default::default()
+        })),
+    }])
+}
+
 /// Values that differ only in a value of a map: in the map itself, in a map in
-/// that map, in a map in a list, and in a map in a set in a map.
-fn pars_with_different_map_values() -> Vec<[Par; 3]> {
+/// that map, in a map in a list, and in a map in a set in a map. Then zippers
+/// that differ only in their position, in the flag for writing, or in both, and
+/// lists of such zippers.
+fn pars_that_are_nearly_equal() -> Vec<[Par; 3]> {
     let number = |value| new_gint_par(value, Vec::new(), false);
     let list = |p| new_elist_par(vec![p], Vec::new(), false, None, Vec::new(), false);
     let set = |p| new_eset_par(vec![p], Vec::new(), false, None, Vec::new(), false);
@@ -323,12 +346,15 @@ fn pars_with_different_map_values() -> Vec<[Par; 3]> {
         [1, 2, 3].map(|n| map_of(map_of(number(n)))),
         [1, 2, 3].map(|n| list(map_of(number(n)))),
         [1, 2, 3].map(|n| map_of(set(map_of(number(n))))),
+        [("a", false), ("c", false), ("long", false)].map(|(at, write)| zipper(at, write)),
+        [("a", true), ("a", false), ("c", true)].map(|(at, write)| zipper(at, write)),
+        [("a", true), ("a", false), ("c", true)].map(|(at, write)| list(zipper(at, write))),
     ]
 }
 
 #[test]
-fn set_operations_tell_maps_with_different_values_apart() {
-    for [a, b, c] in pars_with_different_map_values() {
+fn set_operations_tell_nearly_equal_elements_apart() {
+    for [a, b, c] in pars_that_are_nearly_equal() {
         let canonical = |ps: Vec<Par>| SortedParHashSet::create_from_vec(ps).sorted_pars;
         let set = canonical(vec![a.clone(), b.clone()]);
 
@@ -352,8 +378,8 @@ fn set_operations_tell_maps_with_different_values_apart() {
 // Each set of the standard library has its own random hash seed, so each round
 // sorts the elements from another order.
 #[test]
-fn a_set_of_maps_has_one_order_for_every_hash_seed() {
-    for pars in pars_with_different_map_values() {
+fn a_set_of_nearly_equal_elements_has_one_order_for_every_hash_seed() {
+    for pars in pars_that_are_nearly_equal() {
         let first = SortedParHashSet::create_from_vec(pars.to_vec());
         for round in 0..200 {
             let mut pars = pars.to_vec();
@@ -363,4 +389,58 @@ fn a_set_of_maps_has_one_order_for_every_hash_seed() {
             assert_eq!(serialize_eset(&first), serialize_eset(&next));
         }
     }
+}
+
+// The sorter of a set and the constructor of a set give the same order, and
+// parallel terms have one order, however they are written.
+#[test]
+fn nearly_equal_terms_have_one_order_everywhere() {
+    for pars in pars_that_are_nearly_equal() {
+        let set = |ps| new_eset_par(ps, Vec::new(), false, None, Vec::new(), false);
+        let canonical = set(SortedParHashSet::create_from_vec(pars.to_vec()).sorted_pars);
+        let parallel = |ps: &[Par]| {
+            let exprs = ps.iter().flat_map(|p| p.exprs.clone()).collect();
+            let sorted = ParSortMatcher::sort_match(&Par::default().with_exprs(exprs));
+            sorted.term.encode_to_vec()
+        };
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [
+            2, 1, 0,
+        ]] {
+            let pars = order.map(|index: usize| pars[index].clone());
+            let sorted = ParSortMatcher::sort_match(&set(pars.to_vec())).term;
+            assert_eq!(sorted, canonical, "{order:?}");
+            assert_eq!(parallel(&pars), parallel(&canonical_elements(&canonical)));
+        }
+    }
+}
+
+fn canonical_elements(set: &Par) -> Vec<Par> {
+    match &set.exprs[0].expr_instance {
+        Some(ExprInstance::ESetBody(set)) => set.ps.clone(),
+        other => panic!("not a set: {other:?}"),
+    }
+}
+
+#[test]
+fn map_operations_tell_zippers_as_keys_apart() {
+    let entry = |at: &str, n: i64| (zipper(at, false), new_gint_par(n, Vec::new(), false));
+    let kvs = |entries: &[(Par, Par)]| ParMapTypeMapper::sorted_kvs(entries.to_vec());
+    let [a, c, long] = [entry("a", 1), entry("c", 2), entry("long", 3)];
+    let all = kvs(&[a.clone(), c.clone(), long.clone()]);
+
+    let mut map = kvs(&[long.clone(), a.clone()]);
+    ParMapTypeMapper::insert(&mut map, &c.0, &c.1);
+    assert_eq!(map, all);
+    ParMapTypeMapper::remove(&mut map, &a.0);
+    assert_eq!(map, kvs(&[c.clone(), long.clone()]));
+    ParMapTypeMapper::remove(&mut map, &a.0);
+    assert_eq!(map, kvs(&[c.clone(), long.clone()]));
+
+    let [left, right] = [kvs(&[a.clone(), c.clone()]), kvs(&[c.clone(), long])];
+    assert_eq!(ParMapTypeMapper::union(left.clone(), right.clone()), all);
+    assert_eq!(ParMapTypeMapper::diff(left, &right), kvs(&[a]));
+
+    // The sorter keeps the order that the constructor gives.
+    let map = new_emap_par(all, Vec::new(), false, None, Vec::new(), false);
+    assert_eq!(ParSortMatcher::sort_match(&map).term, map);
 }

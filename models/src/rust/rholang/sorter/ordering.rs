@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use prost::Message;
 
 use super::par_sort_matcher::ParSortMatcher;
-use super::score_tree::{compare_score_trees, ScoreAtom, ScoredTerm, Tree};
+use super::score_tree::{compare_score_trees, EmittedBytes, ScoredTerm};
 use super::sortable::Sortable;
 use crate::rhoapi::Par;
 use crate::rust::rholang::value::{has_sorted_keys, is_sorted_value};
@@ -47,8 +47,9 @@ impl Ordering {
 
     // When two raw keys canonicalize to the same form their scores tie, and a
     // stable sort would preserve the (nondeterministic) HashMap iteration order.
-    // Break ties by the protobuf-encoded raw-key bytes so the output is a pure
-    // function of the input. See the SortedParMap determinism test.
+    // Different sorted keys of the same score are ordered as in
+    // `ScoredTerm::sort_vec`. Then break ties by the protobuf-encoded raw-key
+    // bytes so the output is a pure function of the input. See the SortedParMap determinism test.
     pub fn sort_map(ps: &HashMap<Par, Par>) -> Vec<(Par, Par)> {
         let mut rows: Vec<(&Par, ScoredTerm<(Par, Par)>)> = ps
             .iter()
@@ -57,25 +58,26 @@ impl Ordering {
 
         rows.sort_by(|(a_raw, a), (b_raw, b)| {
             compare_score_trees(&a.score, &b.score)
+                .then_with(|| a.term.0.emitted_bytes().cmp(&b.term.0.emitted_bytes()))
                 .then_with(|| a_raw.encode_to_vec().cmp(&b_raw.encode_to_vec()))
         });
 
         rows.into_iter().map(|(_, st)| st.term).collect()
     }
 
-    /// Merges two sequences sorted by `score` into one. Where both hold an
-    /// item of the same score, the item from `right` is kept.
+    /// Merges two sequences in sorted order of their `key` into one. Where both
+    /// hold an item with the same key, the item from `right` is kept.
     pub fn union_sorted<T>(
         left: Vec<T>,
         right: Vec<T>,
-        score: impl Fn(&T) -> Tree<ScoreAtom>,
+        key: impl Fn(&T) -> ScoredTerm<Par>,
     ) -> Vec<T> {
         let mut merged = Vec::with_capacity(left.len() + right.len());
-        let mut left = left.into_iter().map(|t| (score(&t), t)).peekable();
-        let mut right = right.into_iter().map(|t| (score(&t), t)).peekable();
+        let mut left = left.into_iter().map(|t| (key(&t), t)).peekable();
+        let mut right = right.into_iter().map(|t| (key(&t), t)).peekable();
         loop {
             let order = match (left.peek(), right.peek()) {
-                (Some((l, _)), Some((r, _))) => compare_score_trees(l, r),
+                (Some((l, _)), Some((r, _))) => l.compare(r),
                 (Some(_), None) => std::cmp::Ordering::Less,
                 (None, Some(_)) => std::cmp::Ordering::Greater,
                 (None, None) => return merged,
@@ -93,25 +95,20 @@ impl Ordering {
         }
     }
 
-    /// The items of `left` whose score no item of `right` has. Both are
-    /// sorted by score.
+    /// The items of `left` whose key no item of `right` has. Both are in sorted
+    /// order of their keys.
     pub fn diff_sorted<T, U>(
         left: Vec<T>,
         right: &[U],
-        score_left: impl Fn(&T) -> Tree<ScoreAtom>,
-        score_right: impl Fn(&U) -> Tree<ScoreAtom>,
+        key_left: impl Fn(&T) -> ScoredTerm<Par>,
+        key_right: impl Fn(&U) -> ScoredTerm<Par>,
     ) -> Vec<T> {
-        let mut right = right.iter().map(score_right).peekable();
+        let mut right = right.iter().map(key_right).peekable();
         left.into_iter()
             .filter(|item| {
-                let score = score_left(item);
-                while right
-                    .next_if(|r| compare_score_trees(r, &score) == std::cmp::Ordering::Less)
-                    .is_some()
-                {}
-                right
-                    .peek()
-                    .is_none_or(|r| compare_score_trees(r, &score) != std::cmp::Ordering::Equal)
+                let key = key_left(item);
+                while right.next_if(|r| r.compare(&key).is_lt()).is_some() {}
+                right.peek().is_none_or(|r| r.compare(&key).is_ne())
             })
             .collect()
     }

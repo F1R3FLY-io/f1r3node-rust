@@ -3,7 +3,7 @@
 use super::par_set::ParSet;
 use super::rholang::sorter::ordering::Ordering;
 use super::rholang::sorter::par_sort_matcher::ParSortMatcher;
-use super::rholang::sorter::score_tree::{compare_score_trees, ScoreAtom, Tree};
+use super::rholang::sorter::score_tree::ScoredTerm;
 use super::rholang::sorter::sortable::Sortable;
 use super::utils::union;
 use crate::rhoapi::{ESet, Par};
@@ -20,7 +20,7 @@ impl ParSetTypeMapper {
     /// Adds the sorted form of `elem` to the canonical elements `ps`.
     pub fn insert(ps: &mut Vec<Par>, elem: &Par) {
         let sorted = ParSortMatcher::sort_match(elem);
-        if let Err(position) = Self::search(ps, &sorted.score) {
+        if let Err(position) = Self::search(ps, &sorted) {
             ps.insert(position, sorted.term);
         }
     }
@@ -28,19 +28,24 @@ impl ParSetTypeMapper {
     /// Removes the element with the same sorted form as `elem` from the
     /// canonical elements `ps`.
     pub fn remove(ps: &mut Vec<Par>, elem: &Par) {
-        if let Ok(position) = Self::search(ps, &ParSortMatcher::sort_match(elem).score) {
+        if let Ok(position) = Self::search(ps, &ParSortMatcher::sort_match(elem)) {
             ps.remove(position);
         }
     }
 
     /// The canonical elements of both canonical sequences.
     pub fn union(ps: Vec<Par>, other: Vec<Par>) -> Vec<Par> {
-        Ordering::union_sorted(ps, other, Self::score)
+        Ordering::union_sorted(ps, other, ParSortMatcher::sort_match)
     }
 
     /// The canonical elements of `ps` that `other` does not hold.
     pub fn diff(ps: Vec<Par>, other: &[Par]) -> Vec<Par> {
-        Ordering::diff_sorted(ps, other, Self::score, Self::score)
+        Ordering::diff_sorted(
+            ps,
+            other,
+            ParSortMatcher::sort_match,
+            ParSortMatcher::sort_match,
+        )
     }
 
     /// A set of the canonical elements `ps`, with the flags they imply.
@@ -75,9 +80,7 @@ impl ParSetTypeMapper {
         }
     }
 
-    fn score(p: &Par) -> Tree<ScoreAtom> { ParSortMatcher::sort_match(p).score }
-
-    fn search(ps: &[Par], score: &Tree<ScoreAtom>) -> Result<usize, usize> {
-        ps.binary_search_by(|p| compare_score_trees(&Self::score(p), score))
+    fn search(ps: &[Par], elem: &ScoredTerm<Par>) -> Result<usize, usize> {
+        ps.binary_search_by(|p| ParSortMatcher::sort_match(p).compare(elem))
     }
 }

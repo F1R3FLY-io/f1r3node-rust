@@ -3,7 +3,7 @@
 use super::par_map::ParMap;
 use super::rholang::sorter::ordering::Ordering;
 use super::rholang::sorter::par_sort_matcher::ParSortMatcher;
-use super::rholang::sorter::score_tree::{compare_score_trees, ScoreAtom, Tree};
+use super::rholang::sorter::score_tree::ScoredTerm;
 use super::rholang::sorter::sortable::Sortable;
 use super::utils::union;
 use crate::rhoapi::{EMap, KeyValuePair, Par};
@@ -31,10 +31,10 @@ impl ParMapTypeMapper {
     /// Maps the sorted form of `key` to the sorted form of `value` in the
     /// canonical entries `kvs`, replacing any value it had.
     pub fn insert(kvs: &mut Vec<KeyValuePair>, key: &Par, value: &Par) {
-        let sorted = Ordering::sort_key_value_pair(key, value);
-        let (key, value) = sorted.term;
-        let entry = Self::zip(key, value);
-        match Self::search(kvs, &sorted.score) {
+        let key = ParSortMatcher::sort_match(key);
+        let found = Self::search(kvs, &key);
+        let entry = Self::zip(key.term, ParSortMatcher::sort_match(value).term);
+        match found {
             Ok(position) => kvs[position] = entry,
             Err(position) => kvs.insert(position, entry),
         }
@@ -43,7 +43,7 @@ impl ParMapTypeMapper {
     /// Removes the entry whose key has the same sorted form as `key` from the
     /// canonical entries `kvs`.
     pub fn remove(kvs: &mut Vec<KeyValuePair>, key: &Par) {
-        if let Ok(position) = Self::search(kvs, &ParSortMatcher::sort_match(key).score) {
+        if let Ok(position) = Self::search(kvs, &ParSortMatcher::sort_match(key)) {
             kvs.remove(position);
         }
     }
@@ -51,12 +51,12 @@ impl ParMapTypeMapper {
     /// The canonical entries of both; where both have a key, the value from
     /// `other`.
     pub fn union(kvs: Vec<KeyValuePair>, other: Vec<KeyValuePair>) -> Vec<KeyValuePair> {
-        Ordering::union_sorted(kvs, other, Self::key_score)
+        Ordering::union_sorted(kvs, other, Self::sorted_key)
     }
 
     /// The canonical entries of `kvs` whose keys `other` does not have.
     pub fn diff(kvs: Vec<KeyValuePair>, other: &[KeyValuePair]) -> Vec<KeyValuePair> {
-        Ordering::diff_sorted(kvs, other, Self::key_score, Self::key_score)
+        Ordering::diff_sorted(kvs, other, Self::sorted_key, Self::sorted_key)
     }
 
     /// A map of the canonical entries `kvs`, with the flags they imply.
@@ -107,12 +107,12 @@ impl ParMapTypeMapper {
         }
     }
 
-    fn key_score(kv: &KeyValuePair) -> Tree<ScoreAtom> {
-        ParSortMatcher::sort_match(kv.key.as_ref().expect("EMap entry has a key")).score
+    fn sorted_key(kv: &KeyValuePair) -> ScoredTerm<Par> {
+        ParSortMatcher::sort_match(kv.key.as_ref().expect("EMap entry has a key"))
     }
 
-    fn search(kvs: &[KeyValuePair], score: &Tree<ScoreAtom>) -> Result<usize, usize> {
-        kvs.binary_search_by(|kv| compare_score_trees(&Self::key_score(kv), score))
+    fn search(kvs: &[KeyValuePair], key: &ScoredTerm<Par>) -> Result<usize, usize> {
+        kvs.binary_search_by(|kv| Self::sorted_key(kv).compare(key))
     }
 
     fn unzip(kvp: KeyValuePair) -> (Par, Par) { (kvp.key.unwrap(), kvp.value.unwrap()) }

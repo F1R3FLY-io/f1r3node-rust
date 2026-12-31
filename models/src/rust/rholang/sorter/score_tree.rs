@@ -176,9 +176,78 @@ pub fn compare_score_trees(a: &Tree<ScoreAtom>, b: &Tree<ScoreAtom>) -> std::cmp
     compare_score(a, b)
 }
 
-impl<T: Clone> ScoredTerm<T> {
+/// The bytes that order two terms of the same score.
+///
+/// Different sorted terms can have the same score: the score of a zipper does
+/// not have its position, and that of a bind does not have its free count.
+/// Without a second key, such terms would keep the order in which they came,
+/// which for the elements of a set is the random order of a hash set. The
+/// encoding is a function of the term alone, and where two encodings are equal,
+/// nobody can see which term comes first.
+pub trait EmittedBytes {
+    fn emitted_bytes(&self) -> Vec<u8>;
+}
+
+macro_rules! emitted_bytes_of_messages {
+    ($($message:ty),* $(,)?) => {
+        $(
+            impl EmittedBytes for $message {
+                fn emitted_bytes(&self) -> Vec<u8> { prost::Message::encode_to_vec(self) }
+            }
+        )*
+    };
+}
+
+emitted_bytes_of_messages!(
+    String,
+    crate::rhoapi::Bundle,
+    crate::rhoapi::Connective,
+    crate::rhoapi::CostSignature,
+    crate::rhoapi::CostSignedTerm,
+    crate::rhoapi::CostStack,
+    crate::rhoapi::Expr,
+    crate::rhoapi::GUnforgeable,
+    crate::rhoapi::If,
+    crate::rhoapi::Match,
+    crate::rhoapi::New,
+    crate::rhoapi::Par,
+    crate::rhoapi::Receive,
+    crate::rhoapi::Send,
+    crate::rhoapi::UseBlock,
+);
+
+/// A bind with what the compiler knows about it, which is not a part of the
+/// term.
+impl<X> EmittedBytes for (crate::rhoapi::ReceiveBind, X) {
+    fn emitted_bytes(&self) -> Vec<u8> { prost::Message::encode_to_vec(&self.0) }
+}
+
+/// An entry of a map with the score of its value. Its key alone gives it its
+/// place.
+impl<X> EmittedBytes for (crate::rhoapi::Par, crate::rhoapi::Par, X) {
+    fn emitted_bytes(&self) -> Vec<u8> { self.0.emitted_bytes() }
+}
+
+impl<T: EmittedBytes> ScoredTerm<T> {
+    /// Sorts by score, and terms of the same score by their encoding.
     pub fn sort_vec(scored_terms: &mut Vec<ScoredTerm<T>>) {
-        scored_terms.sort_by(|s1, s2| compare_score(&s1.score, &s2.score));
+        scored_terms.sort_by(|s1, s2| {
+            compare_score(&s1.score, &s2.score)
+                .then_with(|| s1.term.emitted_bytes().cmp(&s2.term.emitted_bytes()))
+        });
+    }
+
+    /// The order of [`ScoredTerm::sort_vec`], in which equal terms are equal
+    /// even if their encodings differ in what `==` leaves out.
+    pub fn compare(&self, other: &Self) -> std::cmp::Ordering
+    where T: PartialEq {
+        compare_score(&self.score, &other.score).then_with(|| {
+            if self.term == other.term {
+                std::cmp::Ordering::Equal
+            } else {
+                self.term.emitted_bytes().cmp(&other.term.emitted_bytes())
+            }
+        })
     }
 }
 
