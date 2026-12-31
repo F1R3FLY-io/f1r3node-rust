@@ -73,6 +73,7 @@ The Cargo workspace contains 10 crates:
 |----------|-------------|
 | [Data Flows](./data-flows/) | Block lifecycle and deploy execution flows |
 | [Patterns & Conventions](./patterns/) | Concurrency, error handling, serialization, env vars |
+| [Audit: 2026-12-31 open-issue HAZOP/RCA](./audit/2026-12-31/README.md) | Open-issue triage, HAZOP, root-cause analysis, rholo comparison and P0/P1 findings |
 
 ### Consensus
 
