@@ -84,21 +84,33 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_line_stream_chunk_unsupported(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, lineStream] <- @file!?("lines")) {{
-          for(@r <- @lineStream!?("chunk", 10)) {{
-            match r {{
-              [false, "FSERR_UNSUPPORTED", _] => {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[lineStream] <- @file!?("lines") {{
+          try @[_v] <- @lineStream!?("chunk", 10) {{
+            rhoSpec!("assert", ([true, _v], "==", "[false, FSERR_UNSUPPORTED, _]"),
+              "chunk on LineStream must NOT succeed", *ackCh)
+          }}
+          catch @[code, _msg] {{
+            match code {{
+              "FSERR_UNSUPPORTED" => {{
                 rhoSpec!("assert", (true, "==", true),
                   "chunk on LineStream returns FSERR_UNSUPPORTED", *ackCh)
               }}
               _ => {{
-                rhoSpec!("assert", (r, "==", "[false, FSERR_UNSUPPORTED, _]"),
+                rhoSpec!("assert", (code, "==", "FSERR_UNSUPPORTED"),
                   "chunk on LineStream returns FSERR_UNSUPPORTED", *ackCh)
               }}
             }}
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, lineStream]"),
+            "file.lines() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -146,21 +158,33 @@ in {{
   for(@(_, fs) <- fsCh) {{
     contract noopCombine(returnCh, @acc, @_chunk) = {{ returnCh!(acc) }} |
     contract test_line_stream_foldchunks_unsupported(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, lineStream] <- @file!?("lines")) {{
-          for(@r <- @lineStream!?("foldChunks", 0, 10, *noopCombine)) {{
-            match r {{
-              [false, "FSERR_UNSUPPORTED", _] => {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[lineStream] <- @file!?("lines") {{
+          try @[_v] <- @lineStream!?("foldChunks", 0, 10, *noopCombine) {{
+            rhoSpec!("assert", ([true, _v], "==", "[false, FSERR_UNSUPPORTED, _]"),
+              "foldChunks on LineStream must NOT succeed", *ackCh)
+          }}
+          catch @[code, _msg] {{
+            match code {{
+              "FSERR_UNSUPPORTED" => {{
                 rhoSpec!("assert", (true, "==", true),
                   "foldChunks on LineStream returns FSERR_UNSUPPORTED", *ackCh)
               }}
               _ => {{
-                rhoSpec!("assert", (r, "==", "[false, FSERR_UNSUPPORTED, _]"),
+                rhoSpec!("assert", (code, "==", "FSERR_UNSUPPORTED"),
                   "foldChunks on LineStream returns FSERR_UNSUPPORTED", *ackCh)
               }}
             }}
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, lineStream]"),
+            "file.lines() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -221,8 +245,8 @@ in {{
     contract noopBinary(returnCh, @acc, @_v) = {{ returnCh!(acc) }} |
     contract noopUnary(returnCh, @v) = {{ returnCh!(v) }} |
     contract test_line_stream_parallel_unsupported(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, lineStream] <- @file!?("lines")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[lineStream] <- @file!?("lines") {{
           for(@rFold <- @lineStream!?("foldConcurrent", 0, *noopBinary, 4)) {{
             for(@rMap <- @lineStream!?("mapReduce", *noopUnary, *noopBinary, 0, 4)) {{
               rhoSpec!("assert",
@@ -236,6 +260,14 @@ in {{
             }}
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, lineStream]"),
+            "file.lines() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -286,23 +318,39 @@ in {{
   for(@(_, fs) <- fsCh) {{
     contract noopCombine(returnCh, @acc, @_v) = {{ returnCh!(acc) }} |
     contract test_fold_on_closed_stream(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, byteStream] <- @file!?("bytes")) {{
-          for(@_closeReply <- @byteStream!?("close")) {{
-            for(@r <- @byteStream!?("fold", 0, *noopCombine)) {{
-              match r {{
-                [false, "FSERR_CLOSED", _] => {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[byteStream] <- @file!?("bytes") {{
+          try <- @byteStream!?("close") {{
+            try @[_v] <- @byteStream!?("fold", 0, *noopCombine) {{
+              rhoSpec!("assert", ([true, _v], "==", "[false, FSERR_CLOSED, _]"),
+                "fold on closed byteStream must NOT succeed", *ackCh)
+            }}
+            catch @[code, _msg] {{
+              match code {{
+                "FSERR_CLOSED" => {{
                   rhoSpec!("assert", (true, "==", true),
                     "fold on closed byteStream returns FSERR_CLOSED", *ackCh)
                 }}
                 _ => {{
-                  rhoSpec!("assert", (r, "==", "[false, FSERR_CLOSED, _]"),
+                  rhoSpec!("assert", (code, "==", "FSERR_CLOSED"),
                     "fold on closed byteStream returns FSERR_CLOSED", *ackCh)
                 }}
               }}
             }}
           }}
+          catch @[code, msg] {{
+            rhoSpec!("assert", ([false, code, msg], "==", "[true]"),
+              "byteStream.close() must succeed", *ackCh)
+          }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, byteStream]"),
+            "file.bytes() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}

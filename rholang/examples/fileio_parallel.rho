@@ -47,26 +47,27 @@ new
 in {
   rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *fsCh) |
   for(@(_, fs) <- fsCh) {
-    for(@[true, file] <- @fs!?("openFile", "target", {"mode": "r"})) {
-      for(@bytesReply <- @file!?("bytes")) {
-        match bytesReply {
-          [true, byteStream] => {
-            contract plus(returnCh, @acc, @byte) = {
-              // byteStream emits 1-byte ByteArrays (spec §Byte-stream
-              // producer, File.rho line 1237); use `.nth(0)` to extract
-              // the integer byte value.
-              returnCh!(acc + byte.nth(0))
-            } |
-            for(@r <- @byteStream!?("foldConcurrent", 0, *plus, 8)) {
-              match r {
-                [true, total] => stdout!(("total byte sum", total))
-                _             => stdout!(("foldConcurrent failed", r))
-              }
-            }
-          }
-          _ => stdout!(("file.bytes() failed", bytesReply))
+    try @[file] <- @fs!?("openFile", "target", {"mode": "r"}) {
+      try @[byteStream] <- @file!?("bytes") {
+        contract plus(returnCh, @acc, @byte) = {
+          // byteStream emits 1-byte ByteArrays (spec §Byte-stream
+          // producer, File.rho line 1237); use `.nth(0)` to extract
+          // the integer byte value.
+          returnCh!(acc + byte.nth(0))
+        } |
+        try @[total] <- @byteStream!?("foldConcurrent", 0, *plus, 8) {
+          stdout!(("total byte sum", total))
+        }
+        catch @[code, msg] {
+          stdout!(("foldConcurrent failed", code, msg))
         }
       }
+      catch @[code, msg] {
+        stdout!(("file.bytes() failed", code, msg))
+      }
+    }
+    catch @[code, msg] {
+      stdout!(("openFile failed", code, msg))
     }
   }
 }

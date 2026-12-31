@@ -37,14 +37,18 @@ new
 in {
   rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *fsCh) |
   for(@(_, fs) <- fsCh) {
-    for(@[true, underlyingFile] <- @fs!?("openFile", "target", {"mode": "r"})) {
+    try @[underlyingFile] <- @fs!?("openFile", "target", {"mode": "r"}) {
       contract readOnlyForwarder(returnCh, @method, ...@_args) = {
         match method {
           "tell" => {
-            for (@r <- @underlyingFile!?("tell")) { returnCh!(r) }
+            // Forward through try/catch so forwarded errors reach
+            // the caller with a normalized [false, code, msg] shape.
+            try @[v] <- @underlyingFile!?("tell") { returnCh!([true, v]) }
+            catch @[code, msg]                   { returnCh!([false, code, msg]) }
           }
           "size" => {
-            for (@r <- @underlyingFile!?("size")) { returnCh!(r) }
+            try @[v] <- @underlyingFile!?("size") { returnCh!([true, v]) }
+            catch @[code, msg]                   { returnCh!([false, code, msg]) }
           }
           _ => {
             returnCh!([false, "FSERR_UNSUPPORTED",
@@ -74,6 +78,9 @@ in {
           // Expected: [false, "FSERR_UNSUPPORTED", "method not on read-only wrapper"]
         }
       }
+    }
+    catch @[code, msg] {
+      stdout!(("openFile failed", code, msg))
     }
   }
 }
