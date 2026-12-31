@@ -57,6 +57,15 @@ pub fn active_hash(data: &[u8]) -> Vec<u8> { active_digest().hash(data) }
 
 pub fn active_hash_value(data: &[u8]) -> DigestValue { active_digest().hash_value(data) }
 
+pub fn active_value_from_slice(bytes: &[u8]) -> Option<DigestValue> {
+    if bytes.len() != active_digest_len() {
+        return None;
+    }
+    DigestValue::from_slice(bytes)
+}
+
+pub fn active_zero_value() -> DigestValue { DigestValue::zero(active_digest_len()) }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +83,14 @@ mod tests {
             active_hash_value(b"abc").as_bytes(),
             active_hash(b"abc").as_slice()
         );
+    }
+
+    #[test]
+    fn a_value_from_a_slice_must_have_the_length_of_the_digest() {
+        assert!(active_value_from_slice(&[1u8; 32]).is_some());
+        assert!(active_value_from_slice(&[1u8; 31]).is_none());
+        assert!(active_value_from_slice(&[1u8; 48]).is_none());
+        assert_eq!(active_zero_value().as_bytes(), &[0u8; 32][..]);
     }
 
     #[test]

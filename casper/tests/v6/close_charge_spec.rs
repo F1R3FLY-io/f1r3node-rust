@@ -377,7 +377,7 @@ impl casper::rust::v6::slash::SlashSource for OneSlash {
         _block: &BlockMessage,
     ) -> Result<Vec<casper::rust::v6::slash::SlashRecord>, casper::rust::errors::CasperError> {
         Ok(vec![casper::rust::v6::slash::SlashRecord {
-            evidence: [7; 32],
+            evidence: [7; 32].into(),
             offender: Bytes::from_static(b"V2"),
         }])
     }

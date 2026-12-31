@@ -6,6 +6,8 @@
 // rand, assert_dir_trees_byte_identical, translate_path,
 // apply_wal_translated).
 
+use crypto::rust::suite::value::DigestValue;
+
 use super::*;
 
 /// A Consensus-cap write must append a `Write` WAL entry whose
@@ -72,7 +74,7 @@ async fn write_on_consensus_cap_appends_wal_entry() {
     assert_eq!(e.offset, Some(0));
     assert_eq!(e.length, Some(payload.len() as u64));
     // Payload hash must match Blake2b256 of the actual bytes.
-    let expected_hash: Vec<u8> = Blake2b256::hash(payload.to_vec());
+    let expected_hash: Vec<u8> = active_hash(&payload.to_vec());
     match &e.payload_ref {
         Some(PayloadRef::Hash(h)) => {
             assert_eq!(&h[..], &expected_hash[..], "payload hash mismatch")
@@ -98,15 +100,13 @@ async fn consensus_write_persists_bytes_to_attached_payload_store() {
     /// echoes the computed hash back like the real store.
     #[derive(Debug, Default)]
     struct RecordingStore {
-        calls: Mutex<HashMap<[u8; 32], Vec<u8>>>,
+        calls: Mutex<HashMap<DigestValue, Vec<u8>>>,
     }
     impl PayloadPersistence for RecordingStore {
-        fn persist(&self, bytes: &[u8]) -> Result<[u8; 32], String> {
-            let h: Vec<u8> = Blake2b256::hash(bytes.to_vec());
-            let mut buf = [0u8; 32];
-            buf.copy_from_slice(&h);
-            self.calls.lock().unwrap().insert(buf, bytes.to_vec());
-            Ok(buf)
+        fn persist(&self, bytes: &[u8]) -> Result<DigestValue, String> {
+            let hash = DigestValue::from_slice(&active_hash(bytes)).unwrap();
+            self.calls.lock().unwrap().insert(hash, bytes.to_vec());
+            Ok(hash)
         }
     }
 
@@ -151,13 +151,11 @@ async fn consensus_write_persists_bytes_to_attached_payload_store() {
 
     // The store must contain the exact bytes under the
     // Blake2b256 hash the WAL entry references.
-    let expected_hash: Vec<u8> = Blake2b256::hash(payload.to_vec());
-    let mut expected = [0u8; 32];
-    expected.copy_from_slice(&expected_hash);
+    let expected = DigestValue::from_slice(&active_hash(&payload.to_vec())).unwrap();
     let calls = store.calls.lock().unwrap();
     assert_eq!(calls.len(), 1, "expected exactly one persist call");
     assert_eq!(
-        calls.get(&expected).map(|v| v.as_slice()),
+        calls.get(&expected.into()).map(|v| v.as_slice()),
         Some(payload.as_ref())
     );
     // Sanity: WAL entry keys off the same hash.
@@ -236,7 +234,7 @@ async fn persist_error_does_not_abort_consensus_write() {
         calls: Mutex<usize>,
     }
     impl PayloadPersistence for FailingStore {
-        fn persist(&self, _bytes: &[u8]) -> Result<[u8; 32], String> {
+        fn persist(&self, _bytes: &[u8]) -> Result<DigestValue, String> {
             *self.calls.lock().unwrap() += 1;
             Err("simulated disk failure".to_string())
         }
@@ -307,9 +305,9 @@ async fn oracular_write_does_not_persist_to_attached_payload_store() {
         n: Mutex<usize>,
     }
     impl PayloadPersistence for CountingStore {
-        fn persist(&self, _bytes: &[u8]) -> Result<[u8; 32], String> {
+        fn persist(&self, _bytes: &[u8]) -> Result<DigestValue, String> {
             *self.n.lock().unwrap() += 1;
-            Ok([0u8; 32])
+            Ok([0u8; 32].into())
         }
     }
 
@@ -4316,7 +4314,7 @@ async fn pb_m_14_file_state_identity_via_wal_replay() {
     // sidecar keys and the WAL's payload_ref hashes would trip
     // the applier's `missing hash` panic — closing that loop is
     // part of the point of this test.
-    let mut sidecar: std::collections::HashMap<[u8; 32], Vec<u8>> =
+    let mut sidecar: std::collections::HashMap<DigestValue, Vec<u8>> =
         std::collections::HashMap::new();
     let mut record = |bytes: &[u8]| {
         if let PayloadRef::Hash(h) = PayloadRef::hash(bytes) {
@@ -4327,7 +4325,7 @@ async fn pb_m_14_file_state_identity_via_wal_replay() {
     record(&[0xcc, 0xdd]);
     record(&[0xff]);
 
-    let deploys: Vec<(String, [u8; 32])> = vec![
+    let deploys: Vec<(String, DigestValue)> = vec![
         (
             format!(
                 r#"
@@ -4346,7 +4344,7 @@ async fn pb_m_14_file_state_identity_via_wal_replay() {
                     }}
                     "#
             ),
-            [1u8; 32],
+            [1u8; 32].into(),
         ),
         (
             format!(
@@ -4370,7 +4368,7 @@ async fn pb_m_14_file_state_identity_via_wal_replay() {
                     }}
                     "#
             ),
-            [2u8; 32],
+            [2u8; 32].into(),
         ),
         (
             format!(
@@ -4390,7 +4388,7 @@ async fn pb_m_14_file_state_identity_via_wal_replay() {
                     }}
                     "#
             ),
-            [3u8; 32],
+            [3u8; 32].into(),
         ),
     ];
 
@@ -4479,7 +4477,7 @@ async fn pb_m_14_file_state_identity_sequential_write() {
     let leader_root_str = leader_dir.path().display().to_string();
 
     // Sidecar for every byte-payload the driver expects to hash.
-    let mut sidecar: std::collections::HashMap<[u8; 32], Vec<u8>> =
+    let mut sidecar: std::collections::HashMap<DigestValue, Vec<u8>> =
         std::collections::HashMap::new();
     let mut record = |bytes: &[u8]| {
         if let PayloadRef::Hash(h) = PayloadRef::hash(bytes) {
@@ -4770,7 +4768,7 @@ async fn mkdir_wal_applier_reconstructs_directory_on_follower() {
         },
     ];
 
-    let sidecar: std::collections::HashMap<[u8; 32], Vec<u8>> = std::collections::HashMap::new();
+    let sidecar: std::collections::HashMap<DigestValue, Vec<u8>> = std::collections::HashMap::new();
     apply_wal_translated(&wal, &sidecar, leader_dir.path(), follower_dir.path());
 
     assert!(follower_dir.path().join("strict_dir").is_dir());

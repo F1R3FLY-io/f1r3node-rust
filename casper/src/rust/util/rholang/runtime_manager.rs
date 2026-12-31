@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::signed::Signed;
 use hex::ToHex;
@@ -321,8 +320,17 @@ pub struct RuntimeManager {
     /// `Arc::new(RwLock::new(HashMap::new()))` — no writer wires
     /// in production yet; the slice-5.103 `snapshot_chunk_sync`
     /// driver reads this cache in its boot enumerator.
-    pub snapshot_merkle_roots:
-        Arc<tokio::sync::RwLock<std::collections::HashMap<Vec<u8>, ([u8; 32], [u8; 32])>>>,
+    pub snapshot_merkle_roots: Arc<
+        tokio::sync::RwLock<
+            std::collections::HashMap<
+                Vec<u8>,
+                (
+                    crypto::rust::suite::value::DigestValue,
+                    crypto::rust::suite::value::DigestValue,
+                ),
+            >,
+        >,
+    >,
     /// Phase 7b-2 shared write-payload store bundle.  Boot pipeline
     /// populates via `set_payload_store` from a
     /// `PayloadStoreBundle::from_directory(...)` pointed at
@@ -540,7 +548,7 @@ impl RuntimeManager {
             }
         }
         bytes.push(u8::from(is_genesis));
-        Blake2b256::hash(bytes)
+        crypto::rust::suite::active::active_hash(&bytes)
     }
 
     fn max_replay_cache_entries() -> usize { Self::MAX_REPLAY_CACHE_ENTRIES }

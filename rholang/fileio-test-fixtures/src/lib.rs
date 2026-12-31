@@ -32,6 +32,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use crypto::rust::suite::value::DigestValue;
 use rholang::rust::interpreter::io::wal::WalEntry;
 use rholang::rust::interpreter::io::wal_applier::{apply_wal_to_fresh_tree, ResolvedWalPath};
 
@@ -153,7 +154,7 @@ pub fn translate_path(leader_root: &Path, follower_root: &Path, p: &Path) -> Res
 /// catch).
 pub fn apply_wal_translated(
     wal: &[WalEntry],
-    payload_bytes: &HashMap<[u8; 32], Vec<u8>>,
+    payload_bytes: &HashMap<DigestValue, Vec<u8>>,
     leader_root: &Path,
     follower_root: &Path,
 ) {
@@ -308,8 +309,8 @@ mod tests {
         // verify hash === Blake2b256(bytes) inside the applier.)
         let hash = [0xAAu8; 32];
         let bytes = b"payload-v1".to_vec();
-        let mut payload_bytes: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
-        payload_bytes.insert(hash, bytes.clone());
+        let mut payload_bytes: HashMap<DigestValue, Vec<u8>> = HashMap::new();
+        payload_bytes.insert(hash.into(), bytes.clone());
 
         let leader_target = leader.path().join("sub/data.bin");
         let wal = vec![WalEntry {
@@ -318,7 +319,7 @@ mod tests {
             extra_path: None,
             offset: Some(0),
             length: Some(bytes.len() as u64),
-            payload_ref: Some(PayloadRef::Hash(hash)),
+            payload_ref: Some(PayloadRef::Hash(hash.into())),
             mode_bits: None,
             owner: None,
             group: None,

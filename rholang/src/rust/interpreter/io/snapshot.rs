@@ -121,6 +121,8 @@
 // and requires bumping `SNAPSHOT_FORMAT_VERSION`.
 
 use crypto::rust::hash::blake2b256::Blake2b256;
+use crypto::rust::suite::active::{active_digest_len, active_hash_value};
+use crypto::rust::suite::value::DigestValue;
 
 use super::wal::{PayloadRef, WalEntry, WalOp, WalOutcome, MAX_WAL_ENTRIES};
 
@@ -229,8 +231,8 @@ pub const MANIFEST_FILENAME: &str = "manifest.jsonl";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotBlob {
     pub bytes: Vec<u8>,
-    pub root: [u8; 32],
-    pub merkle_root: [u8; 32],
+    pub root: DigestValue,
+    pub merkle_root: DigestValue,
 }
 
 /// Encode a WAL slice to canonical bytes.  Deterministic across
@@ -261,7 +263,7 @@ pub fn encode_wal_slice(entries: &[WalEntry]) -> Vec<u8> {
 
 /// Content-addressed hash of the canonical encoding.
 /// `Blake2b256(encode_wal_slice(entries))`.
-pub fn compute_wal_root(entries: &[WalEntry]) -> [u8; 32] {
+pub fn compute_wal_root(entries: &[WalEntry]) -> DigestValue {
     let bytes = encode_wal_slice(entries);
     hash_of(&bytes)
 }
@@ -277,7 +279,8 @@ pub fn snapshot_blob(entries: &[WalEntry]) -> SnapshotBlob {
     use super::snapshot_chunk::{chunk_snapshot, snapshot_merkle_root};
     let bytes = encode_wal_slice(entries);
     let root = hash_of(&bytes);
-    let chunk_hashes: Vec<[u8; 32]> = chunk_snapshot(&bytes).into_iter().map(|c| c.hash).collect();
+    let chunk_hashes: Vec<DigestValue> =
+        chunk_snapshot(&bytes).into_iter().map(|c| c.hash).collect();
     let merkle_root = snapshot_merkle_root(&chunk_hashes);
     SnapshotBlob {
         bytes,
@@ -286,13 +289,7 @@ pub fn snapshot_blob(entries: &[WalEntry]) -> SnapshotBlob {
     }
 }
 
-fn hash_of(bytes: &[u8]) -> [u8; 32] {
-    let h = Blake2b256::hash(bytes.to_vec());
-    assert_eq!(h.len(), 32, "Blake2b256 must produce 32-byte digest");
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&h);
-    out
-}
+fn hash_of(bytes: &[u8]) -> DigestValue { active_hash_value(bytes) }
 
 fn encode_entry(e: &WalEntry, buf: &mut Vec<u8>) {
     buf.push(op_tag(e.op));
@@ -478,7 +475,10 @@ pub enum SnapshotError {
     /// expected value from the on-chain commitment.  A joiner
     /// surfacing this error treats the assembled snapshot as
     /// byzantine and re-fetches from a different peer set.
-    RootMismatch { expected: [u8; 32], got: [u8; 32] },
+    RootMismatch {
+        expected: DigestValue,
+        got: DigestValue,
+    },
     /// The on-disk (or fetched) blob starts with a version byte
     /// this validator does not recognize.  A joiner running an
     /// older binary can see a snapshot produced by a newer, hard-
@@ -578,7 +578,7 @@ const _SNAPSHOT_ERROR_IS_SEND_SYNC: fn() = || {
 /// Render the first 8 bytes of a hash as lowercase hex — the
 /// short form used in operator-facing `RootMismatch` messages
 /// (16 chars balances readability with disambiguation).
-fn hex_short(bytes: &[u8; 32]) -> String {
+fn hex_short(bytes: &DigestValue) -> String {
     let mut s = String::with_capacity(16);
     for b in &bytes[..8] {
         use std::fmt::Write;
@@ -843,16 +843,15 @@ fn decode_u64(bytes: &[u8], cursor: &mut usize) -> Result<u64, SnapshotError> {
     Ok(u64::from_be_bytes(buf))
 }
 
-fn decode_fixed_32(bytes: &[u8], cursor: &mut usize) -> Result<[u8; 32], SnapshotError> {
-    let end = *cursor + 32;
+fn decode_fixed_32(bytes: &[u8], cursor: &mut usize) -> Result<DigestValue, SnapshotError> {
+    let end = *cursor + active_digest_len();
     if end > bytes.len() {
         return Err(SnapshotError::Truncated {
             got: bytes.len(),
             need: end,
         });
     }
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&bytes[*cursor..end]);
+    let out = DigestValue::from_slice(&bytes[*cursor..end]).expect("a digest is 1 to 64 bytes");
     *cursor = end;
     Ok(out)
 }
@@ -976,9 +975,9 @@ fn atomic_write_file(
 /// by root and verify byte-for-byte after fetch.  Full 64-char
 /// (256-bit) hex — no truncation, so accidental collision is
 /// impossible under Blake2b256's preimage resistance.
-pub fn snapshot_path(snapshot_dir: &Path, root: &[u8; 32]) -> PathBuf {
+pub fn snapshot_path(snapshot_dir: &Path, root: &DigestValue) -> PathBuf {
     let mut hex = String::with_capacity(64);
-    for b in root {
+    for b in root.iter() {
         use std::fmt::Write;
         let _ = write!(hex, "{b:02x}");
     }
@@ -1035,7 +1034,7 @@ pub fn snapshot_path(snapshot_dir: &Path, root: &[u8; 32]) -> PathBuf {
 pub fn write_snapshot(
     snapshot_dir: &Path,
     entries: &[WalEntry],
-) -> Result<(PathBuf, [u8; 32], [u8; 32]), SnapshotError> {
+) -> Result<(PathBuf, DigestValue, DigestValue), SnapshotError> {
     let blob = snapshot_blob(entries);
     let final_path = snapshot_path(snapshot_dir, &blob.root);
 
@@ -1098,7 +1097,10 @@ pub fn write_snapshot(
 /// upgrade."  Serving the wrong diagnostic for a
 /// byzantine-peer scenario would send the operator down the
 /// wrong triage path.
-pub fn read_snapshot_bytes(snapshot_dir: &Path, root: &[u8; 32]) -> Result<Vec<u8>, SnapshotError> {
+pub fn read_snapshot_bytes(
+    snapshot_dir: &Path,
+    root: &DigestValue,
+) -> Result<Vec<u8>, SnapshotError> {
     let path = snapshot_path(snapshot_dir, root);
     let bytes = std::fs::read(&path)?;
     let got = hash_of(&bytes);
@@ -1131,7 +1133,7 @@ pub fn read_snapshot_bytes(snapshot_dir: &Path, root: &[u8; 32]) -> Result<Vec<u
 /// references, letting payload-store retention union across all
 /// retained snapshots without decoding the full WAL bytes each
 /// pass.
-pub fn referenced_payload_hashes(entries: &[WalEntry]) -> std::collections::HashSet<[u8; 32]> {
+pub fn referenced_payload_hashes(entries: &[WalEntry]) -> std::collections::HashSet<DigestValue> {
     let mut set = std::collections::HashSet::new();
     for e in entries {
         if let Some(PayloadRef::Hash(h)) = e.payload_ref {
@@ -1152,9 +1154,9 @@ pub fn referenced_payload_hashes(entries: &[WalEntry]) -> std::collections::Hash
 /// pruning pass pair snapshot + sidecar with a simple stem match
 /// (`prune_snapshot_dir` removes the paired sidecar when it
 /// removes the snapshot; see the pruning slice).
-pub fn hashes_sidecar_path(snapshot_dir: &Path, root: &[u8; 32]) -> PathBuf {
+pub fn hashes_sidecar_path(snapshot_dir: &Path, root: &DigestValue) -> PathBuf {
     let mut hex = String::with_capacity(64);
-    for b in root {
+    for b in root.iter() {
         use std::fmt::Write;
         let _ = write!(hex, "{b:02x}");
     }
@@ -1179,12 +1181,12 @@ pub fn hashes_sidecar_path(snapshot_dir: &Path, root: &[u8; 32]) -> PathBuf {
 /// on-disk bytes across runs.
 fn write_hashes_sidecar(
     sidecar_path: &Path,
-    hashes: &std::collections::HashSet<[u8; 32]>,
+    hashes: &std::collections::HashSet<DigestValue>,
 ) -> std::io::Result<()> {
     let count: u32 = hashes.len().try_into().unwrap_or(u32::MAX);
-    let mut buf = Vec::with_capacity(4 + hashes.len() * 32);
+    let mut buf = Vec::with_capacity(4 + hashes.len() * active_digest_len());
     buf.extend_from_slice(&count.to_be_bytes());
-    let mut sorted: Vec<[u8; 32]> = hashes.iter().copied().collect();
+    let mut sorted: Vec<DigestValue> = hashes.iter().copied().collect();
     sorted.sort();
     for h in sorted {
         buf.extend_from_slice(&h);
@@ -1214,7 +1216,7 @@ fn write_hashes_sidecar(
 /// definitely didn't exist" (Err(NotFound)).
 pub fn read_hashes_sidecar(
     sidecar_path: &Path,
-) -> std::io::Result<std::collections::HashSet<[u8; 32]>> {
+) -> std::io::Result<std::collections::HashSet<DigestValue>> {
     let bytes = std::fs::read(sidecar_path)?;
     let mut set = std::collections::HashSet::new();
     if bytes.len() < 4 {
@@ -1243,7 +1245,8 @@ pub fn read_hashes_sidecar(
         );
         return Ok(set);
     }
-    let expected = 4usize.saturating_add(count.saturating_mul(32));
+    let width = active_digest_len();
+    let expected = 4usize.saturating_add(count.saturating_mul(width));
     if bytes.len() != expected {
         tracing::debug!(
             target: "f1r3fly.fs_wal.payload_store",
@@ -1255,10 +1258,11 @@ pub fn read_hashes_sidecar(
         return Ok(set);
     }
     for i in 0..count {
-        let start = 4 + i * 32;
-        let mut buf = [0u8; 32];
-        buf.copy_from_slice(&bytes[start..start + 32]);
-        set.insert(buf);
+        let start = 4 + i * width;
+        set.insert(
+            DigestValue::from_slice(&bytes[start..start + width])
+                .expect("a digest is 1 to 64 bytes"),
+        );
     }
     Ok(set)
 }
@@ -1289,7 +1293,7 @@ pub fn read_hashes_sidecar(
 ///   mid-rename); the union proceeds.
 pub fn scan_retained_payload_hashes(
     snapshot_dir: &Path,
-) -> std::io::Result<std::collections::HashSet<[u8; 32]>> {
+) -> std::io::Result<std::collections::HashSet<DigestValue>> {
     let mut union = std::collections::HashSet::new();
     let read_dir = match std::fs::read_dir(snapshot_dir) {
         Ok(rd) => rd,
@@ -1608,7 +1612,7 @@ pub struct ManifestEntry {
     pub block_number: i64,
     /// `Some(root)` for a data snapshot; `None` for the
     /// empty-slice sentinel.
-    pub root: Option<[u8; 32]>,
+    pub root: Option<DigestValue>,
     /// Number of `WalEntry` records the snapshot encodes.  Zero
     /// for the empty sentinel; strictly positive for data.
     pub entries: u64,
@@ -1628,7 +1632,7 @@ impl ManifestEntry {
     /// Constructor for a data-snapshot manifest entry.  `ts_ms`
     /// is populated from [`now_ms`] so callers get a wall-clock
     /// stamp without threading a clock parameter.
-    pub fn data(block_number: i64, root: [u8; 32], entries: usize) -> Self {
+    pub fn data(block_number: i64, root: DigestValue, entries: usize) -> Self {
         Self {
             block_number,
             root: Some(root),
@@ -1711,7 +1715,7 @@ impl ManifestEntry {
             .ok_or_else(|| format!("manifest line missing braces: {line:?}"))?;
         let mut saw_v = false;
         let mut block_number: Option<i64> = None;
-        let mut root: Option<Option<[u8; 32]>> = None;
+        let mut root: Option<Option<DigestValue>> = None;
         let mut entries: Option<u64> = None;
         let mut ts_ms: Option<i64> = None;
         let mut sig: Option<Vec<u8>> = None;
@@ -2050,16 +2054,21 @@ fn hex_encode(bytes: &[u8]) -> String {
 /// Decode a 64-char lowercase-hex string to a `[u8; 32]`.
 /// Returns a diagnostic error on wrong length or non-hex
 /// digits.
-fn hex_decode_32(hex: &str) -> Result<[u8; 32], String> {
-    if hex.len() != 64 {
-        return Err(format!("hex must be 64 chars; got {}", hex.len()));
+fn hex_decode_32(hex: &str) -> Result<DigestValue, String> {
+    let width = active_digest_len();
+    if hex.len() != width * 2 {
+        return Err(format!(
+            "hex must be {} chars; got {}",
+            width * 2,
+            hex.len()
+        ));
     }
-    let mut out = [0u8; 32];
-    for i in 0..32 {
+    let mut out = vec![0u8; width];
+    for i in 0..width {
         out[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
             .map_err(|e| format!("hex byte {i}: {e}"))?;
     }
-    Ok(out)
+    DigestValue::from_slice(&out).ok_or_else(|| "a digest is 1 to 64 bytes".to_string())
 }
 
 /// Split a top-level JSON-object body on commas that are NOT
@@ -2269,7 +2278,7 @@ impl SnapshotWriter {
         &self,
         block_number: i64,
         entries: &[WalEntry],
-    ) -> Result<Option<([u8; 32], [u8; 32])>, SnapshotError> {
+    ) -> Result<Option<(DigestValue, DigestValue)>, SnapshotError> {
         debug_assert!(
             self.cadence >= 1,
             "SnapshotWriter.cadence MUST be >= 1 (config-layer invariant)"
@@ -2576,14 +2585,14 @@ mod tests {
         assert_eq!(buf, vec![0u8], "PayloadRef::None tag drifted from 0");
 
         buf.clear();
-        encode_payload_ref(&Some(PayloadRef::Hash([0xAAu8; 32])), &mut buf);
+        encode_payload_ref(&Some(PayloadRef::Hash([0xAAu8; 32].into())), &mut buf);
         assert_eq!(buf[0], 1, "PayloadRef::Hash tag drifted from 1");
         assert_eq!(buf.len(), 1 + 32);
 
         buf.clear();
         encode_payload_ref(
             &Some(PayloadRef::DeployRef {
-                block_hash: [0xBBu8; 32],
+                block_hash: [0xBBu8; 32].into(),
                 deploy_index: 0,
                 arg_index: 0,
             }),
@@ -2759,7 +2768,7 @@ mod tests {
                 offset: Some(0),
                 length: Some(32),
                 payload_ref: Some(PayloadRef::DeployRef {
-                    block_hash: [0xEEu8; 32],
+                    block_hash: [0xEEu8; 32].into(),
                     deploy_index: 3,
                     arg_index: 1,
                 }),
@@ -3028,8 +3037,8 @@ mod tests {
         assert!(s.contains("99") && s.contains("6"), "got {s:?}");
 
         let s = format!("{}", SnapshotError::RootMismatch {
-            expected: [0xAAu8; 32],
-            got: [0xBBu8; 32],
+            expected: [0xAAu8; 32].into(),
+            got: [0xBBu8; 32].into(),
         });
         assert!(
             s.contains("aaaaaaaaaaaaaaaa") && s.contains("bbbbbbbbbbbbbbbb"),
@@ -3083,7 +3092,7 @@ mod tests {
     #[test]
     fn snapshot_path_uses_full_root_hex_with_wal_extension() {
         let dir = PathBuf::from("/tmp/snapshots");
-        let root: [u8; 32] = [0xABu8; 32];
+        let root: DigestValue = [0xABu8; 32].into();
         let path = snapshot_path(&dir, &root);
         // 0xAB = "ab" in hex; 32 bytes → 64-char string "abab...ab".
         let hex64 = "ab".repeat(32);
@@ -3101,12 +3110,15 @@ mod tests {
         let mut b = [0u8; 32];
         b[31] = 1; // flip the trailing byte
         assert_ne!(
-            snapshot_path(&dir, &a),
-            snapshot_path(&dir, &b),
+            snapshot_path(&dir, &a.into()),
+            snapshot_path(&dir, &b.into()),
             "different roots MUST produce different paths"
         );
         // Sanity: identical roots produce identical paths (idempotence).
-        assert_eq!(snapshot_path(&dir, &a), snapshot_path(&dir, &a));
+        assert_eq!(
+            snapshot_path(&dir, &a.into()),
+            snapshot_path(&dir, &a.into())
+        );
     }
 
     /// End-to-end write → read round-trip: the bytes we read
@@ -3158,7 +3170,7 @@ mod tests {
     fn read_snapshot_bytes_missing_file_returns_io_not_found() {
         let tmp = tempfile::tempdir().unwrap();
         let root = [0x11u8; 32];
-        match read_snapshot_bytes(tmp.path(), &root) {
+        match read_snapshot_bytes(tmp.path(), &root.into()) {
             Err(SnapshotError::Io(e)) => {
                 assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
             }
@@ -3176,10 +3188,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         // Pretend the caller requested this root.
         let claimed_root = [0x22u8; 32];
-        let path = snapshot_path(tmp.path(), &claimed_root);
+        let path = snapshot_path(tmp.path(), &claimed_root.into());
         // Write bytes that hash to something else.
         std::fs::write(&path, b"not the right bytes").unwrap();
-        match read_snapshot_bytes(tmp.path(), &claimed_root) {
+        match read_snapshot_bytes(tmp.path(), &claimed_root.into()) {
             Err(SnapshotError::RootMismatch { expected, got }) => {
                 assert_eq!(expected, claimed_root);
                 assert_ne!(got, claimed_root);
@@ -3204,9 +3216,9 @@ mod tests {
             out.copy_from_slice(&h);
             out
         };
-        let path = snapshot_path(tmp.path(), &bad_root);
+        let path = snapshot_path(tmp.path(), &bad_root.into());
         std::fs::write(&path, &bad_bytes).unwrap();
-        match read_snapshot_bytes(tmp.path(), &bad_root) {
+        match read_snapshot_bytes(tmp.path(), &bad_root.into()) {
             Err(SnapshotError::UnsupportedVersion { got, supported }) => {
                 assert_eq!(got, 99);
                 assert_eq!(supported, SNAPSHOT_FORMAT_VERSION);
@@ -3231,9 +3243,9 @@ mod tests {
             out.copy_from_slice(&h);
             out
         };
-        let path = snapshot_path(tmp.path(), &empty_root);
+        let path = snapshot_path(tmp.path(), &empty_root.into());
         std::fs::write(&path, b"").unwrap();
-        match read_snapshot_bytes(tmp.path(), &empty_root) {
+        match read_snapshot_bytes(tmp.path(), &empty_root.into()) {
             Err(SnapshotError::Truncated { got: 0, need: 1 }) => (),
             other => panic!("expected Truncated {{ got: 0, need: 1 }}, got {other:?}"),
         }
@@ -3270,7 +3282,7 @@ mod tests {
                 offset: Some(0),
                 length: Some(8),
                 payload_ref: Some(PayloadRef::DeployRef {
-                    block_hash,
+                    block_hash: block_hash.into(),
                     deploy_index: 0,
                     arg_index: 0,
                 }),
@@ -3316,13 +3328,13 @@ mod tests {
     // Payload-hash sidecar (slice 4)
     // ---------------------------------------------------------------
 
-    fn small_hash_set(bytes: &[u8]) -> std::collections::HashSet<[u8; 32]> {
+    fn small_hash_set(bytes: &[u8]) -> std::collections::HashSet<DigestValue> {
         bytes
             .iter()
             .map(|b| {
                 let mut h = [0u8; 32];
                 h[0] = *b;
-                h
+                DigestValue::from(h)
             })
             .collect()
     }
@@ -3331,7 +3343,7 @@ mod tests {
     fn hashes_sidecar_path_uses_hex64_with_hashes_extension() {
         let dir = PathBuf::from("/x");
         let root = [0xABu8; 32];
-        let path = hashes_sidecar_path(&dir, &root);
+        let path = hashes_sidecar_path(&dir, &root.into());
         // 32 bytes of 0xAB → 64-char hex of "ab" repeated.
         let expected_hex: String = "ab".repeat(32);
         assert_eq!(path.parent(), Some(dir.as_path()));
@@ -3345,8 +3357,8 @@ mod tests {
     fn hashes_sidecar_path_colocated_with_snapshot() {
         let dir = PathBuf::from("/x");
         let root = [0x11u8; 32];
-        let snap = snapshot_path(&dir, &root);
-        let side = hashes_sidecar_path(&dir, &root);
+        let snap = snapshot_path(&dir, &root.into());
+        let side = hashes_sidecar_path(&dir, &root.into());
         // Same parent, same stem, extensions differ.
         assert_eq!(snap.parent(), side.parent());
         assert_eq!(snap.file_stem(), side.file_stem());
@@ -3493,8 +3505,8 @@ mod tests {
         let root_b = [0x02u8; 32];
         let set_a = small_hash_set(&[10, 20]);
         let set_b = small_hash_set(&[30, 40]);
-        write_hashes_sidecar(&hashes_sidecar_path(tmp.path(), &root_a), &set_a).unwrap();
-        write_hashes_sidecar(&hashes_sidecar_path(tmp.path(), &root_b), &set_b).unwrap();
+        write_hashes_sidecar(&hashes_sidecar_path(tmp.path(), &root_a.into()), &set_a).unwrap();
+        write_hashes_sidecar(&hashes_sidecar_path(tmp.path(), &root_b.into()), &set_b).unwrap();
 
         let union = scan_retained_payload_hashes(tmp.path()).expect("scan ok");
         let mut expected = set_a;
@@ -3511,7 +3523,7 @@ mod tests {
         let root = [0x03u8; 32];
         // Real sidecar with one hash.
         let set = small_hash_set(&[0x77]);
-        write_hashes_sidecar(&hashes_sidecar_path(tmp.path(), &root), &set).unwrap();
+        write_hashes_sidecar(&hashes_sidecar_path(tmp.path(), &root.into()), &set).unwrap();
         // Adversarial files with wrong extension.
         std::fs::write(tmp.path().join("stray.wal"), b"not a sidecar").unwrap();
         std::fs::write(tmp.path().join("stray.wal.tmp"), b"partial write").unwrap();
@@ -3530,7 +3542,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = [0x04u8; 32];
         let set = small_hash_set(&[0x55]);
-        write_hashes_sidecar(&hashes_sidecar_path(tmp.path(), &root), &set).unwrap();
+        write_hashes_sidecar(&hashes_sidecar_path(tmp.path(), &root.into()), &set).unwrap();
         // Corrupt sidecar (short header).
         std::fs::write(tmp.path().join("bad.hashes"), b"xy").unwrap();
 
@@ -3827,7 +3839,7 @@ mod tests {
     fn manifest_data_entry_to_line_layout_pinned() {
         let entry = ManifestEntry {
             block_number: 42,
-            root: Some([0xABu8; 32]),
+            root: Some([0xABu8; 32].into()),
             entries: 7,
             ts_ms: 1_700_000_000_000,
             sig: None,
@@ -3862,7 +3874,7 @@ mod tests {
     fn manifest_signed_entry_appends_sig_field_at_end() {
         let entry = ManifestEntry {
             block_number: 1,
-            root: Some([0x11u8; 32]),
+            root: Some([0x11u8; 32].into()),
             entries: 2,
             ts_ms: 3,
             sig: Some(vec![0xDE, 0xAD, 0xBE, 0xEF]),
@@ -3882,7 +3894,7 @@ mod tests {
         for entry in [
             ManifestEntry {
                 block_number: -5,
-                root: Some([0x33u8; 32]),
+                root: Some([0x33u8; 32].into()),
                 entries: 12345,
                 ts_ms: 999,
                 sig: None,
@@ -3896,7 +3908,7 @@ mod tests {
             },
             ManifestEntry {
                 block_number: i64::MAX,
-                root: Some([0xAAu8; 32]),
+                root: Some([0xAAu8; 32].into()),
                 entries: u64::MAX,
                 ts_ms: i64::MAX,
                 sig: Some(vec![0x01, 0x02, 0x03, 0x04, 0x05]),
@@ -3913,9 +3925,9 @@ mod tests {
     /// under a normally-set clock).
     #[test]
     fn manifest_data_constructor_populates_root_and_wallclock() {
-        let entry = ManifestEntry::data(7, [0x55u8; 32], 3);
+        let entry = ManifestEntry::data(7, [0x55u8; 32].into(), 3);
         assert_eq!(entry.block_number, 7);
-        assert_eq!(entry.root, Some([0x55u8; 32]));
+        assert_eq!(entry.root, Some([0x55u8; 32].into()));
         assert_eq!(entry.entries, 3);
         assert!(entry.ts_ms > 0, "ts_ms populated from wall clock");
         assert_eq!(entry.sig, None);
@@ -4173,9 +4185,9 @@ mod tests {
     fn append_read_round_trips_multiple_entries() {
         let tmp = tempfile::tempdir().unwrap();
         let entries = vec![
-            ManifestEntry::data(1, [0x11u8; 32], 3),
+            ManifestEntry::data(1, [0x11u8; 32].into(), 3),
             ManifestEntry::empty(2),
-            ManifestEntry::data(3, [0x33u8; 32], 7),
+            ManifestEntry::data(3, [0x33u8; 32].into(), 7),
         ];
         for e in &entries {
             append_manifest_entry(tmp.path(), e.clone()).expect("append ok");
@@ -4566,7 +4578,7 @@ mod tests {
     fn fixture_entry() -> ManifestEntry {
         ManifestEntry {
             block_number: 42,
-            root: Some([0xABu8; 32]),
+            root: Some([0xABu8; 32].into()),
             entries: 7,
             ts_ms: 1_700_000_000_000,
             sig: None,
@@ -4622,7 +4634,7 @@ mod tests {
         );
 
         let mut mutated = base.clone();
-        mutated.root = Some([0xCDu8; 32]);
+        mutated.root = Some([0xCDu8; 32].into());
         assert_ne!(
             mutated.sign_bytes(),
             base_hash,
@@ -4713,7 +4725,7 @@ mod tests {
         for mutate in [
             Box::new(|e: &mut ManifestEntry| e.block_number += 1)
                 as Box<dyn Fn(&mut ManifestEntry)>,
-            Box::new(|e: &mut ManifestEntry| e.root = Some([0xCDu8; 32])),
+            Box::new(|e: &mut ManifestEntry| e.root = Some([0xCDu8; 32].into())),
             Box::new(|e: &mut ManifestEntry| e.root = None),
             Box::new(|e: &mut ManifestEntry| e.entries += 1),
             Box::new(|e: &mut ManifestEntry| e.ts_ms += 1),

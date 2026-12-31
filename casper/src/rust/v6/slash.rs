@@ -41,7 +41,7 @@ mod tests {
     fn slash_records_are_refused_until_b6() {
         assert!(require_no_slashes(&[]).is_ok());
         let record = SlashRecord {
-            evidence: [1; 32],
+            evidence: [1; 32].into(),
             offender: Bytes::from_static(b"key"),
         };
         let error = require_no_slashes(&[record]).unwrap_err();

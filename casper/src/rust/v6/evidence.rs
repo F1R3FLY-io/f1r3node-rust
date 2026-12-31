@@ -9,7 +9,7 @@ use super::record::{domain_digest, VoidReason};
 
 pub const EVIDENCE_DIGEST_DOMAIN: &[u8] = b"f1r3node:v6-evidence:v1";
 
-pub type EvidenceDigest = [u8; 32];
+pub type EvidenceDigest = crypto::rust::suite::value::DigestValue;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EvidenceClass {

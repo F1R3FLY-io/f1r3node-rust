@@ -45,6 +45,7 @@ use std::sync::Arc;
 use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
+use crypto::rust::suite::value::DigestValue;
 use models::rust::casper::protocol::casper_message::{HasSnapshot, SnapshotChunkResponse};
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
@@ -119,7 +120,7 @@ impl SnapshotSyncState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotCompletion {
     pub block_hash: Vec<u8>,
-    pub atomic_root: [u8; 32],
+    pub atomic_root: DigestValue,
     pub path: PathBuf,
 }
 
@@ -183,7 +184,7 @@ impl SnapshotChunkSyncDriver {
         // so `ready_to_fetch` skips it until we learn the target.
         let placeholder_target = SnapshotTarget {
             block_hash: block_hash.clone(),
-            merkle_root: [0u8; 32],
+            merkle_root: crypto::rust::suite::active::active_zero_value(),
             chunk_count: 0,
         };
         let state = SnapshotSyncState {
@@ -220,8 +221,9 @@ impl SnapshotChunkSyncDriver {
             }
         };
         // Convert wire merkle_root to fixed-size array.
-        let mut new_merkle = [0u8; 32];
-        if announcement.merkle_root.len() != 32 {
+        let Some(new_merkle) =
+            crypto::rust::suite::active::active_value_from_slice(announcement.merkle_root.as_ref())
+        else {
             warn!(
                 target: "f1r3fly.casper.snapshot_chunk_sync",
                 len = announcement.merkle_root.len(),
@@ -229,8 +231,7 @@ impl SnapshotChunkSyncDriver {
             );
             add_blacklist_capped(&mut state.blacklisted_sources, sender);
             return;
-        }
-        new_merkle.copy_from_slice(announcement.merkle_root.as_ref());
+        };
 
         // First reply: install the target.
         if state.retriever.target.chunk_count == 0 {
@@ -325,13 +326,7 @@ impl SnapshotChunkSyncDriver {
             None => return false,
         };
         // Content-address filename.
-        let atomic_root = {
-            use crypto::rust::hash::blake2b256::Blake2b256;
-            let h = Blake2b256::hash(assembled.clone());
-            let mut out = [0u8; 32];
-            out.copy_from_slice(&h);
-            out
-        };
+        let atomic_root = { crypto::rust::suite::active::active_hash_value(&assembled) };
         let path = rholang::rust::interpreter::io::snapshot::snapshot_path(
             &self.snapshot_dir,
             &atomic_root,
@@ -517,9 +512,9 @@ impl SnapshotChunkSyncDriver {
 /// the joiner needs to fetch it.
 pub async fn enumerate_and_enqueue_missing_snapshots(
     driver: &SnapshotChunkSyncDriver,
-    snapshot_merkle_roots: &Arc<tokio::sync::RwLock<HashMap<Vec<u8>, ([u8; 32], [u8; 32])>>>,
+    snapshot_merkle_roots: &Arc<tokio::sync::RwLock<HashMap<Vec<u8>, (DigestValue, DigestValue)>>>,
 ) -> usize {
-    let anchors: HashMap<Vec<u8>, ([u8; 32], [u8; 32])> =
+    let anchors: HashMap<Vec<u8>, (DigestValue, DigestValue)> =
         snapshot_merkle_roots.read().await.clone();
     let mut enqueued = 0;
     for (block_hash, (atomic_root, _merkle_root)) in anchors {
@@ -933,7 +928,7 @@ mod tests {
 
         let anchors = Arc::new(tokio::sync::RwLock::new(HashMap::from([
             (block_a.clone(), (atomic_a, merkle_a)),
-            (block_b.clone(), (atomic_b, merkle_b)),
+            (block_b.clone(), (atomic_b.into(), merkle_b.into())),
         ])));
         let driver = SnapshotChunkSyncDriver::new(snap_dir.path().to_path_buf());
         let n = enumerate_and_enqueue_missing_snapshots(&driver, &anchors).await;
@@ -1025,7 +1020,7 @@ mod tests {
         let mut state = SnapshotSyncState {
             retriever: Arc::new(SnapshotChunkRetriever::new(SnapshotTarget {
                 block_hash: vec![0; 32],
-                merkle_root: [0; 32],
+                merkle_root: [0; 32].into(),
                 chunk_count: 4,
             })),
             sources: VecDeque::from(vec![mk_peer("alice"), mk_peer("byz"), mk_peer("bob")]),

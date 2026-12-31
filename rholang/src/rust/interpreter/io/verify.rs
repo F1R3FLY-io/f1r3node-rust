@@ -35,6 +35,7 @@
 // for why observation-op hashes are verification targets (NEVER
 // peer-fetch targets).
 
+use crypto::rust::suite::value::DigestValue;
 use models::rhoapi::Par;
 use rspace_plus_plus::rspace::hashing::stable_hash_provider;
 
@@ -49,7 +50,10 @@ pub enum DivergenceReason {
     /// leader's cached reply hash extracted from `previous`.  Hex-
     /// rendered in `Display` for reply / log ergonomics; the raw
     /// bytes stay available for downstream analysis.
-    HashMismatch { fresh: [u8; 32], cached: [u8; 32] },
+    HashMismatch {
+        fresh: DigestValue,
+        cached: DigestValue,
+    },
     /// `previous` was empty — the follower had no cached leader
     /// reply Par to compare against.  Indicates an upstream RSpace-
     /// log gap (the leader produced but the log lost it, or the
@@ -193,17 +197,9 @@ impl FdPositionMutator {
     }
 }
 
-fn par_stable_hash(par: &Par) -> [u8; 32] {
+fn par_stable_hash(par: &Par) -> DigestValue {
     let h = stable_hash_provider::hash(par).bytes();
-    assert_eq!(
-        h.len(),
-        32,
-        "stable_hash_provider must produce 32-byte Blake2b256; got {}",
-        h.len()
-    );
-    let mut buf = [0u8; 32];
-    buf.copy_from_slice(&h);
-    buf
+    DigestValue::from_slice(&h).expect("a digest is 1 to 64 bytes")
 }
 
 /// Const-eval guard: every variant in `FdPositionMutator::ALL`
@@ -672,8 +668,8 @@ mod tests {
     #[test]
     fn divergence_reason_display_format_is_pinned() {
         let hash_mismatch = DivergenceReason::HashMismatch {
-            fresh: [0xAAu8; 32],
-            cached: [0xBBu8; 32],
+            fresh: [0xAAu8; 32].into(),
+            cached: [0xBBu8; 32].into(),
         };
         let s = format!("{hash_mismatch}");
         assert!(

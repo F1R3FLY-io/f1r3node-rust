@@ -78,8 +78,11 @@ impl Footprint {
     pub fn from_proto(cells: Vec<FootprintCellProto>) -> Result<Self, String> {
         let cells: Vec<(Bytes, u32)> = cells.into_iter().map(|c| (c.channel, c.access)).collect();
         for (channel, access) in &cells {
-            if channel.len() != 32 {
-                return Err("a footprint channel is 32 bytes".into());
+            if channel.len() != crypto::rust::suite::active::active_digest_len() {
+                return Err(format!(
+                    "a footprint channel is {} bytes",
+                    crypto::rust::suite::active::active_digest_len()
+                ));
             }
             if *access == 0 || access & !ACCESSES != 0 {
                 return Err(format!("unknown footprint access {access}"));

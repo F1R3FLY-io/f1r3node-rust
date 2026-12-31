@@ -44,7 +44,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-use crypto::rust::hash::blake2b256::Blake2b256;
+use crypto::rust::suite::value::DigestValue;
 
 use super::errors::poison_abort;
 
@@ -350,7 +350,7 @@ pub enum PayloadRef {
     /// Blake2b256 hash of the payload bytes.  Recipients of the
     /// WAL look up the actual bytes via the separate byte-payload
     /// distribution sub-protocol.
-    Hash([u8; 32]),
+    Hash(DigestValue),
     /// Reference into a deploy from a specific block position:
     /// `(block_hash, deploy_index, arg_index)`.  Followers can
     /// reconstruct the payload directly from the on-chain deploy
@@ -358,10 +358,14 @@ pub enum PayloadRef {
     /// by the MVP.
     #[allow(dead_code)]
     DeployRef {
-        block_hash: [u8; 32],
+        block_hash: DigestValue,
         deploy_index: u32,
         arg_index: u32,
     },
+}
+
+pub fn no_ack_hash() -> DigestValue {
+    DigestValue::zero(crypto::rust::suite::active::active_digest_len())
 }
 
 impl PayloadRef {
@@ -377,11 +381,7 @@ impl PayloadRef {
     /// `snapshot_chunk::hash_leaf` — fix the crypto crate API to
     /// accept `&[u8]` and both callers drop the clone.
     pub fn hash(bytes: &[u8]) -> Self {
-        let h = Blake2b256::hash(bytes.to_vec());
-        assert_eq!(h.len(), 32, "Blake2b256 must produce 32-byte digest");
-        let mut buf = [0u8; 32];
-        buf.copy_from_slice(&h);
-        PayloadRef::Hash(buf)
+        PayloadRef::Hash(crypto::rust::suite::active::active_hash_value(bytes))
     }
 }
 
@@ -413,7 +413,7 @@ pub trait PayloadPersistence: Send + Sync + std::fmt::Debug {
     /// Returns the computed hash so the caller can echo it into
     /// the WAL entry.  Idempotent — a second call with the same
     /// bytes is a no-op (or an overwrite with identical content).
-    fn persist(&self, bytes: &[u8]) -> Result<[u8; 32], String>;
+    fn persist(&self, bytes: &[u8]) -> Result<DigestValue, String>;
 }
 
 /// Serving-side "payload source" recorder — the second tier of
@@ -454,7 +454,7 @@ pub trait PayloadSourceRecorder: Send + Sync + std::fmt::Debug {
     /// Record that `payload_hash` was produced by the deploy
     /// identified by `deploy_sig`.  Idempotent by content;
     /// last-writer-wins on the `(payload_hash → deploy_sig)` key.
-    fn record(&self, payload_hash: [u8; 32], deploy_sig: &[u8]) -> Result<(), String>;
+    fn record(&self, payload_hash: DigestValue, deploy_sig: &[u8]) -> Result<(), String>;
 }
 
 // Compile-time witness that `Wal: Send + Sync`.  Hoisted to module
@@ -538,7 +538,7 @@ struct WalInner {
     /// Produce event's `channel_hash` for a fresh unforgeable, so
     /// log-order drain naturally skips these entries and falls
     /// back to insertion order.
-    ack_hashes: Vec<[u8; 32]>,
+    ack_hashes: Vec<DigestValue>,
 }
 
 impl Wal {
@@ -557,7 +557,7 @@ impl Wal {
     /// `FSERR_QUOTA_EXCEEDED`.
     #[allow(clippy::result_unit_err)]
     pub fn append(&self, entry: WalEntry) -> Result<(), ()> {
-        self.append_with_ack(entry, [0u8; 32])
+        self.append_with_ack(entry, no_ack_hash())
     }
 
     /// Append an entry with its ack-channel hash for the
@@ -571,7 +571,7 @@ impl Wal {
     /// Returns `Err(())` if appending would exceed
     /// `MAX_WAL_ENTRIES`.
     #[allow(clippy::result_unit_err)]
-    pub fn append_with_ack(&self, entry: WalEntry, ack_hash: [u8; 32]) -> Result<(), ()> {
+    pub fn append_with_ack(&self, entry: WalEntry, ack_hash: DigestValue) -> Result<(), ()> {
         let mut guard = poison_abort(self.inner.write(), "Wal");
         if guard.entries.len() >= MAX_WAL_ENTRIES {
             return Err(());
@@ -765,7 +765,7 @@ impl Wal {
     pub fn take_deploy_entries_in_log_order(
         &self,
         mark: WalMark,
-        produce_channel_hashes: &[[u8; 32]],
+        produce_channel_hashes: &[DigestValue],
     ) -> Vec<WalEntry> {
         let mut guard = poison_abort(self.inner.write(), "Wal");
         if mark.len >= guard.entries.len() {
@@ -783,14 +783,14 @@ impl Wal {
             "Wal invariant: entries and ack_hashes must be index-aligned pre-drain"
         );
         let drained_entries: Vec<WalEntry> = guard.entries.split_off(mark.len);
-        let drained_acks: Vec<[u8; 32]> = guard.ack_hashes.split_off(mark.len);
+        let drained_acks: Vec<DigestValue> = guard.ack_hashes.split_off(mark.len);
         drop(guard);
         // Build ack_hash → drained-index map for O(1) lookup.
         // First-wins on duplicate ack hashes (shouldn't occur
         // for fresh unforgeables; first-wins mirrors insertion
         // order within the duplicate group — later duplicates
         // land in the unmatched-at-end tail below).
-        let mut index_by_ack: std::collections::HashMap<[u8; 32], usize> =
+        let mut index_by_ack: std::collections::HashMap<DigestValue, usize> =
             std::collections::HashMap::with_capacity(drained_acks.len());
         for (i, h) in drained_acks.iter().enumerate() {
             index_by_ack.entry(*h).or_insert(i);
@@ -842,7 +842,11 @@ impl Wal {
     /// `append` records when no ack hash was supplied).  Only pass
     /// fresh unforgeables from `stable_hash_provider::hash(ack_par)`
     /// — never the sentinel.
-    pub fn update_last_entry_by_ack_hash(&self, ack_hash: [u8; 32], new_entry: WalEntry) -> bool {
+    pub fn update_last_entry_by_ack_hash(
+        &self,
+        ack_hash: DigestValue,
+        new_entry: WalEntry,
+    ) -> bool {
         let mut guard = poison_abort(self.inner.write(), "Wal");
         assert_alignment(&guard);
         match find_by_ack_hash(&guard, &ack_hash) {
@@ -880,7 +884,7 @@ impl Wal {
     /// `update_last_entry_by_ack_hash`.
     pub fn update_partial_write_by_ack_hash(
         &self,
-        ack_hash: [u8; 32],
+        ack_hash: DigestValue,
         actual_bytes: &[u8],
     ) -> bool {
         let mut guard = poison_abort(self.inner.write(), "Wal");
@@ -908,7 +912,7 @@ impl Wal {
     /// Returns `true` if a match was found and updated.  Same
     /// reverse-tail-first search and sentinel caveat as
     /// `update_last_entry_by_ack_hash`.
-    pub fn update_outcome_by_ack_hash(&self, ack_hash: [u8; 32], outcome: WalOutcome) -> bool {
+    pub fn update_outcome_by_ack_hash(&self, ack_hash: DigestValue, outcome: WalOutcome) -> bool {
         let mut guard = poison_abort(self.inner.write(), "Wal");
         assert_alignment(&guard);
         match find_by_ack_hash(&guard, &ack_hash) {
@@ -938,7 +942,7 @@ impl Wal {
 /// Callers MUST first call `assert_alignment(&inner)` so the
 /// `entries` index reachable via the returned `Some(i)` is
 /// still valid for mutation.
-fn find_by_ack_hash(inner: &WalInner, ack_hash: &[u8; 32]) -> Option<usize> {
+fn find_by_ack_hash(inner: &WalInner, ack_hash: &DigestValue) -> Option<usize> {
     (0..inner.ack_hashes.len())
         .rev()
         .find(|&i| inner.ack_hashes[i] == *ack_hash)
@@ -966,6 +970,8 @@ fn assert_alignment(guard: &WalInner) {
 
 #[cfg(test)]
 mod tests {
+    use crypto::rust::hash::blake2b256::Blake2b256;
+
     use super::*;
 
     /// Hard-fork surface: MAX_WAL_ENTRIES stays at 65_536.  A
@@ -1103,7 +1109,7 @@ mod tests {
             panic!("PayloadRef::hash must yield the Hash variant");
         };
         let expected_vec = Blake2b256::hash(bytes.to_vec());
-        assert_eq!(computed.as_slice(), expected_vec.as_slice());
+        assert_eq!(computed.as_bytes(), expected_vec.as_slice());
     }
 
     /// Empty input produces a deterministic Blake2b256 digest —
@@ -1116,7 +1122,7 @@ mod tests {
             unreachable!()
         };
         let expected = Blake2b256::hash(Vec::new());
-        assert_eq!(bytes.as_slice(), expected.as_slice());
+        assert_eq!(bytes.as_bytes(), expected.as_slice());
     }
 
     /// `WalMark::len` and `WalMark::is_empty` round-trip.  Small
@@ -1168,7 +1174,7 @@ mod tests {
             extra_path: None,
             offset: None,
             length: Some(i),
-            payload_ref: Some(PayloadRef::Hash([i as u8; 32])),
+            payload_ref: Some(PayloadRef::Hash([i as u8; 32].into())),
             mode_bits: None,
             owner: None,
             group: None,
@@ -1223,8 +1229,10 @@ mod tests {
     #[test]
     fn wal_append_with_ack_populates_both_vecs() {
         let wal = Wal::new();
-        wal.append_with_ack(mk_entry(1), [0xAAu8; 32]).unwrap();
-        wal.append_with_ack(mk_entry(2), [0xBBu8; 32]).unwrap();
+        wal.append_with_ack(mk_entry(1), [0xAAu8; 32].into())
+            .unwrap();
+        wal.append_with_ack(mk_entry(2), [0xBBu8; 32].into())
+            .unwrap();
         assert_eq!(wal.len(), 2);
     }
 
@@ -1314,14 +1322,14 @@ mod tests {
     fn wal_take_deploy_entries_drains_only_post_mark_entries() {
         let wal = Wal::new();
         // Pre-deploy entries.
-        wal.append_with_ack(mk_entry(0), [0x01; 32]).unwrap();
-        wal.append_with_ack(mk_entry(1), [0x02; 32]).unwrap();
+        wal.append_with_ack(mk_entry(0), [0x01; 32].into()).unwrap();
+        wal.append_with_ack(mk_entry(1), [0x02; 32].into()).unwrap();
         let mark = wal.begin_deploy();
         assert_eq!(mark.len(), 2);
         // Deploy contributions.
-        wal.append_with_ack(mk_entry(2), [0x03; 32]).unwrap();
-        wal.append_with_ack(mk_entry(3), [0x04; 32]).unwrap();
-        wal.append_with_ack(mk_entry(4), [0x05; 32]).unwrap();
+        wal.append_with_ack(mk_entry(2), [0x03; 32].into()).unwrap();
+        wal.append_with_ack(mk_entry(3), [0x04; 32].into()).unwrap();
+        wal.append_with_ack(mk_entry(4), [0x05; 32].into()).unwrap();
         assert_eq!(wal.len(), 5);
 
         let drained = wal.take_deploy_entries_insertion_order(mark);
@@ -1345,7 +1353,7 @@ mod tests {
         // truncate_to / split_off inside append_with_ack's cap
         // check would not fire, but the invariant is verified
         // structurally by the single-guard design).
-        wal.append_with_ack(mk_entry(5), [0x06; 32]).unwrap();
+        wal.append_with_ack(mk_entry(5), [0x06; 32].into()).unwrap();
         assert_eq!(wal.len(), 3);
     }
 
@@ -1385,7 +1393,7 @@ mod tests {
     /// hash keyed on `i` (byte pattern `[i; 32]`).  Different
     /// `i` values give distinct hashes so tests can target
     /// specific entries without collision.
-    fn ack_hash(i: u8) -> [u8; 32] { [i; 32] }
+    fn ack_hash(i: u8) -> DigestValue { [i; 32].into() }
 
     #[test]
     fn update_last_entry_replaces_matched_entry() {
@@ -1558,11 +1566,11 @@ mod tests {
     /// can assert the call happened and the hash matches.
     #[derive(Debug, Default)]
     struct MockPersistence {
-        seen: Mutex<Vec<(Vec<u8>, [u8; 32])>>,
+        seen: Mutex<Vec<(Vec<u8>, DigestValue)>>,
     }
 
     impl PayloadPersistence for MockPersistence {
-        fn persist(&self, bytes: &[u8]) -> Result<[u8; 32], String> {
+        fn persist(&self, bytes: &[u8]) -> Result<DigestValue, String> {
             let hash = match PayloadRef::hash(bytes) {
                 PayloadRef::Hash(h) => h,
                 _ => unreachable!("PayloadRef::hash always yields Hash"),
@@ -1604,7 +1612,7 @@ mod tests {
         #[derive(Debug)]
         struct AlwaysFails;
         impl PayloadPersistence for AlwaysFails {
-            fn persist(&self, _bytes: &[u8]) -> Result<[u8; 32], String> {
+            fn persist(&self, _bytes: &[u8]) -> Result<DigestValue, String> {
                 Err("backend unavailable".to_string())
             }
         }
@@ -1619,11 +1627,11 @@ mod tests {
     /// `record` call for later assertions.
     #[derive(Debug, Default)]
     struct MockRecorder {
-        seen: Mutex<Vec<([u8; 32], Vec<u8>)>>,
+        seen: Mutex<Vec<(DigestValue, Vec<u8>)>>,
     }
 
     impl PayloadSourceRecorder for MockRecorder {
-        fn record(&self, payload_hash: [u8; 32], deploy_sig: &[u8]) -> Result<(), String> {
+        fn record(&self, payload_hash: DigestValue, deploy_sig: &[u8]) -> Result<(), String> {
             self.seen
                 .lock()
                 .unwrap()
@@ -1640,12 +1648,12 @@ mod tests {
     fn payload_source_recorder_dyn_roundtrip() {
         let mock = Arc::new(MockRecorder::default());
         let handle: Arc<dyn PayloadSourceRecorder> = mock.clone();
-        handle.record([0xAAu8; 32], b"deploy-sig-1").unwrap();
-        handle.record([0xBBu8; 32], b"deploy-sig-2").unwrap();
+        handle.record([0xAAu8; 32].into(), b"deploy-sig-1").unwrap();
+        handle.record([0xBBu8; 32].into(), b"deploy-sig-2").unwrap();
         let log = mock.seen.lock().unwrap();
         assert_eq!(log.len(), 2);
-        assert_eq!(log[0], ([0xAAu8; 32], b"deploy-sig-1".to_vec()));
-        assert_eq!(log[1], ([0xBBu8; 32], b"deploy-sig-2".to_vec()));
+        assert_eq!(log[0], ([0xAAu8; 32].into(), b"deploy-sig-1".to_vec()));
+        assert_eq!(log[1], ([0xBBu8; 32].into(), b"deploy-sig-2".to_vec()));
     }
 
     /// A `PayloadSourceRecorder` impl that returns `Err(_)` — pins
@@ -1659,12 +1667,12 @@ mod tests {
         #[derive(Debug)]
         struct AlwaysFails;
         impl PayloadSourceRecorder for AlwaysFails {
-            fn record(&self, _payload_hash: [u8; 32], _deploy_sig: &[u8]) -> Result<(), String> {
+            fn record(&self, _payload_hash: DigestValue, _deploy_sig: &[u8]) -> Result<(), String> {
                 Err("index backend down".to_string())
             }
         }
         let boxed: Box<dyn PayloadSourceRecorder> = Box::new(AlwaysFails);
-        match boxed.record([0; 32], b"sig") {
+        match boxed.record([0; 32].into(), b"sig") {
             Err(msg) => assert!(msg.contains("backend")),
             Ok(()) => panic!("AlwaysFails must return Err"),
         }
@@ -1686,10 +1694,14 @@ mod tests {
     fn take_deploy_entries_in_log_order_reorders_by_log() {
         let wal = Wal::new();
         let mark = wal.begin_deploy();
-        wal.append_with_ack(mk_entry(1), [0xA1; 32]).unwrap();
-        wal.append_with_ack(mk_entry(2), [0xA2; 32]).unwrap();
-        wal.append_with_ack(mk_entry(3), [0xA3; 32]).unwrap();
-        let log = [[0xA3; 32], [0xA2; 32], [0xA1; 32]];
+        wal.append_with_ack(mk_entry(1), [0xA1; 32].into()).unwrap();
+        wal.append_with_ack(mk_entry(2), [0xA2; 32].into()).unwrap();
+        wal.append_with_ack(mk_entry(3), [0xA3; 32].into()).unwrap();
+        let log = [
+            DigestValue::from([0xA3u8; 32]),
+            DigestValue::from([0xA2u8; 32]),
+            DigestValue::from([0xA1u8; 32]),
+        ];
         let drained = wal.take_deploy_entries_in_log_order(mark, &log);
         let lens: Vec<_> = drained.iter().map(|e| e.length.unwrap()).collect();
         assert_eq!(lens, vec![3, 2, 1], "log order must drive emission order");
@@ -1709,10 +1721,13 @@ mod tests {
         // Entry 1 has a log-matched hash; entry 2 has the
         // sentinel `[0u8; 32]` (legacy append path); entry 3
         // has a log-matched hash.
-        wal.append_with_ack(mk_entry(1), [0xA1; 32]).unwrap();
+        wal.append_with_ack(mk_entry(1), [0xA1; 32].into()).unwrap();
         wal.append(mk_entry(2)).unwrap(); // sentinel ack
-        wal.append_with_ack(mk_entry(3), [0xA3; 32]).unwrap();
-        let log = [[0xA3; 32], [0xA1; 32]]; // omits sentinel
+        wal.append_with_ack(mk_entry(3), [0xA3; 32].into()).unwrap();
+        let log = [
+            DigestValue::from([0xA3u8; 32]),
+            DigestValue::from([0xA1u8; 32]),
+        ]; // omits sentinel
         let drained = wal.take_deploy_entries_in_log_order(mark, &log);
         let lens: Vec<_> = drained.iter().map(|e| e.length.unwrap()).collect();
         assert_eq!(
@@ -1729,10 +1744,14 @@ mod tests {
     fn take_deploy_entries_in_log_order_skips_log_hashes_without_wal_entries() {
         let wal = Wal::new();
         let mark = wal.begin_deploy();
-        wal.append_with_ack(mk_entry(1), [0xA1; 32]).unwrap();
+        wal.append_with_ack(mk_entry(1), [0xA1; 32].into()).unwrap();
         // Log mentions [0xA1, 0xA9, 0xA2] but only 0xA1 is in
         // the WAL.
-        let log = [[0xA1; 32], [0xA9; 32], [0xA2; 32]];
+        let log = [
+            DigestValue::from([0xA1u8; 32]),
+            DigestValue::from([0xA9u8; 32]),
+            DigestValue::from([0xA2u8; 32]),
+        ];
         let drained = wal.take_deploy_entries_in_log_order(mark, &log);
         let lens: Vec<_> = drained.iter().map(|e| e.length.unwrap()).collect();
         assert_eq!(lens, vec![1]);
@@ -1744,9 +1763,9 @@ mod tests {
     #[test]
     fn take_deploy_entries_in_log_order_mark_at_or_past_len_returns_empty() {
         let wal = Wal::new();
-        wal.append_with_ack(mk_entry(1), [0xA1; 32]).unwrap();
+        wal.append_with_ack(mk_entry(1), [0xA1; 32].into()).unwrap();
         let mark = wal.snapshot_mark(); // == current len
-        let drained = wal.take_deploy_entries_in_log_order(mark, &[[0xA1; 32]]);
+        let drained = wal.take_deploy_entries_in_log_order(mark, &[[0xA1; 32].into()]);
         assert!(drained.is_empty());
         assert_eq!(
             wal.len(),
@@ -1764,9 +1783,9 @@ mod tests {
     fn take_deploy_entries_in_log_order_duplicate_ack_hashes_first_wins() {
         let wal = Wal::new();
         let mark = wal.begin_deploy();
-        wal.append_with_ack(mk_entry(1), [0xDD; 32]).unwrap();
-        wal.append_with_ack(mk_entry(2), [0xDD; 32]).unwrap(); // dup
-        let log = [[0xDD; 32]];
+        wal.append_with_ack(mk_entry(1), [0xDD; 32].into()).unwrap();
+        wal.append_with_ack(mk_entry(2), [0xDD; 32].into()).unwrap(); // dup
+        let log = [DigestValue::from([0xDDu8; 32])];
         let drained = wal.take_deploy_entries_in_log_order(mark, &log);
         let lens: Vec<_> = drained.iter().map(|e| e.length.unwrap()).collect();
         // Entry 1 wins the log match; entry 2 falls through to
@@ -1780,11 +1799,14 @@ mod tests {
     #[test]
     fn take_deploy_entries_in_log_order_drains_the_buffer() {
         let wal = Wal::new();
-        wal.append_with_ack(mk_entry(0), [0x00; 32]).unwrap();
+        wal.append_with_ack(mk_entry(0), [0x00; 32].into()).unwrap();
         let mark = wal.begin_deploy(); // mark after entry 0
-        wal.append_with_ack(mk_entry(1), [0xA1; 32]).unwrap();
-        wal.append_with_ack(mk_entry(2), [0xA2; 32]).unwrap();
-        let log = [[0xA1; 32], [0xA2; 32]];
+        wal.append_with_ack(mk_entry(1), [0xA1; 32].into()).unwrap();
+        wal.append_with_ack(mk_entry(2), [0xA2; 32].into()).unwrap();
+        let log = [
+            DigestValue::from([0xA1u8; 32]),
+            DigestValue::from([0xA2u8; 32]),
+        ];
         let drained = wal.take_deploy_entries_in_log_order(mark, &log);
         assert_eq!(drained.len(), 2);
         assert_eq!(wal.len(), 1, "pre-deploy entry survives, deploy's drained");
@@ -1802,8 +1824,8 @@ mod tests {
     fn take_deploy_entries_in_log_order_empty_log_falls_back_to_insertion() {
         let wal = Wal::new();
         let mark = wal.begin_deploy();
-        wal.append_with_ack(mk_entry(1), [0xA1; 32]).unwrap();
-        wal.append_with_ack(mk_entry(2), [0xA2; 32]).unwrap();
+        wal.append_with_ack(mk_entry(1), [0xA1; 32].into()).unwrap();
+        wal.append_with_ack(mk_entry(2), [0xA2; 32].into()).unwrap();
         let drained = wal.take_deploy_entries_in_log_order(mark, &[]);
         let lens: Vec<_> = drained.iter().map(|e| e.length.unwrap()).collect();
         assert_eq!(lens, vec![1, 2]);

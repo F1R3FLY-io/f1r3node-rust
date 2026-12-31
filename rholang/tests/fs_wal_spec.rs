@@ -26,8 +26,9 @@
 mod tests {
     use std::sync::Arc;
 
-    use crypto::rust::hash::blake2b256::Blake2b256;
     use crypto::rust::hash::blake2b512_random::Blake2b512Random;
+    use crypto::rust::suite::active::active_hash;
+    use crypto::rust::suite::value::DigestValue;
     use fileio_test_fixtures::{apply_wal_translated, assert_dir_trees_byte_identical};
     use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
     use rholang::rust::interpreter::accounting::costs::Cost;
@@ -896,7 +897,7 @@ mod tests {
                 extra_path: None,
                 offset: Some(i),
                 length: Some(1),
-                payload_ref: Some(PayloadRef::Hash([i as u8; 32])),
+                payload_ref: Some(PayloadRef::Hash([i as u8; 32].into())),
                 mode_bits: None,
                 owner: None,
                 group: None,
@@ -976,7 +977,7 @@ mod tests {
         // Three deploys, each opens + does one or two ops + closes.
         // Mixed Consensus + Oracular so the follower must observe
         // WAL entries only from the Consensus caps.
-        let deploys: Vec<(String, [u8; 32])> = vec![
+        let deploys: Vec<(String, DigestValue)> = vec![
             (
                 format!(
                     r#"
@@ -995,7 +996,7 @@ mod tests {
                     }}
                     "#
                 ),
-                [1u8; 32],
+                [1u8; 32].into(),
             ),
             (
                 format!(
@@ -1019,7 +1020,7 @@ mod tests {
                     }}
                     "#
                 ),
-                [2u8; 32],
+                [2u8; 32].into(),
             ),
             (
                 // Oracular deploy — must NOT emit WAL entries.  The
@@ -1041,7 +1042,7 @@ mod tests {
                     }}
                     "#
                 ),
-                [3u8; 32],
+                [3u8; 32].into(),
             ),
         ];
 
@@ -1353,7 +1354,7 @@ mod tests {
 
         let real_payload: &[u8] = &[0x99, 0xAA];
         let real_offset: u64 = 4;
-        let mut sidecar: std::collections::HashMap<[u8; 32], Vec<u8>> =
+        let mut sidecar: std::collections::HashMap<DigestValue, Vec<u8>> =
             std::collections::HashMap::new();
         if let PayloadRef::Hash(h) = PayloadRef::hash(real_payload) {
             sidecar.insert(h, real_payload.to_vec());
@@ -1384,7 +1385,7 @@ mod tests {
                 extra_path: None,
                 offset: Some(8),
                 length: Some(4),
-                payload_ref: Some(PayloadRef::Hash(bogus_hash)),
+                payload_ref: Some(PayloadRef::Hash(bogus_hash.into())),
                 mode_bits: None,
                 owner: None,
                 group: None,

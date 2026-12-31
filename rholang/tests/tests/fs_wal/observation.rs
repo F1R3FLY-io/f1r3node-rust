@@ -3107,7 +3107,7 @@ async fn read_on_consensus_cap_appends_read_wal_entry() {
     // `FileHandle::position` for the position-tracking model.
     assert_eq!(e.offset, Some(0));
     assert_eq!(e.length, Some(payload.len() as u64));
-    let expected_hash: Vec<u8> = Blake2b256::hash(payload.to_vec());
+    let expected_hash: Vec<u8> = active_hash(&payload.to_vec());
     match &e.payload_ref {
         Some(PayloadRef::Hash(h)) => {
             assert_eq!(&h[..], &expected_hash[..], "read payload hash mismatch")
@@ -3155,7 +3155,7 @@ async fn read_at_on_consensus_cap_appends_read_at_entry() {
     assert_eq!(entries[0].op, WalOp::ReadAt);
     assert_eq!(entries[0].offset, Some(4));
     assert_eq!(entries[0].length, Some(5));
-    let expected_hash: Vec<u8> = Blake2b256::hash(b"world".to_vec());
+    let expected_hash: Vec<u8> = active_hash(&b"world".to_vec());
     match &entries[0].payload_ref {
         Some(PayloadRef::Hash(h)) => assert_eq!(&h[..], &expected_hash[..]),
         other => panic!("expected Hash, got {other:?}"),
@@ -3330,7 +3330,7 @@ async fn read_returning_zero_bytes_still_appends_wal_entry() {
     );
     assert_eq!(entries[0].op, WalOp::Read);
     assert_eq!(entries[0].length, Some(0));
-    let expected_empty_hash: Vec<u8> = Blake2b256::hash(Vec::new());
+    let expected_empty_hash: Vec<u8> = active_hash(&Vec::new());
     match &entries[0].payload_ref {
         Some(PayloadRef::Hash(h)) => {
             assert_eq!(&h[..], &expected_empty_hash[..], "empty-payload hash canon")

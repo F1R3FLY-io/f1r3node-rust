@@ -71,7 +71,9 @@
 // bytes, odd-tail treatment, empty sentinel) is a hard fork —
 // pinned by `merkle_tree_shape_pinned_by_golden_hex`.
 
-use crypto::rust::hash::merkle::{self, MerkleParams};
+use crypto::rust::suite::active::active_digest;
+use crypto::rust::suite::merkle::{self, MerkleParams};
+use crypto::rust::suite::value::DigestValue;
 
 /// Chunk size for snapshot fetch.  4 MiB per chunk.  See file-level
 /// docstring for the rationale.  Hard-fork surface.
@@ -82,7 +84,7 @@ pub const CHUNK_SIZE: usize = 4 * 1024 * 1024;
 /// Blake2b256 is preimage-resistant AND every real leaf/interior
 /// hash is domain-tagged (see `LEAF_DOMAIN` / `INTERIOR_DOMAIN`
 /// below).
-pub const EMPTY_SNAPSHOT_ROOT: [u8; 32] = merkle::EMPTY_ROOT;
+pub fn empty_snapshot_root() -> DigestValue { merkle::empty_root(active_digest()) }
 
 /// Domain-separation byte prepended to chunk bytes before hashing
 /// to produce a leaf hash.  Distinguishes leaf inputs from interior
@@ -118,7 +120,7 @@ pub struct SnapshotChunk {
     /// `Blake2b256(LEAF_DOMAIN || bytes)` — the domain-tagged leaf
     /// hash.  Precomputed at chunk time so wire verification skips
     /// a rehash on the send path.
-    pub hash: [u8; 32],
+    pub hash: DigestValue,
 }
 
 /// Split a snapshot blob into fixed-size chunks + per-chunk
@@ -144,8 +146,8 @@ pub fn chunk_snapshot(bytes: &[u8]) -> Vec<SnapshotChunk> {
 /// Compute the Merkle root over the per-chunk hashes.  Deterministic
 /// across validators for identical input.  The empty case returns
 /// `EMPTY_SNAPSHOT_ROOT`.
-pub fn snapshot_merkle_root(chunk_hashes: &[[u8; 32]]) -> [u8; 32] {
-    merkle::merkle_root(&MERKLE_PARAMS, chunk_hashes)
+pub fn snapshot_merkle_root(chunk_hashes: &[DigestValue]) -> DigestValue {
+    merkle::merkle_root(active_digest(), &MERKLE_PARAMS, chunk_hashes)
 }
 
 /// Verify a chunk against its claimed hash.  Returns `true` if
@@ -166,18 +168,24 @@ pub type MerkleProof = merkle::MerkleProof;
 /// Build the inclusion proof for `index` in a snapshot with the
 /// given `chunk_hashes` sequence.  Returns None if `index` is out
 /// of range.
-pub fn build_merkle_proof(chunk_hashes: &[[u8; 32]], index: u32) -> Option<MerkleProof> {
-    merkle::build_proof(&MERKLE_PARAMS, chunk_hashes, index)
+pub fn build_merkle_proof(chunk_hashes: &[DigestValue], index: u32) -> Option<MerkleProof> {
+    merkle::build_proof(active_digest(), &MERKLE_PARAMS, chunk_hashes, index)
 }
 
 /// Verify that `chunk_hash` at `proof.index` participates in the
 /// Merkle tree rooted at `root`.  Constant work per proof step.
-pub fn verify_merkle_proof(root: &[u8; 32], chunk_hash: &[u8; 32], proof: &MerkleProof) -> bool {
-    merkle::verify_proof(&MERKLE_PARAMS, root, chunk_hash, proof)
+pub fn verify_merkle_proof(
+    root: &DigestValue,
+    chunk_hash: &DigestValue,
+    proof: &MerkleProof,
+) -> bool {
+    merkle::verify_proof(active_digest(), &MERKLE_PARAMS, root, chunk_hash, proof)
 }
 
 /// Domain-tagged leaf hash: `Blake2b256(LEAF_DOMAIN || bytes)`.
-fn hash_leaf(bytes: &[u8]) -> [u8; 32] { merkle::hash_leaf_tagged(LEAF_DOMAIN, bytes) }
+fn hash_leaf(bytes: &[u8]) -> DigestValue {
+    merkle::hash_leaf_tagged(active_digest(), LEAF_DOMAIN, bytes)
+}
 
 #[cfg(test)]
 mod tests {
@@ -195,7 +203,7 @@ mod tests {
     fn empty_snapshot_chunks_to_empty_vec() {
         let chunks = chunk_snapshot(&[]);
         assert!(chunks.is_empty());
-        assert_eq!(snapshot_merkle_root(&[]), EMPTY_SNAPSHOT_ROOT);
+        assert_eq!(snapshot_merkle_root(&[]), empty_snapshot_root());
     }
 
     #[test]
@@ -248,8 +256,8 @@ mod tests {
         let bytes = vec![0x77u8; CHUNK_SIZE * 3 + 500];
         let chunks_a = chunk_snapshot(&bytes);
         let chunks_b = chunk_snapshot(&bytes);
-        let hashes_a: Vec<[u8; 32]> = chunks_a.iter().map(|c| c.hash).collect();
-        let hashes_b: Vec<[u8; 32]> = chunks_b.iter().map(|c| c.hash).collect();
+        let hashes_a: Vec<DigestValue> = chunks_a.iter().map(|c| c.hash).collect();
+        let hashes_b: Vec<DigestValue> = chunks_b.iter().map(|c| c.hash).collect();
         assert_eq!(hashes_a, hashes_b);
         assert_eq!(
             snapshot_merkle_root(&hashes_a),
@@ -261,12 +269,12 @@ mod tests {
     fn merkle_root_differs_on_content_change() {
         let mut bytes = vec![0x00u8; CHUNK_SIZE + 100];
         let chunks = chunk_snapshot(&bytes);
-        let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| c.hash).collect();
+        let hashes: Vec<DigestValue> = chunks.iter().map(|c| c.hash).collect();
         let root_a = snapshot_merkle_root(&hashes);
         // Flip a byte in chunk 1 (second chunk).
         bytes[CHUNK_SIZE + 50] ^= 0x01;
         let chunks_b = chunk_snapshot(&bytes);
-        let hashes_b: Vec<[u8; 32]> = chunks_b.iter().map(|c| c.hash).collect();
+        let hashes_b: Vec<DigestValue> = chunks_b.iter().map(|c| c.hash).collect();
         let root_b = snapshot_merkle_root(&hashes_b);
         assert_ne!(root_a, root_b);
     }
@@ -279,7 +287,7 @@ mod tests {
         let bytes = vec![0x33u8; CHUNK_SIZE * 4 + 700];
         let chunks = chunk_snapshot(&bytes);
         assert_eq!(chunks.len(), 5, "test setup: expected odd chunk count");
-        let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| c.hash).collect();
+        let hashes: Vec<DigestValue> = chunks.iter().map(|c| c.hash).collect();
         let root = snapshot_merkle_root(&hashes);
         for chunk in &chunks {
             let proof = build_merkle_proof(&hashes, chunk.index).expect("proof for valid index");
@@ -299,7 +307,7 @@ mod tests {
             bytes.extend(std::iter::repeat_n(byte, CHUNK_SIZE));
         }
         let chunks = chunk_snapshot(&bytes);
-        let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| c.hash).collect();
+        let hashes: Vec<DigestValue> = chunks.iter().map(|c| c.hash).collect();
         let root = snapshot_merkle_root(&hashes);
         let proof = build_merkle_proof(&hashes, 1).unwrap();
         // Verify proof for chunk 1 with chunk 0's hash — must reject.
@@ -314,11 +322,11 @@ mod tests {
     fn merkle_proof_rejects_bogus_root() {
         let bytes = vec![0x55u8; CHUNK_SIZE * 3];
         let chunks = chunk_snapshot(&bytes);
-        let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| c.hash).collect();
+        let hashes: Vec<DigestValue> = chunks.iter().map(|c| c.hash).collect();
         let proof = build_merkle_proof(&hashes, 0).unwrap();
         let bogus_root = [0xFFu8; 32];
         assert!(
-            !verify_merkle_proof(&bogus_root, &chunks[0].hash, &proof),
+            !verify_merkle_proof(&bogus_root.into(), &chunks[0].hash, &proof),
             "proof must NOT verify against a bogus root",
         );
     }
@@ -327,7 +335,7 @@ mod tests {
     fn build_merkle_proof_out_of_range_returns_none() {
         let bytes = vec![0x66u8; CHUNK_SIZE * 2];
         let chunks = chunk_snapshot(&bytes);
-        let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| c.hash).collect();
+        let hashes: Vec<DigestValue> = chunks.iter().map(|c| c.hash).collect();
         assert!(build_merkle_proof(&hashes, 99).is_none());
         // Empty snapshot: proof unbuilt regardless of index.
         assert!(build_merkle_proof(&[], 0).is_none());
@@ -351,7 +359,7 @@ mod tests {
         bytes.extend(std::iter::repeat_n(0xDDu8, 100));
         let chunks = chunk_snapshot(&bytes);
         assert_eq!(chunks.len(), 4);
-        let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| c.hash).collect();
+        let hashes: Vec<DigestValue> = chunks.iter().map(|c| c.hash).collect();
         let root = snapshot_merkle_root(&hashes);
         let hex = root.iter().fold(String::with_capacity(64), |mut acc, b| {
             use std::fmt::Write;

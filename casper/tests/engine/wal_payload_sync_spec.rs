@@ -13,6 +13,7 @@ use casper::rust::engine::wal_payload_retriever::{
 use casper::rust::engine::wal_payload_server::{
     has_wal_payload_announcement, serve_payload, InMemoryPayloadStore,
 };
+use crypto::rust::suite::value::DigestValue;
 use models::rust::casper::protocol::casper_message::WalPayloadResponse;
 use prost::bytes::Bytes;
 
@@ -27,11 +28,11 @@ async fn full_multi_payload_syncs_end_to_end() {
     let payloads: Vec<Vec<u8>> = (0..8)
         .map(|i| format!("payload-{i}").as_bytes().repeat(32 + i * 7))
         .collect();
-    let hashes: Vec<[u8; 32]> = payloads.iter().map(|b| store.insert(b.clone())).collect();
+    let hashes: Vec<DigestValue> = payloads.iter().map(|b| store.insert(b.clone())).collect();
 
     let retriever = WalPayloadRetriever::new();
     for h in &hashes {
-        retriever.enqueue(*h).await;
+        retriever.enqueue((*h).into()).await;
     }
     assert_eq!(retriever.pending_count().await, hashes.len());
 
@@ -94,14 +95,14 @@ async fn flood_of_unknown_payloads_rejects_cheaply() {
     // Enqueue a single real hash so the retriever has pending
     // state (realistic mid-sync condition).
     let real_hash = [0xAA; 32];
-    retriever.enqueue(real_hash).await;
+    retriever.enqueue(real_hash.into()).await;
 
     // Flood: well-formed responses for 100 different never-
     // requested hashes.  Each would cost ~200ms Blake2b256 if
     // the lookup ran AFTER the hash check.
     for i in 0..100 {
         let bytes = vec![i as u8; 1024];
-        let flood_hash = blake2b256(&bytes);
+        let flood_hash = payload_hash(&bytes);
         let flood_response = WalPayloadResponse {
             payload_hash: Bytes::copy_from_slice(&flood_hash),
             payload_bytes: Bytes::from(bytes),
@@ -127,7 +128,7 @@ async fn flood_of_unknown_payloads_rejects_cheaply() {
 async fn oversized_payload_rejects_before_lookup_or_hashing() {
     let retriever = WalPayloadRetriever::new();
     let hash = [0xBB; 32];
-    retriever.enqueue(hash).await; // tracked, so a well-formed oversized would still get caught
+    retriever.enqueue(hash.into()).await; // tracked, so a well-formed oversized would still get caught
 
     let oversized = WalPayloadResponse {
         payload_hash: Bytes::copy_from_slice(&hash),
@@ -153,7 +154,7 @@ async fn reducer_bypass_and_peer_fetch_compose_cleanly() {
     let reducer_bytes = b"reducer-reproduced-locally".to_vec();
     let fetch_bytes = b"must-fetch-from-peer".to_vec();
 
-    let reducer_hash = blake2b256(&reducer_bytes);
+    let reducer_hash = payload_hash(&reducer_bytes);
     let fetch_hash = store.insert(fetch_bytes.clone());
 
     let retriever = WalPayloadRetriever::new();
@@ -162,13 +163,13 @@ async fn reducer_bypass_and_peer_fetch_compose_cleanly() {
     retriever.enqueue(fetch_hash).await;
     assert!(
         retriever
-            .mark_resolved(reducer_hash, reducer_bytes.clone())
+            .mark_resolved(reducer_hash.into(), reducer_bytes.clone())
             .await
     );
 
     // Reducer-resolved is complete without any peer traffic.
     assert_eq!(
-        retriever.get_bytes(&reducer_hash).await.unwrap(),
+        retriever.get_bytes(&reducer_hash.into()).await.unwrap(),
         reducer_bytes
     );
 
@@ -282,9 +283,6 @@ async fn duplicate_responses_are_idempotent_mid_sync() {
     assert_eq!(retriever.get_bytes(&hash).await.unwrap(), bytes);
 }
 
-fn blake2b256(bytes: &[u8]) -> [u8; 32] {
-    let h = crypto::rust::hash::blake2b256::Blake2b256::hash(bytes.to_vec());
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&h);
-    out
+fn payload_hash(bytes: &[u8]) -> DigestValue {
+    crypto::rust::suite::active::active_hash_value(bytes)
 }

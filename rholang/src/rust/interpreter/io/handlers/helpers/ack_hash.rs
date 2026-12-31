@@ -23,6 +23,7 @@
 // `assert_eq!` surfaces the misconfiguration at first call rather
 // than as a downstream consensus divergence.
 
+use crypto::rust::suite::value::DigestValue;
 use models::rhoapi::Par;
 
 /// Compute the ack channel's 32-byte Blake2b256 digest.
@@ -30,18 +31,9 @@ use models::rhoapi::Par;
 /// Panics (release-mode) if the underlying `stable_hash_provider`
 /// returns a digest ≠ 32 bytes — the WAL ack sidecar hard-depends
 /// on a fixed 32-byte width.
-pub fn ack_channel_hash(ack: &Par) -> [u8; 32] {
+pub fn ack_channel_hash(ack: &Par) -> DigestValue {
     let h = rspace_plus_plus::rspace::hashing::stable_hash_provider::hash(ack).bytes();
-    assert_eq!(
-        h.len(),
-        32,
-        "Blake2b256 must produce 32-byte digest; got {} — the WAL ack sidecar \
-         hard-depends on a fixed 32-byte hash width",
-        h.len()
-    );
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&h);
-    out
+    DigestValue::from_slice(&h).expect("a digest is 1 to 64 bytes")
 }
 
 /// Derive a unique per-entry ack hash for a recursive-removeDir
@@ -63,25 +55,14 @@ pub fn ack_channel_hash(ack: &Par) -> [u8; 32] {
 /// symmetric: leader and follower see the same ack Par (via rig
 /// replay) and the same canonical path (via the reply-manifest
 /// lookup + `canonicalize_lexical`).
-pub fn per_entry_ack_seed(ack: &Par, path: &std::path::Path) -> [u8; 32] {
+pub fn per_entry_ack_seed(ack: &Par, path: &std::path::Path) -> DigestValue {
     let base = ack_channel_hash(ack);
     let path_bytes = path.as_os_str().as_encoded_bytes();
     let mut buf = Vec::with_capacity(base.len() + 1 + path_bytes.len());
     buf.extend_from_slice(&base);
     buf.push(0xFE);
     buf.extend_from_slice(path_bytes);
-    let h = crypto::rust::hash::blake2b256::Blake2b256::hash(buf);
-    assert_eq!(
-        h.len(),
-        32,
-        "Blake2b256 must produce 32-byte digest; got {} — \
-         per-entry ack sidecar hard-depends on a fixed 32-byte \
-         hash width",
-        h.len()
-    );
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&h);
-    out
+    crypto::rust::suite::active::active_hash_value(&buf)
 }
 
 /// X-3 / SEC-Mi-03: cap for `walk_dirfd_recursive`'s descent-depth

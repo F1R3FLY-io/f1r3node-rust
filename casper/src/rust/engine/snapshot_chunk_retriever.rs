@@ -34,6 +34,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crypto::rust::suite::value::DigestValue;
 use models::rust::casper::protocol::casper_message::SnapshotChunkResponse;
 use rholang::rust::interpreter::io::snapshot_chunk::{
     verify_chunk_hash, verify_merkle_proof, MerkleProof, SnapshotChunk,
@@ -107,7 +108,7 @@ pub const MAX_MERKLE_PROOF_STEPS: usize = 40;
 #[derive(Debug, Clone)]
 pub struct SnapshotTarget {
     pub block_hash: Vec<u8>,
-    pub merkle_root: [u8; 32],
+    pub merkle_root: DigestValue,
     pub chunk_count: u32,
 }
 
@@ -279,7 +280,7 @@ impl SnapshotChunkRetriever {
         if response.chunk_count != self.target.chunk_count {
             return AdmitOutcome::ChunkCountMismatch;
         }
-        let anchored_root: [u8; 32] = self.target.merkle_root;
+        let anchored_root: DigestValue = self.target.merkle_root;
         let response_root = match slice_to_hash(&response.merkle_root) {
             Some(h) => h,
             None => return AdmitOutcome::MerkleRootMismatch,
@@ -307,7 +308,7 @@ impl SnapshotChunkRetriever {
         }
         // Merkle inclusion: the chunk_hash at chunk_index must
         // participate in the tree rooted at anchored_root.
-        let siblings: Vec<([u8; 32], bool)> = response
+        let siblings: Vec<(DigestValue, bool)> = response
             .merkle_proof
             .iter()
             .filter_map(|step| {
@@ -395,13 +396,8 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn slice_to_hash(slice: &[u8]) -> Option<[u8; 32]> {
-    if slice.len() != 32 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    out.copy_from_slice(slice);
-    Some(out)
+fn slice_to_hash(slice: &[u8]) -> Option<DigestValue> {
+    crypto::rust::suite::active::active_value_from_slice(slice)
 }
 
 #[cfg(test)]
@@ -423,7 +419,7 @@ mod tests {
     ) -> (SnapshotTarget, SnapshotChunkResponse) {
         let bytes: Vec<u8> = (0..payload_size).map(|i| (i % 251) as u8).collect();
         let chunks = chunk_snapshot(&bytes);
-        let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| c.hash).collect();
+        let hashes: Vec<DigestValue> = chunks.iter().map(|c| c.hash).collect();
         let merkle_root = snapshot_merkle_root(&hashes);
         let target = SnapshotTarget {
             block_hash: block_hash.to_vec(),

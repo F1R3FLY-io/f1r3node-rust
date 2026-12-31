@@ -14,6 +14,7 @@ use casper::rust::engine::snapshot_chunk_retriever::{
     AdmitOutcome, SnapshotChunkRetriever, SnapshotTarget, MAX_CHUNK_BYTES, MAX_MERKLE_PROOF_STEPS,
 };
 use casper::rust::engine::snapshot_chunk_server::{has_snapshot_announcement, serve_chunk};
+use crypto::rust::suite::value::DigestValue;
 use models::rust::casper::protocol::casper_message::{MerkleProofStep, SnapshotChunkResponse};
 use prost::bytes::Bytes;
 use rholang::rust::interpreter::io::snapshot::write_snapshot;
@@ -49,7 +50,9 @@ fn mk_padded_entry(tag: &str, path_pad_bytes: usize) -> WalEntry {
 /// identifiers so different tags produce distinct snapshots
 /// with distinct roots.  Caller drops `_dir` at scope end to
 /// clean up.
-fn multi_chunk_snapshot_fixture(tag: u8) -> (Vec<u8>, [u8; 32], [u8; 32], u32, tempfile::TempDir) {
+fn multi_chunk_snapshot_fixture(
+    tag: u8,
+) -> (Vec<u8>, DigestValue, DigestValue, u32, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     // ~2 KiB per entry × 8192 entries ≈ 16 MiB → ~4 chunks.
     // Tag goes into the entry name so different fixtures
@@ -89,7 +92,7 @@ async fn full_multi_chunk_snapshot_syncs_end_to_end() {
     // Joiner-side: pin target from the server's announcement.
     let target = SnapshotTarget {
         block_hash: block_hash.clone(),
-        merkle_root,
+        merkle_root: merkle_root.into(),
         chunk_count,
     };
     let retriever = SnapshotChunkRetriever::new(target);
@@ -98,8 +101,13 @@ async fn full_multi_chunk_snapshot_syncs_end_to_end() {
     // Fetch each chunk in order (sync-driver would run this
     // concurrently; sequential here keeps the test readable).
     for i in 0..chunk_count {
-        let response =
-            serve_chunk(&block_hash, i, (atomic_root, merkle_root), dir.path()).expect("serve");
+        let response = serve_chunk(
+            &block_hash,
+            i,
+            (atomic_root.into(), merkle_root.into()),
+            dir.path(),
+        )
+        .expect("serve");
         assert_eq!(
             retriever.admit_response(&response).await,
             AdmitOutcome::ChunkAccepted,
@@ -112,7 +120,7 @@ async fn full_multi_chunk_snapshot_syncs_end_to_end() {
     let assembled = retriever.assemble().await.expect("complete → Some");
     let expected = std::fs::read(rholang::rust::interpreter::io::snapshot::snapshot_path(
         dir.path(),
-        &atomic_root,
+        &atomic_root.into(),
     ))
     .expect("read snapshot");
     assert_eq!(assembled, expected);
@@ -132,13 +140,19 @@ async fn partial_byzantine_response_leaves_tampered_index_pending() {
 
     let target = SnapshotTarget {
         block_hash: block_hash.clone(),
-        merkle_root,
+        merkle_root: merkle_root.into(),
         chunk_count,
     };
     let retriever = SnapshotChunkRetriever::new(target);
 
     // Admit a tampered response for chunk 1 (byzantine peer).
-    let mut tampered = serve_chunk(&block_hash, 1, (atomic_root, merkle_root), dir.path()).unwrap();
+    let mut tampered = serve_chunk(
+        &block_hash,
+        1,
+        (atomic_root.into(), merkle_root.into()),
+        dir.path(),
+    )
+    .unwrap();
     let mut b = tampered.chunk_bytes.to_vec();
     b[0] ^= 0x01;
     tampered.chunk_bytes = Bytes::from(b);
@@ -153,7 +167,13 @@ async fn partial_byzantine_response_leaves_tampered_index_pending() {
         if i == 1 {
             continue;
         }
-        let response = serve_chunk(&block_hash, i, (atomic_root, merkle_root), dir.path()).unwrap();
+        let response = serve_chunk(
+            &block_hash,
+            i,
+            (atomic_root.into(), merkle_root.into()),
+            dir.path(),
+        )
+        .unwrap();
         assert_eq!(
             retriever.admit_response(&response).await,
             AdmitOutcome::ChunkAccepted,
@@ -166,7 +186,13 @@ async fn partial_byzantine_response_leaves_tampered_index_pending() {
 
     // Clean re-serve of chunk 1 admits — progress on the other
     // chunks is preserved.
-    let clean = serve_chunk(&block_hash, 1, (atomic_root, merkle_root), dir.path()).unwrap();
+    let clean = serve_chunk(
+        &block_hash,
+        1,
+        (atomic_root.into(), merkle_root.into()),
+        dir.path(),
+    )
+    .unwrap();
     assert_eq!(
         retriever.admit_response(&clean).await,
         AdmitOutcome::ChunkAccepted,
@@ -191,14 +217,20 @@ async fn stale_target_rejects_wrong_snapshot_responses() {
 
     let target = SnapshotTarget {
         block_hash: block_hash_a.clone(),
-        merkle_root: merkle_a,
+        merkle_root: merkle_a.into(),
         chunk_count: chunk_count_a,
     };
     let retriever = SnapshotChunkRetriever::new(target);
 
     // A byzantine peer serves a chunk from snapshot B with
     // block_hash claimed as A.
-    let mut bogus = serve_chunk(&block_hash_a, 0, (atomic_b, merkle_b), dir_b.path()).unwrap();
+    let mut bogus = serve_chunk(
+        &block_hash_a,
+        0,
+        (atomic_b.into(), merkle_b.into()),
+        dir_b.path(),
+    )
+    .unwrap();
     // Response's merkle_root is B's; retriever pinned A's.
     assert_eq!(
         retriever.admit_response(&bogus).await,
@@ -214,7 +246,13 @@ async fn stale_target_rejects_wrong_snapshot_responses() {
     );
 
     // Clean serve from A's snapshot still admits.
-    let clean = serve_chunk(&block_hash_a, 0, (atomic_a, merkle_a), dir_a.path()).unwrap();
+    let clean = serve_chunk(
+        &block_hash_a,
+        0,
+        (atomic_a.into(), merkle_a.into()),
+        dir_a.path(),
+    )
+    .unwrap();
     assert_eq!(
         retriever.admit_response(&clean).await,
         AdmitOutcome::ChunkAccepted,
@@ -234,13 +272,19 @@ async fn security_caps_reject_before_hashing_mid_sync() {
 
     let target = SnapshotTarget {
         block_hash: block_hash.clone(),
-        merkle_root,
+        merkle_root: merkle_root.into(),
         chunk_count,
     };
     let retriever = SnapshotChunkRetriever::new(target);
 
     // Admit chunk 0 cleanly.
-    let r0 = serve_chunk(&block_hash, 0, (atomic_root, merkle_root), dir.path()).unwrap();
+    let r0 = serve_chunk(
+        &block_hash,
+        0,
+        (atomic_root.into(), merkle_root.into()),
+        dir.path(),
+    )
+    .unwrap();
     assert_eq!(
         retriever.admit_response(&r0).await,
         AdmitOutcome::ChunkAccepted,
@@ -287,7 +331,13 @@ async fn security_caps_reject_before_hashing_mid_sync() {
 
     // Clean chunks still admit after the byzantine floods.
     for i in 1..chunk_count {
-        let r = serve_chunk(&block_hash, i, (atomic_root, merkle_root), dir.path()).unwrap();
+        let r = serve_chunk(
+            &block_hash,
+            i,
+            (atomic_root.into(), merkle_root.into()),
+            dir.path(),
+        )
+        .unwrap();
         assert_eq!(
             retriever.admit_response(&r).await,
             AdmitOutcome::ChunkAccepted,
@@ -339,14 +389,20 @@ async fn chunk_count_mismatch_rejected() {
 
     let target = SnapshotTarget {
         block_hash: block_hash.clone(),
-        merkle_root,
+        merkle_root: merkle_root.into(),
         chunk_count,
     };
     let retriever = SnapshotChunkRetriever::new(target);
 
     // Byzantine server: build a response claiming an inflated
     // chunk_count.
-    let mut lying = serve_chunk(&block_hash, 0, (atomic_root, merkle_root), dir.path()).unwrap();
+    let mut lying = serve_chunk(
+        &block_hash,
+        0,
+        (atomic_root.into(), merkle_root.into()),
+        dir.path(),
+    )
+    .unwrap();
     lying.chunk_count = chunk_count + 1;
     assert_eq!(
         retriever.admit_response(&lying).await,
@@ -355,7 +411,13 @@ async fn chunk_count_mismatch_rejected() {
 
     // Clean responses still admit — the retriever hasn't been
     // corrupted by the lying response.
-    let clean = serve_chunk(&block_hash, 0, (atomic_root, merkle_root), dir.path()).unwrap();
+    let clean = serve_chunk(
+        &block_hash,
+        0,
+        (atomic_root.into(), merkle_root.into()),
+        dir.path(),
+    )
+    .unwrap();
     assert_eq!(
         retriever.admit_response(&clean).await,
         AdmitOutcome::ChunkAccepted,
@@ -374,7 +436,7 @@ async fn interior_chunk_proof_walks_cleanly() {
 
     let target = SnapshotTarget {
         block_hash: block_hash.clone(),
-        merkle_root,
+        merkle_root: merkle_root.into(),
         chunk_count,
     };
     let retriever = SnapshotChunkRetriever::new(target);
@@ -384,7 +446,7 @@ async fn interior_chunk_proof_walks_cleanly() {
     let response = serve_chunk(
         &block_hash,
         interior,
-        (atomic_root, merkle_root),
+        (atomic_root.into(), merkle_root.into()),
         dir.path(),
     )
     .unwrap();

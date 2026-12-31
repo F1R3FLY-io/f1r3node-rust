@@ -1429,7 +1429,7 @@ mod tests {
     }
 
     impl PayloadPersistence for RecordingPersistence {
-        fn persist(&self, bytes: &[u8]) -> Result<[u8; 32], String> {
+        fn persist(&self, bytes: &[u8]) -> Result<crypto::rust::suite::value::DigestValue, String> {
             self.seen.lock().unwrap().push(bytes.to_vec());
             match super::super::wal::PayloadRef::hash(bytes) {
                 super::super::wal::PayloadRef::Hash(h) => Ok(h),
@@ -1441,11 +1441,15 @@ mod tests {
     /// Test-only `PayloadSourceRecorder` fake.
     #[derive(Debug, Default)]
     struct RecordingRecorder {
-        seen: std::sync::Mutex<Vec<([u8; 32], Vec<u8>)>>,
+        seen: std::sync::Mutex<Vec<(crypto::rust::suite::value::DigestValue, Vec<u8>)>>,
     }
 
     impl PayloadSourceRecorder for RecordingRecorder {
-        fn record(&self, payload_hash: [u8; 32], deploy_sig: &[u8]) -> Result<(), String> {
+        fn record(
+            &self,
+            payload_hash: crypto::rust::suite::value::DigestValue,
+            deploy_sig: &[u8],
+        ) -> Result<(), String> {
             self.seen
                 .lock()
                 .unwrap()
@@ -1515,11 +1519,11 @@ mod tests {
 
         let installed = table.payload_source_recorder().expect("must be set");
         installed
-            .record([0xAAu8; 32], b"deploy-sig")
+            .record([0xAAu8; 32].into(), b"deploy-sig")
             .expect("record ok");
         let seen = recorder.seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0], ([0xAAu8; 32], b"deploy-sig".to_vec()));
+        assert_eq!(seen[0], ([0xAAu8; 32].into(), b"deploy-sig".to_vec()));
     }
 
     #[test]
@@ -1592,7 +1596,7 @@ mod tests {
         table
             .payload_source_recorder()
             .expect("must be set")
-            .record([0x11u8; 32], b"sig")
+            .record([0x11u8; 32].into(), b"sig")
             .expect("record ok");
         assert!(
             a.seen.lock().unwrap().is_empty(),

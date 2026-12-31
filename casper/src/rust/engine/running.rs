@@ -77,8 +77,17 @@ const _: () = assert!(
 pub struct SnapshotChunkContext {
     pub sync_driver: Arc<SnapshotChunkSyncDriver>,
     pub snapshot_dir: std::path::PathBuf,
-    pub snapshot_merkle_roots:
-        Arc<tokio::sync::RwLock<std::collections::HashMap<Vec<u8>, ([u8; 32], [u8; 32])>>>,
+    pub snapshot_merkle_roots: Arc<
+        tokio::sync::RwLock<
+            std::collections::HashMap<
+                Vec<u8>,
+                (
+                    crypto::rust::suite::value::DigestValue,
+                    crypto::rust::suite::value::DigestValue,
+                ),
+            >,
+        >,
+    >,
 }
 
 /// Phase 7b-2 WAL payload-fetch context installed on the running
@@ -471,7 +480,10 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                     // Per-request O(1) lookup instead of cloning the
                     // whole map — anchor is `Copy` so the closure
                     // returns the value, no borrow held across await.
-                    let anchor: Option<([u8; 32], [u8; 32])> = ctx
+                    let anchor: Option<(
+                        crypto::rust::suite::value::DigestValue,
+                        crypto::rust::suite::value::DigestValue,
+                    )> = ctx
                         .snapshot_merkle_roots
                         .read()
                         .await
@@ -491,7 +503,10 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
             }
             CasperMessage::HasSnapshotRequest(req) => {
                 if let Some(ctx) = self.snapshot_chunk_ctx() {
-                    let anchor: Option<([u8; 32], [u8; 32])> = ctx
+                    let anchor: Option<(
+                        crypto::rust::suite::value::DigestValue,
+                        crypto::rust::suite::value::DigestValue,
+                    )> = ctx
                         .snapshot_merkle_roots
                         .read()
                         .await

@@ -22,6 +22,7 @@
 
 use std::path::Path;
 
+use crypto::rust::suite::value::DigestValue;
 use models::rust::casper::protocol::casper_message::{
     HasSnapshot, MerkleProofStep, SnapshotChunkResponse,
 };
@@ -89,7 +90,7 @@ pub enum ServeError {
 pub fn serve_chunk(
     block_hash: &[u8],
     chunk_index: u32,
-    anchor: ([u8; 32], [u8; 32]),
+    anchor: (DigestValue, DigestValue),
     snapshot_dir: &Path,
 ) -> Result<SnapshotChunkResponse, ServeError> {
     let (atomic_root, merkle_root) = anchor;
@@ -117,7 +118,7 @@ pub fn serve_chunk(
     // gone wrong upstream (probably the anchor was written for
     // a different snapshot).  Better to refuse than send a
     // chunk that won't verify at the requester.
-    let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| c.hash).collect();
+    let hashes: Vec<DigestValue> = chunks.iter().map(|c| c.hash).collect();
     let recomputed_merkle_root = snapshot_merkle_root(&hashes);
     if recomputed_merkle_root != merkle_root {
         return Err(ServeError::AtomicRootMismatch);
@@ -180,7 +181,7 @@ pub fn serve_chunk(
 /// anchor in a future slice.
 pub fn has_snapshot_announcement(
     block_hash: &[u8],
-    anchor: ([u8; 32], [u8; 32]),
+    anchor: (DigestValue, DigestValue),
     snapshot_dir: &Path,
 ) -> Result<HasSnapshot, ServeError> {
     let (atomic_root, merkle_root) = anchor;
@@ -195,7 +196,7 @@ pub fn has_snapshot_announcement(
     // snapshot whose stored merkle_root disagrees with what
     // fresh chunking of the atomic-root-verified bytes
     // produces.
-    let hashes: Vec<[u8; 32]> = chunks.iter().map(|c| c.hash).collect();
+    let hashes: Vec<DigestValue> = chunks.iter().map(|c| c.hash).collect();
     let recomputed_merkle_root = snapshot_merkle_root(&hashes);
     if recomputed_merkle_root != merkle_root {
         return Err(ServeError::AtomicRootMismatch);
@@ -259,7 +260,7 @@ mod tests {
             hash: {
                 let mut h = [0u8; 32];
                 h.copy_from_slice(&response.chunk_hash);
-                h
+                h.into()
             },
         };
         assert!(verify_chunk_hash(&synthetic));
@@ -281,11 +282,15 @@ mod tests {
                 .map(|s| {
                     let mut h = [0u8; 32];
                     h.copy_from_slice(&s.sibling_hash);
-                    (h, s.is_sibling_right)
+                    (h.into(), s.is_sibling_right)
                 })
                 .collect(),
         };
-        assert!(verify_merkle_proof(&anchored, &synthetic.hash, &proof));
+        assert!(verify_merkle_proof(
+            &anchored.into(),
+            &synthetic.hash,
+            &proof
+        ));
     }
 
     /// Out-of-range chunk_index yields IndexOutOfRange with the
@@ -321,8 +326,13 @@ mod tests {
         let entries = vec![mk_entry("y")];
         let (_path, atomic_root, _real_merkle) = write_snapshot(dir.path(), &entries).unwrap();
         let bogus_merkle = [0xFFu8; 32];
-        let err = serve_chunk(&[0x00; 32], 0, (atomic_root, bogus_merkle), dir.path())
-            .expect_err("wrong merkle anchor must error");
+        let err = serve_chunk(
+            &[0x00; 32],
+            0,
+            (atomic_root, bogus_merkle.into()),
+            dir.path(),
+        )
+        .expect_err("wrong merkle anchor must error");
         assert_eq!(err, ServeError::AtomicRootMismatch);
     }
 
@@ -335,8 +345,13 @@ mod tests {
         let entries = vec![mk_entry("z")];
         let (_path, _real_atomic, merkle_root) = write_snapshot(dir.path(), &entries).unwrap();
         let bogus_atomic = [0xEEu8; 32];
-        let err = serve_chunk(&[0x00; 32], 0, (bogus_atomic, merkle_root), dir.path())
-            .expect_err("wrong atomic anchor must error");
+        let err = serve_chunk(
+            &[0x00; 32],
+            0,
+            (bogus_atomic.into(), merkle_root),
+            dir.path(),
+        )
+        .expect_err("wrong atomic anchor must error");
         // read_snapshot_bytes returns a disk-read error when
         // the atomic_root key is absent (no file at that path).
         // Not AtomicRootMismatch — that would require the file
@@ -391,8 +406,9 @@ mod tests {
         let entries = vec![mk_entry("x")];
         let (_path, _real_atomic, merkle_root) = write_snapshot(dir.path(), &entries).unwrap();
         let bogus_atomic = [0xEEu8; 32];
-        let err = has_snapshot_announcement(&[0x00; 32], (bogus_atomic, merkle_root), dir.path())
-            .expect_err("wrong atomic anchor must fail announcement");
+        let err =
+            has_snapshot_announcement(&[0x00; 32], (bogus_atomic.into(), merkle_root), dir.path())
+                .expect_err("wrong atomic anchor must fail announcement");
         assert!(matches!(err, ServeError::DiskReadFailed(_)));
     }
 
@@ -409,8 +425,9 @@ mod tests {
         let entries = vec![mk_entry("x")];
         let (_path, atomic_root, _real_merkle) = write_snapshot(dir.path(), &entries).unwrap();
         let bogus_merkle = [0xFFu8; 32];
-        let err = has_snapshot_announcement(&[0x00; 32], (atomic_root, bogus_merkle), dir.path())
-            .expect_err("wrong merkle anchor must fail announcement");
+        let err =
+            has_snapshot_announcement(&[0x00; 32], (atomic_root, bogus_merkle.into()), dir.path())
+                .expect_err("wrong merkle anchor must fail announcement");
         assert_eq!(err, ServeError::AtomicRootMismatch);
     }
 
@@ -500,7 +517,7 @@ mod tests {
             hash: {
                 let mut h = [0u8; 32];
                 h.copy_from_slice(&response.chunk_hash);
-                h
+                h.into()
             },
         };
         assert!(verify_chunk_hash(&synthetic));
@@ -518,12 +535,12 @@ mod tests {
                 .map(|s| {
                     let mut h = [0u8; 32];
                     h.copy_from_slice(&s.sibling_hash);
-                    (h, s.is_sibling_right)
+                    (h.into(), s.is_sibling_right)
                 })
                 .collect(),
         };
         assert!(
-            verify_merkle_proof(&anchored, &synthetic.hash, &proof),
+            verify_merkle_proof(&anchored.into(), &synthetic.hash, &proof),
             "multi-chunk inclusion proof must verify against anchored merkle_root"
         );
     }

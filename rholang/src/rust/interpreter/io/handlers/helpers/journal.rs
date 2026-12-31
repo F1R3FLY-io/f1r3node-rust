@@ -52,6 +52,7 @@
 
 use std::path::PathBuf;
 
+use crypto::rust::suite::value::DigestValue;
 use models::rhoapi::Par;
 
 use super::ack_hash::ack_channel_hash;
@@ -384,21 +385,13 @@ pub fn journal_state_read_via_table(
     if cmode != ConsensusMode::Consensus {
         return;
     }
-    let reply_hash: [u8; 32] = {
+    let reply_hash: DigestValue = {
         let h = rspace_plus_plus::rspace::hashing::stable_hash_provider::hash(reply).bytes();
         // M-5: same fail-hard discipline as ack_channel_hash — a
         // Blake2b256 provider swap producing shorter output would
         // silently zero-pad into the WAL's payload_ref, breaking
         // reply-hash verify at consensus boundary.
-        assert_eq!(
-            h.len(),
-            32,
-            "stable_hash must produce a 32-byte Blake2b256; got {}",
-            h.len()
-        );
-        let mut buf = [0u8; 32];
-        buf.copy_from_slice(&h);
-        buf
+        DigestValue::from_slice(&h).expect("a digest is 1 to 64 bytes")
     };
     let outcome = if let Some(code_str) = extract_err_code(std::slice::from_ref(reply)) {
         WalOutcome::Failure {

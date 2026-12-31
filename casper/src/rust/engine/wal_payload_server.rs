@@ -32,7 +32,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use crypto::rust::hash::blake2b256::Blake2b256;
+use crypto::rust::suite::value::DigestValue;
 use models::rust::casper::protocol::casper_message::{HasWalPayload, WalPayloadResponse};
 use prost::bytes::Bytes;
 use tracing::debug;
@@ -61,7 +61,7 @@ pub enum ServeError {
 /// defense-in-depth check on every call).
 pub trait PayloadLookup: Send + Sync {
     /// Return the bytes for `payload_hash`, or `None` if unknown.
-    fn get(&self, payload_hash: &[u8; 32]) -> Result<Option<Vec<u8>>, String>;
+    fn get(&self, payload_hash: &DigestValue) -> Result<Option<Vec<u8>>, String>;
 }
 
 /// Serve a single payload from the backing store.
@@ -165,7 +165,7 @@ pub fn has_wal_payload_announcement<L: PayloadLookup + ?Sized>(
 /// write within a single function.
 #[derive(Debug, Clone, Default)]
 pub struct InMemoryPayloadStore {
-    map: Arc<RwLock<HashMap<[u8; 32], Vec<u8>>>>,
+    map: Arc<RwLock<HashMap<DigestValue, Vec<u8>>>>,
 }
 
 impl InMemoryPayloadStore {
@@ -174,7 +174,7 @@ impl InMemoryPayloadStore {
     /// Content-addressed insert: computes `Blake2b256(bytes)`
     /// and stores under that key.  Returns the computed hash so
     /// callers can echo it into a WAL entry.
-    pub fn insert(&self, bytes: Vec<u8>) -> [u8; 32] {
+    pub fn insert(&self, bytes: Vec<u8>) -> DigestValue {
         let h = hash_bytes(&bytes);
         self.map
             .write()
@@ -188,7 +188,7 @@ impl InMemoryPayloadStore {
     /// builds (a programming error); silently accepts in release
     /// (the [`serve_payload`] rehash check would still catch
     /// it).
-    pub fn insert_with_hash(&self, hash: [u8; 32], bytes: Vec<u8>) {
+    pub fn insert_with_hash(&self, hash: DigestValue, bytes: Vec<u8>) {
         debug_assert_eq!(hash, hash_bytes(&bytes), "hash/bytes mismatch");
         self.map
             .write()
@@ -208,7 +208,7 @@ impl InMemoryPayloadStore {
 }
 
 impl PayloadLookup for InMemoryPayloadStore {
-    fn get(&self, payload_hash: &[u8; 32]) -> Result<Option<Vec<u8>>, String> {
+    fn get(&self, payload_hash: &DigestValue) -> Result<Option<Vec<u8>>, String> {
         let g = self.map.read().map_err(|e| format!("lock poisoned: {e}"))?;
         Ok(g.get(payload_hash).cloned())
     }
@@ -220,7 +220,9 @@ impl PayloadLookup for InMemoryPayloadStore {
 /// the bytes are stashed content-addressed for later peer
 /// fetches.
 impl rholang::rust::interpreter::io::wal::PayloadPersistence for InMemoryPayloadStore {
-    fn persist(&self, bytes: &[u8]) -> Result<[u8; 32], String> { Ok(self.insert(bytes.to_vec())) }
+    fn persist(&self, bytes: &[u8]) -> Result<DigestValue, String> {
+        Ok(self.insert(bytes.to_vec()))
+    }
 }
 
 /// Directory-backed store.  Bytes live under `<dir>/<hex(hash)>`.
@@ -274,10 +276,10 @@ pub struct DirectoryPayloadStore {
 impl DirectoryPayloadStore {
     pub fn new(dir: PathBuf) -> Self { Self { dir } }
 
-    fn path_for(&self, hash: &[u8; 32]) -> PathBuf { self.dir.join(hex::encode(hash)) }
+    fn path_for(&self, hash: &DigestValue) -> PathBuf { self.dir.join(hex::encode(hash)) }
 
     /// Content-addressed write.  Creates the dir if needed.
-    pub fn insert(&self, bytes: &[u8]) -> Result<[u8; 32], String> {
+    pub fn insert(&self, bytes: &[u8]) -> Result<DigestValue, String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("mkdir {:?}: {e}", self.dir))?;
         let h = hash_bytes(bytes);
         let p = self.path_for(&h);
@@ -287,7 +289,7 @@ impl DirectoryPayloadStore {
 }
 
 impl PayloadLookup for DirectoryPayloadStore {
-    fn get(&self, payload_hash: &[u8; 32]) -> Result<Option<Vec<u8>>, String> {
+    fn get(&self, payload_hash: &DigestValue) -> Result<Option<Vec<u8>>, String> {
         let p = self.path_for(payload_hash);
         match std::fs::read(&p) {
             Ok(b) => Ok(Some(b)),
@@ -303,7 +305,7 @@ impl PayloadLookup for DirectoryPayloadStore {
 /// `PayloadRef::hash(bytes)` so the bytes are stashed
 /// content-addressed on disk for later peer fetches.
 impl rholang::rust::interpreter::io::wal::PayloadPersistence for DirectoryPayloadStore {
-    fn persist(&self, bytes: &[u8]) -> Result<[u8; 32], String> { self.insert(bytes) }
+    fn persist(&self, bytes: &[u8]) -> Result<DigestValue, String> { self.insert(bytes) }
 }
 
 /// A bundled handle to a payload store that lets the same
@@ -381,7 +383,7 @@ impl PayloadStoreBundle {
 /// future passes anyway.
 pub fn prune_payload_store(
     payload_dir: &Path,
-    keep: &std::collections::HashSet<[u8; 32]>,
+    keep: &std::collections::HashSet<DigestValue>,
 ) -> std::io::Result<usize> {
     let read_dir = match std::fs::read_dir(payload_dir) {
         Ok(rd) => rd,
@@ -406,12 +408,11 @@ pub fn prune_payload_store(
             continue;
         }
         let hash = match hex::decode(name) {
-            Ok(v) if v.len() == 32 => {
-                let mut buf = [0u8; 32];
-                buf.copy_from_slice(&v);
-                buf
-            }
-            _ => continue,
+            Ok(v) => match crypto::rust::suite::active::active_value_from_slice(&v) {
+                Some(hash) => hash,
+                None => continue,
+            },
+            Err(_) => continue,
         };
         if keep.contains(&hash) {
             continue;
@@ -436,25 +437,16 @@ pub fn prune_payload_store(
 #[allow(dead_code)]
 fn _shape_check(p: &Path) -> DirectoryPayloadStore { DirectoryPayloadStore::new(p.to_path_buf()) }
 
-fn hash_bytes(bytes: &[u8]) -> [u8; 32] {
-    let h = Blake2b256::hash(bytes.to_vec());
-    assert_eq!(h.len(), 32, "Blake2b256 must produce 32-byte digest");
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&h);
-    out
-}
+fn hash_bytes(bytes: &[u8]) -> DigestValue { crypto::rust::suite::active::active_hash_value(bytes) }
 
-fn slice_to_hash(slice: &[u8]) -> Option<[u8; 32]> {
-    if slice.len() != 32 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    out.copy_from_slice(slice);
-    Some(out)
+fn slice_to_hash(slice: &[u8]) -> Option<DigestValue> {
+    crypto::rust::suite::active::active_value_from_slice(slice)
 }
 
 #[cfg(test)]
 mod tests {
+    use crypto::rust::hash::blake2b256::Blake2b256;
+
     use super::*;
 
     #[test]
@@ -469,7 +461,7 @@ mod tests {
     #[test]
     fn in_memory_lookup_returns_none_for_unknown_hash() {
         let store = InMemoryPayloadStore::new();
-        let result = store.get(&[0xFF; 32]).unwrap();
+        let result = store.get(&[0xFF; 32].into()).unwrap();
         assert!(result.is_none());
     }
 
@@ -511,7 +503,7 @@ mod tests {
             .map
             .write()
             .unwrap()
-            .insert(bogus_hash, b"different bytes".to_vec());
+            .insert(bogus_hash.into(), b"different bytes".to_vec());
         let err = serve_payload(&bogus_hash, &store).expect_err("must fail");
         assert_eq!(err, ServeError::PayloadHashMismatch);
     }
@@ -545,7 +537,7 @@ mod tests {
             .map
             .write()
             .unwrap()
-            .insert(bogus_hash, b"different bytes".to_vec());
+            .insert(bogus_hash.into(), b"different bytes".to_vec());
         let err = has_wal_payload_announcement(&bogus_hash, &store).expect_err("must fail");
         assert_eq!(err, ServeError::PayloadHashMismatch);
     }
@@ -556,7 +548,7 @@ mod tests {
     fn serve_payload_propagates_backing_store_errors() {
         struct AlwaysFails;
         impl PayloadLookup for AlwaysFails {
-            fn get(&self, _: &[u8; 32]) -> Result<Option<Vec<u8>>, String> {
+            fn get(&self, _: &DigestValue) -> Result<Option<Vec<u8>>, String> {
                 Err("disk read failed".to_string())
             }
         }
@@ -578,7 +570,7 @@ mod tests {
     fn directory_store_lookup_returns_none_for_unknown_hash() {
         let dir = tempfile::tempdir().unwrap();
         let store = DirectoryPayloadStore::new(dir.path().to_path_buf());
-        let result = store.get(&[0xFF; 32]).unwrap();
+        let result = store.get(&[0xFF; 32].into()).unwrap();
         assert!(result.is_none());
     }
 
@@ -589,7 +581,7 @@ mod tests {
         let store = DirectoryPayloadStore::new(dir.path().to_path_buf());
         let bytes = b"persisted via trait".to_vec();
         let hash = store.persist(&bytes).expect("persist");
-        assert_eq!(hash, Blake2b256::hash(bytes.clone()).as_slice());
+        assert_eq!(hash.as_slice(), Blake2b256::hash(bytes.clone()).as_slice());
         let fetched = store.get(&hash).unwrap().expect("fetched");
         assert_eq!(fetched, bytes);
     }
@@ -610,7 +602,7 @@ mod tests {
         let store = DirectoryPayloadStore::new(dir.path().to_path_buf());
         let keep = store.insert(b"kept bytes").expect("insert keep");
         let drop = store.insert(b"drop bytes").expect("insert drop");
-        let keep_set: std::collections::HashSet<[u8; 32]> = [keep].into_iter().collect();
+        let keep_set: std::collections::HashSet<DigestValue> = [keep].into_iter().collect();
         let removed = prune_payload_store(dir.path(), &keep_set).expect("prune");
         assert_eq!(removed, 1);
         assert!(store.get(&keep).unwrap().is_some());
@@ -624,7 +616,7 @@ mod tests {
         let keep = store.insert(b"content").expect("insert");
         std::fs::write(dir.path().join("README.md"), b"operator notes").unwrap();
         std::fs::write(dir.path().join("tempfile.tmp"), b"junk").unwrap();
-        let keep_set: std::collections::HashSet<[u8; 32]> = [keep].into_iter().collect();
+        let keep_set: std::collections::HashSet<DigestValue> = [keep].into_iter().collect();
         let removed = prune_payload_store(dir.path(), &keep_set).expect("prune");
         assert_eq!(removed, 0);
         assert!(dir.path().join("README.md").exists());

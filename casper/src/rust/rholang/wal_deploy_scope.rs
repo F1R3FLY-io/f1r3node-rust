@@ -493,13 +493,13 @@ mod tests {
                     extra_path: None,
                     offset: None,
                     length: None,
-                    payload_ref: Some(PayloadRef::Hash([1u8; 32])),
+                    payload_ref: Some(PayloadRef::Hash([1u8; 32].into())),
                     mode_bits: None,
                     owner: None,
                     group: None,
                     outcome: WalOutcome::Success,
                 },
-                [2u8; 32],
+                [2u8; 32].into(),
             );
             assert_eq!(wal.len(), 1, "entry visible while scope is live");
             // _scope drops here — uncommitted → truncate.
@@ -529,13 +529,13 @@ mod tests {
                     extra_path: None,
                     offset: None,
                     length: None,
-                    payload_ref: Some(PayloadRef::Hash([3u8; 32])),
+                    payload_ref: Some(PayloadRef::Hash([3u8; 32].into())),
                     mode_bits: None,
                     owner: None,
                     group: None,
                     outcome: WalOutcome::Success,
                 },
-                [4u8; 32],
+                [4u8; 32].into(),
             );
             scope.commit();
             // scope drops here — committed → no truncate.

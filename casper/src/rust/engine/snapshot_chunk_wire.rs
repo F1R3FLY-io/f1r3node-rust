@@ -26,6 +26,7 @@ use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::connect::ConnectionsCell;
 use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
+use crypto::rust::suite::value::DigestValue;
 use models::casper::{
     GetSnapshotChunkRequestProto, HasSnapshotProto, HasSnapshotRequestProto,
     SnapshotChunkResponseProto,
@@ -133,7 +134,7 @@ pub async fn handle_get_snapshot_chunk_request<T: TransportLayer + Send + Sync, 
     snapshot_dir: &Path,
     anchor_lookup: F,
 ) where
-    F: FnOnce(&[u8]) -> Option<([u8; 32], [u8; 32])>,
+    F: FnOnce(&[u8]) -> Option<(DigestValue, DigestValue)>,
 {
     let anchor = match anchor_lookup(request.block_hash.as_ref()) {
         Some(a) => a,
@@ -185,7 +186,7 @@ pub async fn handle_has_snapshot_request<T: TransportLayer + Send + Sync, F>(
     snapshot_dir: &Path,
     anchor_lookup: F,
 ) where
-    F: FnOnce(&[u8]) -> Option<([u8; 32], [u8; 32])>,
+    F: FnOnce(&[u8]) -> Option<(DigestValue, DigestValue)>,
 {
     let anchor = match anchor_lookup(request.block_hash.as_ref()) {
         Some(a) => a,
@@ -269,7 +270,7 @@ pub async fn maybe_route_snapshot_message<T, FA, FR>(
 ) -> bool
 where
     T: TransportLayer + Send + Sync,
-    FA: FnOnce(&[u8]) -> Option<([u8; 32], [u8; 32])>,
+    FA: FnOnce(&[u8]) -> Option<(DigestValue, DigestValue)>,
     FR: FnOnce(&[u8]) -> Option<Arc<SnapshotChunkRetriever>>,
 {
     match message {

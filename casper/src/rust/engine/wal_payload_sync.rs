@@ -19,6 +19,7 @@ use comm::rust::peer_node::PeerNode;
 use comm::rust::rp::connect::ConnectionsCell;
 use comm::rust::rp::rp_conf::RPConf;
 use comm::rust::transport::transport_layer::TransportLayer;
+use crypto::rust::suite::value::DigestValue;
 use models::rust::casper::protocol::casper_message::{HasWalPayload, WalPayloadResponse};
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
@@ -106,7 +107,7 @@ pub struct WalPayloadSyncDriver {
     /// Per-payload_hash source lists (peers that advertised
     /// they can serve it).
     #[allow(dead_code)]
-    per_hash_sources: Arc<RwLock<HashMap<[u8; 32], PayloadSources>>>,
+    per_hash_sources: Arc<RwLock<HashMap<DigestValue, PayloadSources>>>,
     /// Peers globally blacklisted after producing a byzantine
     /// response.  Once a peer is blacklisted it's skipped for ALL
     /// payloads; this is a stronger stance than snapshot-chunk
@@ -134,7 +135,7 @@ impl WalPayloadSyncDriver {
     /// Register a payload_hash we need to fetch.  Idempotent —
     /// repeated calls with the same hash leave the retriever +
     /// source map in the same state.
-    pub async fn enqueue_payload(&self, payload_hash: [u8; 32]) {
+    pub async fn enqueue_payload(&self, payload_hash: DigestValue) {
         self.retriever.enqueue(payload_hash).await;
         let mut g = self.per_hash_sources.write().await;
         g.entry(payload_hash).or_default();
@@ -152,7 +153,7 @@ impl WalPayloadSyncDriver {
     /// for `WalPayloadRetriever::get_bytes` (not a take — the
     /// retriever's current API retains the bytes; this method
     /// returns a clone).
-    pub async fn take_bytes(&self, payload_hash: &[u8; 32]) -> Option<Vec<u8>> {
+    pub async fn take_bytes(&self, payload_hash: &DigestValue) -> Option<Vec<u8>> {
         self.retriever.get_bytes(payload_hash).await
     }
 
@@ -259,7 +260,7 @@ impl WalPayloadSyncDriver {
     /// [`evict_expired_blacklist`](Self::evict_expired_blacklist)
     /// pass.
     #[allow(dead_code)]
-    pub(crate) async fn next_source_for(&self, hash: &[u8; 32]) -> Option<PeerNode> {
+    pub(crate) async fn next_source_for(&self, hash: &DigestValue) -> Option<PeerNode> {
         let now = now_ms();
         let blacklist_snap: HashMap<PeerNode, u64> = self.blacklisted.read().await.clone();
         let mut g = self.per_hash_sources.write().await;
@@ -319,7 +320,7 @@ impl WalPayloadSyncDriver {
         let _evicted_blacklist = self.evict_expired_blacklist().await;
         let _evicted_stale = self.retriever.evict_stale().await;
 
-        let pending: Vec<[u8; 32]> = self.retriever.pending_hashes().await;
+        let pending: Vec<DigestValue> = self.retriever.pending_hashes().await;
         for hash in pending {
             // Broadcast HasWalPayloadRequest if we haven't yet.
             let need_broadcast = {
@@ -429,13 +430,8 @@ impl WalPayloadSyncDriver {
 /// / `snapshot_chunk_retriever`; each module keeps its own copy to
 /// avoid a cross-module public surface for what is really a 1-line
 /// hash-length guard.
-fn slice_to_hash(slice: &[u8]) -> Option<[u8; 32]> {
-    if slice.len() != 32 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    out.copy_from_slice(slice);
-    Some(out)
+fn slice_to_hash(slice: &[u8]) -> Option<DigestValue> {
+    crypto::rust::suite::active::active_value_from_slice(slice)
 }
 
 /// Milliseconds since Unix epoch.  Private helper used by the
@@ -500,7 +496,7 @@ where
     F: FnMut(&rholang::rust::interpreter::io::wal::WalEntry) -> Option<Vec<u8>>,
 {
     use rholang::rust::interpreter::io::wal::PayloadRef;
-    let mut seen: HashSet<[u8; 32]> = HashSet::new();
+    let mut seen: HashSet<DigestValue> = HashSet::new();
     let mut stats = EnumerateStats::default();
     for entry in wal_slice {
         if entry.op.is_observation_only() {
@@ -610,10 +606,10 @@ pub async fn apply_wal_slice_after_fetch(
     // Pre-populate the reducer cache.  Enumerate unique
     // non-observation payload hashes once so the Tier 1 lookup
     // + enumerator + sidecar builder all iterate the same set.
-    let mut reducer_cache: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
-    let mut unique_hashes: Vec<[u8; 32]> = Vec::new();
+    let mut reducer_cache: HashMap<DigestValue, Vec<u8>> = HashMap::new();
+    let mut unique_hashes: Vec<DigestValue> = Vec::new();
     {
-        let mut seen: HashSet<[u8; 32]> = HashSet::new();
+        let mut seen: HashSet<DigestValue> = HashSet::new();
         for entry in &wal {
             if entry.op.is_observation_only() {
                 continue;
@@ -671,8 +667,8 @@ pub async fn apply_wal_slice_after_fetch(
     }
 
     // Step 3 — build sidecar from unique payload hashes.
-    let mut sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
-    let mut seen: HashSet<[u8; 32]> = HashSet::new();
+    let mut sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
+    let mut seen: HashSet<DigestValue> = HashSet::new();
     for entry in &wal {
         if entry.op.is_observation_only() {
             continue;
@@ -1094,11 +1090,11 @@ mod tests {
     async fn enqueue_payload_increments_pending_and_is_idempotent() {
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0xA1; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         assert_eq!(driver.pending_count().await, 1);
         assert!(!driver.is_complete().await);
         // Idempotent — repeated enqueue does not re-count.
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         assert_eq!(
             driver.pending_count().await,
             1,
@@ -1114,7 +1110,7 @@ mod tests {
         // from another.
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let driver_b = driver.clone();
-        driver.enqueue_payload([0xBB; 32]).await;
+        driver.enqueue_payload([0xBB; 32].into()).await;
         assert_eq!(driver_b.pending_count().await, 1);
     }
 
@@ -1179,12 +1175,12 @@ mod tests {
         }
     }
 
-    fn blake2b256(bytes: &[u8]) -> [u8; 32] {
+    fn blake2b256(bytes: &[u8]) -> DigestValue {
         use crypto::rust::hash::blake2b256::Blake2b256;
         let h = Blake2b256::hash(bytes.to_vec());
         let mut out = [0u8; 32];
         out.copy_from_slice(&h);
-        out
+        out.into()
     }
 
     fn mk_response(hash: &[u8], bytes: Vec<u8>) -> WalPayloadResponse {
@@ -1284,12 +1280,12 @@ mod tests {
     async fn on_has_wal_payload_records_sender_for_enqueued_hash() {
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0xE1; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         driver
             .on_has_wal_payload(mk_peer("alice"), &mk_announcement(&h))
             .await;
         let g = driver.per_hash_sources.read().await;
-        let sources = g.get(&h).expect("entry exists");
+        let sources = g.get(&h.into()).expect("entry exists");
         assert_eq!(sources.sources.len(), 1);
         assert_eq!(sources.sources[0], mk_peer("alice"));
     }
@@ -1298,7 +1294,7 @@ mod tests {
     async fn on_has_wal_payload_dedupes_the_same_sender() {
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0xE2; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         driver
             .on_has_wal_payload(mk_peer("alice"), &mk_announcement(&h))
             .await;
@@ -1307,7 +1303,7 @@ mod tests {
             .await;
         let g = driver.per_hash_sources.read().await;
         assert_eq!(
-            g.get(&h).unwrap().sources.len(),
+            g.get(&h.into()).unwrap().sources.len(),
             1,
             "second announcement from same peer must dedup"
         );
@@ -1321,7 +1317,7 @@ mod tests {
             .on_has_wal_payload(mk_peer("alice"), &mk_announcement(&h))
             .await;
         let g = driver.per_hash_sources.read().await;
-        assert!(g.get(&h).is_none(), "no source entry created");
+        assert!(g.get(&h.into()).is_none(), "no source entry created");
     }
 
     #[tokio::test]
@@ -1345,7 +1341,7 @@ mod tests {
     async fn on_has_wal_payload_skips_actively_blacklisted_sender() {
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0xE5; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         {
             let mut b = driver.blacklisted.write().await;
             b.insert(mk_peer("mallory"), now_ms());
@@ -1355,7 +1351,7 @@ mod tests {
             .await;
         let g = driver.per_hash_sources.read().await;
         assert_eq!(
-            g.get(&h).unwrap().sources.len(),
+            g.get(&h.into()).unwrap().sources.len(),
             0,
             "actively blacklisted sender's announcement must be dropped"
         );
@@ -1368,7 +1364,7 @@ mod tests {
         // next evict pass runs.
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0xE6; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         {
             let mut b = driver.blacklisted.write().await;
             b.insert(
@@ -1381,7 +1377,7 @@ mod tests {
             .await;
         let g = driver.per_hash_sources.read().await;
         assert_eq!(
-            g.get(&h).unwrap().sources.len(),
+            g.get(&h.into()).unwrap().sources.len(),
             1,
             "expired blacklist must not block fresh announcement"
         );
@@ -1394,10 +1390,10 @@ mod tests {
         // the next sender is silently dropped.
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0xE7; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         {
             let mut g = driver.per_hash_sources.write().await;
-            let entry = g.entry(h).or_default();
+            let entry = g.entry(h.into()).or_default();
             for i in 0..MAX_SOURCES {
                 entry.sources.push_back(mk_peer(&format!("filler-{i}")));
             }
@@ -1407,7 +1403,7 @@ mod tests {
             .on_has_wal_payload(mk_peer("overflow"), &mk_announcement(&h))
             .await;
         let g = driver.per_hash_sources.read().await;
-        let sources = g.get(&h).unwrap();
+        let sources = g.get(&h.into()).unwrap();
         assert_eq!(sources.sources.len(), MAX_SOURCES, "cap must hold");
         assert!(
             !sources.sources.iter().any(|p| p == &mk_peer("overflow")),
@@ -1418,7 +1414,7 @@ mod tests {
     #[test]
     fn slice_to_hash_narrows_32_byte_input() {
         let input = [0xA5u8; 32];
-        assert_eq!(slice_to_hash(&input), Some(input));
+        assert_eq!(slice_to_hash(&input), Some(input.into()));
         assert_eq!(slice_to_hash(&[0u8; 31]), None);
         assert_eq!(slice_to_hash(&[0u8; 33]), None);
         assert_eq!(slice_to_hash(&[]), None);
@@ -1462,9 +1458,9 @@ mod tests {
         use rholang::rust::interpreter::io::wal::{PayloadRef, WalOp};
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let slice = vec![
-            mk_wal_entry(WalOp::Stat, Some(PayloadRef::Hash([0x11; 32]))),
-            mk_wal_entry(WalOp::Read, Some(PayloadRef::Hash([0x22; 32]))),
-            mk_wal_entry(WalOp::Exists, Some(PayloadRef::Hash([0x33; 32]))),
+            mk_wal_entry(WalOp::Stat, Some(PayloadRef::Hash([0x11; 32].into()))),
+            mk_wal_entry(WalOp::Read, Some(PayloadRef::Hash([0x22; 32].into()))),
+            mk_wal_entry(WalOp::Exists, Some(PayloadRef::Hash([0x33; 32].into()))),
         ];
         let stats = enumerate_and_enqueue_payloads(&driver, &slice, |_| None).await;
         assert_eq!(stats, EnumerateStats::default());
@@ -1476,8 +1472,8 @@ mod tests {
         use rholang::rust::interpreter::io::wal::{PayloadRef, WalOp};
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let slice = vec![
-            mk_wal_entry(WalOp::Write, Some(PayloadRef::Hash([0xA1; 32]))),
-            mk_wal_entry(WalOp::WriteAt, Some(PayloadRef::Hash([0xA2; 32]))),
+            mk_wal_entry(WalOp::Write, Some(PayloadRef::Hash([0xA1; 32].into()))),
+            mk_wal_entry(WalOp::WriteAt, Some(PayloadRef::Hash([0xA2; 32].into()))),
         ];
         let stats = enumerate_and_enqueue_payloads(&driver, &slice, |_| None).await;
         assert_eq!(stats.resolved_locally, 0);
@@ -1491,9 +1487,9 @@ mod tests {
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0xB1; 32];
         let slice = vec![
-            mk_wal_entry(WalOp::Write, Some(PayloadRef::Hash(h))),
-            mk_wal_entry(WalOp::Write, Some(PayloadRef::Hash(h))),
-            mk_wal_entry(WalOp::WriteAt, Some(PayloadRef::Hash(h))),
+            mk_wal_entry(WalOp::Write, Some(PayloadRef::Hash(h.into()))),
+            mk_wal_entry(WalOp::Write, Some(PayloadRef::Hash(h.into()))),
+            mk_wal_entry(WalOp::WriteAt, Some(PayloadRef::Hash(h.into()))),
         ];
         let stats = enumerate_and_enqueue_payloads(&driver, &slice, |_| None).await;
         assert_eq!(stats.resolved_locally, 0);
@@ -1582,7 +1578,7 @@ mod tests {
         let driver = Arc::new(WalPayloadSyncDriver::new(Arc::new(
             WalPayloadRetriever::new(),
         )));
-        driver.enqueue_payload([0xAB; 32]).await;
+        driver.enqueue_payload([0xAB; 32].into()).await;
         let transport = Arc::new(CapturingTransport::new());
         let conf = mk_rpconf();
         let cell = ConnectionsCell::new();
@@ -1625,7 +1621,7 @@ mod tests {
         let conf = mk_rpconf();
         let cell = ConnectionsCell::new();
         let h = [0x11; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         driver.tick(&transport, &conf, &cell).await;
         assert_eq!(transport.broadcasts.lock().unwrap().len(), 1);
         driver.tick(&transport, &conf, &cell).await;
@@ -1642,10 +1638,13 @@ mod tests {
         // one targeted send to the known source.
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0x22; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         {
             let mut g = driver.per_hash_sources.write().await;
-            g.entry(h).or_default().sources.push_back(mk_peer("alice"));
+            g.entry(h.into())
+                .or_default()
+                .sources
+                .push_back(mk_peer("alice"));
         }
         let transport = CapturingTransport::new();
         let conf = mk_rpconf();
@@ -1663,7 +1662,7 @@ mod tests {
         // targeted GetWalPayloadRequest (nowhere to send it).
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0x33; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         let transport = CapturingTransport::new();
         let conf = mk_rpconf();
         let cell = ConnectionsCell::new();
@@ -1700,16 +1699,16 @@ mod tests {
     #[tokio::test]
     async fn next_source_for_returns_none_without_enqueue() {
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
-        assert!(driver.next_source_for(&[0xD1; 32]).await.is_none());
+        assert!(driver.next_source_for(&[0xD1; 32].into()).await.is_none());
     }
 
     #[tokio::test]
     async fn next_source_for_returns_none_with_empty_source_set() {
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
         let h = [0xD2; 32];
-        driver.enqueue_payload(h).await;
+        driver.enqueue_payload(h.into()).await;
         // enqueue inits the entry but doesn't add any sources.
-        assert!(driver.next_source_for(&h).await.is_none());
+        assert!(driver.next_source_for(&h.into()).await.is_none());
     }
 
     #[tokio::test]
@@ -1724,7 +1723,7 @@ mod tests {
         let carol = mk_peer("carol");
         {
             let mut g = driver.per_hash_sources.write().await;
-            let entry = g.entry(h).or_default();
+            let entry = g.entry(h.into()).or_default();
             entry.sources.push_back(alice.clone());
             entry.sources.push_back(bob.clone());
             entry.sources.push_back(carol.clone());
@@ -1737,9 +1736,9 @@ mod tests {
         // Round 1: alice.  Round 2: bob is blacklisted, so carol
         // (FIFO rotation pushes bob to the back; next eligible is
         // carol).
-        let first = driver.next_source_for(&h).await.unwrap();
+        let first = driver.next_source_for(&h.into()).await.unwrap();
         assert_eq!(first, alice, "FIFO head must be alice");
-        let second = driver.next_source_for(&h).await.unwrap();
+        let second = driver.next_source_for(&h.into()).await.unwrap();
         assert_eq!(
             second, carol,
             "bob is actively blacklisted; next_source_for must skip to carol"
@@ -1754,7 +1753,7 @@ mod tests {
         let bob = mk_peer("bob");
         {
             let mut g = driver.per_hash_sources.write().await;
-            let entry = g.entry(h).or_default();
+            let entry = g.entry(h.into()).or_default();
             entry.sources.push_back(alice.clone());
             entry.sources.push_back(bob.clone());
         }
@@ -1764,7 +1763,7 @@ mod tests {
             b.insert(alice, t);
             b.insert(bob, t);
         }
-        assert!(driver.next_source_for(&h).await.is_none());
+        assert!(driver.next_source_for(&h.into()).await.is_none());
     }
 
     #[tokio::test]
@@ -1774,7 +1773,10 @@ mod tests {
         let alice = mk_peer("alice");
         {
             let mut g = driver.per_hash_sources.write().await;
-            g.entry(h).or_default().sources.push_back(alice.clone());
+            g.entry(h.into())
+                .or_default()
+                .sources
+                .push_back(alice.clone());
         }
         {
             // Timestamp older than the TTL — the entry is logically
@@ -1783,7 +1785,7 @@ mod tests {
             let mut b = driver.blacklisted.write().await;
             b.insert(alice.clone(), now_ms().saturating_sub(BLACKLIST_TTL_MS + 1));
         }
-        assert_eq!(driver.next_source_for(&h).await, Some(alice));
+        assert_eq!(driver.next_source_for(&h.into()).await, Some(alice));
     }
 
     #[tokio::test]
@@ -1814,8 +1816,8 @@ mod tests {
     #[tokio::test]
     async fn take_bytes_returns_none_for_unresolved_hash() {
         let driver = WalPayloadSyncDriver::new(Arc::new(WalPayloadRetriever::new()));
-        driver.enqueue_payload([0xCC; 32]).await;
-        assert!(driver.take_bytes(&[0xCC; 32]).await.is_none());
+        driver.enqueue_payload([0xCC; 32].into()).await;
+        assert!(driver.take_bytes(&[0xCC; 32].into()).await.is_none());
     }
 
     #[test]

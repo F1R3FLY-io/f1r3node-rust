@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crypto::rust::hash::blake2b256::Blake2b256;
+use crypto::rust::suite::value::DigestValue;
 use models::rust::casper::protocol::casper_message::WalPayloadResponse;
 use tokio::sync::RwLock;
 use tracing::debug;
@@ -46,7 +46,7 @@ use tracing::debug;
 pub struct PayloadRequestState {
     /// The 32-byte Blake2b256 hash identifying this payload.
     /// Also serves as the map key.
-    pub payload_hash: [u8; 32],
+    pub payload_hash: DigestValue,
     /// Unix timestamp (ms) of the last outbound request for
     /// this payload.  Zero if never requested (fresh entry).
     pub last_request_ms: u64,
@@ -114,7 +114,7 @@ pub enum AdmitOutcome {
 #[derive(Debug, Clone, Default)]
 pub struct WalPayloadRetriever {
     /// Per-payload request state, keyed by `payload_hash`.
-    pub payloads: Arc<RwLock<HashMap<[u8; 32], PayloadRequestState>>>,
+    pub payloads: Arc<RwLock<HashMap<DigestValue, PayloadRequestState>>>,
 }
 
 impl WalPayloadRetriever {
@@ -122,7 +122,7 @@ impl WalPayloadRetriever {
 
     /// Register a `payload_hash` we need to fetch.  Idempotent:
     /// if the hash is already tracked, this is a no-op.
-    pub async fn enqueue(&self, payload_hash: [u8; 32]) {
+    pub async fn enqueue(&self, payload_hash: DigestValue) {
         let mut g = self.payloads.write().await;
         g.entry(payload_hash).or_insert(PayloadRequestState {
             payload_hash,
@@ -153,7 +153,7 @@ impl WalPayloadRetriever {
     ///
     /// Idempotent: if the hash is already resolved
     /// (`bytes: Some`), this is a no-op returning `true`.
-    pub async fn mark_resolved(&self, payload_hash: [u8; 32], bytes: Vec<u8>) -> bool {
+    pub async fn mark_resolved(&self, payload_hash: DigestValue, bytes: Vec<u8>) -> bool {
         let actual = hash_bytes(&bytes);
         if actual != payload_hash {
             debug!(
@@ -191,9 +191,9 @@ impl WalPayloadRetriever {
 
     /// Enumerate payload hashes that still need to be fetched.
     /// Ordered by hash for deterministic peer-request patterns.
-    pub async fn pending_hashes(&self) -> Vec<[u8; 32]> {
+    pub async fn pending_hashes(&self) -> Vec<DigestValue> {
         let g = self.payloads.read().await;
-        let mut out: Vec<[u8; 32]> = g
+        let mut out: Vec<DigestValue> = g
             .values()
             .filter(|c| c.bytes.is_none())
             .map(|c| c.payload_hash)
@@ -205,7 +205,7 @@ impl WalPayloadRetriever {
     /// Retrieve the verified bytes for a `payload_hash`, if any.
     /// Returns `None` if the payload is unknown or not yet
     /// received.
-    pub async fn get_bytes(&self, payload_hash: &[u8; 32]) -> Option<Vec<u8>> {
+    pub async fn get_bytes(&self, payload_hash: &DigestValue) -> Option<Vec<u8>> {
         let g = self.payloads.read().await;
         g.get(payload_hash).and_then(|s| s.bytes.clone())
     }
@@ -291,7 +291,7 @@ impl WalPayloadRetriever {
 
     /// Mark a payload request as sent — updates timestamps +
     /// peer tracking.  Called by the outbound-request pipeline.
-    pub async fn record_request_sent(&self, payload_hash: &[u8; 32], peer_id: &[u8]) {
+    pub async fn record_request_sent(&self, payload_hash: &DigestValue, peer_id: &[u8]) {
         let now = now_ms();
         let mut g = self.payloads.write().await;
         if let Some(state) = g.get_mut(payload_hash) {
@@ -308,7 +308,7 @@ impl WalPayloadRetriever {
     /// Enumerate payload hashes whose last request has timed
     /// out AND still have retries left.  The caller should
     /// re-issue requests for these to alternative peers.
-    pub async fn timed_out_hashes(&self) -> Vec<[u8; 32]> {
+    pub async fn timed_out_hashes(&self) -> Vec<DigestValue> {
         let now = now_ms();
         let g = self.payloads.read().await;
         g.values()
@@ -324,7 +324,7 @@ impl WalPayloadRetriever {
 
     /// Increment the retry count for a payload (called after
     /// requeuing it to a new peer).
-    pub async fn record_retry(&self, payload_hash: &[u8; 32]) {
+    pub async fn record_retry(&self, payload_hash: &DigestValue) {
         let mut g = self.payloads.write().await;
         if let Some(state) = g.get_mut(payload_hash) {
             state.retry_count += 1;
@@ -364,25 +364,15 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn hash_bytes(bytes: &[u8]) -> [u8; 32] {
-    let h = Blake2b256::hash(bytes.to_vec());
-    assert_eq!(h.len(), 32, "Blake2b256 must produce 32-byte digest");
-    let mut out = [0u8; 32];
-    out.copy_from_slice(&h);
-    out
-}
+fn hash_bytes(bytes: &[u8]) -> DigestValue { crypto::rust::suite::active::active_hash_value(bytes) }
 
-fn slice_to_hash(slice: &[u8]) -> Option<[u8; 32]> {
-    if slice.len() != 32 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    out.copy_from_slice(slice);
-    Some(out)
+fn slice_to_hash(slice: &[u8]) -> Option<DigestValue> {
+    crypto::rust::suite::active::active_value_from_slice(slice)
 }
 
 #[cfg(test)]
 mod tests {
+    use crypto::rust::hash::blake2b256::Blake2b256;
     use prost::bytes::Bytes;
 
     use super::*;
@@ -530,11 +520,13 @@ mod tests {
     async fn mark_resolved_rejects_hash_mismatch() {
         let retriever = WalPayloadRetriever::new();
         assert!(
-            !retriever.mark_resolved([0xAA; 32], vec![0xFF; 10]).await,
+            !retriever
+                .mark_resolved([0xAA; 32].into(), vec![0xFF; 10])
+                .await,
             "mark_resolved must return false on hash/bytes mismatch"
         );
         assert!(
-            retriever.get_bytes(&[0xAA; 32]).await.is_none(),
+            retriever.get_bytes(&[0xAA; 32].into()).await.is_none(),
             "mismatched bytes must not be stored"
         );
     }
@@ -546,22 +538,22 @@ mod tests {
         let retriever = WalPayloadRetriever::new();
         let fresh = [0xA1; 32];
         let stale = [0xA2; 32];
-        retriever.enqueue(fresh).await;
-        retriever.enqueue(stale).await;
+        retriever.enqueue(fresh.into()).await;
+        retriever.enqueue(stale.into()).await;
         // Simulate "sent long ago": set initial_request_ms past
         // the eviction window on `stale`; set a recent timestamp
         // on `fresh`.
         {
             let mut g = retriever.payloads.write().await;
-            g.get_mut(&fresh).unwrap().initial_request_ms = now_ms();
-            g.get_mut(&stale).unwrap().initial_request_ms =
+            g.get_mut(&fresh.into()).unwrap().initial_request_ms = now_ms();
+            g.get_mut(&stale.into()).unwrap().initial_request_ms =
                 now_ms().saturating_sub(STALE_EVICTION_MS + 1);
         }
         let evicted = retriever.evict_stale().await;
         assert_eq!(evicted, 1);
         let g = retriever.payloads.read().await;
-        assert!(g.contains_key(&fresh));
-        assert!(!g.contains_key(&stale));
+        assert!(g.contains_key(&fresh.into()));
+        assert!(!g.contains_key(&stale.into()));
     }
 
     #[tokio::test]
@@ -576,17 +568,17 @@ mod tests {
             buf.copy_from_slice(&out);
             buf
         };
-        assert!(retriever.mark_resolved(h, bytes).await);
+        assert!(retriever.mark_resolved(h.into(), bytes).await);
         {
             let mut g = retriever.payloads.write().await;
             // Even with ancient initial_request_ms, mark_resolved
             // populated `bytes` so retention wins.
-            g.get_mut(&h).unwrap().initial_request_ms =
+            g.get_mut(&h.into()).unwrap().initial_request_ms =
                 now_ms().saturating_sub(STALE_EVICTION_MS * 10);
         }
         let evicted = retriever.evict_stale().await;
         assert_eq!(evicted, 0, "resolved entry must be retained");
-        assert!(retriever.payloads.read().await.contains_key(&h));
+        assert!(retriever.payloads.read().await.contains_key(&h.into()));
     }
 
     #[tokio::test]
@@ -596,11 +588,11 @@ mod tests {
         // hasn't started.
         let retriever = WalPayloadRetriever::new();
         let h = [0xA3; 32];
-        retriever.enqueue(h).await;
+        retriever.enqueue(h.into()).await;
         // Default initial_request_ms is 0.
         let evicted = retriever.evict_stale().await;
         assert_eq!(evicted, 0);
-        assert!(retriever.payloads.read().await.contains_key(&h));
+        assert!(retriever.payloads.read().await.contains_key(&h.into()));
     }
 
     #[tokio::test]
@@ -613,23 +605,23 @@ mod tests {
     async fn record_retry_increments_count() {
         let retriever = WalPayloadRetriever::new();
         let hash = [0xAA; 32];
-        retriever.enqueue(hash).await;
-        retriever.record_retry(&hash).await;
-        retriever.record_retry(&hash).await;
+        retriever.enqueue(hash.into()).await;
+        retriever.record_retry(&hash.into()).await;
+        retriever.record_retry(&hash.into()).await;
         let g = retriever.payloads.read().await;
-        assert_eq!(g.get(&hash).unwrap().retry_count, 2);
+        assert_eq!(g.get(&hash.into()).unwrap().retry_count, 2);
     }
 
     #[tokio::test]
     async fn record_request_sent_tracks_peers_and_timestamps() {
         let retriever = WalPayloadRetriever::new();
         let hash = [0xBB; 32];
-        retriever.enqueue(hash).await;
-        retriever.record_request_sent(&hash, b"peer-a").await;
-        retriever.record_request_sent(&hash, b"peer-b").await;
-        retriever.record_request_sent(&hash, b"peer-a").await; // duplicate
+        retriever.enqueue(hash.into()).await;
+        retriever.record_request_sent(&hash.into(), b"peer-a").await;
+        retriever.record_request_sent(&hash.into(), b"peer-b").await;
+        retriever.record_request_sent(&hash.into(), b"peer-a").await; // duplicate
         let g = retriever.payloads.read().await;
-        let state = g.get(&hash).unwrap();
+        let state = g.get(&hash.into()).unwrap();
         assert_eq!(state.peers_tried.len(), 2);
         assert!(state.last_request_ms > 0);
         assert!(state.initial_request_ms > 0);
@@ -638,9 +630,9 @@ mod tests {
     #[tokio::test]
     async fn pending_hashes_sorted_ascending() {
         let retriever = WalPayloadRetriever::new();
-        retriever.enqueue([0x22; 32]).await;
-        retriever.enqueue([0x11; 32]).await;
-        retriever.enqueue([0x33; 32]).await;
+        retriever.enqueue([0x22; 32].into()).await;
+        retriever.enqueue([0x11; 32].into()).await;
+        retriever.enqueue([0x33; 32].into()).await;
         assert_eq!(retriever.pending_hashes().await, vec![
             [0x11; 32], [0x22; 32], [0x33; 32]
         ]);
@@ -650,8 +642,8 @@ mod tests {
     async fn enqueue_is_idempotent() {
         let retriever = WalPayloadRetriever::new();
         let hash = [0xDD; 32];
-        retriever.enqueue(hash).await;
-        retriever.enqueue(hash).await;
+        retriever.enqueue(hash.into()).await;
+        retriever.enqueue(hash.into()).await;
         assert_eq!(retriever.pending_count().await, 1);
     }
 

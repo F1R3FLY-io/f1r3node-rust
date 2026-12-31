@@ -40,6 +40,7 @@ mod tests {
     use std::sync::Arc;
 
     use crypto::rust::hash::blake2b512_random::Blake2b512Random;
+    use crypto::rust::suite::value::DigestValue;
     use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
     use rholang::rust::interpreter::accounting::costs::Cost;
     use rholang::rust::interpreter::external_services::ExternalServices;
@@ -114,7 +115,7 @@ mod tests {
         let (mut leader, mut follower) = create_leader_and_follower().await;
         let root = dir.path().display().to_string();
 
-        let deploys: Vec<(String, [u8; 32])> = vec![
+        let deploys: Vec<(String, DigestValue)> = vec![
             // Deploy 1: open + write at offset 0.
             (
                 format!(
@@ -133,7 +134,7 @@ mod tests {
                     }}
                     "#
                 ),
-                [1u8; 32],
+                [1u8; 32].into(),
             ),
             // Deploy 2: open + readAt + close.
             (
@@ -153,7 +154,7 @@ mod tests {
                     }}
                     "#
                 ),
-                [2u8; 32],
+                [2u8; 32].into(),
             ),
             // Deploy 3: open + truncate + close.
             (
@@ -173,7 +174,7 @@ mod tests {
                     }}
                     "#
                 ),
-                [3u8; 32],
+                [3u8; 32].into(),
             ),
         ];
 

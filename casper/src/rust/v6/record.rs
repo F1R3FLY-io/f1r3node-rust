@@ -1,4 +1,5 @@
-use crypto::rust::hash::blake2b256::Blake2b256;
+use crypto::rust::suite::active::active_hash_value;
+use crypto::rust::suite::value::DigestValue;
 use models::rust::block_hash::BlockHash;
 use prost::bytes::Bytes;
 
@@ -6,20 +7,18 @@ use super::body::StateHash;
 
 pub const RECORD_DIGEST_DOMAIN: &[u8] = b"f1r3node:v6-execution-record:v1";
 
-pub type RecordDigest = [u8; 32];
+pub type RecordDigest = DigestValue;
 
-pub(crate) fn domain_digest(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
+pub(crate) fn domain_digest(domain: &[u8], bytes: &[u8]) -> DigestValue {
     let mut input = Vec::with_capacity(domain.len() + bytes.len());
     input.extend_from_slice(domain);
     input.extend_from_slice(bytes);
-    Blake2b256::hash(input)
-        .try_into()
-        .expect("Blake2b256 emits 32 bytes")
+    active_hash_value(&input)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Footprint {
-    pub channels: Vec<[u8; 32]>,
+    pub channels: Vec<DigestValue>,
 }
 
 pub const RESERVED_CLOSE_UNCOVERED: u32 = 1;

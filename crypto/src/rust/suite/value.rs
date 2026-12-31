@@ -37,6 +37,8 @@ impl DigestValue {
 
     pub fn as_bytes(&self) -> &[u8] { &self.bytes[..self.len as usize] }
 
+    pub fn as_slice(&self) -> &[u8] { self.as_bytes() }
+
     pub fn to_vec(&self) -> Vec<u8> { self.as_bytes().to_vec() }
 }
 

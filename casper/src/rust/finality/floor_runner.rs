@@ -4,7 +4,6 @@ use std::time::Instant;
 
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
-use crypto::rust::hash::blake2b256::Blake2b256;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::validator::Validator;
@@ -21,7 +20,7 @@ use crate::rust::safety::clique_oracle::FtThreshold;
 pub const MAX_CONSECUTIVE_INVALIDATIONS: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SnapshotId(pub [u8; 32]);
+pub struct SnapshotId(pub crypto::rust::suite::value::DigestValue);
 
 fn push_bytes(buffer: &mut Vec<u8>, bytes: &[u8]) {
     buffer.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
@@ -49,11 +48,9 @@ pub fn snapshot_id(
     buffer.extend_from_slice(&ftt.num.to_be_bytes());
     buffer.extend_from_slice(&ftt.den.to_be_bytes());
     buffer.extend_from_slice(&dag.publication_sequence().to_be_bytes());
-    let digest = Blake2b256::hash(buffer);
-    let bytes: [u8; 32] = digest
-        .try_into()
-        .map_err(|_| CasperError::RuntimeError("snapshot digest is not 32 bytes".to_string()))?;
-    Ok(SnapshotId(bytes))
+    Ok(SnapshotId(crypto::rust::suite::active::active_hash_value(
+        &buffer,
+    )))
 }
 
 #[derive(Clone, Copy, Debug)]

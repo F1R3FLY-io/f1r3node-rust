@@ -13,6 +13,12 @@ fn use_sha_384() {
         .expect("SHA-384 is set before the first use of the digest");
 }
 
+#[path = "engine/wal_payload_sync_spec.rs"]
+mod wal_payload_sync_spec;
+
+#[path = "engine/snapshot_sync_spec.rs"]
+mod snapshot_sync_spec;
+
 fn block() -> BlockMessage {
     BlockMessage {
         block_hash: Bytes::new(),
@@ -112,4 +118,18 @@ fn a_change_in_a_committed_field_changes_the_block_hash() {
     let mut other = b;
     other.seq_num = 2;
     assert_ne!(hash_block(&other), hash);
+}
+
+#[test]
+fn a_footprint_channel_is_48_bytes() {
+    use casper::rust::v6::footprint::{Footprint, FootprintCellProto, READ};
+
+    let cell = |length: usize| FootprintCellProto {
+        channel: Bytes::from(vec![5u8; length]),
+        access: READ,
+    };
+    let footprint = Footprint::from_proto(vec![cell(48)]).expect("a 48-byte channel is accepted");
+    assert_eq!(footprint.to_proto(), vec![cell(48)]);
+    let error = Footprint::from_proto(vec![cell(32)]).expect_err("a 32-byte channel is refused");
+    assert!(error.contains("48 bytes"), "{error}");
 }

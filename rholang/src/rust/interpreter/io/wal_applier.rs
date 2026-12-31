@@ -116,6 +116,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crypto::rust::suite::value::DigestValue;
+
 use super::path::descend::safe_descend_verified;
 use super::path::{QuarantineError, SafeParent};
 use super::wal::{PayloadRef, WalEntry, WalOp, WalOutcome};
@@ -714,7 +716,7 @@ pub(super) fn resolve_gid(name: &str) -> Result<u32, ApplierError> {
 /// and MUST have the perms to replay the leader's chown ops.
 pub fn apply_wal_to_fresh_tree<F>(
     wal: &[WalEntry],
-    payload_bytes: &HashMap<[u8; 32], Vec<u8>>,
+    payload_bytes: &HashMap<DigestValue, Vec<u8>>,
     path_map: F,
     allowed_roots: &[PathBuf],
 ) -> Result<(), ApplierError>
@@ -1714,7 +1716,7 @@ mod tests {
     // apply_wal_to_fresh_tree dispatcher (slice 4 — capstone)
     // ---------------------------------------------------------------
 
-    fn write_entry_at(dst: &Path, off: u64, payload: &[u8]) -> (WalEntry, [u8; 32]) {
+    fn write_entry_at(dst: &Path, off: u64, payload: &[u8]) -> (WalEntry, DigestValue) {
         let PayloadRef::Hash(h) = PayloadRef::hash(payload) else {
             unreachable!()
         };
@@ -1745,7 +1747,7 @@ mod tests {
 
         let payload = b"data".to_vec();
         let (entry, h) = write_entry_at(&dst, 2, &payload);
-        let mut sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        let mut sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
         sidecar.insert(h, payload.clone());
 
         apply_wal_to_fresh_tree(&[entry], &sidecar, ResolvedWalPath::identity_leaf_split, &[
@@ -1773,14 +1775,14 @@ mod tests {
             extra_path: None,
             offset: Some(0),
             length: Some(4),
-            payload_ref: Some(PayloadRef::Hash(bogus_hash)),
+            payload_ref: Some(PayloadRef::Hash(bogus_hash.into())),
             mode_bits: None,
             owner: None,
             group: None,
             outcome: WalOutcome::Failure { code: 5 },
         };
         // Empty sidecar — a Failure entry must not touch it.
-        let sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        let sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
         apply_wal_to_fresh_tree(
             &[failure_entry],
             &sidecar,
@@ -1805,7 +1807,7 @@ mod tests {
 
         let payload = b"xy".to_vec();
         let (entry, h) = write_entry_at(&src_root.path().join("f.bin"), 0, &payload);
-        let mut sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        let mut sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
         sidecar.insert(h, payload.clone());
 
         let src = src_root.path().to_path_buf();
@@ -1843,7 +1845,7 @@ mod tests {
         std::fs::write(&dst, vec![0u8; 8]).unwrap();
         let payload = b"missing".to_vec();
         let (entry, h) = write_entry_at(&dst, 0, &payload);
-        let sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        let sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
         let err =
             apply_wal_to_fresh_tree(&[entry], &sidecar, ResolvedWalPath::identity_leaf_split, &[
             ])
@@ -1869,7 +1871,7 @@ mod tests {
             offset: Some(0),
             length: Some(4),
             payload_ref: Some(PayloadRef::DeployRef {
-                block_hash: [0; 32],
+                block_hash: [0; 32].into(),
                 deploy_index: 0,
                 arg_index: 0,
             }),
@@ -1900,7 +1902,7 @@ mod tests {
 
         let payload = b"attacker".to_vec();
         let (entry, h) = write_entry_at(&outside_target, 0, &payload);
-        let mut sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        let mut sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
         sidecar.insert(h, payload.clone());
 
         let allowed = vec![root.path().to_path_buf()];
@@ -1935,7 +1937,7 @@ mod tests {
         std::fs::write(&dst, vec![0u8; 8]).unwrap();
         let payload = b"ok".to_vec();
         let (entry, h) = write_entry_at(&dst, 0, &payload);
-        let mut sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        let mut sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
         sidecar.insert(h, payload.clone());
         apply_wal_to_fresh_tree(&[entry], &sidecar, ResolvedWalPath::identity_leaf_split, &[
         ])
@@ -2155,7 +2157,7 @@ mod tests {
         let target = root.path().join("sub").join("target.bin");
         let payload = b"hello".to_vec();
         let (entry, h) = write_entry_at(&target, 0, &payload);
-        let mut sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        let mut sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
         sidecar.insert(h, payload.clone());
 
         let root_pb = root.path().to_path_buf();
@@ -2205,7 +2207,7 @@ mod tests {
         // Sanity: the applier accepts the entry BEFORE the attack.
         let payload = b"good".to_vec();
         let (entry, h) = write_entry_at(&root_path.join("target.bin"), 0, &payload);
-        let mut sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        let mut sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
         sidecar.insert(h, payload.clone());
         let root_pb = root_path.clone();
         apply_wal_to_fresh_tree(
@@ -2274,7 +2276,7 @@ mod tests {
 
         let payload = b"data".to_vec();
         let (entry, h) = write_entry_at(&dst, 0, &payload);
-        let mut sidecar: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        let mut sidecar: HashMap<DigestValue, Vec<u8>> = HashMap::new();
         sidecar.insert(h, payload.clone());
 
         let root_pb = root.path().to_path_buf();
