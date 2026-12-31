@@ -8,7 +8,9 @@ use rspace_plus_plus::rspace::history::history_repository::HistoryRepositoryInst
 use rspace_plus_plus::rspace::hot_store::{HotStoreInstances, HotStoreState};
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::replay_rspace::ReplayRSpace;
-use rspace_plus_plus::rspace::reporting_rspace::{ReportBatch, ReportingEvent, ReportingRspace};
+use rspace_plus_plus::rspace::reporting_rspace::{
+    ReportBatch, ReportContinuations, ReportingEvent, ReportingRspace,
+};
 use rspace_plus_plus::rspace::rspace::RSpace;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
@@ -285,14 +287,25 @@ async fn run_case(
         .count();
 
     let plain = node_replay_space.spawn(&pre_state).unwrap();
-    let capturing =
-        ReportingRspace::spawn_from(&node_replay_space, &pre_state, usize::MAX).unwrap();
-    let bounded =
-        ReportingRspace::spawn_from(&node_replay_space, &pre_state, max_report_bytes).unwrap();
+    let capturing = ReportingRspace::spawn_from(
+        &node_replay_space,
+        &pre_state,
+        usize::MAX,
+        ReportContinuations::Keep,
+    )
+    .unwrap();
+    let bounded = ReportingRspace::spawn_from(
+        &node_replay_space,
+        &pre_state,
+        max_report_bytes,
+        ReportContinuations::Keep,
+    )
+    .unwrap();
     let reporter = ReportingRspace::apply(
         history_repo.clone(),
         Arc::new(HotStoreInstances::create_from_hr(history_reader.base())),
         Arc::new(Box::new(StringMatch)),
+        ReportContinuations::Keep,
     );
     plain.rig(played.log.clone()).await.unwrap();
     capturing.rig(played.log.clone()).await.unwrap();
@@ -371,6 +384,7 @@ async fn run_case(
                 history_repo.clone(),
                 Arc::new(HotStoreInstances::create_from_hr(history_reader.base())),
                 Arc::new(Box::new(StringMatch)),
+                ReportContinuations::Keep,
             );
             space.rig(played.log.clone()).await.unwrap();
             reference
@@ -500,7 +514,9 @@ async fn a_report_beyond_its_limit_is_discarded_and_stays_stopped() {
         Arc::new(HotStoreInstances::create_from_hr(history_reader.base())),
         Arc::new(Box::new(StringMatch)),
     );
-    let space = ReportingRspace::spawn_from(&node_replay_space, &root, 4096).unwrap();
+    let space =
+        ReportingRspace::spawn_from(&node_replay_space, &root, 4096, ReportContinuations::Keep)
+            .unwrap();
     let produce = |datum: String| space.produce("a".to_string(), datum, false);
 
     produce("small".to_string()).await.unwrap();
@@ -558,10 +574,12 @@ async fn a_report_that_omits_continuations_keeps_and_charges_none() {
         .unwrap();
     let played = play.create_checkpoint().await.unwrap();
 
-    let keeping = ReportingRspace::spawn_from(&node_replay_space, &root, 4096).unwrap();
-    let omitting = ReportingRspace::spawn_from(&node_replay_space, &root, 4096)
-        .unwrap()
-        .omit_continuations();
+    let keeping =
+        ReportingRspace::spawn_from(&node_replay_space, &root, 4096, ReportContinuations::Keep)
+            .unwrap();
+    let omitting =
+        ReportingRspace::spawn_from(&node_replay_space, &root, 4096, ReportContinuations::Omit)
+            .unwrap();
     for space in [&keeping, &omitting] {
         space.rig(played.log.clone()).await.unwrap();
         space

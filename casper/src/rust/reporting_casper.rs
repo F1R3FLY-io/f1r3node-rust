@@ -15,7 +15,9 @@ use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::system_processes::{BlockData, Definition};
 use rspace_plus_plus::rspace::errors::RSpaceError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::reporting_rspace::{ReportBatch, ReportingRspace};
+use rspace_plus_plus::rspace::reporting_rspace::{
+    ReportBatch, ReportContinuations, ReportingRspace,
+};
 use rspace_plus_plus::rspace::reporting_transformer::ReportingTransformer;
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
 use shared::rust::ByteString;
@@ -749,7 +751,7 @@ impl ReportingRuntime {
 
         // Reports are written as `BlockEventInfo`, which has no continuation.
         // Omitting it keeps a replayed report the same as a captured one.
-        RhoReportingRspace::create(store, matcher).map(RhoReportingRspace::omit_continuations)
+        RhoReportingRspace::create(store, matcher, ReportContinuations::Omit)
     }
 
     /// Create a ReportingRuntime from a ReportingRspace

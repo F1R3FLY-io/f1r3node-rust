@@ -32,6 +32,7 @@ use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::merger::merging_logic::{NumberChannelsDiff, NumberChannelsEndVal};
 use rspace_plus_plus::rspace::replay_rspace::ReplayRSpace;
+use rspace_plus_plus::rspace::reporting_rspace::ReportContinuations;
 use rspace_plus_plus::rspace::rspace::{RSpace, RSpaceStore};
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use shared::rust::store::key_value_store::KvStoreError;
@@ -696,10 +697,13 @@ impl RuntimeManager {
         };
         // The captured report is encoded as `BlockEventInfo`, which has no
         // continuation, so the trace does not keep or charge for one.
-        let reporting_space =
-            RhoReportingRspace::spawn_from(&self.replay_space, &spawn_root, max_trace_bytes)
-                .map(RhoReportingRspace::omit_continuations)
-                .map_err(InterpreterError::from)?;
+        let reporting_space = RhoReportingRspace::spawn_from(
+            &self.replay_space,
+            &spawn_root,
+            max_trace_bytes,
+            ReportContinuations::Omit,
+        )
+        .map_err(InterpreterError::from)?;
 
         let runtime = rho_runtime::create_replay_rho_runtime(
             reporting_space.clone(),

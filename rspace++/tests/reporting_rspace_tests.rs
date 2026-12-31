@@ -4,7 +4,9 @@ use std::sync::Arc;
 use rspace_plus_plus::rspace::history::history_repository::HistoryRepositoryInstances;
 use rspace_plus_plus::rspace::hot_store::{HotStoreInstances, HotStoreState};
 use rspace_plus_plus::rspace::r#match::Match;
-use rspace_plus_plus::rspace::reporting_rspace::{ReportPhase, ReportingEvent, ReportingRspace};
+use rspace_plus_plus::rspace::reporting_rspace::{
+    ReportContinuations, ReportPhase, ReportingEvent, ReportingRspace,
+};
 use rspace_plus_plus::rspace::rspace::RSpace;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
@@ -62,6 +64,7 @@ fn build_reporting_rspace()
         history_repo,
         Arc::new(reporting_store),
         Arc::new(Box::new(StringMatch)),
+        ReportContinuations::Keep,
     );
 
     (space, reporting)
@@ -120,6 +123,7 @@ async fn reporting_rspace_should_capture_comm_event_in_soft_report() {
         history_repo,
         Arc::new(reporting_store),
         Arc::new(Box::new(StringMatch)),
+        ReportContinuations::Keep,
     );
 
     let _ = reporting

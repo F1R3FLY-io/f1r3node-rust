@@ -106,6 +106,20 @@ where
     pub events: Vec<ReportingEvent<C, P, A, K>>,
 }
 
+/// Whether a reporting space keeps the waiting continuation of consume and
+/// comm events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportContinuations {
+    /// Keep the continuation and charge report bytes for it.
+    Keep,
+    /// Store `K::default()` in its place and charge nothing for it. The
+    /// continuation is the largest part of most events. Use this when the
+    /// report is written in a format that does not carry the continuation,
+    /// such as the protobuf `BlockEventInfo`. `ReportingEventStringTransformer`
+    /// then prints an empty continuation for these events.
+    Omit,
+}
+
 #[derive(Debug)]
 pub struct ReportLimit {
     max_bytes: usize,
@@ -164,9 +178,6 @@ where
     /// a phase) stay `Unspecified` end to end.
     current_phase: Arc<Mutex<ReportPhase>>,
     limit: Option<Arc<ReportLimit>>,
-    /// Whether consume and comm events keep the waiting continuation. The
-    /// logger reads the same flag.
-    record_continuations: Arc<AtomicBool>,
 }
 
 impl<C, P, A, K> ReportingRspace<C, P, A, K>
@@ -191,17 +202,17 @@ where
         history_repository: Arc<Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>>,
         store: Arc<Box<dyn HotStore<C, P, A, K>>>,
         matcher: Arc<Box<dyn Match<P, A, K>>>,
+        continuations: ReportContinuations,
     ) -> ReportingRspace<C, P, A, K> {
         let report = Arc::new(Mutex::new(Vec::new()));
         let soft_report = Arc::new(Mutex::new(Vec::new()));
         let current_phase = Arc::new(Mutex::new(ReportPhase::Unspecified));
-        let record_continuations = Arc::new(AtomicBool::new(true));
 
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
             limit: None,
-            record_continuations: record_continuations.clone(),
+            continuations,
         });
 
         let replay_rspace =
@@ -213,7 +224,6 @@ where
             soft_report,
             current_phase,
             limit: None,
-            record_continuations,
         }
     }
 
@@ -221,17 +231,17 @@ where
         source: &ReplayRSpace<C, P, A, K>,
         root: &Blake2b256Hash,
         max_report_bytes: usize,
+        continuations: ReportContinuations,
     ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
         let report = Arc::new(Mutex::new(Vec::new()));
         let soft_report = Arc::new(Mutex::new(Vec::new()));
         let current_phase = Arc::new(Mutex::new(ReportPhase::Unspecified));
         let limit = Arc::new(ReportLimit::new(max_report_bytes));
-        let record_continuations = Arc::new(AtomicBool::new(true));
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
             limit: Some(limit.clone()),
-            record_continuations: record_continuations.clone(),
+            continuations,
         });
         let replay_rspace = source.spawn_with_logger(root, logger)?;
         Ok(ReportingRspace {
@@ -240,31 +250,25 @@ where
             soft_report,
             current_phase,
             limit: Some(limit),
-            record_continuations,
         })
-    }
-
-    /// Records consume and comm events without the waiting continuation, and
-    /// charges no report bytes for it. The continuation is the largest part
-    /// of most events. Use this when the report is written in a format that
-    /// does not carry the continuation, such as the protobuf `BlockEventInfo`.
-    /// Call it before the replay starts.
-    pub fn omit_continuations(self) -> Self {
-        self.record_continuations.store(false, Ordering::Release);
-        self
     }
 
     /// Creates [[ReportingRspace]] from [[KeyValueStore]]'s
     pub fn create(
         store: super::rspace::RSpaceStore,
         matcher: Arc<Box<dyn Match<P, A, K>>>,
+        continuations: ReportContinuations,
     ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
         let history = RSpace::create_history_repo(store).map_err(|e| {
             RSpaceError::InterpreterError(format!("Failed to create history repo: {:?}", e))
         })?;
         let (history_repository, replay_store) = history;
-        let reporting_rspace =
-            Self::apply(Arc::new(history_repository), Arc::new(replay_store), matcher);
+        let reporting_rspace = Self::apply(
+            Arc::new(history_repository),
+            Arc::new(replay_store),
+            matcher,
+            continuations,
+        );
         Ok(reporting_rspace)
     }
 
@@ -549,7 +553,7 @@ where
     pub report: Arc<Mutex<Vec<ReportBatch<C, P, A, K>>>>,
     pub soft_report: Arc<Mutex<Vec<ReportingEvent<C, P, A, K>>>>,
     pub limit: Option<Arc<ReportLimit>>,
-    pub record_continuations: Arc<AtomicBool>,
+    pub continuations: ReportContinuations,
 }
 
 impl<C, P, A, K> ReportingLogger<C, P, A, K>
@@ -583,7 +587,7 @@ where
         reserved
     }
 
-    fn records_continuations(&self) -> bool { self.record_continuations.load(Ordering::Acquire) }
+    fn records_continuations(&self) -> bool { self.continuations == ReportContinuations::Keep }
 
     fn record(&self, event: ReportingEvent<C, P, A, K>) {
         if let Ok(mut soft_report_guard) = self.soft_report.lock() {
