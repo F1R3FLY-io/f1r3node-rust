@@ -28,40 +28,45 @@ in {
   rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *fsCh) |
   for(@(_, fs) <- fsCh) {
     // Two fresh caps over the same logical name.
-    for(@[true, cap1] <- @fs!?("openFile", "target", {"mode": "r+"});
-        @[true, cap2] <- @fs!?("openFile", "target", {"mode": "r+"})) {
+    try @[cap1] <- @fs!?("openFile", "target", {"mode": "r+"}) {
+      try @[cap2] <- @fs!?("openFile", "target", {"mode": "r+"}) {
 
-      // cap1 takes the lock.
-      for(@[true, token1] <- @cap1!?("lockRange", 0, 100, "w")) {
+        // cap1 takes the lock.
+        try @[token1] <- @cap1!?("lockRange", 0, 100, "w") {
 
-        // cap2's attempt on the overlapping range must fail with
-        // FSERR_BUSY — the point of the demonstration.
-        for(@busyReply <- @cap2!?("lockRange", 0, 100, "w")) {
-          stdout!(("cap2 attempt while cap1 holds", busyReply)) |
-          // Expected: [false, "FSERR_BUSY", _]
+          // cap2's attempt on the overlapping range must fail with
+          // FSERR_BUSY — the point of the demonstration.  The
+          // FSERR surfaces through catch rather than a bare reply.
+          try @[_token2Unexpected] <- @cap2!?("lockRange", 0, 100, "w") {
+            stdout!(("cap2 unexpectedly won the lock while cap1 held"))
+          }
+          catch @[code, msg] {
+            stdout!(("cap2 attempt while cap1 holds", [false, code, msg])) |
+            // Expected: [false, "FSERR_BUSY", _]
 
-          // Release cap1's lock; the byte range becomes available.
-          for(@relReply <- @token1!?("release")) {
-            stdout!(("cap1 release", relReply)) |
-            // Expected: [true] or [true, _]
+            // Release cap1's lock; the byte range becomes available.
+            try <- @token1!?("release") {
+              stdout!(("cap1 release", [true])) |
 
-            // cap2 now succeeds.
-            for(@retryReply <- @cap2!?("lockRange", 0, 100, "w")) {
-              stdout!(("cap2 retry after cap1 release", retryReply)) |
-              // Expected: [true, token2]
-
-              match retryReply {
-                [true, token2] => {
-                  for(@rel2 <- @token2!?("release")) {
-                    stdout!(("cap2 release", rel2))
-                  }
+              // cap2 now succeeds.
+              try @[token2] <- @cap2!?("lockRange", 0, 100, "w") {
+                stdout!(("cap2 retry after cap1 release", [true, token2])) |
+                try <- @token2!?("release") {
+                  stdout!(("cap2 release", [true]))
                 }
-                _ => Nil
+                catch @[c, m] { stdout!(("cap2 release failed", c, m)) }
+              }
+              catch @[c, m] {
+                stdout!(("cap2 retry failed", c, m))
               }
             }
+            catch @[c, m] { stdout!(("cap1 release failed", c, m)) }
           }
         }
+        catch @[c, m] { stdout!(("cap1 lockRange failed", c, m)) }
       }
+      catch @[c, m] { stdout!(("openFile cap2 failed", c, m)) }
     }
+    catch @[c, m] { stdout!(("openFile cap1 failed", c, m)) }
   }
 }

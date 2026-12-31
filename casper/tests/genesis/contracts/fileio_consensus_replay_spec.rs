@@ -103,8 +103,8 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_consensus_stat_omits_host_fields(rhoSpec, _, ackCh) = {{
-      for(@[true, dir] <- @fs!?("openDir", "shareddir", {{}})) {{
-        for(@[true, rec] <- @dir!?("stat", "child.txt")) {{
+      try @[dir] <- @fs!?("openDir", "shareddir", {{}}) {{
+        try @[rec] <- @dir!?("stat", "child.txt") {{
           match [
             rec.contains("name"),   rec.contains("kind"),
             rec.contains("size"),   rec.contains("mode"),
@@ -125,6 +125,14 @@ in {{
             }}
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, record]"),
+            "Dir.stat must succeed under Consensus cap", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed on bundled dir", *ackCh)
       }}
     }}
   }}
@@ -173,8 +181,8 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_oracular_stat_includes_host_fields(rhoSpec, _, ackCh) = {{
-      for(@[true, dir] <- @fs!?("openDir", "shareddir", {{}})) {{
-        for(@[true, rec] <- @dir!?("stat", "child.txt")) {{
+      try @[dir] <- @fs!?("openDir", "shareddir", {{}}) {{
+        try @[rec] <- @dir!?("stat", "child.txt") {{
           match [
             rec.contains("name"),   rec.contains("kind"),
             rec.contains("size"),   rec.contains("mode"),
@@ -193,6 +201,14 @@ in {{
             }}
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, record]"),
+            "Dir.stat must succeed under Oracular cap", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dir]"),
+          "Fs.openDir must succeed on bundled dir", *ackCh)
       }}
     }}
   }}
