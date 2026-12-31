@@ -618,6 +618,91 @@ async fn saturated_slots_and_an_oversized_trace_keep_the_validation_verdict() {
     }
 }
 
+async fn capture_into(
+    node: &TestNode,
+    block: &BlockMessage,
+    buffer: &reporting_casper::ReportCaptureBuffer,
+) -> Option<reporting_casper::CapturedReport> {
+    let invalid_blocks = proto_util::slash_evidence_senders(proto_util::slash_evidence(block));
+    let (post_state, captured) = node
+        .runtime_manager
+        .replay_compute_state_capturing_report(
+            buffer,
+            &proto_util::pre_state_hash(block),
+            block.body.deploys.clone(),
+            block.body.system_deploys.clone(),
+            &BlockData::from_block(block),
+            Some(invalid_blocks),
+            false,
+        )
+        .await
+        .expect("validation replay with report capture failed");
+    assert_eq!(post_state, proto_util::post_state_hash(block));
+    captured
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn captures_alive_together_stay_within_one_shared_trace_budget() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
+    node.runtime_manager.replay_cache = None;
+    let deploys: Vec<_> = (0..2)
+        .map(|index| {
+            construct_deploy::source_deploy(
+                TRANSFER_TERM.to_string(),
+                1 + index,
+                Some(5_000_000),
+                Some(1u64.into()),
+                Some(construct_deploy::DEFAULT_SEC.clone()),
+                None,
+                Some(genesis.genesis_block.shard_id.clone()),
+            )
+            .unwrap()
+        })
+        .collect();
+    let block = node.add_block_from_deploys(&deploys).await.unwrap();
+    let unbounded = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30);
+    let charged = capture_into(&node, &block, &unbounded)
+        .await
+        .expect("the block fits the default trace budget")
+        .charged_trace_bytes();
+    assert!(charged > 0);
+    assert_eq!(unbounded.trace_bytes_in_use(), 0);
+
+    // The budget has room for one capture of the block, not for two.
+    let buffer = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30)
+        .with_max_trace_bytes(charged * 3 / 2);
+    let first = capture_into(&node, &block, &buffer)
+        .await
+        .expect("one capture fits the budget");
+    let in_use = first.charged_trace_bytes();
+    assert_eq!(buffer.trace_bytes_in_use(), in_use);
+
+    assert!(
+        capture_into(&node, &block, &buffer).await.is_none(),
+        "a second capture alive at the same time must not fit the shared budget"
+    );
+    assert_eq!(
+        buffer.trace_bytes_in_use(),
+        in_use,
+        "the dropped capture must give its bytes back"
+    );
+
+    drop(first);
+    assert_eq!(
+        buffer.trace_bytes_in_use(),
+        0,
+        "a freed capture must give its bytes back"
+    );
+    assert!(
+        capture_into(&node, &block, &buffer).await.is_some(),
+        "the freed budget must admit a new capture"
+    );
+}
+
 #[test]
 fn capture_buffer_evicts_the_oldest_blocks_beyond_its_capacity() {
     let buffer = reporting_casper::ReportCaptureBuffer::new(3, 1 << 30);

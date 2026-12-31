@@ -9,7 +9,7 @@ use rspace_plus_plus::rspace::hot_store::{HotStoreInstances, HotStoreState};
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::replay_rspace::ReplayRSpace;
 use rspace_plus_plus::rspace::reporting_rspace::{
-    ReportBatch, ReportContinuations, ReportingEvent, ReportingRspace,
+    ReportBatch, ReportBudget, ReportContinuations, ReportLimit, ReportingEvent, ReportingRspace,
 };
 use rspace_plus_plus::rspace::rspace::RSpace;
 use rspace_plus_plus::rspace::rspace_interface::ISpace;
@@ -290,14 +290,14 @@ async fn run_case(
     let capturing = ReportingRspace::spawn_from(
         &node_replay_space,
         &pre_state,
-        usize::MAX,
+        Arc::new(ReportLimit::new(usize::MAX)),
         ReportContinuations::Keep,
     )
     .unwrap();
     let bounded = ReportingRspace::spawn_from(
         &node_replay_space,
         &pre_state,
-        max_report_bytes,
+        Arc::new(ReportLimit::new(max_report_bytes)),
         ReportContinuations::Keep,
     )
     .unwrap();
@@ -514,9 +514,13 @@ async fn a_report_beyond_its_limit_is_discarded_and_stays_stopped() {
         Arc::new(HotStoreInstances::create_from_hr(history_reader.base())),
         Arc::new(Box::new(StringMatch)),
     );
-    let space =
-        ReportingRspace::spawn_from(&node_replay_space, &root, 4096, ReportContinuations::Keep)
-            .unwrap();
+    let space = ReportingRspace::spawn_from(
+        &node_replay_space,
+        &root,
+        Arc::new(ReportLimit::new(4096)),
+        ReportContinuations::Keep,
+    )
+    .unwrap();
     let produce = |datum: String| space.produce("a".to_string(), datum, false);
 
     produce("small".to_string()).await.unwrap();
@@ -529,6 +533,67 @@ async fn a_report_beyond_its_limit_is_discarded_and_stays_stopped() {
 
     produce("small once more".to_string()).await.unwrap();
     assert!(matches!(space.get_report(), Err(RSpaceError::ReportingError(_))));
+}
+
+#[tokio::test]
+async fn reports_that_share_a_budget_charge_it_together_and_free_it_when_dropped() {
+    let mut kvm = InMemoryStoreManager::new();
+    let store = kvm.r_space_stores().await.unwrap();
+    let history_repo = Arc::new(
+        HistoryRepositoryInstances::<String, Pattern, String, String>::lmdb_repository(
+            store.history.clone(),
+            store.roots.clone(),
+            store.cold.clone(),
+        )
+        .unwrap(),
+    );
+    let root = history_repo.root();
+    let history_reader = history_repo.get_history_reader(&root).unwrap();
+    let node_replay_space: ReplayRSpace<String, Pattern, String, String> = ReplayRSpace::apply(
+        history_repo.clone(),
+        Arc::new(HotStoreInstances::create_from_hr(history_reader.base())),
+        Arc::new(Box::new(StringMatch)),
+    );
+    let budget = Arc::new(ReportBudget::new(4096));
+    let spawn = || {
+        ReportingRspace::spawn_from(
+            &node_replay_space,
+            &root,
+            Arc::new(ReportLimit::from_budget(budget.clone())),
+            ReportContinuations::Keep,
+        )
+        .unwrap()
+    };
+    let events = |report: Report| report.iter().map(|batch| batch.events.len()).sum::<usize>();
+
+    // Each datum fits the budget alone, but two of them do not fit together.
+    let first = spawn();
+    let second = spawn();
+    first
+        .produce("a".to_string(), "x".repeat(3000), false)
+        .await
+        .unwrap();
+    assert_eq!(events(first.get_report().unwrap()), 1);
+    let charged_by_first = budget.used();
+    assert!(charged_by_first > 3000, "the first report charged {charged_by_first} bytes");
+
+    second
+        .produce("a".to_string(), "y".repeat(3000), false)
+        .await
+        .unwrap();
+    assert!(matches!(second.get_report(), Err(RSpaceError::ReportingError(_))));
+    assert_eq!(budget.used(), charged_by_first, "the discarded report must not keep a charge");
+
+    drop(first);
+    drop(second);
+    assert_eq!(budget.used(), 0, "dropped reports must give their bytes back");
+
+    let third = spawn();
+    third
+        .produce("a".to_string(), "z".repeat(3000), false)
+        .await
+        .unwrap();
+    assert_eq!(events(third.get_report().unwrap()), 1);
 }
 
 #[tokio::test]
@@ -574,12 +639,20 @@ async fn a_report_that_omits_continuations_keeps_and_charges_none() {
         .unwrap();
     let played = play.create_checkpoint().await.unwrap();
 
-    let keeping =
-        ReportingRspace::spawn_from(&node_replay_space, &root, 4096, ReportContinuations::Keep)
-            .unwrap();
-    let omitting =
-        ReportingRspace::spawn_from(&node_replay_space, &root, 4096, ReportContinuations::Omit)
-            .unwrap();
+    let keeping = ReportingRspace::spawn_from(
+        &node_replay_space,
+        &root,
+        Arc::new(ReportLimit::new(4096)),
+        ReportContinuations::Keep,
+    )
+    .unwrap();
+    let omitting = ReportingRspace::spawn_from(
+        &node_replay_space,
+        &root,
+        Arc::new(ReportLimit::new(4096)),
+        ReportContinuations::Omit,
+    )
+    .unwrap();
     for space in [&keeping, &omitting] {
         space.rig(played.log.clone()).await.unwrap();
         space

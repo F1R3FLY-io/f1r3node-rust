@@ -16,7 +16,7 @@ use rholang::rust::interpreter::system_processes::{BlockData, Definition};
 use rspace_plus_plus::rspace::errors::RSpaceError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::reporting_rspace::{
-    ReportBatch, ReportContinuations, ReportingRspace,
+    ReportBatch, ReportBudget, ReportContinuations, ReportLimit, ReportingRspace,
 };
 use rspace_plus_plus::rspace::reporting_transformer::ReportingTransformer;
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
@@ -57,16 +57,32 @@ pub type RhoReportingRspace =
 pub struct ReportCaptureBuffer {
     capacity: usize,
     max_bytes: usize,
-    max_trace_bytes: usize,
+    trace_budget: Arc<ReportBudget>,
     capture_slots: Arc<tokio::sync::Semaphore>,
     inner: Arc<std::sync::Mutex<ReportCaptureInner>>,
 }
 
-pub type ReportCapturePermit = tokio::sync::OwnedSemaphorePermit;
+/// A capture slot and the trace limit of the capture that holds it. The trace
+/// limit charges the buffer's shared trace budget, and its bytes go back to the
+/// budget when the permit and the reporting space are both dropped. Keep the
+/// permit until the captured events are freed.
+pub struct ReportCapturePermit {
+    _slot: tokio::sync::OwnedSemaphorePermit,
+    trace_limit: Arc<ReportLimit>,
+}
+
+impl ReportCapturePermit {
+    pub fn trace_limit(&self) -> Arc<ReportLimit> { self.trace_limit.clone() }
+}
 
 pub struct CapturedReport {
     pub report: ReplayResult,
     pub(crate) permit: ReportCapturePermit,
+}
+
+impl CapturedReport {
+    /// The trace bytes this capture charged to the shared budget.
+    pub fn charged_trace_bytes(&self) -> usize { self.permit.trace_limit.used() }
 }
 
 #[derive(Default)]
@@ -103,27 +119,44 @@ impl ReportCaptureInner {
 
 impl ReportCaptureBuffer {
     pub const MAX_CONCURRENT_CAPTURES: usize = 4;
-    pub const MAX_TRACE_BYTES: usize = 256 << 20;
+    /// The trace bytes that all captures alive at one time may charge
+    /// together. A trace holds about 3.3 times its charged bytes on the heap
+    /// (#1536), and `report_capture_memory_spec` checks that it stays under 4
+    /// times, so the captures together hold less than 512 MiB. A capture that
+    /// does not fit is dropped, and its report is replayed on demand.
+    pub const MAX_TRACE_BYTES: usize = 128 << 20;
 
     pub fn new(capacity: usize, max_bytes: usize) -> Self {
         Self {
             capacity: capacity.max(1),
             max_bytes: max_bytes.max(1),
-            max_trace_bytes: Self::MAX_TRACE_BYTES,
+            trace_budget: Arc::new(ReportBudget::new(Self::MAX_TRACE_BYTES)),
             capture_slots: Arc::new(tokio::sync::Semaphore::new(Self::MAX_CONCURRENT_CAPTURES)),
             inner: Arc::new(std::sync::Mutex::new(ReportCaptureInner::default())),
         }
     }
 
+    /// Replaces the shared trace budget with one of `max_trace_bytes`.
     pub fn with_max_trace_bytes(mut self, max_trace_bytes: usize) -> Self {
-        self.max_trace_bytes = max_trace_bytes;
+        self.trace_budget = Arc::new(ReportBudget::new(max_trace_bytes));
         self
     }
 
-    pub fn max_trace_bytes(&self) -> usize { self.max_trace_bytes }
+    pub fn max_trace_bytes(&self) -> usize { self.trace_budget.max_bytes() }
+
+    /// The trace bytes that the captures alive now have charged.
+    pub fn trace_bytes_in_use(&self) -> usize { self.trace_budget.used() }
 
     pub fn try_reserve_capture(&self) -> Option<ReportCapturePermit> {
-        let permit = self.capture_slots.clone().try_acquire_owned().ok();
+        let permit = self
+            .capture_slots
+            .clone()
+            .try_acquire_owned()
+            .ok()
+            .map(|slot| ReportCapturePermit {
+                _slot: slot,
+                trace_limit: Arc::new(ReportLimit::from_budget(self.trace_budget.clone())),
+            });
         if permit.is_none() {
             metrics::counter!("block_report.capture_skipped", "source" => "casper", "reason" => "capture_backlog")
                 .increment(1);

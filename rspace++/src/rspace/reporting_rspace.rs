@@ -120,32 +120,106 @@ pub enum ReportContinuations {
     Omit,
 }
 
+/// A byte budget that several report limits share. A limit made with
+/// [`ReportLimit::from_budget`] charges this budget as well as itself, and
+/// gives its bytes back when it is dropped. The reports alive at one time
+/// therefore charge at most `max_bytes` together.
+#[derive(Debug)]
+pub struct ReportBudget {
+    max_bytes: usize,
+    used: AtomicUsize,
+}
+
+impl ReportBudget {
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            used: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn max_bytes(&self) -> usize { self.max_bytes }
+
+    /// The bytes that the limits alive now have charged.
+    pub fn used(&self) -> usize { self.used.load(Ordering::Acquire) }
+
+    fn try_reserve(&self, bytes: usize) -> bool {
+        try_add_within(&self.used, bytes, self.max_bytes)
+    }
+
+    fn release(&self, bytes: usize) { self.used.fetch_sub(bytes, Ordering::AcqRel); }
+}
+
+/// The byte limit of one report. The logger charges each event's bincode size
+/// before it keeps the event. Once a charge does not fit, the report is
+/// dropped and `get_report` returns an error.
 #[derive(Debug)]
 pub struct ReportLimit {
     max_bytes: usize,
     used: AtomicUsize,
     reached: AtomicBool,
+    budget: Option<Arc<ReportBudget>>,
 }
 
 impl ReportLimit {
-    fn new(max_bytes: usize) -> Self {
+    /// A limit of `max_bytes` for one report.
+    pub fn new(max_bytes: usize) -> Self {
         Self {
             max_bytes,
             used: AtomicUsize::new(0),
             reached: AtomicBool::new(false),
+            budget: None,
         }
     }
+
+    /// A limit that charges `budget`, which other limits share. The bytes go
+    /// back to the budget when the last clone of the `Arc` that holds this
+    /// limit is dropped, so the holder of a report should keep a clone until
+    /// it frees the report.
+    pub fn from_budget(budget: Arc<ReportBudget>) -> Self {
+        Self {
+            max_bytes: budget.max_bytes(),
+            used: AtomicUsize::new(0),
+            reached: AtomicBool::new(false),
+            budget: Some(budget),
+        }
+    }
+
+    /// The bytes this report has charged.
+    pub fn used(&self) -> usize { self.used.load(Ordering::Acquire) }
 
     fn is_reached(&self) -> bool { self.reached.load(Ordering::Acquire) }
 
     fn try_reserve(&self, bytes: usize) -> bool {
-        self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(bytes)
-                    .filter(|total| *total <= self.max_bytes)
-            })
-            .is_ok()
+        if !try_add_within(&self.used, bytes, self.max_bytes) {
+            return false;
+        }
+        if self
+            .budget
+            .as_ref()
+            .is_some_and(|budget| !budget.try_reserve(bytes))
+        {
+            self.used.fetch_sub(bytes, Ordering::AcqRel);
+            return false;
+        }
+        true
     }
+}
+
+impl Drop for ReportLimit {
+    fn drop(&mut self) {
+        if let Some(budget) = &self.budget {
+            budget.release(*self.used.get_mut());
+        }
+    }
+}
+
+fn try_add_within(counter: &AtomicUsize, bytes: usize, max: usize) -> bool {
+    counter
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            used.checked_add(bytes).filter(|total| *total <= max)
+        })
+        .is_ok()
 }
 
 #[derive(Clone)]
@@ -227,16 +301,18 @@ where
         }
     }
 
+    /// Spawns a reporting space at `root` that charges its events to
+    /// `limit`. The caller may keep a clone of `limit`, for example to hold a
+    /// shared [`ReportBudget`] until it frees the report.
     pub fn spawn_from(
         source: &ReplayRSpace<C, P, A, K>,
         root: &Blake2b256Hash,
-        max_report_bytes: usize,
+        limit: Arc<ReportLimit>,
         continuations: ReportContinuations,
     ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
         let report = Arc::new(Mutex::new(Vec::new()));
         let soft_report = Arc::new(Mutex::new(Vec::new()));
         let current_phase = Arc::new(Mutex::new(ReportPhase::Unspecified));
-        let limit = Arc::new(ReportLimit::new(max_report_bytes));
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
