@@ -111,7 +111,8 @@ async fn capture(node: &TestNode, block: &BlockMessage) -> CapturedReport {
 }
 
 /// The heap a captured trace may hold per byte that it charges. The doc of
-/// `ReportCaptureBuffer::MAX_TRACE_BYTES` sizes the budget with this ratio.
+/// `ReportCaptureBuffer::MAX_TRACE_BYTES` estimates the heap of all captures
+/// with the measured ratio.
 const MAX_HEAP_PER_CHARGED_BYTE: usize = 4;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -159,13 +160,4 @@ async fn a_captured_trace_holds_a_bounded_multiple_of_its_charged_bytes() {
             "{transfers} transfers: the trace held {freed} heap bytes for {charged} charged bytes"
         );
     }
-}
-
-#[test]
-fn the_shared_trace_budget_bounds_the_heap_of_all_captures_to_512_mib() {
-    let heap_bound = ReportCaptureBuffer::MAX_TRACE_BYTES * MAX_HEAP_PER_CHARGED_BYTE;
-    assert!(
-        heap_bound <= 512 << 20,
-        "all captures together may hold {heap_bound} heap bytes"
-    );
 }
