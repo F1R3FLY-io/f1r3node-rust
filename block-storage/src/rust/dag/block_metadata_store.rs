@@ -1,6 +1,8 @@
 // See block-storage/src/main/scala/coop/rchain/blockstorage/dag/BlockMetadataStore.scala
 
 use std::collections::{HashMap, HashSet};
+#[cfg(any(test, feature = "test-internals"))]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,6 +36,8 @@ pub(crate) struct DagStateCopy {
 
 pub struct BlockMetadataStore {
     store: KeyValueTypedStoreImpl<BlockHashSerde, BlockMetadata>,
+    #[cfg(any(test, feature = "test-internals"))]
+    reads: AtomicUsize,
     dag_state: Arc<RwLock<DagState>>,
     persistence: Option<Arc<DagPersistence>>,
     hot_window: i64,
@@ -139,6 +143,8 @@ impl BlockMetadataStore {
         let dag_state = Self::recreate_in_memory_state(blocks_info_map);
         Ok(Self {
             store: block_metadata_store,
+            #[cfg(any(test, feature = "test-internals"))]
+            reads: AtomicUsize::new(0),
             dag_state,
             persistence: None,
             hot_window: i64::MAX,
@@ -213,6 +219,8 @@ impl BlockMetadataStore {
         state.pruning_cutoff = pruning_cutoff;
         let result = Self {
             store,
+            #[cfg(any(test, feature = "test-internals"))]
+            reads: AtomicUsize::new(0),
             dag_state: Arc::new(RwLock::new(state)),
             persistence: Some(persistence.clone()),
             hot_window,
@@ -549,8 +557,13 @@ impl BlockMetadataStore {
     }
 
     pub fn get(&self, hash: &BlockHash) -> Result<Option<BlockMetadata>, KvStoreError> {
+        #[cfg(any(test, feature = "test-internals"))]
+        self.reads.fetch_add(1, Ordering::Relaxed);
         self.store.get_one(&BlockHashSerde(hash.clone()))
     }
+
+    #[cfg(any(test, feature = "test-internals"))]
+    pub fn read_count_for_tests(&self) -> usize { self.reads.load(Ordering::Relaxed) }
 
     /// Test-only corruption helper: deletes the persisted row while the
     /// in-memory `dag_state` still lists the hash (simulates a DAG set /

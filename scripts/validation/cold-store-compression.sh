@@ -35,11 +35,13 @@ configure() {
         printf 'protocol-client.network-id = "%s"\n' "$NAME"
         if [[ "$role" != observer ]]; then
             printf 'casper.validator-private-key = "%s"\n' "$(<"$RUN/keys/$role.key")"
+            printf 'casper.signing-record-path = "%s"\n' /var/lib/rnode-signing/record
         fi
     } >"$RUN/config/$role.conf"
 }
 for role in boot validator1 validator2 validator3 observer; do
     mkdir -p "$RUN/state/$role"
+    if [[ "$role" != observer ]]; then mkdir -p "$RUN/signing/$role"; fi
     compressed=true
     [[ "$role" == boot || "$role" == validator1 ]] && compressed=false
     configure "$role" "$compressed"
@@ -57,6 +59,7 @@ jq -n --arg root "$ROOT" --arg run "$RUN" --arg name "$NAME" --arg image "$NAME:
       bind($run+"/config/"+$role+".conf";"/var/lib/rnode/f1r3fly.conf"),
       bind($root+"/docker/conf/default.conf";"/run/config/base.conf"),
       bind($run+"/keys/wallets.txt";"/var/lib/rnode/genesis/wallets.txt"),bind($run+"/keys/bonds.txt";"/var/lib/rnode/genesis/bonds.txt")] +
+      (if $role=="observer" then [] else [{type:"bind",source:($run+"/signing/"+$role),target:"/var/lib/rnode-signing"}] end) +
       (if $role=="boot" then [bind($root+"/docker/certs/bootstrap/node.certificate.pem";"/var/lib/rnode/node.certificate.pem"),bind($root+"/docker/certs/bootstrap/node.key.pem";"/var/lib/rnode/node.key.pem")] else [] end)),
     healthcheck:{test:["CMD","curl","-fsS","http://127.0.0.1:40403/api/ready"],interval:"10s",timeout:"5s",retries:6,start_period:"180s"},
     logging:{driver:"json-file",options:{"max-size":"10m","max-file":"2"}},

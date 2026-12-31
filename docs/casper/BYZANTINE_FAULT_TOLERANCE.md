@@ -120,8 +120,12 @@ Validator V1
 ### Equivocation Detection
 
 A block is an equivocation when the node already holds a different block of
-the same sender at the same sequence number. The check is a lookup in the
-DAG's `(sender, sequence number)` index. It runs after the block is
+the same sender at the same sequence number, on the same line of that sender.
+The check is a lookup in the DAG's `(sender, sequence number)` index. A
+validator restored without its signing record recovers before it signs, and
+its recovery starts a new line: its blocks left on the old line are stale
+history, not equivocations (see
+[validator recovery](CONSENSUS_PROTOCOL.md#validator-recovery)). It runs after the block is
 confirmed to belong to this node's shard and chain, and before every other
 check that could discard the block. The verdict depends only on the two
 signed blocks. Every node that holds both reaches it, in any arrival order.
@@ -439,8 +443,11 @@ However, the clique oracle's `normalized_fault_tolerance` function computes FT f
 ### Purpose
 
 Slashing provides economic penalties for Byzantine behavior. A validator
-proven to have equivocated forfeits its stake, making the attack
-economically irrational.
+proven to have equivocated, or to have made a false recovery commitment,
+forfeits its stake, making the attack economically irrational. A false
+commitment promises a recovering validator a block of it below one that the
+committer's own blocks show it had, which would let the recovering validator
+sign that sequence number again.
 
 ### Slashing Mechanism
 
@@ -448,15 +455,20 @@ economically irrational.
    the DAG as invalid together with its sibling, and persists its body. A
    pair whose blocks both arrive by restore or as settled history is stored
    the same way, so every node that holds both blocks holds the pair.
-2. A bonded proposer slashes every bonded offender whose pair it holds. Each
-   `SlashDeploy` carries both blocks' commitments, ordered by hash. A
-   commitment holds the fields that a block's hash and signature cover, so
-   any node can check the evidence without its own DAG.
+   A node that refuses a block whose new recovery commitment its committer's
+   own blocks prove false keeps that proof.
+2. A bonded proposer slashes every bonded offender whose pair or false
+   commitment it holds. An equivocation's `SlashDeploy` carries both blocks'
+   commitments, ordered by hash, each with the link to the previous block it
+   names. A false commitment's carries the committing block and the blocks
+   that prove it false. A commitment holds the fields that a block's hash and
+   signature cover, so any node can check the evidence without its own DAG.
 3. A receiver accepts a block's slashes only if each slash meets all of
    these conditions:
    - The block's sender issued it.
-   - Its evidence is two distinct blocks that one sender signed at one
-     sequence number, on this shard and chain.
+   - Its evidence proves the offence on this shard and chain: two distinct
+     blocks that one sender signed at one sequence number on one line, or a
+     commitment its committer's own blocks show false.
    - Its offender holds stake at the block's floor, bonded or in withdrawal
      quarantine.
    - No other slash in the block targets the same offender.

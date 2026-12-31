@@ -457,29 +457,37 @@ printf '#!/usr/bin/env bash\nprintf "%%s:%%s" "$BASELINE_LOOKUP" "${BASELINE_JSO
 	>"$TMP/lookup/work/ci-control/scripts/bench/aggregate-perf-report.sh"
 chmod +x "$TMP/lookup/bin/curl" "$TMP/lookup/bin/sleep" "$TMP/lookup/work/ci-control/scripts/bench/aggregate-perf-report.sh"
 for lookup in \
-	'200|[{"run":{"run_id":"1","date":"2026-01-01","kind":"weekend","series":"ca-release","status":"complete","duration_seconds":203777,"elapsed_seconds":203782}}]|found:baseline|1' \
+	'200|[{"run":{"protocol_version":7,"run_id":"1","date":"2026-01-01","kind":"weekend","series":"ca-release","status":"complete","duration_seconds":203777,"elapsed_seconds":203782}}]|found:baseline|1' \
 	'200|[]|bootstrap:|1' \
-	'200|[{"run":{"run_id":"9","series":"ca-release","status":"complete","duration_seconds":203777,"elapsed_seconds":203782}}]|bootstrap:|1' \
-	'200|[{"run":{"run_id":"1","series":"ca-release","status":"complete","restarted":true,"duration_seconds":20000,"elapsed_seconds":20005}}]|bootstrap:|1' \
-	'200|[{"run":{"run_id":"1","series":"ca-release","status":"incomplete","duration_seconds":203777,"elapsed_seconds":203782}}]|bootstrap:|1' \
-	'200|[{"run":{"run_id":"1","series":"ca-release","status":"complete","duration_seconds":203777,"elapsed_seconds":3439}}]|bootstrap:|1' \
-	'200|[{"run":{"run_id":"1","series":"ca-release","status":"complete","duration_seconds":203777,"elapsed_seconds":203782,"capacity_outcome":"failure"}}]|bootstrap:|1' \
-	'200|[{"run":{"run_id":"1","kind":"weekend","status":"complete","duration_seconds":203777,"elapsed_seconds":203782}}]|bootstrap:|1' \
+	'200|[{"run":{"protocol_version":7,"run_id":"9","series":"ca-release","status":"complete","duration_seconds":203777,"elapsed_seconds":203782}}]|bootstrap:|1' \
+	'200|[{"run":{"protocol_version":7,"run_id":"1","series":"ca-release","status":"complete","restarted":true,"duration_seconds":20000,"elapsed_seconds":20005}}]|bootstrap:|1' \
+	'200|[{"run":{"protocol_version":7,"run_id":"1","series":"ca-release","status":"incomplete","duration_seconds":203777,"elapsed_seconds":203782}}]|bootstrap:|1' \
+	'200|[{"run":{"protocol_version":7,"run_id":"1","series":"ca-release","status":"complete","duration_seconds":203777,"elapsed_seconds":3439}}]|bootstrap:|1' \
+	'200|[{"run":{"protocol_version":7,"run_id":"1","series":"ca-release","status":"complete","duration_seconds":203777,"elapsed_seconds":203782,"capacity_outcome":"failure"}}]|bootstrap:|1' \
+	'200|[{"run":{"protocol_version":7,"run_id":"1","kind":"weekend","status":"complete","duration_seconds":203777,"elapsed_seconds":203782}}]|bootstrap:|1' \
+	'200|[{"run":{"protocol_version":1,"run_id":"1","series":"ca-release","status":"complete","duration_seconds":90,"elapsed_seconds":90}}]|bootstrap:|1' \
+	'200|[{"run":{"run_id":"1","series":"ca-release","status":"complete","duration_seconds":90,"elapsed_seconds":90}}]|bootstrap:|1' \
+	'200|[{"run":{"protocol_version":7,"run_id":"1","series":"ca-release","date":"2026-01-01","status":"complete","duration_seconds":90,"elapsed_seconds":90}},{"run":{"protocol_version":1,"run_id":"2","series":"ca-release","date":"2026-01-02","status":"complete","duration_seconds":90,"elapsed_seconds":90}}]|found:baseline|1' \
 	'404||bootstrap:|1' \
 	'200|{"error":"x"}|failed:|1' \
 	'503||failed:|5' \
 	'000||failed:|5'; do
 	IFS='|' read -r code body want calls <<<"$lookup"
 	: >"$TMP/lookup/calls"
+	printf '{"protocol_version":7}\n' >"$TMP/lookup/summary.json"
 	(cd "$TMP/lookup/work" && PATH="$TMP/lookup/bin:$PATH" LOOKUP_CODE="$code" LOOKUP_BODY="$body" \
 		LOOKUP_CALLS="$TMP/lookup/calls" LOOKUP_RESULT="$TMP/lookup/result" \
-		OUT_DIR="$TMP/lookup/out" RUN_ID=9 GITHUB_RUN_ID=9 GITHUB_RUN_ATTEMPT=1 \
+		RUNNER_TEMP="$TMP/lookup" SOAK_DIR="$TMP/lookup" OUT_DIR="$TMP/lookup/out" RUN_ID=9 GITHUB_RUN_ID=9 GITHUB_RUN_ATTEMPT=1 \
 		DASHBOARD_URL=https://example.invalid/ SERIES_SUFFIX=-ca-release SOAK_SERIES=ca-release \
 		GITHUB_STEP_SUMMARY="$TMP/lookup/summary" \
 		bash -euo pipefail -c "$baseline_lookup_step" >/dev/null 2>&1) ||
 		fail "the baseline lookup step failed for HTTP $code"
 	[ "$(cat "$TMP/lookup/result")" = "$want" ] ||
 		fail "the baseline lookup gave $(cat "$TMP/lookup/result") for HTTP $code and body '$body'"
+	if [ "$want" = found:baseline ]; then
+		jq -e '.run.run_id == "1" and .run.protocol_version == 7' "$TMP/lookup/soak-baseline.json" >/dev/null ||
+			fail "the baseline lookup did not select the compatible run"
+	fi
 	[ "$(wc -l <"$TMP/lookup/calls" | tr -d ' ')" = "$calls" ] ||
 		fail "the baseline lookup made the wrong number of requests for HTTP $code"
 done

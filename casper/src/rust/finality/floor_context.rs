@@ -24,6 +24,7 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rust::block::state_hash::StateHash;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer::PrettyPrinter;
+use models::rust::casper::protocol::casper_message::FinalizedFloor;
 use models::rust::validator::Validator;
 use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
@@ -128,6 +129,16 @@ impl FloorContext {
         dag.put_cached_floor(block_hash.clone(), self.floor.hash.clone())?;
         dag.put_cached_frontier(block_hash.clone(), self.frontier.hash.clone())?;
         Ok(())
+    }
+
+    /// The floor and frontier a block with this context commits.
+    pub fn committed(&self) -> FinalizedFloor {
+        FinalizedFloor {
+            floor_hash: self.floor.hash.clone(),
+            floor_number: self.floor.block_number,
+            frontier_hash: self.frontier.hash.clone(),
+            frontier_number: self.frontier.block_number,
+        }
     }
 
     /// The floor block's post-state as a history-repository hash (the

@@ -39,15 +39,21 @@ new
 in {
   rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *fsCh) |
   for(@(_, fs) <- fsCh) {
-    for(@[true, underlyingFile] <- @fs!?("openFile", "target", {"mode": "r"})) {
+    try @[underlyingFile] <- @fs!?("openFile", "target", {"mode": "r"}) {
       revoked!(false) |
       contract tellMembrane(returnCh) = {
         for (@r <<- revoked) {
           match r {
             true => returnCh!([false, "FSERR_REVOKED", "capability revoked"])
             false => {
-              for (@reply <- @underlyingFile!?("tell")) {
-                returnCh!(reply)
+              // Forward through try/catch: on error, re-emit the
+              // [false, code, msg] shape so the caller sees the same
+              // reply surface as a direct call to the underlying file.
+              try @[tellResult] <- @underlyingFile!?("tell") {
+                returnCh!([true, tellResult])
+              }
+              catch @[code, msg] {
+                returnCh!([false, code, msg])
               }
             }
           }
@@ -72,6 +78,9 @@ in {
           }
         }
       }
+    }
+    catch @[code, msg] {
+      stdout!(("openFile failed", code, msg))
     }
   }
 }

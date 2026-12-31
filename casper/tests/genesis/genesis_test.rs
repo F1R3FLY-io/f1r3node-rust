@@ -624,3 +624,49 @@ async fn genesis_from_input_files_should_parse_the_wallets_file_and_create_corre
         KNOWN_BALANCE
     );
 }
+
+/// Genesis's bonds are its committee, as every block's are: with fewer active
+/// slots than bonds, the validators PoS picked, not every bond.
+#[tokio::test]
+async fn genesis_bonds_are_the_committee_the_active_cap_picks() {
+    let mut parameters =
+        crate::util::genesis_builder::GenesisBuilder::build_genesis_parameters_with_defaults(
+            None, None,
+        );
+    parameters.2.proof_of_stake.number_of_active_validators = 2;
+    let genesis = crate::util::genesis_builder::GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("genesis");
+    let node = crate::helper::test_node::TestNode::create_network(
+        genesis.clone(),
+        1,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("network")
+    .remove(0);
+    let post_state = &genesis.genesis_block.body.state.post_state_hash;
+    let active = node
+        .runtime_manager
+        .get_active_validators(post_state)
+        .await
+        .expect("active validators");
+    let bonded: Vec<_> = genesis
+        .genesis_block
+        .body
+        .state
+        .bonds
+        .iter()
+        .map(|bond| bond.validator.clone())
+        .collect();
+
+    assert_eq!(active.len(), 2);
+    assert_eq!(
+        bonded.iter().collect::<std::collections::HashSet<_>>(),
+        active.iter().collect::<std::collections::HashSet<_>>()
+    );
+}

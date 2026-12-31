@@ -14,7 +14,7 @@ use crypto::rust::signatures::signed::Signed;
 use models::rhoapi::expr::ExprInstance;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
-use models::rust::casper::protocol::casper_message::DeployData;
+use models::rust::casper::protocol::casper_message::{DeployData, RejectedDeploy};
 use models::rust::utils::new_gstring_par;
 use parking_lot::RwLock as PlRwLock;
 use prost::bytes::Bytes;
@@ -174,6 +174,8 @@ pub fn dag_with_parents(
         carrier_index: Arc::new(PlRwLock::new(
             block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
         )),
+        committee_handoffs:
+            block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(),
     }
     .build()
 }
@@ -206,6 +208,7 @@ pub async fn channel_values(
 
 pub struct Merged {
     pub state: Bytes,
+    pub records: Vec<RejectedDeploy>,
     pub rejected: HashSet<Bytes>,
     pub applied: HashSet<Bytes>,
 }
@@ -233,7 +236,7 @@ pub fn merge_blocks(
             .collect(),
         held_by_base: HashMap::new(),
     };
-    let (state, rejected, applied) = dag_merger::merge(
+    let (state, records, applied) = dag_merger::merge(
         dag,
         base,
         &Blake2b256Hash::from_bytes_prost(base_state),
@@ -268,13 +271,14 @@ pub fn merge_blocks(
         &[],
     )
     .expect("merge");
-    let rejected: HashSet<Bytes> = rejected.iter().map(|r| r.sig.clone()).collect();
+    let rejected: HashSet<Bytes> = records.iter().map(|r| r.sig.clone()).collect();
     assert!(
         rejected.is_disjoint(&applied),
         "a deploy is both rejected and applied: rejected={rejected:?} applied={applied:?}"
     );
     Merged {
         state: state.to_bytes_prost(),
+        records,
         rejected,
         applied,
     }

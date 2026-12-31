@@ -33,6 +33,7 @@ jq -n \
 	--arg trigger_source "$TRIGGER_SOURCE" \
 	--argjson slot_delay "${SLOT_DELAY_SECONDS:-0}" \
 	--arg version "$VERSION" \
+	--argjson protocol "${SOAK_PROTOCOL_VERSION:-null}" \
 	--argjson started "$STARTED_AT" \
 	--argjson finished "$FINISHED_AT" \
 	--argjson requested "$DURATION_SECONDS" \
@@ -94,6 +95,7 @@ jq -n \
           trigger_source: $trigger_source,
           slot_delay_seconds: $slot_delay,
           version: $version,
+          protocol_version: $protocol,
           started_at: $started,
           finished_at: $finished,
           requested_seconds: $requested,
