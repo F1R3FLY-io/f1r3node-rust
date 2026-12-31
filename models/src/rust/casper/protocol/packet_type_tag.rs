@@ -8,9 +8,9 @@ use crate::casper::{
     GetSnapshotChunkRequestProto, GetWalPayloadRequestProto, HandoffRecordsRequestProto,
     HandoffRecordsResponseProto, HasBlockProto, HasBlockRequestProto, HasSnapshotProto,
     HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
-    NoApprovedBlockAvailableProto, SnapshotChunkResponseProto, StoreItemsMessageProto,
-    StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto, UnapprovedBlockProto,
-    WalPayloadResponseProto,
+    NoApprovedBlockAvailableProto, RecoveryAnswerProto, SnapshotChunkResponseProto,
+    StoreItemsMessageProto, StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto,
+    UnapprovedBlockProto, WalPayloadResponseProto,
 };
 use crate::routing::Packet;
 
@@ -73,6 +73,7 @@ impl_packet!(
     (HasBlockRequestProto, "HasBlockRequest", Pull),
     (HasBlockProto, "HasBlock", Push),
     (ForkChoiceTipRequestProto, "ForkChoiceTipRequest", Pull),
+    (RecoveryAnswerProto, "RecoveryAnswer", Push),
     (
         StoreItemsMessageRequestProto,
         "StoreItemsMessageRequest",

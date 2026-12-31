@@ -13,7 +13,7 @@ const RECOVERY_STATE_KEY: [u8; 1] = [43];
 use prost::bytes::Bytes;
 use prost::Message;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError};
+use shared::rust::store::key_value_store::{KeyValueStore, KvStoreError, MissingBlockContext};
 use shared::rust::store::soak_snapshot::SnapshotError;
 
 use crate::rust::pending_blocks::{
@@ -243,7 +243,7 @@ impl KeyValueBlockStore {
 
     /// Whether the block carries any of `deploy_sigs`, without full
     /// BlockMessage conversion. A block whose body is not stored is
-    /// `KeyNotFound`, never `false`: after an LFS restore the DAG knows blocks
+    /// `MissingBlock`, never `false`: after an LFS restore the DAG knows blocks
     /// whose bodies were never downloaded, and a `false` for one would admit
     /// a repeat deploy.
     pub fn has_any_deploy_sig(
@@ -254,12 +254,12 @@ impl KeyValueBlockStore {
         if deploy_sigs.is_empty() {
             return Ok(false);
         }
-        let identities = self.deploy_identities(block_hash)?.ok_or_else(|| {
-            KvStoreError::KeyNotFound(format!(
-                "BlockStore is missing hash: {}",
-                PrettyPrinter::build_string_bytes(block_hash),
-            ))
-        })?;
+        let identities =
+            self.deploy_identities(block_hash)?
+                .ok_or_else(|| KvStoreError::MissingBlock {
+                    hash: block_hash.clone(),
+                    context: MissingBlockContext::new("has_any_deploy_sig"),
+                })?;
         Ok(identities
             .iter()
             .any(|identity| deploy_sigs.contains(&identity.sig)))
@@ -1451,7 +1451,7 @@ mod tests {
         );
         assert!(matches!(
             bs.has_any_deploy_sig(&hash, &sigs),
-            Err(KvStoreError::KeyNotFound(_))
+            Err(KvStoreError::MissingBlock { hash: missing, .. }) if missing == hash
         ));
     }
 

@@ -93,9 +93,9 @@ fn approved_block_requests(fixture: &TestFixture) -> Vec<PeerNode> {
         .collect()
 }
 
-/// A validator that restarts on its stored chain resumes it; it lost no
-/// blocks, so the restart starts no recovery, whatever its signing record
-/// holds. A recovery a restore had started is still there after the restart.
+/// A validator that restarts on its stored chain resumes it. The restart
+/// starts no recovery, whatever its signing record holds: it first asks its
+/// peers. A recovery a restore had started is still there after the restart.
 #[tokio::test]
 async fn a_validator_resuming_its_stored_chain_starts_no_recovery_and_keeps_a_pending_one() {
     use casper::rust::signing_record::SigningRecord;
@@ -155,14 +155,21 @@ async fn a_validator_resuming_its_stored_chain_starts_no_recovery_and_keeps_a_pe
             .await
             .expect("launch returns")
             .expect("launch succeeds");
-        assert!(
-            engine_cell.get().await.with_casper().is_some(),
-            "the resumed node is Running"
-        );
+        let casper = engine_cell
+            .get()
+            .await
+            .with_casper()
+            .expect("the resumed node is Running");
         assert_eq!(
             fixture.block_store.get_recovery_state().expect("store"),
             pending,
             "a restart neither starts a recovery nor drops one"
+        );
+        let asked = casper.recovery_intent().expect("intent").expect("it asks");
+        assert_eq!(
+            asked.anchor_hash,
+            pending.map(|state| state.anchor_hash).unwrap_or_default(),
+            "it asks peers for the last block they hold, or, recovering, to commit to it"
         );
     }
 }

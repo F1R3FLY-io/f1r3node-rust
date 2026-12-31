@@ -8,9 +8,9 @@ use models::casper::{
     GetSnapshotChunkRequestProto, GetWalPayloadRequestProto, HandoffRecordsRequestProto,
     HandoffRecordsResponseProto, HasBlockProto, HasBlockRequestProto, HasSnapshotProto,
     HasSnapshotRequestProto, HasWalPayloadProto, HasWalPayloadRequestProto,
-    NoApprovedBlockAvailableProto, SnapshotChunkResponseProto, StoreItemsMessageProto,
-    StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto, UnapprovedBlockProto,
-    WalPayloadResponseProto,
+    NoApprovedBlockAvailableProto, RecoveryAnswerProto, SnapshotChunkResponseProto,
+    StoreItemsMessageProto, StoreItemsMessageRequestProto, StoreItemsPrunedResponseProto,
+    UnapprovedBlockProto, WalPayloadResponseProto,
 };
 use models::routing::{Packet, Protocol};
 use models::rust::block_hash::BlockHash;
@@ -70,6 +70,7 @@ pub enum CasperMessageProto {
     HasBlock(HasBlockProto),
     HasBlockRequest(HasBlockRequestProto),
     ForkChoiceTipRequest(ForkChoiceTipRequestProto),
+    RecoveryAnswer(RecoveryAnswerProto),
     BlockApproval(BlockApprovalProto),
     UnapprovedBlock(UnapprovedBlockProto),
     NoApprovedBlockAvailable(NoApprovedBlockAvailableProto),
@@ -107,6 +108,9 @@ pub fn to_casper_message_proto(packet: &Packet) -> PacketParseResult<CasperMessa
         "HasBlock" => convert_has_block(packet),
         "HasBlockRequest" => convert_has_block_request(packet),
         "ForkChoiceTipRequest" => convert_fork_choice_tip_request(packet),
+        "RecoveryAnswer" => {
+            parse_packet::<RecoveryAnswerProto>(packet).map(CasperMessageProto::RecoveryAnswer)
+        }
         "BlockApproval" => convert_block_approval(packet),
         "UnapprovedBlock" => convert_unapproved_block(packet),
         "NoApprovedBlockAvailable" => convert_no_approved_block_available(packet),
@@ -161,6 +165,7 @@ pub fn casper_message_from_proto(proto: CasperMessageProto) -> Result<CasperMess
         CasperMessageProto::ForkChoiceTipRequest(proto) => {
             Ok(CasperMessage::from_fork_choice_tip_request(proto))
         }
+        CasperMessageProto::RecoveryAnswer(proto) => CasperMessage::from_recovery_answer(proto),
         CasperMessageProto::BlockApproval(proto) => CasperMessage::from_block_approval(proto),
         CasperMessageProto::UnapprovedBlock(proto) => CasperMessage::from_unapproved_block(proto),
         CasperMessageProto::NoApprovedBlockAvailable(proto) => {

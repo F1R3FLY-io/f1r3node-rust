@@ -200,7 +200,7 @@ to run deletes it. Chart SVGs are the one exception: they ride
 SVGs it produced, and the publishers iterate that manifest — so adding a chart
 is a renderer change only.
 
-Every chart on the dashboard is a pre-rendered SVG pair
+The trend charts and CPU and failure maps use pre-rendered SVG pairs
 (`…-<series>-{light,dark}.svg`) from the standalone `scripts/soak-charts` crate
 (charton; deliberately not a workspace member — CI runs a dedicated cargo-deny
 pass for it, and its committed `Cargo.lock` pins the publisher builds via
@@ -221,7 +221,9 @@ the too-far-ahead counter is suppressed while it is all-zero — the page shows 
 no-data suppression: its stable eighth slot remains visible with an awaiting-data
 message until the harness emits its first sample, preventing a missing upstream
 contract from masquerading as a seven-chart layout.
-The two cost accounting panels also stay visible with an awaiting-data message until a soak records their first sample.
+Each [cost accounting](Glossary.md#cost-accounting) panel appears when the
+series contains a numeric sample for that panel. A measured zero counts as a
+sample. If the chart image is unavailable, the latest readings stay visible.
 
 Dashboard deep links use `?series=weekend`, `?series=daily` or `?series=ca-release`; chart permalinks
 add a stable fragment such as `#chart-weekend-lfb-spread`. The README badges use
@@ -250,6 +252,34 @@ cell-wise: a node with per-core data in any iteration gets real core ids, and
 a node with none anywhere — pre-emission history, or a provider without the
 per-core hook — keeps a single `"all"` fallback row, so the same chart simply
 grows taller as real core data appears.
+
+### COMM throughput
+
+The `ca-item` and `ca-release` gates and targets that default to protocol 7
+enable `metrics.comm-throughput = true` in the temporary harness configuration
+and set `SOAK_COMM_THROUGHPUT=1` for the collector. Both settings default to
+off. For a local Linux soak,
+use both settings and leave Prometheus enabled. The gate selects collection
+independently of the [soak profile](Glossary.md#soak-profile).
+
+The node counts each [atomic COMM](Glossary.md#atomic-comm) on the logical
+CPU that records it. The `rspace_comm_events` counter has `cpu` and `phase`
+labels. Execution and replay have separate counts. Replay can repeat work
+that execution already counted.
+
+The driver keeps the last sampled counters and clocks for each Docker or
+subprocess node instance. A restart starts a new sample. Events after the
+last successful scrape are outside the measurement. For each node role,
+`passive.comm_throughput` reports the counts by CPU and divides total events
+in each phase by the sum of the sampled wall seconds and by the sum of the
+node process CPU seconds. The CPU denominator covers all threads and both
+phases. It measures a different quantity from [peak node CPU](Glossary.md#peak-node-cpu).
+A zero CPU duration leaves the normalized rate unavailable.
+
+The dashboard builds a table for each phase with recorded events in the
+latest completed run. Each cell shows the event count for one logical CPU
+and node. Shading scales to the largest count in that table. The figures
+do not affect the soak verdict.
 
 The two publishers whose output can change history re-render every series; the
 checkpoint publisher only carries the SVGs forward, since a checkpoint never
@@ -302,8 +332,11 @@ The [design](designs/ca-release-soak-dashboard-series.md) gives the decisions.
 - The series publishes checkpoints and the final result. The history has no length limit.
 - A `ca-item` gate soak publishes no series.
 
-The series is temporary.
-When the release train merges into `master`, the `ca-release` history becomes the 60h baseline and the third tab is removed.
+The series is temporary. The dashboard removes the third tab when the
+weekend history contains a completed run targeting `master` with an overhead
+or audit failure measurement. Links to the former tab then open the weekend
+series. The dashboard keeps the CA files intact. The [baseline migration](designs/ca-release-soak-dashboard-series.md)
+remains a separate release operation.
 
 ## Mid-run checkpoints
 
@@ -496,11 +529,18 @@ peak RSS. See `scripts/bench/run-bench-segment.sh`.
 
 ### Cost accounting metrics (2026-12-12)
 
-The [cost accounting](Glossary.md#cost-accounting) release train adds node metrics that `dev` and `master` code does not have.
-The soak runner reads them from the `/metrics` response that it already gets for the memory gauges.
+The soak segment checks the target node's `defaults.conf`. When the node
+defaults to protocol 7, the segment sets protocol 7 in both temporary
+harness configs and in `F1R3FLY_PROTOCOL_VERSION`. The load test uses the
+harness base protocol. Setting only the environment variable would deselect
+that test. This applies to `dev` and `master` after activation. The earlier
+integration preflight and capacity test keep their existing configuration.
+
+The runner reads [cost accounting](Glossary.md#cost-accounting) metrics from
+the Docker node's `/metrics` response and from subprocess nodes during COMM
+collection. It accepts the v6 and v7 names for envelope times and audit counters.
 It writes `SOAK_METRIC` lines to `cost-accounting-metrics.log` in the iteration directory, and the registry collector reads that file.
-A node without these metrics writes no line, so the two panels stay empty for that soak.
-The scrape works only for the Docker provider.
+A node without these metrics writes no line.
 
 - **[Cost accounting overhead](Glossary.md#cost-accounting-overhead)** uses the keys `ca_envelope_mean_us` and `ca_seal_attribution_mean_us`.
   The node exports the envelope time and the seal attribution time as bucket histograms with a smallest bucket of 1 ms.

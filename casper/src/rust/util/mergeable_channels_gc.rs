@@ -94,6 +94,12 @@ fn reaches_ancestor_check(
     horizon: &GcHorizon,
     restore_floor: Option<i64>,
 ) -> Result<bool, KvStoreError> {
+    // The last block of a validator, whether or not it is still in the
+    // committee, is what its peers name when its node starts again.
+    let block_meta = dag.lookup_unsafe(block_hash)?;
+    if dag.latest_message_hash(&block_meta.sender).as_ref() == Some(block_hash) {
+        return Ok(false);
+    }
     if below_restore_floor(dag, block_hash, restore_floor)? {
         return Ok(true);
     }
@@ -120,7 +126,6 @@ fn reaches_ancestor_check(
     // With body-store GC enabled the caller folds the lowest stale-view floor
     // into `floor`, since validation of a block proposed from a stale view
     // reads bodies below its own frozen floor.
-    let block_meta = dag.lookup_unsafe(block_hash)?;
     let depth_from_floor = floor.block_number - block_meta.block_number;
 
     if depth_from_floor <= horizon.collection_depth() {
@@ -141,11 +146,11 @@ fn is_safe_to_delete(
     moved_past: Option<&HashSet<BlockHash>>,
     restore_floor: Option<i64>,
 ) -> Result<bool, KvStoreError> {
-    if below_restore_floor(dag, block_hash, restore_floor)? {
-        return Ok(true);
-    }
     if !reaches_ancestor_check(dag, block_hash, floor, horizon, restore_floor)? {
         return Ok(false);
+    }
+    if below_restore_floor(dag, block_hash, restore_floor)? {
+        return Ok(true);
     }
 
     // `moved_past` is computed once per pass, not once per candidate. No

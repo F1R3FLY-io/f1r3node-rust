@@ -51,6 +51,7 @@ jobs:
     outputs:
       candidate_tag: ${{ steps.candidate.outputs.candidate_tag }}
       promotable: ${{ steps.evaluate.outputs.promotable }}
+      rc: ${{ steps.rc.outputs.plan }}
     steps:
       - name: Checkout trusted release controls
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -146,6 +147,7 @@ jobs:
           }
           ci-control/.github/scripts/release-evidence.sh validate "$gates/release-evidence.json"
           source_sha="$(jq -r '.source_sha' "$gates/release-evidence.json")"
+          test "$(jq -r '.candidate_tag' "$gates/release-evidence.json")" = "$CANDIDATE_TAG"
           ref_json="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${CANDIDATE_TAG}")"
           tag_sha="$(jq -r '.object.sha' <<<"$ref_json")"
           if [ "$(jq -r '.object.type' <<<"$ref_json")" = tag ]; then
@@ -220,6 +222,39 @@ jobs:
             *) exit "$status" ;;
           esac
 
+      - name: Verify the candidate from the completed master soak
+        id: rc
+        if: steps.candidate.outputs.candidate_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_PATH: ${{ github.event.workflow_run.path }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+          TRIGGER_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        shell: bash -euo pipefail {0}
+        run: |
+          gates="$RUNNER_TEMP/gates"
+          jq -e '(["full_ci","heavy_integration","soak_preflight","stability_soak","regression_verdict"]
+            - [.gates[] | select(.status == "pass") | .id]) == [] and .failed == false' \
+            "$RUNNER_TEMP/gate-report.json" >/dev/null || exit 0
+          evidence="$gates/release-evidence.json"
+          jq -e --slurpfile e "$evidence" '.candidate_tag == $e[0].candidate_tag' "$gates/verdict.json" >/dev/null
+          run_id="$(jq -er '.id' "$gates/soak-run.json")"
+          number="$(jq -er --arg repo "$GITHUB_REPOSITORY" --arg path "$TRIGGER_PATH" \
+            --arg id "$TRIGGER_RUN_ID" --arg attempt "$TRIGGER_ATTEMPT" '
+            select(.head_branch == "master" and .head_repository.full_name == $repo)
+            | select($path != ".github/workflows/merge-recovery-soak.yml" or
+                ((.id|tostring) == $id and (.run_attempt|tostring) == $attempt))
+            | .run_number' "$gates/soak-run.json")"
+          [[ "$number" =~ ^[1-9][0-9]*$ ]]
+          env -u GITHUB_TOKEN gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+            --name candidate-evidence --dir "$RUNNER_TEMP/soaked"
+          cmp "$RUNNER_TEMP/soaked/release-evidence.json" "$evidence"
+          jq -er --arg number "$number" --arg hub "docker.io/$DOCKER_IMAGE_NAME" '
+            select(.images.docker_hub == ($hub + "@" + .images.ocir_index_digest))
+            | "plan=" + ({tag: ("v" + .target_version + "-rc." + $number), sha: .source_sha,
+                digest: .images.ocir_index_digest, amd64: .images.linux_amd64_digest, arm64: .images.linux_arm64_digest}
+              | tojson)' "$evidence" >>"$GITHUB_OUTPUT"
+
       - name: Upload gate evaluation
         if: steps.candidate.outputs.candidate_tag != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -231,10 +266,84 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+  publish_rc:
+    name: Publish Soaked Master RC
+    needs: gates
+    if: needs.gates.outputs.rc != '' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    environment: release-credentials
+    steps:
+      - name: Log in to both registries
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          OCIR_REGISTRY: ${{ secrets.OCIR_REGISTRY }}
+          OCIR_USERNAME: ${{ secrets.OCIR_USERNAME }}
+          OCIR_AUTH_TOKEN: ${{ secrets.OCIR_AUTH_TOKEN }}
+        shell: bash -euo pipefail {0}
+        run: |
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+          printf '%s' "$OCIR_AUTH_TOKEN" | docker login "$OCIR_REGISTRY" --username "$OCIR_USERNAME" --password-stdin
+      - name: Tag the tested commit and publish its index in Docker Hub and OCIR
+        id: publish_index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC_PLAN: ${{ needs.gates.outputs.rc }}
+          OCIR_BASE: ${{ secrets.OCIR_REGISTRY }}/${{ secrets.OCIR_NAMESPACE }}/${{ secrets.OCIR_REPO }}
+        shell: bash -euo pipefail {0}
+        run: |
+          tag="$(jq -er .tag <<<"$RC_PLAN")"
+          sha="$(jq -er .sha <<<"$RC_PLAN")"
+          digest="$(jq -er .digest <<<"$RC_PLAN")"
+          repos=("docker.io/$DOCKER_IMAGE_NAME" "$OCIR_BASE")
+          refs="$(env -u GITHUB_TOKEN gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate --jq '.[]' | jq -s '.')"
+          existing="$(jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .object.sha' <<<"$refs")"
+          [[ -z "$existing" || "$existing" == "$sha" ]] || { echo "::error::Conflicting Git tag $tag"; exit 1; }
+          newest="$(jq '[.[].ref | capture("^refs/tags/v[0-9]+\\.[0-9]+\\.[0-9]+-rc\\.(?<n>[0-9]+)$").n | tonumber] | max // 0' <<<"$refs")"
+          inspect() {
+            local out
+            if out="$(docker buildx imagetools inspect "$1" --format '{{json .Manifest.Digest}}' 2>&1)"; then
+              jq -er 'select(test("^sha256:[0-9a-f]{64}$"))' <<<"$out"
+            elif grep -qiE 'manifest unknown|no such manifest|: not found|404 Not Found' <<<"$out"; then
+              echo absent
+            else
+              echo "::error::Registry inspection failed" >&2
+              return 1
+            fi
+          }
+          for repo in "${repos[@]}"; do
+            docker buildx imagetools inspect "$repo@$digest" --raw 2>/dev/null |
+              jq -e --argjson plan "$RC_PLAN" '
+                [.manifests[] | select(.platform.os == "linux")] as $images |
+                all("amd64", "arm64"; . as $arch |
+                  [$images[] | select(.platform.architecture == $arch) | .digest] == [$plan[$arch]])' >/dev/null
+            current="$(inspect "$repo:$tag")"
+            [[ "$current" == absent || "$current" == "$digest" ]] || { echo "::error::Conflicting image for $tag"; exit 1; }
+          done
+          if [[ -z "$existing" ]]; then
+            env -u GITHUB_TOKEN gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" >/dev/null
+          fi
+          for target in "$tag" rc; do
+            if [[ "$target" == rc ]] && (( ${tag##*.} < newest )); then break; fi
+            for repo in "${repos[@]}"; do
+              current="$(inspect "$repo:$target")"
+              [[ "$current" != "$digest" ]] || continue
+              [[ "$target" == rc || "$current" == absent ]]
+              docker buildx imagetools create --tag "$repo:$target" "$repo@$digest" >/dev/null 2>&1
+              [[ "$(inspect "$repo:$target")" == "$digest" ]] || { echo "::error::Digest mismatch for $target"; exit 1; }
+            done
+          done
+
   promote:
     name: Promote Stable Release
-    needs: gates
-    if: needs.gates.outputs.promotable == 'true'
+    needs: [gates, publish_rc]
+    if: >-
+      !cancelled() && needs.gates.result == 'success' &&
+      needs.gates.outputs.promotable == 'true' &&
+      needs.publish_rc.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

@@ -1,6 +1,8 @@
 //! A validator whose restore lost both its latest blocks and its signing
 //! record asks its peers which of its blocks they hold; this is that request.
 
+use std::collections::HashMap;
+
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::dag::recovery_lines::{walk_to_meeting, ChainEnd, Side};
 use crypto::rust::hash::blake2b256::Blake2b256;
@@ -8,12 +10,15 @@ use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Contradiction, LinkedBlock, LyingCommitmentEvidence, RecoveryIntent,
-    RecoveryState, Statement,
+    BlockCommitment, BlockMessage, Contradiction, LinkedBlock, LyingCommitmentEvidence,
+    RecoveryAnswer, RecoveryIntent, RecoveryState, Statement,
 };
 use prost::bytes::Bytes as ByteString;
 
 use crate::rust::errors::CasperError;
+use crate::rust::safety::clique_oracle::{ft_decides_exact, CliqueOracle, FtThreshold};
+use crate::rust::util::proto_util::commitment_hash;
+use crate::rust::validate::Validate;
 use crate::rust::validator_identity::ValidatorIdentity;
 
 /// The target of validator recovery's logs: intents, commitments, citations
@@ -173,11 +178,11 @@ pub enum RecoveryFault {
     },
 }
 
-/// What the validator signs: every field of the intent and the chain it is
-/// for, each length-prefixed, so no intent is valid on another chain.
-fn digest(validator: &[u8], recovery_id: &[u8], anchor_hash: &[u8], chain_id: &[u8]) -> Vec<u8> {
+/// What a validator signs: every field and the chain it is for, each
+/// length-prefixed, so nothing signed here is valid on another chain.
+fn digest(fields: &[&[u8]]) -> Vec<u8> {
     let mut preimage = Vec::new();
-    for field in [validator, recovery_id, anchor_hash, chain_id] {
+    for field in fields {
         preimage.extend_from_slice(&(field.len() as u32).to_le_bytes());
         preimage.extend_from_slice(field);
     }
@@ -190,12 +195,12 @@ pub fn sign_intent(
     chain_id: &BlockHash,
 ) -> RecoveryIntent {
     let validator = identity.public_key.bytes.clone();
-    let signature = identity.signature(&digest(
+    let signature = identity.signature(&digest(&[
         &validator,
         &state.recovery_id,
         &state.anchor_hash,
         chain_id,
-    ));
+    ]));
     RecoveryIntent {
         validator,
         recovery_id: state.recovery_id.clone(),
@@ -220,15 +225,160 @@ pub fn pending_intent(
         .then(|| sign_intent(identity, &state, chain_id))
 }
 
+/// What this validator has learned from its peers since its node started: the
+/// last block of its own that each holds. Its data and its signing record can
+/// both be older than blocks it signed, so it signs nothing until a finality
+/// quorum has answered and it holds every block the answers name.
+#[derive(Debug, Clone)]
+pub struct StartCheck {
+    pub recovery_id: ByteString,
+    /// Whether the signing record names a block of this chain.
+    pub recorded: bool,
+    pub answers: HashMap<ByteString, Option<BlockCommitment>>,
+}
+
+impl StartCheck {
+    pub fn new(recorded: bool) -> Self {
+        Self {
+            recovery_id: rand::random::<[u8; 32]>().to_vec().into(),
+            recorded,
+            answers: HashMap::new(),
+        }
+    }
+
+    /// The intent that asks peers for the last block they hold: it names no
+    /// anchor, so none commits to it.
+    pub fn intent(&self, identity: &ValidatorIdentity, chain_id: &BlockHash) -> RecoveryIntent {
+        let question = RecoveryState {
+            recovery_id: self.recovery_id.clone(),
+            anchor_hash: ByteString::new(),
+        };
+        sign_intent(identity, &question, chain_id)
+    }
+
+    /// Keeps `answer` when it answers this check and proves what it names: a
+    /// block of this chain that `own` signed.
+    pub fn note(&mut self, own: &[u8], answer: RecoveryAnswer, chain_id: &BlockHash) -> bool {
+        let latest_hash = answer.latest.as_ref().map(commitment_hash);
+        let proven = answer.recovery_id == self.recovery_id
+            && Secp256k1.verify(
+                &answer_digest(
+                    &answer.validator,
+                    &answer.recovery_id,
+                    latest_hash.as_ref(),
+                    chain_id,
+                ),
+                &answer.sig,
+                &answer.validator,
+            )
+            && answer
+                .latest
+                .iter()
+                .zip(&latest_hash)
+                .all(|(latest, hash)| {
+                    latest.sender.as_ref() == own
+                        && latest.header.chain_id == *chain_id
+                        && Validate::commitment_signature(latest, hash)
+                });
+        if proven {
+            self.answers.insert(answer.validator, answer.latest);
+        }
+        proven
+    }
+
+    /// Whether the validators that answered hold, with `own`, the quorum
+    /// finality needs in `snapshot`, weighed as finality weighs it: while they
+    /// do not, the shard could not finalize without the others either.
+    pub fn quorum(
+        &self,
+        own: &ByteString,
+        snapshot: &crate::rust::casper::CasperSnapshot,
+    ) -> Result<bool, CasperError> {
+        let weights = CliqueOracle::participating_weight_map(
+            snapshot.on_chain_state.bonds_map.clone(),
+            &snapshot.dag,
+            &snapshot.dag.latest_message_hashes().into_iter().collect(),
+        )?;
+        let answered: num_bigint::BigInt = weights
+            .iter()
+            .filter(|(validator, _)| *validator == own || self.answers.contains_key(*validator))
+            .map(|(_, stake)| stake)
+            .sum();
+        let total: num_bigint::BigInt = weights.values().sum();
+        let threshold =
+            FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm);
+        let quorum = ft_decides_exact(
+            answered.clone(),
+            answered.clone(),
+            total.clone(),
+            threshold.num,
+            threshold.den,
+            true,
+        );
+        if !quorum {
+            tracing::info!(
+                target: LOG_TARGET,
+                %answered,
+                %total,
+                "Not proposing: this validator asked its peers for the last block of its they \
+                 hold, and those that answered hold no quorum with it yet"
+            );
+        }
+        Ok(quorum)
+    }
+}
+
+/// `identity`'s answer to `intent`: `latest`, the last block of the asking
+/// validator it holds.
+pub fn sign_answer(
+    identity: &ValidatorIdentity,
+    intent: &RecoveryIntent,
+    latest: Option<BlockCommitment>,
+    chain_id: &BlockHash,
+) -> RecoveryAnswer {
+    let validator = identity.public_key.bytes.clone();
+    let latest_hash = latest.as_ref().map(commitment_hash);
+    let signature = identity.signature(&answer_digest(
+        &validator,
+        &intent.recovery_id,
+        latest_hash.as_ref(),
+        chain_id,
+    ));
+    RecoveryAnswer {
+        validator,
+        recovery_id: intent.recovery_id.clone(),
+        latest,
+        sig: signature.sig,
+    }
+}
+
+/// What an answer signs. The leading name keeps it apart from what an intent
+/// signs: the asker chooses the id, and an answer must never pass for an
+/// intent of the validator that gave it.
+fn answer_digest(
+    validator: &[u8],
+    recovery_id: &[u8],
+    latest_hash: Option<&BlockHash>,
+    chain_id: &[u8],
+) -> Vec<u8> {
+    digest(&[
+        b"recovery answer",
+        validator,
+        recovery_id,
+        latest_hash.map_or(&[], |hash| hash.as_ref()),
+        chain_id,
+    ])
+}
+
 /// Whether `intent` is signed by its validator for the chain `chain_id`.
 pub fn signed_for(intent: &RecoveryIntent, chain_id: &BlockHash) -> bool {
     Secp256k1.verify(
-        &digest(
+        &digest(&[
             &intent.validator,
             &intent.recovery_id,
             &intent.anchor_hash,
             chain_id,
-        ),
+        ]),
         &intent.sig,
         &intent.validator,
     )
@@ -415,7 +565,7 @@ pub fn recovery_fault(
             highest: expected,
         }));
     }
-    let own_latest = block_depends_on(block, &block.sender, dag)?;
+    let own_latest = block_depends_on(block, &block.sender, &genesis.hash, dag)?;
     if own_latest.as_ref().map(|(hash, _)| hash)
         != (!recovered_to.is_empty()).then_some(recovered_to)
     {
@@ -967,6 +1117,7 @@ fn line_chains(
 /// this node does not hold the blocks the proof needs.
 pub fn lie_evidence(
     block: &BlockMessage,
+    genesis: &BlockHash,
     dag: &KeyValueDagRepresentation,
     block_store: &block_storage::rust::key_value_block_store::KeyValueBlockStore,
 ) -> Result<Option<LyingCommitmentEvidence>, CasperError> {
@@ -976,7 +1127,7 @@ pub fn lie_evidence(
         return Ok(None);
     };
     let previous_hash = link.previous.justification.latest_block_hash.clone();
-    let previous = if previous_hash == block.header.chain_id {
+    let previous = if previous_hash == *genesis {
         None
     } else {
         match block_store.get(&previous_hash)? {
@@ -1114,13 +1265,14 @@ fn depended_on(
 fn block_depends_on(
     block: &BlockMessage,
     validator: &[u8],
+    genesis: &BlockHash,
     dag: &KeyValueDagRepresentation,
 ) -> Result<Option<(BlockHash, i32)>, CasperError> {
     depended_on(
         &block.justifications,
         &block.header.parents_hash_list,
         validator,
-        &block.header.chain_id,
+        genesis,
         dag,
     )
 }
@@ -1133,6 +1285,7 @@ fn block_depends_on(
 /// block of a target above the sequence number it committed to.
 pub fn commitments_fault(
     block: &BlockMessage,
+    genesis: &BlockHash,
     dag: &KeyValueDagRepresentation,
     epoch_length: i32,
 ) -> Result<Option<RecoveryFault>, CasperError> {
@@ -1142,7 +1295,7 @@ pub fn commitments_fault(
         .iter()
         .filter(|statement| matches!(statement, Statement::RecoveryCommitment { .. }))
         .collect();
-    let previous = match block_depends_on(block, &block.sender, dag)? {
+    let previous = match block_depends_on(block, &block.sender, genesis, dag)? {
         Some((previous, _)) => {
             let number = dag.lookup_unsafe(&previous)?.block_number;
             dag.recovery_commitments.commitments_of(number, &previous)?
@@ -1166,7 +1319,7 @@ pub fn commitments_fault(
         else {
             continue;
         };
-        let cited = block_depends_on(block, target, dag)?.map(|(hash, _)| hash);
+        let cited = block_depends_on(block, target, genesis, dag)?.map(|(hash, _)| hash);
         if live_in(*since_epoch, epoch) && !kept_by(&statement, cited.as_ref(), dag)? {
             inherited.push(statement);
         }
@@ -1175,7 +1328,7 @@ pub fn commitments_fault(
         let Statement::RecoveryCommitment { target, .. } = statement else {
             unreachable!("only commitments are carried")
         };
-        if let Some((depended_on, _)) = block_depends_on(block, target, dag)? {
+        if let Some((depended_on, _)) = block_depends_on(block, target, genesis, dag)? {
             if kept_by(statement, Some(&depended_on), dag)? {
                 return Ok(Some(RecoveryFault::RestatesKept {
                     target: target.clone(),
@@ -1217,7 +1370,7 @@ pub fn commitments_fault(
                 epoch,
             }));
         }
-        let depended_on = block_depends_on(block, target, dag)?;
+        let depended_on = block_depends_on(block, target, genesis, dag)?;
         if !inherited.contains(statement) {
             if !block
                 .body
@@ -1624,6 +1777,62 @@ mod tests {
         assert!(live_in(4, 4));
         assert!(live_in(4, 5));
         assert!(!live_in(4, 6));
+    }
+
+    /// A peer's answer counts only for the check it answers, on its chain,
+    /// naming a block the asker signed; and since the asker chooses the id,
+    /// it never passes for a recovery intent of the peer.
+    #[test]
+    fn an_answer_counts_only_for_its_check_and_a_block_the_asker_signed() {
+        use models::rust::block_implicits::get_random_block_default;
+
+        use crate::rust::util::proto_util::block_commitment;
+
+        let new_identity = || {
+            let (secret, _) = Secp256k1.new_key_pair();
+            ValidatorIdentity::new(&secret)
+        };
+        let (asker, peer) = (new_identity(), new_identity());
+        let own = asker.public_key.bytes.clone();
+        let chain: BlockHash = Bytes::from_static(&[1; 32]);
+        let other_chain: BlockHash = Bytes::from_static(&[9; 32]);
+        let block_of = |identity: &ValidatorIdentity, chain: &BlockHash| {
+            let mut block = get_random_block_default();
+            block.header.chain_id = chain.clone();
+            block_commitment(&identity.sign_block(&block))
+        };
+        let mut check = StartCheck::new(true);
+        let intent = check.intent(&asker, &chain);
+        assert!(signed_for(&intent, &chain));
+
+        let named = block_of(&asker, &chain);
+        let answer = sign_answer(&peer, &intent, Some(named.clone()), &chain);
+        let mut forged = named.clone();
+        forged.seq_num += 1;
+        let mut altered = answer.clone();
+        altered.latest = None;
+        let another_check = StartCheck::new(true).intent(&asker, &chain);
+        for refused in [
+            sign_answer(&peer, &intent, Some(forged), &chain),
+            sign_answer(&peer, &intent, Some(block_of(&peer, &chain)), &chain),
+            sign_answer(&peer, &intent, Some(block_of(&asker, &other_chain)), &chain),
+            sign_answer(&peer, &intent, None, &other_chain),
+            sign_answer(&peer, &another_check, None, &chain),
+            altered,
+        ] {
+            assert!(!check.note(&own, refused, &chain));
+        }
+        assert!(check.answers.is_empty());
+
+        let as_an_intent = RecoveryIntent {
+            validator: answer.validator.clone(),
+            recovery_id: answer.recovery_id.clone(),
+            anchor_hash: commitment_hash(&named),
+            sig: answer.sig.clone(),
+        };
+        assert!(!signed_for(&as_an_intent, &chain));
+        assert!(check.note(&own, answer, &chain));
+        assert_eq!(check.answers.len(), 1);
     }
 
     #[test]

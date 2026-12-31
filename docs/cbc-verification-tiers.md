@@ -223,6 +223,7 @@ digest in the same way it binds every other input.
 | Replay guards | TLC for replay liveness | Rocq, gated | Property tests | The TLC model and the Rocq project cover different claims. |
 | Runtime isolation | TLC | Rocq project without a `MainTheorem` | None | The Rocq project cannot enter the gate until it exports a main theorem. |
 | Block admission, deploy lifecycle, carrier index, recovery leader, deploy recovery, deploy occurrence | TLC, gated | None | Property tests | Each needs a promotion decision per claim. |
+| Report capture | TLC, gated | Rocq, gated | Bisimilarity tests and RED controls | Maintainer acceptance is pending. |
 | Soak driver | TLC, gated | Not applicable | Container fixtures | None by design. |
 
 The gaps are the work queue for this philosophy. The first three rows close

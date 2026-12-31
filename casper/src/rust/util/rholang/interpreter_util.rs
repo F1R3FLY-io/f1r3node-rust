@@ -628,23 +628,47 @@ async fn replay_block(
     let mut attempts = 0;
     const MAX_RETRIES: usize = 3;
 
+    let report_capture = runtime_manager.report_capture();
+
     loop {
         // Call the async replay_compute_state method
-        let replay_result = runtime_manager
-            .replay_compute_state(
-                &initial_state_hash,
-                internal_deploys.clone(),
-                internal_system_deploys.clone(),
-                &block_data,
-                Some(invalid_blocks.clone()),
-                is_genesis,
-            )
-            .await;
+        let replay_result = if let Some(buffer) = &report_capture {
+            runtime_manager
+                .replay_compute_state_capturing_report(
+                    buffer,
+                    &initial_state_hash,
+                    internal_deploys.clone(),
+                    internal_system_deploys.clone(),
+                    &block_data,
+                    Some(invalid_blocks.clone()),
+                    is_genesis,
+                )
+                .await
+        } else {
+            runtime_manager
+                .replay_compute_state(
+                    &initial_state_hash,
+                    internal_deploys.clone(),
+                    internal_system_deploys.clone(),
+                    &block_data,
+                    Some(invalid_blocks.clone()),
+                    is_genesis,
+                )
+                .await
+                .map(|state_hash| (state_hash, None))
+        };
 
         match replay_result {
-            Ok(computed_state_hash) => {
+            Ok((computed_state_hash, captured_report)) => {
                 // Check if computed hash matches expected hash
                 if computed_state_hash == block.body.state.post_state_hash {
+                    if let (Some(buffer), Some(captured)) = (&report_capture, captured_report) {
+                        runtime_manager.submit_captured_report(
+                            buffer,
+                            block.block_hash.clone(),
+                            captured,
+                        );
+                    }
                     // Success - hashes match
                     return Ok(Either::Right(computed_state_hash));
                 } else if attempts >= MAX_RETRIES {

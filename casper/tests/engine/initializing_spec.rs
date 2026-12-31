@@ -157,6 +157,8 @@ impl InitializingSpec {
                 skip: 0,
                 take: chunk_size,
                 max_bytes: 0,
+                accepts_deferred: true,
+                ..Default::default()
             };
 
             let (history_items, data_items, last_path) = genesis_export(
@@ -178,6 +180,7 @@ impl InitializingSpec {
                     .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
                     .collect(),
                 page_take: 0,
+                ..Default::default()
             };
 
             store_request_messages.push(request);
@@ -924,6 +927,7 @@ fn honest_store_items(
                 .map(|(hash, bytes)| (hash, Bytes::from(bytes)))
                 .collect(),
             page_take: 0,
+            ..Default::default()
         });
 
         if last_path.is_empty() || last_path == start_path {
@@ -1135,6 +1139,36 @@ async fn a_node_launched_with_its_shard_learns_genesis_from_its_genesis_inputs()
         vec![false],
         "a later block makes it ask for the block its peer started from"
     );
+}
+
+/// A genesis whose contents the inputs build but whose hash is not theirs
+/// pins nothing, so the genesis that follows it is still pinned, with no
+/// restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_genesis_carrying_a_hash_not_its_own_pins_nothing() {
+    use casper::rust::engine::engine::Engine;
+
+    let fixture = TestFixture::new().await;
+    InitializingSpec::before_each(&fixture);
+    let engine = engine_on_an_empty_dag(&fixture, Some(fixture.bap.inputs().clone())).await;
+    let valid = signed_approved_block(&fixture);
+    let mut forged = valid.clone();
+    forged.candidate.block.block_hash = Bytes::from(vec![0xab; 32]);
+
+    for (approved, expected) in [
+        (forged, None),
+        (valid, Some(fixture.genesis.block_hash.clone())),
+    ] {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            engine.handle(stranger(), CasperMessage::ApprovedBlock(approved)),
+        )
+        .await
+        .expect("learning genesis returns")
+        .expect("approved block handling");
+        assert_eq!(fixture.rp_conf_ask.chain_id.get().cloned(), expected);
+    }
+    InitializingSpec::after_each(&fixture);
 }
 
 async fn start_restore(
@@ -1538,6 +1572,8 @@ async fn store_items_from_a_peer_that_was_not_asked_are_ignored() {
         skip: 0,
         take: lfs_tuple_space_requester::PAGE_SIZE,
         max_bytes: 0,
+        accepts_deferred: true,
+        ..Default::default()
     }
     .to_proto()
     .encode_to_vec();

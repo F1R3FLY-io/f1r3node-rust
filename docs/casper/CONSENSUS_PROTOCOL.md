@@ -242,6 +242,7 @@ The node limits these checks. It runs at most 2 checks at a time, and one at a t
 
 ### Step 5: Identity and Equivocation
 - Shard ID and chain ID match? Otherwise `InvalidShardId` or `InvalidChainId`
+- Main parent is the block the block justifies for its sender, or, for a sender the block does not justify, a block whose sender's chain leads back to the block one of its justified blocks cites, or a block at most `max_parent_depth` below a justified block that names no block of that sender? Otherwise `InvalidParents`. Judged from DAG metadata before any step reads the main parent's body, so a node whose block-store GC removed it reaches the same verdict as one that kept it
 - Sender has stake in the main parent? Otherwise `InvalidSender`
 - **Equivocation**: a different held block has the same sender and sequence number. The node stores the block invalid with its sibling and judges nothing else of it. See [Equivocation](#equivocation)
 
@@ -588,6 +589,20 @@ recovery (`RecoveryState`: a recovery id and the anchor) before the restored
 chain is visible, and the proposer holds with `recovering`. The id is fresh,
 unless the node restores again while it recovers: then it keeps the recorded
 id, which its peers' commitments name. A restore of genesis starts none.
+
+A restored backup can leave both the data and the record older than blocks the
+key signed. So after each start, unless it already recovers, the validator asks
+its peers for the last block of its they hold (`recovery::StartCheck`), by an
+intent that names no anchor, and holds with `history_incomplete`. A bonded peer
+answers with a signed `RecoveryAnswer` carrying that block's commitment, which
+proves the validator signed it. It answers a validator that is not bonded too,
+so one can ask before its bond takes effect, and block-store GC keeps each
+validator's last block for this. The hold ends once those that answered form,
+with the validator itself, the quorum finality needs, and the node holds each
+block they name. A record that names no block of a key that has signed was lost,
+so the validator recovers. A block above the record is refused as another
+signer's (`foreign_signer`). A block too few peers received can stay unnamed,
+and a validator whose own stake is a finality quorum waits for no answer.
 
 The block of a validator that a block depends on is the one it cites as that
 validator's latest or, when it cites none, its highest parent of that

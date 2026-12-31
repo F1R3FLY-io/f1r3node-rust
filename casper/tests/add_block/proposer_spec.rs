@@ -194,6 +194,8 @@ impl ProposeEffectHandler for TestProposeEffectHandler {
         Ok(None)
     }
 
+    fn clear_recovery_state(&self) -> Result<(), CasperError> { Ok(()) }
+
     async fn recovery_formable(
         &self,
         _: &casper::rust::casper::CasperSnapshot,
@@ -243,6 +245,8 @@ impl ProposeEffectHandler for TrackingProposeEffectHandler {
     {
         Ok(None)
     }
+
+    fn clear_recovery_state(&self) -> Result<(), CasperError> { Ok(()) }
 
     async fn recovery_formable(
         &self,

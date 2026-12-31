@@ -42,7 +42,7 @@ All HTTP endpoints return errors as structured JSON. Every non-2xx response body
 | `502` | Upstream or peer communication failure | `comm_error`, `external_service_error` |
 | `503` | Node cannot serve the request yet, retry later | `observer_busy`, `block_unavailable`, `block_not_held`, `not_ready`, `missing_block`, `deploy_pool_busy`, `deploy_admission_busy`, `validator_not_bonded` (a deploy; a refused propose answers `409`) |
 
-A `not_ready` body also carries `reason`: why the node may not sign a block yet. `history_incomplete` and `behind_network` (still catching up), `own_block_pending` (bringing in the last block its signing record holds), `recovering` (a restore lost this key's signing record, and the node waits for its peers to commit to its last block; see `recovery` in the status) and, with `409`, `foreign_signer` (this key has a block its signing record does not hold: another process signs with it, or the record was rolled back).
+A `not_ready` body also carries `reason`: why the node may not sign a block yet. `history_incomplete` (still catching up, or, after a start, waiting for its peers to name the last block of its validator they hold) and `behind_network` (still catching up), `own_block_pending` (bringing in the last block its signing record holds), `recovering` (a restore lost this key's signing record, and the node waits for its peers to commit to its last block; see `recovery` in the status) and, with `409`, `foreign_signer` (this key has a block its signing record does not hold: another process signs with it, or the record was rolled back).
 
 ### JSON request validation
 
@@ -819,6 +819,27 @@ The close-block system deploy of a block that records a committee handoff carrie
 | `422` | The block carries a deploy whose phlo limit is above `maxPhloLimit`, so it is not replayed. Genesis is exempt |
 | `500` | Node-side failure (`replay_failure`, `kv_store_error`, `lock_error`, `unknown_error`) |
 
+**Event counts.** The order of parallel Rholang branches depends on thread scheduling. A persistent receive, for example a contract, that fires at once is installed again, and the report then contains a second, identical `consume` event. Two reports of the same block can therefore differ in the number of `consume` and `produce` events. The `COMM` events and the post-state are always the same. To compare two reports, compare their `COMM` events.
+
+#### Block report capture metrics
+
+The node exports these metrics on `/metrics` of the HTTP API port.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `block_report_capture_stored` | counter | Validated blocks whose events the node kept |
+| `block_report_capture_used` | counter | Reports built from kept events |
+| `block_report_capture_rejected` | counter | Kept events that the node did not use (decode failure or different post-state); the node replayed the block |
+| `block_report_capture_evicted` | counter | Kept events removed before finalization because the buffer reached its block or byte limit |
+| `block_report_capture_skipped` | counter | Validated blocks whose events the node did not keep: label `reason` is `oversized` (the encoded report is larger than the byte limit of the buffer), `capture_backlog` (four captures were in progress), or `trace_oversized` (the collected events reached 256 MiB) |
+| `block_report_capture_buffered`, `block_report_capture_buffered_bytes` | gauge | Blocks and bytes in the buffer |
+| `block_report_capture_encode_seconds` | histogram | Time to encode the kept events of one block |
+| `block_report_capture_verify_match` | counter | Comparisons with equivalent reports (`api-server.report-capture-verify-every`) |
+| `block_report_capture_verify_repeated_install` | counter | Of these, comparisons that differ only in repeated `consume` or `produce` events |
+| `block_report_capture_verify_mismatch` | counter | Comparisons with different reports; the node logs the difference |
+| `block_report_capture_verify_failed` | counter | Comparisons where the second replay failed |
+| `block_report_capture_verify_skipped` | counter | Comparisons that the node did not do because the pre-state of the block was pruned or not available |
+
 ---
 
 ### High-Level Query Endpoints
@@ -1205,6 +1226,8 @@ Proto definitions: `models/src/main/protobuf/DeployServiceV1.proto`, `ProposeSer
 | **Validator** | `null` (omitted) | Not emitted |
 
 `null` means transfers are unavailable: block replay requires readonly mode, and a readonly node replays a block below `api-server.report-cache-retention-blocks` (default 1000 heights) only while no other replay runs. Over gRPC, `transfers_available` is `false` in the same cases. An empty array `[]` means the deploy had no transfers. Transfer amounts are exact decimal strings, see [64-bit integers and token amounts](#64-bit-integers-and-token-amounts).
+
+A read-only node with `api-server.report-capture-in-validation = true` (the default) and `api-server.enable-reporting = true` builds the report of a finalized block from the events of its validation replay. It does not replay the block a second time, so transfers are usually available sooner after finalization. The node keeps the events of at most 512 blocks and at most 1 GiB. It collects events for at most four blocks at the same time, and at most 256 MiB of events, in serialized size, for each block. When no capture is free, or when a block has more events, the node continues the validation without the collection. When the node has no kept events for a block, for example after a restart or when a limit applied, it replays the block as before.
 
 ---
 

@@ -32,3 +32,16 @@ Both two-deploy tests failed on the block creator at `8a9384e61` before the retr
 | `casper/tests/helper/missing_payment_reply.rs` | `00a75b656f57129cd5fd79eae8dfdcdc53130e7defc0cf3c498ba2d190576e4f` |
 | `node/tests/proposer_instance_spec.rs` | `84f650ce97b84cbf8eef6a7b97bc40238e140d27f0b0e17376a4b95fc11aaf56` |
 | `casper/tests/slashing/integration_t_invalid_transaction_block_exception.rs` | `605182df107195971d63bb85772a74c4dfb29f20ccff6ff6356991afd45fd289` |
+
+## Merge with report capture
+
+Pull request #1340 merged `dev` at `1e4097936`. The merged `casper/src/rust/rholang/replay_runtime.rs` also contains the report capture of that pull request. The other files in the input identity table did not change.
+
+The same seven regressions ran on the merged source at `1e4097936`:
+
+- `cargo test -p casper --test mod -- missing_payment_reply_spec missing_system_deploy_reply replay_system_deploy_without_reply integration_t_invalid_transaction_block_exception` passed all six tests.
+- `cargo test -p node --test proposer_instance_spec` passed the worker test.
+
+| File | SHA-256 |
+| --- | --- |
+| `casper/src/rust/rholang/replay_runtime.rs` | `413816e99883e9ebb5ab3f26c4ec1fa260e0aeb6c6d74cf4c5c488702a9d6e3d` |

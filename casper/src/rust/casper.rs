@@ -167,6 +167,13 @@ pub trait Casper {
         Ok(())
     }
 
+    /// Whether this node's validator must not sign from `snapshot` yet,
+    /// because its peers may hold later blocks of its than it knows of.
+    /// Defaulted to no, as on a node that asked its peers nothing.
+    async fn awaits_start_check(&self, _snapshot: &CasperSnapshot) -> Result<bool, CasperError> {
+        Ok(false)
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError>;
 
     /// Whether this node once recorded the state at `root`, held or since
@@ -277,8 +284,9 @@ pub trait MultiParentCasper: Casper + Send + Sync {
 
     fn block_store(&self) -> &KeyValueBlockStore;
 
-    /// This node's validator's signed request that peers commit to its last
-    /// block they hold, while a restore left it recovering.
+    /// This node's validator's signed request about its last block peers
+    /// hold: that they answer with it, until the start check is done, or that
+    /// they commit to it, while it recovers.
     fn recovery_intent(
         &self,
     ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryIntent>, CasperError>;
@@ -290,6 +298,24 @@ pub trait MultiParentCasper: Casper + Send + Sync {
         &self,
         intent: models::rust::casper::protocol::casper_message::RecoveryIntent,
     ) -> Result<bool, CasperError>;
+
+    /// This node's validator's answer to a start check signed for this chain,
+    /// by a validator bonded or not; `None` without a validator.
+    fn answer_start_check(
+        &self,
+        _intent: &models::rust::casper::protocol::casper_message::RecoveryIntent,
+    ) -> Result<Option<models::rust::casper::protocol::casper_message::RecoveryAnswer>, CasperError>
+    {
+        Ok(None)
+    }
+
+    /// Keeps a bonded peer's answer to this node's start check.
+    fn note_start_answer(
+        &self,
+        _answer: models::rust::casper::protocol::casper_message::RecoveryAnswer,
+    ) -> Result<(), CasperError> {
+        Ok(())
+    }
 
     /// This node's validator's pending recovery and how far it has come;
     /// `None` while it does not recover.
@@ -556,13 +582,14 @@ pub async fn assemble_casper(
         chain: chain_parameters.clone(),
         effective_anchor: effective_anchor.clone(),
     };
-    Ok(MultiParentCasperImpl {
+    let casper = MultiParentCasperImpl {
         observer: finalization.observer.clone(),
         divergence_monitor: finalization.divergence_monitor.clone(),
         ingest,
         event_publisher: finalization.event_publisher.clone(),
         runtime_manager: finalization.runtime_manager.clone(),
         estimator,
+        main_chain_tips: Default::default(),
         block_store: finalization.block_store.clone(),
         block_dag_storage: finalization.block_dag_storage.clone(),
         deploy_storage: finalization.deploy_storage.clone(),
@@ -571,6 +598,7 @@ pub async fn assemble_casper(
         ejection_requests: Arc::new(parking_lot::Mutex::new(Default::default())),
         validator_id,
         signing_record,
+        start_check: parking_lot::Mutex::new(None),
         finalized_bond_cache,
         casper_shard_conf: finalization.shard_conf.clone(),
         chain_parameters,
@@ -586,7 +614,9 @@ pub async fn assemble_casper(
         committee_exit_proofs: Arc::new(dashmap::DashMap::new()),
         pending_deploys_view: Arc::new(parking_lot::Mutex::new(None)),
         pending_deploys_refresh: Arc::new(tokio::sync::Mutex::new(())),
-    })
+    };
+    casper.begin_start_check()?;
+    Ok(casper)
 }
 
 /**

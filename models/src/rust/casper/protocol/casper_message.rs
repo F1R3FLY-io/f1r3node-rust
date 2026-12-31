@@ -31,6 +31,7 @@ pub enum CasperMessage {
     BlockRequest(BlockRequest),
     BlockPrunedResponse(BlockPrunedResponse),
     ForkChoiceTipRequest(ForkChoiceTipRequest),
+    RecoveryAnswer(RecoveryAnswer),
     HasBlock(HasBlock),
     HasBlockRequest(HasBlockRequest),
     NoApprovedBlockAvailable(NoApprovedBlockAvailable),
@@ -172,6 +173,12 @@ impl CasperMessage {
 
     pub fn from_has_wal_payload(proto: HasWalPayloadProto) -> Self {
         CasperMessage::HasWalPayload(HasWalPayload::from_proto(proto))
+    }
+
+    pub fn from_recovery_answer(proto: RecoveryAnswerProto) -> Result<Self, String> {
+        Ok(CasperMessage::RecoveryAnswer(RecoveryAnswer::from_proto(
+            proto,
+        )?))
     }
 
     pub fn from_handoff_records_request(proto: HandoffRecordsRequestProto) -> Self {
@@ -552,8 +559,9 @@ impl ForkChoiceTipRequest {
     }
 }
 
-/// A validator's request that peers commit to the last block of its they
-/// hold, after a restore that lost its signing record.
+/// A validator's request about the last block of its its peers hold: that they
+/// commit to it, or, with an empty `anchor_hash`, only that they answer with
+/// it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecoveryIntent {
     pub validator: ByteString,
@@ -577,6 +585,36 @@ impl RecoveryIntent {
             validator: self.validator,
             recovery_id: self.recovery_id,
             anchor_hash: self.anchor_hash,
+            sig: self.sig,
+        }
+    }
+}
+
+/// `validator`'s answer to a recovery intent that names no anchor: the last
+/// block of the asking validator it holds, if any.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecoveryAnswer {
+    pub validator: ByteString,
+    pub recovery_id: ByteString,
+    pub latest: Option<BlockCommitment>,
+    pub sig: ByteString,
+}
+
+impl RecoveryAnswer {
+    pub fn from_proto(proto: RecoveryAnswerProto) -> Result<Self, String> {
+        Ok(Self {
+            validator: proto.validator,
+            recovery_id: proto.recovery_id,
+            latest: proto.latest.map(BlockCommitment::from_proto).transpose()?,
+            sig: proto.sig,
+        })
+    }
+
+    pub fn to_proto(self) -> RecoveryAnswerProto {
+        RecoveryAnswerProto {
+            validator: self.validator,
+            recovery_id: self.recovery_id,
+            latest: self.latest.map(|latest| latest.to_proto()),
             sig: self.sig,
         }
     }
@@ -2891,12 +2929,43 @@ impl StoreNodeKey {
     }
 }
 
+fn store_value_key(key: &[u8]) -> Result<Blake2b256Hash, String> {
+    if key.len() as i64 != HASH_LENGTH {
+        return Err(format!(
+            "Store value key must be {} bytes, got {}",
+            HASH_LENGTH,
+            key.len()
+        ));
+    }
+    Ok(Blake2b256Hash::from_bytes(key.to_vec()))
+}
+
+fn store_value_size(name: &str, size: i64) -> Result<u64, String> {
+    u64::try_from(size).map_err(|_| format!("Store value {name} must not be negative, got {size}"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StoreValuePartRequest {
+    pub key: Blake2b256Hash,
+    pub offset: u64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
+pub struct StoreValuePart {
+    pub key: Blake2b256Hash,
+    pub offset: u64,
+    pub content: ByteString,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StoreItemsMessageRequest {
     pub start_path: Vec<(Blake2b256Hash, Option<Byte>)>,
     pub skip: i32,
     pub take: i32,
     pub max_bytes: u64,
+    pub accepts_deferred: bool,
+    pub value_part: Option<StoreValuePartRequest>,
 }
 
 impl StoreItemsMessageRequest {
@@ -2910,6 +2979,16 @@ impl StoreItemsMessageRequest {
             skip: proto.skip,
             take: proto.take,
             max_bytes: u64::try_from(proto.max_bytes).unwrap_or(0),
+            accepts_deferred: proto.accepts_deferred,
+            value_part: proto
+                .value_part
+                .map(|part| {
+                    Ok::<_, String>(StoreValuePartRequest {
+                        key: store_value_key(&part.key)?,
+                        offset: store_value_size("offset", part.offset)?,
+                    })
+                })
+                .transpose()?,
         })
     }
 
@@ -2919,17 +2998,24 @@ impl StoreItemsMessageRequest {
             skip: self.skip,
             take: self.take,
             max_bytes: i64::try_from(self.max_bytes).unwrap_or(i64::MAX),
+            accepts_deferred: self.accepts_deferred,
+            value_part: self.value_part.map(|part| StoreValuePartRequestProto {
+                key: part.key.bytes().into(),
+                offset: i64::try_from(part.offset).unwrap_or(i64::MAX),
+            }),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StoreItemsMessage {
     pub start_path: Vec<(Blake2b256Hash, Option<Byte>)>,
     pub last_path: Vec<(Blake2b256Hash, Option<Byte>)>,
     pub history_items: Vec<(Blake2b256Hash, ByteString)>,
     pub data_items: Vec<(Blake2b256Hash, ByteString)>,
     pub page_take: i32,
+    pub deferred_data: bool,
+    pub value_part: Option<StoreValuePart>,
 }
 
 impl StoreItemsMessage {
@@ -2950,8 +3036,15 @@ impl StoreItemsMessage {
         let data_size = self.data_items.len();
 
         format!(
-            "StoreItemsMessage(history: {:?}, data: {:?}, start: {:?}, last: {:?})",
-            history_size, data_size, start, last
+            "StoreItemsMessage(history: {:?}, data: {:?}, deferred: {:?}, value part: {:?}, start: \
+             {:?}, last: {:?})",
+            history_size,
+            data_size,
+            self.deferred_data,
+            self.value_part
+                .map(|part| (part.offset, part.content.len())),
+            start,
+            last
         )
     }
 
@@ -2988,6 +3081,18 @@ impl StoreItemsMessage {
                 })
                 .collect(),
             page_take: proto.page_take,
+            deferred_data: proto.deferred_data,
+            value_part: proto
+                .value_part
+                .map(|part| {
+                    Ok::<_, String>(StoreValuePart {
+                        key: store_value_key(&part.key)?,
+                        offset: store_value_size("offset", part.offset)?,
+                        content: part.content,
+                        size: store_value_size("size", part.size)?,
+                    })
+                })
+                .transpose()?,
         })
     }
 
@@ -3012,6 +3117,13 @@ impl StoreItemsMessage {
                 })
                 .collect(),
             page_take: self.page_take,
+            deferred_data: self.deferred_data,
+            value_part: self.value_part.map(|part| StoreValuePartProto {
+                key: part.key.bytes().into(),
+                offset: i64::try_from(part.offset).unwrap_or(i64::MAX),
+                content: part.content,
+                size: i64::try_from(part.size).unwrap_or(i64::MAX),
+            }),
         }
     }
 }
@@ -3859,6 +3971,11 @@ mod tests {
             skip: 5,
             take: 10,
             max_bytes: 4 << 20,
+            accepts_deferred: true,
+            value_part: Some(StoreValuePartRequest {
+                key: hash32(5),
+                offset: 6,
+            }),
         };
         assert_eq!(
             StoreItemsMessageRequest::from_proto(request.clone().to_proto()).unwrap(),
@@ -3871,6 +3988,13 @@ mod tests {
             history_items: vec![(hash32(3), Bytes::from_static(b"history"))],
             data_items: vec![(hash32(4), Bytes::from_static(b"data"))],
             page_take: 7,
+            deferred_data: true,
+            value_part: Some(StoreValuePart {
+                key: hash32(6),
+                offset: 9,
+                content: Bytes::from_static(b"part"),
+                size: 13,
+            }),
         };
         assert_eq!(
             StoreItemsMessage::from_proto(message.clone().to_proto()).unwrap(),
@@ -3913,18 +4037,43 @@ mod tests {
                 start_path: vec![StoreNodeKey::to_proto(&(hash32(1), None)), key.clone()],
                 skip: 0,
                 take: 1,
-                max_bytes: 0,
+                ..Default::default()
             };
             assert!(CasperMessage::from_store_items_message_request(request).is_err());
 
             let message = StoreItemsMessageProto {
                 start_path: vec![],
                 last_path: vec![key],
-                history_items: vec![],
-                data_items: vec![],
-                page_take: 0,
+                ..Default::default()
             };
             assert!(CasperMessage::from_store_items_message(message).is_err());
+        }
+    }
+
+    #[test]
+    fn a_malformed_value_key_offset_or_size_is_an_error_not_a_panic() {
+        for (key, number) in [(vec![7u8; 31], 0i64), (vec![7u8; 32], -1)] {
+            let request = StoreItemsMessageRequestProto {
+                value_part: Some(StoreValuePartRequestProto {
+                    key: key.clone().into(),
+                    offset: number,
+                }),
+                ..Default::default()
+            };
+            assert!(StoreItemsMessageRequest::from_proto(request).is_err());
+
+            for (offset, size) in [(number, 1), (0, number)] {
+                let part = StoreItemsMessageProto {
+                    value_part: Some(StoreValuePartProto {
+                        key: key.clone().into(),
+                        offset,
+                        content: Bytes::new(),
+                        size,
+                    }),
+                    ..Default::default()
+                };
+                assert!(StoreItemsMessage::from_proto(part).is_err());
+            }
         }
     }
 
