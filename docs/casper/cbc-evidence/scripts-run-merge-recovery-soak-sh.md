@@ -68,7 +68,7 @@
 {
   "artifact": {
     "path": "scripts/run-merge-recovery-soak.sh",
-    "commit": "a809a88cac4019d50294db52b7c8684a577eed35",
+    "commit": "e1062189975be411a7cef20605c68d40f515709c",
     "commit_is_base": true,
     "working_tree": true
   },
@@ -78,23 +78,23 @@
   "scope": "bounded-segment-cleanup",
   "evidence": {
     "kind": "bounded-model-and-linux-fixture",
-    "ref": "docs/casper/cbc-evidence/runs/soak-cleanup-20261225-capacity/report.json"
+    "ref": "docs/casper/cbc-evidence/runs/soak-cleanup-20261229-1545/report.json"
   },
   "waiver": null,
-  "verified_at": "2026-12-25T17:06:55Z",
+  "verified_at": "2026-12-29T19:17:20Z",
   "claim_id": "CLAIM-SOAK-CLEANUP-001",
   "schema": "cbc-claim/v1",
-  "verification_id": "2bb985c5-5082-48cd-a961-2a8604c52baa",
+  "verification_id": "ddb4150b-b97d-4383-9ae2-30feed56e7c3",
   "inputs": {
     "artifact": "scripts/run-merge-recovery-soak.sh",
-    "source_sha256": "d771adcd0414d140b9595d78e180fa739d7c47bdf90f002447f8d384888c4724",
+    "source_sha256": "7bd5ca5cdf5ed2bbb5402b7f9c7cdcc5aee78e349e3a6a4f93951d0fde4443cc",
     "claim": {
       "path": "docs/claims/soak-segment-cleanup.md",
       "sha256": "f2e7001d1f6e6cdf4e811a9bc1f8a8cb97b0d93c783abc2921cee229d16a83b5"
     }
   },
   "evidence_files": {
-    "docs/casper/cbc-evidence/runs/soak-cleanup-20261225-capacity/report.json": "b6e497bd2b4ee6f00ebba1819452563e1b8ae96ca56fddefe86e3606ab67be5d"
+    "docs/casper/cbc-evidence/runs/soak-cleanup-20261229-1545/report.json": "7b95800ef8b0bbd37da13c3c257831607ab8b73e951e528b74f134c2f67df879"
   }
 }
 ```

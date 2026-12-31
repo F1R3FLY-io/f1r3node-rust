@@ -6,6 +6,15 @@ SYSTEM_INTEGRATION_DIR="${SYSTEM_INTEGRATION_DIR:?SYSTEM_INTEGRATION_DIR is requ
 OUTPUT_DIR="${SOAK_OUTPUT_DIR:-/tmp/merge-recovery-soak}"
 TARGET_REF="${SOAK_TARGET_REF:-unknown}"
 TARGET_SHA="${SOAK_TARGET_SHA:-unknown}"
+PROTOCOL_VERSION="${F1R3FLY_PROTOCOL_VERSION:-}"
+if [ -z "$PROTOCOL_VERSION" ] && [ -f "$SYSTEM_INTEGRATION_DIR/conf/rust.conf" ]; then
+	PROTOCOL_VERSION="$(awk '/^[[:space:]]*protocol-version[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/, ""); print $1}' "$SYSTEM_INTEGRATION_DIR/conf/rust.conf")"
+fi
+if [ -n "$PROTOCOL_VERSION" ] && ! [[ "$PROTOCOL_VERSION" =~ ^[1-9][0-9]*$ ]]; then
+	printf 'Expected a positive integer for the soak protocol version.\n' >&2
+	exit 2
+fi
+PROTOCOL_VERSION="${PROTOCOL_VERSION:-null}"
 TRIGGER_SOURCE="${SOAK_TRIGGER_SOURCE:-manual}"
 SLOT_DELAY_SECONDS="${SOAK_SLOT_DELAY_SECONDS:-0}"
 if ! [[ "$SLOT_DELAY_SECONDS" =~ ^[0-9]+$ ]]; then
@@ -61,6 +70,7 @@ if [ "$CASPER_RUNTIME" -eq 1 ]; then
 fi
 INFLIGHT_ITERATION=0
 INFLIGHT_BENCHMARK=0
+SAVED_PROTOCOL_VERSION=""
 if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
 	if [ ! -f "$STATE_FILE" ] || [ -L "$STATE_FILE" ] || [ "$(wc -c <"$STATE_FILE")" -gt 4096 ]; then
 		printf 'The saved soak state must be a regular file of at most 4096 bytes.\n' >&2
@@ -71,7 +81,7 @@ if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
 		saved_key="${saved_line%%=*}"
 		saved_value="${saved_line#*=}"
 		case "$saved_key" in
-			STARTED_AT|ITERATIONS|FAILURES|SEGMENT|BENCH_SEGMENTS|BENCH_FAILURES|INFLIGHT_ITERATION|INFLIGHT_BENCHMARK|MANIFEST_BOUND|RUNTIME_BOUND) ;;
+			STARTED_AT|ITERATIONS|FAILURES|SEGMENT|BENCH_SEGMENTS|BENCH_FAILURES|INFLIGHT_ITERATION|INFLIGHT_BENCHMARK|MANIFEST_BOUND|RUNTIME_BOUND|SAVED_PROTOCOL_VERSION) ;;
 			*) printf 'The saved soak state contains an unknown field.\n' >&2; exit 2 ;;
 		esac
 		if [[ " $saved_keys " == *" $saved_key "* ]] ||
@@ -90,6 +100,20 @@ if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
 	done
 	if [ "$STARTED_AT" -lt 1 ] || [ "$SEGMENT" -lt 1 ]; then
 		printf 'The saved start time and segment must be positive.\n' >&2
+		exit 2
+	fi
+	if [ -n "$SAVED_PROTOCOL_VERSION" ] && [ "$SAVED_PROTOCOL_VERSION" != "$PROTOCOL_VERSION" ]; then
+		printf 'Cannot resume a soak with a different protocol version.\n' >&2
+		exit 2
+	fi
+	if [ -f "$OUTPUT_DIR/.soak-checkpoint-state.json" ]; then
+		if ! jq -e --argjson protocol "$PROTOCOL_VERSION" '.protocol_version == $protocol' "$OUTPUT_DIR/.soak-checkpoint-state.json" >/dev/null; then
+			printf 'The checkpoint protocol does not match the current protocol.\n' >&2
+			exit 2
+		fi
+	elif [ -z "$SAVED_PROTOCOL_VERSION" ] && [ "$PROTOCOL_VERSION" != null ] &&
+		{ [ "$ITERATIONS" -gt 0 ] || [ "${BENCH_SEGMENTS:-0}" -gt 0 ]; }; then
+		printf 'Cannot identify the protocol of the saved soak measurements.\n' >&2
 		exit 2
 	fi
 	if { [ "$MANIFEST_BOUND" -ne 0 ] && [ "$MANIFEST_BOUND" -ne 1 ]; } ||
@@ -991,6 +1015,9 @@ if [ -n "$NODE_REPO_DIR" ] && [ -f "$NODE_REPO_DIR/node/Cargo.toml" ]; then
 fi
 
 emit_soak_state() {
+	if [ "$PROTOCOL_VERSION" != null ]; then
+		printf 'SAVED_PROTOCOL_VERSION=%s\n' "$PROTOCOL_VERSION"
+	fi
 	if [ "$CASPER_RUNTIME" -eq 1 ]; then
 		printf 'RUNTIME_BOUND=1\n'
 	fi
@@ -1018,6 +1045,7 @@ persist_soak_state() {
 		--arg manifest_digest "$CASPER_MANIFEST_DIGEST" \
 		--argjson slot_delay "$SLOT_DELAY_SECONDS" \
 		--arg version "$VERSION" \
+		--argjson protocol "$PROTOCOL_VERSION" \
 		--argjson started_at "$STARTED_AT" \
 		--argjson requested_seconds "$DURATION_SECONDS" \
 		--argjson iterations "$ITERATIONS" \
@@ -1027,7 +1055,7 @@ persist_soak_state() {
 		'{target_ref: $target_ref, target_sha: $target_sha,
       trigger_source: $trigger_source, slot_delay_seconds: $slot_delay,
       manifest_digest: (if $manifest_digest == "" then null else $manifest_digest end),
-      version: $version, started_at: $started_at,
+      version: $version, protocol_version: $protocol, started_at: $started_at,
       requested_seconds: $requested_seconds, iterations: $iterations,
       failures: $failures, bench_segments: $bench_segments,
       bench_failures: $bench_failures}'
@@ -2642,6 +2670,7 @@ if command -v jq >/dev/null; then
 		SOAK_TRIGGER_SOURCE="$TRIGGER_SOURCE" \
 		SOAK_SLOT_DELAY_SECONDS="$SLOT_DELAY_SECONDS" \
 		SOAK_VERSION="$VERSION" \
+		SOAK_PROTOCOL_VERSION="$PROTOCOL_VERSION" \
 		SOAK_STARTED_AT="$STARTED_AT" \
 		SOAK_FINISHED_AT="$FINISHED_AT" \
 		SOAK_DURATION_SECONDS="$DURATION_SECONDS" \
@@ -2664,6 +2693,7 @@ if command -v jq >/dev/null; then
 				--arg trigger_source "$TRIGGER_SOURCE" \
 				--argjson slot_delay "$SLOT_DELAY_SECONDS" \
 				--arg version "$VERSION" \
+				--argjson protocol "$PROTOCOL_VERSION" \
 				--argjson started "$STARTED_AT" \
 				--argjson finished "$FINISHED_AT" \
 				--argjson requested "$DURATION_SECONDS" \
@@ -2671,7 +2701,7 @@ if command -v jq >/dev/null; then
 				--argjson failures "$FAILURES" \
 				--argjson bench_segments "$BENCH_SEGMENTS" \
 				--argjson bench_failures "$BENCH_FAILURES" \
-				'{target_ref: $target_ref, target_sha: $target_sha, version: $version,
+				'{target_ref: $target_ref, target_sha: $target_sha, version: $version, protocol_version: $protocol,
           trigger_source: $trigger_source, slot_delay_seconds: $slot_delay,
           started_at: $started, finished_at: $finished,
           requested_seconds: $requested,
