@@ -68,6 +68,7 @@ pinned refs.
 |---|---|
 | [`rca-open-issues.md`](./rca-open-issues.md) | Root-cause analysis of the 93 open issues (filed as issue #1577): backlog shape, six systemic causes, stale-fixed issues, recommendations |
 | [`new-findings.md`](./new-findings.md) | The 15 new P0/P1 findings filed as issues #1561–#1575, with evidence, impact and suggested direction |
+| [`p2-p3-register.md`](./p2-p3-register.md) | Every new P2/P3 candidate (confirmed and hypothetical/latent) with evidence, disposition and overlap; no new P2/P3 issues were filed |
 | [`triage.md`](./triage.md) | Full 93-row triage: component, type, state, claimed root cause, proposed priority, overlap |
 | [`hazop.md`](./hazop.md) | Combined HAZOP worksheets across all eight clusters |
 | [`rholo-comparison.md`](./rholo-comparison.md) | f1r3fly ↔ rholo code and semantics comparison by cluster |
@@ -106,6 +107,12 @@ Two new P0 and 13 new P1 findings were filed from this audit:
 | [#1573](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1573) | P1 | ca-release/ca-canary lack the deferred-value state-export fix (#1506) | Backport #1506 with wire fallback and tests; coordinate with #1474 and the CA soak gate |
 | [#1574](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1574) | P1 | `max-number-of-parents` is node-local config used in `InvalidParents` validity | Source it from chain state or hard-fail on mismatch; same for `shard-name`; restrict `disable_validator_progress_check` |
 | [#1575](https://github.com/F1R3FLY-io/f1r3node-rust/issues/1575) | P1 | Deploy ingress has no default concurrency/rate/term-byte bound and parses before pool limits | Set a safe default in-flight limit, add per-deployer/peer rate and term-byte limits, guard before signature/parse |
+
+New P2/P3 candidates found by the audit — 17 confirmed code-level findings and
+10 hypotheses/latent items — are recorded in
+[`p2-p3-register.md`](./p2-p3-register.md) with their disposition; no new
+P2/P3 issues were filed in this pass. The 64 open issues already in the tracker
+that the triage rated P2/P3 remain in [`triage.md`](./triage.md).
 
 ## Systemic root causes
 
