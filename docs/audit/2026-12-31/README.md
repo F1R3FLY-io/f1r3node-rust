@@ -68,7 +68,7 @@ pinned refs.
 |---|---|
 | [`rca-open-issues.md`](./rca-open-issues.md) | Root-cause analysis of the 93 open issues (filed as issue #1577): backlog shape, six systemic causes, stale-fixed issues, recommendations |
 | [`new-findings.md`](./new-findings.md) | The 15 new P0/P1 findings filed as issues #1561–#1575, with evidence, impact and suggested direction |
-| [`p2-p3-register.md`](./p2-p3-register.md) | Every new P2/P3 candidate (confirmed and hypothetical/latent) with evidence, disposition and overlap; no new P2/P3 issues were filed |
+| [`p2-p3-register.md`](./p2-p3-register.md) | Every new P2/P3 candidate (confirmed and hypothetical/latent) with evidence, disposition and overlap; the 17 confirmed findings are filed together as issue #1579 |
 | [`triage.md`](./triage.md) | Full 93-row triage: component, type, state, claimed root cause, proposed priority, overlap |
 | [`hazop.md`](./hazop.md) | Combined HAZOP worksheets across all eight clusters |
 | [`rholo-comparison.md`](./rholo-comparison.md) | f1r3fly ↔ rholo code and semantics comparison by cluster |
@@ -110,9 +110,10 @@ Two new P0 and 13 new P1 findings were filed from this audit:
 
 New P2/P3 candidates found by the audit — 17 confirmed code-level findings and
 10 hypotheses/latent items — are recorded in
-[`p2-p3-register.md`](./p2-p3-register.md) with their disposition; no new
-P2/P3 issues were filed in this pass. The 64 open issues already in the tracker
-that the triage rated P2/P3 remain in [`triage.md`](./triage.md).
+[`p2-p3-register.md`](./p2-p3-register.md) with their disposition. The 17
+confirmed findings were filed together as single tracking issue **#1579**; the
+hypotheses/latent items were not filed. The 64 open issues already in the
+tracker that the triage rated P2/P3 remain in [`triage.md`](./triage.md).
 
 ## Systemic root causes
 
@@ -195,5 +196,5 @@ P1: #424, #925, #1127, #1335, #1373, #1388, #1392, #1410, #1417, #1419,
 The working set for re-checking a citation is: check out the pinned commit, open
 the cited file at the cited line, and run the same `grep`/`sed` check used in the
 per-cluster report. The open-issue snapshot was 93 open issues on 2026-12-31;
-GitHub issue state has since moved as the 15 new findings and #1577 were filed.
+GitHub issue state has since moved as the 15 new findings, #1577 and #1579 were filed.
 No generated data, secrets or credentials are included in this directory.

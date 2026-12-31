@@ -272,7 +272,7 @@ P2/P3 candidates found by the same review (e.g. the ignored FileIO replay
 tests, `UNRUN` cache race, outbound stream-cache sweep, `/api/ready` side flag,
 equivocation side-effect indexing, unbounded `v6_executor_state` LMDB rows,
 Kademlia dial budget, snapshot/WAL dormant trust chain) are recorded in the
-per-cluster reports and are not filed in this P0/P1 pass.
+per-cluster reports; the 17 confirmed findings are filed together in tracking issue #1579.
 
 ## 6. What the rholo comparison shows
 

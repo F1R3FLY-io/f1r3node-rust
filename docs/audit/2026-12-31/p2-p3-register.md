@@ -2,12 +2,13 @@
 
 This register lists every new P2/P3 candidate found by the 2026-12-31 audit,
 including confirmed code-level findings and hypotheses/latent items, with its
-disposition. No new P2/P3 issues were filed in this pass: the filed issues are
-the 15 P0/P1 findings in [`new-findings.md`](./new-findings.md) (#1561–#1575)
-and the root-cause analysis #1577. The 64 open issues already in the tracker
-that this audit rated P2/P3 (39 P2, 25 P3) remain in
-[`triage.md`](./triage.md); this register covers only findings newly identified
-by the audit.
+disposition. The 17 confirmed P2/P3 findings below were filed together in a
+single tracking issue, #1579; the 10 hypothesis/latent items are recorded for
+reproduction and were not filed. The P0/P1 findings are in
+[`new-findings.md`](./new-findings.md) (#1561–#1575) and the root-cause
+analysis is #1577. The 64 open issues already in the tracker that this audit
+rated P2/P3 (39 P2, 25 P3) remain in [`triage.md`](./triage.md); this register
+covers only findings newly identified by the audit.
 
 Priorities are audit proposals. Citations use `path:line @ ref (short SHA)`; the
 pinned refs are `master` `3fe59ddf467b4fa86dd6f85878032674d0bc3a18`, `ca-release`
@@ -16,7 +17,7 @@ pinned refs are `master` `3fe59ddf467b4fa86dd6f85878032674d0bc3a18`, `ca-release
 `54bcb4c041f63dd7fbd5042de56acbf610bf3f8d`. Full evidence, HAZOP rows, dedupe
 logs and open questions are in the per-cluster reports under `docs/audit/2026-12-31/findings/`.
 
-## Confirmed P2/P3 findings (not filed as new issues)
+## Confirmed P2/P3 findings (filed together as #1579)
 
 | Ref | Proposed priority | Status | Finding | Evidence | Suggested direction | Disposition / overlap |
 |---|---|---|---|---|---|---|
@@ -72,14 +73,15 @@ logs and open questions are in the per-cluster reports under `docs/audit/2026-12
   (bootstrap-controlled `contiguous` count, skipped DAG metadata, re-imported
   positions) stay within those open issues.
 
-## Why these are not filed as issues
+## Filing status
 
-1. The 2026-12-31 filing pass was scoped to new P0/P1 findings (#1561–#1575)
-   plus the RCA (#1577); P2/P3 were recorded in the per-cluster reports and are
-   consolidated here.
+1. The 17 confirmed P2/P3 findings are filed together in tracking issue
+   **#1579**, so each has one public home while keeping the tracker compact.
+   Dispositions marked "not filed separately" mean included in #1579 rather
+   than a separate issue.
 2. Several confirmed P2/P3 items are extensions or mirrors of already-open
    issues (#1428/#1335, #1508/#1544, #1538, #1570, #1566) and are better folded
-   into those fixes than duplicated in the tracker.
-3. Hypotheses and latent items are not filed until reproduced (or, for
+   into those fixes than duplicated; #1579 lists those overlaps.
+3. The 10 hypotheses and latent items are not filed until reproduced (or, for
    LATENT-1, until the dormant snapshot/WAL path is about to be activated).
    Maintainers can promote any row to an issue with the details above.
