@@ -375,6 +375,31 @@ trait Method {
     fn apply(&self, p: Par, args: Vec<Par>, env: &Env<Par>) -> Result<Par, InterpreterError>;
 }
 
+fn collect_eval_terms(mut par: Par) -> Vec<GeneratedMessage> {
+    par.exprs.retain(|expr| {
+        matches!(
+            &expr.expr_instance,
+            Some(ExprInstance::EVarBody(_) | ExprInstance::EMethodBody(_))
+        )
+    });
+    let count = par.sends.len()
+        + par.receives.len()
+        + par.news.len()
+        + par.matches.len()
+        + par.conditionals.len()
+        + par.bundles.len()
+        + par.exprs.len();
+    let mut terms = Vec::with_capacity(count);
+    terms.extend(par.sends.into_iter().map(GeneratedMessage::Send));
+    terms.extend(par.receives.into_iter().map(GeneratedMessage::Receive));
+    terms.extend(par.news.into_iter().map(GeneratedMessage::New));
+    terms.extend(par.matches.into_iter().map(GeneratedMessage::Match));
+    terms.extend(par.conditionals.into_iter().map(GeneratedMessage::If));
+    terms.extend(par.bundles.into_iter().map(GeneratedMessage::Bundle));
+    terms.extend(par.exprs.into_iter().map(GeneratedMessage::Expr));
+    terms
+}
+
 /**
  * Materialize a send in the store, optionally returning the matched continuation.
  *
@@ -433,47 +458,7 @@ impl DebruijnInterpreter {
         env: &Env<Par>,
         rand: Blake2b512Random,
     ) -> Result<(), InterpreterError> {
-        let terms: Vec<GeneratedMessage> = vec![
-            par.sends
-                .into_iter()
-                .map(GeneratedMessage::Send)
-                .collect::<Vec<_>>(),
-            par.receives
-                .into_iter()
-                .map(GeneratedMessage::Receive)
-                .collect(),
-            par.news.into_iter().map(GeneratedMessage::New).collect(),
-            par.matches
-                .into_iter()
-                .map(GeneratedMessage::Match)
-                .collect(),
-            par.conditionals
-                .into_iter()
-                .map(GeneratedMessage::If)
-                .collect(),
-            par.bundles
-                .into_iter()
-                .map(GeneratedMessage::Bundle)
-                .collect(),
-            par.exprs
-                .into_iter()
-                .filter(|expr| match &expr.expr_instance {
-                    Some(expr_instance) => match expr_instance {
-                        ExprInstance::EVarBody(_) => true,
-                        ExprInstance::EMethodBody(_) => true,
-                        _ => false,
-                    },
-                    None => false,
-                })
-                .collect::<Vec<Expr>>()
-                .into_iter()
-                .map(GeneratedMessage::Expr)
-                .collect(),
-        ]
-        .into_iter()
-        .filter(|vec| !vec.is_empty())
-        .flatten()
-        .collect();
+        let terms = collect_eval_terms(par);
         fn split(id: i32, term_count: usize, rand: Blake2b512Random) -> Blake2b512Random {
             if term_count == 1 {
                 rand
@@ -8178,6 +8163,108 @@ fn describe_par_type(par: &Par) -> String {
         }
     } else {
         "non-boolean process".to_string()
+    }
+}
+
+#[cfg(test)]
+mod collect_eval_terms_tests {
+    use super::*;
+    use crate::rust::interpreter::test_utils::resources::with_runtime;
+
+    fn variable() -> Expr {
+        Expr {
+            expr_instance: Some(ExprInstance::EVarBody(EVar::default())),
+        }
+    }
+
+    fn literal() -> Expr {
+        Expr {
+            expr_instance: Some(ExprInstance::GInt(7)),
+        }
+    }
+
+    #[test]
+    fn empty_and_inactive_terms_need_no_output_buffer() {
+        for exprs in [vec![], vec![Expr::default()], vec![literal(); 1024]] {
+            let terms = collect_eval_terms(Par {
+                exprs,
+                ..Par::default()
+            });
+            assert!(terms.is_empty());
+            assert_eq!(terms.capacity(), 0);
+        }
+    }
+
+    #[test]
+    fn terms_keep_their_dispatch_order_and_payloads() {
+        let method = Expr {
+            expr_instance: Some(ExprInstance::EMethodBody(EMethod::default())),
+        };
+        let par = Par {
+            sends: vec![Send::default(), Send {
+                persistent: true,
+                ..Send::default()
+            }],
+            receives: vec![Receive::default()],
+            news: vec![New::default()],
+            matches: vec![Match::default()],
+            conditionals: vec![If::default()],
+            bundles: vec![Bundle::default()],
+            exprs: vec![literal(), method, Expr::default(), variable(), literal()],
+            ..Par::default()
+        };
+        let terms = collect_eval_terms(par.clone());
+        assert!(matches!(
+            terms.as_slice(),
+            [
+                GeneratedMessage::Send(a),
+                GeneratedMessage::Send(b),
+                GeneratedMessage::Receive(receive),
+                GeneratedMessage::New(new),
+                GeneratedMessage::Match(matched),
+                GeneratedMessage::If(conditional),
+                GeneratedMessage::Bundle(bundle),
+                GeneratedMessage::Expr(method),
+                GeneratedMessage::Expr(var),
+            ] if a == &par.sends[0] && b == &par.sends[1]
+                && receive == &par.receives[0] && new == &par.news[0]
+                && matched == &par.matches[0] && conditional == &par.conditionals[0]
+                && bundle == &par.bundles[0] && method == &par.exprs[1] && var == &par.exprs[3]
+        ));
+    }
+
+    fn par_with_terms(count: usize) -> Par {
+        Par {
+            bundles: vec![Bundle::default(); count - 1],
+            exprs: vec![literal(), variable(), Expr::default()],
+            ..Par::default()
+        }
+    }
+
+    #[test]
+    fn only_active_terms_count_toward_the_split_boundaries() {
+        for count in [1, 256, 257, i16::MAX as usize] {
+            let terms = collect_eval_terms(par_with_terms(count));
+            assert_eq!(terms.len(), count);
+            assert!(matches!(terms.last(), Some(GeneratedMessage::Expr(e)) if e == &variable()));
+        }
+    }
+
+    #[tokio::test]
+    async fn exceeding_the_split_limit_fails_before_dispatch() {
+        with_runtime("term-limit-", |runtime| async move {
+            let par = par_with_terms(i16::MAX as usize + 1);
+            let before = runtime.reducer.eval_work_stats();
+            let rand = Blake2b512Random::create_from_bytes(&[]);
+            let result = runtime.reducer.eval(par, &Env::new(), rand).await;
+            assert!(matches!(
+                result,
+                Err(InterpreterError::ReduceError(message))
+                    if message == "The number of terms in the Par is 32768, which exceeds the limit of 32767"
+            ));
+            assert_eq!(runtime.reducer.eval_work_stats(), before);
+        })
+        .await;
     }
 }
 
