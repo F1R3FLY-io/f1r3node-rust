@@ -7,6 +7,7 @@ pub mod digest;
 pub mod error;
 pub mod ids;
 pub mod key_file;
+pub mod key_set;
 pub mod merkle;
 pub mod registry;
 pub mod scheme;
