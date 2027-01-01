@@ -429,6 +429,22 @@ tasks:
       - "The gate builds the batch arguments with a read loop that Bash 3.2 supports."
       - "A test runs the gate with Bash 3.2 when it is available."
       - "A new cleanup recording and one set approval cover the change."
+  - id: TASK-030-5
+    title: "Check current CbC discharge for mandatory artifacts changed by a pull request"
+    status: in_progress
+    claimed_by: codex-session-cbc-pr
+    claimed_at: 2027-01-01T00:05:43Z
+    branch: fix/1581-enforce-current-cbc-discharge
+    notes: "Issue #1581 extends the pinned runtime integration from TASK-030-2 to PRs. Issues #1583 and #1584 cover the full inventory."
+    files:
+      - .github/workflows/ci.yml
+      - scripts/ci/check-cbc-pr.sh
+      - scripts/ci/test-cbc-pr.sh
+      - docs/ci.md
+    acceptance:
+      - "Compare the PR head with the merge base and check the effective Git attributes."
+      - "Reject missing, pending or stale evidence and invalid required signatures on internal and fork PRs."
+      - "Regression tests cover changes to scope, waivers and an advancing target branch."
 ```
 
 ---

@@ -966,6 +966,7 @@ jobs:
         uses: actions/checkout@v5.1.0
         with:
           ref: ${{ needs.build_base.outputs.TARGET_SHA }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Install Rust
@@ -987,6 +988,9 @@ jobs:
       - name: Install the pinned CbC runtime
         timeout-minutes: 5
         run: bash scripts/ci/install-cbc-runtime.sh
+
+      - name: Test mandatory PR discharge
+        run: bash scripts/ci/test-cbc-pr.sh
 
       - name: Verify the cleanup signing kit and import
         timeout-minutes: 5
@@ -1047,6 +1051,22 @@ jobs:
         env:
           SOAK_DISK_TEST_SKIP_TIMING: "1"
         run: bash scripts/bench/test-soak-disk-admission-timing.sh
+
+      - name: Require current discharge for changed mandatory artifacts
+        if: github.event_name == 'pull_request'
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        shell: bash -euo pipefail {0}
+        run: |
+          checker="$GITHUB_WORKSPACE/scripts/ci/check-cbc-pr.sh"
+          trust="$(git config --local --get cbc.acceptanceAllowedSigners)"
+          git clone --shared --no-checkout . "$RUNNER_TEMP/cbc-pr"
+          cd "$RUNNER_TEMP/cbc-pr"
+          git checkout --detach "$PR_HEAD"
+          git config --local cbc.acceptanceAllowedSigners "$trust"
+          bash scripts/ci/install-cbc-runtime.sh
+          bash "$checker" "$PR_BASE"
 
   deny:
     name: cargo-deny
