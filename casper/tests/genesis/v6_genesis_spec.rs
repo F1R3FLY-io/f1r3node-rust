@@ -1,7 +1,8 @@
 use casper::rust::genesis::genesis::Genesis;
 use casper::rust::util::rholang::runtime_manager::RuntimeManager;
 use casper::rust::v6::genesis_policy::read_genesis_policy;
-use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V6};
+use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V6, PROTOCOL_V8};
+use crypto::rust::suite::ids::SuiteId;
 
 use crate::util::genesis_builder::GenesisBuilder;
 use crate::util::rholang::resources::mk_runtime_manager;
@@ -76,6 +77,65 @@ async fn the_policy_and_the_protocol_version_must_agree() {
             .await
             .is_err()
     );
+}
+
+fn policy_with(suite: SuiteId) -> ShardResourcePolicy {
+    ShardResourcePolicy {
+        suite: Some(suite),
+        ..policy()
+    }
+}
+
+#[tokio::test]
+async fn a_protocol_8_genesis_holds_its_suite() {
+    let rm = runtime_manager().await;
+    let genesis = parameters(PROTOCOL_V8);
+    let with_suite = policy_with(SuiteId::Classical1);
+    let block = Genesis::create_genesis_block_with_policy(&rm, &genesis, Some(&with_suite))
+        .await
+        .expect("a protocol 8 genesis builds");
+    assert_eq!(block.header.version, PROTOCOL_V8);
+    assert!(block.body.deploys.iter().all(|d| !d.is_failed));
+    let read = read_genesis_policy(&rm, &block.body.state.post_state_hash)
+        .await
+        .expect("the policy reads back");
+    assert_eq!(read, Some(with_suite));
+}
+
+#[tokio::test]
+async fn the_suite_and_the_protocol_version_must_agree() {
+    let rm = runtime_manager().await;
+    let error = |result: Result<_, casper::rust::errors::CasperError>| match result {
+        Ok(_) => panic!("the genesis must be refused"),
+        Err(error) => error.to_string(),
+    };
+
+    let no_suite =
+        Genesis::create_genesis_block_with_policy(&rm, &parameters(PROTOCOL_V8), Some(&policy()))
+            .await;
+    assert!(error(no_suite.map(|_| ())).contains("a protocol 8 genesis needs a suite"));
+
+    let suite_on_6 = Genesis::create_genesis_block_with_policy(
+        &rm,
+        &parameters(PROTOCOL_V6),
+        Some(&policy_with(SuiteId::Pq1)),
+    )
+    .await;
+    assert!(error(suite_on_6.map(|_| ()))
+        .contains("suite pq-1 needs a protocol 8 genesis, not version 6"));
+
+    let no_policy =
+        Genesis::create_genesis_block_with_policy(&rm, &parameters(PROTOCOL_V8), None).await;
+    assert!(error(no_policy.map(|_| ()))
+        .contains("a protocol 8 genesis needs a shard resource policy"));
+
+    let suite_on_7 = Genesis::create_genesis_block_with_policy(
+        &rm,
+        &parameters(7),
+        Some(&policy_with(SuiteId::Pq1)),
+    )
+    .await;
+    assert!(suite_on_7.is_err());
 }
 
 #[tokio::test]

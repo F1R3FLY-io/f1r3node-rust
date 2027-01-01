@@ -1,3 +1,4 @@
+use crypto::rust::suite::ids::SuiteId;
 use serde::{Deserialize, Serialize};
 
 use super::validity::Limits;
@@ -14,8 +15,38 @@ pub const DEFAULT_DEMAND_CAP: i64 = ((DEFAULT_BLOCK_RECORD_BYTES as u64
     * 1_000
     / DEFAULT_LOG_MILLIBYTES_PER_PHLO) as i64;
 pub const PROTOCOL_V6: i64 = 6;
+pub const PROTOCOL_V8: i64 = 8;
 const ENCODING_VERSION: u8 = 2;
 const ENCODED_LEN: usize = 57;
+const SUITE_ENCODING_VERSION: u8 = 3;
+const MAX_SUITE_NAME_LEN: usize = 64;
+
+pub fn is_suite_aware(protocol_version: i64) -> bool { protocol_version == PROTOCOL_V8 }
+
+pub fn uses_resource_policy(protocol_version: i64) -> bool {
+    protocol_version == PROTOCOL_V6 || is_suite_aware(protocol_version)
+}
+
+mod suite_name {
+    use crypto::rust::suite::ids::SuiteId;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(suite: &Option<SuiteId>, s: S) -> Result<S::Ok, S::Error> {
+        match suite {
+            Some(id) => s.serialize_some(id.name()),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<SuiteId>, D::Error> {
+        match Option::<String>::deserialize(d)? {
+            None => Ok(None),
+            Some(name) => SuiteId::from_name(&name)
+                .map(Some)
+                .ok_or_else(|| serde::de::Error::custom(format!("unknown suite {name}"))),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", default)]
@@ -27,6 +58,8 @@ pub struct ShardResourcePolicy {
     pub log_millibytes_per_phlo: u64,
     pub entry_overhead_bytes: u64,
     pub block_overhead_bytes: u64,
+    #[serde(with = "suite_name")]
+    pub suite: Option<SuiteId>,
 }
 
 impl Default for ShardResourcePolicy {
@@ -39,6 +72,7 @@ impl Default for ShardResourcePolicy {
             log_millibytes_per_phlo: DEFAULT_LOG_MILLIBYTES_PER_PHLO,
             entry_overhead_bytes: DEFAULT_ENTRY_OVERHEAD_BYTES,
             block_overhead_bytes: DEFAULT_BLOCK_OVERHEAD_BYTES,
+            suite: None,
         }
     }
 }
@@ -91,8 +125,12 @@ impl ShardResourcePolicy {
     }
 
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(ENCODED_LEN);
-        out.push(ENCODING_VERSION);
+        let mut out = Vec::with_capacity(ENCODED_LEN + 1 + MAX_SUITE_NAME_LEN);
+        out.push(if self.suite.is_some() {
+            SUITE_ENCODING_VERSION
+        } else {
+            ENCODING_VERSION
+        });
         out.extend_from_slice(&(self.block_records as u64).to_be_bytes());
         out.extend_from_slice(&(self.block_record_bytes as u64).to_be_bytes());
         out.extend_from_slice(&(self.max_envelopes as u64).to_be_bytes());
@@ -100,19 +138,40 @@ impl ShardResourcePolicy {
         out.extend_from_slice(&self.log_millibytes_per_phlo.to_be_bytes());
         out.extend_from_slice(&self.entry_overhead_bytes.to_be_bytes());
         out.extend_from_slice(&self.block_overhead_bytes.to_be_bytes());
+        if let Some(suite) = self.suite {
+            let name = suite.name().as_bytes();
+            out.push(name.len() as u8);
+            out.extend_from_slice(name);
+        }
         out
     }
 
+    fn decode_suite_name(bytes: &[u8]) -> Result<SuiteId, String> {
+        let malformed = || "a resource policy has a malformed suite name".to_string();
+        let (name_len, name) = bytes.split_first().ok_or_else(malformed)?;
+        let name_len = *name_len as usize;
+        if name_len == 0 || name_len > MAX_SUITE_NAME_LEN || name.len() != name_len {
+            return Err(malformed());
+        }
+        let name = std::str::from_utf8(name).map_err(|_| malformed())?;
+        SuiteId::from_name(name).ok_or_else(|| format!("unknown suite {name}"))
+    }
+
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() != ENCODED_LEN {
-            return Err(format!(
-                "a resource policy is {ENCODED_LEN} bytes, not {}",
-                bytes.len()
-            ));
-        }
-        if bytes[0] != ENCODING_VERSION {
-            return Err(format!("unknown resource policy encoding {}", bytes[0]));
-        }
+        let suite = if bytes.len() > ENCODED_LEN && bytes[0] == SUITE_ENCODING_VERSION {
+            Some(Self::decode_suite_name(&bytes[ENCODED_LEN..])?)
+        } else {
+            if bytes.len() != ENCODED_LEN {
+                return Err(format!(
+                    "a resource policy is {ENCODED_LEN} bytes, not {}",
+                    bytes.len()
+                ));
+            }
+            if bytes[0] != ENCODING_VERSION {
+                return Err(format!("unknown resource policy encoding {}", bytes[0]));
+            }
+            None
+        };
         let word = |i: usize| {
             let mut w = [0u8; 8];
             w.copy_from_slice(&bytes[1 + 8 * i..9 + 8 * i]);
@@ -130,6 +189,7 @@ impl ShardResourcePolicy {
             log_millibytes_per_phlo: u64::from_be_bytes(word(4)),
             entry_overhead_bytes: u64::from_be_bytes(word(5)),
             block_overhead_bytes: u64::from_be_bytes(word(6)),
+            suite,
         };
         policy.check()?;
         Ok(policy)
@@ -186,6 +246,7 @@ mod tests {
             log_millibytes_per_phlo: 1_100,
             entry_overhead_bytes: 2_048,
             block_overhead_bytes: 1_024,
+            suite: None,
         };
         let bytes = policy.encode();
         assert_eq!(bytes.len(), ENCODED_LEN);
@@ -204,6 +265,114 @@ mod tests {
             ..ShardResourcePolicy::default()
         };
         assert!(ShardResourcePolicy::decode(&zero.encode()).is_err());
+    }
+
+    #[test]
+    fn a_policy_without_a_suite_keeps_its_57_bytes() {
+        let bytes = ShardResourcePolicy::default().encode();
+        assert_eq!(bytes.len(), ENCODED_LEN);
+        assert_eq!(bytes[0], ENCODING_VERSION);
+        assert_eq!(
+            hex::encode(&bytes),
+            "02\
+             0000000000000040\
+             0000000000800000\
+             0000000000000100\
+             0000000000593333\
+             00000000000004e2\
+             0000000000001000\
+             0000000000008000"
+        );
+        assert_eq!(ShardResourcePolicy::decode(&bytes).unwrap().suite, None);
+    }
+
+    #[test]
+    fn a_policy_with_a_suite_round_trips_for_every_suite() {
+        for suite in [
+            SuiteId::Classical1,
+            SuiteId::Pq1,
+            SuiteId::Cnsa2V1,
+            SuiteId::Hybrid1,
+        ] {
+            let policy = ShardResourcePolicy {
+                suite: Some(suite),
+                ..ShardResourcePolicy::default()
+            };
+            let bytes = policy.encode();
+            let plain = ShardResourcePolicy::default().encode();
+            assert_eq!(bytes[0], SUITE_ENCODING_VERSION);
+            assert_eq!(&bytes[1..ENCODED_LEN], &plain[1..]);
+            assert_eq!(bytes[ENCODED_LEN] as usize, suite.name().len());
+            assert_eq!(&bytes[ENCODED_LEN + 1..], suite.name().as_bytes());
+            assert_eq!(ShardResourcePolicy::decode(&bytes), Ok(policy));
+        }
+    }
+
+    #[test]
+    fn a_malformed_suite_name_is_refused() {
+        let policy = ShardResourcePolicy {
+            suite: Some(SuiteId::Pq1),
+            ..ShardResourcePolicy::default()
+        };
+        let bytes = policy.encode();
+
+        let mut unknown = bytes.clone();
+        let last = unknown.len() - 1;
+        unknown[last] = b'9';
+        assert_eq!(
+            ShardResourcePolicy::decode(&unknown),
+            Err("unknown suite pq-9".to_string())
+        );
+
+        let mut short = bytes.clone();
+        short.pop();
+        assert!(ShardResourcePolicy::decode(&short).is_err());
+
+        let mut long = bytes.clone();
+        long.push(b'x');
+        assert!(ShardResourcePolicy::decode(&long).is_err());
+
+        let mut empty = bytes[..ENCODED_LEN].to_vec();
+        empty.push(0);
+        assert!(ShardResourcePolicy::decode(&empty).is_err());
+
+        let mut old_version_with_a_suite = bytes.clone();
+        old_version_with_a_suite[0] = ENCODING_VERSION;
+        assert!(ShardResourcePolicy::decode(&old_version_with_a_suite).is_err());
+
+        let new_version_without_a_suite = {
+            let mut plain = ShardResourcePolicy::default().encode();
+            plain[0] = SUITE_ENCODING_VERSION;
+            plain
+        };
+        assert!(ShardResourcePolicy::decode(&new_version_without_a_suite).is_err());
+    }
+
+    #[test]
+    fn the_suite_is_read_from_configuration_by_name() {
+        let policy: ShardResourcePolicy =
+            serde_json::from_str(r#"{"suite": "cnsa2-1"}"#).unwrap();
+        assert_eq!(policy.suite, Some(SuiteId::Cnsa2V1));
+        let policy: ShardResourcePolicy = serde_json::from_str("{}").unwrap();
+        assert_eq!(policy.suite, None);
+        assert!(serde_json::from_str::<ShardResourcePolicy>(r#"{"suite": "pq-9"}"#).is_err());
+        let written = serde_json::to_string(&ShardResourcePolicy {
+            suite: Some(SuiteId::Hybrid1),
+            ..ShardResourcePolicy::default()
+        })
+        .unwrap();
+        assert!(written.contains(r#""suite":"hybrid-1""#), "{written}");
+    }
+
+    #[test]
+    fn version_6_uses_the_policy_and_only_version_8_has_a_suite() {
+        assert!(uses_resource_policy(PROTOCOL_V6));
+        assert!(uses_resource_policy(PROTOCOL_V8));
+        assert!(!uses_resource_policy(1));
+        assert!(!uses_resource_policy(7));
+        assert!(is_suite_aware(PROTOCOL_V8));
+        assert!(!is_suite_aware(PROTOCOL_V6));
+        assert!(!is_suite_aware(1));
     }
 
     #[test]
