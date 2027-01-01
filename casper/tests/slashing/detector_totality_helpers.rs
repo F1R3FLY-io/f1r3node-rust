@@ -138,6 +138,7 @@ pub fn block(
     bonded_validators: Vec<Bytes>,
 ) -> BlockMessage {
     BlockMessage {
+        signatures: Vec::new(),
         block_hash: hash(hash_byte),
         header: Header {
             parents_hash_list: vec![],

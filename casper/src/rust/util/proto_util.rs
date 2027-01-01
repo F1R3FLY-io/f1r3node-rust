@@ -537,6 +537,7 @@ pub fn unsigned_block_proto(
 ) -> BlockMessage {
     let seq_num = seq_num.unwrap_or(0);
     let mut block = BlockMessage {
+        signatures: Vec::new(),
         block_hash: prost::bytes::Bytes::new(),
         header,
         body,
@@ -567,6 +568,7 @@ pub fn unsigned_block_proto_with_leaves(
 ) -> BlockMessage {
     let seq_num = seq_num.unwrap_or(0);
     let mut block = BlockMessage {
+        signatures: Vec::new(),
         block_hash: prost::bytes::Bytes::new(),
         header,
         body,
@@ -1329,6 +1331,7 @@ mod merkle_block_hash_tests {
 
     fn empty_block() -> BlockMessage {
         BlockMessage {
+            signatures: Vec::new(),
             block_hash: Bytes::new(),
             header: Header {
                 parents_hash_list: vec![],

@@ -244,6 +244,7 @@ async fn a_block_record_carries_the_gate_and_replays_it() {
         ProcessedDeploy::empty(envelope(TWO_COMMS, 3, &alice, 5, 2)),
     ];
     let b = BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from_static(b"v6-gated-block"),
         header: Header {
             parents_hash_list: vec![],
@@ -367,6 +368,7 @@ async fn the_record_gives_the_block_s_rev_transfers() {
     let (rm, pre) = shard(&[(&alice, 100_000), (&bob, 100_000)]).await;
     let executor = BlockExecutor::new(rm.clone(), 2);
     let b = BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from_static(b"v6-history-block"),
         header: Header {
             parents_hash_list: vec![],
@@ -465,6 +467,7 @@ async fn a_user_transfer_and_bond_survive_play_and_replay() {
         bob.address
     );
     let b = BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from_static(b"v6-transfer-and-bond"),
         header: Header {
             parents_hash_list: vec![],
@@ -636,6 +639,7 @@ async fn parallel_transfers_that_overdraw_together_fail_the_run_in_play_and_repl
         bob.address, carol.address
     );
     let b = BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from_static(b"v6-overdraw"),
         header: Header {
             parents_hash_list: vec![],
@@ -722,6 +726,7 @@ async fn a_self_sealed_envelope_is_paid_from_its_process_wallet_in_play_and_repl
     let executor = BlockExecutor::new(rm.clone(), 2);
     let term = r#"{% @"x"!(1) %}[# { @"x"!(1) }]"#;
     let b = BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from_static(b"v6-self-sealed"),
         header: Header {
             parents_hash_list: vec![],
@@ -1473,6 +1478,7 @@ async fn the_close_cost_is_recorded_not_charged_and_replay_checks_it() {
     let proposer = party();
     let (rm, pre) = shard(&[(&proposer, 3_000)]).await;
     let block = BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from_static(b"v6-close-cost"),
         header: Header {
             parents_hash_list: vec![],

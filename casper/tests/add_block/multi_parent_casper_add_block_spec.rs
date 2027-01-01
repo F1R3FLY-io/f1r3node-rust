@@ -1756,6 +1756,7 @@ async fn build_block_with_invalid_justification(
     let serialized_block_hash = Bytes::copy_from_slice(&block_hash);
 
     let block_that_points_to_invalid_block = BlockMessage {
+        signatures: Vec::new(),
         block_hash: serialized_block_hash,
         header,
         body,

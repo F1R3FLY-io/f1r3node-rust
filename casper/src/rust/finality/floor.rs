@@ -2530,6 +2530,7 @@ mod frontier_determinism_tests {
             BlockMessage, Body, F1r3flyState, Header,
         };
         BlockMessage {
+            signatures: Vec::new(),
             block_hash: hash.clone(),
             header: Header {
                 parents_hash_list: parents,

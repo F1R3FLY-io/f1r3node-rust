@@ -3,10 +3,12 @@
 use crypto::rust::private_key::PrivateKey;
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::registry;
+use crypto::rust::suite::scheme::SignedMessageKind;
 use models::casper::Signature;
 use models::rust::casper::protocol::casper_message::BlockMessage;
-use models::rust::identifier::{self, ValidatorId};
+use models::rust::identifier::ValidatorId;
 
+use super::shard_signer::ShardSigner;
 use super::util::proto_util;
 
 #[derive(Clone)]
@@ -14,21 +16,57 @@ pub struct ValidatorIdentity {
     pub public_key: PublicKey,
     pub private_key: PrivateKey,
     pub signature_algorithm: String,
+    signer: ShardSigner,
+    private_keys: Vec<PrivateKey>,
+    public_keys: Vec<PublicKey>,
+    identifier: ValidatorId,
 }
 
 impl ValidatorIdentity {
     pub fn new(private_key: &PrivateKey) -> Self {
-        let algorithm = registry::default_algorithm();
-        let public_key = algorithm.to_public(private_key);
+        Self::for_shard(ShardSigner::Single, std::slice::from_ref(private_key))
+            .expect("a shard without a suite takes one private key")
+    }
 
+    pub fn for_shard(signer: ShardSigner, private_keys: &[PrivateKey]) -> Result<Self, String> {
+        let public_keys = signer.to_public(private_keys)?;
+        let identifier = signer.identifier(&public_keys)?.into();
+        let signature_algorithm = match signer.suite() {
+            None => registry::default_algorithm().name(),
+            Some(suite) => suite.name().to_string(),
+        };
+        Ok(Self {
+            public_key: public_keys[0].clone(),
+            private_key: private_keys[0].clone(),
+            signature_algorithm,
+            signer,
+            private_keys: private_keys.to_vec(),
+            public_keys,
+            identifier,
+        })
+    }
+
+    pub fn from_parts(
+        public_key: PublicKey,
+        private_key: PrivateKey,
+        signature_algorithm: &str,
+    ) -> Self {
         Self {
+            identifier: models::rust::identifier::validator_id(&public_key),
+            public_keys: vec![public_key.clone()],
+            private_keys: vec![private_key.clone()],
             public_key,
-            private_key: private_key.clone(),
-            signature_algorithm: algorithm.name(),
+            private_key,
+            signature_algorithm: signature_algorithm.to_string(),
+            signer: ShardSigner::Single,
         }
     }
 
-    pub fn validator_id(&self) -> ValidatorId { identifier::validator_id(&self.public_key) }
+    pub fn signer(&self) -> &ShardSigner { &self.signer }
+
+    pub fn public_keys(&self) -> &[PublicKey] { &self.public_keys }
+
+    pub fn validator_id(&self) -> ValidatorId { self.identifier.clone() }
 
     pub fn signature(&self, data: &[u8]) -> Signature {
         let signature = registry::algorithm(&self.signature_algorithm)
@@ -43,6 +81,23 @@ impl ValidatorIdentity {
         }
     }
 
+    fn sign_hashed(&self, mut block: BlockMessage, block_hash: prost::bytes::Bytes) -> BlockMessage {
+        let wire = self
+            .signer
+            .sign(
+                &self.private_keys,
+                &block.shard_id,
+                SignedMessageKind::Block,
+                block_hash.as_ref(),
+            )
+            .expect("the validator keys sign a block hash");
+        block.sig = wire.sig;
+        block.sig_algorithm = wire.sig_algorithm;
+        block.signatures = wire.signatures;
+        block.block_hash = block_hash;
+        block
+    }
+
     pub fn sign_block(&self, block: &BlockMessage) -> BlockMessage {
         let mut new_block = block.clone();
         new_block.sig_algorithm = self.signature_algorithm.clone();
@@ -52,12 +107,7 @@ impl ValidatorIdentity {
             .sort_by(|a, b| a.validator.cmp(&b.validator));
 
         let block_hash = proto_util::hash_block(&new_block);
-        let sig = self.signature(block_hash.as_ref());
-
-        new_block.sig = sig.sig;
-        new_block.block_hash = block_hash;
-
-        new_block
+        self.sign_hashed(new_block, block_hash)
     }
 
     /// Fast-path variant of `sign_block` that reuses per-deploy Merkle
@@ -79,12 +129,7 @@ impl ValidatorIdentity {
             .sort_by(|a, b| a.validator.cmp(&b.validator));
 
         let block_hash = proto_util::hash_block_with_leaves(&new_block, leaves);
-        let sig = self.signature(block_hash.as_ref());
-
-        new_block.sig = sig.sig;
-        new_block.block_hash = block_hash;
-
-        new_block
+        self.sign_hashed(new_block, block_hash)
     }
 
     pub fn from_private_key_with_logging(priv_key: Option<&str>) -> Option<Self> {
@@ -128,6 +173,7 @@ mod golden_vectors {
 
     fn unsigned_block() -> BlockMessage {
         BlockMessage {
+            signatures: Vec::new(),
             block_hash: Bytes::new(),
             header: Header {
                 parents_hash_list: vec![Bytes::from(vec![0x11; 32])],
@@ -189,6 +235,103 @@ mod golden_vectors {
         assert_eq!(hex::encode(&block.sig), BLOCK_SIGNATURE);
         assert!(Validate::block_signature(&block));
         assert!(Validate::block_hash_and_signature(&block).is_ok());
+    }
+
+    #[test]
+    fn a_signed_block_is_accepted_through_the_shard_signer() {
+        let identity = identity();
+        let block = identity.sign_block(&unsigned_block());
+        assert!(block.signatures.is_empty());
+        assert_eq!(
+            Validate::block_signature_of_keys(identity.signer(), identity.public_keys(), &block),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn each_suite_signs_a_block_that_its_key_set_verifies() {
+        use crypto::rust::suite::backend::DEFAULT_BACKEND;
+        use crypto::rust::suite::context::SuiteCrypto;
+        use crypto::rust::suite::registry::suites;
+        use models::casper::BlockMessageProto;
+        use prost::Message;
+
+        for suite in suites() {
+            let name = suite.id.name();
+            let crypto = SuiteCrypto::new(suite.id, DEFAULT_BACKEND).unwrap();
+            let keys = crypto.generate().unwrap();
+            let signer = ShardSigner::Suite(crypto.clone());
+            let identity = ValidatorIdentity::for_shard(signer.clone(), &keys.secret).unwrap();
+            assert_eq!(identity.public_keys(), keys.public.as_slice(), "{name}");
+            assert_eq!(identity.signature_algorithm, name);
+
+            let block = identity.sign_block(&unsigned_block());
+            assert_eq!(block.sig_algorithm, name);
+            assert!(block.sig.is_empty(), "{name}");
+            assert_eq!(block.signatures.len(), suite.signatures.len(), "{name}");
+            assert_eq!(block.sender.len(), crypto.digest_len(), "{name}");
+            assert_eq!(
+                block.sender.as_ref() as &[u8],
+                crypto.key_identifier(&keys.public).unwrap().as_slice(),
+                "{name}"
+            );
+            assert_eq!(block.block_hash, proto_util::hash_block(&block), "{name}");
+            assert_eq!(
+                Validate::block_signature_of_keys(&signer, &keys.public, &block),
+                Ok(()),
+                "{name}"
+            );
+            assert!(!Validate::block_signature(&block), "{name}");
+
+            let bytes = block.to_proto().encode_to_vec();
+            let read =
+                BlockMessage::from_proto(BlockMessageProto::decode(bytes.as_slice()).unwrap())
+                    .unwrap();
+            assert_eq!(read, block, "{name}");
+            assert_eq!(
+                Validate::block_signature_of_keys(&signer, &keys.public, &read),
+                Ok(()),
+                "{name}"
+            );
+
+            let fast = identity.sign_block_with_leaves(&unsigned_block(), &[]);
+            assert_eq!(fast.block_hash, block.block_hash, "{name}");
+            assert_eq!(
+                Validate::block_signature_of_keys(&signer, &keys.public, &fast),
+                Ok(()),
+                "{name}"
+            );
+
+            let other = crypto.generate().unwrap();
+            assert!(
+                Validate::block_signature_of_keys(&signer, &other.public, &block).is_err(),
+                "{name}"
+            );
+            let mut moved = block.clone();
+            moved.shard_id = "other".to_string();
+            assert!(
+                Validate::block_signature_of_keys(&signer, &keys.public, &moved).is_err(),
+                "{name}"
+            );
+            let mut changed = block.clone();
+            changed.block_hash = Bytes::from(vec![0x99; block.block_hash.len()]);
+            assert!(
+                Validate::block_signature_of_keys(&signer, &keys.public, &changed).is_err(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_set_of_the_wrong_size_gives_no_identity() {
+        use crypto::rust::suite::backend::DEFAULT_BACKEND;
+        use crypto::rust::suite::ids::SuiteId;
+
+        let signer = ShardSigner::new(Some(SuiteId::Hybrid1), DEFAULT_BACKEND).unwrap();
+        let key = PrivateKey::from_bytes(&hex::decode(SECRET_KEY).unwrap());
+        assert!(ValidatorIdentity::for_shard(signer, &[key.clone()]).is_err());
+        assert!(ValidatorIdentity::for_shard(ShardSigner::Single, &[key.clone(), key]).is_err());
+        assert!(ValidatorIdentity::for_shard(ShardSigner::Single, &[]).is_err());
     }
 
     #[test]
