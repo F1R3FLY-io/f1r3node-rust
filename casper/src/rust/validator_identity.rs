@@ -323,6 +323,57 @@ mod golden_vectors {
     }
 
     #[test]
+    fn a_received_block_is_checked_against_the_key_set_table() {
+        use crypto::rust::suite::backend::DEFAULT_BACKEND;
+        use crypto::rust::suite::context::SuiteCrypto;
+        use crypto::rust::suite::registry::suites;
+
+        use crate::rust::block_status::InvalidBlock;
+        use crate::rust::key_set_table::KeySetTable;
+        use crate::rust::validate::SenderKeys;
+
+        for suite in suites() {
+            let name = suite.id.name();
+            let crypto = SuiteCrypto::new(suite.id, DEFAULT_BACKEND).unwrap();
+            let keys = crypto.generate().unwrap();
+            let signer = ShardSigner::Suite(crypto.clone());
+            let identity = ValidatorIdentity::for_shard(signer.clone(), &keys.secret).unwrap();
+            let block = identity.sign_block(&unsigned_block());
+            let table = KeySetTable::new(signer);
+
+            assert_eq!(
+                Validate::block_hash_and_signature_of_table(&table, &block),
+                Ok(SenderKeys::Unknown),
+                "{name}"
+            );
+            table.add(&keys.public).unwrap();
+            assert_eq!(
+                Validate::block_hash_and_signature_of_table(&table, &block),
+                Ok(SenderKeys::Verified),
+                "{name}"
+            );
+
+            let mut changed = block.clone();
+            let mut bytes = changed.signatures[0].sig.to_vec();
+            bytes[0] ^= 1;
+            changed.signatures[0].sig = bytes.into();
+            assert_eq!(
+                Validate::block_hash_and_signature_of_table(&table, &changed),
+                Err(InvalidBlock::InvalidSignature),
+                "{name}"
+            );
+
+            let mut rehashed = block.clone();
+            rehashed.seq_num += 1;
+            assert_eq!(
+                Validate::block_hash_and_signature_of_table(&table, &rehashed),
+                Err(InvalidBlock::InvalidBlockHash),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn a_key_set_of_the_wrong_size_gives_no_identity() {
         use crypto::rust::suite::backend::DEFAULT_BACKEND;
         use crypto::rust::suite::ids::SuiteId;

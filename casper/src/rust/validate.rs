@@ -59,6 +59,7 @@ use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::errors::CasperError;
+use crate::rust::key_set_table::KeySetTable;
 use crate::rust::shard_signer::ShardSigner;
 use crate::rust::metrics_constants::{
     CASPER_METRICS_SOURCE, REPEAT_DEPLOY_ANCESTOR_BODY_READS_METRIC,
@@ -95,6 +96,12 @@ const DRIFT: i64 = 15000; // 15 seconds
 /// force every caller to either rename its import or use the full path).
 /// 78 call sites gain no readability from the rename. The unit struct
 /// stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SenderKeys {
+    Verified,
+    Unknown,
+}
+
 pub struct Validate;
 
 impl Validate {
@@ -263,6 +270,21 @@ impl Validate {
             return Err(InvalidBlock::InvalidSignature);
         }
         Ok(())
+    }
+
+    pub fn block_hash_and_signature_of_table(
+        table: &KeySetTable,
+        b: &BlockMessage,
+    ) -> Result<SenderKeys, InvalidBlock> {
+        if b.block_hash != proto_util::hash_block(b) {
+            return Err(InvalidBlock::InvalidBlockHash);
+        }
+        let Some(keys) = table.keys(&b.sender) else {
+            return Ok(SenderKeys::Unknown);
+        };
+        Self::block_signature_of_keys(table.signer(), &keys, b)
+            .map(|_| SenderKeys::Verified)
+            .map_err(|_| InvalidBlock::InvalidSignature)
     }
 
     pub fn historical_block(b: &BlockMessage) -> bool {
