@@ -674,8 +674,7 @@ impl RuntimeManager {
         tokio::task::spawn_blocking(move || {
             let CapturedReport { report, permit } = captured;
             let started = std::time::Instant::now();
-            let encoded = crate::rust::reporting_casper::encode_captured_report(&report);
-            drop(report);
+            let encoded = crate::rust::reporting_casper::encode_captured_report(report);
             metrics::histogram!("block_report.capture_encode_seconds", "source" => "casper")
                 .record(started.elapsed().as_secs_f64());
             buffer.insert(block_hash, encoded);

@@ -7,7 +7,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use casper::rust::reporting_casper::{CapturedReport, ReportCaptureBuffer};
+use casper::rust::reporting_casper::{self, CapturedReport, ReportCaptureBuffer};
 use casper::rust::util::{construct_deploy, proto_util};
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use rholang::rust::interpreter::system_processes::BlockData;
@@ -38,12 +38,14 @@ pub fn init_logger() { shared::rust::tracing_init::init_for_tests(); }
 struct CountingAllocator;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() {
-            LIVE.fetch_add(layout.size(), Ordering::Relaxed);
+            let live = LIVE.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+            PEAK.fetch_max(live, Ordering::Relaxed);
         }
         ptr
     }
@@ -57,7 +59,9 @@ unsafe impl GlobalAlloc for CountingAllocator {
         let new = unsafe { System.realloc(ptr, layout, new_size) };
         if !new.is_null() {
             if new_size >= layout.size() {
-                LIVE.fetch_add(new_size - layout.size(), Ordering::Relaxed);
+                let grown = new_size - layout.size();
+                let live = LIVE.fetch_add(grown, Ordering::Relaxed) + grown;
+                PEAK.fetch_max(live, Ordering::Relaxed);
             } else {
                 LIVE.fetch_sub(layout.size() - new_size, Ordering::Relaxed);
             }
@@ -158,6 +162,22 @@ async fn a_captured_trace_holds_a_bounded_multiple_of_its_charged_bytes() {
         assert!(
             freed <= charged * MAX_HEAP_PER_CHARGED_BYTE,
             "{transfers} transfers: the trace held {freed} heap bytes for {charged} charged bytes"
+        );
+
+        // Encoding moves the events into the protobuf. A copy would need as
+        // much heap again as the trace while it encodes.
+        let report = capture(&node, &block).await.report;
+        let live = LIVE.load(Ordering::SeqCst);
+        PEAK.store(live, Ordering::SeqCst);
+        let encoded = reporting_casper::encode_captured_report(report);
+        let extra = PEAK.load(Ordering::SeqCst).saturating_sub(live);
+        println!(
+            "{transfers} transfers: encoding needed {extra} bytes above the trace, encoded {} bytes",
+            encoded.len()
+        );
+        assert!(
+            extra <= freed / 4,
+            "{transfers} transfers: encoding needed {extra} bytes above a trace of {freed} bytes"
         );
     }
 }

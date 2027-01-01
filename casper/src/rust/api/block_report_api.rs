@@ -255,10 +255,13 @@ impl BlockReportAPI {
             .await
             .map_err(|e| BlockReportError::BlockInfoError(e.to_string()))?;
 
-        let deploys = self.create_deploy_report(&report_result.deploy_report_result);
-
-        let sys_deploys =
-            self.create_system_deploy_report(&report_result.system_deploy_report_result);
+        // Move the events into the protobuf; a copy would hold the report
+        // twice (#1536).
+        let deploys =
+            reporting_casper::deploy_reports_into_proto(report_result.deploy_report_result);
+        let sys_deploys = reporting_casper::system_deploy_reports_into_proto(
+            report_result.system_deploy_report_result,
+        );
 
         let post_state_hash_bytes: Bytes = report_result.post_state_hash.into();
         Ok(BlockEventInfo {

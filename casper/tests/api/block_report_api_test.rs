@@ -699,7 +699,7 @@ async fn a_pruning_node_rejects_replay_below_the_floor_and_allows_it_at_the_floo
 }
 
 fn captured(block: &BlockMessage) -> Vec<u8> {
-    casper::rust::reporting_casper::encode_captured_report(&ReplayResult {
+    casper::rust::reporting_casper::encode_captured_report(ReplayResult {
         deploy_report_result: vec![],
         system_deploy_report_result: vec![],
         post_state_hash: block.body.state.post_state_hash.to_vec(),

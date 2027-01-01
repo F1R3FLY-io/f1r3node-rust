@@ -272,12 +272,60 @@ pub fn system_deploy_reports_to_proto(
         .collect()
 }
 
-pub fn encode_captured_report(report: &ReplayResult) -> Vec<u8> {
+fn batches_into_proto(
+    transformer: &ReportingProtoTransformer,
+    batches: DeployReportEvents,
+) -> Vec<SingleReport> {
+    batches
+        .into_iter()
+        .map(|batch| SingleReport {
+            phase: to_proto_phase(batch.phase),
+            events: batch
+                .events
+                .into_iter()
+                .map(|event| transformer.into_proto(event))
+                .collect(),
+        })
+        .collect()
+}
+
+/// Like [`deploy_reports_to_proto`], but moves the events into the protobuf
+/// instead of copying them, so the report is not held twice.
+pub fn deploy_reports_into_proto(result: Vec<DeployReportResult>) -> Vec<DeployInfoWithEventData> {
+    let transformer = ReportingProtoTransformer::new();
+    result
+        .into_iter()
+        .map(|p| DeployInfoWithEventData {
+            deploy_info: Some(p.processed_deploy.to_deploy_info()).into(),
+            report: batches_into_proto(&transformer, p.events),
+        })
+        .collect()
+}
+
+/// Like [`system_deploy_reports_to_proto`], but moves the events into the
+/// protobuf instead of copying them.
+pub fn system_deploy_reports_into_proto(
+    result: Vec<SystemDeployReportResult>,
+) -> Vec<SystemDeployInfoWithEventData> {
+    let transformer = ReportingProtoTransformer::new();
+    result
+        .into_iter()
+        .map(|sd| SystemDeployInfoWithEventData {
+            system_deploy: Some(SystemDeployData::to_proto(sd.processed_system_deploy)).into(),
+            report: batches_into_proto(&transformer, sd.events),
+        })
+        .collect()
+}
+
+/// Encodes a report as `BlockEventInfo`. It takes the report by value and
+/// moves its events into the protobuf, because a copy would double the
+/// memory of a large report while it is encoded (#1536).
+pub fn encode_captured_report(report: ReplayResult) -> Vec<u8> {
     let info = BlockEventInfo {
         block_info: None.into(),
-        deploys: deploy_reports_to_proto(&report.deploy_report_result),
-        system_deploys: system_deploy_reports_to_proto(&report.system_deploy_report_result),
-        post_state_hash: report.post_state_hash.clone().into(),
+        deploys: deploy_reports_into_proto(report.deploy_report_result),
+        system_deploys: system_deploy_reports_into_proto(report.system_deploy_report_result),
+        post_state_hash: report.post_state_hash.into(),
     };
     prost::Message::encode_to_vec(&info)
 }

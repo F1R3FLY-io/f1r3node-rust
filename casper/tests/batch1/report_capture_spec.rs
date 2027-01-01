@@ -73,7 +73,7 @@ async fn replay_for_report(
 }
 
 fn assert_encoding_round_trip(report: &ReplayResult) {
-    let encoded = reporting_casper::encode_captured_report(report);
+    let encoded = reporting_casper::encode_captured_report(report.clone());
     let decoded = <models::casper::BlockEventInfo as prost::Message>::decode(encoded.as_slice())
         .expect("captured report decodes");
     assert_eq!(
