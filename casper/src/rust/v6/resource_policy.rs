@@ -5,6 +5,19 @@ use serde::{Deserialize, Serialize};
 
 use super::validity::Limits;
 
+pub fn configured_policy(
+    protocol_version: i64,
+    suite_name: Option<&str>,
+) -> Result<Option<ShardResourcePolicy>, String> {
+    let suite = configured_suite(protocol_version, suite_name)?;
+    Ok(
+        uses_resource_policy(protocol_version).then(|| ShardResourcePolicy {
+            suite,
+            ..Default::default()
+        }),
+    )
+}
+
 pub const DEFAULT_BLOCK_RECORDS: usize = 64;
 pub const DEFAULT_BLOCK_RECORD_BYTES: usize = 8 * 1024 * 1024;
 pub const DEFAULT_MAX_ENVELOPES: usize = 256;
@@ -394,6 +407,45 @@ mod tests {
         })
         .unwrap();
         assert!(written.contains(r#""suite":"hybrid-1""#), "{written}");
+    }
+
+    #[test]
+    fn the_master_and_the_validator_get_the_same_policy_from_one_configuration() {
+        let cases = [
+            (1, None, None),
+            (PROTOCOL_V6, None, Some(ShardResourcePolicy::default())),
+            (
+                PROTOCOL_V8,
+                Some("classical-1"),
+                Some(ShardResourcePolicy {
+                    suite: Some(SuiteId::Classical1),
+                    ..Default::default()
+                }),
+            ),
+            (
+                PROTOCOL_V8,
+                Some("hybrid-1"),
+                Some(ShardResourcePolicy {
+                    suite: Some(SuiteId::Hybrid1),
+                    ..Default::default()
+                }),
+            ),
+        ];
+        for (version, name, expected) in cases {
+            let validator = configured_policy(version, name);
+            let suite = configured_suite(version, name).unwrap();
+            let master = configured_policy(version, suite.map(|suite| suite.name()));
+            assert_eq!(validator, Ok(expected), "protocol {version}");
+            assert_eq!(master, validator, "protocol {version}");
+        }
+        assert_eq!(
+            configured_policy(PROTOCOL_V8, None),
+            Err("protocol-version 8 needs a suite".to_string())
+        );
+        assert_eq!(
+            configured_policy(PROTOCOL_V6, Some("pq-1")),
+            Err("suite pq-1 needs protocol-version 8, not 6".to_string())
+        );
     }
 
     #[test]
