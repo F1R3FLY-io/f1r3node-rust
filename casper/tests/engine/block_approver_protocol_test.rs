@@ -90,6 +90,7 @@ impl TestContext {
             // protocol with matching values on both sides.
             Vec::new(),
             None,
+            None,
             node.tle.clone(),
             Arc::new(node.rp_conf.clone()),
         )?;
@@ -224,6 +225,7 @@ async fn block_approver_protocol_should_successfully_validate_correct_candidate(
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        None,
     )
     .await;
 
@@ -265,6 +267,7 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_bonds() 
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        None,
     )
     .await;
 
@@ -306,6 +309,7 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_vaults()
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        None,
     )
     .await;
 
@@ -351,6 +355,7 @@ async fn block_approver_protocol_should_reject_candidate_with_incorrect_blessed_
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        None,
     )
     .await;
 
@@ -389,6 +394,7 @@ async fn block_approver_protocol_should_reject_candidate_with_a_different_phlo_c
         ctx.protocol.native_token_decimals,
         &ctx.protocol.fs_bundle,
         ctx.protocol.consensus_fs_snapshot_cadence,
+        None,
     )
     .await;
 
@@ -468,6 +474,7 @@ async fn block_approver_protocol_rejects_candidate_when_local_fs_bundle_mismatch
         ctx.protocol.native_token_decimals,
         &local_bundle,
         None,
+        None,
     )
     .await;
 
@@ -492,4 +499,236 @@ async fn block_approver_protocol_rejects_candidate_when_local_fs_bundle_mismatch
              `&[]` posture"
         ),
     }
+}
+
+fn fixed_public_key(seed: u8) -> PublicKey {
+    use crypto::rust::private_key::PrivateKey;
+    use crypto::rust::signatures::secp256k1::Secp256k1;
+    use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+
+    Secp256k1.to_public(&PrivateKey::from_bytes(&[seed; 32]))
+}
+
+fn fixed_genesis() -> casper::rust::genesis::genesis::Genesis {
+    use casper::rust::genesis::contracts::validator::Validator;
+    use casper::rust::genesis::contracts::vault::Vault;
+    use rholang::rust::interpreter::util::vault_address::VaultAddress;
+
+    let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    genesis.proof_of_stake.validators = (1..=3)
+        .map(|seed| Validator {
+            pk: fixed_public_key(seed),
+            stake: (1000 * seed as u64).into(),
+        })
+        .collect();
+    genesis.vaults = (4..=6)
+        .map(|seed| Vault {
+            vault_address: VaultAddress::from_public_key(&fixed_public_key(seed)).unwrap(),
+            initial_balance: (9_000_000 * seed as u64).into(),
+        })
+        .collect();
+    genesis
+}
+
+fn deploy_bytes(
+    deploys: &[crypto::rust::signatures::signed::Signed<
+        models::rust::casper::protocol::casper_message::DeployData,
+    >],
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for deploy in deploys {
+        bytes.extend_from_slice(&(deploy.data.term.len() as u64).to_be_bytes());
+        bytes.extend_from_slice(deploy.data.term.as_bytes());
+        bytes.extend_from_slice(&deploy.data.time_stamp.to_be_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn the_expected_deploys_without_a_policy_keep_their_bytes() {
+    use casper::rust::genesis::genesis::Genesis;
+    use crypto::rust::hash::blake2b256::Blake2b256;
+
+    let genesis = fixed_genesis();
+    let deploys = Genesis::default_blessed_terms(
+        &genesis.proof_of_stake,
+        &genesis.vaults,
+        (i64::MAX as u64).into(),
+        SHARD_ID,
+        &genesis.native_token_name,
+        &genesis.native_token_symbol,
+        genesis.native_token_decimals,
+        &[],
+        None,
+    );
+    assert_eq!(deploys.len(), 14);
+    assert_eq!(
+        hex::encode(Blake2b256::hash(deploy_bytes(&deploys))),
+        "deddc2596d6721f589bef1bcf4c894ffe3cd0aae15ab6f127b24e23f165456b7"
+    );
+}
+
+async fn candidate_with_policy(
+    name: &str,
+    version: i64,
+    policy: Option<casper::rust::v6::resource_policy::ShardResourcePolicy>,
+) -> (
+    casper::rust::util::rholang::runtime_manager::RuntimeManager,
+    casper::rust::genesis::genesis::Genesis,
+    ApprovedBlockCandidate,
+) {
+    use casper::rust::genesis::genesis::Genesis;
+
+    let runtime_manager = crate::util::rholang::resources::mk_runtime_manager(
+        name,
+        Some(Genesis::default_mergeable_tags_arc()),
+    )
+    .await;
+    let (_, _, mut genesis) = GenesisBuilder::build_genesis_parameters_with_defaults(None, None);
+    genesis.version = version;
+    genesis.proof_of_stake.maximum_bond = TokenAmount::max();
+    let block =
+        Genesis::create_genesis_block_with_policy(&runtime_manager, &genesis, policy.as_ref())
+            .await
+            .expect("the genesis block builds");
+    let candidate = ApprovedBlockCandidate {
+        block,
+        required_sigs: 0,
+    };
+    (runtime_manager, genesis, candidate)
+}
+
+async fn validate_with_policy(
+    runtime_manager: &casper::rust::util::rholang::runtime_manager::RuntimeManager,
+    genesis: &casper::rust::genesis::genesis::Genesis,
+    candidate: &ApprovedBlockCandidate,
+    policy: Option<casper::rust::v6::resource_policy::ShardResourcePolicy>,
+) -> Result<(), String> {
+    let bonds = genesis
+        .proof_of_stake
+        .validators
+        .iter()
+        .map(|v| (models::rust::identifier::validator_id(&v.pk), v.stake.clone()))
+        .collect();
+    BlockApproverProtocol::<TransportLayerTestImpl>::validate_candidate(
+        runtime_manager,
+        candidate,
+        0,
+        genesis.timestamp,
+        &genesis.vaults,
+        &bonds,
+        genesis.proof_of_stake.minimum_bond.clone(),
+        genesis.proof_of_stake.maximum_bond.clone(),
+        genesis.proof_of_stake.epoch_length,
+        genesis.proof_of_stake.quarantine_length,
+        genesis.proof_of_stake.number_of_active_validators,
+        genesis.proof_of_stake.fault_tolerance_threshold_ppm,
+        genesis.proof_of_stake.max_parent_depth,
+        genesis.proof_of_stake.deploy_lifespan,
+        genesis.proof_of_stake.min_phlo_price.clone(),
+        genesis.proof_of_stake.max_phlo_limit,
+        SHARD_ID,
+        &genesis.proof_of_stake.pos_multi_sig_public_keys,
+        genesis.proof_of_stake.pos_multi_sig_quorum,
+        &genesis.native_token_name,
+        &genesis.native_token_symbol,
+        genesis.native_token_decimals,
+        &[],
+        None,
+        policy.as_ref(),
+    )
+    .await
+}
+
+fn assert_refused_for_deploys(result: Result<(), String>) {
+    let message = result.expect_err("the candidate must be refused");
+    assert!(
+        message.starts_with("Mismatch between number of candidate deploys")
+            || message.starts_with("Genesis candidate deploys do not match"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_candidate_with_a_policy_is_accepted_only_with_the_same_policy() {
+    use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V6};
+
+    let policy = ShardResourcePolicy::default();
+    let other = ShardResourcePolicy {
+        max_envelopes: policy.max_envelopes + 1,
+        ..policy
+    };
+    let (runtime_manager, genesis, candidate) =
+        candidate_with_policy("approver-policy", PROTOCOL_V6, Some(policy)).await;
+
+    assert_eq!(
+        validate_with_policy(&runtime_manager, &genesis, &candidate, Some(policy)).await,
+        Ok(())
+    );
+    assert_refused_for_deploys(
+        validate_with_policy(&runtime_manager, &genesis, &candidate, Some(other)).await,
+    );
+    assert_refused_for_deploys(
+        validate_with_policy(&runtime_manager, &genesis, &candidate, None).await,
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_candidate_with_a_suite_is_accepted_only_with_the_same_suite() {
+    use casper::rust::v6::resource_policy::{ShardResourcePolicy, PROTOCOL_V8};
+    use crypto::rust::suite::ids::SuiteId;
+
+    let policy = ShardResourcePolicy {
+        suite: Some(SuiteId::Classical1),
+        ..Default::default()
+    };
+    let other_suite = ShardResourcePolicy {
+        suite: Some(SuiteId::Hybrid1),
+        ..policy
+    };
+    let no_suite = ShardResourcePolicy {
+        suite: None,
+        ..policy
+    };
+    let (runtime_manager, genesis, candidate) =
+        candidate_with_policy("approver-suite", PROTOCOL_V8, Some(policy)).await;
+
+    assert_eq!(
+        validate_with_policy(&runtime_manager, &genesis, &candidate, Some(policy)).await,
+        Ok(())
+    );
+    assert_refused_for_deploys(
+        validate_with_policy(&runtime_manager, &genesis, &candidate, Some(other_suite)).await,
+    );
+    assert_refused_for_deploys(
+        validate_with_policy(&runtime_manager, &genesis, &candidate, Some(no_suite)).await,
+    );
+    assert_refused_for_deploys(
+        validate_with_policy(&runtime_manager, &genesis, &candidate, None).await,
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_candidate_without_a_policy_is_refused_with_a_policy() {
+    use casper::rust::v6::resource_policy::ShardResourcePolicy;
+
+    let (runtime_manager, genesis, candidate) =
+        candidate_with_policy("approver-no-policy", 1, None).await;
+
+    assert_eq!(
+        validate_with_policy(&runtime_manager, &genesis, &candidate, None).await,
+        Ok(())
+    );
+    assert_refused_for_deploys(
+        validate_with_policy(
+            &runtime_manager,
+            &genesis,
+            &candidate,
+            Some(ShardResourcePolicy::default()),
+        )
+        .await,
+    );
 }

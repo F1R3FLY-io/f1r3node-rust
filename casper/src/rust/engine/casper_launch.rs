@@ -440,6 +440,19 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             VaultParser::parse_from_path_str(&self.conf.genesis_block_data.wallets_file)
                 .map_err(|e| CasperError::RuntimeError(format!("Failed to parse vaults: {}", e)))?;
 
+        let suite = crate::rust::v6::resource_policy::configured_suite(
+            self.conf.genesis_block_data.protocol_version,
+            self.conf.genesis_block_data.suite.as_deref(),
+        )
+        .map_err(CasperError::RuntimeError)?;
+        let resource_policy = crate::rust::v6::resource_policy::uses_resource_policy(
+            self.conf.genesis_block_data.protocol_version,
+        )
+        .then(|| crate::rust::v6::resource_policy::ShardResourcePolicy {
+            suite,
+            ..Default::default()
+        });
+
         let bap = BlockApproverProtocol::new(
             validator_id.clone(),
             timestamp,
@@ -478,6 +491,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             // lockstep — a divergence trips the deploy-list length
             // check at validate_candidate.
             None,
+            resource_policy,
             self.transport_layer.clone(),
             Arc::new(self.rp_conf_ask.clone()),
         )?;
