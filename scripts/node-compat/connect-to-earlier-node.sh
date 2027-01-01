@@ -13,7 +13,8 @@ TIMEOUT=600
 PORT_BASE=41400
 CONF="$ROOT/run-local/conf/standalone.conf"
 GENESIS="$ROOT/run-local/genesis/standalone"
-RUNNING_TEXT="Making a transition to Running state"
+
+source "$ROOT/scripts/node-compat/lib.sh"
 
 usage() {
     cat <<'TEXT'
@@ -59,11 +60,6 @@ or setup error. After a failure the work directory stays.
 TEXT
 }
 
-die() {
-    echo "error: $1" >&2
-    exit 2
-}
-
 while (($# > 0)); do
     case "$1" in
         --earlier-ref) EARLIER_REF=${2:?}; shift ;;
@@ -81,9 +77,7 @@ while (($# > 0)); do
     shift
 done
 
-for tool in curl jq git tar; do
-    command -v "$tool" > /dev/null || die "$tool is not installed"
-done
+require_tools curl jq git tar
 [[ "$TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die "--timeout must be a positive integer"
 [[ "$PORT_BASE" =~ ^[1-9][0-9]*$ ]] || die "--port-base must be a positive integer"
 [[ -f "$CONF" ]] || die "configuration not found: $CONF"
@@ -97,38 +91,7 @@ fi
 NETWORK_ID=$(sed -n 's/^ *network-id = "\(.*\)"$/\1/p' "$CONF" | head -n 1)
 [[ -n "$NETWORK_ID" ]] || die "no network-id in $CONF"
 
-if [[ -z "$WORK" ]]; then
-    WORK=$(mktemp -d "${TMPDIR:-/tmp}/node-compat.XXXXXX")
-else
-    mkdir -p "$WORK"
-    WORK=$(cd "$WORK" && pwd)
-fi
-
-PIDS=()
-FAILED=0
-
-stop_nodes() {
-    local pid
-    for pid in "${PIDS[@]:-}"; do
-        [[ -n "$pid" ]] || continue
-        kill "$pid" 2> /dev/null || true
-    done
-    for pid in "${PIDS[@]:-}"; do
-        [[ -n "$pid" ]] || continue
-        wait "$pid" 2> /dev/null || true
-    done
-    PIDS=()
-}
-
-finish() {
-    local status=$?
-    stop_nodes
-    if ((status == 0 && FAILED == 0 && KEEP == 0)); then
-        rm -rf "$WORK"
-    else
-        echo "Work directory: $WORK"
-    fi
-}
+make_work
 trap finish EXIT
 
 if [[ -z "$NODE_NEW" ]]; then
@@ -155,84 +118,6 @@ fi
 echo "New program:     $NODE_NEW"
 echo "Earlier program: $NODE_EARLIER"
 
-pass() { echo "PASS  $1"; }
-
-fail() {
-    echo "FAIL  $1"
-    FAILED=1
-}
-
-show_logs() {
-    local dir=$1 name
-    for name in bootstrap joiner; do
-        [[ -f "$dir/$name.log" ]] || continue
-        echo "--- last lines of $dir/$name.log"
-        tail -n 40 "$dir/$name.log"
-    done
-}
-
-status_of() {
-    curl -fsS --max-time 5 "http://127.0.0.1:$1/api/status" 2> /dev/null
-}
-
-wait_until() {
-    local deadline=$((SECONDS + TIMEOUT))
-    until "$@"; do
-        ((SECONDS < deadline)) || return 1
-        sleep 2
-    done
-}
-
-alive() {
-    kill -0 "$1" 2> /dev/null
-}
-
-has_status() {
-    alive "$2" || return 0
-    status_of "$1" > /dev/null
-}
-
-lists_peer() {
-    local port=$1 peer_id=$2
-    status_of "$port" | jq -e --arg id "$peer_id" \
-        '.peers >= 1 and ([.peerList[] | select(.nodeId == $id and .isConnected)] | length >= 1)' > /dev/null
-}
-
-log_has() {
-    grep -qF "$2" "$1"
-}
-
-finalized_number() {
-    curl -fsS --max-time 5 "http://127.0.0.1:$1/api/last-finalized-block" 2> /dev/null \
-        | jq -er '.blockInfo.blockNumber'
-}
-
-finalized_hash() {
-    curl -fsS --max-time 5 "http://127.0.0.1:$1/api/last-finalized-block" 2> /dev/null \
-        | jq -er '.blockInfo.blockHash'
-}
-
-has_finalized() {
-    finalized_number "$1" > /dev/null
-}
-
-finalized_after() {
-    local number
-    number=$(finalized_number "$1") && ((number > $2))
-}
-
-has_block_at() {
-    curl -fsS --max-time 5 "http://127.0.0.1:$1/api/blocks/$2/$2" 2> /dev/null \
-        | jq -e --arg hash "$3" '[.[] | select(.blockInfo.blockHash == $hash)] | length >= 1' > /dev/null
-}
-
-node_id_of() {
-    local address
-    address=$(status_of "$1" | jq -er '.address') || return 1
-    address=${address#rnode://}
-    echo "${address%%@*}"
-}
-
 write_conf() {
     local kind=$1 data=$2 out=$3 is_new=$4
     sed "s#run-local/data/standalone#$data#g" "$CONF" > "$out"
@@ -247,28 +132,9 @@ write_conf() {
     fi
 }
 
-start_node() {
-    local program=$1 dir=$2 kind=$3 first_port=$4
-    shift 4
-    mkdir -p "$dir/$kind/genesis"
-    cp "$GENESIS/bonds.txt" "$GENESIS/wallets.txt" "$dir/$kind/genesis/"
-    (
-        cd "$dir"
-        exec "$program" --log-sink=stdout run \
-            --config-file="$dir/$kind.conf" \
-            --host=127.0.0.1 \
-            --network-id="$NETWORK_ID" \
-            --no-upnp \
-            --allow-private-addresses \
-            --protocol-port="$first_port" \
-            --api-port-grpc-external="$((first_port + 1))" \
-            --api-port-grpc-internal="$((first_port + 2))" \
-            --api-port-http="$((first_port + 3))" \
-            --discovery-port="$((first_port + 4))" \
-            --api-port-admin-http="$((first_port + 5))" \
-            "$@" > "$dir/$kind.log" 2>&1
-    ) &
-    PIDS+=("$!")
+prepare_node() {
+    mkdir -p "$1/$2/genesis"
+    cp "$GENESIS/bonds.txt" "$GENESIS/wallets.txt" "$1/$2/genesis/"
 }
 
 run_direction() {
@@ -288,22 +154,24 @@ run_direction() {
     write_conf bootstrap "$dir/bootstrap" "$dir/bootstrap.conf" "$bootstrap_is_new"
     write_conf joiner "$dir/joiner" "$dir/joiner.conf" "$joiner_is_new"
 
+    prepare_node "$dir" bootstrap
     start_node "$bootstrap_program" "$dir" bootstrap "$bootstrap_port" -s --validator-private-key="$KEY"
-    bootstrap_pid=${PIDS[${#PIDS[@]} - 1]}
+    bootstrap_pid=$(last_pid)
     if ! wait_until has_status "$bootstrap_http" "$bootstrap_pid" || ! alive "$bootstrap_pid"; then
         fail "$name: the bootstrap node did not start"
-        show_logs "$dir"
+        show_logs "$dir" bootstrap joiner
         stop_nodes
         return
     fi
-    bootstrap_address=$(status_of "$bootstrap_http" | jq -er '.address')
+    bootstrap_address=$(address_of "$bootstrap_http")
     bootstrap_id=$(node_id_of "$bootstrap_http")
 
+    prepare_node "$dir" joiner
     start_node "$joiner_program" "$dir" joiner "$joiner_port" --bootstrap="$bootstrap_address" --heartbeat-disabled
-    joiner_pid=${PIDS[${#PIDS[@]} - 1]}
+    joiner_pid=$(last_pid)
     if ! wait_until has_status "$joiner_http" "$joiner_pid" || ! alive "$joiner_pid"; then
         fail "$name: the joining node did not start"
-        show_logs "$dir"
+        show_logs "$dir" bootstrap joiner
         stop_nodes
         return
     fi
@@ -313,16 +181,16 @@ run_direction() {
         pass "$name: check 1, each node lists the other node as a connected peer"
     else
         fail "$name: check 1, each node lists the other node as a connected peer"
-        show_logs "$dir"
+        show_logs "$dir" bootstrap joiner
         stop_nodes
         return
     fi
 
-    if wait_until log_has "$dir/joiner.log" "$RUNNING_TEXT"; then
+    if wait_until is_running "$dir/joiner.log"; then
         pass "$name: check 2, the joining node is in the Running state"
     else
         fail "$name: check 2, the joining node is in the Running state"
-        show_logs "$dir"
+        show_logs "$dir" bootstrap joiner
         stop_nodes
         return
     fi
@@ -337,13 +205,13 @@ run_direction() {
             pass "$name: check 3, block $block_number ($block_hash) is in the two nodes"
         else
             fail "$name: check 3, a later block of the bootstrap node is in the joining node"
-            show_logs "$dir"
+            show_logs "$dir" bootstrap joiner
         fi
     fi
 
     if ! alive "$bootstrap_pid" || ! alive "$joiner_pid"; then
         fail "$name: a node stopped during the checks"
-        show_logs "$dir"
+        show_logs "$dir" bootstrap joiner
     fi
     stop_nodes
 }
