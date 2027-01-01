@@ -3,11 +3,15 @@ use aws_lc_rs::signature::{
     KeyPair, PqdsaKeyPair, UnparsedPublicKey, ML_DSA_87, ML_DSA_87_SIGNING,
 };
 
+use zeroize::Zeroizing;
+
 use crate::rust::private_key::PrivateKey;
 use crate::rust::public_key::PublicKey;
+use crate::rust::suite::backends::seed_form::{self, ML_DSA_87_IDENTIFIER};
 use crate::rust::suite::digest::Digest;
 use crate::rust::suite::error::SuiteError;
 use crate::rust::suite::ids::{DigestId, SchemeId};
+use crate::rust::suite::key_file::KeyFileError;
 use crate::rust::suite::scheme::{Domain, SignatureScheme};
 
 #[derive(Debug)]
@@ -21,6 +25,13 @@ impl MlDsa87Scheme {
                 reason: error.to_string(),
             }
         })
+    }
+
+    fn refused(&self, reason: KeyFileError) -> SuiteError {
+        SuiteError::KeyFile {
+            scheme: SchemeId::MlDsa87,
+            reason,
+        }
     }
 }
 
@@ -67,6 +78,33 @@ impl SignatureScheme for MlDsa87Scheme {
         UnparsedPublicKey::new(&ML_DSA_87, key.bytes.as_ref())
             .verify(preimage, signature)
             .is_ok()
+    }
+
+    fn private_key_to_pkcs8(&self, key: &PrivateKey) -> Result<Zeroizing<Vec<u8>>, SuiteError> {
+        let pair = self.key_pair(key)?;
+        let document = pair
+            .to_pkcs8v1()
+            .map_err(|error| self.refused(KeyFileError::Library(error.to_string())))?;
+        let der = Zeroizing::new(document.as_ref().to_vec());
+        let expected = seed_form::encode(&ML_DSA_87_IDENTIFIER, &key.bytes)
+            .map_err(|error| self.refused(error))?;
+        if der.as_slice() != expected.as_slice() {
+            return Err(self.refused(KeyFileError::LibraryMismatch));
+        }
+        Ok(der)
+    }
+
+    fn private_key_from_pkcs8(&self, der: &[u8]) -> Result<PrivateKey, SuiteError> {
+        let seed =
+            seed_form::decode(&ML_DSA_87_IDENTIFIER, der).map_err(|error| self.refused(error))?;
+        let pair = PqdsaKeyPair::from_pkcs8(&ML_DSA_87_SIGNING, der)
+            .map_err(|error| self.refused(KeyFileError::Library(error.to_string())))?;
+        let key = PrivateKey::from_bytes(&seed);
+        let expected = self.to_public(&key)?;
+        if pair.public_key().as_ref() != expected.bytes.as_ref() {
+            return Err(self.refused(KeyFileError::LibraryMismatch));
+        }
+        Ok(key)
     }
 }
 

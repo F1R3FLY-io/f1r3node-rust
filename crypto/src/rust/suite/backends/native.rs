@@ -1,4 +1,7 @@
+use k256::ecdsa::SigningKey;
+use pkcs8::{DecodePrivateKey, EncodePrivateKey};
 use sha2::Digest as _;
+use zeroize::Zeroizing;
 
 use crate::rust::hash::blake2b256::Blake2b256;
 use crate::rust::private_key::PrivateKey;
@@ -8,6 +11,7 @@ use crate::rust::signatures::signatures_alg::SignaturesAlg;
 use crate::rust::suite::digest::Digest;
 use crate::rust::suite::error::SuiteError;
 use crate::rust::suite::ids::{DigestId, SchemeId};
+use crate::rust::suite::key_file::KeyFileError;
 use crate::rust::suite::scheme::{Domain, SignatureScheme};
 
 const SECP256K1_PUBLIC_KEY_LEN: usize = 65;
@@ -25,6 +29,13 @@ impl Secp256k1Scheme {
                 scheme: SchemeId::Secp256k1,
                 reason: error.to_string(),
             })
+    }
+
+    fn refused(&self, reason: KeyFileError) -> SuiteError {
+        SuiteError::KeyFile {
+            scheme: SchemeId::Secp256k1,
+            reason,
+        }
     }
 }
 
@@ -63,6 +74,25 @@ impl SignatureScheme for Secp256k1Scheme {
 
     fn verify(&self, key: &PublicKey, preimage: &[u8], signature: &[u8]) -> bool {
         Secp256k1.verify(preimage, signature, &key.bytes)
+    }
+
+    fn private_key_to_pkcs8(&self, key: &PrivateKey) -> Result<Zeroizing<Vec<u8>>, SuiteError> {
+        let signing_key =
+            SigningKey::from_slice(&key.bytes).map_err(|error| SuiteError::InvalidKey {
+                scheme: SchemeId::Secp256k1,
+                reason: error.to_string(),
+            })?;
+        let document = signing_key
+            .to_pkcs8_der()
+            .map_err(|error| self.refused(KeyFileError::Library(error.to_string())))?;
+        Ok(Zeroizing::new(document.as_bytes().to_vec()))
+    }
+
+    fn private_key_from_pkcs8(&self, der: &[u8]) -> Result<PrivateKey, SuiteError> {
+        let signing_key = SigningKey::from_pkcs8_der(der)
+            .map_err(|error| self.refused(KeyFileError::Library(error.to_string())))?;
+        let bytes = Zeroizing::new(signing_key.to_bytes().to_vec());
+        Ok(PrivateKey::from_bytes(&bytes))
     }
 }
 

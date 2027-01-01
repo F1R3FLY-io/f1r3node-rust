@@ -1,3 +1,5 @@
+use zeroize::Zeroizing;
+
 use super::error::SuiteError;
 use super::ids::SchemeId;
 use crate::rust::private_key::PrivateKey;
@@ -66,6 +68,10 @@ pub trait SignatureScheme: std::fmt::Debug + Send + Sync {
     fn sign(&self, key: &PrivateKey, preimage: &[u8]) -> Result<Vec<u8>, SuiteError>;
 
     fn verify(&self, key: &PublicKey, preimage: &[u8], signature: &[u8]) -> bool;
+
+    fn private_key_to_pkcs8(&self, key: &PrivateKey) -> Result<Zeroizing<Vec<u8>>, SuiteError>;
+
+    fn private_key_from_pkcs8(&self, der: &[u8]) -> Result<PrivateKey, SuiteError>;
 }
 
 #[cfg(test)]

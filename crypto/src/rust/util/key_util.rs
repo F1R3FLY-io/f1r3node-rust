@@ -239,6 +239,92 @@ mod tests {
         assert_eq!(hex_content, expected_hex);
     }
 
+    const PINNED_PRIVATE_KEY_INFO: &str =
+        "308184020100301006072a8648ce3d020106052b8104000a046d306b02010104200102030405060708090a0b0c\
+         0d0e0f101112131415161718191a1b1c1d1e1f20a1440342000484bf7562262bbd6940085748f3be6afa52ae31\
+         7155181ece31b66351ccffa4b08cc43d63b2859d469fee15f31c9edb5324266e6fd0407e87382d60fc4511acd8";
+    const PINNED_PUBLIC_KEY_PEM: &str = "-----BEGIN PUBLIC KEY-----\n\
+        MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEhL91YiYrvWlACFdI875q+lKuMXFVGB7O\n\
+        MbZjUcz/pLCMxD1jsoWdRp/uFfMcnttTJCZub9BAfoc4LWD8RRGs2A==\n\
+        -----END PUBLIC KEY-----\n";
+    const PINNED_PUBLIC_KEY_HEX: &str =
+        "0484BF7562262BBD6940085748F3BE6AFA52AE317155181ECE31B66351CCFFA4B08CC43D63B2859D469FEE15F3\
+         1C9EDB5324266E6FD0407E87382D60FC4511ACD8\n";
+
+    fn pinned_key_pair() -> (PrivateKey, PublicKey) {
+        let private_key = PrivateKey::from_bytes(&(1u8..=32).collect::<Vec<u8>>());
+        let public_key = Secp256k1.to_public(&private_key);
+        (private_key, public_key)
+    }
+
+    #[test]
+    fn the_unencrypted_private_key_info_for_a_fixed_key_is_pinned() {
+        use k256::ecdsa::SigningKey;
+        use pkcs8::EncodePrivateKey;
+
+        let (private_key, _) = pinned_key_pair();
+        let der = SigningKey::from_slice(&private_key.bytes)
+            .unwrap()
+            .to_pkcs8_der()
+            .unwrap();
+        assert_eq!(hex::encode(der.as_bytes()), PINNED_PRIVATE_KEY_INFO);
+    }
+
+    #[test]
+    fn the_public_key_files_for_a_fixed_key_are_pinned() {
+        let (private_key, public_key) = pinned_key_pair();
+        let private_key_file = NamedTempFile::new().expect("Failed to create temp file");
+        let public_key_file = NamedTempFile::new().expect("Failed to create temp file");
+        let public_hex_file = NamedTempFile::new().expect("Failed to create temp file");
+        KeyUtil::write_keys(
+            &private_key,
+            &public_key,
+            Box::new(Secp256k1),
+            "password",
+            private_key_file.path(),
+            public_key_file.path(),
+            public_hex_file.path(),
+        )
+        .expect("Failed to write keys");
+
+        assert_eq!(
+            std::fs::read(public_key_file.path()).unwrap(),
+            PINNED_PUBLIC_KEY_PEM.as_bytes()
+        );
+        assert_eq!(
+            std::fs::read(public_hex_file.path()).unwrap(),
+            PINNED_PUBLIC_KEY_HEX.as_bytes()
+        );
+    }
+
+    #[test]
+    fn the_private_key_file_for_a_fixed_key_reads_back_and_is_encrypted() {
+        let (private_key, public_key) = pinned_key_pair();
+        let private_key_file = NamedTempFile::new().expect("Failed to create temp file");
+        let public_key_file = NamedTempFile::new().expect("Failed to create temp file");
+        let public_hex_file = NamedTempFile::new().expect("Failed to create temp file");
+        KeyUtil::write_keys(
+            &private_key,
+            &public_key,
+            Box::new(Secp256k1),
+            "password",
+            private_key_file.path(),
+            public_key_file.path(),
+            public_hex_file.path(),
+        )
+        .expect("Failed to write keys");
+
+        let text = std::fs::read_to_string(private_key_file.path()).unwrap();
+        let parsed = pem::parse(&text).unwrap();
+        assert_eq!(parsed.tag(), "ENCRYPTED PRIVATE KEY");
+        assert!(text.starts_with("-----BEGIN ENCRYPTED PRIVATE KEY-----\n"));
+        assert!(text.ends_with("-----END ENCRYPTED PRIVATE KEY-----\n"));
+        assert_eq!(
+            Secp256k1::parse_pem_file(private_key_file.path(), "password").unwrap(),
+            private_key
+        );
+    }
+
     #[test]
     fn test_wrong_password_fails() {
         let password = "correct_password";
