@@ -457,6 +457,61 @@ async fn only_genesis_is_replayed_as_genesis() {
     assert_eq!(chain.genesis_replays.load(Ordering::SeqCst), 1);
 }
 
+/// Fails the first replay the way a replay beyond its trace limit fails, and
+/// replays every later request successfully.
+struct OversizedOnceReportingCasper {
+    replays: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl ReportingCasper for OversizedOnceReportingCasper {
+    async fn trace(&self, block: &BlockMessage, _is_genesis: bool) -> Result<ReplayResult, String> {
+        if self.replays.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(
+                "Failed to collect deploy report at index 0: Reporting Error: the report \
+                        is larger than 65536 bytes"
+                    .to_string(),
+            );
+        }
+        Ok(ReplayResult {
+            deploy_report_result: vec![],
+            system_deploy_report_result: vec![],
+            post_state_hash: block.body.state.post_state_hash.to_vec(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_replay_beyond_its_trace_limit_returns_no_report_and_caches_nothing() {
+    let (engine_cell, block_store, chain) = finalized_chain(2, false).await;
+    let store = report_store();
+    let replays = Arc::new(AtomicUsize::new(0));
+    let api = BlockReportAPI::new(
+        Arc::new(OversizedOnceReportingCasper {
+            replays: replays.clone(),
+        }),
+        store.clone(),
+        engine_cell,
+        block_store,
+        CliqueOracleImpl,
+        false,
+    );
+    let block = &chain[1];
+
+    let oversized = api.block_report(block.block_hash.clone(), false).await;
+    assert!(
+        matches!(&oversized, Err(BlockReportError::ReplayFailed(reason)) if reason.contains("larger than")),
+        "{oversized:?}"
+    );
+    assert_eq!(cached(&store, std::slice::from_ref(block)), [false]);
+
+    api.block_report(block.block_hash.clone(), false)
+        .await
+        .expect("a later replay within the limit is reported");
+    assert_eq!(replays.load(Ordering::SeqCst), 2);
+    assert_eq!(cached(&store, std::slice::from_ref(block)), [true]);
+}
+
 fn cache(store: &CompressedBlockEventInfoStore, blocks: &[BlockMessage]) {
     store
         .put(

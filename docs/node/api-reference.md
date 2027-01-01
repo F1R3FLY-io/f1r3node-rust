@@ -820,6 +820,7 @@ The node exports these metrics on `/metrics` of the HTTP API port.
 | `block_report_capture_verify_mismatch` | counter | Comparisons with different reports; the node logs the difference |
 | `block_report_capture_verify_failed` | counter | Comparisons where the second replay failed |
 | `block_report_capture_verify_skipped` | counter | Comparisons that the node did not do because the pre-state of the block was pruned or not available |
+| `block_report_replay_trace_oversized` | counter | Replays for a report that stopped at their limit of 256 MiB of events; the node returned and cached no report |
 
 ---
 
@@ -1180,7 +1181,7 @@ Proto definitions: `models/src/main/protobuf/DeployServiceV1.proto`, `ProposeSer
 
 `null` means transfers are unavailable: block replay requires readonly mode, and a readonly node replays a block below `api-server.report-cache-retention-blocks` (default 1000 heights) only while no other replay runs. Over gRPC, `transfers_available` is `false` in the same cases. An empty array `[]` means the deploy had no transfers. Transfer amounts are exact decimal strings, see [64-bit integers and token amounts](#64-bit-integers-and-token-amounts).
 
-A read-only node with `api-server.report-capture-in-validation = true` (the default) and `api-server.enable-reporting = true` builds the report of a finalized block from the events of its validation replay. It does not replay the block a second time, so transfers are usually available sooner after finalization. The node keeps the events of at most 512 blocks and at most 1 GiB. It collects events for at most four blocks at the same time, and these captures share a budget of 128 MiB of events, in serialized size. When no capture is free, or when a capture's events do not fit the budget, the node continues the validation without the collection. When the node has no kept events for a block, for example after a restart or when a limit applied, it replays the block as before.
+A read-only node with `api-server.report-capture-in-validation = true` (the default) and `api-server.enable-reporting = true` builds the report of a finalized block from the events of its validation replay. It does not replay the block a second time, so transfers are usually available sooner after finalization. The node keeps the events of at most 512 blocks and at most 1 GiB. It collects events for at most four blocks at the same time, and these captures share a budget of 128 MiB of events, in serialized size. When no capture is free, or when a capture's events do not fit the budget, the node continues the validation without the collection. When the node has no kept events for a block, for example after a restart or when a limit applied, it replays the block as before. That replay can collect at most 256 MiB of events, in serialized size. A block with more events has no report: the request fails, the node caches nothing, and `block_report_replay_trace_oversized` counts the replay.
 
 ---
 

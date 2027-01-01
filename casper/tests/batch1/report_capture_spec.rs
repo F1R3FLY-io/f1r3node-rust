@@ -703,6 +703,56 @@ async fn captures_alive_together_stay_within_one_shared_trace_budget() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_block_beyond_the_capture_budget_is_replayed_only_within_a_trace_limit() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
+    node.runtime_manager.replay_cache = None;
+    let deploys: Vec<_> = (0..2)
+        .map(|index| {
+            construct_deploy::source_deploy(
+                TRANSFER_TERM.to_string(),
+                1 + index,
+                Some(5_000_000),
+                Some(1u64.into()),
+                Some(construct_deploy::DEFAULT_SEC.clone()),
+                None,
+                Some(genesis.genesis_block.shard_id.clone()),
+            )
+            .unwrap()
+        })
+        .collect();
+    let block = node.add_block_from_deploys(&deploys).await.unwrap();
+    let small = 64 << 10;
+
+    let tight = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30).with_max_trace_bytes(small);
+    assert!(
+        capture_into(&node, &block, &tight).await.is_none(),
+        "the block must not fit the capture budget"
+    );
+
+    let mut store_manager = mk_test_rnode_store_manager_shared(genesis.rspace_scope_id.clone());
+    let store = store_manager.r_space_stores().await.unwrap();
+    let bounded = reporting_casper::rho_reporter_with_max_trace_bytes(
+        &store,
+        node.runtime_manager.replay_lock(),
+        ExternalServices::noop(),
+        small,
+    );
+    let error = bounded
+        .trace(&block, false)
+        .await
+        .expect_err("a replay beyond its trace limit must not return a report");
+    assert!(error.contains("larger than"), "{error}");
+
+    let replayed = replay_for_report(&node, genesis.rspace_scope_id.clone(), &block).await;
+    let captured = capture_during_validation(&node, &block).await;
+    assert_equivalent_reports(&captured, &replayed);
+}
+
 #[test]
 fn capture_buffer_evicts_the_oldest_blocks_beyond_its_capacity() {
     let buffer = reporting_casper::ReportCaptureBuffer::new(3, 1 << 30);

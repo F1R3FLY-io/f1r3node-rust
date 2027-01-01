@@ -278,6 +278,16 @@ where
         matcher: Arc<Box<dyn Match<P, A, K>>>,
         continuations: ReportContinuations,
     ) -> ReportingRspace<C, P, A, K> {
+        Self::apply_with_limit(history_repository, store, matcher, None, continuations)
+    }
+
+    fn apply_with_limit(
+        history_repository: Arc<Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>>,
+        store: Arc<Box<dyn HotStore<C, P, A, K>>>,
+        matcher: Arc<Box<dyn Match<P, A, K>>>,
+        limit: Option<Arc<ReportLimit>>,
+        continuations: ReportContinuations,
+    ) -> ReportingRspace<C, P, A, K> {
         let report = Arc::new(Mutex::new(Vec::new()));
         let soft_report = Arc::new(Mutex::new(Vec::new()));
         let current_phase = Arc::new(Mutex::new(ReportPhase::Unspecified));
@@ -285,7 +295,7 @@ where
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
-            limit: None,
+            limit: limit.clone(),
             continuations,
         });
 
@@ -297,7 +307,7 @@ where
             report,
             soft_report,
             current_phase,
-            limit: None,
+            limit,
         }
     }
 
@@ -335,17 +345,38 @@ where
         matcher: Arc<Box<dyn Match<P, A, K>>>,
         continuations: ReportContinuations,
     ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
-        let history = RSpace::create_history_repo(store).map_err(|e| {
-            RSpaceError::InterpreterError(format!("Failed to create history repo: {:?}", e))
-        })?;
-        let (history_repository, replay_store) = history;
-        let reporting_rspace = Self::apply(
+        Self::create_from_store(store, matcher, None, continuations)
+    }
+
+    /// Like [`Self::create`], but charges the events to `limit`. Once an
+    /// event does not fit, the report is discarded and `get_report` returns
+    /// an error.
+    pub fn create_with_limit(
+        store: super::rspace::RSpaceStore,
+        matcher: Arc<Box<dyn Match<P, A, K>>>,
+        limit: Arc<ReportLimit>,
+        continuations: ReportContinuations,
+    ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
+        Self::create_from_store(store, matcher, Some(limit), continuations)
+    }
+
+    fn create_from_store(
+        store: super::rspace::RSpaceStore,
+        matcher: Arc<Box<dyn Match<P, A, K>>>,
+        limit: Option<Arc<ReportLimit>>,
+        continuations: ReportContinuations,
+    ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
+        let (history_repository, replay_store) =
+            RSpace::create_history_repo(store).map_err(|e| {
+                RSpaceError::InterpreterError(format!("Failed to create history repo: {:?}", e))
+            })?;
+        Ok(Self::apply_with_limit(
             Arc::new(history_repository),
             Arc::new(replay_store),
             matcher,
+            limit,
             continuations,
-        );
-        Ok(reporting_rspace)
+        ))
     }
 
     fn collect_report(&self) {

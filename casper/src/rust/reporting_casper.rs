@@ -548,6 +548,16 @@ pub struct RhoReporterCasper {
     rspace_store: RSpaceStore,
     replay_lock: Arc<crate::rust::util::rholang::runtime_manager::ReplayLock>,
     external_services: rholang::rust::interpreter::external_services::ExternalServices,
+    max_trace_bytes: usize,
+}
+
+impl RhoReporterCasper {
+    /// The trace bytes that one on-demand replay may charge. A trace holds
+    /// about 3.3 times its charged bytes on the heap (#1536), so a replay at
+    /// the limit holds about 850 MiB of events. That fits a block of about
+    /// 110 transfers. The report API runs one replay at a time. A replay
+    /// beyond the limit fails, and no report is returned or cached.
+    pub const MAX_TRACE_BYTES: usize = 256 << 20;
 }
 
 #[async_trait]
@@ -561,8 +571,11 @@ impl ReportingCasper for RhoReporterCasper {
             .acquire_reporting()
             .await
             .map_err(|error| format!("Replay semaphore closed: {}", error))?;
-        let reporting_rspace = ReportingRuntime::create_reporting_rspace(self.rspace_store.clone())
-            .map_err(|e| format!("Failed to create reporting rspace: {}", e))?;
+        let reporting_rspace = ReportingRuntime::create_reporting_rspace(
+            self.rspace_store.clone(),
+            Arc::new(ReportLimit::new(self.max_trace_bytes)),
+        )
+        .map_err(|e| format!("Failed to create reporting rspace: {}", e))?;
 
         let mergeable_tags = Genesis::default_mergeable_tags_arc();
         let mut extra_system_processes = Vec::new();
@@ -594,6 +607,20 @@ impl ReportingCasper for RhoReporterCasper {
 }
 
 impl RhoReporterCasper {
+    /// Counts a replay whose events did not fit its trace limit. The limit is
+    /// the only source of `ReportingError`.
+    fn note_trace_oversized(error: &RSpaceError) {
+        if matches!(error, RSpaceError::ReportingError(_)) {
+            metrics::counter!("block_report.replay_trace_oversized", "source" => "casper")
+                .increment(1);
+            tracing::warn!(
+                target: "f1r3fly.casper.reporting",
+                error = %error,
+                "Block report replay stopped at its trace limit; no report is returned"
+            );
+        }
+    }
+
     /// Replay deploys and collect reporting events
     async fn replay_deploys(
         runtime: &mut ReportingRuntime,
@@ -664,6 +691,7 @@ impl RhoReporterCasper {
                     )
                 })?;
             let events = runtime.get_report().map_err(|error| {
+                Self::note_trace_oversized(&error);
                 format!(
                     "Failed to collect deploy report at index {}: {}",
                     idx, error
@@ -698,6 +726,7 @@ impl RhoReporterCasper {
                     format!("System deploy replay failed at index {}: {}", idx, error)
                 })?;
             let events = runtime.get_report().map_err(|error| {
+                Self::note_trace_oversized(&error);
                 format!(
                     "Failed to collect system deploy report at index {}: {}",
                     idx, error
@@ -735,10 +764,27 @@ pub fn rho_reporter(
     replay_lock: Arc<crate::rust::util::rholang::runtime_manager::ReplayLock>,
     external_services: rholang::rust::interpreter::external_services::ExternalServices,
 ) -> Arc<dyn ReportingCasper> {
+    rho_reporter_with_max_trace_bytes(
+        rspace_store,
+        replay_lock,
+        external_services,
+        RhoReporterCasper::MAX_TRACE_BYTES,
+    )
+}
+
+/// Like [`rho_reporter`], with a trace limit of `max_trace_bytes` for each
+/// replay instead of [`RhoReporterCasper::MAX_TRACE_BYTES`].
+pub fn rho_reporter_with_max_trace_bytes(
+    rspace_store: &RSpaceStore,
+    replay_lock: Arc<crate::rust::util::rholang::runtime_manager::ReplayLock>,
+    external_services: rholang::rust::interpreter::external_services::ExternalServices,
+    max_trace_bytes: usize,
+) -> Arc<dyn ReportingCasper> {
     Arc::new(RhoReporterCasper {
         rspace_store: rspace_store.clone(),
         replay_lock,
         external_services,
+        max_trace_bytes,
     })
 }
 
@@ -826,8 +872,12 @@ impl ReportingRuntime {
 
 /// Factory functions for creating ReportingRuntime
 impl ReportingRuntime {
-    /// Create a ReportingRspace from RSpaceStore
-    pub fn create_reporting_rspace(store: RSpaceStore) -> Result<RhoReportingRspace, RSpaceError> {
+    /// Create a ReportingRspace from RSpaceStore that charges its events to
+    /// `limit`.
+    pub fn create_reporting_rspace(
+        store: RSpaceStore,
+        limit: Arc<ReportLimit>,
+    ) -> Result<RhoReportingRspace, RSpaceError> {
         use rholang::rust::interpreter::matcher::r#match::Matcher;
         use rspace_plus_plus::rspace::r#match::Match;
 
@@ -836,7 +886,7 @@ impl ReportingRuntime {
 
         // Reports are written as `BlockEventInfo`, which has no continuation.
         // Omitting it keeps a replayed report the same as a captured one.
-        RhoReportingRspace::create(store, matcher, ReportContinuations::Omit)
+        RhoReportingRspace::create_with_limit(store, matcher, limit, ReportContinuations::Omit)
     }
 
     /// Create a ReportingRuntime from a ReportingRspace
