@@ -206,6 +206,21 @@ A node running the genesis ceremony (minutes to hours) reports `unhealthy` for t
 
 All block endpoints support `?view=full|summary`. Single-item endpoints default to **full** (includes deploys). List endpoints default to **summary** (block headers only, deploys omitted).
 
+#### Block finality and fault tolerance
+
+Use `blockHash` to identify a block and `isFinalized` to check whether the responding node has finalized it.
+Do not infer finality from `faultTolerance` or include it in equality checks across nodes.
+
+The HTTP and gRPC block APIs report `faultTolerance` as a local estimate.
+Two nodes can return different estimates for the same hash even when both report `isFinalized: true` and the same last finalized height.
+The estimate can also change between reads on one node.
+
+For finalized blocks, the node uses a [cached value](../casper/CONSENSUS_PROTOCOL.md#ft-caching) from its own finalization history.
+At query time, it subtracts a correction for [equivocations](../Glossary.md#equivocation) the node knows about.
+For example, suppose four validators have equal stake and the correction is zero.
+An agreeing clique of three gives `0.5`. A clique of all four gives `1.0`.
+The difference alone does not indicate a disagreement about block state.
+
 #### `GET /api/block/{hash}`
 
 Get a block by hash or hex prefix. Default view: full.
@@ -748,22 +763,23 @@ curl -X POST http://localhost:40453/api/explore-deploy-by-block-hash \
 
 Query data at a Rholang name in a specific block's post-state.
 
+The response includes the results in `expr` and block details in `block`.
+If you retry on another node, [`block.faultTolerance`](#block-finality-and-fault-tolerance) can differ even when the state roots and `expr` match.
+
 **Request body:**
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `par` | object | yes | Rholang `Par` (protobuf JSON) identifying the channel |
-| `blockHash` | string | yes | Block hash to query against |
+| `name` | object | yes | Unforgeable name (`RhoUnforg`) that identifies the channel |
+| `blockHash` | string | yes | Full block hash in hexadecimal |
 | `usePreStateHash` | bool | no | Use pre-state instead of post-state (default: false) |
 
+Set `BLOCK_HASH` to the full hash of a block whose state the node retains.
+
 ```bash
-curl -X POST http://localhost:40453/api/data-at-name-by-block-hash \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "par": {"unforgeables": [{"g_private_body": {"id": "..."}}]},
-    "blockHash": "3bfdf56f...",
-    "usePreStateHash": false
-  }'
+body=$(printf '{"name":{"UnforgPrivate":{"data":"0102"}},"blockHash":"%s"}' "$BLOCK_HASH")
+curl -fsS -H 'Content-Type: application/json' --data "$body" \
+  http://localhost:40403/api/data-at-name-by-block-hash
 ```
 
 | Status | Condition |

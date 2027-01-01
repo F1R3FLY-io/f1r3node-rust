@@ -169,7 +169,7 @@ pub struct CasperSnapshot {
 ## Safety Oracle (Clique Oracle)
 
 Computes normalized fault tolerance between -1.0 and 1.0:
-1. Get weight map (stakes) from main parent
+1. Get the target block's validator weights and apply the participation rules
 2. Filter validators agreeing on target message
 3. Compute maximum clique of non-disagreeing validators
 4. Formula: `(2 * maxCliqueWeight - totalStake) / totalStake`
@@ -177,15 +177,12 @@ Computes normalized fault tolerance between -1.0 and 1.0:
 
 ## Finalization
 
-**Finalizer** scoped search from last finalized block (LFB) to tips:
-1. Find blocks with >50% stake agreement via main parent chain
-2. Execute Clique Oracle on candidates
-3. Output first block exceeding fault tolerance threshold, along with its computed FT value
-4. Cache the normalized FT in `BlockMetadata.fault_tolerance_value` for the directly finalized block and all indirectly finalized ancestors
-5. Propagate FT to all previously-finalized blocks whose cached value is lower (`propagate_ft_to_finalized_blocks`). This covers orphaned branches in the multi-parent DAG and ensures all finalized blocks converge toward FT=1.0 as later rounds produce higher agreement.
-6. Guarded by `FinalizationInProgress` atomic bool (prevents snapshot creation during finalization)
+The [finalizer](CONSENSUS_PROTOCOL.md#7-finalization-clique-oracle) derives the finalized floor from the latest validator messages.
+It uses exact integer arithmetic for the fault tolerance threshold check.
+When the last finalized block advances, the node [caches fault tolerance](CONSENSUS_PROTOCOL.md#ft-caching) for block queries.
 
-**FT caching**: The block API returns the cached FT for finalized blocks instead of recomputing via the clique oracle. Cached FT is monotonically non-decreasing — it only increases as later finalization rounds propagate higher values. Bulk endpoints (`get_blocks`, `show_main_chain`, `get_blocks_by_heights`) use a single DAG snapshot per response for internal consistency.
+The [block API](../node/api-reference.md#block-finality-and-fault-tolerance) adjusts the cached value for [equivocations](../Glossary.md#equivocation) known at query time.
+Nodes can report different values for the same finalized block.
 
 ## Equivocation Detection
 
