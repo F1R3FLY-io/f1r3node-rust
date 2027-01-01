@@ -384,7 +384,7 @@ pub async fn hash_set_casper(
     // using. The ppm remains the sole DECISION input; this f32 is display-only.
     casper_shard_conf.fault_tolerance_threshold = (onchain_ppm as f64 / 1_000_000.0) as f32;
 
-    if approved_block.header.version == crate::rust::v6::resource_policy::PROTOCOL_V6 {
+    if crate::rust::v6::resource_policy::uses_resource_policy(approved_block.header.version) {
         tracing::info!(
             target: "f1r3fly.v6",
             "the approved block is protocol 6: this node runs the v6 executor"

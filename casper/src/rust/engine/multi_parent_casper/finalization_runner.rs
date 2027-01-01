@@ -987,7 +987,7 @@ pub enum ALinPolicy {
 
 impl ALinPolicy {
     pub fn for_protocol(casper_version: i64) -> Self {
-        if casper_version == crate::rust::v6::resource_policy::PROTOCOL_V6 {
+        if crate::rust::v6::resource_policy::uses_resource_policy(casper_version) {
             ALinPolicy::Halt
         } else {
             ALinPolicy::Alarm
