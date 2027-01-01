@@ -30,6 +30,7 @@ fn envelope(term: &str, ts: i64, sec: &PrivateKey) -> ProcessedDeploy {
 
 fn block(sender: Bytes, deploys: Vec<ProcessedDeploy>) -> BlockMessage {
     BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from_static(b"v6-block-executor"),
         header: Header {
             parents_hash_list: vec![],

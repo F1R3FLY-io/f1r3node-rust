@@ -4533,6 +4533,7 @@ async fn recompute_materializes_mergeable_entry_for_own_block() {
         .unwrap();
 
     let block = BlockMessage {
+        signatures: Vec::new(),
         block_hash: prost::bytes::Bytes::from(vec![9u8; 32]),
         header: Header {
             // Non-empty so the block is not treated as genesis, matching the
@@ -4685,6 +4686,7 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
         .unwrap();
 
     let lagging_block = BlockMessage {
+        signatures: Vec::new(),
         block_hash: chain_hash(LAGGING_HEIGHT),
         header: Header {
             parents_hash_list: vec![chain_hash(LAGGING_HEIGHT - 1)],

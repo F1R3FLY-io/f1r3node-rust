@@ -349,11 +349,8 @@ impl TestFixture {
         let required_sigs = 1i32;
 
         // Scala: val validatorId = ValidatorIdentity(validatorPk, validatorSk, "secp256k1")
-        let validator_id = ValidatorIdentity {
-            public_key: validator_pk.clone(),
-            private_key: validator_sk.clone(),
-            signature_algorithm: "secp256k1".to_string(),
-        };
+        let validator_id =
+            ValidatorIdentity::from_parts(validator_pk.clone(), validator_sk.clone(), "secp256k1");
 
         // Scala: val deployTimestamp = 0L (from Setup.scala, used for bap)
         let deploy_timestamp = 0i64;

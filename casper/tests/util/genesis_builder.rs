@@ -143,6 +143,7 @@ impl GenesisBuilder {
         };
 
         BlockMessage {
+            signatures: Vec::new(),
             block_hash: bytes::Bytes::from(Blake2b256::hash(b"test_genesis".to_vec())), // Create a deterministic hash
             header,
             body,

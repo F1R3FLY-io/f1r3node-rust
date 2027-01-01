@@ -193,6 +193,7 @@ pub fn block_element_gen(
                 timestamp,
             )| {
                 let block = BlockMessage {
+                    signatures: Vec::new(),
                     block_hash: prost::bytes::Bytes::new(),
                     header: Header {
                         parents_hash_list: parents_hash_list.into_iter().map(Into::into).collect(),

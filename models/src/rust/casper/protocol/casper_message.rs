@@ -836,6 +836,7 @@ pub struct BlockMessage {
     pub seq_num: i32,
     pub sig: ByteString,
     pub sig_algorithm: String,
+    pub signatures: Vec<SchemeSignatureProto>,
     pub shard_id: String,
     pub extra_bytes: ByteString,
 }
@@ -859,6 +860,7 @@ impl BlockMessage {
             seq_num: proto.seq_num,
             sig: proto.sig,
             sig_algorithm: proto.sig_algorithm,
+            signatures: proto.signatures,
             shard_id: proto.shard_id,
             extra_bytes: proto.extra_bytes,
         })
@@ -866,7 +868,7 @@ impl BlockMessage {
 
     pub fn to_proto(&self) -> BlockMessageProto {
         BlockMessageProto {
-            signatures: Vec::new(),
+            signatures: self.signatures.clone(),
             block_hash: self.block_hash.clone(),
             header: Some(self.header.to_proto()),
             body: Some(self.body.to_proto()),
@@ -2200,6 +2202,7 @@ mod approved_block_tests {
     fn candidate() -> ApprovedBlockCandidate {
         ApprovedBlockCandidate {
             block: BlockMessage {
+                signatures: Vec::new(),
                 block_hash: Bytes::from_static(b"anchor"),
                 header: Header {
                     parents_hash_list: vec![],
