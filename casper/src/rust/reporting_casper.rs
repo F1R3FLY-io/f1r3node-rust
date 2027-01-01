@@ -125,9 +125,10 @@ impl ReportCaptureBuffer {
     /// `report_capture_memory_spec` checks that one trace stays under 4 times.
     /// The traces of all captures together are therefore estimated at about
     /// 420 MiB. That is an estimate, not a measured peak of concurrent
-    /// captures, and it leaves out the encoding, which builds a protobuf copy
-    /// of about the trace's size. A capture that does not fit is dropped, and
-    /// its report is replayed on demand.
+    /// captures. It leaves out the encoding, which moves the events into the
+    /// protobuf and needs about 7% of the trace's heap on top of it (the test
+    /// allows a quarter). A capture that does not fit is dropped, and its
+    /// report is replayed on demand.
     pub const MAX_TRACE_BYTES: usize = 128 << 20;
 
     pub fn new(capacity: usize, max_bytes: usize) -> Self {
