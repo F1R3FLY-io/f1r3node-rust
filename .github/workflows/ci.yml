@@ -669,7 +669,7 @@ jobs:
 
       # Ratchet mode: the step prints the sites where a crate above the crypto
       # crate names an algorithm, a library or a digest, and it fails when the
-      # count is higher than scripts/ci/crypto-boundary-baseline.txt.
+      # count is not equal to scripts/ci/crypto-boundary-baseline.txt.
       # Use --enforce when the count is zero.
       - name: Check crypto boundary sites
         shell: bash -euo pipefail {0}
