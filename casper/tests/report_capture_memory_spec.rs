@@ -7,10 +7,12 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use casper::rust::report_store::{CompressedBlockEventInfoStore, EncodedBlockReport};
 use casper::rust::reporting_casper::{self, CapturedReport, ReportCaptureBuffer};
 use casper::rust::util::{construct_deploy, proto_util};
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use rholang::rust::interpreter::system_processes::BlockData;
+use rspace_plus_plus::rspace::shared::in_mem_key_value_store::InMemoryKeyValueStore;
 
 // Only the helper files that `TestNode` needs, so this binary runs no other tests.
 #[allow(dead_code, unused_imports)]
@@ -179,5 +181,46 @@ async fn a_captured_trace_holds_a_bounded_multiple_of_its_charged_bytes() {
             extra <= freed / 4,
             "{transfers} transfers: encoding needed {extra} bytes above a trace of {freed} bytes"
         );
+
+        // A cached report is read for the transfers of a block or a deploy. A
+        // full decode takes about 25 times the encoded size; the deploys are
+        // streamed one at a time instead.
+        let store =
+            CompressedBlockEventInfoStore::new(std::sync::Arc::new(InMemoryKeyValueStore::new()));
+        let key = block.block_hash.to_vec();
+        store
+            .put_encoded(key.clone(), &EncodedBlockReport::new(encoded))
+            .unwrap();
+        let peak_of = |read: &dyn Fn()| {
+            let live = LIVE.load(Ordering::SeqCst);
+            PEAK.store(live, Ordering::SeqCst);
+            read();
+            PEAK.load(Ordering::SeqCst).saturating_sub(live)
+        };
+        let full = peak_of(&|| drop(store.get_encoded(&key).unwrap().unwrap().decode().unwrap()));
+        let last_sig = std::cell::RefCell::new(String::new());
+        let streamed = peak_of(&|| {
+            let report = store.get_encoded(&key).unwrap().unwrap();
+            report
+                .for_each_deploy(|deploy| {
+                    *last_sig.borrow_mut() = deploy.deploy_info.unwrap_or_default().sig;
+                })
+                .unwrap();
+        });
+        let found = peak_of(&|| {
+            let report = store.get_encoded(&key).unwrap().unwrap();
+            assert!(report.find_deploy(&last_sig.borrow()).unwrap().is_some());
+        });
+        println!(
+            "{transfers} transfers: a cached read peaks at {full} bytes decoded, {streamed} streamed, {found} for one deploy"
+        );
+        // With one deploy, streaming decodes as much as a full decode. The
+        // saving grows with the number of deploys.
+        if transfers >= 8 {
+            assert!(
+                streamed * 4 <= full && found * 4 <= full,
+                "{transfers} transfers: streamed {streamed} and one deploy {found} against {full} decoded"
+            );
+        }
     }
 }

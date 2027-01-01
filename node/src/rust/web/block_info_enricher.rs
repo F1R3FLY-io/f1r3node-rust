@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
+use casper::rust::report_store::{EncodedBlockReport, ReportDecodeError};
 use crypto::rust::public_key::PublicKey;
-use models::casper::{BlockEventInfo, ReportPhase, TransferInfo};
+use models::casper::{BlockEventInfo, DeployInfoWithEventData, ReportPhase, TransferInfo};
 use models::rhoapi::Par;
 use rholang::rust::interpreter::util::vault_address::VaultAddress;
 
@@ -94,121 +95,161 @@ pub fn extract_transfers_from_report(
     report: &BlockEventInfo,
     transfer_unforgeable: &Par,
 ) -> HashMap<String, Vec<TransferInfo>> {
-    let mut transfers_by_deploy: HashMap<String, Vec<TransferInfo>> = HashMap::new();
+    report
+        .deploys
+        .iter()
+        .filter_map(|deploy| extract_transfers_from_deploy(deploy, transfer_unforgeable))
+        .collect()
+}
 
-    for deploy in &report.deploys {
-        if deploy.report.is_empty() {
-            continue;
+/// Like [`extract_transfers_from_report`], but decodes the deploys of an
+/// encoded report one at a time. A decoded report takes about 25 times its
+/// encoded size on the heap (#1536).
+pub fn extract_transfers_from_encoded(
+    report: &EncodedBlockReport,
+    transfer_unforgeable: &Par,
+) -> Result<HashMap<String, Vec<TransferInfo>>, ReportDecodeError> {
+    let mut transfers_by_deploy = HashMap::new();
+    report.for_each_deploy(|deploy| {
+        if let Some((sig, transfers)) = extract_transfers_from_deploy(&deploy, transfer_unforgeable)
+        {
+            transfers_by_deploy.insert(sig, transfers);
         }
+    })?;
+    Ok(transfers_by_deploy)
+}
 
-        let deploy_info = deploy.deploy_info.as_ref();
-        let deploy_sig = deploy_info.map(|info| info.sig.clone()).unwrap_or_default();
+/// The user transfers of the deploy with signature `sig` in an encoded
+/// report, decoding only that deploy. A deploy that is not in the report, or
+/// whose report is empty, has no transfers.
+pub fn extract_deploy_transfers_from_encoded(
+    report: &EncodedBlockReport,
+    sig: &str,
+    transfer_unforgeable: &Par,
+) -> Result<Vec<TransferInfo>, ReportDecodeError> {
+    Ok(report
+        .find_deploy(sig)?
+        .and_then(|deploy| extract_transfers_from_deploy(&deploy, transfer_unforgeable))
+        .map(|(_, transfers)| transfers)
+        .unwrap_or_default())
+}
 
-        let deployer_addr = deploy_info.and_then(|info| {
-            let pk_bytes = hex::decode(&info.deployer).ok()?;
-            let pk = PublicKey::from_bytes(&pk_bytes);
-            VaultAddress::from_public_key(&pk).map(|v| v.to_base58())
-        });
+/// The signature and user transfers of one deploy, or `None` when its report
+/// is empty. See [`extract_transfers_from_report`] for the rules.
+pub fn extract_transfers_from_deploy(
+    deploy: &DeployInfoWithEventData,
+    transfer_unforgeable: &Par,
+) -> Option<(String, Vec<TransferInfo>)> {
+    if deploy.report.is_empty() {
+        return None;
+    }
 
-        if deployer_addr.is_none() {
+    let deploy_info = deploy.deploy_info.as_ref();
+    let deploy_sig = deploy_info.map(|info| info.sig.clone()).unwrap_or_default();
+
+    let deployer_addr = deploy_info.and_then(|info| {
+        let pk_bytes = hex::decode(&info.deployer).ok()?;
+        let pk = PublicKey::from_bytes(&pk_bytes);
+        VaultAddress::from_public_key(&pk).map(|v| v.to_base58())
+    });
+
+    if deployer_addr.is_none() {
+        tracing::warn!(
+            target: "f1r3fly.node.web.enricher",
+            deploy_sig = %deploy_sig,
+            "deployer vault address could not be derived from deploy info; \
+             user transfers for this deploy will be dropped"
+        );
+        return Some((deploy_sig, Vec::new()));
+    }
+
+    let classified: Vec<Option<ReportPhase>> = deploy
+        .report
+        .iter()
+        .map(|b| classify_phase(b.phase))
+        .collect();
+
+    // A report is "marked" only when some segment carries a
+    // recognized phase other than `Unspecified`. An unrecognized
+    // value does not activate the marked path, so the report falls
+    // to the positional fallback instead of being scanned as USER.
+    let any_marked = classified
+        .iter()
+        .any(|c| c.map(is_marker_phase).unwrap_or(false));
+
+    // Warn after the path is known. The two paths treat an
+    // unrecognized segment differently, so one message cannot
+    // describe both.
+    if classified.iter().any(Option::is_none) {
+        if any_marked {
             tracing::warn!(
                 target: "f1r3fly.node.web.enricher",
                 deploy_sig = %deploy_sig,
-                "deployer vault address could not be derived from deploy info; \
-                 user transfers for this deploy will be dropped"
+                "report contains a segment with an unrecognized phase; \
+                 that segment is dropped on the marked path"
             );
-            transfers_by_deploy.insert(deploy_sig, Vec::new());
-            continue;
-        }
-
-        let classified: Vec<Option<ReportPhase>> = deploy
-            .report
-            .iter()
-            .map(|b| classify_phase(b.phase))
-            .collect();
-
-        // A report is "marked" only when some segment carries a
-        // recognized phase other than `Unspecified`. An unrecognized
-        // value does not activate the marked path, so the report falls
-        // to the positional fallback instead of being scanned as USER.
-        let any_marked = classified
-            .iter()
-            .any(|c| c.map(is_marker_phase).unwrap_or(false));
-
-        // Warn after the path is known. The two paths treat an
-        // unrecognized segment differently, so one message cannot
-        // describe both.
-        if classified.iter().any(Option::is_none) {
-            if any_marked {
-                tracing::warn!(
-                    target: "f1r3fly.node.web.enricher",
-                    deploy_sig = %deploy_sig,
-                    "report contains a segment with an unrecognized phase; \
-                     that segment is dropped on the marked path"
-                );
-            } else {
-                tracing::warn!(
-                    target: "f1r3fly.node.web.enricher",
-                    deploy_sig = %deploy_sig,
-                    "report carries no recognized phase marker and contains \
-                     unrecognized phase values; those segments are scanned \
-                     by the positional fallback"
-                );
-            }
-        }
-
-        let mut user_transfers = Vec::new();
-        if any_marked {
-            // Marked path (also covers mixed reports): keep USER and
-            // real UNSPECIFIED (treated as USER). Drop PRECHARGE and
-            // REFUND wholesale. Ignore unrecognized discriminants
-            // (warned above) so a future or malformed phase is never
-            // scanned as USER. No positional skip, no shape check, no
-            // amount arithmetic on this path.
-            let has_unspecified = classified
-                .iter()
-                .any(|c| matches!(c, Some(ReportPhase::Unspecified)));
-            if has_unspecified {
-                tracing::debug!(
-                    target: "f1r3fly.node.web.enricher",
-                    deploy_sig = %deploy_sig,
-                    "marked report also contains UNSPECIFIED segments; \
-                     treating them as USER"
-                );
-            }
-            for (single_report, c) in deploy.report.iter().zip(classified.iter()) {
-                match c {
-                    Some(phase) if is_system_phase(*phase) => continue,
-                    Some(_) => {
-                        user_transfers.extend(find_transfers_in_report(
-                            single_report,
-                            transfer_unforgeable,
-                            deployer_addr.as_deref(),
-                        ));
-                    }
-                    None => continue,
-                }
-            }
         } else {
-            // Fallback path: every segment is UNSPECIFIED. This is the
-            // expected shape during rollout, not a defect.
+            tracing::warn!(
+                target: "f1r3fly.node.web.enricher",
+                deploy_sig = %deploy_sig,
+                "report carries no recognized phase marker and contains \
+                 unrecognized phase values; those segments are scanned \
+                 by the positional fallback"
+            );
+        }
+    }
+
+    let mut user_transfers = Vec::new();
+    if any_marked {
+        // Marked path (also covers mixed reports): keep USER and
+        // real UNSPECIFIED (treated as USER). Drop PRECHARGE and
+        // REFUND wholesale. Ignore unrecognized discriminants
+        // (warned above) so a future or malformed phase is never
+        // scanned as USER. No positional skip, no shape check, no
+        // amount arithmetic on this path.
+        let has_unspecified = classified
+            .iter()
+            .any(|c| matches!(c, Some(ReportPhase::Unspecified)));
+        if has_unspecified {
             tracing::debug!(
                 target: "f1r3fly.node.web.enricher",
                 deploy_sig = %deploy_sig,
-                "report carries no phase marker; using positional precharge fallback"
+                "marked report also contains UNSPECIFIED segments; \
+                 treating them as USER"
             );
+        }
+        for (single_report, c) in deploy.report.iter().zip(classified.iter()) {
+            match c {
+                Some(phase) if is_system_phase(*phase) => continue,
+                Some(_) => {
+                    user_transfers.extend(find_transfers_in_report(
+                        single_report,
+                        transfer_unforgeable,
+                        deployer_addr.as_deref(),
+                    ));
+                }
+                None => continue,
+            }
+        }
+    } else {
+        // Fallback path: every segment is UNSPECIFIED. This is the
+        // expected shape during rollout, not a defect.
+        tracing::debug!(
+            target: "f1r3fly.node.web.enricher",
+            deploy_sig = %deploy_sig,
+            "report carries no phase marker; using positional precharge fallback"
+        );
 
-            let precharge_amount = deploy_info
-                .and_then(|info| {
-                    shared::rust::token_amount::TokenAmount::parse(&info.phlo_price)
-                        .ok()
-                        .map(|price| price.into_bigint() * info.phlo_limit)
-                })
-                .unwrap_or_default();
+        let precharge_amount = deploy_info
+            .and_then(|info| {
+                shared::rust::token_amount::TokenAmount::parse(&info.phlo_price)
+                    .ok()
+                    .map(|price| price.into_bigint() * info.phlo_limit)
+            })
+            .unwrap_or_default();
 
-            let batches: &[models::casper::SingleReport] = if precharge_amount
-                == num_bigint::BigInt::from(0)
-            {
+        let batches: &[models::casper::SingleReport] =
+            if precharge_amount == num_bigint::BigInt::from(0) {
                 &deploy.report
             } else {
                 let first = &deploy.report[0];
@@ -246,19 +287,16 @@ pub fn extract_transfers_from_report(
                 }
             };
 
-            for single_report in batches {
-                user_transfers.extend(find_transfers_in_report(
-                    single_report,
-                    transfer_unforgeable,
-                    deployer_addr.as_deref(),
-                ));
-            }
+        for single_report in batches {
+            user_transfers.extend(find_transfers_in_report(
+                single_report,
+                transfer_unforgeable,
+                deployer_addr.as_deref(),
+            ));
         }
-
-        transfers_by_deploy.insert(deploy_sig, user_transfers);
     }
 
-    transfers_by_deploy
+    Some((deploy_sig, user_transfers))
 }
 
 /// Classify a raw proto `phase` value into a recognized `ReportPhase`,
@@ -543,6 +581,49 @@ mod tests {
         assert_eq!(transfers[0].to_addr, "receiver_addr");
         assert_eq!(transfers[0].amount_raw, "1000");
         assert_eq!(transfers[0].from_addr, deployer_addr);
+    }
+
+    // Streaming the deploys of an encoded report gives the transfers that
+    // the decoded report gives, for every deploy and for one deploy.
+    #[test]
+    fn encoded_report_gives_the_transfers_of_the_decoded_report() {
+        let transfer_unforgeable = make_transfer_unforgeable();
+        let (deployer_hex, deployer_addr) = make_deployer();
+        let deploy = |sig: &str, to: &str, amount: i64| DeployInfoWithEventData {
+            deploy_info: Some(make_deploy_info_with_charge(sig, &deployer_hex, 100, 1)).into(),
+            report: vec![
+                make_transfer_report(&transfer_unforgeable, &deployer_addr, "pos_vault_addr", 100),
+                make_transfer_report(&transfer_unforgeable, &deployer_addr, to, amount),
+            ],
+        };
+        let mut report = make_block_event(deploy("deploy_a", "receiver_a", 1000));
+        report.deploys.push(deploy("deploy_b", "receiver_b", 700));
+        report.deploys.push(DeployInfoWithEventData {
+            deploy_info: Some(make_deploy_info_with_charge(
+                "deploy_empty",
+                &deployer_hex,
+                100,
+                1,
+            ))
+            .into(),
+            report: vec![],
+        });
+        let encoded = EncodedBlockReport::encode(&report);
+
+        let expected = extract_transfers_from_report(&report, &transfer_unforgeable);
+        assert_eq!(expected.len(), 2);
+        assert_eq!(
+            extract_transfers_from_encoded(&encoded, &transfer_unforgeable).unwrap(),
+            expected
+        );
+        for sig in ["deploy_a", "deploy_b", "deploy_empty", "deploy_missing"] {
+            assert_eq!(
+                extract_deploy_transfers_from_encoded(&encoded, sig, &transfer_unforgeable)
+                    .unwrap(),
+                expected.get(sig).cloned().unwrap_or_default(),
+                "{sig}"
+            );
+        }
     }
 
     // 2. [precharge, user, refund] → only the user transfer (refund excluded

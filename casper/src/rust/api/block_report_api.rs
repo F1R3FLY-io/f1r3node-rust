@@ -11,13 +11,12 @@ use prost::bytes::Bytes;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
 use shared::rust::store::key_value_store::KvStoreError;
-use shared::rust::store::key_value_typed_store::KeyValueTypedStore;
 use shared::rust::ByteString;
 use tokio::sync::Semaphore;
 
 use crate::rust::api::block_api::BlockAPI;
 use crate::rust::engine::engine_cell::EngineCell;
-use crate::rust::report_store::ReportStore;
+use crate::rust::report_store::{EncodedBlockReport, ReportStore};
 use crate::rust::reporting_casper::{self, ReplayResult, ReportCaptureBuffer, ReportingCasper};
 use crate::rust::safety_oracle::CliqueOracleImpl;
 use crate::rust::util::proto_util;
@@ -142,6 +141,11 @@ pub struct BlockReportAPI {
     /// One permit for the whole node: report generation replays a block, so
     /// concurrent replays are what this API exists to bound.
     block_report_semaphore: Arc<Semaphore>,
+    /// One permit for decoding a whole report. A decoded report takes about
+    /// 25 times its encoded size on the heap (#1536), so full reports are
+    /// decoded one at a time. Readers that need some deploys stream them
+    /// from the encoding instead.
+    full_report_decode: Arc<Semaphore>,
     /// When true, allows block reports on validator nodes (bypasses read-only check)
     dev_mode: bool,
     /// Height window of the report cache below the last finalized block; 0
@@ -171,6 +175,7 @@ impl BlockReportAPI {
             block_store,
             oracle,
             block_report_semaphore: Arc::new(Semaphore::new(1)),
+            full_report_decode: Arc::new(Semaphore::new(1)),
             dev_mode,
             report_cache_retention: 0,
             report_prune_cursor: Arc::new(std::sync::Mutex::new(0)),
@@ -198,10 +203,12 @@ impl BlockReportAPI {
         &self,
         block: &BlockMessage,
         casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
-    ) -> ApiErr<BlockEventInfo> {
+    ) -> ApiErr<EncodedBlockReport> {
         let report_result = self.trace_block(block, casper).await?;
-        self.event_info_from_replay(block, casper, report_result)
-            .await
+        let report = self
+            .event_info_from_replay(block, casper, report_result)
+            .await?;
+        Ok(EncodedBlockReport::encode(&report))
     }
 
     async fn trace_block(
@@ -279,7 +286,7 @@ impl BlockReportAPI {
         block: &BlockMessage,
         casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
         permit_policy: ReportPermit,
-    ) -> ApiErr<BlockEventInfo> {
+    ) -> ApiErr<EncodedBlockReport> {
         let _permit = match permit_policy {
             ReportPermit::RejectIfHeld => match self.block_report_semaphore.try_acquire() {
                 Ok(permit) => permit,
@@ -310,7 +317,7 @@ impl BlockReportAPI {
         force_replay: bool,
         block: &BlockMessage,
         casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
-    ) -> ApiErr<BlockEventInfo> {
+    ) -> ApiErr<EncodedBlockReport> {
         // Re-checked under the permit: a replay that finished while this caller
         // was queueing has already cached the answer.
         if !force_replay {
@@ -378,8 +385,8 @@ impl BlockReportAPI {
         &self,
         block: &BlockMessage,
         casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
-        report: BlockEventInfo,
-    ) -> ApiErr<BlockEventInfo> {
+        report: EncodedBlockReport,
+    ) -> ApiErr<EncodedBlockReport> {
         let window = self.report_window(casper).await?;
         if let Some((dag, window_start)) = &window {
             let block_number = dag
@@ -393,7 +400,7 @@ impl BlockReportAPI {
         }
 
         self.report_store
-            .put(vec![(report_cache_key(&block.block_hash), report.clone())])
+            .put_encoded(report_cache_key(&block.block_hash), &report)
             .map_err(|e| BlockReportError::StoreError(e.to_string()))?;
 
         if let Some((dag, window_start)) = window {
@@ -407,7 +414,7 @@ impl BlockReportAPI {
         &self,
         block: &BlockMessage,
         casper: &Arc<dyn crate::rust::casper::MultiParentCasper + Send + Sync>,
-    ) -> Option<BlockEventInfo> {
+    ) -> Option<EncodedBlockReport> {
         let encoded = self.report_capture.as_ref()?.take(&block.block_hash)?;
         let reject = |reason: String| {
             metrics::counter!("block_report.capture_rejected", "source" => "casper").increment(1);
@@ -418,25 +425,28 @@ impl BlockReportAPI {
                 "Captured report rejected; replaying the block"
             );
         };
-        let mut report = match <BlockEventInfo as prost::Message>::decode(encoded.as_slice()) {
-            Ok(report) => report,
+        // The report stays encoded: decoding it would take about 25 times
+        // its size on the heap (#1536). Only the post-state hash is read.
+        let report = EncodedBlockReport::new(encoded);
+        let post_state = match report.post_state_hash() {
+            Ok(post_state) => post_state,
             Err(error) => {
                 reject(format!("decode failed: {}", error));
                 return None;
             }
         };
         let expected_post_state = proto_util::post_state_hash(block);
-        if report.post_state_hash.as_ref() != expected_post_state.as_ref() {
+        if post_state.as_slice() != expected_post_state.as_ref() {
             reject("post-state differs from the block".to_string());
             return None;
         }
-        match BlockAPI::get_light_block_info(casper.as_ref(), block).await {
-            Ok(light_block) => report.block_info = Some(light_block).into(),
+        let report = match BlockAPI::get_light_block_info(casper.as_ref(), block).await {
+            Ok(light_block) => report.with_block_info(light_block),
             Err(error) => {
                 reject(format!("light block info: {}", error));
                 return None;
             }
-        }
+        };
         metrics::counter!("block_report.capture_used", "source" => "casper").increment(1);
         let used = self
             .capture_verify_seq
@@ -445,7 +455,13 @@ impl BlockReportAPI {
         let verify = self.capture_verify_every > 0
             && used.is_multiple_of(u64::from(self.capture_verify_every));
         if verify {
-            self.verify_captured_report(block, casper, &report).await;
+            match report.decode() {
+                Ok(captured) => self.verify_captured_report(block, casper, &captured).await,
+                Err(error) => {
+                    reject(format!("decode failed: {}", error));
+                    return None;
+                }
+            }
         }
         Some(report)
     }
@@ -694,25 +710,49 @@ impl BlockReportAPI {
         self.report_store.delete_measured(keys)
     }
 
-    /// Get block report for a given block hash.
+    /// Get the whole block report for a given block hash. The report is
+    /// decoded while no other caller decodes a whole report.
     pub async fn block_report(
         &self,
         hash: BlockHash,
         force_replay: bool,
     ) -> ApiErr<BlockEventInfo> {
+        let report = self
+            .block_report_with_permit(hash, force_replay, ReportPermit::Wait)
+            .await?;
+        let _decode = self
+            .full_report_decode
+            .acquire()
+            .await
+            .map_err(|error| BlockReportError::SemaphoreError(error.to_string()))?;
+        report
+            .decode()
+            .map_err(|error| BlockReportError::StoreError(error.to_string()))
+    }
+
+    /// Get the whole block report, encoded. A caller that sends the report
+    /// on, such as the HTTP trace endpoint, converts it one deploy at a time
+    /// instead of decoding it whole.
+    pub async fn block_report_encoded(
+        &self,
+        hash: BlockHash,
+        force_replay: bool,
+    ) -> ApiErr<EncodedBlockReport> {
         self.block_report_with_permit(hash, force_replay, ReportPermit::Wait)
             .await
     }
 
-    /// Get the block report for enriching a read: the cached report, else a
-    /// replay only when no other replay holds the permit, else `Busy` at once.
-    pub async fn block_report_if_idle(&self, hash: BlockHash) -> ApiErr<BlockEventInfo> {
+    /// Get the encoded block report for enriching a read: the cached report,
+    /// else a replay only when no other replay holds the permit, else `Busy`
+    /// at once. Read the deploys with `EncodedBlockReport::for_each_deploy` or
+    /// `find_deploy` rather than decoding the whole report.
+    pub async fn block_report_if_idle(&self, hash: BlockHash) -> ApiErr<EncodedBlockReport> {
         self.block_report_with_permit(hash, false, ReportPermit::RejectIfHeld)
             .await
     }
 
     /// Generate and cache a report for background pre-caching.
-    pub async fn prewarm_block_report(&self, hash: BlockHash) -> ApiErr<BlockEventInfo> {
+    pub async fn prewarm_block_report(&self, hash: BlockHash) -> ApiErr<EncodedBlockReport> {
         self.block_report_with_permit(hash, false, ReportPermit::Wait)
             .await
     }
@@ -751,7 +791,7 @@ impl BlockReportAPI {
         &self,
         dag: &KeyValueDagRepresentation,
         mut should_report: impl FnMut(&BlockHash) -> bool,
-        mut on_report: impl FnMut(BlockHash, i64, BlockEventInfo),
+        mut on_report: impl FnMut(BlockHash, i64, EncodedBlockReport),
     ) -> ApiErr<()> {
         let mut retry_error = None;
         for page in self.finalized_report_pages(dag)? {
@@ -798,7 +838,7 @@ impl BlockReportAPI {
         hash: BlockHash,
         force_replay: bool,
         permit_policy: ReportPermit,
-    ) -> ApiErr<BlockEventInfo> {
+    ) -> ApiErr<EncodedBlockReport> {
         let eng = self.engine_cell.get().await;
         let casper = eng
             .with_casper()
@@ -842,13 +882,10 @@ impl BlockReportAPI {
             .await
     }
 
-    fn cached_report(&self, hash: &BlockHash) -> ApiErr<Option<BlockEventInfo>> {
-        let cached = self
-            .report_store
-            .get(&vec![report_cache_key(hash)])
-            .map_err(|e| BlockReportError::StoreError(e.to_string()))?;
-
-        Ok(cached.into_iter().next().flatten())
+    fn cached_report(&self, hash: &BlockHash) -> ApiErr<Option<EncodedBlockReport>> {
+        self.report_store
+            .get_encoded(&report_cache_key(hash))
+            .map_err(|e| BlockReportError::StoreError(e.to_string()))
     }
 
     /// Create system deploy report from replay results

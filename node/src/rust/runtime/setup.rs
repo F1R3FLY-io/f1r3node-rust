@@ -1743,7 +1743,7 @@ mod report_event_tests {
             block.block_hash.clone(),
             2,
             1,
-            &report,
+            &casper::rust::report_store::EncodedBlockReport::encode(&report),
         );
         super::recover_block_reports(
             &storage,
@@ -1999,7 +1999,7 @@ impl RecentBlockReports {
         hash: BlockHash,
         height: i64,
         start: i64,
-        report: &models::casper::BlockEventInfo,
+        report: &casper::rust::report_store::EncodedBlockReport,
     ) {
         if !self.hashes.contains_key(&hash)
             && publish_report_transfers(
@@ -2030,12 +2030,17 @@ fn publish_report_transfers(
     transfer_unforgeable: &models::rhoapi::Par,
     hash: String,
     height: i64,
-    report: &models::casper::BlockEventInfo,
+    report: &casper::rust::report_store::EncodedBlockReport,
 ) -> bool {
-    use crate::rust::web::block_info_enricher::extract_transfers_from_report;
+    use crate::rust::web::block_info_enricher::extract_transfers_from_encoded;
 
-    let transfers =
-        build_deploy_transfers(extract_transfers_from_report(report, transfer_unforgeable));
+    let transfers = match extract_transfers_from_encoded(report, transfer_unforgeable) {
+        Ok(transfers) => build_deploy_transfers(transfers),
+        Err(error) => {
+            tracing::warn!(block_hash = %hash, %error, "Failed to read the transfers of a block report");
+            return false;
+        }
+    };
     if transfers.is_empty() {
         return true;
     }
