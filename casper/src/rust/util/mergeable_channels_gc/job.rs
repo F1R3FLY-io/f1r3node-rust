@@ -8,10 +8,12 @@ use block_storage::rust::dag::block_dag_key_value_storage::{
 use block_storage::rust::dag::dag_gc_store::{DagGcStore, GC_PAGE_SIZE};
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use models::rust::block_hash::BlockHash;
+use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use models::rust::validator::Validator;
 use shared::rust::store::key_value_store::KvStoreError;
 
+use super::diagnostics::{Report, Source, Witness};
 use crate::rust::casper::CasperShardConf;
 use crate::rust::finality::floor::{active_latest_messages, Floor};
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
@@ -36,6 +38,7 @@ pub enum GcProgress {
 pub struct GcSweep {
     phase: Phase,
     pending_len: usize,
+    last_warning: Option<(i64, std::time::Instant)>,
 }
 
 impl GcSweep {
@@ -44,6 +47,7 @@ impl GcSweep {
 
 struct Pass {
     dag: KeyValueDagRepresentation,
+    report: Report,
     floor: Floor,
     conf: CasperShardConf,
     target: i64,
@@ -58,6 +62,20 @@ struct Pass {
     /// and GC admits it without the finalized / moved-past gates — see
     /// `below_restore_floor`. `None` if no LFS restore has recorded a floor.
     restore_floor: Option<i64>,
+}
+
+impl Pass {
+    fn completed(&self, sweep: &mut GcSweep) {
+        if !self.conf.enable_block_store_gc {
+            return;
+        }
+        if self.retry_cursor.is_some() {
+            metrics::counter!("block_store_gc_partial_passes_total").increment(1);
+            return;
+        }
+        self.report
+            .publish(self.floor.block_number, &mut sweep.last_warning);
+    }
 }
 
 #[derive(Default)]
@@ -116,21 +134,36 @@ pub(super) fn lowest_citable_floor(
     dag: &KeyValueDagRepresentation,
     local_floor: Floor,
     active_latest: &HashMap<Validator, BlockHash>,
-) -> Result<Floor, KvStoreError> {
+) -> Result<(Floor, Option<Witness>), KvStoreError> {
     let mut lowest = local_floor;
+    let mut witness = None;
     let mut lowest_justified: HashMap<Validator, i32> = HashMap::new();
     for (validator, hash) in active_latest {
         let Some(latest) = dag.own_testimony(validator, hash)? else {
             continue;
         };
-        lower_to_floor_of(dag, hash, &mut lowest)?;
+        lower_to_floor_of(
+            dag,
+            hash,
+            &mut lowest,
+            &mut witness,
+            Source::ActiveLatest,
+            &latest,
+        )?;
         for justification in &latest.justifications {
             let Some(justified) =
                 dag.own_testimony(&justification.validator, &justification.latest_block_hash)?
             else {
                 continue;
             };
-            lower_to_floor_of(dag, &justification.latest_block_hash, &mut lowest)?;
+            lower_to_floor_of(
+                dag,
+                &justification.latest_block_hash,
+                &mut lowest,
+                &mut witness,
+                Source::Justification,
+                &justified,
+            )?;
             lowest_justified
                 .entry(justification.validator.clone())
                 .and_modify(|sequence| *sequence = (*sequence).min(justified.sequence_number))
@@ -146,27 +179,47 @@ pub(super) fn lowest_citable_floor(
             if block.sequence_number < from_sequence {
                 break;
             }
-            lower_to_floor_of(dag, &hash, &mut lowest)?;
+            lower_to_floor_of(
+                dag,
+                &hash,
+                &mut lowest,
+                &mut witness,
+                Source::SenderHistory,
+                &block,
+            )?;
             cursor = dag.self_justification(&hash)?;
         }
     }
-    Ok(lowest)
+    Ok((lowest, witness))
 }
 
 fn lower_to_floor_of(
     dag: &KeyValueDagRepresentation,
     block_hash: &BlockHash,
     lowest: &mut Floor,
+    witness: &mut Option<Witness>,
+    source: Source,
+    block: &BlockMetadata,
 ) -> Result<(), KvStoreError> {
     let Some(floor_hash) = dag.get_cached_floor(block_hash)? else {
         return Ok(());
     };
     let block_number = dag.block_number_unsafe(&floor_hash)?;
+    let candidate = || Witness {
+        source,
+        sender: block.sender.clone(),
+        height: block.block_number,
+    };
     if block_number < lowest.block_number {
+        *witness = Some(candidate());
         *lowest = Floor {
             hash: floor_hash,
             block_number,
         };
+    } else if block_number == lowest.block_number
+        && witness.as_ref().is_some_and(|old| candidate() < *old)
+    {
+        *witness = Some(candidate());
     }
     Ok(())
 }
@@ -209,20 +262,14 @@ fn start_pass(
     // walk when body-store GC is enabled; keep the narrower
     // mergeable-only depth when it is off so the mergeable-channel
     // behavior does not regress.
-    let citation_depth =
-        i64::from(conf.max_parent_depth) + i64::from(conf.mergeable_channels_gc_depth_buffer);
-    let depth = if conf.enable_block_store_gc {
-        citation_depth + conf.deploy_lifespan
-    } else {
-        citation_depth
-    };
+    let depth = super::retention_depth(conf);
     // Body-GC anchors on the lowest floor a block this node may still judge
     // can cite, not on the local LFB. See `lowest_citable_floor` for the
     // derivation. Mergeable-only passes keep the local LFB — merges run
     // against the local view and do not reach into stale validators'
     // deploy-lifespan windows.
     let floor = if conf.enable_block_store_gc {
-        lowest_citable_floor(&preliminary, floor, &active_latest)?
+        lowest_citable_floor(&preliminary, floor, &active_latest)?.0
     } else {
         floor
     };
@@ -232,10 +279,11 @@ fn start_pass(
     let Some(fresh_local_floor) = cached_floor(&dag)? else {
         return Ok(None);
     };
-    let floor = if conf.enable_block_store_gc {
+    let local = fresh_local_floor.block_number;
+    let (floor, witness) = if conf.enable_block_store_gc {
         lowest_citable_floor(&dag, fresh_local_floor, &active_latest)?
     } else {
-        fresh_local_floor
+        (fresh_local_floor, None)
     };
     // `active_latest` was computed by the caller — bonded in PoS at the floor
     // state, not slashed, not unbonded. A validator the chain has retired
@@ -243,6 +291,7 @@ fn start_pass(
     // shared loop that freeze now wedges block-body deletion too.
     Ok(Some(Pass {
         dag,
+        report: Report::new(local, witness, depth),
         floor,
         conf: conf.clone(),
         target: state.claimed_ceiling.unwrap_or(-1),
@@ -283,6 +332,9 @@ where
                 Some(pass) => sweep.phase = Phase::Discover(pass),
                 None => {
                     metrics::counter!("mergeable_channels_gc_floor_deferred").increment(1);
+                    if conf.enable_block_store_gc {
+                        metrics::counter!("block_store_gc_deferred_total", "reason" => "missing_floor").increment(1);
+                    }
                     tracing::warn!("mergeable-channel GC deferred: last finalized block has no persisted floor");
                     sweep.pending_len = 0;
                     return Ok(GcProgress::Complete {
@@ -325,13 +377,14 @@ where
                 };
             }
             Phase::FindMinimum {
-                pass,
+                mut pass,
                 cursor,
                 mut minimum,
                 mut has_below_floor,
             } => {
                 let rows = store.retry_page(cursor.as_deref(), page)?;
-                for (hash, _) in rows.rows {
+                for (hash, height) in rows.rows {
+                    pass.report.observe(height);
                     if !pass.dag.contains(&hash)? {
                         if store.drop_unfinalized(&hash)? {
                             metrics::counter!("mergeable_channels_gc_dropped_unfinalized")
@@ -355,13 +408,15 @@ where
                         }
                         continue;
                     }
-                    if super::reaches_ancestor_check(
+                    if let Some(reason) = super::retention_before_ancestry(
                         &pass.dag,
                         &hash,
                         &pass.floor,
                         &pass.conf,
                         pass.restore_floor,
                     )? {
+                        pass.report.retain(reason, height);
+                    } else {
                         let height = pass.dag.block_number_unsafe(&hash)?;
                         minimum = Some(minimum.map_or(height, |lowest| lowest.min(height)));
                     }
@@ -386,6 +441,7 @@ where
                     None => {
                         store.finish_retry_page(None)?;
                         sweep.pending_len = 0;
+                        pass.completed(sweep);
                         return Ok(GcProgress::Complete {
                             deleted,
                             blocks_deleted,
@@ -407,6 +463,7 @@ where
                 if pass.conf.enable_block_store_gc && pass.target >= 0 {
                     effective_anchor.fetch_max(pass.target, Ordering::Release);
                 }
+                pass.report.retained = Default::default();
                 sweep.phase = Phase::Delete {
                     pass,
                     moved_past,
@@ -414,23 +471,25 @@ where
                 };
             }
             Phase::Delete {
-                pass,
+                mut pass,
                 moved_past,
                 cursor,
             } => {
                 let rows = store.retry_page(cursor.as_deref(), page)?;
                 let mut collected = 0;
-                for (hash, _) in rows.rows {
-                    if !pass.dag.contains(&hash)?
-                        || !super::is_safe_to_delete(
-                            &pass.dag,
-                            &hash,
-                            &pass.floor,
-                            &pass.conf,
-                            moved_past.as_ref(),
-                            pass.restore_floor,
-                        )?
-                    {
+                for (hash, height) in rows.rows {
+                    if !pass.dag.contains(&hash)? {
+                        continue;
+                    }
+                    if let Some(reason) = super::retention_reason(
+                        &pass.dag,
+                        &hash,
+                        &pass.floor,
+                        &pass.conf,
+                        moved_past.as_ref(),
+                        pass.restore_floor,
+                    )? {
+                        pass.report.retain(reason, height);
                         continue;
                     }
                     // Label collections that arrived via the restore-floor
@@ -468,6 +527,7 @@ where
                     store.remove_retry(&hash)?;
                 }
                 sweep.pending_len = collected;
+                pass.report.deleted += blocks_deleted;
                 store.finish_retry_page(rows.next.as_deref())?;
                 match rows.next {
                     Some(next) => {
@@ -494,6 +554,7 @@ where
                         if pass.conf.enable_block_store_gc && pass.target >= 0 {
                             storage.gc_store().advance_effective_anchor(pass.target)?;
                         }
+                        pass.completed(sweep);
                         return Ok(GcProgress::Complete {
                             deleted,
                             blocks_deleted,
@@ -550,13 +611,26 @@ pub async fn collect_garbage(
     // entire state machine so start_pass can run it internally. Only Idle→
     // Discover transitions actually consume it; later turns read the stored
     // copy in `Pass`.
-    let active_latest = match preliminary_floor(storage)? {
+    let count_error = |_: &KvStoreError| {
+        if conf.enable_block_store_gc {
+            metrics::counter!("block_store_gc_errors_total").increment(1);
+        }
+    };
+    let active_latest = match preliminary_floor(storage).inspect_err(count_error)? {
         Some(floor) => {
-            match active_latest_messages(&storage.get_representation()?, blocks, runtime, &floor)
-                .await
+            match active_latest_messages(
+                &storage.get_representation().inspect_err(count_error)?,
+                blocks,
+                runtime,
+                &floor,
+            )
+            .await
             {
                 Ok(active) => active,
                 Err(e) => {
+                    if conf.enable_block_store_gc {
+                        metrics::counter!("block_store_gc_deferred_total", "reason" => "active_set").increment(1);
+                    }
                     tracing::warn!(
                         "mergeable-channel GC: active-validator filter failed ({}); skipping tick",
                         e
@@ -588,7 +662,8 @@ pub async fn collect_garbage(
         },
         GC_PAGE_SIZE,
     );
-    if result.is_err() {
+    if let Err(error) = &result {
+        count_error(error);
         sweep.phase = Phase::Idle;
         sweep.pending_len = 0;
     }
@@ -624,6 +699,224 @@ mod tests {
     use super::*;
 
     fn hash(n: u8) -> BlockHash { vec![n; 32].into() }
+
+    fn two_row_turn<'a>(
+        storage: &'a BlockDagKeyValueStorage,
+        blocks: &'a KeyValueBlockStore,
+        conf: &'a CasperShardConf,
+        active: &'a HashMap<Validator, BlockHash>,
+    ) -> impl Fn(&mut GcSweep) -> GcProgress + 'a {
+        let anchor = AtomicI64::new(0);
+        move |sweep| {
+            run_turn(
+                sweep,
+                storage,
+                blocks,
+                conf,
+                &anchor,
+                active,
+                &mut |_| Ok(true),
+                2,
+            )
+            .unwrap()
+        }
+    }
+
+    fn finish(turn: impl Fn(&mut GcSweep) -> GcProgress, sweep: &mut GcSweep) {
+        for _ in 0..100 {
+            if matches!(turn(sweep), GcProgress::Complete { .. }) {
+                return;
+            }
+        }
+        panic!("GC did not complete");
+    }
+
+    fn gc_metrics(recorder: &metrics_util::debugging::DebuggingRecorder) -> HashMap<String, f64> {
+        use metrics_util::debugging::DebugValue;
+        recorder
+            .snapshotter()
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter(|(key, ..)| key.key().name().starts_with("block_store_gc_"))
+            .map(|(key, _, _, value)| {
+                let mut name = key.key().name().to_owned();
+                for label in key.key().labels() {
+                    assert_eq!(label.key(), "reason");
+                    name.push('/');
+                    name.push_str(label.value());
+                }
+                let value = match value {
+                    DebugValue::Counter(n) => n as f64,
+                    DebugValue::Gauge(n) => n.into_inner(),
+                    DebugValue::Histogram(_) => panic!("unexpected histogram"),
+                };
+                (name, value)
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_empty_scan_and_the_strict_body_window_have_distinct_samples() {
+        let (storage, blocks, mut conf, _) = linear_chain_with_block_store(true).await;
+        conf.max_parent_depth = 15;
+        conf.mergeable_channels_gc_depth_buffer = 10;
+        conf.deploy_lifespan = 300;
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        let mut sweep = GcSweep::new();
+        let collect = |sweep: &mut GcSweep| {
+            run_turn(
+                sweep,
+                &storage,
+                &blocks,
+                &conf,
+                &AtomicI64::new(0),
+                &all_as_active_latest(&storage),
+                &mut |_| Ok(true),
+                GC_PAGE_SIZE,
+            )
+            .unwrap()
+        };
+        assert!(matches!(collect(&mut sweep), GcProgress::Complete {
+            blocks_deleted: 0,
+            ..
+        }));
+        let empty = gc_metrics(&recorder);
+        assert_eq!(empty["block_store_gc_retry_entries"], 0.0);
+        assert_eq!(empty["block_store_gc_oldest_retry_height"], -1.0);
+        assert!(sweep.last_warning.is_none());
+
+        put(&storage, &blocks, hash(21), 329, vec![hash(20)]);
+        finalize_with_floor(&storage, 21).await;
+        assert!(matches!(collect(&mut sweep), GcProgress::Complete {
+            blocks_deleted: 3,
+            ..
+        }));
+        let sample = gc_metrics(&recorder);
+        assert_eq!(sample["block_store_gc_retention_depth"], 325.0);
+        assert_eq!(
+            sample["block_store_gc_retained_total/retention_window"],
+            1.0
+        );
+        assert!(blocks.get(&hash(3)).unwrap().is_none());
+        assert!(blocks.get(&hash(4)).unwrap().is_some());
+        assert_eq!(queued(&storage), HashSet::from([hash(4)]));
+    }
+
+    #[tokio::test]
+    async fn the_next_old_view_limits_collection_after_the_first_signer_leaves() {
+        let (storage, blocks, _, _) = linear_chain_with_block_store(true).await;
+        for n in [8u8, 14] {
+            let mut signer = template();
+            signer.sender = vec![n; 65].into();
+            signer.block_hash = side(n);
+            signer.body.state.block_number = i64::from(n);
+            signer.header.parents_hash_list = vec![hash(n - 1)];
+            blocks.put(side(n), &signer).unwrap();
+            drop(storage.insert(&signer, InsertMode::Normal).unwrap());
+            storage
+                .get_representation()
+                .unwrap()
+                .put_cached_floor(side(n), hash(n - 2))
+                .unwrap();
+        }
+        let dag = storage.get_representation().unwrap();
+        let mut active = all_as_active_latest(&storage);
+        for n in [8u8, 14] {
+            let (floor, limiting) =
+                lowest_citable_floor(&dag, cached_floor(&dag).unwrap().unwrap(), &active).unwrap();
+            assert_eq!(floor.hash, hash(n - 2));
+            let signer = limiting.unwrap();
+            assert!(matches!(signer.source, Source::ActiveLatest));
+            assert_eq!(signer.height, i64::from(n));
+            assert_eq!(active.remove(&signer.sender), Some(side(n)));
+        }
+        let (floor, limiting) =
+            lowest_citable_floor(&dag, cached_floor(&dag).unwrap().unwrap(), &active).unwrap();
+        assert_eq!(floor.hash, hash(20));
+        assert!(limiting.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_pinned_pass_reports_all_pages_even_when_no_candidate_reaches_ancestry() {
+        let (storage, blocks, mut conf, _) = linear_chain_with_block_store(true).await;
+        conf.deploy_lifespan = 4;
+        storage.gc_store().reserve_discovery(12).unwrap();
+        let mut silent = template();
+        silent.sender = vec![2; 65].into();
+        silent.block_hash = side(14);
+        silent.body.state.block_number = 14;
+        silent.header.parents_hash_list = vec![hash(13)];
+        blocks.put(silent.block_hash.clone(), &silent).unwrap();
+        drop(storage.insert(&silent, InsertMode::Normal).unwrap());
+        storage
+            .get_representation()
+            .unwrap()
+            .put_cached_floor(side(14), hash(12))
+            .unwrap();
+        let active = all_as_active_latest(&storage);
+        let mut sweep = GcSweep::new();
+        let turn = two_row_turn(&storage, &blocks, &conf, &active);
+        finish(&turn, &mut sweep);
+        assert!(blocks.get(&hash(3)).unwrap().is_none());
+        assert!(blocks.get(&hash(4)).unwrap().is_some());
+        let before = queued(&storage);
+        assert_eq!(before, (4..=12).map(hash).collect());
+
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        assert!(matches!(turn(&mut sweep), GcProgress::Yielded { .. }));
+        assert!(gc_metrics(&recorder).is_empty());
+        finish(&turn, &mut sweep);
+        assert_eq!(queued(&storage), before);
+        let values = gc_metrics(&recorder);
+        assert_eq!(values["block_store_gc_passes_total"], 1.0);
+        assert_eq!(values["block_store_gc_local_floor"], 20.0);
+        assert_eq!(values["block_store_gc_effective_floor"], 12.0);
+        assert_eq!(values["block_store_gc_floor_lag"], 8.0);
+        assert_eq!(values["block_store_gc_retention_depth"], 8.0);
+        assert_eq!(values["block_store_gc_retry_entries"], 9.0);
+        assert_eq!(values["block_store_gc_oldest_retry_height"], 4.0);
+        assert_eq!(values["block_store_gc_retained_total/stale_view"], 8.0);
+        assert_eq!(
+            values["block_store_gc_retained_total/retention_window"],
+            1.0
+        );
+        assert!(values["block_store_gc_last_completed_timestamp_seconds"] > 0.0);
+        let warning = sweep.last_warning.expect("stale view warning");
+        finish(&turn, &mut sweep);
+        assert_eq!(sweep.last_warning, Some(warning));
+    }
+
+    #[tokio::test]
+    async fn a_retry_suffix_does_not_replace_a_complete_pass_sample() {
+        let (storage, blocks, mut conf, _) = linear_chain_with_block_store(true).await;
+        conf.deploy_lifespan = 4;
+        let active = all_as_active_latest(&storage);
+        let mut sweep = GcSweep::new();
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let _guard = metrics::set_default_local_recorder(&recorder);
+        let turn = two_row_turn(&storage, &blocks, &conf, &active);
+        assert!(
+            (0..100).any(|_| matches!(turn(&mut sweep), GcProgress::Yielded { .. })
+                && matches!(sweep.phase, Phase::Delete { .. }))
+        );
+        assert!(storage.gc_store().retry_cursor().unwrap().is_some());
+        sweep = GcSweep::new();
+        finish(&turn, &mut sweep);
+        let partial = gc_metrics(&recorder);
+        assert_eq!(partial["block_store_gc_partial_passes_total"], 1.0);
+        assert!(!partial.contains_key("block_store_gc_retry_entries"));
+        finish(&turn, &mut sweep);
+        let complete = gc_metrics(&recorder);
+        assert_eq!(complete["block_store_gc_retry_entries"], 1.0);
+        assert_eq!(complete["block_store_gc_oldest_retry_height"], 12.0);
+        assert_eq!(
+            complete["block_store_gc_retained_total/retention_window"],
+            1.0
+        );
+    }
 
     fn template() -> BlockMessage {
         get_random_block(
@@ -1135,6 +1428,8 @@ mod tests {
     /// lose block bodies because of an unrelated upgrade.
     #[tokio::test]
     async fn block_bodies_are_retained_when_the_flag_is_off() {
+        let recorder = metrics_util::debugging::DebuggingRecorder::new();
+        let _guard = metrics::set_default_local_recorder(&recorder);
         let (storage, blocks, conf, all) = linear_chain_with_block_store(false).await;
         let expected = reference(&storage, &all, &super::super::tests::floor_at(20), &conf);
         assert!(
@@ -1144,6 +1439,7 @@ mod tests {
 
         let collected = run_to_completion(&storage, &blocks, &conf, 3);
         assert_eq!(collected, expected, "mergeable GC still runs");
+        assert!(gc_metrics(&recorder).is_empty());
 
         for hash in &expected {
             assert!(

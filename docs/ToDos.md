@@ -26,6 +26,27 @@ The migration epics, EPIC-003 through EPIC-008, used a local coordination file, 
 
 ## Active Coordination
 
+### EPIC-033: Block-store collection diagnostics
+
+```yaml
+epic_id: EPIC-033
+title: "Explain why a running collector retains block bodies"
+status: in_progress
+priority: p2
+user_story: US-009
+tasks:
+  - id: TASK-033-1
+    title: "Report the limiting floor and verify collection after a validator returns"
+    status: in_progress
+    claimed_by: human-38791501+semyon-dev@users.noreply.github.com
+    claimed_at: 2027-01-01T16:28:33Z
+    branch: feature/1547-block-store-gc-diagnostics
+    notes: "Issue #1547. Preserve the deletion rules."
+    acceptance:
+      - "A completed pass reports both floors, the oldest retry height and retention reasons."
+      - "Peers validate the first returning block and collect eligible bodies after stale citations advance."
+```
+
 ### EPIC-032: Storage-only cold-leaf compression
 
 ```yaml
