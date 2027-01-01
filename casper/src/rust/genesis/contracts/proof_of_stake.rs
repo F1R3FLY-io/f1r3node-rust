@@ -55,6 +55,47 @@ impl ProofOfStake {
         format!("{{{}}}", map_entries)
     }
 
+    pub fn key_sets_entry(validators: &[Validator]) -> String {
+        if validators.iter().all(|validator| validator.keys.is_empty()) {
+            return String::new();
+        }
+        let mut sorted_validators = validators.to_vec();
+        sorted_validators.sort_by(|a, b| a.pk.bytes.cmp(&b.pk.bytes));
+        let entries = sorted_validators
+            .iter()
+            .map(|validator| {
+                let keys = validator
+                    .keys
+                    .iter()
+                    .map(|key| format!("\"{}\".hexToBytes()", hex::encode(&key.bytes)))
+                    .collect::<Vec<String>>()
+                    .join(", ");
+                format!(
+                    " \"{}\".hexToBytes() : [{}]",
+                    hex::encode(&validator.pk.bytes),
+                    keys
+                )
+            })
+            .collect::<Vec<String>>()
+            .join(", ");
+        format!("\n          \"keySets\"           : {{{}}},", entries)
+    }
+
+    pub fn key_sets_contract(validators: &[Validator]) -> String {
+        if validators.iter().all(|validator| validator.keys.is_empty()) {
+            return String::new();
+        }
+        concat!(
+            "contract PoS(@\"getKeySets\", returnCh) = {\n",
+            "          for (@state <<- stateCh) {\n",
+            "            returnCh!(state.get(\"keySets\"))\n",
+            "          }\n",
+            "        } |\n",
+            "        "
+        )
+        .to_string()
+    }
+
     pub fn public_keys(pos_multi_sig_public_keys: &[String]) -> String {
         let indent_brackets = 12;
         let indent_keys = indent_brackets + 2;

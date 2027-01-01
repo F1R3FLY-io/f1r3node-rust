@@ -203,6 +203,7 @@ async fn run_block_creator_create_memory_profile() {
             minimum_bond: 1.into(),
             maximum_bond: (i64::MAX as u64).into(),
             validators: vec![GenesisValidator {
+                keys: Vec::new(),
                 pk: validator_pk.clone(),
                 stake: 100.into(),
             }],
@@ -453,6 +454,7 @@ async fn run_block_creator_phase_split_memory_profile() {
             minimum_bond: 1.into(),
             maximum_bond: (i64::MAX as u64).into(),
             validators: vec![GenesisValidator {
+                keys: Vec::new(),
                 pk: validator_pk.clone(),
                 stake: 100.into(),
             }],

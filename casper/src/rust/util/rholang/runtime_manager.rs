@@ -1253,6 +1253,14 @@ impl RuntimeManager {
         Ok(computed)
     }
 
+    pub async fn compute_key_sets(
+        &self,
+        hash: &StateHash,
+    ) -> Result<Vec<(Validator, Vec<crypto::rust::public_key::PublicKey>)>, CasperError> {
+        let runtime = self.spawn_runtime().await?;
+        RuntimeOps::new(runtime).compute_key_sets(hash).await
+    }
+
     /// The stake a slash can take from each validator at `hash`: its bond
     /// plus any withdrawn stake still in quarantine. Validators with none
     /// are left out.

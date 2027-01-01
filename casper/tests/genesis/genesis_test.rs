@@ -221,6 +221,7 @@ async fn from_input_files(
     let validators: Vec<Validator> = bonds
         .iter()
         .map(|(pk, stake)| Validator {
+            keys: Vec::new(),
             pk: pk.clone(),
             stake: stake.clone(),
         })

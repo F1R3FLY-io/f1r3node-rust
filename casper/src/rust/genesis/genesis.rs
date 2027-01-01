@@ -457,6 +457,7 @@ mod tests {
             initial_balance: balance,
         };
         let validators = [Validator {
+            keys: Vec::new(),
             pk: standard_deploys::POS_GENERATOR_PUB_KEY.clone(),
             stake: 1.into(),
         }];
@@ -482,6 +483,7 @@ mod tests {
             minimum_bond: 1.into(),
             maximum_bond: TokenAmount::max(),
             validators: vec![Validator {
+                keys: Vec::new(),
                 pk: standard_deploys::POS_GENERATOR_PUB_KEY.clone(),
                 stake: 100.into(),
             }],

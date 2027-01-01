@@ -103,6 +103,77 @@ async fn a_protocol_8_genesis_holds_its_suite() {
 }
 
 #[tokio::test]
+async fn a_protocol_8_genesis_holds_the_key_set_of_each_validator() {
+    use casper::rust::genesis::contracts::validator::Validator;
+    use crypto::rust::public_key::PublicKey;
+    use crypto::rust::suite::backend::DEFAULT_BACKEND;
+    use crypto::rust::suite::context::SuiteCrypto;
+
+    for suite in [SuiteId::Classical1, SuiteId::Pq1, SuiteId::Hybrid1] {
+        let name = suite.name();
+        let crypto = SuiteCrypto::new(suite, DEFAULT_BACKEND).unwrap();
+        let rm = runtime_manager().await;
+        let mut genesis = parameters(PROTOCOL_V8);
+        let mut expected: Vec<(Vec<u8>, Vec<PublicKey>)> = Vec::new();
+        genesis.proof_of_stake.validators = [100u64, 250]
+            .into_iter()
+            .map(|stake| {
+                let keys = crypto.generate().unwrap().public;
+                let identifier = crypto.key_identifier(&keys).unwrap();
+                expected.push((identifier.clone(), keys.clone()));
+                Validator {
+                    pk: PublicKey::from_bytes(&identifier),
+                    stake: stake.into(),
+                    keys,
+                }
+            })
+            .collect();
+        expected.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let block =
+            Genesis::create_genesis_block_with_policy(&rm, &genesis, Some(&policy_with(suite)))
+                .await
+                .unwrap_or_else(|error| panic!("a {name} genesis builds: {error:?}"));
+        assert!(block.body.deploys.iter().all(|d| !d.is_failed), "{name}");
+
+        let mut read: Vec<(Vec<u8>, Vec<PublicKey>)> = rm
+            .compute_key_sets(&block.body.state.post_state_hash)
+            .await
+            .expect("the key sets read back")
+            .into_iter()
+            .map(|(validator, keys)| (validator.to_vec(), keys))
+            .collect();
+        read.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(read, expected, "{name}");
+
+        let bonds: Vec<Vec<u8>> = block
+            .body
+            .state
+            .bonds
+            .iter()
+            .map(|bond| bond.validator.to_vec())
+            .collect();
+        for (identifier, _) in &expected {
+            assert!(bonds.contains(identifier), "{name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_genesis_without_key_sets_gives_none() {
+    let rm = runtime_manager().await;
+    let genesis = parameters(PROTOCOL_V6);
+    let block = Genesis::create_genesis_block_with_policy(&rm, &genesis, Some(&policy()))
+        .await
+        .expect("a protocol 6 genesis builds");
+    let read = rm
+        .compute_key_sets(&block.body.state.post_state_hash)
+        .await
+        .expect("the query runs");
+    assert!(read.is_empty());
+}
+
+#[tokio::test]
 async fn the_suite_and_the_protocol_version_must_agree() {
     let rm = runtime_manager().await;
     let error = |result: Result<_, casper::rust::errors::CasperError>| match result {

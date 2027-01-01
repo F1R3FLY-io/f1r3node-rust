@@ -342,6 +342,14 @@ pub fn pos_v6_generator(pos: &ProofOfStake, shard_id: &str) -> Signed<DeployData
                 "initialBonds",
                 &ProofOfStake::initial_bonds_with_suffix(&pos.validators, ""),
             ),
+            (
+                "keySetsEntry",
+                &ProofOfStake::key_sets_entry(&pos.validators),
+            ),
+            (
+                "keySetsContract",
+                &ProofOfStake::key_sets_contract(&pos.validators),
+            ),
             ("epochLength", &pos.epoch_length.to_string()),
             ("quarantineLength", &pos.quarantine_length.to_string()),
             (
@@ -525,6 +533,49 @@ mod tests {
     /// panic here indicates either the composed source fails to
     /// parse / normalize (fs_genesis.rs or embedded .rho divergence)
     /// or the signature derivation drifted.
+    fn pinned_pos() -> ProofOfStake {
+        use crypto::rust::public_key::PublicKey;
+
+        use crate::rust::genesis::contracts::validator::Validator;
+
+        ProofOfStake {
+            minimum_bond: 1.into(),
+            maximum_bond: (i64::MAX as u64).into(),
+            validators: vec![
+                Validator {
+                    keys: Vec::new(),
+                    pk: PublicKey::from_bytes(&[0x04; 65]),
+                    stake: 100u64.into(),
+                },
+                Validator {
+                    keys: Vec::new(),
+                    pk: PublicKey::from_bytes(&[0x05; 65]),
+                    stake: 250u64.into(),
+                },
+            ],
+            epoch_length: 1000,
+            quarantine_length: 50000,
+            number_of_active_validators: 100,
+            fault_tolerance_threshold_ppm: 0,
+            max_parent_depth: 15,
+            deploy_lifespan: 50,
+            min_phlo_price: 0.into(),
+            max_phlo_limit: 20_000_000,
+            pos_multi_sig_public_keys: Vec::new(),
+            pos_multi_sig_quorum: 0,
+        }
+    }
+
+    #[test]
+    fn the_protocol_6_proof_of_stake_deploy_without_key_sets_has_the_pinned_text() {
+        let deploy = pos_v6_generator(&pinned_pos(), "root");
+        let digest = crypto::rust::hash::blake2b256::Blake2b256::hash(
+            deploy.data.term.as_bytes().to_vec(),
+        );
+        assert_eq!(hex::encode(digest), "ef1bacfafbe1af23d9bce29e70a8b27026e93efdf71930f780185e7c245708e5");
+        assert_eq!(hex::encode(&deploy.sig), "304402206b8164e8bea1a23660f87a96bee848ae0bd42c976a43964a502ba00e097d46d40220414d6b45d0c450244737cbc2a5e985884313b4a5f3d1df8f92d49dd7dae5e7e3");
+    }
+
     #[test]
     fn fs_generator_empty_bundle_compiles() { let _ = fs_generator("root", &[], None); }
 

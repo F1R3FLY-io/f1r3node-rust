@@ -213,6 +213,7 @@ async fn run_compute_parents_post_state_finalized_skew_regression() {
             minimum_bond: 1.into(),
             maximum_bond: (i64::MAX as u64).into(),
             validators: vec![GenesisValidator {
+                keys: Vec::new(),
                 pk: validator_pk.clone(),
                 stake: 100.into(),
             }],
@@ -454,6 +455,7 @@ async fn run_compute_parents_dag_cover_fast_path_regression() {
             minimum_bond: 1.into(),
             maximum_bond: (i64::MAX as u64).into(),
             validators: vec![GenesisValidator {
+                keys: Vec::new(),
                 pk: validator_pk.clone(),
                 stake: 100.into(),
             }],
@@ -721,6 +723,7 @@ async fn run_compute_parents_post_state_missing_mergeable_regression() {
             minimum_bond: 1.into(),
             maximum_bond: (i64::MAX as u64).into(),
             validators: vec![GenesisValidator {
+                keys: Vec::new(),
                 pk: validator_pk.clone(),
                 stake: 100.into(),
             }],
@@ -935,6 +938,7 @@ async fn run_block_index_cache_bound_test() {
             minimum_bond: 1.into(),
             maximum_bond: (i64::MAX as u64).into(),
             validators: vec![GenesisValidator {
+                keys: Vec::new(),
                 pk: validator_pk.clone(),
                 stake: 100.into(),
             }],
@@ -1162,9 +1166,9 @@ async fn run_visible_blocks_scope_test() {
             minimum_bond: 1.into(),
             maximum_bond: (i64::MAX as u64).into(),
             validators: vec![
-                GenesisValidator { pk: v1_pk.clone(), stake: 100.into() },
-                GenesisValidator { pk: v2_pk.clone(), stake: 100.into() },
-                GenesisValidator { pk: v3_pk.clone(), stake: 100.into() },
+                GenesisValidator { pk: v1_pk.clone(), stake: 100.into(), keys: Vec::new() },
+                GenesisValidator { pk: v2_pk.clone(), stake: 100.into(), keys: Vec::new() },
+                GenesisValidator { pk: v3_pk.clone(), stake: 100.into(), keys: Vec::new() },
             ],
             epoch_length: 1000,
             quarantine_length: 50000,
@@ -1410,6 +1414,7 @@ async fn run_restored_node_merge_scope_test() {
             minimum_bond: 1.into(),
             maximum_bond: (i64::MAX as u64).into(),
             validators: vec![GenesisValidator {
+                keys: Vec::new(),
                 pk: validator_pk.clone(),
                 stake: 100.into(),
             }],

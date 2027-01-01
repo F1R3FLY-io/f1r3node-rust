@@ -25,7 +25,7 @@ in {
           "randomImages"      : {},
           "randomNumbers"     : {},
           "pendingBonds"      : {},
-          "spentReceipts"     : Set(),
+          "spentReceipts"     : Set(),$$keySetsEntry$$
         }) |
         contract settlePendingBonds(doneCh) = {
           new processCh in {
@@ -129,7 +129,7 @@ in {
         contract PoS(@"getConsensusParameters", returnCh) = {
           returnCh!(($$maxParentDepth$$, $$deployLifespan$$, $$minPhloPrice$$n, $$epochLength$$, $$maxPhloLimit$$, $$quarantineLength$$))
         } |
-        contract PoS(@"bond", @receipt, @amount, returnCh, handleCh) = {
+        $$keySetsContract$$contract PoS(@"bond", @receipt, @amount, returnCh, handleCh) = {
           new keyCh in {
             RevBondAdmin!("receipt", receipt, *keyCh) |
             for (@key <- keyCh) {
