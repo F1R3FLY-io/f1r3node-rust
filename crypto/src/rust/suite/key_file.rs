@@ -96,9 +96,7 @@ pub(crate) fn algorithm_identifier(der: &[u8]) -> Result<&[u8], KeyFileError> {
     let mut fields = DerReader::new(outer.read_tag(TAG_SEQUENCE).map_err(malformed)?);
     fields.read_tag(TAG_INTEGER).map_err(malformed)?;
     let mut algorithm = DerReader::new(fields.read_tag(TAG_SEQUENCE).map_err(malformed)?);
-    algorithm
-        .read_tag(TAG_OBJECT_IDENTIFIER)
-        .map_err(malformed)
+    algorithm.read_tag(TAG_OBJECT_IDENTIFIER).map_err(malformed)
 }
 
 pub(crate) fn expect_algorithm(der: &[u8], expected: &[u8]) -> Result<(), KeyFileError> {
@@ -1008,12 +1006,23 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("validator.key");
-        write_private_key_file(&path, BackendId::AwsLc, SEED_SCHEME, &rfc_seed(), "password")
-            .unwrap();
+        write_private_key_file(
+            &path,
+            BackendId::AwsLc,
+            SEED_SCHEME,
+            &rfc_seed(),
+            "password",
+        )
+        .unwrap();
         for mode in [0o640u32, 0o604, 0o644, 0o660, 0o606, 0o610, 0o601, 0o777] {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
             assert_eq!(
-                reason(read_private_key_file(&path, BackendId::AwsLc, SEED_SCHEME, "password")),
+                reason(read_private_key_file(
+                    &path,
+                    BackendId::AwsLc,
+                    SEED_SCHEME,
+                    "password"
+                )),
                 KeyFileError::Permissions { mode },
                 "{mode:o}"
             );
@@ -1050,8 +1059,14 @@ mod tests {
     fn the_writer_that_does_not_replace_refuses_a_file_that_exists() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("validator.key");
-        create_private_key_file(&path, BackendId::AwsLc, SEED_SCHEME, &rfc_seed(), "password")
-            .unwrap();
+        create_private_key_file(
+            &path,
+            BackendId::AwsLc,
+            SEED_SCHEME,
+            &rfc_seed(),
+            "password",
+        )
+        .unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

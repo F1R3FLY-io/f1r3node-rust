@@ -546,7 +546,11 @@ fn generate_key_set(
         return Err(eyre::eyre!("The stake must be a positive number."));
     }
 
-    let names: Vec<&str> = suite.signatures.iter().map(|scheme| scheme.name()).collect();
+    let names: Vec<&str> = suite
+        .signatures
+        .iter()
+        .map(|scheme| scheme.name())
+        .collect();
     let key_paths: Vec<PathBuf> = names
         .iter()
         .map(|name| path.join(format!("f1r3fly.{name}.key")))
@@ -587,7 +591,10 @@ fn generate_key_set(
     contents.push((&bond_path, bond_line));
     for (index, (file, text)) in contents.iter().enumerate() {
         if let Err(error) = write_new_file(file, text) {
-            for written in key_paths.iter().chain(contents[..index].iter().map(|entry| entry.0)) {
+            for written in key_paths
+                .iter()
+                .chain(contents[..index].iter().map(|entry| entry.0))
+            {
                 let _ = std::fs::remove_file(written);
             }
             return Err(eyre::eyre!(
@@ -616,7 +623,10 @@ fn generate_key_set(
     ));
     let listed = key_paths
         .iter()
-        .map(|file| file.canonicalize().map(|full| format!("\"{}\"", full.display())))
+        .map(|file| {
+            file.canonicalize()
+                .map(|full| format!("\"{}\"", full.display()))
+        })
         .collect::<std::io::Result<Vec<String>>>()?;
     report.push_str(&format!("validator-key-paths = [{}]", listed.join(", ")));
     console_io.println_str(&report)?;

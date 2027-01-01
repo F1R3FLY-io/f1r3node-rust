@@ -83,7 +83,11 @@ impl RecordingConsole {
     fn with_passwords(passwords: &[&str]) -> Self {
         RecordingConsole {
             lines: Vec::new(),
-            passwords: passwords.iter().rev().map(|text| text.to_string()).collect(),
+            passwords: passwords
+                .iter()
+                .rev()
+                .map(|text| text.to_string())
+                .collect(),
         }
     }
 }

@@ -608,7 +608,12 @@ async fn validate_with_policy(
         .proof_of_stake
         .validators
         .iter()
-        .map(|v| (models::rust::identifier::validator_id(&v.pk), v.stake.clone()))
+        .map(|v| {
+            (
+                models::rust::identifier::validator_id(&v.pk),
+                v.stake.clone(),
+            )
+        })
         .collect();
     BlockApproverProtocol::<TransportLayerTestImpl>::validate_candidate(
         runtime_manager,

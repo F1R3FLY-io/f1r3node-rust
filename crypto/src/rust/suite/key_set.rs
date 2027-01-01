@@ -148,7 +148,10 @@ mod tests {
     fn set_reason(result: Result<Vec<PrivateKey>, SuiteError>) -> KeySetError {
         match result {
             Err(SuiteError::KeySet { reason }) => reason,
-            other => panic!("expected a key set refusal, got {:?}", other.map(|keys| keys.len())),
+            other => panic!(
+                "expected a key set refusal, got {:?}",
+                other.map(|keys| keys.len())
+            ),
         }
     }
 
@@ -266,7 +269,12 @@ mod tests {
         assert!(names(directory.path()).is_empty());
         write_private_key_set(SuiteId::Hybrid1, BackendId::AwsLc, &paths, PASSWORD).unwrap();
         assert_eq!(
-            set_reason(read_private_key_set(SuiteId::Hybrid1, BackendId::AwsLc, &paths, "")),
+            set_reason(read_private_key_set(
+                SuiteId::Hybrid1,
+                BackendId::AwsLc,
+                &paths,
+                ""
+            )),
             KeySetError::EmptyPassword
         );
     }
@@ -277,7 +285,12 @@ mod tests {
         let path = directory.path().join("validator.key");
         let twice = vec![path.clone(), path];
         assert_eq!(
-            set_reason(read_private_key_set(SuiteId::Hybrid1, BackendId::AwsLc, &twice, PASSWORD)),
+            set_reason(read_private_key_set(
+                SuiteId::Hybrid1,
+                BackendId::AwsLc,
+                &twice,
+                PASSWORD
+            )),
             KeySetError::DuplicatePath { index: 1 }
         );
         assert_eq!(
@@ -335,7 +348,11 @@ mod tests {
         assert!(matches!(read(&text), KeyFileError::Pem(_)));
 
         let label = directory.path().join("label.key");
-        std::fs::write(&label, pem::encode(&pem::Pem::new("PRIVATE KEY", vec![1u8, 2, 3]))).unwrap();
+        std::fs::write(
+            &label,
+            pem::encode(&pem::Pem::new("PRIVATE KEY", vec![1u8, 2, 3])),
+        )
+        .unwrap();
         #[cfg(unix)]
         set_mode(&label, 0o600);
         assert_eq!(read(&label), KeyFileError::Label {
@@ -343,7 +360,9 @@ mod tests {
         });
 
         let damaged = directory.path().join("damaged.key");
-        let container = pem::Pem::new("ENCRYPTED PRIVATE KEY", vec![0x30u8, 0x03, 0x02, 0x01, 0x00]);
+        let container = pem::Pem::new("ENCRYPTED PRIVATE KEY", vec![
+            0x30u8, 0x03, 0x02, 0x01, 0x00,
+        ]);
         std::fs::write(&damaged, pem::encode(&container)).unwrap();
         #[cfg(unix)]
         set_mode(&damaged, 0o600);
@@ -365,7 +384,12 @@ mod tests {
 
         let other_scheme = vec![good[0].clone(), good[0].clone()];
         assert_eq!(
-            set_reason(read_private_key_set(suite, BackendId::AwsLc, &other_scheme, PASSWORD)),
+            set_reason(read_private_key_set(
+                suite,
+                BackendId::AwsLc,
+                &other_scheme,
+                PASSWORD
+            )),
             KeySetError::DuplicatePath { index: 1 }
         );
         let copy = directory.path().join("copy.key");
@@ -392,14 +416,22 @@ mod tests {
                 }
             })
         );
-        assert_eq!(names(directory.path()), vec!["validator.ml-dsa-87.key".to_string()]);
+        assert_eq!(names(directory.path()), vec![
+            "validator.ml-dsa-87.key".to_string()
+        ]);
         assert_eq!(std::fs::read(&paths[1]).unwrap(), b"earlier content");
 
         std::fs::remove_file(&paths[1]).unwrap();
         write_private_key_set(suite, BackendId::AwsLc, &paths, PASSWORD).unwrap();
-        let before: Vec<Vec<u8>> = paths.iter().map(|path| std::fs::read(path).unwrap()).collect();
+        let before: Vec<Vec<u8>> = paths
+            .iter()
+            .map(|path| std::fs::read(path).unwrap())
+            .collect();
         assert!(write_private_key_set(suite, BackendId::AwsLc, &paths, PASSWORD).is_err());
-        let after: Vec<Vec<u8>> = paths.iter().map(|path| std::fs::read(path).unwrap()).collect();
+        let after: Vec<Vec<u8>> = paths
+            .iter()
+            .map(|path| std::fs::read(path).unwrap())
+            .collect();
         assert_eq!(before, after);
     }
 
@@ -409,7 +441,10 @@ mod tests {
         let suite = SuiteId::Hybrid1;
         let set = vec![
             directory.path().join("validator.secp256k1.key"),
-            directory.path().join("no-such-directory").join("validator.ml-dsa-87.key"),
+            directory
+                .path()
+                .join("no-such-directory")
+                .join("validator.ml-dsa-87.key"),
         ];
         let result = write_private_key_set(suite, BackendId::AwsLc, &set, PASSWORD);
         match result {
@@ -438,7 +473,11 @@ mod tests {
         let text = directory.path().join("text.key");
         std::fs::write(&text, format!("{PASSWORD} is not a key file")).unwrap();
         let label = directory.path().join("label.key");
-        std::fs::write(&label, pem::encode(&pem::Pem::new("PRIVATE KEY", vec![1u8, 2, 3]))).unwrap();
+        std::fs::write(
+            &label,
+            pem::encode(&pem::Pem::new("PRIVATE KEY", vec![1u8, 2, 3])),
+        )
+        .unwrap();
         let open = directory.path().join("open.key");
         std::fs::copy(&good[1], &open).unwrap();
         #[cfg(unix)]
@@ -457,17 +496,67 @@ mod tests {
         let mut keep = |result: Result<Vec<PrivateKey>, SuiteError>| {
             errors.push(result.expect_err("each case is a refusal"));
         };
-        keep(read_private_key_set(suite, BackendId::AwsLc, &one, PASSWORD));
-        keep(read_private_key_set(suite, BackendId::AwsLc, &twice, PASSWORD));
+        keep(read_private_key_set(
+            suite,
+            BackendId::AwsLc,
+            &one,
+            PASSWORD,
+        ));
+        keep(read_private_key_set(
+            suite,
+            BackendId::AwsLc,
+            &twice,
+            PASSWORD,
+        ));
         keep(read_private_key_set(suite, BackendId::AwsLc, &good, ""));
-        keep(read_private_key_set(suite, BackendId::AwsLc, &wrong_order, PASSWORD));
-        keep(read_private_key_set(suite, BackendId::RustCrypto, &wrong_order, PASSWORD));
-        keep(read_private_key_set(suite, BackendId::AwsLc, &with_second(&missing), PASSWORD));
-        keep(read_private_key_set(suite, BackendId::AwsLc, &with_second(directory.path()), PASSWORD));
-        keep(read_private_key_set(suite, BackendId::AwsLc, &with_second(&text), PASSWORD));
-        keep(read_private_key_set(suite, BackendId::AwsLc, &with_second(&label), PASSWORD));
-        keep(read_private_key_set(suite, BackendId::AwsLc, &with_second(&open), PASSWORD));
-        keep(read_private_key_set(suite, BackendId::AwsLc, &good, &format!("{PASSWORD}x")));
+        keep(read_private_key_set(
+            suite,
+            BackendId::AwsLc,
+            &wrong_order,
+            PASSWORD,
+        ));
+        keep(read_private_key_set(
+            suite,
+            BackendId::RustCrypto,
+            &wrong_order,
+            PASSWORD,
+        ));
+        keep(read_private_key_set(
+            suite,
+            BackendId::AwsLc,
+            &with_second(&missing),
+            PASSWORD,
+        ));
+        keep(read_private_key_set(
+            suite,
+            BackendId::AwsLc,
+            &with_second(directory.path()),
+            PASSWORD,
+        ));
+        keep(read_private_key_set(
+            suite,
+            BackendId::AwsLc,
+            &with_second(&text),
+            PASSWORD,
+        ));
+        keep(read_private_key_set(
+            suite,
+            BackendId::AwsLc,
+            &with_second(&label),
+            PASSWORD,
+        ));
+        keep(read_private_key_set(
+            suite,
+            BackendId::AwsLc,
+            &with_second(&open),
+            PASSWORD,
+        ));
+        keep(read_private_key_set(
+            suite,
+            BackendId::AwsLc,
+            &good,
+            &format!("{PASSWORD}x"),
+        ));
         let written = write_private_key_set(suite, BackendId::AwsLc, &good, PASSWORD);
         errors.push(written.expect_err("the files exist"));
         #[cfg(unix)]
@@ -475,7 +564,11 @@ mod tests {
 
         let secrets: Vec<String> = keys.iter().map(|key| hex::encode(&key.bytes)).collect();
         for error in &errors {
-            for form in [format!("{error}"), format!("{error:?}"), format!("{error:#?}")] {
+            for form in [
+                format!("{error}"),
+                format!("{error:?}"),
+                format!("{error:#?}"),
+            ] {
                 let lower = form.to_lowercase();
                 assert!(!form.contains(PASSWORD), "{form}");
                 for secret in &secrets {
