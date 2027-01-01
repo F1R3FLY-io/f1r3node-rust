@@ -1,6 +1,7 @@
 use thiserror::Error;
 
 use super::ids::{BackendId, DigestId, SchemeId, SuiteId};
+use super::key_file::KeyFileError;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum SuiteError {
@@ -28,6 +29,11 @@ pub enum SuiteError {
     InvalidKey { scheme: SchemeId, reason: String },
     #[error("{scheme} signing failed: {reason}")]
     SigningFailed { scheme: SchemeId, reason: String },
+    #[error("invalid {scheme} key file: {reason}")]
+    KeyFile {
+        scheme: SchemeId,
+        reason: KeyFileError,
+    },
     #[error("random number generation failed: {0}")]
     Random(String),
 }

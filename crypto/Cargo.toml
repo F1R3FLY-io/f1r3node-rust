@@ -22,7 +22,7 @@ ff = "0.13.1"
 getrandom = "0.2.16"
 hex = { workspace = true }
 k256 = { workspace = true }
-ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "pkcs8", "zeroize"] }
 tracing = { workspace = true }
 nanorand = "0.7.0"
 num-bigint = { workspace = true }
