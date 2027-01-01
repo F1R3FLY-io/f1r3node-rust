@@ -840,16 +840,28 @@ mod tests {
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
 
         let created = directory.path().join("created.key");
-        write_private_key_file(&created, BackendId::AwsLc, SEED_SCHEME, &rfc_seed(), "password")
-            .unwrap();
+        write_private_key_file(
+            &created,
+            BackendId::AwsLc,
+            SEED_SCHEME,
+            &rfc_seed(),
+            "password",
+        )
+        .unwrap();
         assert_eq!(mode(&created), 0o600);
 
         let replaced = directory.path().join("replaced.key");
         std::fs::write(&replaced, b"earlier content that is longer than nothing").unwrap();
         std::fs::set_permissions(&replaced, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(mode(&replaced), 0o644);
-        write_private_key_file(&replaced, BackendId::AwsLc, SEED_SCHEME, &rfc_seed(), "password")
-            .unwrap();
+        write_private_key_file(
+            &replaced,
+            BackendId::AwsLc,
+            SEED_SCHEME,
+            &rfc_seed(),
+            "password",
+        )
+        .unwrap();
         assert_eq!(mode(&replaced), 0o600);
         assert_eq!(
             read_private_key_file(&replaced, BackendId::AwsLc, SEED_SCHEME, "password").unwrap(),
