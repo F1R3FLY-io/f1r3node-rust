@@ -211,6 +211,7 @@ pub(crate) fn create_approval(
     let signature_bytes = secp256k1.sign_with_private_key(&sig_data, private_key);
 
     let signature = ProtoSignature {
+        signatures: Vec::new(),
         public_key: public_key.bytes.clone(),
         algorithm: "secp256k1".to_string(),
         sig: bytes::Bytes::from(signature_bytes),
@@ -233,6 +234,7 @@ fn create_invalid_approval(candidate: &ApprovedBlockCandidate) -> BlockApproval 
     let signature_bytes = secp256k1.sign_with_private_key(&sig_data, &private_key);
 
     let signature = ProtoSignature {
+        signatures: Vec::new(),
         public_key: public_key.bytes.clone(),
         algorithm: "secp256k1".to_string(),
         sig: signature_bytes.into(),

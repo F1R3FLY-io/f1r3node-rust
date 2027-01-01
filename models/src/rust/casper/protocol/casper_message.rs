@@ -866,6 +866,7 @@ impl BlockMessage {
 
     pub fn to_proto(&self) -> BlockMessageProto {
         BlockMessageProto {
+            signatures: Vec::new(),
             block_hash: self.block_hash.clone(),
             header: Some(self.header.to_proto()),
             body: Some(self.body.to_proto()),
@@ -1632,6 +1633,7 @@ impl Cosignature {
 
     fn to_proto(&self) -> DeployCosignature {
         DeployCosignature {
+            signatures: Vec::new(),
             cosigner: self.cosigner.clone().into(),
             sig: self.sig.clone().into(),
             sig_algorithm: self.sig_algorithm.clone(),
@@ -2548,6 +2550,7 @@ mod tests {
         let approval = BlockApproval {
             candidate: candidate.clone(),
             sig: Signature {
+                signatures: Vec::new(),
                 public_key: Bytes::from_static(b"pk"),
                 algorithm: "secp256k1".to_string(),
                 sig: Bytes::from_static(b"sig"),
