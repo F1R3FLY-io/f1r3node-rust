@@ -17,10 +17,7 @@ const TAG_PUBLIC_KEY_CONSTRUCTED: u8 = 0xa1;
 
 fn malformed(error: DerError) -> KeyFileError { KeyFileError::Malformed(error.to_string()) }
 
-pub(crate) fn encode(
-    identifier: &[u8],
-    seed: &[u8],
-) -> Result<Zeroizing<Vec<u8>>, KeyFileError> {
+pub(crate) fn encode(identifier: &[u8], seed: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeyFileError> {
     if seed.len() != SEED_LEN {
         return Err(KeyFileError::SeedLength {
             expected: SEED_LEN,
@@ -38,10 +35,7 @@ pub(crate) fn encode(
     Ok(Zeroizing::new(element(TAG_SEQUENCE, &body)))
 }
 
-pub(crate) fn decode(
-    identifier: &[u8],
-    bytes: &[u8],
-) -> Result<Zeroizing<Vec<u8>>, KeyFileError> {
+pub(crate) fn decode(identifier: &[u8], bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeyFileError> {
     let mut outer = DerReader::new(bytes);
     let body = outer.read_tag(TAG_SEQUENCE).map_err(malformed)?;
     if !outer.is_empty() {
@@ -92,7 +86,11 @@ pub(crate) fn decode(
                 "the private key has tag {tag:#04x}"
             )))
         }
-        None => return Err(KeyFileError::Malformed("the private key is empty".to_string())),
+        None => {
+            return Err(KeyFileError::Malformed(
+                "the private key is empty".to_string(),
+            ))
+        }
     }
     let seed = key.read_tag(TAG_SEED).map_err(malformed)?;
     if seed.len() != SEED_LEN {

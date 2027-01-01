@@ -2,7 +2,6 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use aws_lc_rs::signature::{
     KeyPair, PqdsaKeyPair, UnparsedPublicKey, ML_DSA_87, ML_DSA_87_SIGNING,
 };
-
 use zeroize::Zeroizing;
 
 use crate::rust::private_key::PrivateKey;

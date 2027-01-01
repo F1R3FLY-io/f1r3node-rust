@@ -195,7 +195,9 @@ mod tests {
         }
         assert_eq!(element(TAG_SEQUENCE, &[0u8; 127])[..2], [0x30, 0x7f]);
         assert_eq!(element(TAG_SEQUENCE, &[0u8; 128])[..3], [0x30, 0x81, 0x80]);
-        assert_eq!(element(TAG_SEQUENCE, &[0u8; 256])[..4], [0x30, 0x82, 0x01, 0x00]);
+        assert_eq!(element(TAG_SEQUENCE, &[0u8; 256])[..4], [
+            0x30, 0x82, 0x01, 0x00
+        ]);
     }
 
     #[test]
@@ -208,7 +210,11 @@ mod tests {
             &[0x04, 0xff],
         ];
         for case in cases {
-            assert_eq!(DerReader::new(case).read(), Err(DerError::Length), "{case:02x?}");
+            assert_eq!(
+                DerReader::new(case).read(),
+                Err(DerError::Length),
+                "{case:02x?}"
+            );
         }
     }
 
@@ -218,7 +224,11 @@ mod tests {
             0x04, 0x82, 0x01,
         ]];
         for case in cases {
-            assert_eq!(DerReader::new(case).read(), Err(DerError::Truncated), "{case:02x?}");
+            assert_eq!(
+                DerReader::new(case).read(),
+                Err(DerError::Truncated),
+                "{case:02x?}"
+            );
         }
         assert_eq!(
             DerReader::new(&[0x04, 0x00]).read_tag(TAG_SEQUENCE),
@@ -227,7 +237,10 @@ mod tests {
                 found: TAG_OCTET_STRING
             })
         );
-        assert_eq!(DerReader::new(&[0x1f, 0x00]).read(), Err(DerError::HighTagNumber));
+        assert_eq!(
+            DerReader::new(&[0x1f, 0x00]).read(),
+            Err(DerError::HighTagNumber)
+        );
         let mut reader = DerReader::new(&[0x05, 0x00, 0x00]);
         assert_eq!(reader.read_tag(TAG_NULL).unwrap(), &[] as &[u8]);
         assert_eq!(reader.finish(), Err(DerError::Trailing));
@@ -235,7 +248,18 @@ mod tests {
 
     #[test]
     fn a_small_unsigned_integer_is_written_and_read() {
-        for value in [0u32, 1, 127, 128, 255, 256, 2048, 0x7fff_ffff, 0x8000_0000, u32::MAX] {
+        for value in [
+            0u32,
+            1,
+            127,
+            128,
+            255,
+            256,
+            2048,
+            0x7fff_ffff,
+            0x8000_0000,
+            u32::MAX,
+        ] {
             let bytes = unsigned(value);
             let mut reader = DerReader::new(&bytes);
             let content = reader.read_tag(TAG_INTEGER).unwrap();
@@ -258,7 +282,10 @@ mod tests {
             dotted(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13]),
             "2.16.840.1.101.3.4.3.19"
         );
-        assert_eq!(dotted(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]), "1.2.840.10045.2.1");
+        assert_eq!(
+            dotted(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]),
+            "1.2.840.10045.2.1"
+        );
         assert_eq!(dotted(&[]), "");
         assert_eq!(dotted(&[0x2a, 0x86]), "2a86");
     }

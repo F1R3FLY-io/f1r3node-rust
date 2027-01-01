@@ -225,9 +225,7 @@ fn encrypt_with(
 }
 
 fn expect_identifier(reader: &mut DerReader<'_>, expected: &[u8]) -> Result<(), KeyFileError> {
-    let found = reader
-        .read_tag(TAG_OBJECT_IDENTIFIER)
-        .map_err(malformed)?;
+    let found = reader.read_tag(TAG_OBJECT_IDENTIFIER).map_err(malformed)?;
     if found == expected {
         Ok(())
     } else {
@@ -280,14 +278,19 @@ fn decrypt(container: &[u8], password: &[u8]) -> Result<Zeroizing<Vec<u8>>, KeyF
     if derivation_parameters.is_empty() {
         return Err(unsupported("the default pseudorandom function"));
     }
-    let mut function =
-        DerReader::new(derivation_parameters.read_tag(TAG_SEQUENCE).map_err(malformed)?);
+    let mut function = DerReader::new(
+        derivation_parameters
+            .read_tag(TAG_SEQUENCE)
+            .map_err(malformed)?,
+    );
     derivation_parameters.finish().map_err(malformed)?;
     expect_identifier(&mut function, &HMAC_SHA_256)?;
     if !function.is_empty() {
         let null = function.read_tag(TAG_NULL).map_err(malformed)?;
         if !null.is_empty() {
-            return Err(KeyFileError::Malformed("a null element has content".to_string()));
+            return Err(KeyFileError::Malformed(
+                "a null element has content".to_string(),
+            ));
         }
     }
     function.finish().map_err(malformed)?;
@@ -328,7 +331,8 @@ mod tests {
     use crate::rust::suite::backends::seed_form;
     use crate::rust::util::key_util::KeyUtil;
 
-    const RFC_9881_SEED_EXAMPLE: &str = "3034020100300b06096086480165030403130422802000010203040506\
+    const RFC_9881_SEED_EXAMPLE: &str =
+        "3034020100300b06096086480165030403130422802000010203040506\
                                          0708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
     const RFC_9881_PUBLIC_KEY_START: &str = "9792bcec2f243068";
     const RFC_9881_PUBLIC_KEY_END: &str =
@@ -372,7 +376,11 @@ mod tests {
             .map(|id| reason(private_key_from_der(*id, SEED_SCHEME, der)))
             .collect();
         reasons.dedup();
-        assert_eq!(reasons.len(), 1, "the backends give different reasons: {reasons:?}");
+        assert_eq!(
+            reasons.len(),
+            1,
+            "the backends give different reasons: {reasons:?}"
+        );
         reasons.remove(0)
     }
 
@@ -397,7 +405,11 @@ mod tests {
             let read = private_key_from_der(*id, SEED_SCHEME, &example).unwrap();
             assert_eq!(read, rfc_seed(), "{id}");
             let written = private_key_to_der(*id, SEED_SCHEME, &rfc_seed()).unwrap();
-            assert_eq!(hex::encode(written.as_slice()), RFC_9881_SEED_EXAMPLE, "{id}");
+            assert_eq!(
+                hex::encode(written.as_slice()),
+                RFC_9881_SEED_EXAMPLE,
+                "{id}"
+            );
         }
     }
 
@@ -453,7 +465,10 @@ mod tests {
     #[test]
     fn every_backend_writes_the_same_unencrypted_bytes() {
         for scheme in SchemeId::ALL {
-            let (key, _) = find(BackendId::ALL[0], *scheme).unwrap().generate().unwrap();
+            let (key, _) = find(BackendId::ALL[0], *scheme)
+                .unwrap()
+                .generate()
+                .unwrap();
             let mut written: Vec<Vec<u8>> = BackendId::ALL
                 .iter()
                 .map(|id| private_key_to_der(*id, *scheme, &key).unwrap().to_vec())
@@ -550,7 +565,10 @@ mod tests {
             &element(TAG_OBJECT_IDENTIFIER, &seed_form::ML_DSA_87_IDENTIFIER),
         ));
         body.extend_from_slice(&element(TAG_OCTET_STRING, &seed));
-        assert_eq!(refusal(&element(TAG_SEQUENCE, &body)), KeyFileError::Version(1));
+        assert_eq!(
+            refusal(&element(TAG_SEQUENCE, &body)),
+            KeyFileError::Version(1)
+        );
     }
 
     #[test]
@@ -593,7 +611,11 @@ mod tests {
         assert_eq!(hex::encode(direct.as_bytes()), SECP256K1_FIXED_KEY_FILE);
         for id in BackendId::ALL {
             let written = private_key_to_der(*id, SchemeId::Secp256k1, &key).unwrap();
-            assert_eq!(hex::encode(written.as_slice()), SECP256K1_FIXED_KEY_FILE, "{id}");
+            assert_eq!(
+                hex::encode(written.as_slice()),
+                SECP256K1_FIXED_KEY_FILE,
+                "{id}"
+            );
             assert_eq!(
                 private_key_from_der(*id, SchemeId::Secp256k1, &written).unwrap(),
                 key
@@ -608,8 +630,14 @@ mod tests {
         let public = Secp256k1.to_public(&key);
 
         let ours = directory.path().join("ours.key");
-        write_private_key_file(&ours, BackendId::AwsLc, SchemeId::Secp256k1, &key, "password")
-            .unwrap();
+        write_private_key_file(
+            &ours,
+            BackendId::AwsLc,
+            SchemeId::Secp256k1,
+            &key,
+            "password",
+        )
+        .unwrap();
         assert_eq!(Secp256k1::parse_pem_file(&ours, "password").unwrap(), key);
         assert!(Secp256k1::parse_pem_file(&ours, "another").is_err());
 
@@ -635,12 +663,22 @@ mod tests {
 
     #[test]
     fn a_fixed_salt_and_vector_give_a_pinned_container() {
-        let container =
-            encrypt_with(&rfc_example(), b"password", &[0x01; SALT_LEN], &[0x02; BLOCK_LEN])
-                .unwrap();
+        let container = encrypt_with(
+            &rfc_example(),
+            b"password",
+            &[0x01; SALT_LEN],
+            &[0x02; BLOCK_LEN],
+        )
+        .unwrap();
         assert_eq!(hex::encode(&container), FIXED_CONTAINER);
-        assert_eq!(decrypt(&container, b"password").unwrap().as_slice(), rfc_example());
-        assert_eq!(decrypt(&container, b"passwore"), Err(KeyFileError::Decryption));
+        assert_eq!(
+            decrypt(&container, b"password").unwrap().as_slice(),
+            rfc_example()
+        );
+        assert_eq!(
+            decrypt(&container, b"passwore"),
+            Err(KeyFileError::Decryption)
+        );
     }
 
     #[test]
@@ -690,7 +728,10 @@ mod tests {
             decrypt(&container[..container.len() - 1], b"password"),
             Err(KeyFileError::Malformed(_))
         ));
-        assert!(matches!(decrypt(&[], b"password"), Err(KeyFileError::Malformed(_))));
+        assert!(matches!(
+            decrypt(&[], b"password"),
+            Err(KeyFileError::Malformed(_))
+        ));
     }
 
     #[test]
@@ -749,13 +790,23 @@ mod tests {
 
             let plain = pem::encode(&pem::Pem::new("PRIVATE KEY", rfc_example()));
             assert_eq!(
-                reason(private_key_from_encrypted_pem(*id, SEED_SCHEME, &plain, "password")),
+                reason(private_key_from_encrypted_pem(
+                    *id,
+                    SEED_SCHEME,
+                    &plain,
+                    "password"
+                )),
                 KeyFileError::Label {
                     found: "PRIVATE KEY".to_string()
                 }
             );
             assert!(matches!(
-                reason(private_key_from_encrypted_pem(*id, SEED_SCHEME, "text", "password")),
+                reason(private_key_from_encrypted_pem(
+                    *id,
+                    SEED_SCHEME,
+                    "text",
+                    "password"
+                )),
                 KeyFileError::Pem(_)
             ));
         }
@@ -773,8 +824,12 @@ mod tests {
 
     #[test]
     fn a_missing_file_gives_an_error() {
-        let result =
-            read_private_key_file("/nonexistent/key", BackendId::AwsLc, SEED_SCHEME, "password");
+        let result = read_private_key_file(
+            "/nonexistent/key",
+            BackendId::AwsLc,
+            SEED_SCHEME,
+            "password",
+        );
         assert!(matches!(reason(result), KeyFileError::Io(_)));
     }
 }
