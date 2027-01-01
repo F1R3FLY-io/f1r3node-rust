@@ -11,12 +11,13 @@ use crate::rust::signatures::signatures_alg::SignaturesAlg;
 use crate::rust::suite::digest::Digest;
 use crate::rust::suite::error::SuiteError;
 use crate::rust::suite::ids::{DigestId, SchemeId};
-use crate::rust::suite::key_file::KeyFileError;
+use crate::rust::suite::key_file::{expect_algorithm, KeyFileError};
 use crate::rust::suite::scheme::{Domain, SignatureScheme};
 
 const SECP256K1_PUBLIC_KEY_LEN: usize = 65;
 const SECP256K1_SECRET_KEY_LEN: usize = 32;
 const SECP256K1_MAX_DER_SIGNATURE_LEN: usize = 72;
+const EC_PUBLIC_KEY_IDENTIFIER: [u8; 7] = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
 
 #[derive(Debug)]
 pub struct Secp256k1Scheme;
@@ -89,6 +90,7 @@ impl SignatureScheme for Secp256k1Scheme {
     }
 
     fn private_key_from_pkcs8(&self, der: &[u8]) -> Result<PrivateKey, SuiteError> {
+        expect_algorithm(der, &EC_PUBLIC_KEY_IDENTIFIER).map_err(|error| self.refused(error))?;
         let signing_key = SigningKey::from_pkcs8_der(der)
             .map_err(|error| self.refused(KeyFileError::Library(error.to_string())))?;
         let bytes = Zeroizing::new(signing_key.to_bytes().to_vec());

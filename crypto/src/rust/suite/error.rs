@@ -2,6 +2,7 @@ use thiserror::Error;
 
 use super::ids::{BackendId, DigestId, SchemeId, SuiteId};
 use super::key_file::KeyFileError;
+use super::key_set::KeySetError;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum SuiteError {
@@ -34,6 +35,8 @@ pub enum SuiteError {
         scheme: SchemeId,
         reason: KeyFileError,
     },
+    #[error("invalid key set: {reason}")]
+    KeySet { reason: KeySetError },
     #[error("random number generation failed: {0}")]
     Random(String),
 }

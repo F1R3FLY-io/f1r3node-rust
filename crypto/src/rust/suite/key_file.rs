@@ -67,6 +67,12 @@ pub enum KeyFileError {
     Encryption(String),
     #[error("the file could not be read or written: {0}")]
     Io(String),
+    #[error("the path is not a regular file")]
+    NotRegularFile,
+    #[error("the file mode is {mode:04o}; a key file must have no permission for group or other")]
+    Permissions { mode: u32 },
+    #[error("the file exists and is not replaced")]
+    AlreadyExists,
 }
 
 fn find(
@@ -83,6 +89,27 @@ fn find(
 
 fn refused(scheme: SchemeId) -> impl Fn(KeyFileError) -> SuiteError {
     move |reason| SuiteError::KeyFile { scheme, reason }
+}
+
+pub(crate) fn algorithm_identifier(der: &[u8]) -> Result<&[u8], KeyFileError> {
+    let mut outer = DerReader::new(der);
+    let mut fields = DerReader::new(outer.read_tag(TAG_SEQUENCE).map_err(malformed)?);
+    fields.read_tag(TAG_INTEGER).map_err(malformed)?;
+    let mut algorithm = DerReader::new(fields.read_tag(TAG_SEQUENCE).map_err(malformed)?);
+    algorithm
+        .read_tag(TAG_OBJECT_IDENTIFIER)
+        .map_err(malformed)
+}
+
+pub(crate) fn expect_algorithm(der: &[u8], expected: &[u8]) -> Result<(), KeyFileError> {
+    let found = algorithm_identifier(der)?;
+    if found == expected {
+        Ok(())
+    } else {
+        Err(KeyFileError::WrongAlgorithm {
+            found: dotted(found),
+        })
+    }
 }
 
 fn malformed(error: DerError) -> KeyFileError { KeyFileError::Malformed(error.to_string()) }
@@ -164,16 +191,70 @@ fn write_owner_only(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, contents)
 }
 
+pub fn create_private_key_file<P: AsRef<Path>>(
+    path: P,
+    backend_id: BackendId,
+    scheme: SchemeId,
+    key: &PrivateKey,
+    password: &str,
+) -> Result<(), SuiteError> {
+    let text = private_key_to_encrypted_pem(backend_id, scheme, key, password)?;
+    create_owner_only(path.as_ref(), text.as_bytes())
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => KeyFileError::AlreadyExists,
+            _ => KeyFileError::Io(error.to_string()),
+        })
+        .map_err(refused(scheme))
+}
+
+fn create_owner_only(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(contents)?;
+    file.sync_all()
+}
+
 pub fn read_private_key_file<P: AsRef<Path>>(
     path: P,
     backend_id: BackendId,
     scheme: SchemeId,
     password: &str,
 ) -> Result<PrivateKey, SuiteError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| KeyFileError::Io(error.to_string()))
-        .map_err(refused(scheme))?;
+    let text = read_owner_only(path.as_ref()).map_err(refused(scheme))?;
     private_key_from_encrypted_pem(backend_id, scheme, &text, password)
+}
+
+fn read_owner_only(path: &Path) -> Result<String, KeyFileError> {
+    use std::io::Read;
+
+    let io = |error: std::io::Error| KeyFileError::Io(error.to_string());
+    if !std::fs::metadata(path).map_err(io)?.is_file() {
+        return Err(KeyFileError::NotRegularFile);
+    }
+    let mut file = std::fs::File::open(path).map_err(io)?;
+    let metadata = file.metadata().map_err(io)?;
+    if !metadata.is_file() {
+        return Err(KeyFileError::NotRegularFile);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = metadata.permissions().mode() & 0o7777;
+        if mode & 0o077 != 0 {
+            return Err(KeyFileError::Permissions { mode });
+        }
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(io)?;
+    Ok(text)
 }
 
 fn to_pem(container: &[u8]) -> String {
@@ -675,6 +756,11 @@ mod tests {
             directory.path().join("theirs.pub.hex"),
         )
         .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         for id in BackendId::ALL {
             assert_eq!(
                 read_private_key_file(&theirs, *id, SchemeId::Secp256k1, "password").unwrap(),
@@ -913,6 +999,98 @@ mod tests {
         let second =
             private_key_to_encrypted_pem(BackendId::AwsLc, SEED_SCHEME, &key, "password").unwrap();
         assert_ne!(first, second);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_with_permission_for_group_or_other_is_not_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("validator.key");
+        write_private_key_file(&path, BackendId::AwsLc, SEED_SCHEME, &rfc_seed(), "password")
+            .unwrap();
+        for mode in [0o640u32, 0o604, 0o644, 0o660, 0o606, 0o610, 0o601, 0o777] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                reason(read_private_key_file(&path, BackendId::AwsLc, SEED_SCHEME, "password")),
+                KeyFileError::Permissions { mode },
+                "{mode:o}"
+            );
+        }
+        for mode in [0o600u32, 0o400] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                read_private_key_file(&path, BackendId::AwsLc, SEED_SCHEME, "password").unwrap(),
+                rfc_seed(),
+                "{mode:o}"
+            );
+        }
+        assert_eq!(
+            KeyFileError::Permissions { mode: 0o644 }.to_string(),
+            "the file mode is 0644; a key file must have no permission for group or other"
+        );
+    }
+
+    #[test]
+    fn a_path_that_is_not_a_regular_file_is_not_read() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(
+            reason(read_private_key_file(
+                directory.path(),
+                BackendId::AwsLc,
+                SEED_SCHEME,
+                "password"
+            )),
+            KeyFileError::NotRegularFile
+        );
+    }
+
+    #[test]
+    fn the_writer_that_does_not_replace_refuses_a_file_that_exists() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("validator.key");
+        create_private_key_file(&path, BackendId::AwsLc, SEED_SCHEME, &rfc_seed(), "password")
+            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode, 0o600);
+        }
+        let before = std::fs::read(&path).unwrap();
+        let other = PrivateKey::from_bytes(&[0x5a; 32]);
+        let second =
+            create_private_key_file(&path, BackendId::AwsLc, SEED_SCHEME, &other, "password");
+        assert_eq!(
+            second,
+            Err(SuiteError::KeyFile {
+                scheme: SEED_SCHEME,
+                reason: KeyFileError::AlreadyExists
+            })
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(
+            read_private_key_file(&path, BackendId::AwsLc, SEED_SCHEME, "password").unwrap(),
+            rfc_seed()
+        );
+    }
+
+    #[test]
+    fn a_key_of_another_scheme_is_refused_with_its_object_identifier() {
+        let other = private_key_to_der(BackendId::AwsLc, SEED_SCHEME, &rfc_seed()).unwrap();
+        for id in BackendId::ALL {
+            assert_eq!(
+                private_key_from_der(*id, SchemeId::Secp256k1, &other),
+                Err(SuiteError::KeyFile {
+                    scheme: SchemeId::Secp256k1,
+                    reason: KeyFileError::WrongAlgorithm {
+                        found: "2.16.840.1.101.3.4.3.19".to_string()
+                    }
+                }),
+                "{id}"
+            );
+        }
     }
 
     #[test]
