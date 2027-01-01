@@ -61,6 +61,7 @@ mod tests {
                 native_token_symbol: "F1R3".to_string(),
                 native_token_decimals: 8,
                 protocol_version: casper::rust::casper_conf::default_protocol_version(),
+                suite: None,
             },
             genesis_ceremony: GenesisCeremony {
                 required_signatures: 0,

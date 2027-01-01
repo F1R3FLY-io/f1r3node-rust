@@ -133,3 +133,17 @@ fn a_footprint_channel_is_48_bytes() {
     let error = Footprint::from_proto(vec![cell(32)]).expect_err("a 32-byte channel is refused");
     assert!(error.contains("48 bytes"), "{error}");
 }
+
+#[test]
+fn only_a_suite_with_the_process_digest_can_start() {
+    use casper::rust::v6::resource_policy::activate_suite;
+    use crypto::rust::suite::ids::SuiteId;
+
+    assert_eq!(activate_suite(Some(SuiteId::Cnsa2V1), BackendId::AwsLc), Ok(()));
+    for suite in [SuiteId::Classical1, SuiteId::Pq1, SuiteId::Hybrid1] {
+        let error = activate_suite(Some(suite), BackendId::AwsLc).unwrap_err();
+        assert!(error.contains("cannot start in this process"), "{error}");
+    }
+    let error = activate_suite(None, BackendId::AwsLc).unwrap_err();
+    assert!(error.starts_with("a shard without a suite cannot start"), "{error}");
+}

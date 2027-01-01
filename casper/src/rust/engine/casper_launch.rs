@@ -549,6 +549,12 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             "bootstrap genesis input",
         );
 
+        let suite = crate::rust::v6::resource_policy::configured_suite(
+            self.conf.genesis_block_data.protocol_version,
+            self.conf.genesis_block_data.suite.as_deref(),
+        )
+        .map_err(CasperError::RuntimeError)?;
+
         // Scala equivalent: abp <- ApproveBlockProtocol.of[F](...)
         let abp = ApproveBlockProtocolFactory::create(
             self.conf.genesis_block_data.bonds_file.clone(),
@@ -579,6 +585,7 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.conf.genesis_block_data.native_token_symbol.clone(),
             self.conf.genesis_block_data.native_token_decimals,
             self.conf.genesis_block_data.protocol_version,
+            suite,
             self.fs_bundle.clone(),
             &self.runtime_manager,
             self.last_approved_block.clone(),

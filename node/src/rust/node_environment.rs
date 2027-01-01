@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use casper::rust::v6::resource_policy::{activate_suite, configured_suite};
 use comm::rust::peer_node::NodeIdentifier;
 use comm::rust::transport::{generate_certificate_if_absent, tls_provider};
 use crypto::rust::util::certificate_helper::CertificateHelper;
@@ -25,6 +26,7 @@ pub async fn create(conf: &NodeConf) -> eyre::Result<NodeIdentifier> {
     info!("Using data dir: {}", data_dir.display());
 
     apply_transport_settings(&conf.tls)?;
+    apply_suite_settings(conf)?;
 
     generate_certificate_if_absent::create(&conf.tls.clone().into()).await?;
 
@@ -44,6 +46,18 @@ pub fn apply_transport_settings(tls: &TlsConf) -> eyre::Result<()> {
         profile.name,
         backend.name()
     );
+    Ok(())
+}
+
+pub fn apply_suite_settings(conf: &NodeConf) -> eyre::Result<()> {
+    let genesis = &conf.casper.genesis_block_data;
+    let suite = configured_suite(genesis.protocol_version, genesis.suite.as_deref())
+        .map_err(|message| eyre::eyre!("casper.genesis-block-data: {message}"))?;
+    activate_suite(suite, conf.tls.crypto_backend()?)
+        .map_err(|message| eyre::eyre!("casper.genesis-block-data: {message}"))?;
+    if let Some(suite) = suite {
+        info!("Suite: {}", suite.name());
+    }
     Ok(())
 }
 
@@ -134,4 +148,70 @@ fn has_key(tls: &TlsConf) -> eyre::Result<()> {
         !tls.key_path.exists(),
         &format!("Secret key file {} not found", tls.key_path.display()),
     )
+}
+
+#[cfg(test)]
+mod suite_settings_tests {
+    use super::*;
+
+    const DEFAULTS: &str = include_str!("../main/resources/defaults.conf");
+
+    fn conf(extra: &str) -> NodeConf {
+        hocon::HoconLoader::new()
+            .load_str(&format!("{DEFAULTS}\n{extra}\n"))
+            .expect("the configuration loads")
+            .resolve()
+            .expect("the configuration is a node configuration")
+    }
+
+    #[test]
+    fn the_defaults_name_no_suite_and_start() {
+        let conf = conf("");
+        assert_eq!(conf.casper.genesis_block_data.suite, None);
+        apply_suite_settings(&conf).expect("a shard without a suite starts");
+    }
+
+    #[test]
+    fn a_suite_is_read_from_the_genesis_block_data() {
+        let conf = conf(
+            "casper.genesis-block-data.protocol-version = 8\n\
+             casper.genesis-block-data.suite = \"classical-1\"",
+        );
+        assert_eq!(conf.casper.genesis_block_data.protocol_version, 8);
+        assert_eq!(
+            conf.casper.genesis_block_data.suite.as_deref(),
+            Some("classical-1")
+        );
+        apply_suite_settings(&conf).expect("a suite with the default digest starts");
+    }
+
+    #[test]
+    fn protocol_8_without_a_suite_is_refused() {
+        let conf = conf("casper.genesis-block-data.protocol-version = 8");
+        let message = apply_suite_settings(&conf).expect_err("refused").to_string();
+        assert_eq!(
+            message,
+            "casper.genesis-block-data: protocol-version 8 needs a suite"
+        );
+    }
+
+    #[test]
+    fn a_suite_on_another_protocol_version_is_refused() {
+        let conf = conf("casper.genesis-block-data.suite = \"pq-1\"");
+        let message = apply_suite_settings(&conf).expect_err("refused").to_string();
+        assert_eq!(
+            message,
+            "casper.genesis-block-data: suite pq-1 needs protocol-version 8, not 1"
+        );
+    }
+
+    #[test]
+    fn an_unknown_suite_is_refused() {
+        let conf = conf(
+            "casper.genesis-block-data.protocol-version = 8\n\
+             casper.genesis-block-data.suite = \"pq-9\"",
+        );
+        let message = apply_suite_settings(&conf).expect_err("refused").to_string();
+        assert!(message.contains("unknown suite pq-9"), "{message}");
+    }
 }

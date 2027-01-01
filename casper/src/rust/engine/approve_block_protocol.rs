@@ -112,6 +112,7 @@ impl ApproveBlockProtocolFactory {
         native_token_symbol: String,
         native_token_decimals: u32,
         protocol_version: i64,
+        suite: Option<crypto::rust::suite::ids::SuiteId>,
         fs_bundle: Vec<crate::rust::genesis::contracts::fs_genesis::BundleEntry>,
         runtime_manager: &RuntimeManager,
         last_approved_block: Arc<Mutex<Option<ApprovedBlock>>>,
@@ -181,7 +182,10 @@ impl ApproveBlockProtocolFactory {
         };
 
         let policy = crate::rust::v6::resource_policy::uses_resource_policy(protocol_version)
-            .then(crate::rust::v6::resource_policy::ShardResourcePolicy::default);
+            .then(|| crate::rust::v6::resource_policy::ShardResourcePolicy {
+                suite,
+                ..Default::default()
+            });
         let genesis_block =
             Genesis::create_genesis_block_with_policy(runtime_manager, &genesis, policy.as_ref())
                 .await?;

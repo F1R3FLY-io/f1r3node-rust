@@ -1,4 +1,6 @@
-use crypto::rust::suite::ids::SuiteId;
+use crypto::rust::suite::active::{set_active_digest, DEFAULT_DIGEST};
+use crypto::rust::suite::ids::{BackendId, SuiteId};
+use crypto::rust::suite::registry;
 use serde::{Deserialize, Serialize};
 
 use super::validity::Limits;
@@ -25,6 +27,39 @@ pub fn is_suite_aware(protocol_version: i64) -> bool { protocol_version == PROTO
 
 pub fn uses_resource_policy(protocol_version: i64) -> bool {
     protocol_version == PROTOCOL_V6 || is_suite_aware(protocol_version)
+}
+
+pub fn configured_suite(
+    protocol_version: i64,
+    name: Option<&str>,
+) -> Result<Option<SuiteId>, String> {
+    match (is_suite_aware(protocol_version), name) {
+        (true, None) => Err(format!(
+            "protocol-version {protocol_version} needs a suite"
+        )),
+        (false, Some(name)) => Err(format!(
+            "suite {name} needs protocol-version {PROTOCOL_V8}, not {protocol_version}"
+        )),
+        (false, None) => Ok(None),
+        (true, Some(name)) => SuiteId::from_name(name).map(Some).ok_or_else(|| {
+            format!(
+                "unknown suite {name}; expected one of: {}",
+                registry::suites()
+                    .iter()
+                    .map(|suite| suite.id.name())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }),
+    }
+}
+
+pub fn activate_suite(suite: Option<SuiteId>, backend: BackendId) -> Result<(), String> {
+    let digest = suite.map_or(DEFAULT_DIGEST, |id| registry::suite(id).digest);
+    set_active_digest(digest, backend).map_err(|error| match suite {
+        Some(id) => format!("suite {} cannot start in this process: {error}", id.name()),
+        None => format!("a shard without a suite cannot start in this process: {error}"),
+    })
 }
 
 mod suite_name {
@@ -362,6 +397,40 @@ mod tests {
         })
         .unwrap();
         assert!(written.contains(r#""suite":"hybrid-1""#), "{written}");
+    }
+
+    #[test]
+    fn the_configured_suite_must_agree_with_the_protocol_version() {
+        assert_eq!(configured_suite(1, None), Ok(None));
+        assert_eq!(configured_suite(PROTOCOL_V6, None), Ok(None));
+        assert_eq!(
+            configured_suite(PROTOCOL_V8, Some("hybrid-1")),
+            Ok(Some(SuiteId::Hybrid1))
+        );
+        assert_eq!(
+            configured_suite(PROTOCOL_V8, None),
+            Err("protocol-version 8 needs a suite".to_string())
+        );
+        assert_eq!(
+            configured_suite(PROTOCOL_V6, Some("pq-1")),
+            Err("suite pq-1 needs protocol-version 8, not 6".to_string())
+        );
+        assert_eq!(
+            configured_suite(PROTOCOL_V8, Some("pq-9")),
+            Err(
+                "unknown suite pq-9; expected one of: classical-1, pq-1, cnsa2-1, hybrid-1"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_suite_with_another_digest_cannot_start_after_the_default_digest_is_in_use() {
+        assert_eq!(activate_suite(None, BackendId::AwsLc), Ok(()));
+        assert_eq!(activate_suite(Some(SuiteId::Classical1), BackendId::AwsLc), Ok(()));
+        assert_eq!(activate_suite(Some(SuiteId::Pq1), BackendId::RustCrypto), Ok(()));
+        let error = activate_suite(Some(SuiteId::Cnsa2V1), BackendId::AwsLc).unwrap_err();
+        assert!(error.starts_with("suite cnsa2-1 cannot start in this process"), "{error}");
     }
 
     #[test]
