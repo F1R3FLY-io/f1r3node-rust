@@ -11,6 +11,7 @@ pub mod finality;
 pub mod genesis;
 pub mod heartbeat_signal;
 pub mod helper;
+pub mod key_set_table;
 pub mod last_finalized_height_constraint_checker;
 pub mod merging;
 pub mod metrics_constants;
