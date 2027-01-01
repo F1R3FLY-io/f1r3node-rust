@@ -4,11 +4,17 @@
 # Reports each place where a crate above the crypto crate names a signature
 # algorithm, a cryptographic library, a digest or a fixed digest length.
 #
-# Usage: check-crypto-boundary.sh [--enforce] [--list] [--root DIR]
+# Usage: check-crypto-boundary.sh [--enforce | --ratchet] [--list] [--root DIR]
 #   default    report mode: print the counts and exit 0
 #   --enforce  exit 1 when a site remains
+#   --ratchet  exit 1 when the count is higher than the baseline
 #   --list     print each site as path:line:text
 #   --root     repository root to scan (default: the root of this script)
+#
+# The baseline is one integer in crypto-boundary-baseline.txt, beside the
+# allowlist. Ratchet mode passes when the count is equal to the baseline or
+# lower. When the count is lower, it prints the command that lowers the
+# baseline, and it does not change the file.
 #
 # The scan reads the production part of each Rust source file under
 # <crate>/src: it stops at the first `#[cfg(test)]` line of a file, and it
@@ -21,19 +27,40 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 ENFORCE=0
+RATCHET=0
 LIST=0
 while (($# > 0)); do
     case "$1" in
         --enforce) ENFORCE=1 ;;
+        --ratchet) RATCHET=1 ;;
         --list) LIST=1 ;;
         --root) ROOT=$(cd "$2" && pwd); shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
 done
+if ((ENFORCE == 1 && RATCHET == 1)); then
+    echo "--enforce and --ratchet cannot be used together" >&2
+    exit 2
+fi
 
 CRATES=(block-storage casper comm deploy-queue graphz models node rho-pure-eval rholang "rspace++" shared)
 ALLOWLIST="$ROOT/scripts/ci/crypto-boundary-allowlist.txt"
+BASELINE_FILE="$ROOT/scripts/ci/crypto-boundary-baseline.txt"
+BASELINE_PATH="scripts/ci/crypto-boundary-baseline.txt"
+
+BASELINE=0
+if ((RATCHET == 1)); then
+    if [[ ! -f "$BASELINE_FILE" ]]; then
+        echo "baseline file not found: $BASELINE_PATH" >&2
+        exit 2
+    fi
+    BASELINE=$(< "$BASELINE_FILE")
+    if [[ ! "$BASELINE" =~ ^(0|[1-9][0-9]*)$ ]]; then
+        echo "baseline file does not hold one integer: $BASELINE_PATH" >&2
+        exit 2
+    fi
+fi
 
 CATEGORIES=(algorithm library digest length)
 declare -A PATTERN=(
@@ -125,6 +152,24 @@ if ((LIST == 1)); then
 fi
 
 echo
+if ((RATCHET == 1)); then
+    for category in "${CATEGORIES[@]}"; do
+        count=$(awk -F'\t' -v c="$category" '$1 == c' "$SITES" | wc -l | tr -d ' ')
+        echo "$category: $count"
+    done
+    echo "total: $TOTAL, baseline: $BASELINE"
+    if ((TOTAL > BASELINE)); then
+        echo "The count is $((TOTAL - BASELINE)) higher than the baseline. Ratchet mode: this is a failure."
+        exit 1
+    fi
+    if ((TOTAL < BASELINE)); then
+        echo "The count is $((BASELINE - TOTAL)) lower than the baseline. Lower the baseline with this command:"
+        echo "    echo $TOTAL > $BASELINE_PATH"
+        exit 0
+    fi
+    echo "The count is equal to the baseline."
+    exit 0
+fi
 if ((TOTAL == 0)); then
     echo "No site remains."
     exit 0

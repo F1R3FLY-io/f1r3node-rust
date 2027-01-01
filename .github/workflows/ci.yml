@@ -667,12 +667,13 @@ jobs:
         shell: bash -euo pipefail {0}
         run: bash .github/scripts/check-tracked-key-material.sh
 
-      # Report mode: the step prints the sites where a crate above the crypto
-      # crate names an algorithm, a library or a digest, and it does not fail.
-      # Add --enforce when the count is zero.
-      - name: Report crypto boundary sites
+      # Ratchet mode: the step prints the sites where a crate above the crypto
+      # crate names an algorithm, a library or a digest, and it fails when the
+      # count is higher than scripts/ci/crypto-boundary-baseline.txt.
+      # Use --enforce when the count is zero.
+      - name: Check crypto boundary sites
         shell: bash -euo pipefail {0}
-        run: bash scripts/ci/check-crypto-boundary.sh
+        run: bash scripts/ci/check-crypto-boundary.sh --ratchet
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
