@@ -18,6 +18,7 @@ pub mod ingest_view;
 pub mod intake_worker;
 pub mod peer_reputation;
 pub mod receipt_verifier;
+pub mod sender_wait;
 pub mod validation_worker;
 
 /// The target of every block ingest decision log, so one filter directive

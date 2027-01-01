@@ -334,7 +334,7 @@ impl Validate {
         if b.block_hash.is_empty() {
             tracing::warn!("{}", Self::ignore(b, "block hash is empty."));
             false
-        } else if b.sig.is_empty() {
+        } else if b.sig.is_empty() && b.signatures.is_empty() {
             tracing::warn!("{}", Self::ignore(b, "block signature is empty."));
             false
         } else if b.sig_algorithm.is_empty() {

@@ -22,6 +22,7 @@ pub mod reporting_proto_transformer;
 pub mod rholang;
 pub mod safety;
 pub mod safety_oracle;
+pub mod shard_keys;
 pub mod shard_signer;
 pub mod slashing_authorization;
 pub mod state;

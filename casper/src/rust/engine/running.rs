@@ -317,10 +317,19 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> Engine for Running<T> {
                             );
                             return Ok(());
                         }
+                        Err(ReceiptRefusal::Invalid(IntegrityFailure::SenderUnknown)) => {
+                            tracing::debug!(
+                                "Holding BlockMessage {} from {}: the keys of its sender are not known yet",
+                                PrettyPrinter::build_string_bytes(&block_hash),
+                                peer.endpoint.host
+                            );
+                            return Ok(());
+                        }
                         Err(ReceiptRefusal::Invalid(failure)) => {
                             let strike = match failure {
                                 IntegrityFailure::Malformed => Strike::Malformed,
                                 IntegrityFailure::HashMismatch => Strike::HashMismatch,
+                                IntegrityFailure::SenderUnknown => Strike::Malformed,
                             };
                             tracing::warn!(
                                 "Refused BlockMessage {} from {}: {:?}",

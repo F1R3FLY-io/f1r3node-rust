@@ -510,6 +510,7 @@ fn local_check_outcome(
 ) -> LocalCheck {
     match joined {
         Ok(Ok(checked)) => LocalCheck::Checked(checked),
+        Ok(Err((_, IntegrityFailure::SenderUnknown))) => LocalCheck::NotRun,
         Ok(Err((refused, _))) => LocalCheck::Refused(refused),
         Err(_) => LocalCheck::NotRun,
     }
