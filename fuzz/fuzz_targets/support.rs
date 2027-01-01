@@ -113,6 +113,7 @@ pub fn block_with_system_deploys(
     system_deploys: Vec<ProcessedSystemDeploy>,
 ) -> BlockMessage {
     BlockMessage {
+        signatures: Vec::new(),
         block_hash: block_hash(hash_seed),
         header: Header {
             parents_hash_list: vec![],

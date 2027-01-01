@@ -21,6 +21,7 @@ mod snapshot_sync_spec;
 
 fn block() -> BlockMessage {
     BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::new(),
         header: Header {
             parents_hash_list: vec![Bytes::from(vec![0xAA; 48])],

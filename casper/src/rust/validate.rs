@@ -40,6 +40,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use crypto::rust::hash::blake2b256::Blake2b256;
 use crypto::rust::signatures::registry;
+use crypto::rust::suite::scheme::SignedMessageKind;
 use models::casper::Signature as ProtoSignature;
 use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
@@ -58,6 +59,7 @@ use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 use crate::rust::block_status::{BlockError, InvalidBlock, ValidBlock};
 use crate::rust::casper::CasperSnapshot;
 use crate::rust::errors::CasperError;
+use crate::rust::shard_signer::ShardSigner;
 use crate::rust::metrics_constants::{
     CASPER_METRICS_SOURCE, REPEAT_DEPLOY_ANCESTOR_BODY_READS_METRIC,
     REPEAT_DEPLOY_ANCESTOR_METADATA_VISITS_METRIC, REPEAT_DEPLOY_ANCESTOR_SCAN_TIME_METRIC,
@@ -215,6 +217,26 @@ impl Validate {
             tracing::warn!("{}", Self::ignore(b, "signature is invalid."));
         }
         verified
+    }
+
+    pub fn block_signature_of_keys(
+        signer: &ShardSigner,
+        keys: &[crypto::rust::public_key::PublicKey],
+        b: &BlockMessage,
+    ) -> Result<(), String> {
+        let identifier = signer.identifier(keys)?;
+        if identifier.as_ref() != b.sender.as_ref() as &[u8] {
+            return Err("the keys do not give the sender of the block".to_string());
+        }
+        signer.verify(
+            keys,
+            &b.shard_id,
+            SignedMessageKind::Block,
+            &b.block_hash,
+            &b.sig_algorithm,
+            &b.sig,
+            &b.signatures,
+        )
     }
 
     /// Whether `commitment`'s sender signed `hash`, the hash it commits to.

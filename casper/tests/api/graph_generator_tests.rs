@@ -19,6 +19,7 @@ fn create_mock_block_store() -> KeyValueBlockStore {
 
     // Create mock blocks for testing
     let block1 = BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from("block1"),
         header: Header {
             parents_hash_list: vec![],
@@ -52,6 +53,7 @@ fn create_mock_block_store() -> KeyValueBlockStore {
     };
 
     let block2 = BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from("block2"),
         header: Header {
             parents_hash_list: vec![],
@@ -85,6 +87,7 @@ fn create_mock_block_store() -> KeyValueBlockStore {
     };
 
     let block3 = BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from("block3"),
         header: Header {
             parents_hash_list: vec![Bytes::from("block1")],

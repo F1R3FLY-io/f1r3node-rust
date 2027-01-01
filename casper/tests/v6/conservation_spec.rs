@@ -64,6 +64,7 @@ async fn shard(funded: &[(&Party, u128)]) -> (Arc<RuntimeManager>, BlockMessage)
 
 fn block(proposer: &Party, deploys: Vec<ProcessedDeploy>, number: i64) -> BlockMessage {
     BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from(format!("v6-conservation-{number}").into_bytes()),
         header: Header {
             parents_hash_list: vec![],

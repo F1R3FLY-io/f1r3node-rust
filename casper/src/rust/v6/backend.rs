@@ -71,6 +71,7 @@ mod tests {
 
     fn empty_block(timestamp: i64, block_number: i64, seq_num: i32) -> BlockMessage {
         BlockMessage {
+            signatures: Vec::new(),
             block_hash: Bytes::new(),
             header: Header {
                 parents_hash_list: vec![],

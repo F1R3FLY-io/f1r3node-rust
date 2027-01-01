@@ -140,6 +140,7 @@ mod tests {
 
     fn block(ext: &V6Body, pre: &str, post: &str) -> BlockMessage {
         BlockMessage {
+            signatures: Vec::new(),
             block_hash: h("self"),
             header: Header {
                 parents_hash_list: vec![],

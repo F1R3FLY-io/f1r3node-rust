@@ -3780,11 +3780,11 @@ mod tests {
     fn invalid_block_hash(byte: u8) -> BlockHash { Bytes::from(vec![byte; 32]) }
 
     fn validator_identity(byte: u8) -> ValidatorIdentity {
-        ValidatorIdentity {
-            public_key: PublicKey::new(validator(byte).into()),
-            private_key: PrivateKey::from_bytes(&[byte; 32]),
-            signature_algorithm: "test".to_string(),
-        }
+        ValidatorIdentity::from_parts(
+            PublicKey::new(validator(byte).into()),
+            PrivateKey::from_bytes(&[byte; 32]),
+            "test",
+        )
     }
 
     fn test_block(

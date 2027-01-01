@@ -37,6 +37,7 @@ use shared::rust::store::key_value_store::KvStoreError;
 
 fn fixture_block() -> BlockMessage {
     BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from(vec![0xAB; 32]),
         header: Header {
             parents_hash_list: vec![],

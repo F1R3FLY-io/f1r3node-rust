@@ -109,6 +109,7 @@ fn envelope(term: &str, ts: i64, who: &Party, limit: i64) -> ProcessedDeploy {
 
 fn block(number: i64, deploys: Vec<ProcessedDeploy>, proposer: &Party) -> BlockMessage {
     BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from(format!("v6-close-bound-{number}").into_bytes()),
         header: Header {
             parents_hash_list: vec![],

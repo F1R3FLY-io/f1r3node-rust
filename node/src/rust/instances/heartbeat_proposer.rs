@@ -1392,11 +1392,7 @@ mod tests {
     fn create_test_validator_identity() -> ValidatorIdentity {
         let secp = Secp256k1;
         let (sk, pk) = secp.new_key_pair();
-        ValidatorIdentity {
-            public_key: pk,
-            private_key: sk,
-            signature_algorithm: "secp256k1".to_string(),
-        }
+        ValidatorIdentity::from_parts(pk, sk, "secp256k1")
     }
 
     fn create_mock_propose_function() -> Arc<ProposeFunction> {

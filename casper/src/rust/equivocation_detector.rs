@@ -397,6 +397,7 @@ mod tests {
             .unwrap_or_default();
 
         BlockMessage {
+            signatures: Vec::new(),
             block_hash,
             header: Header {
                 parents_hash_list: Vec::new(),

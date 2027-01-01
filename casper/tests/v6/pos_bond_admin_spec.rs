@@ -100,6 +100,7 @@ fn envelope(term: &str, ts: i64, who: &Party) -> ProcessedDeploy {
 
 fn block(number: i64, deploys: Vec<ProcessedDeploy>, proposer: &Party) -> BlockMessage {
     BlockMessage {
+        signatures: Vec::new(),
         block_hash: Bytes::from(format!("v6-bond-admin-{number}").into_bytes()),
         header: Header {
             parents_hash_list: vec![],
