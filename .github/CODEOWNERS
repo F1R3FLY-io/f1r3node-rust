@@ -1,27 +1,55 @@
-# Code owners for CI, its credential wiring, and the security process.
-#
-# @F1R3FLY-io/ci-maintainers must retain at least `push` on this repository:
-# GitHub silently ignores code owners without write access, so a team demoted to
-# read would leave these paths effectively unowned with no error anywhere.
-#
-# This file only auto-requests reviewers on its own. The teeth come from the
-# `require_code_owner_review` rule on the devProtect and masterProtect rulesets.
+# Language integration and accounting
+/rholang/ @F1R3FLY-io/language-accounting
+/rho-pure-eval/ @F1R3FLY-io/language-accounting
+/models/src/rust/par_*.rs @F1R3FLY-io/language-accounting
+/docs/rholang/ @F1R3FLY-io/language-accounting
+
+/rholang/src/rust/interpreter/accounting/ @F1R3FLY-io/language-accounting @F1R3FLY-io/cost-accounting
+/rholang/src/rust/interpreter/io/costs.rs @F1R3FLY-io/language-accounting @F1R3FLY-io/cost-accounting
+
+/rholang/tests/accounting/ @F1R3FLY-io/language-accounting @F1R3FLY-io/cost-accounting
+/docs/rholang/13-cost-model.md @F1R3FLY-io/language-accounting @F1R3FLY-io/cost-accounting
+
+/docs/plans/cost-accounting-direction.md @F1R3FLY-io/cost-accounting @F1R3FLY-io/casper-architect
+/docs/execution-and-resource-authorization.md @F1R3FLY-io/cost-accounting @F1R3FLY-io/casper-architect
+/docs/plans/f1r3lang-integration.md @F1R3FLY-io/language-accounting @F1R3FLY-io/cost-accounting @F1R3FLY-io/casper-architect
+
+# Casper and its runtime interfaces
+/casper/ @F1R3FLY-io/casper-architect
+/docs/casper/ @F1R3FLY-io/casper-architect
+
+/casper/src/rust/rholang/ @F1R3FLY-io/casper-architect @F1R3FLY-io/language-accounting
+/casper/src/rust/util/rholang/ @F1R3FLY-io/casper-architect @F1R3FLY-io/language-accounting
+
+/casper/src/rust/util/rholang/costacc/ @F1R3FLY-io/casper-architect @F1R3FLY-io/cost-accounting @F1R3FLY-io/language-accounting
+
+/casper/tests/util/rholang/cost_accounting_perf_spec.rs @F1R3FLY-io/casper-architect @F1R3FLY-io/cost-accounting
+
+/docs/casper/execution-and-resource-authorization.md @F1R3FLY-io/casper-architect @F1R3FLY-io/cost-accounting
+/docs/casper/design/decision-ledger/12-deploy-cost-limits.md @F1R3FLY-io/casper-architect @F1R3FLY-io/cost-accounting
+
+# Keep CI and security rules last so they take precedence.
+# The CI team needs write access. The devProtect and masterProtect rulesets require code owner review.
 
 /.github/workflows/  @F1R3FLY-io/ci-maintainers
 /.github/scripts/    @F1R3FLY-io/ci-maintainers
 /.github/cbc-allowed-signers @F1R3FLY-io/ci-maintainers
 /.github/CODEOWNERS  @F1R3FLY-io/ci-maintainers
 /.mergify.yml       @F1R3FLY-io/ci-maintainers
+
 /deny.toml          @F1R3FLY-io/ci-maintainers
 /supply-chain/      @F1R3FLY-io/ci-maintainers
 /.cargo/            @F1R3FLY-io/ci-maintainers
+
 Cargo.toml          @F1R3FLY-io/ci-maintainers
 Cargo.lock          @F1R3FLY-io/ci-maintainers
 build.rs            @F1R3FLY-io/ci-maintainers
 Dockerfile          @F1R3FLY-io/ci-maintainers
 /Cross.toml         @F1R3FLY-io/ci-maintainers
+
 /rust-toolchain.toml @F1R3FLY-io/ci-maintainers
 /scripts/ci/        @F1R3FLY-io/ci-maintainers
 /scripts/supply-chain/ @F1R3FLY-io/ci-maintainers
+
 /SECURITY.md        @F1R3FLY-io/ci-maintainers
 /docs/security-advisory-process.md @F1R3FLY-io/ci-maintainers

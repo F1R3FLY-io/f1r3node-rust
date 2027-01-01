@@ -1,7 +1,7 @@
 ---
 doc_type: user_stories
 version: "1.1"
-last_updated: 2026-11-17
+last_updated: 2026-12-21
 ---
 
 # User Stories
@@ -153,6 +153,24 @@ I want an expiry outcome for an accepted deploy that no block includes.
 ---
 
 ## Planned Stories
+
+#### US-019: Reproducible language qualification
+
+> As a validator operator, I want reproducible language and accounting checks so I can assess compatibility before a release.
+
+**Implemented in:** [EPIC-036](ToDos.md#epic-036-language-integration-qualification)
+
+**Value Stream:** Release Assurance
+
+**User Flow:** [FLOW-003](User-Flows.md#flow-003-qualify-a-language-integration-build)
+
+**Status:** Planned
+
+**Acceptance Criteria**
+
+- [ ] Each supported protocol has an identified build, feature set and compatibility result.
+- [ ] The release record distinguishes upstream fixes, adopted revisions, remaining restrictions and the first containing release.
+- [ ] An operator can identify the tested image and genesis from the qualification evidence.
 
 #### US-018: DePIN as the primary CI runner infrastructure
 

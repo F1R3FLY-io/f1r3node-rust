@@ -176,3 +176,14 @@ When phlogiston is exhausted:
 Two errors are charged for the work done instead of the full limit: an unknown URN in `new` (`UnknownUrnError`, reported as a 422 execution error) and a non-Boolean `if` condition. Parallel errors that are all of these two kinds are charged the same way. Any other error keeps the full-limit charge (PR #1129).
 
 To diagnose: check the deploy result's `cost` field to see how much was consumed before the error.
+
+## Guard qualification
+
+For the [integration comparison](../plans/f1r3lang-integration.md), select expected behavior by active protocol.
+Check captured variables and nested collections with recording enabled and disabled.
+Preserve the legacy reference root. Evaluate receive guards and match guards separately.
+
+Record the allowed stack positions, including expressions and signed terms.
+State whether the static estimate bounds a guarded receive. When it cannot, identify the runtime limit.
+The proposed accounting rule separates matching work from one seal charge per applicable guard arrival.
+Record the decision and activation point before changing charges.

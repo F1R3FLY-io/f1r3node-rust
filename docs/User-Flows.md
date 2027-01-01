@@ -1,7 +1,7 @@
 ---
 doc_type: user_flows
 version: "1.0"
-last_updated: 2026-09-30
+last_updated: 2026-12-21
 ---
 
 # User Flows
@@ -126,7 +126,23 @@ Integration-test references remain empty until actual deployment tests exist. No
 
 ## Planned Flows
 
-No planned flows are defined.
+### FLOW-003: Qualify a language integration build
+
+**Status:** Planned
+
+**Implemented in:** [EPIC-036](ToDos.md#epic-036-language-integration-qualification)
+
+**Related Stories:** [US-019](UserStories.md#us-019-reproducible-language-qualification)
+
+**Personas:** Validator operator and release engineer
+
+1. Identify the candidate, dependency pins, features and comparison builds.
+2. Review the [qualification evidence](plans/f1r3lang-integration.md) for each applicable protocol.
+3. Match the validator images and test genesis to the recorded candidate.
+4. Record the review decision and remaining restrictions.
+5. After publication, verify containment and record deployment evidence separately.
+
+**Success criteria** — Each applicable result identifies its build. The release record distinguishes upstream support from consumer adoption.
 
 ---
 
