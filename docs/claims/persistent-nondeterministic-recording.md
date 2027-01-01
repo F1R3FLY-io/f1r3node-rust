@@ -2,7 +2,7 @@
 
 ## Claim
 
-Play records the outcome of each call to a non-deterministic system process on the produce event and the COMM that the call's send logged, and on no other event. A persistent send (`!!`) calls the process again after each call. Replay takes each call's recorded COMM in trace order and returns the outcome recorded on it, so replay reproduces the deploy's cost and failure status without calling the process.
+Play records the outcome of each call to a non-deterministic system process on the produce event and the COMM that the call's send logged, and on no other event. A persistent send (`!!`) is issued again each time it fires, so its calls can overlap. Replay takes each call's recorded COMM in trace order and returns the outcome recorded on it, so replay reproduces the deploy's cost and failure status without calling the process.
 
 ## Scope
 
