@@ -106,7 +106,9 @@ fn block(number: i64, deploys: Vec<ProcessedDeploy>, proposer: &Party) -> BlockM
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],

@@ -128,12 +128,16 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_readn_negative(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
         for(@r <- @file!?("readN", -1)) {{
           rhoSpec!("assert",
             (r, "==", [false, "FSERR_BAD_ARG", "n must be non-negative"]),
             "readN(-1) → FSERR_BAD_ARG", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -179,12 +183,16 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_seek_bad_whence(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
         for(@r <- @file!?("seek", 0, 42)) {{
           rhoSpec!("assert",
             (r, "==", [false, "FSERR_BAD_ARG", "whence must be a String"]),
             "seek(0, 42) → FSERR_BAD_ARG", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -334,13 +342,17 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_chmod_read_only(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
         for(@r <- @file!?("chmod", 420)) {{
           rhoSpec!("assert",
             (r, "==",
              [false, "FSERR_UNSUPPORTED", "chmod requires a write-capable mode"]),
             "chmod on r-mode → FSERR_UNSUPPORTED", *ackCh)
         }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -386,14 +398,22 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_readn_after_close(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true] <- @file!?("close")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try <- @file!?("close") {{
           for(@r <- @file!?("readN", 4)) {{
             rhoSpec!("assert",
               (r, "==", [false, "FSERR_CLOSED", "file is closed"]),
               "readN after close → FSERR_CLOSED", *ackCh)
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true]"),
+            "file.close() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -443,9 +463,9 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_lockrange_busy(rhoSpec, _, ackCh) = {{
-      for(@[true, cap1] <- @fs!?("openFile", "target", {{"mode": "r+"}})) {{
-        for(@[true, cap2] <- @fs!?("openFile", "target", {{"mode": "r+"}})) {{
-          for(@[true, _tok1] <- @cap1!?("lockRange", 0, 100, "w")) {{
+      try @[cap1] <- @fs!?("openFile", "target", {{"mode": "r+"}}) {{
+        try @[cap2] <- @fs!?("openFile", "target", {{"mode": "r+"}}) {{
+          try @[_tok1] <- @cap1!?("lockRange", 0, 100, "w") {{
             for(@r <- @cap2!?("lockRange", 0, 100, "w")) {{
               rhoSpec!("assert",
                 (r, "==",
@@ -453,7 +473,19 @@ in {{
                 "cross-cap lockRange conflict → FSERR_BUSY", *ackCh)
             }}
           }}
+          catch @[code, msg] {{
+            rhoSpec!("assert", ([false, code, msg], "==", "[true, _tok1]"),
+              "cap1 lockRange must succeed", *ackCh)
+          }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, cap2]"),
+            "openFile cap2 must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, cap1]"),
+          "openFile cap1 must succeed", *ackCh)
       }}
     }}
   }}
@@ -568,8 +600,8 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_chunk_over_cap(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r"}})) {{
-        for(@[true, byteStream] <- @file!?("bytes")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r"}}) {{
+        try @[byteStream] <- @file!?("bytes") {{
           for(@r <- @byteStream!?("chunk", 65537)) {{
             rhoSpec!("assert",
               (r, "==",
@@ -578,6 +610,14 @@ in {{
               "chunk(65537) → FSERR_QUOTA_EXCEEDED", *ackCh)
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, byteStream]"),
+            "file.bytes() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}
@@ -680,14 +720,22 @@ in {{
   rl!(`{fs_uri}`, *fsCh) |
   for(@(_, fs) <- fsCh) {{
     contract test_writen_after_close(rhoSpec, _, ackCh) = {{
-      for(@[true, file] <- @fs!?("openFile", "target", {{"mode": "r+"}})) {{
-        for(@[true] <- @file!?("close")) {{
+      try @[file] <- @fs!?("openFile", "target", {{"mode": "r+"}}) {{
+        try <- @file!?("close") {{
           for(@r <- @file!?("writeByteArray", "AA".hexToBytes())) {{
             rhoSpec!("assert",
               (r, "==", [false, "FSERR_CLOSED", "file is closed"]),
               "writeByteArray after close → FSERR_CLOSED", *ackCh)
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true]"),
+            "file.close() must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, file]"),
+          "openFile must succeed", *ackCh)
       }}
     }}
   }}

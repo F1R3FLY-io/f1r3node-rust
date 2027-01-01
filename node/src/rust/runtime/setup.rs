@@ -650,8 +650,30 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
     // Clone validator_identity for heartbeat (used by both proposer and heartbeat)
     let validator_identity_for_heartbeat = validator_identity_opt.clone();
 
+    // One instance per process: the proposer writes it, and the engine reads
+    // it to tell a restore that lost the key's record from one that did not.
+    let signing_record = validator_identity_opt
+        .as_ref()
+        .map(|validator_identity| {
+            let record_path = conf.casper.signing_record_path.as_ref().ok_or_else(|| {
+                CasperError::RuntimeError(
+                    "signing-record-path is required when a validator key is configured"
+                        .to_string(),
+                )
+            })?;
+            Ok::<_, CasperError>(Arc::new(casper::rust::signing_record::SigningRecord::open(
+                record_path,
+                &validator_identity.public_key.bytes,
+            )?))
+        })
+        .transpose()?;
+
     let proposer = validator_identity_opt.map(|validator_identity| {
         use crypto::rust::private_key::PrivateKey;
+
+        let signing_record = signing_record
+            .clone()
+            .expect("a validator key opens its signing record above");
 
         // Parse dummy deployer key from config
         let dummy_deploy_opt = conf
@@ -665,7 +687,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
                 (private_key, "Nil".to_string())
             });
 
-        casper::rust::blocks::proposer::proposer::new_proposer(
+        Ok::<_, CasperError>(casper::rust::blocks::proposer::proposer::new_proposer(
             validator_identity,
             dummy_deploy_opt,
             runtime_manager.clone(),
@@ -677,8 +699,10 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             rp_conf.clone(),
             event_publisher.clone(),
             conf.casper.heartbeat_conf.enabled,
-        )
+            signing_record,
+        ))
     });
+    let proposer = proposer.transpose()?;
     match &proposer {
         Some(_) => info!("Proposer initialized"),
         None => info!("Running without proposer"),
@@ -810,6 +834,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             // Explicit parameters
             ingest.clone(),
             conf.casper.clone(),
+            signing_record,
             !conf.protocol_client.disable_lfs,
             conf.protocol_server.disable_state_exporter,
             heartbeat_signal_ref.clone(),
@@ -986,6 +1011,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
 
     // Clone proposer_state_ref_opt before passing to api_servers since we'll use it later for admin_web_api and return value
     let proposer_state_ref_opt_for_admin_web_api = proposer_state_ref_opt.clone();
+    let proposer_state_ref_opt_for_web_api = proposer_state_ref_opt.clone();
     let proposer_state_ref_opt_for_return = proposer_state_ref_opt.clone();
 
     let api_servers = APIServers::build(
@@ -1166,6 +1192,7 @@ pub async fn setup_node_program<T: TransportLayer + Send + Sync + Clone + 'stati
             conf.casper.genesis_block_data.epoch_length,
             conf.casper.genesis_block_data.quarantine_length,
             is_ready.clone(),
+            proposer_state_ref_opt_for_web_api,
         )
     };
 

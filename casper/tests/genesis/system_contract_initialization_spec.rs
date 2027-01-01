@@ -124,6 +124,7 @@ async fn delegated_stake_is_visible_to_runtime_bonds_and_pos_queries() {
             &genesis.genesis_block.body.state.post_state_hash,
             vec![deploy],
             vec![SystemDeployEnum::Close(CloseBlockDeploy {
+                handoff_record: None,
                 initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
                     genesis.validator_pks()[0].clone(),
                     0,

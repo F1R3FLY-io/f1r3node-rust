@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+use block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex;
 use block_storage::rust::deploy::key_value_deploy_storage::{
     KeyValueDeployStorage, KeyValueRejectedDeployBuffer,
 };
@@ -18,8 +19,8 @@ use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::pretty_printer;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, Body, Bond, DeployData, F1r3flyState, Header, Justification, ProcessedDeploy,
-    ProcessedSystemDeploy, RejectedDeploy,
+    BlockMessage, Body, Bond, DeployData, F1r3flyState, FinalizedFloor, HandoffRecord, Header,
+    Justification, ProcessedDeploy, ProcessedSystemDeploy, RejectedDeploy, Statement,
 };
 use models::rust::deploy_seed::deploy_name_seed;
 use models::rust::validator::Validator;
@@ -29,13 +30,16 @@ use prost::Message;
 use rholang::rust::interpreter::system_processes::BlockData;
 use shared::rust::blocking::in_blocking;
 use shared::rust::shared::f1r3fly_event::DeployAdmission;
+use shared::rust::store::key_value_store::KvStoreError;
 use tracing;
 
-use crate::rust::blocks::proposer::propose_result::BlockCreatorResult;
+use crate::rust::blocks::proposer::propose_result::{BlockCreatorResult, NotReadyReason};
 use crate::rust::casper::CasperSnapshot;
+use crate::rust::committee_handoff;
 use crate::rust::errors::CasperError;
 use crate::rust::finality::block_facts::{held_block_facts, BlockFacts};
 use crate::rust::finality::floor_context::{FloorContext, RetryGateBasis};
+use crate::rust::safety::clique_oracle::FtThreshold;
 use crate::rust::slashing_authorization::{authorized_slash_candidates, checked_next_seq};
 use crate::rust::util::rholang::costacc::close_block_deploy::CloseBlockDeploy;
 use crate::rust::util::rholang::costacc::slash_deploy::SlashDeploy;
@@ -234,6 +238,141 @@ impl FinalityProgress {
         }
         self.unadvanced_proposals >= FINALITY_STALL_PROPOSALS
     }
+}
+
+/// The floor committees a validator last read, kept while the floor stays in
+/// one epoch with every handoff recorded: PoS adds a committee only at an
+/// epoch change, but records land between, so they are re-read while any
+/// handoff is unrecorded.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HandoffMemory {
+    committees: Option<committee_handoff::FloorCommittees>,
+}
+
+/// What `validator` adds to a block on `floor` for committee handoffs: the
+/// oldest unrecorded handoff it has not made, and the record of the oldest
+/// unrecorded handoff when its DAG holds a quorum of it and a parent has not
+/// recorded it already, as the block's `pre_state` shows.
+#[allow(clippy::too_many_arguments)]
+async fn owed_handoff(
+    floor: &FloorContext,
+    snapshot: &CasperSnapshot,
+    runtime_manager: &RuntimeManager,
+    block_store: &KeyValueBlockStore,
+    validator: &[u8],
+    pre_state: &BlockHash,
+    memory: &mut HandoffMemory,
+) -> Result<(Option<Statement>, Option<HandoffRecord>), CasperError> {
+    let shard_conf = &snapshot.on_chain_state.shard_conf;
+    let epoch = committee_handoff::FloorCommittees::epoch_of(
+        floor.floor.block_number,
+        shard_conf.epoch_length,
+    )?;
+    let cached = memory.committees.as_ref().is_some_and(|committees| {
+        committees.epoch == epoch && committees.unrecorded().next().is_none()
+    });
+    if !cached {
+        memory.committees = Some(
+            committee_handoff::FloorCommittees::read(
+                floor,
+                shard_conf.epoch_length,
+                runtime_manager,
+            )
+            .await?,
+        );
+    }
+    let committees = memory
+        .committees
+        .as_ref()
+        .expect("the committees are read above");
+    let index = &snapshot.dag.committee_handoffs;
+    let mut statement = None;
+    for epoch in committees.unrecorded() {
+        if index.handoff_of(epoch, validator)?.is_none() {
+            statement = committees.handoff(epoch);
+            break;
+        }
+    }
+    let record = match committees.unrecorded().next() {
+        Some(epoch) => quorum_record(
+            epoch,
+            committees,
+            index,
+            block_store,
+            &snapshot.chain_id,
+            FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm),
+        )?,
+        None => None,
+    };
+    // Recording an epoch drops every older committee, so the epoch is still
+    // unrecorded at the pre-state while an older committee is kept beside it.
+    let record = match record {
+        Some(record)
+            if !runtime_manager
+                .committees(pre_state)
+                .await?
+                .keys()
+                .skip(1)
+                .any(|epoch| *epoch == record.epoch) =>
+        {
+            None
+        }
+        record => record,
+    };
+    Ok((statement, record))
+}
+
+/// The record of the handoff of `epoch` from the handoff blocks this node
+/// holds, when their senders hold a quorum of the committee before. Members
+/// genesis did not bond and no signer had heard from are left out, with
+/// proof, only when the quorum needs it.
+fn quorum_record(
+    epoch: i64,
+    committees: &committee_handoff::FloorCommittees,
+    index: &CommitteeHandoffIndex,
+    block_store: &KeyValueBlockStore,
+    genesis_hash: &BlockHash,
+    threshold: FtThreshold,
+) -> Result<Option<HandoffRecord>, CasperError> {
+    let (Some(handoff), Some(committee), Some(prior)) = (
+        committees.handoff(epoch),
+        committees.committee(epoch),
+        committees.committee(epoch - 1),
+    ) else {
+        return Ok(None);
+    };
+    let mut blocks = Vec::new();
+    let mut handoff_proofs = Vec::new();
+    for hash in index.handoffs_for(epoch)? {
+        // A handoff block block-store GC has deleted adds nothing.
+        let Some(block) = block_store.get(&hash)? else {
+            continue;
+        };
+        let signer_was_a_member = prior.iter().any(|bond| bond.validator == block.sender);
+        let carried = proto_util::statement_proof(&block.body.statements, &handoff);
+        if let (true, Some(proof)) = (signer_was_a_member, carried) {
+            blocks.push(block);
+            handoff_proofs.push(proof);
+        }
+    }
+    if blocks.is_empty() {
+        return Ok(None);
+    }
+    let genesis = committee_handoff::Genesis::of(&committee_handoff::held_genesis(
+        block_store,
+        genesis_hash,
+    )?);
+    Ok(
+        committee_handoff::quorum_proofs(&blocks, prior, &genesis, threshold).map(|unheard| {
+            HandoffRecord {
+                epoch,
+                committee: committee.to_vec(),
+                commitments: blocks.iter().map(proto_util::block_commitment).collect(),
+                unheard,
+                handoff_proofs,
+            }
+        }),
+    )
 }
 
 /// C15 / Smell-4: extract the deploy-signature pretty-print prefix
@@ -487,6 +626,47 @@ fn next_checkpoint_retry_limit(err: &CasperError, current: usize) -> Option<usiz
     }
 }
 
+/// Whether one selected parent covers the retry frontier.
+///
+/// A parent is checked against each valid latest-message hash at most once,
+/// in first-occurrence order, and is rejected at the first target it does not
+/// cover. Every parent starts with a fresh set so a later parent can cover a
+/// different subset. Ignore invalid targets and held blocks authored by
+/// another validator.
+fn retry_frontier_covering_parent<'a, I, J, F>(
+    parents: I,
+    justifications: J,
+    invalid_blocks: &HashMap<BlockHash, Validator>,
+    mut lookup_sender: impl FnMut(&BlockHash) -> Result<Option<Validator>, KvStoreError>,
+    mut is_ancestor: F,
+) -> Result<bool, KvStoreError>
+where
+    I: IntoIterator<Item = &'a BlockHash>,
+    J: IntoIterator<Item = &'a Justification> + Clone,
+    F: FnMut(&BlockHash, &BlockHash) -> Result<bool, KvStoreError>,
+{
+    let mut checked: HashSet<&BlockHash> = HashSet::new();
+    'parents: for parent in parents {
+        checked.clear();
+        for justification in justifications.clone() {
+            let target = &justification.latest_block_hash;
+            if invalid_blocks.contains_key(target) {
+                continue;
+            }
+            if lookup_sender(target)?.is_some_and(|author| author != justification.validator)
+                || !checked.insert(target)
+            {
+                continue;
+            }
+            if !is_ancestor(target, parent)? {
+                continue 'parents;
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub async fn prepare_user_deploys(
     casper_snapshot: &CasperSnapshot,
     block_number: i64,
@@ -537,7 +717,7 @@ pub async fn prepare_user_deploys(
 /// snapshot has no parents (parentless fixtures and the pre-genesis shape) —
 /// there is no floor to derive, and every consumer's walk over zero parents
 /// is empty anyway.
-async fn derive_floor_context(
+pub(crate) async fn derive_floor_context(
     casper_snapshot: &CasperSnapshot,
     block_store: &KeyValueBlockStore,
 ) -> Result<Option<FloorContext>, CasperError> {
@@ -568,6 +748,15 @@ async fn derive_floor_context(
     )
     .await
     .map(Some)
+}
+
+/// A block's bonds are its floor's committee, so a snapshot with no derivable
+/// floor cannot package bonds; only parentless fixture shapes have none.
+pub(crate) fn no_floor_for_bonds() -> CasperError {
+    CasperError::Other(
+        "finalized_floor requires a non-empty parent set; genesis pre-state comes from config"
+            .to_string(),
+    )
 }
 
 enum ProposalShape {
@@ -1218,22 +1407,16 @@ async fn prepare_user_deploys_with_policy(
         );
     }
     if !retry_candidates.is_empty() {
-        let mut retry_frontier_merged = false;
-        'parents: for parent in &casper_snapshot.parents {
-            for justification in &casper_snapshot.justifications {
-                if !casper_snapshot
-                    .invalid_blocks
-                    .contains_key(&justification.latest_block_hash)
-                    && !casper_snapshot
-                        .dag
-                        .is_dag_ancestor(&justification.latest_block_hash, &parent.block_hash)?
-                {
-                    continue 'parents;
-                }
-            }
-            retry_frontier_merged = true;
-            break;
-        }
+        let retry_frontier_merged = retry_frontier_covering_parent(
+            casper_snapshot
+                .parents
+                .iter()
+                .map(|parent| &parent.block_hash),
+            casper_snapshot.justifications.iter(),
+            &casper_snapshot.invalid_blocks,
+            |hash| Ok(casper_snapshot.dag.lookup(hash)?.map(|meta| meta.sender)),
+            |target, parent| casper_snapshot.dag.is_dag_ancestor(target, parent),
+        )?;
         if !retry_frontier_merged {
             let latest_message_count = casper_snapshot
                 .justifications
@@ -1889,8 +2072,8 @@ async fn prepare_slashing_deploys(
 
     let slash_candidates = authorized_slash_candidates(casper_snapshot, block_store, &slashable)?;
 
-    // `authorized_slash_candidates` documents an at-most-one-per-offender
-    // invariant via its `BTreeMap<Validator, …>` accumulator. Enforce the
+    // `authorized_slash_candidates` issues at most one slash per offender.
+    // Enforce the
     // contract at the boundary — a duplicate would ship an invalid block, so
     // it must fail this propose in every build, not only under debug.
     {
@@ -2885,6 +3068,7 @@ pub async fn create(
         block_store,
         selection,
         &mut FinalityProgress::default(),
+        &mut HandoffMemory::default(),
     )
     .await
 }
@@ -2901,6 +3085,7 @@ pub async fn create_with_progress(
     block_store: &mut KeyValueBlockStore,
     selection: super::proposer::DeploySelection,
     finality_progress: &mut FinalityProgress,
+    handoff_memory: &mut HandoffMemory,
 ) -> Result<BlockCreatorResult, CasperError> {
     // The one derivation of the floor (and its post-state) for this whole
     // propose; every walk and probe below reads it. `None` only for
@@ -2983,6 +3168,50 @@ pub async fn create_with_progress(
             now_millis = max_parent_ts;
         }
     }
+
+    // In the order the signed block lists them: a recovery's proofs follow its
+    // committers in that order.
+    let mut cited: Vec<Justification> = justifications.iter().cloned().collect();
+    cited.sort_by(|a, b| a.validator.cmp(&b.validator));
+    let own: Validator = validator_identity.public_key.bytes.clone().into();
+
+    // A recovering validator's next block is its recovery, weighed against the
+    // committee of this block's floor as validation weighs it; it never signs
+    // another block in its place. Nothing below changes that committee, so it
+    // is decided before any deploy work, and the committee is kept for the
+    // block's bonds.
+    let (recovery, floor_committee) = match block_store.get_recovery_state()? {
+        Some(state) => {
+            let ctx = floor_ctx.as_ref().ok_or_else(no_floor_for_bonds)?;
+            let committee =
+                crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
+                    .await?;
+            let genesis = committee_handoff::held_genesis(block_store, &casper_snapshot.chain_id)?;
+            match crate::rust::recovery::recovery_statement(
+                &own,
+                &state.recovery_id,
+                &cited,
+                crate::rust::committee_handoff::FloorCommittees::epoch_of(
+                    next_block_num,
+                    casper_snapshot.on_chain_state.shard_conf.epoch_length,
+                )?,
+                &committee,
+                &casper_snapshot.dag,
+                block_store,
+                &committee_handoff::Genesis::of(&genesis),
+                FtThreshold::from_ppm(
+                    casper_snapshot
+                        .on_chain_state
+                        .shard_conf
+                        .fault_tolerance_threshold_ppm,
+                ),
+            )? {
+                Some(recovery) => (Some(recovery), Some(committee)),
+                None => return Ok(BlockCreatorResult::NotReady(NotReadyReason::Recovering)),
+            }
+        }
+        None => (None, None),
+    };
 
     tracing::info!(
         "Creating block #{} (seqNum {})",
@@ -3286,7 +3515,7 @@ pub async fn create_with_progress(
             .await?;
         slashing_deploys
             .into_iter()
-            .filter(|slash_deploy| slashable.contains_key(&slash_deploy.evidence.first.sender))
+            .filter(|slash_deploy| slashable.contains_key(&slash_deploy.evidence.cited().sender))
             .collect::<Vec<_>>()
     };
 
@@ -3376,6 +3605,25 @@ pub async fn create_with_progress(
         record_empty_block_build();
     }
 
+    // A parentless fixture shape has no floor, so no epoch to hand off; its
+    // bonds packaging fails below.
+    let (handoff, handoff_record) = match floor_ctx.as_ref() {
+        Some(floor) => {
+            owed_handoff(
+                floor,
+                casper_snapshot,
+                runtime_manager,
+                block_store,
+                &validator_identity.public_key.bytes,
+                &merge_pre_info.state,
+                handoff_memory,
+            )
+            .await?
+        }
+        None => (None, None),
+    };
+    let statements: Vec<Statement> = handoff.into_iter().collect();
+
     // Make sure closeBlock is the last system Deploy
     let mut system_deploys_converted: Vec<SystemDeployEnum> = Vec::new();
 
@@ -3389,6 +3637,7 @@ pub async fn create_with_progress(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record,
     }));
 
     // Use the adjusted `now_millis` captured at the start of create for block timestamp.
@@ -3561,20 +3810,18 @@ pub async fn create_with_progress(
         block_hash_leaves,
     } = checkpoint_data;
 
+    // The floor requirement is real here even for parentless fixture shapes:
+    // a block's bonds are the floor committee, so a snapshot with no
+    // derivable floor cannot package bonds.
+    let ctx = floor_ctx.as_ref().ok_or_else(no_floor_for_bonds)?;
     let block_bonds = {
-        // The floor requirement is real here even for parentless fixture
-        // shapes: a block's bonds are the floor committee, so a snapshot
-        // with no derivable floor cannot package bonds.
-        let ctx = floor_ctx.as_ref().ok_or_else(|| {
-            CasperError::Other(
-                "finalized_floor requires a non-empty parent set; genesis pre-state comes from \
-                 config"
-                    .to_string(),
-            )
-        })?;
-        let committee: Vec<Bond> =
-            crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
-                .await?;
+        let committee: Vec<Bond> = match floor_committee {
+            Some(committee) => committee,
+            None => {
+                crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state)
+                    .await?
+            }
+        };
         if committee.len() != new_bonds.len() {
             tracing::info!(
                 target: "f1r3fly.casper.bonds_validation",
@@ -3586,6 +3833,41 @@ pub async fn create_with_progress(
         }
         committee
     };
+
+    let intents = casper_snapshot.dag.recovery_records.intents()?;
+    let parent_hashes: Vec<BlockHash> = parents.iter().map(|p| p.block_hash.clone()).collect();
+    let owed = crate::rust::recovery::owed_commitments(
+        &own,
+        &intents,
+        &cited,
+        &parent_hashes,
+        &block_bonds,
+        Some(&ctx.floor.hash),
+        &casper_snapshot.dag,
+        &casper_snapshot.chain_id,
+        block_data.block_number,
+        casper_snapshot.on_chain_state.shard_conf.epoch_length,
+    )?;
+    // An intent is answered once; a validator still recovering after its
+    // commitment lapses asks again. One this block answers stays until the
+    // block is stored, so a block that is discarded answers nothing.
+    for intent in &intents {
+        let answered = owed.made.iter().any(|statement| {
+            matches!(statement, Statement::RecoveryCommitment { target, .. } if *target == intent.validator)
+        });
+        if !answered {
+            casper_snapshot
+                .dag
+                .recovery_records
+                .remove_intent(&intent.validator, &intent.recovery_id)?;
+        }
+    }
+    let commitments = owed.restated.into_iter().chain(owed.made);
+    let statements: Vec<Statement> = statements
+        .into_iter()
+        .chain(commitments)
+        .chain(recovery)
+        .collect();
 
     let casper_version = casper_snapshot.on_chain_state.shard_conf.casper_version;
 
@@ -3601,7 +3883,7 @@ pub async fn create_with_progress(
     let post_state_hash_for_result = post_state_hash.clone();
     let unsigned_block = package_block(
         &block_data,
-        parents.iter().map(|p| p.block_hash.clone()).collect(),
+        parent_hashes,
         justifications.iter().cloned().collect(),
         pre_state_hash,
         post_state_hash,
@@ -3609,8 +3891,10 @@ pub async fn create_with_progress(
         rejected_deploys,
         processed_system_deploys,
         block_bonds,
+        Some(ctx.committed()),
         applied_from_scope,
         merge_base,
+        statements,
         shard_id,
         casper_snapshot.chain_id.clone(),
         casper_version,
@@ -3720,8 +4004,10 @@ fn package_block(
     rejected_deploys: Vec<RejectedDeploy>,
     system_deploys: Vec<ProcessedSystemDeploy>,
     bonds_map: Vec<Bond>,
+    floor: Option<FinalizedFloor>,
     applied_from_scope: Vec<Bytes>,
     merge_base: Option<BlockHash>,
+    statements: Vec<Statement>,
     shard_id: String,
     chain_id: BlockHash,
     version: i64,
@@ -3732,6 +4018,7 @@ fn package_block(
         post_state_hash,
         bonds: bonds_map,
         block_number: block_data.block_number,
+        floor,
     };
 
     let body = Body {
@@ -3744,6 +4031,7 @@ fn package_block(
         // None = header-derivable (single-parent, genesis): recorded as
         // empty bytes per the field contract.
         merge_base: merge_base.unwrap_or_default(),
+        statements,
         v6: None,
     };
 
@@ -3816,8 +4104,10 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
+            None,
             Vec::new(),
             None,
+            Vec::new(),
             "test".to_string(),
             BlockHash::new(),
             1,
@@ -7902,6 +8192,273 @@ mod tests {
                 .any(|deploy| deploy.sig == retry.sig),
             "the bounded lease must prevent frontier deferral from consuming the validity window"
         );
+    }
+
+    fn justification(validator_byte: u8, latest_block_hash: BlockHash) -> Justification {
+        Justification {
+            validator: validator(validator_byte),
+            latest_block_hash,
+        }
+    }
+
+    #[test]
+    fn retry_frontier_checks_ownership_before_deduplicating_shared_hashes() {
+        let shared = invalid_block_hash(1);
+        let invalid = invalid_block_hash(2);
+        let parents = [invalid_block_hash(3), invalid_block_hash(4)];
+        let targets = [
+            justification(2, invalid.clone()),
+            justification(3, shared.clone()),
+            justification(1, shared.clone()),
+        ];
+        let mut checks = Vec::new();
+
+        let covered = retry_frontier_covering_parent(
+            parents.iter(),
+            targets.iter(),
+            &HashMap::from([(invalid, validator(2))]),
+            |hash| {
+                assert_eq!(hash, &shared);
+                Ok(Some(validator(1)))
+            },
+            |hash, parent| {
+                checks.push((hash.clone(), parent.clone()));
+                Ok(parent == &parents[1])
+            },
+        )
+        .unwrap();
+
+        assert!(covered);
+        assert_eq!(checks, [
+            (shared.clone(), parents[0].clone()),
+            (shared, parents[1].clone())
+        ]);
+    }
+
+    #[tokio::test]
+    async fn retry_frontier_skips_placeholders_but_not_missing_targets_on_a_truncated_dag() {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+
+        let mut store = InMemoryStoreManager::new();
+        let storage = BlockDagKeyValueStorage::new(&mut store).await.unwrap();
+        let genesis = test_block(invalid_block_hash(0), validator(0), vec![], 0, vec![]);
+        storage.insert(&genesis, InsertMode::Approved).unwrap();
+        let window = test_block(
+            invalid_block_hash(100),
+            validator(1),
+            vec![invalid_block_hash(99)],
+            100,
+            vec![],
+        );
+        storage.insert(&window, InsertMode::Approved).unwrap();
+        let tip = test_block(
+            invalid_block_hash(101),
+            validator(1),
+            vec![window.block_hash.clone()],
+            101,
+            vec![],
+        );
+        let dag = storage.insert(&tip, InsertMode::Normal).unwrap();
+        let covers = |target| {
+            let targets = [
+                justification(1, tip.block_hash.clone()),
+                justification(7, target),
+            ];
+            retry_frontier_covering_parent(
+                std::iter::once(&tip.block_hash),
+                targets.iter(),
+                &HashMap::new(),
+                |hash| Ok(dag.lookup(hash)?.map(|meta| meta.sender)),
+                |target, parent| dag.is_dag_ancestor(target, parent),
+            )
+        };
+
+        assert!(covers(genesis.block_hash).unwrap());
+        let missing = invalid_block_hash(200);
+        assert!(matches!(
+            covers(missing.clone()),
+            Err(KvStoreError::MissingBlock { hash, .. }) if hash == missing
+        ));
+    }
+
+    #[tokio::test]
+    async fn retry_frontier_propagates_missing_metadata_from_the_dag() {
+        use block_storage::rust::dag::block_dag_key_value_storage::{
+            BlockDagKeyValueStorage, InsertMode,
+        };
+
+        let mut store = InMemoryStoreManager::new();
+        let dag = BlockDagKeyValueStorage::new(&mut store).await.unwrap();
+        let parent = test_block(invalid_block_hash(9), validator(9), vec![], 100, vec![]);
+        let dag = dag.insert(&parent, InsertMode::Approved).unwrap();
+        let missing = invalid_block_hash(0);
+        let targets = [
+            justification(9, parent.block_hash.clone()),
+            justification(2, parent.block_hash.clone()),
+            justification(3, missing.clone()),
+        ];
+        let mut checks = 0;
+        let result = retry_frontier_covering_parent(
+            std::iter::once(&parent.block_hash),
+            targets.iter(),
+            &HashMap::new(),
+            |hash| Ok(dag.lookup(hash)?.map(|meta| meta.sender)),
+            |target, parent| {
+                checks += 1;
+                dag.is_dag_ancestor(target, parent)
+            },
+        );
+
+        assert!(matches!(result, Err(KvStoreError::MissingBlock { hash, .. }) if hash == missing));
+        assert_eq!(checks, 2);
+    }
+
+    #[test]
+    fn retry_frontier_checks_repeated_genesis_once_per_parent_and_restarts_for_next() {
+        let genesis = invalid_block_hash(0x10);
+        let recent = invalid_block_hash(0x11);
+        let invalid = invalid_block_hash(0x12);
+        let justifications = [
+            justification(1, genesis.clone()),
+            justification(2, genesis.clone()),
+            justification(3, genesis.clone()),
+            justification(4, recent.clone()),
+            justification(5, recent.clone()),
+            justification(6, invalid.clone()),
+        ];
+        let invalid_blocks = HashMap::from([(invalid, validator(6))]);
+        let parents = [invalid_block_hash(0x20), invalid_block_hash(0x21)];
+        let mut calls = Vec::new();
+
+        let covered = retry_frontier_covering_parent(
+            parents.iter(),
+            justifications.iter(),
+            &invalid_blocks,
+            |_| Ok(None),
+            |target, parent| {
+                calls.push((target.clone(), parent.clone()));
+                Ok(!(parent == &parents[0] && target == &recent))
+            },
+        )
+        .expect("ancestry check");
+
+        assert!(covered);
+        assert_eq!(
+            calls,
+            vec![
+                (genesis.clone(), parents[0].clone()),
+                (recent.clone(), parents[0].clone()),
+                (genesis, parents[1].clone()),
+                (recent, parents[1].clone()),
+            ],
+            "duplicates must be checked once per parent; a failing parent exits at \
+             the first uncovered target and the next parent starts fresh"
+        );
+    }
+
+    #[test]
+    fn retry_frontier_exits_before_later_missing_target_metadata() {
+        let uncovered = invalid_block_hash(0x30);
+        let missing = invalid_block_hash(0x31);
+        let justifications = [
+            justification(1, uncovered.clone()),
+            justification(2, missing.clone()),
+        ];
+        let parents = [invalid_block_hash(0x40), invalid_block_hash(0x41)];
+        let mut calls = Vec::new();
+
+        let covered = retry_frontier_covering_parent(
+            parents.iter(),
+            justifications.iter(),
+            &HashMap::new(),
+            |hash| {
+                assert_ne!(hash, &missing);
+                Ok(None)
+            },
+            |target, _parent| {
+                calls.push(target.clone());
+                if target == &missing {
+                    return Err(KvStoreError::MissingBlock {
+                        hash: missing.clone(),
+                        context: shared::rust::store::key_value_store::MissingBlockContext::new(
+                            "test",
+                        ),
+                    });
+                }
+                Ok(false)
+            },
+        )
+        .expect("early exit must happen before touching the missing target");
+
+        assert!(!covered);
+        assert_eq!(calls, vec![uncovered.clone(), uncovered]);
+        assert!(!calls.contains(&missing));
+    }
+
+    #[test]
+    fn retry_frontier_preserves_missing_block_error_after_covered_target() {
+        let covered_target = invalid_block_hash(0x50);
+        let missing = invalid_block_hash(0x51);
+        let justifications = [
+            justification(1, covered_target.clone()),
+            justification(2, missing.clone()),
+        ];
+        let parents = [invalid_block_hash(0x60)];
+
+        let result = retry_frontier_covering_parent(
+            parents.iter(),
+            justifications.iter(),
+            &HashMap::new(),
+            |_| Ok(None),
+            |target, _parent| {
+                if target == &covered_target {
+                    Ok(true)
+                } else {
+                    Err(KvStoreError::MissingBlock {
+                        hash: missing.clone(),
+                        context: shared::rust::store::key_value_store::MissingBlockContext::new(
+                            "test",
+                        ),
+                    })
+                }
+            },
+        );
+
+        assert!(
+            matches!(result, Err(KvStoreError::MissingBlock { hash, .. }) if hash == missing),
+            "a truncated DAG must still surface its missing-block error"
+        );
+    }
+
+    #[test]
+    fn retry_frontier_checks_all_100_distinct_targets_once() {
+        let targets: Vec<BlockHash> = (0..100)
+            .map(|index| invalid_block_hash(index as u8 + 1))
+            .collect();
+        let justifications: Vec<Justification> = targets
+            .iter()
+            .enumerate()
+            .map(|(index, target)| justification(index as u8, target.clone()))
+            .collect();
+        let parents = [invalid_block_hash(0x70)];
+        let mut checked = Vec::new();
+
+        let covered = retry_frontier_covering_parent(
+            parents.iter(),
+            justifications.iter(),
+            &HashMap::new(),
+            |_| Ok(None),
+            |target, _parent| {
+                checked.push(target.clone());
+                Ok(true)
+            },
+        )
+        .expect("ancestry check");
+
+        assert!(covered);
+        assert_eq!(checked, targets);
     }
 }
 

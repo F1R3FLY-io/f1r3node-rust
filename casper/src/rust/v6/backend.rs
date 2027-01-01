@@ -55,6 +55,7 @@ pub(super) fn block_data(block: &BlockMessage) -> BlockData {
 
 pub(super) fn close_block(block: &BlockMessage) -> SystemDeployEnum {
     SystemDeployEnum::Close(CloseBlockDeploy {
+        handoff_record: None,
         initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
             PublicKey::from_bytes(&block.sender),
             block.seq_num,
@@ -80,7 +81,9 @@ mod tests {
                 chain_id: Bytes::new(),
             },
             body: Body {
+                statements: Vec::new(),
                 state: F1r3flyState {
+                    floor: None,
                     pre_state_hash: Bytes::new(),
                     post_state_hash: Bytes::new(),
                     bonds: vec![],

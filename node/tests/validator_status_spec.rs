@@ -4,9 +4,13 @@ use std::time::Duration;
 
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::api::block_report_api::BlockReportAPI;
+use casper::rust::blocks::proposer::propose_result::{
+    CheckProposeConstraintsFailure, NotReadyReason, ProposeFailure, ProposeResult,
+};
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::report_store::ReportStore;
 use casper::rust::safety_oracle::CliqueOracleImpl;
+use casper::rust::state::instances::ProposerState;
 use comm::rust::discovery::node_discovery::NodeDiscovery;
 use comm::rust::peer_node::{NodeIdentifier, PeerNode};
 use comm::rust::rp::connect::ConnectionsCell;
@@ -31,6 +35,7 @@ impl NodeDiscovery for StubNodeDiscovery {
 fn services(
     has_validator_key: bool,
     is_node_read_only: bool,
+    proposer_state: Option<Arc<tokio::sync::RwLock<ProposerState>>>,
 ) -> (WebApiImpl, DeployGrpcServiceV1Impl) {
     let local = PeerNode::new(
         NodeIdentifier::new("0a0b0c0d00000000000000000000000000000000")
@@ -86,6 +91,7 @@ fn services(
         100,
         10,
         is_ready.clone(),
+        proposer_state,
     );
     let grpc = DeployGrpcServiceV1Impl::new(
         10,
@@ -118,7 +124,7 @@ async fn status_reports_validator_identity_without_autopropose() {
     for (has_validator_key, is_node_read_only) in
         [(true, false), (false, true), (false, false), (true, true)]
     {
-        let (web, grpc) = services(has_validator_key, is_node_read_only);
+        let (web, grpc) = services(has_validator_key, is_node_read_only, None);
         let web_status = web.status().await.unwrap();
         assert_eq!(web_status.is_validator, has_validator_key);
         assert_eq!(web_status.is_read_only, is_node_read_only);
@@ -129,5 +135,40 @@ async fn status_reports_validator_identity_without_autopropose() {
         };
         assert_eq!(grpc_status.is_validator, has_validator_key);
         assert_eq!(grpc_status.is_read_only, is_node_read_only);
+    }
+}
+
+#[tokio::test]
+async fn status_reports_whether_the_last_proposal_attempt_was_free_to_sign() {
+    let (web, _) = services(false, true, None);
+    assert_eq!(web.status().await.unwrap().propose_readiness, None);
+
+    let state = Arc::new(tokio::sync::RwLock::new(ProposerState::default()));
+    let (web, _) = services(true, false, Some(state.clone()));
+    assert_eq!(web.status().await.unwrap().propose_readiness, None);
+
+    for (result, readiness) in [
+        (ProposeResult::no_new_deploys(), "ready"),
+        (
+            ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
+                CheckProposeConstraintsFailure::NotReady(NotReadyReason::BehindNetwork {
+                    local_tip: 12,
+                    network_height: 40,
+                }),
+            )),
+            "behind_network",
+        ),
+        (
+            ProposeResult::failure(ProposeFailure::CheckConstraintsFailure(
+                CheckProposeConstraintsFailure::NotReady(NotReadyReason::ForeignSigner),
+            )),
+            "foreign_signer",
+        ),
+    ] {
+        state.write().await.latest_propose_result = Some((result, None));
+        assert_eq!(
+            web.status().await.unwrap().propose_readiness.as_deref(),
+            Some(readiness)
+        );
     }
 }

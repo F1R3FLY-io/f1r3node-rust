@@ -928,8 +928,16 @@ impl<R: ExecutionRecord> V6Engine<R> {
         };
 
         let extension = V6Body::with_records(attestation.clone(), &records);
+        let floor = crate::rust::blocks::proposer::block_creator::derive_floor_context(
+            snapshot,
+            &self.block_store,
+        )
+        .await?
+        .map(|ctx| ctx.committed());
         let body = Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: attestation.root.clone(),
                 bonds,

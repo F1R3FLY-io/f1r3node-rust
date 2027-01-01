@@ -20,6 +20,14 @@ struct PosSpecShard {
 
 const POS_SPEC_SHARDS: &[PosSpecShard] = &[
     PosSpecShard {
+        name: "committee-handoff",
+        tests: &[
+            "Slashed validator stays inactive after an epoch change",
+            "A bond becomes active at the second epoch change",
+            "A withdrawing active validator keeps its bond for its epoch",
+        ],
+    },
+    PosSpecShard {
         name: "basic-delegation",
         tests: &[
             "PoS is created with empty rewards",
@@ -89,6 +97,9 @@ const POS_SPEC_SHARDS: &[PosSpecShard] = &[
 ];
 
 const POS_SPEC_ALL_TESTS: &[&str] = &[
+    "Slashed validator stays inactive after an epoch change",
+    "A bond becomes active at the second epoch change",
+    "A withdrawing active validator keeps its bond for its epoch",
     "PoS is created with empty rewards",
     "closeBlock finishes successfully",
     "bonding success",
@@ -154,8 +165,9 @@ fn test_vaults() -> Vec<Vault> {
     .map(|token| token.repeat(130))
     .chain(
         [
-            "6a", "7b", "8c", "9d", "ae", "bc", "bf", "c1", "c2", "cd", "d1", "d2", "d3", "d4",
-            "de", "e1", "e2", "e3", "e4", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8",
+            "12", "13", "6a", "7b", "8c", "9d", "ae", "bc", "bf", "c1", "c2", "cd", "d1", "d2",
+            "d3", "d4", "de", "e1", "e2", "e3", "e4", "f1", "f2", "f3", "f4", "f5", "f6", "f7",
+            "f8",
         ]
         .into_iter()
         .map(|token| token.repeat(65)),

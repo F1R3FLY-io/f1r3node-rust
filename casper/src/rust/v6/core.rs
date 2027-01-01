@@ -1411,7 +1411,9 @@ mod tests {
         BlockRecord::new(target, pre.clone(), pre, post, Vec::new(), vec![
             ProcessedSystemDeploy::Succeeded {
                 event_list,
-                system_deploy: SystemDeployData::CloseBlockSystemDeployData,
+                system_deploy: SystemDeployData::CloseBlockSystemDeployData {
+                    handoff_record: None,
+                },
             },
         ])
         .expect("a record with no entries")

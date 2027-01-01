@@ -37,7 +37,9 @@ mod tests {
 
     fn body(v6: Option<V6Body>) -> Body {
         Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: b("pre"),
                 post_state_hash: b("post"),
                 bonds: vec![],

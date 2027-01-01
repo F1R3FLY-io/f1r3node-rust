@@ -133,6 +133,7 @@ impl GenesisBuilder {
             post_state_hash: bytes::Bytes::new(),
             block_number: 0,
             bonds,
+            floor: None,
         };
 
         let body = Body {
@@ -143,6 +144,7 @@ impl GenesisBuilder {
             extra_bytes: bytes::Bytes::new(),
             applied_from_scope: vec![],
             merge_base: bytes::Bytes::new(),
+            statements: Vec::new(),
             v6: None,
         };
 

@@ -234,6 +234,10 @@ data:
       # Path to the base16 encoded private key to use for signing a proposed blocks.
       # validator-private-key-path =
 
+      # File recording the last block the validator key signed, on its own claim;
+      # passed as --signing-record-path (see statefulsets.yaml).
+      # signing-record-path =
+
       # Shard name written into PoS contract during genesis.
       shard-name = root
 

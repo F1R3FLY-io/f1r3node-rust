@@ -126,8 +126,14 @@ impl Estimator {
         let lca = Self::calculate_lca(meter, dag, floor, &filtered_latest_messages_hashes).await?;
 
         tracing::debug!(target: "f1r3fly.casper.estimator.tips_fallback", "score-map");
-        let scores_map =
-            Self::build_scores_map(meter, dag, &filtered_latest_messages_hashes, &lca).await?;
+        let scores_map = Self::build_scores_map(
+            meter,
+            dag,
+            &filtered_latest_messages_hashes,
+            &lca,
+            floor.block_number,
+        )
+        .await?;
 
         tracing::debug!(target: "f1r3fly.casper.estimator.tips_fallback", "ranked-latest-messages-hashes");
         let ranked_latest_messages_hashes = Self::rank_forkchoices(
@@ -278,21 +284,11 @@ impl Estimator {
         block_dag: &mut KeyValueDagRepresentation,
         latest_messages_hashes: &HashMap<Validator, BlockHash>,
         lowest_common_ancestor: &BlockHash,
+        floor_block_number: i64,
     ) -> Result<HashMap<BlockHash, BigInt>, KvStoreError> {
-        fn hash_parents<W: WorkMeter>(
-            meter: &W,
-            hash: &BlockHash,
-            lca_block_number: i64,
-            block_dag: &KeyValueDagRepresentation,
-        ) -> Result<Vec<BlockHash>, KvStoreError> {
-            meter.lookup()?;
-            // Phase 12 (PERF-1): one `lookup_unsafe` call per node, not two.
-            // The prior version read `block_number` and then re-read the
-            // whole `BlockMetadata` for `parents` — doubling lock
-            // acquisitions on the BFS-bound fork-choice path.
-            let meta = block_dag.lookup_unsafe(hash)?;
-            if meta.block_number < lca_block_number {
-                Ok(Vec::new())
+        fn supporting_parent(meta: BlockMetadata, lca_block_number: i64) -> Option<BlockHash> {
+            if meta.block_number <= lca_block_number {
+                None
             } else {
                 // MAIN parent only. Crediting a validator's weight to every DAG
                 // ancestor saturates merged same-height siblings to equal scores
@@ -304,7 +300,7 @@ impl Estimator {
                 // construction, which is the exclusivity the clique theorem
                 // assumes. `main_parent` is `parents.first()`
                 // (block_metadata_store.rs:119).
-                Ok(meta.parents.into_iter().take(1).collect())
+                meta.parents.into_iter().next()
             }
         }
 
@@ -315,6 +311,7 @@ impl Estimator {
             latest_block_hash: &BlockHash,
             block_dag: &mut KeyValueDagRepresentation,
             lowest_common_ancestor: &BlockHash,
+            floor_block_number: i64,
         ) -> Result<HashMap<BlockHash, BigInt>, KvStoreError> {
             meter.lookup()?;
             let lca_block_num = block_dag
@@ -338,6 +335,12 @@ impl Estimator {
                         continue;
                     }
                     meter.allocate(1, std::mem::size_of::<BlockHash>())?;
+                    let meta = block_dag.lookup_unsafe_metered(meter, &hash)?;
+                    if meta.block_number < lca_block_num
+                        || (meta.block_number <= floor_block_number && !meta.parents.is_empty())
+                    {
+                        continue;
+                    }
                     let validator_weight = proto_util::weight_from_validator_by_dag_metered(
                         meter, block_dag, &hash, validator,
                     )?;
@@ -346,7 +349,7 @@ impl Estimator {
                     }
                     let entry = result.entry(hash.clone()).or_default();
                     *entry += validator_weight;
-                    for parent in hash_parents(meter, &hash, lca_block_num, block_dag)? {
+                    if let Some(parent) = supporting_parent(meta, lca_block_num) {
                         if !visited.contains(&parent) {
                             meter.step(WorkKind::Traversal)?;
                             queue.push_back(parent);
@@ -368,6 +371,7 @@ impl Estimator {
                 latest_block_hash,
                 block_dag,
                 lowest_common_ancestor,
+                floor_block_number,
             )
             .await?;
         }

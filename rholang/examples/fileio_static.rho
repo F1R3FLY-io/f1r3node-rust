@@ -30,19 +30,26 @@ new
 in {
   rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *fsCh) |
   for(@(_, fs) <- fsCh) {
-    for(@[true, src] <- @fs!?("openFile", "source", {"mode": "r"});
-        @[true, dst] <- @fs!?("openFile", "dest", {"mode": "r+"})) {
-      for(@linesReply <- @src!?("lines")) {
-        match linesReply {
-          [true, sourceLines] => {
-            for(@wlReply <- @dst!?("writeLines", sourceLines)) {
-              stdout!(("writeLines reply", wlReply))
-              // Expected on a successful drain: [true]
-            }
+    try @[src] <- @fs!?("openFile", "source", {"mode": "r"}) {
+      try @[dst] <- @fs!?("openFile", "dest", {"mode": "r+"}) {
+        try @[sourceLines] <- @src!?("lines") {
+          try <- @dst!?("writeLines", sourceLines) {
+            stdout!(("writeLines reply", [true]))
           }
-          _ => stdout!(("source.lines() failed", linesReply))
+          catch @[code, msg] {
+            stdout!(("writeLines failed", code, msg))
+          }
+        }
+        catch @[code, msg] {
+          stdout!(("source.lines() failed", code, msg))
         }
       }
+      catch @[code, msg] {
+        stdout!(("openFile dest failed", code, msg))
+      }
+    }
+    catch @[code, msg] {
+      stdout!(("openFile source failed", code, msg))
     }
   }
 }

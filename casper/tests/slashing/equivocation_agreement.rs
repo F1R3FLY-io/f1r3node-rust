@@ -7,7 +7,8 @@ use casper::rust::util::{construct_deploy, proto_util};
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
 use models::rust::casper::protocol::casper_message::{
-    BlockMessage, DeployData, EquivocationEvidence, ProcessedSystemDeploy, SystemDeployData,
+    BlockMessage, DeployData, EquivocationEvidence, ProcessedSystemDeploy, SlashEvidence,
+    SystemDeployData,
 };
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::Either;
@@ -51,7 +52,10 @@ fn slash_evidence(block: &BlockMessage) -> Vec<EquivocationEvidence> {
             ProcessedSystemDeploy::Succeeded {
                 system_deploy: SystemDeployData::Slash { evidence, .. },
                 ..
-            } => Some((**evidence).clone()),
+            } => match evidence.as_ref() {
+                SlashEvidence::Equivocation(evidence) => Some(evidence.clone()),
+                SlashEvidence::LyingCommitment(_) => None,
+            },
             _ => None,
         })
         .collect()

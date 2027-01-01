@@ -150,7 +150,9 @@ mod tests {
                 chain_id: Bytes::new(),
             },
             body: Body {
+                statements: Vec::new(),
                 state: F1r3flyState {
+                    floor: None,
                     pre_state_hash: h(pre),
                     post_state_hash: h(post),
                     bonds: vec![],

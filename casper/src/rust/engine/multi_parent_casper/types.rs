@@ -68,6 +68,13 @@ pub struct PendingDeploysView {
     pub rejected_in_scope: Arc<dashmap::DashSet<Bytes>>,
 }
 
+pub struct MainChainTips {
+    pub(super) sequence: u64,
+    pub(super) floor: BlockHash,
+    pub(super) latest: HashMap<Validator, BlockHash>,
+    pub(super) tips: Vec<BlockHash>,
+}
+
 pub struct MultiParentCasperImpl {
     pub observer: Arc<std::sync::OnceLock<crate::rust::soak_observer::ObserverBinding>>,
     pub ingest: IngestHandle,
@@ -86,6 +93,7 @@ pub struct MultiParentCasperImpl {
     /// merge time. Callers reach the manager by cloning the `Arc` directly.
     pub runtime_manager: Arc<RuntimeManager>,
     pub estimator: Estimator,
+    pub main_chain_tips: tokio::sync::Mutex<Option<MainChainTips>>,
     pub block_store: KeyValueBlockStore,
     pub block_dag_storage: BlockDagKeyValueStorage,
     pub deploy_storage: Arc<KeyValueDeployStorage>,
@@ -95,6 +103,12 @@ pub struct MultiParentCasperImpl {
     /// validator (validate.rs::repeat_deploy) — never across `.await`.
     pub rejected_deploy_buffer: Arc<Mutex<KeyValueRejectedDeployBuffer>>,
     pub validator_id: Option<ValidatorIdentity>,
+    /// The last block the validator key signed on each chain, kept off the
+    /// data directory; `None` on a node without a validator key.
+    pub signing_record: Option<Arc<crate::rust::signing_record::SigningRecord>>,
+    /// What peers have answered since this node started; `None` once this
+    /// node's validator may sign, and on a node without one.
+    pub start_check: PlMutex<Option<crate::rust::recovery::StartCheck>>,
     pub finalized_bond_cache: FinalizedBondCache,
     // TODO: this should be read from chain, for now read from startup options - OLD
     pub casper_shard_conf: CasperShardConf,

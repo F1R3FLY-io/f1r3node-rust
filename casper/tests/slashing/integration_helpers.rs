@@ -162,6 +162,35 @@ pub fn bonds_by_label(bonds: &[(Bytes, i64)], validators: &[Bytes]) -> HashMap<S
 ///
 /// `alt_deploys` must be DISJOINT from `b1.body.deploys` (otherwise
 /// `Validate::repeat_deploy` rejects). Use distinct deploy nonces.
+/// The floor and frontier a block built on `parents` with `justifications`
+/// commits, derived as the proposer derives them.
+async fn committed_floor(
+    producing_node: &TestNode,
+    snapshot: &casper::rust::casper::CasperSnapshot,
+    parents: &[BlockMessage],
+    justifications: &[models::rust::casper::protocol::casper_message::Justification],
+) -> Result<models::rust::casper::protocol::casper_message::FinalizedFloor, CasperError> {
+    let latest_messages = justifications
+        .iter()
+        .map(|j| (j.validator.clone(), j.latest_block_hash.clone()))
+        .collect();
+    let parent_hashes: Vec<_> = parents.iter().map(|p| p.block_hash.clone()).collect();
+    let ctx = casper::rust::finality::floor_context::FloorContext::derive(
+        &snapshot.dag,
+        &producing_node.block_store,
+        &parent_hashes,
+        &latest_messages,
+        casper::rust::safety::clique_oracle::FtThreshold::from_ppm(
+            snapshot
+                .on_chain_state
+                .shard_conf
+                .fault_tolerance_threshold_ppm,
+        ),
+    )
+    .await?;
+    Ok(ctx.committed())
+}
+
 pub async fn equivocate_block(
     producing_node: &mut TestNode,
     b1: &BlockMessage,
@@ -209,6 +238,7 @@ pub async fn equivocate_block(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record: None,
     })];
 
     let invalid_blocks = snapshot.invalid_blocks.clone();
@@ -255,6 +285,7 @@ pub async fn equivocate_block(
         post_state_hash,
         bonds: new_bonds,
         block_number: block_data.block_number,
+        floor: Some(committed_floor(producing_node, &snapshot, &parents, &justifications).await?),
     };
     let body = Body {
         state,
@@ -264,6 +295,7 @@ pub async fn equivocate_block(
         extra_bytes: Bytes::new(),
         applied_from_scope,
         merge_base: merge_base.unwrap_or_default(),
+        statements: Vec::new(),
         v6: None,
     };
     let header = Header {
@@ -353,6 +385,7 @@ pub async fn propose_with_explicit_justifications(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record: None,
     })];
 
     let invalid_blocks = snapshot.invalid_blocks.clone();
@@ -393,6 +426,7 @@ pub async fn propose_with_explicit_justifications(
         post_state_hash,
         bonds: new_bonds,
         block_number: block_data.block_number,
+        floor: Some(committed_floor(producing_node, &snapshot, &parents, &justifications).await?),
     };
     let body = Body {
         state,
@@ -402,6 +436,7 @@ pub async fn propose_with_explicit_justifications(
         extra_bytes: Bytes::new(),
         applied_from_scope,
         merge_base: merge_base.unwrap_or_default(),
+        statements: Vec::new(),
         v6: None,
     };
     let header = Header {
@@ -497,6 +532,7 @@ pub async fn propose_with_block_mutation(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record: None,
     })];
 
     let invalid_blocks = snapshot.invalid_blocks.clone();
@@ -537,6 +573,7 @@ pub async fn propose_with_block_mutation(
         post_state_hash,
         bonds: new_bonds,
         block_number: block_data.block_number,
+        floor: Some(committed_floor(producing_node, &snapshot, &parents, &justifications).await?),
     };
     let body = Body {
         state,
@@ -546,6 +583,7 @@ pub async fn propose_with_block_mutation(
         extra_bytes: Bytes::new(),
         applied_from_scope,
         merge_base: merge_base.unwrap_or_default(),
+        statements: Vec::new(),
         v6: None,
     };
     let header = Header {
@@ -623,6 +661,7 @@ pub async fn propose_neglecting_block(
             validator_identity.public_key.clone(),
             next_seq_num,
         ),
+        handoff_record: None,
     })];
 
     let invalid_blocks = snapshot.invalid_blocks.clone();
@@ -663,6 +702,7 @@ pub async fn propose_neglecting_block(
         post_state_hash,
         bonds: new_bonds,
         block_number: block_data.block_number,
+        floor: Some(committed_floor(producing_node, &snapshot, &parents, &justifications).await?),
     };
     let body = Body {
         state,
@@ -672,6 +712,7 @@ pub async fn propose_neglecting_block(
         extra_bytes: Bytes::new(),
         applied_from_scope,
         merge_base: merge_base.unwrap_or_default(),
+        statements: Vec::new(),
         v6: None,
     };
     let header = Header {

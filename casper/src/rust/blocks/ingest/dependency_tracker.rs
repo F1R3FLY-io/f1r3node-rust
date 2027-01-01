@@ -456,6 +456,13 @@ impl DependencyTracker {
         }
     }
 
+    /// The dispatched `hash` was not attempted: it is ready again, with no
+    /// failure counted.
+    pub fn requeue(&mut self, hash: &BlockHash) {
+        self.working(hash).stage = Stage::Waiting;
+        self.promote_if_ready(hash);
+    }
+
     /// A validation attempt of `hash` failed without a verdict. A retry waits
     /// `validation_retry_delay_ms`; the last failure quarantines the block.
     pub fn failed(&mut self, hash: &BlockHash, now_ms: u64) -> FailureVerdict {

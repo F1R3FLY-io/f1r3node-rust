@@ -7,6 +7,7 @@ use rholang::rust::interpreter::errors::InterpreterError;
 use rspace_plus_plus::rspace::errors::HistoryError;
 use shared::rust::store::key_value_store::{KvStoreError, MissingBlockContext};
 
+use super::signing_record::SigningRecordError;
 use super::slashing_authorization::SlashAuthError;
 use super::util::rholang::replay_failure::ReplayFailure;
 use super::util::rholang::system_deploy_user_error::SystemDeployPlatformFailure;
@@ -29,6 +30,7 @@ pub enum CasperError {
     /// `engine::multi_parent_casper::validation_dispatcher` can `match` on the structured
     /// reason instead of grepping a stringified error.
     SlashAuth(SlashAuthError),
+    SigningRecord(SigningRecordError),
     /// A walk needed a block this node does not hold. It is a statement about
     /// this node's history, never about the block being judged: a node whose
     /// history is truncated below its sync anchor legitimately lacks blocks its
@@ -74,6 +76,7 @@ impl fmt::Display for CasperError {
             CasperError::StreamError(error) => write!(f, "Stream error: {}", error),
             CasperError::LockError(error) => write!(f, "Lock error: {}", error),
             CasperError::SlashAuth(error) => write!(f, "Slash authorization error: {}", error),
+            CasperError::SigningRecord(error) => write!(f, "Signing record error: {}", error),
             CasperError::BlockNotHeld(hash, site) => write!(
                 f,
                 "block not held by this node: {} — its history does not reach that block [{}]",
@@ -140,6 +143,10 @@ impl CasperError {
 
 impl From<SlashAuthError> for CasperError {
     fn from(error: SlashAuthError) -> Self { CasperError::SlashAuth(error) }
+}
+
+impl From<SigningRecordError> for CasperError {
+    fn from(error: SigningRecordError) -> Self { CasperError::SigningRecord(error) }
 }
 
 impl From<InterpreterError> for CasperError {

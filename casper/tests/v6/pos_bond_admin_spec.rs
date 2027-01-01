@@ -110,7 +110,9 @@ fn block(number: i64, deploys: Vec<ProcessedDeploy>, proposer: &Party) -> BlockM
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],
@@ -612,17 +614,18 @@ async fn a_slash_moves_the_offenders_bond_to_the_compute_wallet() {
 
     let mut first = block(0, vec![], &proposer);
     first.sender = offender.bytes.clone();
+    first.justifications.push(
+        models::rust::casper::protocol::casper_message::Justification {
+            validator: offender.bytes.clone(),
+            latest_block_hash: Bytes::from_static(b"previous"),
+        },
+    );
     let mut second = first.clone();
     second.header.timestamp += 1;
-    let mut evidence = models::rust::casper::protocol::casper_message::EquivocationEvidence {
-        first: casper::rust::util::proto_util::block_commitment(&first),
-        second: casper::rust::util::proto_util::block_commitment(&second),
-    };
-    if casper::rust::util::proto_util::commitment_hash(&evidence.first)
-        > casper::rust::util::proto_util::commitment_hash(&evidence.second)
-    {
-        std::mem::swap(&mut evidence.first, &mut evidence.second);
-    }
+    let evidence = models::rust::casper::protocol::casper_message::SlashEvidence::Equivocation(
+        casper::rust::util::proto_util::equivocation_evidence(&first, &second)
+            .expect("both blocks name their sender"),
+    );
     let slash = SlashDeploy::new(evidence, proposer.pk.clone(), 1);
     let invalid = slash.cited_block_hash();
     let slash = SystemDeployEnum::Slash(slash);

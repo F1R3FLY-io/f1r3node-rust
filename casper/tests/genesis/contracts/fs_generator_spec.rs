@@ -81,14 +81,18 @@ in {{
     // must return [false, "FSERR_UNSUPPORTED", ...].  Uses the agent-
     // dispatch `!?` sugar to avoid manual return-channel plumbing.
     contract test_open_file_on_empty_bundle_yields_unsupported(rhoSpec, _, ackCh) = {{
-      for(@reply <- @fs!?("openFile", "nonexistent.txt", {{}})) {{
-        match reply {{
-          [false, "FSERR_UNSUPPORTED", _msg] => {{
+      try @[_cap] <- @fs!?("openFile", "nonexistent.txt", {{}}) {{
+        rhoSpec!("assert", ([true, _cap], "==", "FSERR_UNSUPPORTED tuple"),
+          "openFile on empty bundle → FSERR_UNSUPPORTED", *ackCh)
+      }}
+      catch @[code, _msg] {{
+        match code {{
+          "FSERR_UNSUPPORTED" => {{
             rhoSpec!("assert", (true, "==", true),
               "openFile on empty bundle → FSERR_UNSUPPORTED", *ackCh)
           }}
           _ => {{
-            rhoSpec!("assert", (reply, "==", "FSERR_UNSUPPORTED tuple"),
+            rhoSpec!("assert", (code, "==", "FSERR_UNSUPPORTED"),
               "openFile on empty bundle → FSERR_UNSUPPORTED", *ackCh)
           }}
         }}
@@ -100,17 +104,13 @@ in {{
     // is a candidate powerbox slice (not scheduled post-PB-M-1
     // narrowing — shards may keep the shared-fd shape).
     contract test_stdout_returns_working_cap(rhoSpec, _, ackCh) = {{
-      for(@reply <- @fs!?("stdout")) {{
-        match reply {{
-          [true, _cap] => {{
-            rhoSpec!("assert", (true, "==", true),
-              "fs.stdout() returns [true, cap]", *ackCh)
-          }}
-          _ => {{
-            rhoSpec!("assert", (reply, "==", "[true, cap] shape"),
-              "fs.stdout() returns [true, cap]", *ackCh)
-          }}
-        }}
+      try @[_cap] <- @fs!?("stdout") {{
+        rhoSpec!("assert", (true, "==", true),
+          "fs.stdout() returns [true, cap]", *ackCh)
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, cap] shape"),
+          "fs.stdout() returns [true, cap]", *ackCh)
       }}
     }}
   }}
@@ -218,14 +218,18 @@ in {{
     // calling openFileImpl.  Proves the populated-bundle genesis
     // path runs cleanly and the Fs cap dispatches openFile.
     contract test_fs_early_return_on_populated_bundle(rhoSpec, _, ackCh) = {{
-      for(@reply <- @fs!?("openFile", "nonexistent-name", {{}})) {{
-        match reply {{
-          [false, "FSERR_UNSUPPORTED", _msg] => {{
+      try @[_cap] <- @fs!?("openFile", "nonexistent-name", {{}}) {{
+        rhoSpec!("assert", ([true, _cap], "==", "[false, FSERR_UNSUPPORTED, _]"),
+          "Fs.openFile early-return under populated bundle", *ackCh)
+      }}
+      catch @[code, _msg] {{
+        match code {{
+          "FSERR_UNSUPPORTED" => {{
             rhoSpec!("assert", (true, "==", true),
               "Fs.openFile early-return under populated bundle", *ackCh)
           }}
           _ => {{
-            rhoSpec!("assert", (reply, "==", "[false, FSERR_UNSUPPORTED, _]"),
+            rhoSpec!("assert", (code, "==", "FSERR_UNSUPPORTED"),
               "Fs.openFile early-return under populated bundle", *ackCh)
           }}
         }}
@@ -237,17 +241,13 @@ in {{
     // against real native syscalls.  Requires the multi-thread
     // runtime flavor so spawn_blocking hand-off doesn't deadlock.
     contract test_openfile_populated_returns_file_cap(rhoSpec, _, ackCh) = {{
-      for(@reply <- @fs!?("openFile", "myfile", {{}})) {{
-        match reply {{
-          [true, _cap] => {{
-            rhoSpec!("assert", (true, "==", true),
-              "openFile on populated name returns [true, cap]", *ackCh)
-          }}
-          _ => {{
-            rhoSpec!("assert", (reply, "==", "[true, cap] shape"),
-              "openFile on populated name returns [true, cap]", *ackCh)
-          }}
-        }}
+      try @[_cap] <- @fs!?("openFile", "myfile", {{}}) {{
+        rhoSpec!("assert", (true, "==", true),
+          "openFile on populated name returns [true, cap]", *ackCh)
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, cap] shape"),
+          "openFile on populated name returns [true, cap]", *ackCh)
       }}
     }} |
 
@@ -262,20 +262,20 @@ in {{
     // returning `[true, empty_bytes]` or `[true, wrong_bytes]`
     // would pass silently.
     contract test_readbytes_returns_file_contents(rhoSpec, _, ackCh) = {{
-      for(@[true, fileCap] <- @fs!?("openFile", "myfile", {{}})) {{
-        for(@r <- @fileCap!?("readN", 64)) {{
-          match r {{
-            [true, bytes] => {{
-              rhoSpec!("assert",
-                (bytes, "==", "68656c6c6f20706f70756c617465642062756e646c65".hexToBytes()),
-                "readN returns exact seeded file contents", *ackCh)
-            }}
-            _ => {{
-              rhoSpec!("assert", (r, "==", "[true, bytes] shape"),
-                "readN returns [true, bytes]", *ackCh)
-            }}
-          }}
+      try @[fileCap] <- @fs!?("openFile", "myfile", {{}}) {{
+        try @[bytes] <- @fileCap!?("readN", 64) {{
+          rhoSpec!("assert",
+            (bytes, "==", "68656c6c6f20706f70756c617465642062756e646c65".hexToBytes()),
+            "readN returns exact seeded file contents", *ackCh)
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, bytes]"),
+            "readN returns [true, bytes]", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, fileCap]"),
+          "openFile on populated name must succeed", *ackCh)
       }}
     }}
   }}
@@ -388,17 +388,13 @@ in {{
     // safe_descend(root, "") → FSERR_BAD_ARG "empty relative
     // path" delivered instead of a Dir cap.
     contract test_opendir_returns_dir_cap(rhoSpec, _, ackCh) = {{
-      for(@reply <- @fs!?("openDir", "shareddir", {{}})) {{
-        match reply {{
-          [true, _dirCap] => {{
-            rhoSpec!("assert", (true, "==", true),
-              "openDir on populated dir bundle returns [true, cap]", *ackCh)
-          }}
-          _ => {{
-            rhoSpec!("assert", (reply, "==", "[true, dirCap] shape"),
-              "openDir on populated dir bundle returns [true, cap]", *ackCh)
-          }}
-        }}
+      try @[_dirCap] <- @fs!?("openDir", "shareddir", {{}}) {{
+        rhoSpec!("assert", (true, "==", true),
+          "openDir on populated dir bundle returns [true, cap]", *ackCh)
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dirCap]"),
+          "openDir on populated dir bundle returns [true, cap]", *ackCh)
       }}
     }} |
 
@@ -411,34 +407,27 @@ in {{
     // doesn't detect that regression, but the fix chosen preserves
     // the invariant by construction (canonRoot unchanged).
     contract test_dir_openfile_child_succeeds(rhoSpec, _, ackCh) = {{
-      for(@[true, dirCap] <- @fs!?("openDir", "shareddir", {{}})) {{
-        for(@openReply <- @dirCap!?("openFile", "child.txt", {{"mode": "r"}})) {{
-          match openReply {{
-            [true, fileCap] => {{
-              for(@readReply <- @fileCap!?("readN", 64)) {{
-                match readReply {{
-                  [true, _bytes] => {{
-                    rhoSpec!("assert", (true, "==", true),
-                      "Dir.openFile('child.txt') opens and readN succeeds",
-                      *ackCh)
-                  }}
-                  _ => {{
-                    rhoSpec!("assert",
-                      (readReply, "==", "[true, bytes] shape"),
-                      "Dir.openFile('child.txt') opens and readN succeeds",
-                      *ackCh)
-                  }}
-                }}
-              }}
-            }}
-            _ => {{
-              rhoSpec!("assert",
-                (openReply, "==", "[true, fileCap] shape"),
-                "Dir.openFile('child.txt') opens and readN succeeds",
-                *ackCh)
-            }}
+      try @[dirCap] <- @fs!?("openDir", "shareddir", {{}}) {{
+        try @[fileCap] <- @dirCap!?("openFile", "child.txt", {{"mode": "r"}}) {{
+          try @[_bytes] <- @fileCap!?("readN", 64) {{
+            rhoSpec!("assert", (true, "==", true),
+              "Dir.openFile('child.txt') opens and readN succeeds",
+              *ackCh)
+          }}
+          catch @[code, msg] {{
+            rhoSpec!("assert", ([false, code, msg], "==", "[true, bytes]"),
+              "Dir.openFile('child.txt') opens and readN succeeds",
+              *ackCh)
           }}
         }}
+        catch @[code, msg] {{
+          rhoSpec!("assert", ([false, code, msg], "==", "[true, fileCap]"),
+            "Dir.openFile('child.txt') must succeed", *ackCh)
+        }}
+      }}
+      catch @[code, msg] {{
+        rhoSpec!("assert", ([false, code, msg], "==", "[true, dirCap]"),
+          "Fs.openDir on populated dir bundle must succeed", *ackCh)
       }}
     }}
   }}

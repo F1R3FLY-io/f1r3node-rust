@@ -1883,6 +1883,9 @@ mod frontier_determinism_tests {
             carrier_index: Arc::new(parking_lot::RwLock::new(
                 block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
             )),
+            committee_handoffs:
+                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
+                ),
         }
         .build();
         (dag, v, (g, b1, b2, b3))
@@ -1950,6 +1953,9 @@ mod frontier_determinism_tests {
             carrier_index: Arc::new(parking_lot::RwLock::new(
                 block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
             )),
+            committee_handoffs:
+                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
+                ),
         }
         .build();
         (dag, absent, held)
@@ -2459,6 +2465,9 @@ mod frontier_determinism_tests {
             carrier_index: Arc::new(parking_lot::RwLock::new(
                 block_storage::rust::dag::carrier_index::CarrierIndex::in_memory(),
             )),
+            committee_handoffs:
+                block_storage::rust::dag::committee_handoff_index::CommitteeHandoffIndex::in_memory(
+                ),
         }
         .build()
     }
@@ -2509,6 +2518,7 @@ mod frontier_determinism_tests {
                     post_state_hash: Bytes::new(),
                     bonds: Vec::new(),
                     block_number: num,
+                    floor: None,
                 },
                 deploys,
                 rejected_deploys: Vec::new(),
@@ -2516,6 +2526,7 @@ mod frontier_determinism_tests {
                 extra_bytes: Bytes::new(),
                 applied_from_scope: applied,
                 merge_base: base.unwrap_or_default(),
+                statements: Vec::new(),
                 v6: None,
             },
             justifications: Vec::new(),

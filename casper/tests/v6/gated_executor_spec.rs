@@ -328,7 +328,9 @@ async fn a_block_records_its_wall_clock_time_and_envelope_count_in_play_and_repl
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],
@@ -408,7 +410,9 @@ async fn a_block_record_carries_the_gate_and_replays_it() {
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],
@@ -534,7 +538,9 @@ async fn the_record_gives_the_block_s_rev_transfers() {
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],
@@ -635,7 +641,9 @@ async fn a_user_transfer_and_bond_survive_play_and_replay() {
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],
@@ -764,7 +772,9 @@ fn message(
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],
@@ -1176,7 +1186,9 @@ async fn parallel_transfers_that_overdraw_together_fail_the_run_in_play_and_repl
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],
@@ -1262,7 +1274,9 @@ async fn a_self_sealed_envelope_is_paid_from_its_process_wallet_in_play_and_repl
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],
@@ -2036,7 +2050,9 @@ async fn the_close_cost_is_recorded_not_charged_and_replay_checks_it() {
             chain_id: Bytes::new(),
         },
         body: Body {
+            statements: Vec::new(),
             state: F1r3flyState {
+                floor: None,
                 pre_state_hash: Bytes::new(),
                 post_state_hash: Bytes::new(),
                 bonds: vec![],

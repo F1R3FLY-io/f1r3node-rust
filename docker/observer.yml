@@ -21,6 +21,8 @@ services:
       # Passed only when set, so logging.filter in the node config
       # applies by default.
       - RUST_LOG
+      # Required to join: the shard's genesis hash, its GET /api/status chainId.
+      - GENESIS_BLOCK_HASH
     logging:
       driver: json-file
       options:

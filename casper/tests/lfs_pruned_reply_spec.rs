@@ -134,6 +134,7 @@ impl TupleSpaceRequesterOps for LfbOps {
                 history_items: Vec::new(),
                 data_items: Vec::new(),
                 page_take: 0,
+                ..Default::default()
             })
             .await
             .unwrap();
@@ -144,6 +145,7 @@ impl TupleSpaceRequesterOps for LfbOps {
         &self,
         history_items: StoreItems,
         data_items: StoreItems,
+        _deferred_data: bool,
         _start_path: StatePartPath,
         _last_path: StatePartPath,
         _page_take: i32,
@@ -153,6 +155,7 @@ impl TupleSpaceRequesterOps for LfbOps {
             history_items,
             data_items,
             complete: true,
+            deferred: Vec::new(),
         })
     }
 }
@@ -177,7 +180,7 @@ async fn lfb_root_registration(path_unavailable: bool) {
             required_sigs: 0,
         },
         sigs: Vec::new(),
-        floor_seed: None,
+        anchor_proof: None,
     };
     let mut store = InMemoryStoreManager::new();
     let history = store.store("history".to_owned()).await.unwrap();

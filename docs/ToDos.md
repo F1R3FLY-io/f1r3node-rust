@@ -429,6 +429,22 @@ tasks:
       - "The gate builds the batch arguments with a read loop that Bash 3.2 supports."
       - "A test runs the gate with Bash 3.2 when it is available."
       - "A new cleanup recording and one set approval cover the change."
+  - id: TASK-030-5
+    title: "Check current CbC discharge for mandatory artifacts changed by a pull request"
+    status: in_progress
+    claimed_by: codex-session-cbc-pr
+    claimed_at: 2027-01-01T00:05:43Z
+    branch: fix/1581-enforce-current-cbc-discharge
+    notes: "Issue #1581 extends the pinned runtime integration from TASK-030-2 to PRs. Issues #1583 and #1584 cover the full inventory."
+    files:
+      - .github/workflows/ci.yml
+      - scripts/ci/check-cbc-pr.sh
+      - scripts/ci/test-cbc-pr.sh
+      - docs/ci.md
+    acceptance:
+      - "Compare the PR head with the merge base and check the effective Git attributes."
+      - "Reject missing, pending or stale evidence and invalid required signatures on internal and fork PRs."
+      - "Regression tests cover changes to scope, waivers and an advancing target branch."
 ```
 
 ---
@@ -4548,6 +4564,21 @@ tasks:
       - "The dashboard distinguishes unavailable history from an empty list of published reports."
       - "Soak and promotion inputs identify master as the workflow branch. Only an explicit manual soak test can use the dev workflow."
       - "The workflow branch does not select the soak target. Tests on dev cannot publish a dashboard series or release evidence."
+  - id: TASK-012-42
+    title: "Use Casper fork choice for the main chain API"
+    status: in_progress
+    pr_base_branch: dev
+    branch: fix/1462-main-chain-tip
+    pull_request: 1463
+    claimed_by: codex-session-1462
+    claimed_at: 2026-12-21T10:12:00Z
+    finding: "Issue #1462. The API selected the first [latest message](casper/GLOSSARY.md#latest-message) from an unordered set."
+    notes: "The [main chain tests](casper/theory/fork-choice/fork-choice-verification.md#55-main-chain-api) cover head selection and both listening queries. Before the fix, the API methods selected different blocks at the same height."
+    acceptance:
+      - "The API selects the descendant on a single chain and the heavier branch at a fork."
+      - "Equal weights give the same head in both insertion orders on each [test node](Glossary.md#test-node)."
+      - "An empty set of eligible messages gives the approved block."
+      - "The data and continuation queries use the same head as show_main_chain, including after a new block changes the winning branch."
 ---
 ```
 

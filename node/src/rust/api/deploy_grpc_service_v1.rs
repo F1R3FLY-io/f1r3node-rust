@@ -1473,6 +1473,7 @@ pub(super) mod tests {
             100,
             50,
             service.is_ready.clone(),
+            None,
         )
     }
 

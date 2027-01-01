@@ -351,6 +351,9 @@ impl<T: TransportLayer + Send + Sync + 'static> Validation<T> {
         match self.try_admit_settled(casper, block) {
             Ok(true) => WorkOutcome::Settled,
             Ok(false) => WorkOutcome::NotSettledHistory,
+            // Telling the block's line from a held sibling's needed a block
+            // below both that this node does not hold yet.
+            Err(CasperError::BlockNotHeld(missing, _)) => WorkOutcome::AwaitingBlock(missing),
             Err(error) => {
                 tracing::error!(
                     block = %PrettyPrinter::build_string_bytes(&block.block_hash),

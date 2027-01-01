@@ -933,6 +933,7 @@ async fn a_protocol_7_node_restarts_after_history_gc_swept_its_stored_approved_s
         (*node.deploy_storage).clone(),
         node.rejected_deploy_buffer.clone(),
         None,
+        None,
         restart_conf,
         approved,
         new_heartbeat_signal_ref(),

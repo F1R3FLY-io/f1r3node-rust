@@ -61,7 +61,7 @@ async fn check_checkpoint_retention(serve_descendants: bool) {
         ApprovedBlock {
             candidate: fixture.approved_block_candidate.clone(),
             sigs: Vec::new(),
-            floor_seed: None,
+            anchor_proof: None,
         },
         Arc::new(|| Box::pin(async { Ok(()) })),
         false,
@@ -83,6 +83,7 @@ async fn check_checkpoint_retention(serve_descendants: bool) {
             skip: 0,
             take: 750,
             max_bytes: 0,
+            ..Default::default()
         })
     };
     let sent_packet_type = || {
@@ -211,7 +212,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
                 required_sigs: 0,
             },
             sigs: Vec::new(),
-            floor_seed: None,
+            anchor_proof: None,
         },
         Arc::new(|| Box::pin(async { Ok(()) })),
         false,
@@ -260,6 +261,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
         ingest,
         conf.clone(),
         None,
+        None,
         Arc::new(|| Box::pin(async { Ok(()) })),
         block_tx,
         block_rx,
@@ -272,6 +274,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
         runtime.clone(),
         serving_node.casper.estimator.clone(),
         new_heartbeat_signal_ref(),
+        None,
         None,
         None,
     ));
@@ -378,9 +381,7 @@ async fn joiner_reaches_running_on_a_newer_checkpoint_after_history_pruning() {
             assert!(
                 matches!(
                     request,
-                    CasperMessage::BlockRequest(_)
-                        | CasperMessage::StoreItemsMessageRequest(_)
-                        | CasperMessage::FloorCacheRequest(_)
+                    CasperMessage::BlockRequest(_) | CasperMessage::StoreItemsMessageRequest(_)
                 ),
                 "unexpected request during restore: {request:?}"
             );

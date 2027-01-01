@@ -67,6 +67,22 @@ The block hash was correct. In the local runs against `dev` `d7b4feb0f`, 409 of 
 
 **Effect on this entry.** No D-09 sub-decision changes. This section records a conformance rule for slashing and offence tests, and the node behavior that the rule depends on.
 
+## Proposed amendment (2026-12-11): recovery lines and false recovery commitments
+
+**Status.** Proposed. Not ratified.
+
+**Context.** A validator that loses its volume and its signing record recovers from the commitments of its peers (`recovery.rs`). Its recovery block can have the same sequence number as a block that it signed before the crash. A committer that commits to a block lower than a block it already had breaks the recovery protocol.
+
+**Proposed position.**
+
+- **Recovery lines.** Two blocks of one sender part where they name one previous block. They are on different lines of the sender, and they are no equivocation, when they carry different recoveries: one block carries a recovery and the other carries none, or the two recoveries have different recovery ids. The DAG and slash authorization apply this rule to the same two blocks. A slash shows the statements of each block in its evidence (`EvidenceLink`), so authorization still reads only the evidence.
+- **False recovery commitment.** A slash can carry a second kind of evidence: a block whose new recovery commitment names a block of its target below a later block on the target's chain, which the committer had. The committer's previous block cited the later block, or the floor of the committing block finalized it. The evidence contains the committing block and its previous block with their statements, the cited entry or the parent path from the floor, and the target's chains down to where they meet. Each link is a hash that a signed block commits. Authorization reads only the evidence (`liar_proven_by`).
+- A restated commitment is not evidence. An honest committer restates its commitment after the floor moves past it.
+- Authorization is not wider than validity. A block whose commitment the evidence shows false is invalid on every node.
+- The slash takes the stake of the committer through the same PoS method as an equivocation. A block slashes each offender at most one time.
+
+**Requirement.** FIP 24, `@metaweta`: a node that finalized the later block and attested that the latest block was earlier must be slashed.
+
 ## 1. Question
 
 What authorizes a slash deploy, what identifies the offender, and does a validator that neglects known equivocation lose stake?

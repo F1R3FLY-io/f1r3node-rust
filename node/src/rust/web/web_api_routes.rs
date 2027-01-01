@@ -1371,6 +1371,7 @@ mod router_tests {
                 address: "f1r3fly://node".to_string(),
                 network_id: "testnet".to_string(),
                 shard_id: "root".to_string(),
+                chain_id: None,
                 peers: 1,
                 nodes: 2,
                 min_phlo_price: shared::rust::token_amount::TokenAmount::max().to_string(),
@@ -1389,6 +1390,8 @@ mod router_tests {
                 max_user_deploys_per_block: Some(4),
                 max_parent_depth: Some(25),
                 max_phlo_limit: Some(20_000_000),
+                propose_readiness: None,
+                recovery: None,
                 casper_protocol_version: Some(7),
                 accounting_authority_version: 8,
             })

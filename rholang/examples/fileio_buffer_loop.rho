@@ -44,43 +44,46 @@ in {
   rl!(`rho:id:zphjgsfy13h1k85isc8rtwtgt3t9zzt5pjd5ihykfmyapfc4wt3x5h`, *fsCh) |
   rl!(`rho:lang:buffer:1.0.0`, *allocCh) |
   for(@(_, fs) <- fsCh; @(_, alloc) <- allocCh) {
-    for(@[true, file] <- @fs!?("openFile", "target", {"mode": "r"});
-        @[true, buf]  <- @alloc!?("allocBytes", 4096)) {
-      contract loopReader(done) = {
-        for(@r <- @file!?("readLineInto", buf)) {
-          match r {
-            [true, [_nBytes, m /\ Map]] => {
-              for(@bytesReply <- @buf!?("toByteArray", 1073741824)) {
-                match bytesReply {
-                  [true, lineBytes] => {
-                    stdout!(("line", lineBytes.toUtf8String())) |
-                    for(@_ <- @buf!?("clear")) {
-                      match m.get("eof") {
-                        true => done!(true)
-                        _    => loopReader!(*done)
-                      }
-                    }
-                  }
-                  _ => {
-                    stdout!(("buf.toByteArray failed", bytesReply)) |
-                    done!(false)
-                  }
+    try @[file] <- @fs!?("openFile", "target", {"mode": "r"}) {
+      try @[buf] <- @alloc!?("allocBytes", 4096) {
+        contract loopReader(done) = {
+          try @[[_nBytes, m /\ Map]] <- @file!?("readLineInto", buf) {
+            try @[lineBytes] <- @buf!?("toByteArray", 1073741824) {
+              stdout!(("line", lineBytes.toUtf8String())) |
+              try <- @buf!?("clear") {
+                match m.get("eof") {
+                  true => done!(true)
+                  _    => loopReader!(*done)
                 }
               }
+              catch @[code, msg] {
+                stdout!(("buf.clear failed", code, msg)) |
+                done!(false)
+              }
             }
-            _ => {
-              stdout!(("readLineInto failed", r)) |
+            catch @[code, msg] {
+              stdout!(("buf.toByteArray failed", code, msg)) |
               done!(false)
             }
           }
-        }
-      } |
-      new done in {
-        loopReader!(*done) |
-        for(@ok <- done) {
-          stdout!(("loop finished, ok=", ok))
+          catch @[code, msg] {
+            stdout!(("readLineInto failed", code, msg)) |
+            done!(false)
+          }
+        } |
+        new done in {
+          loopReader!(*done) |
+          for(@ok <- done) {
+            stdout!(("loop finished, ok=", ok))
+          }
         }
       }
+      catch @[code, msg] {
+        stdout!(("allocBytes failed", code, msg))
+      }
+    }
+    catch @[code, msg] {
+      stdout!(("openFile failed", code, msg))
     }
   }
 }
