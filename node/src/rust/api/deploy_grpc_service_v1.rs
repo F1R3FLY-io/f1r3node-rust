@@ -314,17 +314,22 @@ impl DeployGrpcServiceV1Impl {
         // Cached when available, replayed only when the reporter is idle:
         // block_report_if_idle refuses rather than queues, so this never adds
         // to the load it would be competing with.
-        match self
+        // The deploys of the encoded report are decoded one at a time: a decoded
+        // report takes about 25 times its encoded size (#1536).
+        let transfers = self
             .block_report_api
             .block_report_if_idle(block_hash_bytes)
             .await
-        {
-            Ok(report) => {
-                let transfers_by_deploy =
-                    crate::rust::web::block_info_enricher::extract_transfers_from_report(
-                        &report,
-                        &self.transfer_unforgeable,
-                    );
+            .ok()
+            .and_then(|report| {
+                crate::rust::web::block_info_enricher::extract_transfers_from_encoded(
+                    &report,
+                    &self.transfer_unforgeable,
+                )
+                .ok()
+            });
+        match transfers {
+            Some(transfers_by_deploy) => {
                 for deploy in &mut block_info.deploys {
                     deploy.transfers_available = true;
                     if let Some(transfers) = transfers_by_deploy.get(&deploy.sig) {
@@ -332,8 +337,9 @@ impl DeployGrpcServiceV1Impl {
                     }
                 }
             }
-            Err(_) => {
-                // Validators, and a reporter busy with another replay:
+            None => {
+                // Validators, a reporter busy with another replay, and a
+                // malformed report:
                 // transfers_available stays false (proto default), transfers
                 // stays empty Vec. Clients check transfers_available to
                 // distinguish "no transfers" from "unavailable."

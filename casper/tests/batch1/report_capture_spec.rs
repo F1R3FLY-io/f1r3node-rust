@@ -73,7 +73,7 @@ async fn replay_for_report(
 }
 
 fn assert_encoding_round_trip(report: &ReplayResult) {
-    let encoded = reporting_casper::encode_captured_report(report);
+    let encoded = reporting_casper::encode_captured_report(report.clone());
     let decoded = <models::casper::BlockEventInfo as prost::Message>::decode(encoded.as_slice())
         .expect("captured report decodes");
     assert_eq!(
@@ -318,6 +318,74 @@ async fn report_captured_during_validation_is_equivalent_to_report_replay() {
     assert_encoding_round_trip(&captured);
 }
 
+/// Counts the consume events of a report, and those that keep a continuation.
+fn continuation_counts(report: &ReplayResult) -> (usize, usize) {
+    use models::rhoapi::TaggedContinuation;
+    use rspace_plus_plus::rspace::reporting_rspace::ReportingEvent;
+
+    let consumes: Vec<_> = report
+        .deploy_report_result
+        .iter()
+        .flat_map(|deploy| deploy.events.iter())
+        .chain(
+            report
+                .system_deploy_report_result
+                .iter()
+                .flat_map(|deploy| deploy.events.iter()),
+        )
+        .flat_map(|batch| batch.events.iter())
+        .filter_map(|event| match event {
+            ReportingEvent::ReportingConsume(consume) => Some(consume),
+            ReportingEvent::ReportingComm(comm) => Some(&comm.consume),
+            ReportingEvent::ReportingProduce(_) => None,
+        })
+        .collect();
+    let kept = consumes
+        .iter()
+        .filter(|consume| consume.continuation != TaggedContinuation::default())
+        .count();
+    (consumes.len(), kept)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn captured_and_replayed_reports_keep_no_continuation() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
+    node.runtime_manager.replay_cache = None;
+    let shard_id = genesis.genesis_block.shard_id.clone();
+    let deploys: Vec<_> = (0..2)
+        .map(|index| {
+            construct_deploy::source_deploy(
+                TRANSFER_TERM.to_string(),
+                1 + index,
+                Some(5_000_000),
+                Some(1u64.into()),
+                Some(construct_deploy::DEFAULT_SEC.clone()),
+                None,
+                Some(shard_id.clone()),
+            )
+            .unwrap()
+        })
+        .collect();
+    let block = node.add_block_from_deploys(&deploys).await.unwrap();
+
+    let captured = capture_during_validation(&node, &block).await;
+    let replayed = replay_for_report(&node, genesis.rspace_scope_id.clone(), &block).await;
+    for (source, report) in [("captured", &captured), ("replayed", &replayed)] {
+        let (consumes, kept) = continuation_counts(report);
+        assert!(consumes > 0, "the {source} report has consume events");
+        assert_eq!(
+            kept, 0,
+            "the {source} report keeps {kept} of {consumes} continuations"
+        );
+    }
+    assert_equivalent_reports(&replayed, &captured);
+    assert_encoding_round_trip(&captured);
+}
+
 struct ReplayOutcome {
     post_state: Result<prost::bytes::Bytes, String>,
     mergeable: Option<String>,
@@ -548,6 +616,141 @@ async fn saturated_slots_and_an_oversized_trace_keep_the_validation_verdict() {
         assert!(buffer.try_reserve_capture().is_none());
         drop(released);
     }
+}
+
+async fn capture_into(
+    node: &TestNode,
+    block: &BlockMessage,
+    buffer: &reporting_casper::ReportCaptureBuffer,
+) -> Option<reporting_casper::CapturedReport> {
+    let invalid_blocks = proto_util::slash_evidence_senders(proto_util::slash_evidence(block));
+    let (post_state, captured) = node
+        .runtime_manager
+        .replay_compute_state_capturing_report(
+            buffer,
+            &proto_util::pre_state_hash(block),
+            block.body.deploys.clone(),
+            block.body.system_deploys.clone(),
+            &BlockData::from_block(block),
+            Some(invalid_blocks),
+            false,
+        )
+        .await
+        .expect("validation replay with report capture failed");
+    assert_eq!(post_state, proto_util::post_state_hash(block));
+    captured
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn captures_alive_together_stay_within_one_shared_trace_budget() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
+    node.runtime_manager.replay_cache = None;
+    let deploys: Vec<_> = (0..2)
+        .map(|index| {
+            construct_deploy::source_deploy(
+                TRANSFER_TERM.to_string(),
+                1 + index,
+                Some(5_000_000),
+                Some(1u64.into()),
+                Some(construct_deploy::DEFAULT_SEC.clone()),
+                None,
+                Some(genesis.genesis_block.shard_id.clone()),
+            )
+            .unwrap()
+        })
+        .collect();
+    let block = node.add_block_from_deploys(&deploys).await.unwrap();
+    let unbounded = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30);
+    let charged = capture_into(&node, &block, &unbounded)
+        .await
+        .expect("the block fits the default trace budget")
+        .charged_trace_bytes();
+    assert!(charged > 0);
+    assert_eq!(unbounded.trace_bytes_in_use(), 0);
+
+    // The budget has room for one capture of the block, not for two.
+    let buffer = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30)
+        .with_max_trace_bytes(charged * 3 / 2);
+    let first = capture_into(&node, &block, &buffer)
+        .await
+        .expect("one capture fits the budget");
+    let in_use = first.charged_trace_bytes();
+    assert_eq!(buffer.trace_bytes_in_use(), in_use);
+
+    assert!(
+        capture_into(&node, &block, &buffer).await.is_none(),
+        "a second capture alive at the same time must not fit the shared budget"
+    );
+    assert_eq!(
+        buffer.trace_bytes_in_use(),
+        in_use,
+        "the dropped capture must give its bytes back"
+    );
+
+    drop(first);
+    assert_eq!(
+        buffer.trace_bytes_in_use(),
+        0,
+        "a freed capture must give its bytes back"
+    );
+    assert!(
+        capture_into(&node, &block, &buffer).await.is_some(),
+        "the freed budget must admit a new capture"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_block_beyond_the_capture_budget_is_replayed_only_within_a_trace_limit() {
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(None)
+        .await
+        .unwrap();
+    let mut node = TestNode::standalone(genesis.clone()).await.unwrap();
+    node.runtime_manager.replay_cache = None;
+    let deploys: Vec<_> = (0..2)
+        .map(|index| {
+            construct_deploy::source_deploy(
+                TRANSFER_TERM.to_string(),
+                1 + index,
+                Some(5_000_000),
+                Some(1u64.into()),
+                Some(construct_deploy::DEFAULT_SEC.clone()),
+                None,
+                Some(genesis.genesis_block.shard_id.clone()),
+            )
+            .unwrap()
+        })
+        .collect();
+    let block = node.add_block_from_deploys(&deploys).await.unwrap();
+    let small = 64 << 10;
+
+    let tight = reporting_casper::ReportCaptureBuffer::new(8, 1 << 30).with_max_trace_bytes(small);
+    assert!(
+        capture_into(&node, &block, &tight).await.is_none(),
+        "the block must not fit the capture budget"
+    );
+
+    let mut store_manager = mk_test_rnode_store_manager_shared(genesis.rspace_scope_id.clone());
+    let store = store_manager.r_space_stores().await.unwrap();
+    let bounded = reporting_casper::rho_reporter_with_max_trace_bytes(
+        &store,
+        node.runtime_manager.replay_lock(),
+        ExternalServices::noop(),
+        small,
+    );
+    let error = bounded
+        .trace(&block, false)
+        .await
+        .expect_err("a replay beyond its trace limit must not return a report");
+    assert!(error.contains("larger than"), "{error}");
+
+    let replayed = replay_for_report(&node, genesis.rspace_scope_id.clone(), &block).await;
+    let captured = capture_during_validation(&node, &block).await;
+    assert_equivalent_reports(&captured, &replayed);
 }
 
 #[test]

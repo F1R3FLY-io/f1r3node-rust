@@ -15,7 +15,9 @@ use rholang::rust::interpreter::rho_runtime::RhoRuntime;
 use rholang::rust::interpreter::system_processes::{BlockData, Definition};
 use rspace_plus_plus::rspace::errors::RSpaceError;
 use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
-use rspace_plus_plus::rspace::reporting_rspace::{ReportBatch, ReportingRspace};
+use rspace_plus_plus::rspace::reporting_rspace::{
+    ReportBatch, ReportBudget, ReportContinuations, ReportLimit, ReportingRspace,
+};
 use rspace_plus_plus::rspace::reporting_transformer::ReportingTransformer;
 use rspace_plus_plus::rspace::rspace::RSpaceStore;
 use shared::rust::ByteString;
@@ -55,16 +57,32 @@ pub type RhoReportingRspace =
 pub struct ReportCaptureBuffer {
     capacity: usize,
     max_bytes: usize,
-    max_trace_bytes: usize,
+    trace_budget: Arc<ReportBudget>,
     capture_slots: Arc<tokio::sync::Semaphore>,
     inner: Arc<std::sync::Mutex<ReportCaptureInner>>,
 }
 
-pub type ReportCapturePermit = tokio::sync::OwnedSemaphorePermit;
+/// A capture slot and the trace limit of the capture that holds it. The trace
+/// limit charges the buffer's shared trace budget, and its bytes go back to the
+/// budget when the permit and the reporting space are both dropped. Keep the
+/// permit until the captured events are freed.
+pub struct ReportCapturePermit {
+    _slot: tokio::sync::OwnedSemaphorePermit,
+    trace_limit: Arc<ReportLimit>,
+}
+
+impl ReportCapturePermit {
+    pub fn trace_limit(&self) -> Arc<ReportLimit> { self.trace_limit.clone() }
+}
 
 pub struct CapturedReport {
     pub report: ReplayResult,
     pub(crate) permit: ReportCapturePermit,
+}
+
+impl CapturedReport {
+    /// The trace bytes this capture charged to the shared budget.
+    pub fn charged_trace_bytes(&self) -> usize { self.permit.trace_limit.used() }
 }
 
 #[derive(Default)]
@@ -101,27 +119,49 @@ impl ReportCaptureInner {
 
 impl ReportCaptureBuffer {
     pub const MAX_CONCURRENT_CAPTURES: usize = 4;
-    pub const MAX_TRACE_BYTES: usize = 256 << 20;
+    /// The trace bytes that all captures alive at one time may charge
+    /// together. For transfer blocks of 1 to 8 deploys, a trace holds about
+    /// 3.3 times its charged bytes on the heap (#1536), and
+    /// `report_capture_memory_spec` checks that one trace stays under 4 times.
+    /// The traces of all captures together are therefore estimated at about
+    /// 420 MiB. That is an estimate, not a measured peak of concurrent
+    /// captures. It leaves out the encoding, which moves the events into the
+    /// protobuf and needs about 7% of the trace's heap on top of it (the test
+    /// allows a quarter). A capture that does not fit is dropped, and its
+    /// report is replayed on demand.
+    pub const MAX_TRACE_BYTES: usize = 128 << 20;
 
     pub fn new(capacity: usize, max_bytes: usize) -> Self {
         Self {
             capacity: capacity.max(1),
             max_bytes: max_bytes.max(1),
-            max_trace_bytes: Self::MAX_TRACE_BYTES,
+            trace_budget: Arc::new(ReportBudget::new(Self::MAX_TRACE_BYTES)),
             capture_slots: Arc::new(tokio::sync::Semaphore::new(Self::MAX_CONCURRENT_CAPTURES)),
             inner: Arc::new(std::sync::Mutex::new(ReportCaptureInner::default())),
         }
     }
 
+    /// Replaces the shared trace budget with one of `max_trace_bytes`.
     pub fn with_max_trace_bytes(mut self, max_trace_bytes: usize) -> Self {
-        self.max_trace_bytes = max_trace_bytes;
+        self.trace_budget = Arc::new(ReportBudget::new(max_trace_bytes));
         self
     }
 
-    pub fn max_trace_bytes(&self) -> usize { self.max_trace_bytes }
+    pub fn max_trace_bytes(&self) -> usize { self.trace_budget.max_bytes() }
+
+    /// The trace bytes that the captures alive now have charged.
+    pub fn trace_bytes_in_use(&self) -> usize { self.trace_budget.used() }
 
     pub fn try_reserve_capture(&self) -> Option<ReportCapturePermit> {
-        let permit = self.capture_slots.clone().try_acquire_owned().ok();
+        let permit = self
+            .capture_slots
+            .clone()
+            .try_acquire_owned()
+            .ok()
+            .map(|slot| ReportCapturePermit {
+                _slot: slot,
+                trace_limit: Arc::new(ReportLimit::from_budget(self.trace_budget.clone())),
+            });
         if permit.is_none() {
             metrics::counter!("block_report.capture_skipped", "source" => "casper", "reason" => "capture_backlog")
                 .increment(1);
@@ -233,12 +273,60 @@ pub fn system_deploy_reports_to_proto(
         .collect()
 }
 
-pub fn encode_captured_report(report: &ReplayResult) -> Vec<u8> {
+fn batches_into_proto(
+    transformer: &ReportingProtoTransformer,
+    batches: DeployReportEvents,
+) -> Vec<SingleReport> {
+    batches
+        .into_iter()
+        .map(|batch| SingleReport {
+            phase: to_proto_phase(batch.phase),
+            events: batch
+                .events
+                .into_iter()
+                .map(|event| transformer.into_proto(event))
+                .collect(),
+        })
+        .collect()
+}
+
+/// Like [`deploy_reports_to_proto`], but moves the events into the protobuf
+/// instead of copying them, so the report is not held twice.
+pub fn deploy_reports_into_proto(result: Vec<DeployReportResult>) -> Vec<DeployInfoWithEventData> {
+    let transformer = ReportingProtoTransformer::new();
+    result
+        .into_iter()
+        .map(|p| DeployInfoWithEventData {
+            deploy_info: Some(p.processed_deploy.to_deploy_info()).into(),
+            report: batches_into_proto(&transformer, p.events),
+        })
+        .collect()
+}
+
+/// Like [`system_deploy_reports_to_proto`], but moves the events into the
+/// protobuf instead of copying them.
+pub fn system_deploy_reports_into_proto(
+    result: Vec<SystemDeployReportResult>,
+) -> Vec<SystemDeployInfoWithEventData> {
+    let transformer = ReportingProtoTransformer::new();
+    result
+        .into_iter()
+        .map(|sd| SystemDeployInfoWithEventData {
+            system_deploy: Some(SystemDeployData::to_proto(sd.processed_system_deploy)).into(),
+            report: batches_into_proto(&transformer, sd.events),
+        })
+        .collect()
+}
+
+/// Encodes a report as `BlockEventInfo`. It takes the report by value and
+/// moves its events into the protobuf, because a copy would double the
+/// memory of a large report while it is encoded (#1536).
+pub fn encode_captured_report(report: ReplayResult) -> Vec<u8> {
     let info = BlockEventInfo {
         block_info: None.into(),
-        deploys: deploy_reports_to_proto(&report.deploy_report_result),
-        system_deploys: system_deploy_reports_to_proto(&report.system_deploy_report_result),
-        post_state_hash: report.post_state_hash.clone().into(),
+        deploys: deploy_reports_into_proto(report.deploy_report_result),
+        system_deploys: system_deploy_reports_into_proto(report.system_deploy_report_result),
+        post_state_hash: report.post_state_hash.into(),
     };
     prost::Message::encode_to_vec(&info)
 }
@@ -461,6 +549,16 @@ pub struct RhoReporterCasper {
     rspace_store: RSpaceStore,
     replay_lock: Arc<crate::rust::util::rholang::runtime_manager::ReplayLock>,
     external_services: rholang::rust::interpreter::external_services::ExternalServices,
+    max_trace_bytes: usize,
+}
+
+impl RhoReporterCasper {
+    /// The trace bytes that one on-demand replay may charge. A trace holds
+    /// about 3.3 times its charged bytes on the heap (#1536), so a replay at
+    /// the limit holds about 850 MiB of events. That fits a block of about
+    /// 110 transfers. The report API runs one replay at a time. A replay
+    /// beyond the limit fails, and no report is returned or cached.
+    pub const MAX_TRACE_BYTES: usize = 256 << 20;
 }
 
 #[async_trait]
@@ -474,8 +572,11 @@ impl ReportingCasper for RhoReporterCasper {
             .acquire_reporting()
             .await
             .map_err(|error| format!("Replay semaphore closed: {}", error))?;
-        let reporting_rspace = ReportingRuntime::create_reporting_rspace(self.rspace_store.clone())
-            .map_err(|e| format!("Failed to create reporting rspace: {}", e))?;
+        let reporting_rspace = ReportingRuntime::create_reporting_rspace(
+            self.rspace_store.clone(),
+            Arc::new(ReportLimit::new(self.max_trace_bytes)),
+        )
+        .map_err(|e| format!("Failed to create reporting rspace: {}", e))?;
 
         let mergeable_tags = Genesis::default_mergeable_tags_arc();
         let mut extra_system_processes = Vec::new();
@@ -507,6 +608,20 @@ impl ReportingCasper for RhoReporterCasper {
 }
 
 impl RhoReporterCasper {
+    /// Counts a replay whose events did not fit its trace limit. The limit is
+    /// the only source of `ReportingError`.
+    fn note_trace_oversized(error: &RSpaceError) {
+        if matches!(error, RSpaceError::ReportingError(_)) {
+            metrics::counter!("block_report.replay_trace_oversized", "source" => "casper")
+                .increment(1);
+            tracing::warn!(
+                target: "f1r3fly.casper.reporting",
+                error = %error,
+                "Block report replay stopped at its trace limit; no report is returned"
+            );
+        }
+    }
+
     /// Replay deploys and collect reporting events
     async fn replay_deploys(
         runtime: &mut ReportingRuntime,
@@ -577,6 +692,7 @@ impl RhoReporterCasper {
                     )
                 })?;
             let events = runtime.get_report().map_err(|error| {
+                Self::note_trace_oversized(&error);
                 format!(
                     "Failed to collect deploy report at index {}: {}",
                     idx, error
@@ -611,6 +727,7 @@ impl RhoReporterCasper {
                     format!("System deploy replay failed at index {}: {}", idx, error)
                 })?;
             let events = runtime.get_report().map_err(|error| {
+                Self::note_trace_oversized(&error);
                 format!(
                     "Failed to collect system deploy report at index {}: {}",
                     idx, error
@@ -648,10 +765,27 @@ pub fn rho_reporter(
     replay_lock: Arc<crate::rust::util::rholang::runtime_manager::ReplayLock>,
     external_services: rholang::rust::interpreter::external_services::ExternalServices,
 ) -> Arc<dyn ReportingCasper> {
+    rho_reporter_with_max_trace_bytes(
+        rspace_store,
+        replay_lock,
+        external_services,
+        RhoReporterCasper::MAX_TRACE_BYTES,
+    )
+}
+
+/// Like [`rho_reporter`], with a trace limit of `max_trace_bytes` for each
+/// replay instead of [`RhoReporterCasper::MAX_TRACE_BYTES`].
+pub fn rho_reporter_with_max_trace_bytes(
+    rspace_store: &RSpaceStore,
+    replay_lock: Arc<crate::rust::util::rholang::runtime_manager::ReplayLock>,
+    external_services: rholang::rust::interpreter::external_services::ExternalServices,
+    max_trace_bytes: usize,
+) -> Arc<dyn ReportingCasper> {
     Arc::new(RhoReporterCasper {
         rspace_store: rspace_store.clone(),
         replay_lock,
         external_services,
+        max_trace_bytes,
     })
 }
 
@@ -739,15 +873,21 @@ impl ReportingRuntime {
 
 /// Factory functions for creating ReportingRuntime
 impl ReportingRuntime {
-    /// Create a ReportingRspace from RSpaceStore
-    pub fn create_reporting_rspace(store: RSpaceStore) -> Result<RhoReportingRspace, RSpaceError> {
+    /// Create a ReportingRspace from RSpaceStore that charges its events to
+    /// `limit`.
+    pub fn create_reporting_rspace(
+        store: RSpaceStore,
+        limit: Arc<ReportLimit>,
+    ) -> Result<RhoReportingRspace, RSpaceError> {
         use rholang::rust::interpreter::matcher::r#match::Matcher;
         use rspace_plus_plus::rspace::r#match::Match;
 
         let matcher: Arc<Box<dyn Match<BindPattern, ListParWithRandom, TaggedContinuation>>> =
             Arc::new(Box::new(Matcher));
 
-        RhoReportingRspace::create(store, matcher)
+        // Reports are written as `BlockEventInfo`, which has no continuation.
+        // Omitting it keeps a replayed report the same as a captured one.
+        RhoReportingRspace::create_with_limit(store, matcher, limit, ReportContinuations::Omit)
     }
 
     /// Create a ReportingRuntime from a ReportingRspace

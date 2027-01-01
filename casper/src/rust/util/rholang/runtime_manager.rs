@@ -33,6 +33,7 @@ use rspace_plus_plus::rspace::hashing::blake2b256_hash::Blake2b256Hash;
 use rspace_plus_plus::rspace::history::instances::radix_history::RadixHistory;
 use rspace_plus_plus::rspace::merger::merging_logic::{NumberChannelsDiff, NumberChannelsEndVal};
 use rspace_plus_plus::rspace::replay_rspace::ReplayRSpace;
+use rspace_plus_plus::rspace::reporting_rspace::{ReportContinuations, ReportLimit};
 use rspace_plus_plus::rspace::rspace::{RSpace, RSpaceStore};
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use shared::rust::store::key_value_store::KvStoreError;
@@ -679,8 +680,7 @@ impl RuntimeManager {
         tokio::task::spawn_blocking(move || {
             let CapturedReport { report, permit } = captured;
             let started = std::time::Instant::now();
-            let encoded = crate::rust::reporting_casper::encode_captured_report(&report);
-            drop(report);
+            let encoded = crate::rust::reporting_casper::encode_captured_report(report);
             metrics::histogram!("block_report.capture_encode_seconds", "source" => "casper")
                 .record(started.elapsed().as_secs_f64());
             buffer.insert(block_hash, encoded);
@@ -692,7 +692,7 @@ impl RuntimeManager {
         &self,
         root: &StateHash,
         is_genesis: bool,
-        max_trace_bytes: usize,
+        trace_limit: Arc<ReportLimit>,
     ) -> Result<(RhoRuntimeImpl, RhoReportingRspace), CasperError> {
         let start = std::time::Instant::now();
         let spawn_root = if is_genesis {
@@ -700,9 +700,15 @@ impl RuntimeManager {
         } else {
             Blake2b256Hash::from_bytes_prost(root)
         };
-        let reporting_space =
-            RhoReportingRspace::spawn_from(&self.replay_space, &spawn_root, max_trace_bytes)
-                .map_err(InterpreterError::from)?;
+        // The captured report is encoded as `BlockEventInfo`, which has no
+        // continuation, so the trace does not keep or charge for one.
+        let reporting_space = RhoReportingRspace::spawn_from(
+            &self.replay_space,
+            &spawn_root,
+            trace_limit,
+            ReportContinuations::Omit,
+        )
+        .map_err(InterpreterError::from)?;
 
         let runtime = rho_runtime::create_replay_rho_runtime(
             reporting_space.clone(),
@@ -1198,14 +1204,10 @@ impl RuntimeManager {
         let _replay_permit = replay_permit
             .map_err(|error| CasperError::Other(format!("Replay semaphore closed: {}", error)))?;
         let invalid_blocks = invalid_blocks.unwrap_or_default();
-        let reserved_capture = report_capture.and_then(|buffer| {
-            buffer
-                .try_reserve_capture()
-                .map(|permit| (permit, buffer.max_trace_bytes()))
-        });
-        let mut replay_runtime_ops = if let Some((permit, max_trace_bytes)) = reserved_capture {
+        let reserved_capture = report_capture.and_then(ReportCaptureBuffer::try_reserve_capture);
+        let mut replay_runtime_ops = if let Some(permit) = reserved_capture {
             let (replay_runtime, reporting_space) = self
-                .spawn_reporting_replay_runtime(start_hash, is_genesis, max_trace_bytes)
+                .spawn_reporting_replay_runtime(start_hash, is_genesis, permit.trace_limit())
                 .await?;
             ReplayRuntimeOps::new(RuntimeOps::new(replay_runtime))
                 .with_report_capture(reporting_space, permit)

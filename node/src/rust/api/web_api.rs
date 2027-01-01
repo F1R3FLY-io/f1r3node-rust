@@ -31,7 +31,9 @@ use crate::rust::api::serde_types::block_info::BlockInfoSerde;
 use crate::rust::api::serde_types::blocks_by_heights_response::BlocksByHeightsResponseSerde;
 use crate::rust::api::serde_types::deploy_info::{DeployInfoSerde, TransferInfoSerde};
 use crate::rust::api::serde_types::light_block_info::LightBlockInfoSerde;
-use crate::rust::web::block_info_enricher::extract_transfers_from_report;
+use crate::rust::web::block_info_enricher::{
+    extract_deploy_transfers_from_encoded, extract_transfers_from_encoded,
+};
 use crate::rust::web::version_info::get_version_info_str;
 
 const FIND_DEPLOY_RETRY_INTERVAL_MS: u64 = 50;
@@ -402,14 +404,27 @@ impl WebApiImpl {
         // a read arriving during catch-up returns without waiting instead of
         // adding to the load. A replay that does happen also caches, so ordinary
         // reads repopulate what pre-caching missed.
-        match self
+        //
+        // The report stays encoded and its deploys are decoded one at a time: a
+        // decoded report takes about 25 times its encoded size (#1536). A single
+        // deploy decodes only its own events.
+        let transfers = self
             .block_report_api
             .block_report_if_idle(block_hash_bytes)
             .await
-        {
-            Ok(report) => {
-                let transfers_by_deploy =
-                    extract_transfers_from_report(&report, &self.transfer_unforgeable);
+            .ok()
+            .and_then(|report| match deploys {
+                [deploy] => extract_deploy_transfers_from_encoded(
+                    &report,
+                    &deploy.sig,
+                    &self.transfer_unforgeable,
+                )
+                .map(|transfers| HashMap::from([(deploy.sig.clone(), transfers)]))
+                .ok(),
+                _ => extract_transfers_from_encoded(&report, &self.transfer_unforgeable).ok(),
+            });
+        match transfers {
+            Some(transfers_by_deploy) => {
                 for deploy in deploys {
                     deploy.transfers = Some(
                         transfers_by_deploy
@@ -422,7 +437,7 @@ impl WebApiImpl {
                     );
                 }
             }
-            Err(_) => {
+            None => {
                 for deploy in deploys {
                     deploy.transfers = None;
                 }

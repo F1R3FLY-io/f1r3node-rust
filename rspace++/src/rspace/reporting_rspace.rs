@@ -106,32 +106,120 @@ where
     pub events: Vec<ReportingEvent<C, P, A, K>>,
 }
 
+/// Whether a reporting space keeps the waiting continuation of consume and
+/// comm events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportContinuations {
+    /// Keep the continuation and charge report bytes for it.
+    Keep,
+    /// Store `K::default()` in its place and charge nothing for it. The
+    /// continuation is the largest part of most events. Use this when the
+    /// report is written in a format that does not carry the continuation,
+    /// such as the protobuf `BlockEventInfo`. `ReportingEventStringTransformer`
+    /// then prints an empty continuation for these events.
+    Omit,
+}
+
+/// A byte budget that several report limits share. A limit made with
+/// [`ReportLimit::from_budget`] charges this budget as well as itself, and
+/// gives its bytes back when it is dropped. The reports alive at one time
+/// therefore charge at most `max_bytes` together.
+#[derive(Debug)]
+pub struct ReportBudget {
+    max_bytes: usize,
+    used: AtomicUsize,
+}
+
+impl ReportBudget {
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            used: AtomicUsize::new(0),
+        }
+    }
+
+    pub fn max_bytes(&self) -> usize { self.max_bytes }
+
+    /// The bytes that the limits alive now have charged.
+    pub fn used(&self) -> usize { self.used.load(Ordering::Acquire) }
+
+    fn try_reserve(&self, bytes: usize) -> bool {
+        try_add_within(&self.used, bytes, self.max_bytes)
+    }
+
+    fn release(&self, bytes: usize) { self.used.fetch_sub(bytes, Ordering::AcqRel); }
+}
+
+/// The byte limit of one report. The logger charges each event's bincode size
+/// before it keeps the event. Once a charge does not fit, the report is
+/// dropped and `get_report` returns an error.
 #[derive(Debug)]
 pub struct ReportLimit {
     max_bytes: usize,
     used: AtomicUsize,
     reached: AtomicBool,
+    budget: Option<Arc<ReportBudget>>,
 }
 
 impl ReportLimit {
-    fn new(max_bytes: usize) -> Self {
+    /// A limit of `max_bytes` for one report.
+    pub fn new(max_bytes: usize) -> Self {
         Self {
             max_bytes,
             used: AtomicUsize::new(0),
             reached: AtomicBool::new(false),
+            budget: None,
         }
     }
+
+    /// A limit that charges `budget`, which other limits share. The bytes go
+    /// back to the budget when the last clone of the `Arc` that holds this
+    /// limit is dropped, so the holder of a report should keep a clone until
+    /// it frees the report.
+    pub fn from_budget(budget: Arc<ReportBudget>) -> Self {
+        Self {
+            max_bytes: budget.max_bytes(),
+            used: AtomicUsize::new(0),
+            reached: AtomicBool::new(false),
+            budget: Some(budget),
+        }
+    }
+
+    /// The bytes this report has charged.
+    pub fn used(&self) -> usize { self.used.load(Ordering::Acquire) }
 
     fn is_reached(&self) -> bool { self.reached.load(Ordering::Acquire) }
 
     fn try_reserve(&self, bytes: usize) -> bool {
-        self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(bytes)
-                    .filter(|total| *total <= self.max_bytes)
-            })
-            .is_ok()
+        if !try_add_within(&self.used, bytes, self.max_bytes) {
+            return false;
+        }
+        if self
+            .budget
+            .as_ref()
+            .is_some_and(|budget| !budget.try_reserve(bytes))
+        {
+            self.used.fetch_sub(bytes, Ordering::AcqRel);
+            return false;
+        }
+        true
     }
+}
+
+impl Drop for ReportLimit {
+    fn drop(&mut self) {
+        if let Some(budget) = &self.budget {
+            budget.release(*self.used.get_mut());
+        }
+    }
+}
+
+fn try_add_within(counter: &AtomicUsize, bytes: usize, max: usize) -> bool {
+    counter
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+            used.checked_add(bytes).filter(|total| *total <= max)
+        })
+        .is_ok()
 }
 
 #[derive(Clone)]
@@ -188,6 +276,17 @@ where
         history_repository: Arc<Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>>,
         store: Arc<Box<dyn HotStore<C, P, A, K>>>,
         matcher: Arc<Box<dyn Match<P, A, K>>>,
+        continuations: ReportContinuations,
+    ) -> ReportingRspace<C, P, A, K> {
+        Self::apply_with_limit(history_repository, store, matcher, None, continuations)
+    }
+
+    fn apply_with_limit(
+        history_repository: Arc<Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>>,
+        store: Arc<Box<dyn HotStore<C, P, A, K>>>,
+        matcher: Arc<Box<dyn Match<P, A, K>>>,
+        limit: Option<Arc<ReportLimit>>,
+        continuations: ReportContinuations,
     ) -> ReportingRspace<C, P, A, K> {
         let report = Arc::new(Mutex::new(Vec::new()));
         let soft_report = Arc::new(Mutex::new(Vec::new()));
@@ -196,7 +295,8 @@ where
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
-            limit: None,
+            limit: limit.clone(),
+            continuations,
         });
 
         let replay_rspace =
@@ -207,23 +307,27 @@ where
             report,
             soft_report,
             current_phase,
-            limit: None,
+            limit,
         }
     }
 
+    /// Spawns a reporting space at `root` that charges its events to
+    /// `limit`. The caller may keep a clone of `limit`, for example to hold a
+    /// shared [`ReportBudget`] until it frees the report.
     pub fn spawn_from(
         source: &ReplayRSpace<C, P, A, K>,
         root: &Blake2b256Hash,
-        max_report_bytes: usize,
+        limit: Arc<ReportLimit>,
+        continuations: ReportContinuations,
     ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
         let report = Arc::new(Mutex::new(Vec::new()));
         let soft_report = Arc::new(Mutex::new(Vec::new()));
         let current_phase = Arc::new(Mutex::new(ReportPhase::Unspecified));
-        let limit = Arc::new(ReportLimit::new(max_report_bytes));
         let logger = Box::new(ReportingLogger {
             report: report.clone(),
             soft_report: soft_report.clone(),
             limit: Some(limit.clone()),
+            continuations,
         });
         let replay_rspace = source.spawn_with_logger(root, logger)?;
         Ok(ReportingRspace {
@@ -239,14 +343,40 @@ where
     pub fn create(
         store: super::rspace::RSpaceStore,
         matcher: Arc<Box<dyn Match<P, A, K>>>,
+        continuations: ReportContinuations,
     ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
-        let history = RSpace::create_history_repo(store).map_err(|e| {
-            RSpaceError::InterpreterError(format!("Failed to create history repo: {:?}", e))
-        })?;
-        let (history_repository, replay_store) = history;
-        let reporting_rspace =
-            Self::apply(Arc::new(history_repository), Arc::new(replay_store), matcher);
-        Ok(reporting_rspace)
+        Self::create_from_store(store, matcher, None, continuations)
+    }
+
+    /// Like [`Self::create`], but charges the events to `limit`. Once an
+    /// event does not fit, the report is discarded and `get_report` returns
+    /// an error.
+    pub fn create_with_limit(
+        store: super::rspace::RSpaceStore,
+        matcher: Arc<Box<dyn Match<P, A, K>>>,
+        limit: Arc<ReportLimit>,
+        continuations: ReportContinuations,
+    ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
+        Self::create_from_store(store, matcher, Some(limit), continuations)
+    }
+
+    fn create_from_store(
+        store: super::rspace::RSpaceStore,
+        matcher: Arc<Box<dyn Match<P, A, K>>>,
+        limit: Option<Arc<ReportLimit>>,
+        continuations: ReportContinuations,
+    ) -> Result<ReportingRspace<C, P, A, K>, RSpaceError> {
+        let (history_repository, replay_store) =
+            RSpace::create_history_repo(store).map_err(|e| {
+                RSpaceError::InterpreterError(format!("Failed to create history repo: {:?}", e))
+            })?;
+        Ok(Self::apply_with_limit(
+            Arc::new(history_repository),
+            Arc::new(replay_store),
+            matcher,
+            limit,
+            continuations,
+        ))
     }
 
     fn collect_report(&self) {
@@ -530,6 +660,7 @@ where
     pub report: Arc<Mutex<Vec<ReportBatch<C, P, A, K>>>>,
     pub soft_report: Arc<Mutex<Vec<ReportingEvent<C, P, A, K>>>>,
     pub limit: Option<Arc<ReportLimit>>,
+    pub continuations: ReportContinuations,
 }
 
 impl<C, P, A, K> ReportingLogger<C, P, A, K>
@@ -563,6 +694,8 @@ where
         reserved
     }
 
+    fn records_continuations(&self) -> bool { self.continuations == ReportContinuations::Keep }
+
     fn record(&self, event: ReportingEvent<C, P, A, K>) {
         if let Ok(mut soft_report_guard) = self.soft_report.lock() {
             if !self.limit.as_ref().is_some_and(|limit| limit.is_reached()) {
@@ -577,7 +710,7 @@ where
     C: Clone + Debug + Send + Serialize,
     P: Clone + Debug + Send + Serialize,
     A: Clone + Debug + Send + Serialize,
-    K: Clone + Debug + Send + Serialize,
+    K: Clone + Debug + Default + Send + Serialize,
 {
     fn log_comm(
         &self,
@@ -587,9 +720,13 @@ where
         _comm: &COMM,
         _label: &str,
     ) {
+        let with_continuation = self.records_continuations();
         let admitted = self.reserve(|| {
-            let consume =
-                bincode::serialized_size(&(channels, &wk.patterns, &wk.continuation, &wk.peeks))?;
+            let consume = if with_continuation {
+                bincode::serialized_size(&(channels, &wk.patterns, &wk.continuation, &wk.peeks))?
+            } else {
+                bincode::serialized_size(&(channels, &wk.patterns, &wk.peeks))?
+            };
             data_candidates.iter().try_fold(consume, |total, dc| {
                 Ok(total + bincode::serialized_size(&(&dc.channel, &dc.datum.a))?)
             })
@@ -601,7 +738,11 @@ where
         let reporting_consume = ReportingConsume {
             channels: channels.to_vec(),
             patterns: wk.patterns.clone(),
-            continuation: wk.continuation.clone(),
+            continuation: if with_continuation {
+                wk.continuation.clone()
+            } else {
+                K::default()
+            },
             peeks: wk.peeks.iter().copied().collect(),
         };
 
@@ -628,11 +769,23 @@ where
         _persist: bool,
         peeks: &BTreeSet<i32>,
     ) -> Consume {
-        if self.reserve(|| bincode::serialized_size(&(channels, patterns, continuation, peeks))) {
+        let with_continuation = self.records_continuations();
+        let admitted = self.reserve(|| {
+            if with_continuation {
+                bincode::serialized_size(&(channels, patterns, continuation, peeks))
+            } else {
+                bincode::serialized_size(&(channels, patterns, peeks))
+            }
+        });
+        if admitted {
             self.record(ReportingEvent::ReportingConsume(ReportingConsume {
                 channels: channels.clone(),
                 patterns: patterns.clone(),
-                continuation: continuation.clone(),
+                continuation: if with_continuation {
+                    continuation.clone()
+                } else {
+                    K::default()
+                },
                 peeks: peeks.iter().copied().collect(),
             }));
         }

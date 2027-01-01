@@ -41,10 +41,10 @@ A captured report is used only when its post-state hash is equal to the post-sta
 The node bounds the events that it collects:
 
 - A capture needs one of four slots. `replay_compute_state_inner` reserves the slot before it spawns the reporting space. Without a slot, it runs the replay without capture. The slot stays in use until the encoded report is in the buffer.
-- Each capture can collect at most 256 MiB of events. The logger measures each event and reserves its bytes before it copies the event. When the limit is reached, the logger removes the collected events, the capture stops, and the replay continues.
+- The captures in progress share a budget of 128 MiB of events. The logger measures each event and reserves its bytes from the budget before it copies the event. A capture gives its bytes back when its events are freed, after the encoded report is in the buffer or the capture stops. When an event does not fit, the logger removes the events of that capture, the capture stops, and the replay continues.
 - The buffer refuses an encoded report larger than its byte limit. It removes the oldest reports when it holds more than its block limit or its byte limit.
 
-For these blocks the node replays the block for its report, as it does after a restart. A missing slot or a stopped capture does not change the replay result or the validation verdict.
+For these blocks the node replays the block for its report, as it does after a restart. That replay has its own limit of 256 MiB of events. Beyond it, the replay returns an error and the node caches no report. A missing slot or a stopped capture does not change the replay result or the validation verdict.
 
 The size of an event is its serialized size plus the size of its Rust type. The memory of nested values can be larger. The copy of each processed deploy in the report is not measured; the block size bounds it. The node installs the capture only when `api-server.enable-reporting` is on.
 

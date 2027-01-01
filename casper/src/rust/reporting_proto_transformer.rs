@@ -14,7 +14,8 @@ use models::casper::{
 };
 use models::rhoapi::{BindPattern, ListParWithRandom, Par, TaggedContinuation};
 use rspace_plus_plus::rspace::reporting_rspace::{
-    ReportPhase as RspaceReportPhase, ReportingComm, ReportingConsume, ReportingProduce,
+    ReportPhase as RspaceReportPhase, ReportingComm, ReportingConsume, ReportingEvent,
+    ReportingProduce,
 };
 use rspace_plus_plus::rspace::reporting_transformer::ReportingTransformer;
 
@@ -55,10 +56,11 @@ pub struct ReportingProtoTransformer;
 
 /// PERFORMANCE NOTE: Clone usage
 ///
-/// This transformer uses .clone() extensively because:
-/// 1. We transform from borrowed references (&ReportingConsume) to owned protobuf structs
-/// 2. Generated protobuf types require owned data for serialization
-/// 3. This is a one-time transformation for reporting, not a hot path
+/// The `serialize_*` methods clone because they take borrowed events and
+/// return owned protobuf structs. A block report can hold hundreds of MiB of
+/// events (#1536), so a clone doubles its memory while it is converted. When
+/// the events are no longer needed, use [`ReportingProtoTransformer::into_proto`],
+/// which moves the values into the protobuf structs.
 
 impl ReportingProtoTransformer {
     /// Construct the stateless transformer.
@@ -90,6 +92,55 @@ impl ReportingProtoTransformer {
         ReportProduceProto {
             channel: Some(rp.channel.clone()),
             data: Some(rp.data.clone()),
+        }
+    }
+
+    /// Moves a reporting event into its `ReportProto` without copying the
+    /// channels, patterns or data. The continuation is not part of the
+    /// protobuf and is dropped.
+    pub fn into_proto(
+        &self,
+        event: ReportingEvent<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
+    ) -> ReportProto {
+        let report = match event {
+            ReportingEvent::ReportingComm(comm) => report_proto::Report::Comm(ReportCommProto {
+                consume: Some(Self::consume_into_proto(comm.consume)),
+                produces: comm
+                    .produces
+                    .into_iter()
+                    .map(Self::produce_into_proto)
+                    .collect(),
+            }),
+            ReportingEvent::ReportingConsume(consume) => {
+                report_proto::Report::Consume(Self::consume_into_proto(consume))
+            }
+            ReportingEvent::ReportingProduce(produce) => {
+                report_proto::Report::Produce(Self::produce_into_proto(produce))
+            }
+        };
+        ReportProto {
+            report: Some(report),
+        }
+    }
+
+    fn consume_into_proto(
+        consume: ReportingConsume<Par, BindPattern, TaggedContinuation>,
+    ) -> ReportConsumeProto {
+        ReportConsumeProto {
+            channels: consume.channels,
+            patterns: consume.patterns,
+            peeks: consume
+                .peeks
+                .into_iter()
+                .map(|channel_index| PeekProto { channel_index })
+                .collect(),
+        }
+    }
+
+    fn produce_into_proto(produce: ReportingProduce<Par, ListParWithRandom>) -> ReportProduceProto {
+        ReportProduceProto {
+            channel: Some(produce.channel),
+            data: Some(produce.data),
         }
     }
 
