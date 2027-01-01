@@ -8,7 +8,9 @@ use shared::rust::store::key_value_store::KvStoreError;
 use crate::rust::casper::CasperShardConf;
 use crate::rust::finality::floor::Floor;
 
+mod diagnostics;
 mod job;
+use diagnostics::Retention;
 #[cfg(any(test, feature = "test-utils"))]
 pub use job::collect_garbage_with;
 pub use job::{collect_garbage, GcProgress, GcSweep};
@@ -21,7 +23,7 @@ pub use job::{collect_garbage, GcProgress, GcSweep};
 /// and any body it still holds is a leak. Reported here so the gates can
 /// short-circuit to "safe to delete" without consulting either.
 ///
-/// Also bypasses the `deploy_lifespan` safety window that `reaches_ancestor_check`
+/// Also bypasses the `deploy_lifespan` safety window that `retention_before_ancestry`
 /// normally honors: a post-restore block cannot cite a below-floor parent
 /// (the restore replaced the DAG below `min_height` with its own anchor), so
 /// no validation walk reads these bodies. If a future reader anchors body-GC
@@ -39,27 +41,27 @@ fn below_restore_floor(
     Ok(dag.block_number_unsafe(block_hash)? <= floor)
 }
 
-/// Conditions 1 and 2 of `is_safe_to_delete`, plus the "has children" half of
+/// Conditions 1 and 2 of `retention_reason`, plus the "has children" half of
 /// condition 3 — everything that can be decided about a candidate WITHOUT
 /// consulting the moved-past set. Shared with the caller that bounds
 /// the ancestor walk: a candidate that fails here never reaches the
 /// ancestor-membership test, so it must never be allowed to pull that walk's
 /// depth down either. One predicate, so the two can't drift apart.
-fn reaches_ancestor_check(
+fn retention_before_ancestry(
     dag: &KeyValueDagRepresentation,
     block_hash: &BlockHash,
     floor: &Floor,
     casper_shard_conf: &CasperShardConf,
     restore_floor: Option<i64>,
-) -> Result<bool, KvStoreError> {
+) -> Result<Option<Retention>, KvStoreError> {
     // The last block of a validator, whether or not it is still in the
     // committee, is what its peers name when its node starts again.
     let block_meta = dag.lookup_unsafe(block_hash)?;
     if dag.latest_message_hash(&block_meta.sender).as_ref() == Some(block_hash) {
-        return Ok(false);
+        return Ok(Some(Retention::LatestMessage));
     }
     if below_restore_floor(dag, block_hash, restore_floor)? {
-        return Ok(true);
+        return Ok(None);
     }
     // 1. Check if block is finalized. An orphan on a losing fork never
     //    satisfies this — permanently, not just for this pass — so the pass
@@ -67,7 +69,7 @@ fn reaches_ancestor_check(
     //    it is ever finalized later. It never blocks any other block's own
     //    check from succeeding.
     if !dag.is_finalized(block_hash)? {
-        return Ok(false);
+        return Ok(Some(Retention::Unfinalized));
     }
 
     // 2. Depth is measured from the FLOOR, not from the tip. The data being
@@ -88,50 +90,62 @@ fn reaches_ancestor_check(
     // in `interpreter_util.rs`), where `block_floor` comes from the block's
     // frozen justification snapshot. The caller folds the stale-view floor
     // into `pass.floor` already; we just need the window to reach past the
-    // walk edge, otherwise `reaches_ancestor_check` lets through blocks a
+    // walk edge, otherwise `retention_before_ancestry` lets through blocks a
     // restarted-but-stale validator's return block still needs the bodies for.
     let depth_from_floor = floor.block_number - block_meta.block_number;
-    let max_allowed_depth = (casper_shard_conf.max_parent_depth as i64)
-        + (casper_shard_conf.mergeable_channels_gc_depth_buffer as i64)
-        + if casper_shard_conf.enable_block_store_gc {
-            casper_shard_conf.deploy_lifespan
-        } else {
-            0
-        };
-
-    if depth_from_floor <= max_allowed_depth {
-        return Ok(false);
+    if depth_from_floor <= retention_depth(casper_shard_conf) {
+        return Ok(Some(Retention::Window));
     }
 
     // Every validator must have moved past this block — but that is only
     // checkable once it has children at all.
-    dag.has_children(block_hash)
+    Ok((!dag.has_children(block_hash)?).then_some(Retention::NoChildren))
+}
+
+fn retention_depth(conf: &CasperShardConf) -> i64 {
+    i64::from(conf.max_parent_depth)
+        + i64::from(conf.mergeable_channels_gc_depth_buffer)
+        + if conf.enable_block_store_gc {
+            conf.deploy_lifespan
+        } else {
+            0
+        }
 }
 
 /// Check if a block's mergeable data is safe to delete.
-fn is_safe_to_delete(
+fn retention_reason(
     dag: &KeyValueDagRepresentation,
     block_hash: &BlockHash,
     floor: &Floor,
     casper_shard_conf: &CasperShardConf,
     moved_past: Option<&HashSet<BlockHash>>,
     restore_floor: Option<i64>,
-) -> Result<bool, KvStoreError> {
-    if !reaches_ancestor_check(dag, block_hash, floor, casper_shard_conf, restore_floor)? {
-        return Ok(false);
+) -> Result<Option<Retention>, KvStoreError> {
+    if let Some(reason) =
+        retention_before_ancestry(dag, block_hash, floor, casper_shard_conf, restore_floor)?
+    {
+        return Ok(Some(reason));
     }
     if below_restore_floor(dag, block_hash, restore_floor)? {
-        return Ok(true);
+        return Ok(None);
     }
 
     // `moved_past` is computed once per pass, not once per candidate. No
     // latest messages means nothing is known to have moved past this block,
     // which is a reason to keep the data rather than to delete it.
-    let Some(moved_past) = moved_past else {
-        return Ok(false);
-    };
+    Ok((!moved_past.is_some_and(|past| past.contains(block_hash))).then_some(Retention::Ancestry))
+}
 
-    Ok(moved_past.contains(block_hash))
+#[cfg(test)]
+fn is_safe_to_delete(
+    dag: &KeyValueDagRepresentation,
+    block_hash: &BlockHash,
+    floor: &Floor,
+    conf: &CasperShardConf,
+    moved_past: Option<&HashSet<BlockHash>>,
+    restore_floor: Option<i64>,
+) -> Result<bool, KvStoreError> {
+    Ok(retention_reason(dag, block_hash, floor, conf, moved_past, restore_floor)?.is_none())
 }
 
 /// The blocks every validator has moved past, down to `min_height`: the
@@ -152,7 +166,7 @@ fn is_safe_to_delete(
 /// has sat there for the chain's whole life. Bounding by the window instead
 /// of by `pending`'s own floor would make such a block un-checkable forever,
 /// silently defeating the sweep's entire reason for retrying it. `min_height`
-/// is derived by the caller from `reaches_ancestor_check`-eligible candidates
+/// is derived by the caller from `retention_before_ancestry`-eligible candidates
 /// only, so a permanently-unfinalized orphan — refused before this set is
 /// ever consulted — does not drag the walk down either.
 fn moved_past_by_every_validator(
@@ -707,7 +721,7 @@ mod tests {
             let expected = (local as i64)
                 .min(a_floor as i64)
                 .min(b_floor as i64);
-            prop_assert_eq!(result.block_number, expected);
+            prop_assert_eq!(result.0.block_number, expected);
         }
     }
 
@@ -716,7 +730,7 @@ mod tests {
     fn hash(n: u8) -> Bytes { Bytes::from(vec![n; 32]) }
 
     /// A linear finalized chain 0..=TOP by one validator, whose latest message
-    /// is the tip. Everything `is_safe_to_delete` reads is populated: heights
+    /// is the tip. Everything `retention_reason` reads is populated: heights
     /// (so `latest_block_number` is real), main parents, children, the
     /// finalized set, and the latest-message map.
     const TOP: u8 = 20;

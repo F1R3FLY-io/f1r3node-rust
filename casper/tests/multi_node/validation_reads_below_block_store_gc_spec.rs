@@ -5,7 +5,7 @@ use casper::rust::casper::MultiParentCasper;
 use casper::rust::finality::floor::{finalized_floor_with_candidates, floor_of_block};
 use casper::rust::safety::clique_oracle::FtThreshold;
 use casper::rust::util::construct_deploy;
-use casper::rust::util::mergeable_channels_gc::{collect_garbage, GcSweep};
+use casper::rust::util::mergeable_channels_gc::{collect_garbage, GcProgress, GcSweep};
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
@@ -138,7 +138,7 @@ async fn run_block_store_gc(node: &TestNode) {
     conf.enable_block_store_gc = true;
     let mut sweep = GcSweep::default();
     for _ in 0..200 {
-        collect_garbage(
+        let progress = collect_garbage(
             &mut sweep,
             &node.block_dag_storage,
             &node.block_store,
@@ -148,7 +148,115 @@ async fn run_block_store_gc(node: &TestNode) {
         )
         .await
         .expect("block-store GC");
+        if matches!(progress, GcProgress::Complete { .. }) {
+            return;
+        }
     }
+    panic!("block-store GC did not finish");
+}
+
+#[tokio::test]
+async fn a_silent_signer_can_return_before_old_citations_release_the_gc_window() {
+    fn stakes(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> {
+        validators
+            .into_iter()
+            .enumerate()
+            .map(|(i, key)| (key, if i == W { 1u64 } else { 10u64 }.into()))
+            .collect()
+    }
+
+    let genesis = GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(
+            GenesisBuilder::build_genesis_parameters_with_defaults(Some(stakes), Some(4)),
+        ))
+        .await
+        .unwrap();
+    let mut nodes = TestNode::create_network_with_overrides(genesis, 4, ShardOverrides {
+        synchrony_constraint_threshold: Some(0.0),
+        finalization_rate: Some(0),
+        max_parent_depth: Some(MAX_PARENT_DEPTH),
+        deploy_lifespan: Some(DEPLOY_LIFESPAN),
+        mergeable_channels_gc_depth_buffer: Some(GC_DEPTH_BUFFER),
+        own_rspace: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    for node in &mut nodes {
+        node.allow_empty_blocks = true;
+    }
+    let all = [X, Y, Z, W];
+    let live = [X, Y, Z];
+    let mut warm = Vec::new();
+    for proposer in all.into_iter().cycle().take(28) {
+        warm.push(propose_to(&mut nodes, proposer, &all).await);
+    }
+    let old = &warm[27];
+    let protected = &warm[24];
+    let mut missed = Vec::new();
+    for proposer in live.into_iter().cycle().take(30) {
+        missed.push(propose_to(&mut nodes, proposer, &live).await);
+    }
+    let dag = nodes[X].casper.block_dag().await.unwrap();
+    let local = floor_number(&nodes[X], &dag.last_finalized_block()).await;
+    let depth = i64::from(MAX_PARENT_DEPTH + GC_DEPTH_BUFFER) + DEPLOY_LIFESPAN;
+    assert!(local - protected.body.state.block_number > depth);
+    assert!(dag.is_finalized(&protected.block_hash).unwrap());
+    assert_eq!(
+        dag.latest_message_hash(&old.sender).as_ref(),
+        Some(&old.block_hash)
+    );
+    drop(dag);
+    run_block_store_gc(&nodes[X]).await;
+    let held = |node: &TestNode, block: &BlockMessage| {
+        node.block_store.get(&block.block_hash).unwrap().is_some()
+    };
+    assert!(
+        !held(&nodes[X], &warm[0]),
+        "GC must have deleted older bodies"
+    );
+    assert!(held(&nodes[X], protected));
+
+    let first = propose_to(&mut nodes, W, &[W]).await;
+    let reads = settled_probe_reads(&nodes[X], &first).await;
+    assert!(!reads.is_empty());
+    for (height, hash) in reads {
+        assert!(
+            nodes[X].block_store.get(&hash).unwrap().is_some(),
+            "missing body at {height}"
+        );
+    }
+    for peer in live {
+        admit(&mut nodes[peer], &first).await;
+    }
+    for block in missed {
+        admit(&mut nodes[W], &block).await;
+    }
+    for proposer in [W, X, Y, W, X, Y] {
+        propose_to(&mut nodes, proposer, &all).await;
+    }
+    assert!(lowest_latest_floor(&nodes[X]).await - protected.body.state.block_number > depth);
+    let dag = nodes[X].casper.block_dag().await.unwrap();
+    let z = nodes[Z].validator_id_opt.as_ref().unwrap();
+    let hash = dag.latest_message_hash(&z.public_key.bytes).unwrap();
+    assert!(dag
+        .lookup_unsafe(&hash)
+        .unwrap()
+        .justifications
+        .iter()
+        .any(|j| j.latest_block_hash == old.block_hash));
+    drop(dag);
+    run_block_store_gc(&nodes[X]).await;
+    assert!(held(&nodes[X], protected), "Z still cites the old view");
+
+    for proposer in all.into_iter().cycle().take(12) {
+        propose_to(&mut nodes, proposer, &all).await;
+    }
+    run_block_store_gc(&nodes[X]).await;
+    assert!(
+        !held(&nodes[X], protected),
+        "the released body should be collected"
+    );
 }
 
 #[tokio::test]

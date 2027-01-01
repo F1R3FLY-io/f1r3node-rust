@@ -105,6 +105,74 @@ CLI flags are applied to the parsed `NodeConf` by `config_mapper.rs`:
 - `--disable-block-store-gc` / `--enable-block-store-gc` follow the same pattern for `casper.enable_block_store_gc`. Has no effect when mergeable-channel GC is disabled, since the GC loop that drives it is not spawned.
 - `--heartbeat-disabled` / `--heartbeat-enabled` follow the same pattern for `casper.heartbeat_conf.enabled`.
 
+### Diagnose block-store garbage collection
+
+Check that both garbage collection (GC) flags are on. Compare samples from the
+same process over several configured GC intervals. One pass can take many
+turns. A flat `block_store_gc_deleted` counter alone does not show whether
+the collector ran.
+
+| Signal | How to read it |
+|---|---|
+| `block_store_gc_passes_total` | Counts completed passes that scanned the retry table from the start, including empty passes. |
+| `block_store_gc_last_completed_timestamp_seconds` | Unix time of the last such pass. Check freshness before using the gauges. |
+| `block_store_gc_partial_passes_total` | A pass resumed from a saved retry cursor and finished only the suffix. It leaves the last full sample intact. |
+| `block_store_gc_deferred_total{reason}` | A missing cached floor (`missing_floor`) or a failed committee lookup (`active_set`) deferred work. |
+| `block_store_gc_errors_total` | Counts errors that the collector returned to the node loop. |
+| `block_store_gc_local_floor` | Height of the [finalized floor](../casper/GLOSSARY.md#finalized-floor) of the local last finalized block. |
+| `block_store_gc_effective_floor` | Lowest floor that the pass used for body retention. |
+| `block_store_gc_floor_lag` | Local floor minus effective floor, in heights. |
+| `block_store_gc_retention_depth` | Sum of the adopted parent depth, the local depth buffer and the adopted deploy lifespan. |
+| `block_store_gc_retry_entries` | Number of retry rows that the pass saw before filtering. This measures a scan, not the table size after deletion. |
+| `block_store_gc_oldest_retry_height` | Minimum height across those rows, or `-1` for an empty scan. |
+| `block_store_gc_retained_total{reason}` | Counts decisions to keep a candidate, once per full pass. The same candidate can count again on the next pass. |
+
+1. If full passes stop, check partial passes, deferrals, errors and
+   `mergeable_channels_gc_turn_time_count`. A long pass can still advance by
+   pages. The existing `mergeable_channels_gc_active_candidates` gauge does
+   not measure the retry backlog.
+2. Compare the floors even when the retry table is empty. An old view can
+   limit discovery itself. An earlier pass can also have queued rows above
+   the current deletion limit.
+3. Check the change in each retention counter. `retention_window` means that
+   even the local floor protects the body. With `stale_view`, only the lower
+   effective floor blocks the depth check. The other reasons are
+   `latest_message`, `unfinalized`, `no_children` and `ancestry`.
+   The collector normally removes unfinalized rows from the queue separately.
+   See `mergeable_channels_gc_dropped_unfinalized`.
+
+For example, a floor of 6,995 and a depth of 325 admit only heights below
+6,670. A candidate at 6,670 stays. An ordinary candidate must also be
+finalized, have children and belong to the ancestry that all active
+validators have moved past. The separate restore-floor rule still applies.
+
+When a full pass deletes no bodies and the floor lag reaches the retention
+depth, look for `Block-store GC constrained by an old view`. The warning
+gives one limiting block height and a sender prefix. The source is an active
+signer's latest message (`active_latest`), a block it cites
+(`justification`), or an intervening block on the cited sender's chain
+(`sender_history`). The node repeats the warning after an hour or when
+the limiting floor changes. Metric labels contain no sender or block IDs.
+
+#### When collection can resume
+
+A validator that has never signed has only a placeholder. A silent active
+signer can still propose from its last view. [Block validation](../Glossary.md#block-validation)
+can read bodies below the floors of the parents of its first new block.
+Neither downtime nor low stake permits deletion.
+
+After the signer catches up, check that peers accept its new blocks. Check
+that other active signers update their parents and justifications too. The
+collector follows each cited sender back to its lowest cited sequence. One
+old citation can still hold the floor down. A committee exit takes effect for
+GC when the floor state reflects it. Other signers must still advance past old
+references. Each sender's last block remains protected for recovery, even
+after exit.
+
+Check for an increase in the effective floor and actual deletions on later
+passes. A second old view can limit progress again. The end of a warning
+alone does not prove that the backlog cleared.
+
 ## gRPC Services
 
 | Service | Port | Methods |
