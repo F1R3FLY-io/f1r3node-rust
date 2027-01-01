@@ -517,6 +517,12 @@ pub async fn hash_set_casper(
             crypto::rust::suite::backend::DEFAULT_BACKEND,
         )
         .map_err(CasperError::RuntimeError)?;
+        crate::rust::shard_signer::ShardSigner::new(
+            policy.suite,
+            crypto::rust::suite::backend::DEFAULT_BACKEND,
+        )
+        .and_then(crate::rust::shard_keys::activate)
+        .map_err(CasperError::RuntimeError)?;
         let engine = crate::rust::v6::V6Engine::new(
             &approved_block,
             runtime_manager.clone(),

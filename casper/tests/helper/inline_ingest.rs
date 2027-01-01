@@ -108,7 +108,7 @@ impl InlineIngest {
         let target = block.block_hash.clone();
         let checked = match CheckedBlock::check(block, BLOCK_INGEST_METRICS_SOURCE) {
             Ok(checked) => checked,
-            Err((_, IntegrityFailure::Malformed)) => {
+            Err((_, IntegrityFailure::Malformed | IntegrityFailure::SenderUnknown)) => {
                 return Ok(Either::Left(BlockStatus::invalid_format()))
             }
             Err((_, IntegrityFailure::HashMismatch)) => {
@@ -137,7 +137,7 @@ impl InlineIngest {
     ) -> Result<ValidBlockProcessing, CasperError> {
         let block = match CheckedBlock::check(block, BLOCK_INGEST_METRICS_SOURCE) {
             Ok(checked) => checked.into_block(),
-            Err((_, IntegrityFailure::Malformed)) => {
+            Err((_, IntegrityFailure::Malformed | IntegrityFailure::SenderUnknown)) => {
                 return Ok(Either::Left(BlockStatus::invalid_format()))
             }
             Err((_, IntegrityFailure::HashMismatch)) => {
