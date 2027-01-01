@@ -9,6 +9,9 @@ use crypto::rust::private_key::PrivateKey;
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::secp256k1::Secp256k1;
 use crypto::rust::signatures::signatures_alg::SignaturesAlg;
+use crypto::rust::suite::backend::DEFAULT_BACKEND;
+use crypto::rust::suite::key_set::write_private_key_set;
+use crypto::rust::suite::registry::suite_by_name;
 use crypto::rust::util::key_util::KeyUtil;
 use eyre::Result;
 use node::rust::configuration::commandline::options::{
@@ -342,8 +345,11 @@ fn run_cli(options: Options, rt: &Runtime, console: &mut impl ConsoleIO) -> Resu
                 rt.block_on(DeployRuntime::machine_verifiable_dag(&mut deploy_client));
                 Ok(())
             }
-            OptionsSubCommand::Keygen { path } => {
-                generate_key(&path, console)?;
+            OptionsSubCommand::Keygen { path, suite, stake } => {
+                match suite {
+                    Some(suite) => generate_key_set(&path, &suite, stake, console)?,
+                    None => generate_key(&path, console)?,
+                }
                 Ok(())
             }
             OptionsSubCommand::LastFinalizedBlock => {
@@ -527,6 +533,122 @@ async fn log_configuration(
     info!("Running on network: {}", conf.protocol_server.network_id);
 
     Ok(())
+}
+
+fn generate_key_set(
+    path: &PathBuf,
+    suite_name: &str,
+    stake: Option<u64>,
+    console_io: &mut impl node::rust::effects::console_io::ConsoleIO,
+) -> Result<()> {
+    let suite = suite_by_name(suite_name)?;
+    if stake == Some(0) {
+        return Err(eyre::eyre!("The stake must be a positive number."));
+    }
+
+    let names: Vec<&str> = suite.signatures.iter().map(|scheme| scheme.name()).collect();
+    let key_paths: Vec<PathBuf> = names
+        .iter()
+        .map(|name| path.join(format!("f1r3fly.{name}.key")))
+        .collect();
+    let public_key_paths: Vec<PathBuf> = names
+        .iter()
+        .map(|name| path.join(format!("f1r3fly.{name}.pub.hex")))
+        .collect();
+    let bond_path = path.join("f1r3fly.bond");
+
+    let public_files = public_key_paths.iter().chain(std::iter::once(&bond_path));
+    if let Some(present) = key_paths
+        .iter()
+        .chain(public_files)
+        .find(|file| file.symlink_metadata().is_ok())
+    {
+        return Err(eyre::eyre!(
+            "The file {} exists and is not replaced. No file was written.",
+            present.display()
+        ));
+    }
+
+    let password = read_new_password(console_io)?;
+    let public_keys = write_private_key_set(suite.id, DEFAULT_BACKEND, &key_paths, &password)?;
+
+    let public_key_text: Vec<String> = public_keys
+        .iter()
+        .map(|key| hex::encode_upper(&key.bytes))
+        .collect();
+    let stake_text = stake.map_or_else(|| "<stake>".to_string(), |stake| stake.to_string());
+    let bond_line = format!("{} {}\n", public_key_text.join(":"), stake_text);
+
+    let mut contents: Vec<(&PathBuf, String)> = public_key_paths
+        .iter()
+        .zip(&public_key_text)
+        .map(|(file, text)| (file, format!("{text}\n")))
+        .collect();
+    contents.push((&bond_path, bond_line));
+    for (index, (file, text)) in contents.iter().enumerate() {
+        if let Err(error) = write_new_file(file, text) {
+            for written in key_paths.iter().chain(contents[..index].iter().map(|entry| entry.0)) {
+                let _ = std::fs::remove_file(written);
+            }
+            return Err(eyre::eyre!(
+                "The file {} was not written: {error}. No file was kept.",
+                file.display()
+            ));
+        }
+    }
+
+    let mut report = String::from("\nSuccess!\n");
+    for (name, file) in names.iter().zip(&key_paths) {
+        report.push_str(&format!(
+            "Private key file, {name} (encrypted PEM format): {}\n",
+            file.canonicalize()?.display()
+        ));
+    }
+    for (name, file) in names.iter().zip(&public_key_paths) {
+        report.push_str(&format!(
+            "Public  key file, {name} (HEX format): {}\n",
+            file.canonicalize()?.display()
+        ));
+    }
+    report.push_str(&format!(
+        "Bonds line file: {}\n",
+        bond_path.canonicalize()?.display()
+    ));
+    let listed = key_paths
+        .iter()
+        .map(|file| file.canonicalize().map(|full| format!("\"{}\"", full.display())))
+        .collect::<std::io::Result<Vec<String>>>()?;
+    report.push_str(&format!("validator-key-paths = [{}]", listed.join(", ")));
+    console_io.println_str(&report)?;
+
+    Ok(())
+}
+
+fn read_new_password(
+    console_io: &mut impl node::rust::effects::console_io::ConsoleIO,
+) -> Result<String> {
+    loop {
+        let password = console_io.read_password("Enter password for keyfile: ")?;
+        let password_repeat = console_io.read_password("Repeat password: ")?;
+        if password != password_repeat {
+            console_io.println_str("Passwords do not match. Try again:")?;
+        } else if password.is_empty() {
+            console_io.println_str("Password is empty. Try again:")?;
+        } else {
+            return Ok(password);
+        }
+    }
+}
+
+fn write_new_file(path: &PathBuf, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
 }
 
 #[cfg(test)]

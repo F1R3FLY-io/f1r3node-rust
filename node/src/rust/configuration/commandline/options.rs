@@ -132,6 +132,10 @@ pub enum OptionsSubCommand {
     MachineVerifiableDag,
     Keygen {
         path: PathBuf,
+        #[arg(long)]
+        suite: Option<String>,
+        #[arg(long, requires = "suite")]
+        stake: Option<u64>,
     },
     LastFinalizedBlock,
     IsFinalized {
