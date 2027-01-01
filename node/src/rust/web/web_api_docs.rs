@@ -17,6 +17,7 @@ use crate::rust::web::{
         shared_handlers::explore_deploy_by_block_hash_handler,
         shared_handlers::get_blocks_handler,
         shared_handlers::get_block_handler,
+        web_api_routes::block_availability_handler,
         web_api_routes::prepare_deploy_get_handler,
         web_api_routes::prepare_deploy_post_handler,
         web_api_routes::data_at_name_by_block_hash_handler,
@@ -81,7 +82,7 @@ pub struct PublicApi;
     info(
         title = "F1r3fly Node API (admin)",
         version = "1.0",
-        description = "Admin API for F1r3fly Node - includes all public endpoints plus administrative functions"
+        description = "Admin API for F1r3fly Node"
     )
 )]
 pub struct AdminApi;

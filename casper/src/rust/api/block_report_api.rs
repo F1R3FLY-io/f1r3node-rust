@@ -23,6 +23,11 @@ use crate::rust::safety_oracle::CliqueOracleImpl;
 use crate::rust::util::proto_util;
 use crate::rust::validate::Validate;
 
+#[cfg(feature = "test-utils")]
+tokio::task_local! {
+    pub static BLOCK_REPORT_CALLS: std::cell::Cell<usize>;
+}
+
 struct ReportQueueMetricGuard;
 
 impl ReportQueueMetricGuard {
@@ -796,6 +801,8 @@ impl BlockReportAPI {
         force_replay: bool,
         permit_policy: ReportPermit,
     ) -> ApiErr<BlockEventInfo> {
+        #[cfg(feature = "test-utils")]
+        let _ = BLOCK_REPORT_CALLS.try_with(|calls| calls.set(calls.get() + 1));
         let eng = self.engine_cell.get().await;
         let casper = eng
             .with_casper()
