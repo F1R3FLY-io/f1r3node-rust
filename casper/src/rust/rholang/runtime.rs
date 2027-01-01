@@ -1916,6 +1916,93 @@ impl RuntimeOps {
         })
     }
 
+    fn key_sets_query_par() -> &'static Par {
+        static QUERY: OnceLock<Par> = OnceLock::new();
+        QUERY.get_or_init(|| {
+            Compiler::source_to_adt(
+                r#"
+                new return, rl(`rho:registry:lookup`), poSCh in {
+                  rl!(`rho:system:pos`, *poSCh) |
+                  for(@(_, PoS) <- poSCh) {
+                    @PoS!("getKeySets", *return)
+                  }
+                }
+                "#,
+            )
+            .expect("Failed to compile key sets query source")
+        })
+    }
+
+    fn to_key_set_vec(key_sets: Par) -> Result<Vec<(Validator, Vec<PublicKey>)>, CasperError> {
+        let bytes_of = |par: &Par, what: &str| match par.exprs.as_slice() {
+            [expr] => match expr.expr_instance.as_ref() {
+                Some(ExprInstance::GByteArray(bytes)) => Ok(bytes.clone()),
+                _ => Err(CasperError::RuntimeError(format!(
+                    "Expected a byte array for {what} in the key sets map"
+                ))),
+            },
+            _ => Err(CasperError::RuntimeError(format!(
+                "Expected one value for {what} in the key sets map"
+            ))),
+        };
+        let ps = match key_sets.exprs.as_slice() {
+            [] => return Ok(Vec::new()),
+            [expr] => match expr.expr_instance.as_ref() {
+                Some(ExprInstance::EMapBody(map)) => {
+                    ParMapTypeMapper::emap_to_par_map(map.clone()).ps
+                }
+                _ => {
+                    return Err(CasperError::RuntimeError(
+                        "Expected a map of key sets".to_string(),
+                    ))
+                }
+            },
+            _ => {
+                return Err(CasperError::RuntimeError(
+                    "Expected one map of key sets".to_string(),
+                ))
+            }
+        };
+        ps.map_iter(|(validator, keys)| {
+            let validator: Validator = bytes_of(&validator, "a validator")?.into();
+            let keys = match keys.exprs.as_slice() {
+                [expr] => match expr.expr_instance.as_ref() {
+                    Some(ExprInstance::EListBody(list)) => list
+                        .ps
+                        .iter()
+                        .map(|key| bytes_of(key, "a key").map(|bytes| PublicKey::from_bytes(&bytes)))
+                        .collect::<Result<Vec<_>, _>>(),
+                    _ => Err(CasperError::RuntimeError(
+                        "Expected a list of keys in the key sets map".to_string(),
+                    )),
+                },
+                _ => Err(CasperError::RuntimeError(
+                    "Expected one list of keys in the key sets map".to_string(),
+                )),
+            }?;
+            Ok((validator, keys))
+        })
+        .collect::<Result<Vec<_>, _>>()
+    }
+
+    pub async fn compute_key_sets(
+        &mut self,
+        hash: &StateHash,
+    ) -> Result<Vec<(Validator, Vec<PublicKey>)>, CasperError> {
+        let pars = self
+            .play_exploratory_par(Self::key_sets_query_par().clone(), hash)
+            .await?;
+        match pars.as_slice() {
+            [] => Ok(Vec::new()),
+            [key_sets] => Self::to_key_set_vec(key_sets.clone()),
+            _ => Err(CasperError::RuntimeError(format!(
+                "Incorrect number of results from query of key sets in state {}: {}",
+                PrettyPrinter::build_string_bytes(hash),
+                pars.len()
+            ))),
+        }
+    }
+
     fn withdrawers_query_par() -> &'static Par {
         static QUERY: OnceLock<Par> = OnceLock::new();
         QUERY.get_or_init(|| {

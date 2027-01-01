@@ -239,6 +239,7 @@ impl GenesisBuilder {
                 validators: bonds
                     .iter()
                     .map(|(pk, stake)| Validator {
+                        keys: Vec::new(),
                         pk: pk.clone(),
                         stake: stake.clone(),
                     })

@@ -519,6 +519,7 @@ fn fixed_genesis() -> casper::rust::genesis::genesis::Genesis {
         .map(|seed| Validator {
             pk: fixed_public_key(seed),
             stake: (1000 * seed as u64).into(),
+            keys: Vec::new(),
         })
         .collect();
     genesis.vaults = (4..=6)

@@ -143,6 +143,7 @@ impl ApproveBlockProtocolFactory {
         let validators: Vec<Validator> = bonds
             .into_iter()
             .map(|(public_key, stake)| Validator {
+                keys: Vec::new(),
                 pk: public_key,
                 stake,
             })

@@ -237,6 +237,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         let validators: Vec<Validator> = block_bonds
             .iter()
             .map(|(pk_bytes, stake)| Validator {
+                keys: Vec::new(),
                 pk: models::rust::identifier::validator_public_key(pk_bytes),
                 stake: stake.clone(),
             })

@@ -7,4 +7,5 @@ use shared::rust::token_amount::TokenAmount;
 pub struct Validator {
     pub pk: PublicKey,
     pub stake: TokenAmount,
+    pub keys: Vec<PublicKey>,
 }
