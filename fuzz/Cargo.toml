@@ -71,3 +71,9 @@ name = "ml_dsa_backends"
 path = "fuzz_targets/ml_dsa_backends.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "key_file_readers"
+path = "fuzz_targets/key_file_readers.rs"
+test = false
+doc = false
