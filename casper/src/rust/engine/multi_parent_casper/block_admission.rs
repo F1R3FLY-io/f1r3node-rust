@@ -288,7 +288,7 @@ pub(crate) async fn admit_handle_valid_block(
 
     // Wake heartbeat immediately when a new peer block is accepted.
     if let Some(validator_id) = &this.validator_id {
-        if block.sender != validator_id.public_key.bytes {
+        if block.sender != validator_id.validator_id() {
             if let Some(signal) = this.heartbeat_signal_ref.get() {
                 tracing::debug!(
                     "Triggering heartbeat wake for accepted peer block {}",

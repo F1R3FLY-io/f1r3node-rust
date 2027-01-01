@@ -1255,7 +1255,7 @@ fn is_lag_recovery_leader(
     }
 
     select_lag_recovery_leader(validators, &snapshot.last_finalized_block)
-        .is_none_or(|leader| leader == validator_identity.public_key.bytes)
+        .is_none_or(|leader| leader == validator_identity.validator_id())
 }
 
 fn effective_frontier_chase_cap(

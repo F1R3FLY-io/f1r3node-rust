@@ -387,7 +387,8 @@ pub async fn hash_set_casper(
     if crate::rust::v6::resource_policy::uses_resource_policy(approved_block.header.version) {
         tracing::info!(
             target: "f1r3fly.v6",
-            "the approved block is protocol 6: this node runs the v6 executor"
+            "the approved block is protocol {}: this node runs the v6 executor",
+            approved_block.header.version
         );
         casper_shard_conf.v6_order_then_execute = true;
         casper_shard_conf.casper_version = approved_block.header.version;

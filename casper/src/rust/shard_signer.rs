@@ -53,10 +53,22 @@ impl ShardSigner {
     pub fn identifier(&self, keys: &[PublicKey]) -> Result<Bytes, String> {
         match self {
             ShardSigner::Single => Ok(single(keys)?.bytes.clone()),
-            ShardSigner::Suite(crypto) => crypto
-                .key_identifier(keys)
-                .map(Bytes::from)
-                .map_err(|error| error.to_string()),
+            ShardSigner::Suite(crypto) => {
+                let identifier = crypto
+                    .key_identifier(keys)
+                    .map_err(|error| error.to_string())?;
+                for (scheme, key) in crypto.schemes().iter().zip(keys) {
+                    if key.bytes.len() != scheme.public_key_len() {
+                        return Err(format!(
+                            "a public key of {} has {} bytes, not {}",
+                            scheme.id().name(),
+                            scheme.public_key_len(),
+                            key.bytes.len()
+                        ));
+                    }
+                }
+                Ok(Bytes::from(identifier))
+            }
         }
     }
 
@@ -321,6 +333,11 @@ mod tests {
             let (_, _, other_public) = suite_signer(suite.id);
             assert_ne!(identifier, signer.identifier(&other_public).unwrap());
             assert!(signer.identifier(&[]).is_err());
+
+            let mut short = public.clone();
+            let bytes = short[0].bytes.slice(1..);
+            short[0] = PublicKey::from_bytes(&bytes);
+            assert!(signer.identifier(&short).is_err(), "{}", suite.id.name());
         }
     }
 }
