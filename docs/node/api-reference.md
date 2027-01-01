@@ -228,12 +228,23 @@ The node omits empty parameter arrays.
 Full block lists and trace reports use the same parameter format.
 Summary block responses omit deploy data, including parameters.
 
+Both views can calculate fault tolerance for an unfinalized block. Requests that
+share the same HTTP application state can run two such calculations at a time.
+If both slots are in use, the node returns `503 observer_busy` with
+`Retry-After: 1`. Wait at least one second before you retry. Reads that use
+finalized block metadata do not need a slot.
+
+If the HTTP handler stops waiting, the worker checks for cancellation at the
+next metered step. A storage read already in progress can finish first.
+
 | Status | Condition |
 |--------|-----------|
 | `200` | Block found |
 | `400` | Hash shorter than 6 chars or contains non-hex characters (`invalid_hash`) |
 | `404` | No block matching the hash or prefix (`block_not_found`) |
+| `410` | The node pruned the block body (`block_pruned`) |
 | `500` | Node-side failure |
+| `503` | The body is missing above the prune floor (`block_unavailable`), or both calculation slots are in use (`observer_busy`) |
 
 #### `GET /api/last-finalized-block`
 
