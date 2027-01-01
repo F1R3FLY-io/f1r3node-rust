@@ -223,10 +223,16 @@ message UnapprovedBlockProto {
   int64                       duration  = 3;
 }
 
+message SchemeSignatureProto {
+  string scheme = 1;
+  bytes  sig    = 2;
+}
+
 message Signature {
   bytes  publicKey = 1;
   string algorithm = 2;
   bytes  sig       = 3;
+  repeated SchemeSignatureProto signatures = 4;
 }
 
 message BlockApprovalProto {
@@ -320,6 +326,7 @@ message BlockMessageProto {
   string                      sigAlgorithm   = 8; // name of the algorithm used to sign
   string                      shardId        = 9; // identifier of the shard where the block was created
   bytes                       extraBytes     = 10;
+  repeated SchemeSignatureProto signatures = 11;
 }
 
 message BlockHashMessageProto {
@@ -377,12 +384,14 @@ message DeployDataProto {
   repeated DeployParameter parameters = 14;
   repeated DeployCosignature cosignatures = 17;
   repeated bytes requiredCosigners = 16;
+  repeated SchemeSignatureProto signatures = 18;
 }
 
 message DeployCosignature {
   bytes  cosigner     = 1;
   bytes  sig          = 2;
   string sigAlgorithm = 3;
+  repeated SchemeSignatureProto signatures = 4;
 }
 
 message DeployParameter {

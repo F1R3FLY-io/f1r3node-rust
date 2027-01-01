@@ -88,6 +88,7 @@ impl InitializingSpec {
                 candidate: approved_block_candidate,
                 floor_seed: None,
                 sigs: vec![Signature {
+                    signatures: Vec::new(),
                     public_key: validator_pk.bytes.clone(),
                     algorithm: "secp256k1".to_string(),
                     sig: signature_bytes.into(),
@@ -1002,6 +1003,7 @@ fn signed_approved_block(fixture: &TestFixture) -> ApprovedBlock {
         candidate,
         floor_seed: None,
         sigs: vec![Signature {
+            signatures: Vec::new(),
             public_key: fixture.validator_pk.bytes.clone(),
             algorithm: "secp256k1".to_string(),
             sig: sig.into(),

@@ -36,6 +36,7 @@ impl ValidatorIdentity {
             .sign_with_private_key(data, &self.private_key);
 
         Signature {
+            signatures: Vec::new(),
             public_key: self.public_key.bytes.clone(),
             algorithm: self.signature_algorithm.clone(),
             sig: signature.into(),
