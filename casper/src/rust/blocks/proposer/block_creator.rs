@@ -1867,7 +1867,7 @@ async fn prepare_slashing_deploys(
     validator_identity: &ValidatorIdentity,
     seq_num: i32,
 ) -> Result<Vec<SlashDeploy>, CasperError> {
-    let self_id = Bytes::copy_from_slice(&validator_identity.public_key.bytes);
+    let self_id = Bytes::copy_from_slice(&validator_identity.validator_id());
 
     // An unbonded proposer's block is rejected at admission
     // (`block_sender_has_weight`), so it issues no slashes.
@@ -2951,7 +2951,7 @@ pub async fn create_with_progress(
     // `checked_base_seq` check.
     let next_seq_num = casper_snapshot
         .max_seq_nums
-        .get(&validator_identity.public_key.bytes)
+        .get(&validator_identity.validator_id())
         .map(|seq| {
             checked_next_seq(*seq).ok_or_else(|| {
                 CasperError::RuntimeError(format!("next sequence number overflows i32: {}", *seq))
@@ -3041,7 +3041,7 @@ pub async fn create_with_progress(
         let allow_deploy_inclusion = inclusion_progress
             .leader
             .as_ref()
-            .map(|leader| leader == &validator_identity.public_key.bytes)
+            .map(|leader| leader == &validator_identity.validator_id())
             .unwrap_or(true);
         let inclusion_staleness =
             deploy_inclusion_progress_staleness(&inclusion_progress, next_block_num, now_millis);
@@ -3093,7 +3093,7 @@ pub async fn create_with_progress(
             tracing::info!(
                 target: "f1r3fly.casper.deploy_lifecycle",
                 event = "recovery_leadership",
-                proposer = %hex::encode(&validator_identity.public_key.bytes),
+                proposer = %hex::encode(&validator_identity.validator_id()),
                 selected = allow_recovered_deploys,
                 next_block = next_block_num,
                 "deploy lifecycle"

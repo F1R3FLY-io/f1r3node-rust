@@ -470,7 +470,7 @@ where
 
         let self_seq = casper_snapshot
             .max_seq_nums
-            .get(&self.validator.public_key.bytes)
+            .get(&self.validator.validator_id())
             .map(|seq| *seq as i64)
             .unwrap_or(0);
         // C13 / Perf-4: HashMap iteration yields `(&K, &V)` tuples
@@ -532,7 +532,7 @@ where
                 None => {
                     let next_seq = get_validator_next_seq_number(
                         &casper_snapshot,
-                        &self.validator.public_key.bytes,
+                        &self.validator.validator_id(),
                     );
                     ProposerResult::failure(propose_result.propose_status.clone(), next_seq)
                 }
@@ -560,7 +560,7 @@ where
                 None => {
                     let seq_number = get_validator_next_seq_number(
                         &casper_snapshot,
-                        &self.validator.public_key.bytes,
+                        &self.validator.validator_id(),
                     );
                     ProposerResult::failure(propose_result.propose_status.clone(), seq_number)
                 }
@@ -706,7 +706,7 @@ impl ActiveValidatorChecker for ProductionActiveValidatorChecker {
         casper_snapshot: &CasperSnapshot,
         validator_identity: &ValidatorIdentity,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
-        if casper_snapshot.is_validator_bonded(&validator_identity.public_key.bytes)? {
+        if casper_snapshot.is_validator_bonded(&validator_identity.validator_id())? {
             Ok(CheckProposeConstraintsResult::success())
         } else {
             Ok(CheckProposeConstraintsResult::not_bonded())
