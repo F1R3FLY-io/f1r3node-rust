@@ -254,25 +254,16 @@ impl RSpaceExporterInstance {
                 .map(|key| Blake2b256Hash::from_bytes(key.clone()))
                 .zip(leaf_prefixes)
                 .collect();
-            let nodes = construct_nodes(leaf_keys, node_keys.clone());
-            let mut nodes_without_last = if !nodes.is_empty() {
-                nodes[..nodes.len() - 1].to_vec()
-            } else {
-                Vec::new()
-            };
-
-            let last_path = match new_last_prefix_opt {
-                Some(bytes) => node_cursor(root_hash.clone(), &bytes),
-                None => Vec::new(),
-            };
-
-            let last_history_node = match node_keys.last() {
-                Some(bytes) => construct_last_node(bytes.clone(), last_path),
-                None => Vec::new(),
-            };
-
-            nodes_without_last.extend(last_history_node);
-            Ok((nodes_without_last, leaves))
+            let mut nodes = construct_nodes(leaf_keys, node_keys.clone());
+            if let Some(last_key) = node_keys.last() {
+                let last_path = match new_last_prefix_opt {
+                    Some(bytes) => node_cursor(root_hash.clone(), &bytes),
+                    None => Vec::new(),
+                };
+                nodes.pop();
+                nodes.extend(construct_last_node(last_key.clone(), last_path));
+            }
+            Ok((nodes, leaves))
         }
     }
 

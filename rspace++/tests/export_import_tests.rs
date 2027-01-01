@@ -730,8 +730,8 @@ async fn pages_of_every_take_carry_every_data_value() {
         data.items.into_iter().map(|(key, _)| key).collect();
 
     let mut lossy_pages = Vec::new();
-    for max_bytes in [u64::MAX, 128 * 1024] {
-        for take in 2..=node_count {
+    for max_bytes in [0, u64::MAX, 128 * 1024] {
+        for take in 1..=node_count {
             let synced =
                 sync_pages(exporter1.clone(), importer2.clone(), root.clone(), take, max_bytes);
             let lost = all_data_keys.difference(&synced.data_keys).count();
@@ -747,6 +747,63 @@ async fn pages_of_every_take_carry_every_data_value() {
         all_data_keys.len(),
         lossy_pages
     );
+}
+
+#[tokio::test]
+async fn a_page_without_a_history_node_carries_the_data_of_its_last_leaf() {
+    let (space1, exporter1, _, _, _, importer2) = test_setup().await;
+    let root = state_with_large_values(&space1).await;
+    let start_path = vec![(root, None)];
+    let node_count = exporter1
+        .get_nodes(start_path.clone(), 0, 10_000)
+        .unwrap()
+        .iter()
+        .filter(|node| !node.is_leaf)
+        .count() as i32;
+
+    let (_, all_data) =
+        RSpaceExporterItems::get_history_and_data(exporter1.clone(), start_path.clone(), 0, 10_000)
+            .unwrap();
+    let (first, first_data) =
+        RSpaceExporterItems::get_history_and_data(exporter1.clone(), start_path, 0, node_count)
+            .unwrap();
+    assert_eq!(first.items.len() as i32, node_count);
+    assert!(first.last_path.len() > 1);
+    importer2.set_history_items(first.items);
+
+    let (history, data) = RSpaceExporterItems::get_history_and_data(
+        exporter1,
+        first.last_path.clone(),
+        0,
+        node_count,
+    )
+    .unwrap();
+    assert!(history.items.is_empty());
+    let keys = |items: &[(Blake2b256Hash, ByteVector)]| {
+        items
+            .iter()
+            .map(|(key, _)| key.clone())
+            .collect::<HashSet<_>>()
+    };
+    assert_eq!(&keys(&first_data.items) | &keys(&data.items), keys(&all_data.items));
+    let validate = |data_items: &[(Blake2b256Hash, ByteVector)]| {
+        RSpaceImporterInstance::validate_state_items(
+            &history.items,
+            data_items,
+            first.last_path.clone(),
+            &history.last_path,
+            node_count,
+            0,
+            importer2.clone(),
+        )
+    };
+
+    assert_eq!(validate(&data.items), Ok(()));
+    for lost in 0..data.items.len() {
+        let mut without_one = data.items.clone();
+        without_one.remove(lost);
+        assert_eq!(validate(&without_one), Err(StateItemsError::DataItemsCorrupted));
+    }
 }
 
 #[tokio::test]
