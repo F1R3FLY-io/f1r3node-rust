@@ -142,8 +142,11 @@ only local faults fail a merge); typed forms in
   check; full outbound queue drops while returning `Ok(())`.
 - #1575 (new): deploy ingress has no default concurrency/rate/term-byte bound;
   16 MiB bodies are verified and parsed before pool refusal.
-- #1536, #1063: observer/bootstrap OOM and heap growth from report capture and
-  unbounded retained state.
+- #1536, #1063: observer/bootstrap memory failures observed under transfer load
+  (the #1537 retest recorded six OOMs on the 8 GiB observer and still did not
+  isolate the cause). Report capture and unbounded retained state are the
+  leading hypotheses, not confirmed causes: HAZOP H15 leaves causation open and
+  the #1063 triage entry identifies no confirmed source.
 - #1448: deploy-lifecycle settle walks back to the oldest open record; on a
   state-synced node LFB stalls for minutes and one node was OOM-killed.
 - #1151, #1275, #1541, #1513, #1514, #1552: DAG insert/finalization/merge hold
@@ -283,9 +286,11 @@ stream budgets, mutual-TLS Kademlia with identity binding, `MAX_CONNECTIONS`
 and a connect-round budget (Law 86), typed `MergeResult`/settlement tables
 (Laws 126, 133), the durable signing record (Law 122), typed phase state with
 named reasons (Law 132a) and a typed stream window. f1r3fly master has adopted
-some of this (durable `SigningRecord`, `CommitRefusal` variants, dispatch-age
-bound) but the ca release-train branches have not, and Protocol 7's parallel
-envelope execution and merge-conflict receipts depart from Laws 126/133a. The
+some of this (durable `SigningRecord`, `CommitRefusal` variants) and all three
+pins enforce the dispatch-age bound (`READY_AGE_LIMIT_DISPATCHES = 32`,
+`dependency_tracker.rs:15,299`), but the ca release-train branches lack the
+signing record, and Protocol 7's parallel envelope execution and
+merge-conflict receipts depart from Laws 126/133a. The
 practical gap is less a missing idea than (a) branch divergence, and (b) local
 fixes that do not land in the shared boundary or typed state.
 
@@ -293,9 +298,13 @@ fixes that do not land in the shared boundary or typed state.
 
 1. **Forward-port master safety/recovery fixes to `ca-release` and
    `ca-canary`** before the next Protocol 7 release: #1372 signing
-   record/validator recovery (#1567), #1463 (#1462), #1501 (#1275/#1276),
-   #1515 (#1513), #1506/#1503 (#1573), #1487 (#1419), and the anchor-proof
-   hardening (#1079). Add a branch-fix matrix to issue triage.
+   record/validator recovery (#1567), #1463 (#1462), #1515 (#1513),
+   #1506/#1503 (#1573), and the anchor-proof hardening (#1079). Separately
+   promote to `ca-release` the fixes already on `ca-canary`: #1501
+   (#1275/#1276) and #1487 (#1419) — both merged on `ca-canary` and absent
+   from `master`. Both CA pins also enforce `READY_AGE_LIMIT_DISPATCHES = 32`
+   (`casper/src/rust/blocks/ingest/dependency_tracker.rs:15,299`). Add a
+   branch-fix matrix to issue triage.
 2. **Do not merge PR #1307 until #1480 and #1481 are fixed** with negative
    controls; close #1471 only when the fix is merged.
 3. **Make protocol semantics typed.** Derive seal/guard semantics from the
@@ -310,9 +319,16 @@ fixes that do not land in the shared boundary or typed state.
 5. **Make state accounting total:** include or revert failed-precharge effects
    (#1569/#1427), add a reason-carrying rejection ledger, and make
    settlement/receipt status total (#1417/#1548/#424).
-6. **Fix evidence hygiene:** re-hash CbC claims (#777/#1230/#1188), close stale
-   issues (#1275/#1276/#1462/#1513/#1419/#840/#1471/#1335), run the ignored
-   FileIO replay tests, and keep soak baselines protocol-aware (#1187/#1545).
+6. **Fix evidence hygiene:** recomputing CbC digests detects drift but does not
+   renew a claim — under the binding acceptance rule
+   (`docs/Glossary.md#binding-acceptance`) a changed accepted artifact returns
+   the claim to pending: preserve the historical record, rerun the affected
+   checks and obtain fresh acceptance where required (#777/#1230/#1188). On the
+   release pin `CLAIM-PROTOCOL-7-VERDICT-001` records `c8e3ea…` for
+   `finalization_runner.rs` while the file hashes to `6a5ee6…`; the buffer
+   claim needs a decision on C7 (#1188/#1230). Close stale issues
+   (#1275/#1276/#1462/#1513/#1419/#840/#1471/#1335), run the ignored FileIO
+   replay tests, and keep soak baselines protocol-aware (#1187/#1545).
 
 ## Non-claims and limits
 

@@ -152,9 +152,13 @@ The full analysis is in [`rca-open-issues.md`](./rca-open-issues.md); in short:
    internal REPL/Propose surface, admin Origin guard, manifests).
 2. **Align the release branches before the next Protocol 7 release.** Forward
    port the master safety/recovery fixes to `ca-release` and `ca-canary`:
-   #1372 signing record/validator recovery (#1567), #1463 (#1462), #1501
-   (#1275/#1276), #1515 (#1513), #1506/#1503 (#1573), #1487 (#1419) and the
-   anchor-proof hardening (#1079). Add a branch-fix matrix to issue triage.
+   #1372 signing record/validator recovery (#1567), #1463 (#1462), #1515
+   (#1513), #1506/#1503 (#1573) and the anchor-proof hardening (#1079).
+   Separately promote to `ca-release` the fixes already on `ca-canary`: #1501
+   (#1275/#1276) and #1487 (#1419) (both merged on `ca-canary`; absent from
+   `master`). Both CA pins also enforce `READY_AGE_LIMIT_DISPATCHES = 32`
+   (`casper/src/rust/blocks/ingest/dependency_tracker.rs:15,299`). Add a
+   branch-fix matrix to issue triage.
 3. **Do not merge PR #1307 until #1480 and #1481 are fixed** with negative
    controls; close #1471 only when that fix is merged.
 4. **Make protocol semantics typed.** Derive seal/guard semantics from the
@@ -175,10 +179,17 @@ The full analysis is in [`rca-open-issues.md`](./rca-open-issues.md); in short:
    beyond the bootstrap (#1410, #1539), add the block-leg deadline (#1568),
    finish the #1335 traversal fix (PR #1474), and add negative controls for
    #1480/#1481 before #1307 lands.
-8. **Evidence hygiene.** Re-hash CbC claims (#777, #1230, #1188), run the
-   ignored FileIO replay tests and fix the P2/P3 candidates recorded in the
-   per-cluster reports, keep soak baselines protocol-aware (#1187, #1545), and
-   close the stale-fixed issues listed above.
+8. **Evidence hygiene.** Recomputing CbC digests detects drift; under the
+   binding acceptance rule (`docs/Glossary.md#binding-acceptance`) a changed
+   accepted artifact returns the claim to pending, so preserve the historical
+   record, rerun the affected checks and obtain fresh acceptance where
+   required (#777, #1230, #1188). On the release pin
+   `CLAIM-PROTOCOL-7-VERDICT-001` records `c8e3ea…` for `finalization_runner.rs`
+   while the file hashes to `6a5ee6…`; the buffer claim also needs a decision
+   on C7 (#1188, #1230). Run the ignored FileIO replay tests and fix the P2/P3
+   candidates recorded in the per-cluster reports, keep soak baselines
+   protocol-aware (#1187, #1545), and close the stale-fixed issues listed
+   above.
 
 ## Existing open issues rated P0/P1 (already tracked; not re-filed)
 

@@ -389,8 +389,11 @@ same DAG.
   `core.count(&block.sender, block.seq_num, attestation)` and
   `core.observe_attestation(...)`; `core.rs:385-393` keeps only the highest
   `seq_num` per sender and ignores equal `seq_num`. There is no removal path except
-  process start (`rebuild_tally`, `engine.rs:554-583`, which scans canonical DAG blocks
-  above the LFB only).
+  process start (`rebuild_tally`, `engine.rs:554-583`, which scans heights above
+  the last finalized block with `valid_only = false` and counts the available v6
+  attestations; there is no canonical-chain filter). On restart the tally is
+  rebuilt from whatever is stored: an input that was never stored does not
+  return, while a block retained on a side branch is counted again.
 - `casper/src/rust/v6/core.rs:395-425` (`attested_position`) computes the >2/3
   position from `self.tally`; `v6/engine.rs:589-630` (`state_floor`) calls it and
   `finalization_runner.rs:745-799` commits the result through `commit_lfb` with only
@@ -539,16 +542,26 @@ shrinks the active set enough to stall finality)
 
 ## Summary
 
-`master` protects a validator from ever signing the same sequence number twice:
-`casper/src/rust/signing_record.rs` keeps a durable record of the last block
-signed per chain and the proposer holds proposals while the snapshot is behind
-that record (`#1372`, merged into `dev`/`master` as `f9068320d`; closed issue
-#1062 reported it fixed there). `ca-release` and `ca-canary` do not contain
-`SigningRecord` and do not have that guard: both proposer paths derive the next
-sequence number from the local snapshot's `max_seq_nums`. A validator restored
-from an LFS anchor that predates its own last block can therefore sign a
-sequence number it already signed, be detected as an equivocator by peers, and
-be slashed — losing its bond.
+`master` keeps a durable record of the last block signed per chain
+(`casper/src/rust/signing_record.rs`) and its proposer holds proposals while
+the snapshot is behind that record (`#1372`, merged into `dev`/`master` as
+`f9068320d`; closed issue #1062 reported it fixed there). That retained-record
+guard is what refuses any block at or below the recorded sequence before
+broadcast. `ca-release` and `ca-canary` do not contain `SigningRecord` and do
+not have that guard: both proposer paths derive the next sequence number from
+the local snapshot's `max_seq_nums`, so a validator restored from an LFS anchor
+that predates its own last block can re-sign at a sequence it already used.
+
+The retained-record guard and valid recovery onto a new line are separate
+things. When the signing record is lost, the restore test
+(`casper/tests/multi_node/restored_validator_sequence_spec.rs:810-845` on
+`master`) asserts that a recovery block carries the same sequence number as
+the block it replaces, that peers accept both blocks in either arrival order,
+keep the recovery as the validator's latest and record no equivocation, and
+that a recovery that does not hold is invalid rather than an equivocation. The
+CA branch defect is the missing stop against signing at a sequence the
+validator has already used; a conforming recovery is not itself a slashable
+equivocation.
 
 ## Mechanism (code evidence)
 
@@ -574,10 +587,16 @@ be slashed — losing its bond.
 
 - Any validator on a Protocol 7 release-train shard (LFS restore path) that
   restores from an anchor below its own latest finalized/unfinalized block and
-  whose DAG view lacks that block. The restored validator proposes a block at a
-  sequence number it previously signed; two equivocating blocks are stored for
-  the same sender/sequence (see #1538's concurrent-insert observation), peers
-  record the equivocation, and slashing removes the bond.
+  whose DAG view lacks that block. The restored validator derives a sequence
+  number it previously signed and, with no retained-record guard and no
+  recovery hold, proposes an ordinary block at that sequence; two blocks for
+  the same sender/sequence can then exist (see #1538's concurrent-insert
+  observation). On `master` the retained `SigningRecord` holds the proposer
+  until recovery and refuses any block at or below the recorded sequence. A
+  valid recovery onto a new line is accepted by peers without recording an
+  equivocation (`restored_validator_sequence_spec`); the liability the missing
+  guard creates is that a same-sequence block signed without a recovery is
+  left to peer admission rules rather than refused at the proposer.
 - This is a release-branch regression: the fix exists on `master`/`dev` but has
   not been ported to `ca-release`/`ca-canary`, and no open issue tracks the
   backport.
@@ -949,9 +968,14 @@ Derive seal-record semantics from the active protocol/phase at runtime
 construction (one protocol witness, not a post-construction atomic setter), and
 pass the same value to exploratory, query, restore and replay runtimes. Make
 `set_seal_records` private/test-only or replace it with the protocol
-constructor. Add a test that a Protocol 7 exploratory deploy and an executed
-Protocol 7 block agree on verdict, payer, cost and root for a stored sealed
-contract call. rholo's typed phase state (Law 132a; `spec/Rchain/Typed/State.lean`)
+constructor. The API runs a synthetic deploy and returns the data, the queried
+block and the cost (`node/src/rust/api/deploy_grpc_service_v1.rs:1047-1070` @
+ca-canary);
+it exposes neither the simulated post-state root nor a payer. Assert those
+public response fields at the API boundary, and compare seal behaviour
+internally using the same signer, pre-state and deploy inputs before unrelated
+block effects (`casper/src/rust/rholang/runtime.rs:1197-1240,1414-1437` @
+ca-canary). rholo's typed phase state (Law 132a; `spec/Rchain/Typed/State.lean`)
 and Law 51 (Split: semantics selected by a runtime flag rather than the active
 protocol) are the corresponding rules.
 
