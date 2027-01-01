@@ -84,7 +84,7 @@ grep -q "^algorithm: 0$" <<< "$out" || fail "ratchet mode did not print the algo
 grep -q "^library: 0$" <<< "$out" || fail "ratchet mode did not print the library count"
 
 echo 5 > "$BASELINE_FILE"
-out=$(run --ratchet) || fail "ratchet mode failed when the count is lower than the baseline"
+if out=$(run --ratchet); then fail "ratchet mode passed with a count lower than the baseline"; fi
 grep -q "The count is 3 lower than the baseline." <<< "$out" || fail "ratchet mode did not report the lower count"
 grep -qF "echo 2 > scripts/ci/crypto-boundary-baseline.txt" <<< "$out" || fail "ratchet mode did not print the command"
 [[ "$(cat "$BASELINE_FILE")" == 5 ]] || fail "ratchet mode changed the baseline file"
@@ -119,5 +119,128 @@ run --enforce --ratchet > /dev/null 2>&1 || status=$?
 
 [[ "$(< "$ROOT/scripts/ci/crypto-boundary-baseline.txt")" =~ ^(0|[1-9][0-9]*)$ ]] \
     || fail "the recorded baseline is not one integer"
+
+count_sites() { run --list | grep -c "$1" || true; }
+
+scan_case() {
+    new_repo
+    cat > "$WORK/repo/casper/src/rust/case.rs"
+}
+
+expect_sites() {
+    local name=$1 pattern=$2 expected=$3 found
+    found=$(count_sites "$pattern")
+    [[ "$found" == "$expected" ]] || fail "$name: $found sites for $pattern, expected $expected"
+}
+
+scan_case <<'RS'
+pub fn before() -> Blake2b256Hash { todo!() }
+#[cfg(test)]
+fn helper() -> Keccak256 { todo!() }
+pub fn after(data: Vec<u8>) -> Vec<u8> { Sha256::hash(data) }
+RS
+expect_sites "code after a test function" Blake2b256Hash 1
+expect_sites "code after a test function" Sha256 1
+expect_sites "code after a test function" Keccak256 0
+
+scan_case <<'RS'
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn inner() -> Keccak256 { todo!() }
+    mod deeper { fn f() -> Keccak256 { if true { todo!() } else { todo!() } } }
+}
+pub fn after(data: Vec<u8>) -> Vec<u8> { Sha256::hash(data) }
+#[cfg(test)]
+mod more_tests;
+pub fn last() -> Sha384 { todo!() }
+RS
+expect_sites "code after a test module" Sha256 1
+expect_sites "code after a test module" Sha384 1
+expect_sites "code after a test module" Keccak256 0
+
+scan_case <<'RS'
+#[cfg(test)]
+mod tests {
+    const OPEN: &str = "{ {{ \" {";
+    const RAW: &str = r#"{ " { "# ;
+    const BYTES: &[u8] = br##"{ "# { "##;
+    const CHARS: [char; 4] = ['{', '\'', '"', '\u{7b}'];
+    const MANY: &str = "first line {
+        second line { \
+        third line {";
+    fn lifetime<'a>(x: &'a str) -> &'a str { 'outer: loop { break 'outer; } x }
+    // a brace in a line comment {
+    /* a brace in a block comment { /* nested { */ { */
+    fn inner() -> Keccak256 { todo!() }
+}
+pub fn after(data: Vec<u8>) -> Vec<u8> { Sha256::hash(data) }
+RS
+expect_sites "a brace in a string, a character or a comment" Sha256 1
+expect_sites "a brace in a string, a character or a comment" Keccak256 0
+
+scan_case <<'RS'
+pub struct State {
+    pub root: Blake2b256Hash,
+    #[cfg(test)]
+    pub hook: Option<Keccak256>,
+    pub next: Sha256,
+}
+impl State {
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub fn peek(&self) -> Keccak256 { todo!() }
+    pub fn read(&self) -> Sha384 {
+        #[cfg(test)]
+        let _probe: Keccak256 = todo!();
+        #[cfg(test)]
+        {
+            let _second: Keccak256 = todo!();
+        }
+        match 1 {
+            #[cfg(test)]
+            0 => { let _third: Keccak256 = todo!(); }
+            _ => Sha512::new(),
+        }
+    }
+}
+#[cfg(test)] use crate::Keccak256;
+#[cfg(test)]
+impl<A, B> Probe<A, B> for State { fn f() -> Keccak256 { todo!() } }
+pub fn after() -> Sha512 { todo!() }
+RS
+expect_sites "a test field, method, statement, block, arm, use and impl" Blake2b256Hash 1
+expect_sites "a test field, method, statement, block, arm, use and impl" Sha256 1
+expect_sites "a test field, method, statement, block, arm, use and impl" Sha384 1
+expect_sites "a test field, method, statement, block, arm, use and impl" Sha512 2
+expect_sites "a test field, method, statement, block, arm, use and impl" Keccak256 0
+
+scan_case <<'RS'
+pub const TEXT: &str = "
+#[cfg(test)]
+";
+/*
+#[cfg(test)]
+*/
+pub fn after() -> Sha256 { todo!() }
+RS
+expect_sites "the attribute text in a string or a comment" Sha256 1
+
+scan_case <<'RS'
+pub fn before() -> Sha256 { todo!() }
+#[cfg(test)]
+mod tests {
+    fn inner() {
+RS
+status=0
+run > /dev/null 2>&1 || status=$?
+[[ "$status" == 2 ]] || fail "a test item without an end gave exit $status, not 2"
+
+scan_case <<'RS'
+pub const TEXT: &str = "no end
+RS
+status=0
+run > /dev/null 2>&1 || status=$?
+[[ "$status" == 2 ]] || fail "a file that ends in a string gave exit $status, not 2"
 
 echo "check-crypto-boundary: all tests passed"
