@@ -60,6 +60,7 @@ fn fixture_block() -> BlockMessage {
             applied_from_scope: vec![],
             merge_base: Bytes::new(),
             statements: Vec::new(),
+            v6: None,
         },
         justifications: vec![],
         sender: Bytes::from(vec![0xCD; 33]),

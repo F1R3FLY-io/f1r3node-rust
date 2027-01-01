@@ -62,6 +62,7 @@ pub struct GenesisInputs {
     /// (`approve_block_protocol.rs:206`); threaded here so the two
     /// sides stay in sync when either lifts cadence from `None`.
     pub consensus_fs_snapshot_cadence: Option<u64>,
+    pub protocol_version: i64,
 }
 
 impl GenesisInputs {
@@ -87,6 +88,7 @@ impl GenesisInputs {
         native_token_decimals: u32,
         fs_bundle: Vec<crate::rust::genesis::contracts::fs_genesis::BundleEntry>,
         consensus_fs_snapshot_cadence: Option<u64>,
+        protocol_version: i64,
     ) -> Self {
         Self {
             vaults,
@@ -112,6 +114,7 @@ impl GenesisInputs {
             native_token_decimals,
             fs_bundle,
             consensus_fs_snapshot_cadence,
+            protocol_version,
         }
     }
 
@@ -146,6 +149,7 @@ impl GenesisInputs {
             self.native_token_decimals,
             &self.fs_bundle,
             self.consensus_fs_snapshot_cadence,
+            self.protocol_version,
         )
         .await
     }
@@ -255,6 +259,7 @@ pub async fn validate_candidate(
     native_token_decimals: u32,
     fs_bundle: &[crate::rust::genesis::contracts::fs_genesis::BundleEntry],
     consensus_fs_snapshot_cadence: Option<u64>,
+    protocol_version: i64,
 ) -> Result<(), String> {
     // Basic checks – required sigs, absence of system deploys, bonds equality
     if candidate.required_sigs < required_sigs {
@@ -265,6 +270,12 @@ pub async fn validate_candidate(
     }
 
     let block = &candidate.block;
+    if block.header.version != protocol_version {
+        return Err(format!(
+            "Candidate protocol version mismatch: expected {}, got {}",
+            protocol_version, block.header.version
+        ));
+    }
     if !block.body.system_deploys.is_empty() {
         return Err("Candidate must not contain system deploys.".to_string());
     }
@@ -338,17 +349,21 @@ pub async fn validate_candidate(
     // their validators to approve a non-empty bundle must ship
     // the same `storage.{oracle,consensus}-static-*` entries to
     // every participant.
-    let genesis_blessed_contracts = crate::rust::genesis::genesis::Genesis::default_blessed_terms(
-        &pos_params,
-        vaults,
-        (i64::MAX as u64).into(),
-        shard_id,
-        native_token_name,
-        native_token_symbol,
-        native_token_decimals,
-        fs_bundle,
-        consensus_fs_snapshot_cadence,
-    );
+    let resource_policy = (protocol_version == crate::rust::v6::resource_policy::PROTOCOL_V7)
+        .then(crate::rust::v6::resource_policy::ShardResourcePolicy::default);
+    let genesis_blessed_contracts =
+        crate::rust::genesis::genesis::Genesis::default_blessed_terms_with_policy(
+            &pos_params,
+            vaults,
+            (i64::MAX as u64).into(),
+            shard_id,
+            native_token_name,
+            native_token_symbol,
+            native_token_decimals,
+            fs_bundle,
+            consensus_fs_snapshot_cadence,
+            resource_policy.as_ref(),
+        );
 
     let block_deploys: &Vec<ProcessedDeploy> = &block.body.deploys;
 
@@ -413,8 +428,12 @@ pub async fn validate_candidate(
         return Err("Tuplespace bonds don't match expected ones.".to_string());
     }
 
-    let committee: HashMap<Bytes, TokenAmount> = runtime_manager
-        .current_committee(&block.body.state.post_state_hash)
+    let committee: HashMap<Bytes, TokenAmount> =
+        crate::rust::genesis::genesis::Genesis::genesis_committee(
+            runtime_manager,
+            &block.body.state.post_state_hash,
+            protocol_version,
+        )
         .await
         .map_err(|e| format!("{:?}", e))?
         .into_iter()

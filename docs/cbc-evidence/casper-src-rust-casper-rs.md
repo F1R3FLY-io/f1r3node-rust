@@ -36,3 +36,41 @@
   }
 }
 ```
+
+
+## Claim CLAIM-PROTOCOL-7-ADOPTION-001
+
+```json
+{
+  "artifact": {
+    "path": "casper/src/rust/casper.rs",
+    "commit": "17e05477b",
+    "id": "casper-src-rust-casper-rs"
+  },
+  "claim": "CLAIM-PROTOCOL-7-ADOPTION-001 (docs/claims/protocol-7-adoption.md): normal startup adopts the approved version and sets the protocol 7 policy limits. It reads the resource policy at the post-state of the last finalized block, which the history GC retains.",
+  "adapter": "embedded",
+  "status": "pending",
+  "evidence": {
+    "kind": "regression-tests",
+    "ref": "docs/work-logs/task-1406-restart-after-history-gc-2026-12-21.md",
+    "counterexample": null,
+    "detail": "Binding tier only for the new source of the policy. One protocol 7 regression test in v6_order_then_execute.rs starts a node from its stored approved block after the history GC swept that state. The mutant that reads the policy at the approved state fails it with MissingNode. The formal models do not include the state that supplies the policy. The earlier evidence in docs/cbc-evidence/protocol-7-pr-1118.md binds the earlier source and claim text."
+  },
+  "waiver": null,
+  "verified_at": null,
+  "claim_id": "CLAIM-PROTOCOL-7-ADOPTION-001",
+  "schema": "cbc-claim/v1",
+  "verification_id": "e55a2ee1-54cc-48be-9ce6-3d7145a4eb63",
+  "inputs": {
+    "artifact": "casper/src/rust/casper.rs",
+    "source_sha256": "42bafb912fb655f3115a6dd75922b2067628d2e6271e991f6dde5569630d8411",
+    "claim": {
+      "path": "docs/claims/protocol-7-adoption.md",
+      "sha256": "3dda6b47f5868fb4d79c040c9ef834b29767825bd476ab672d57cdb342e78b32"
+    }
+  },
+  "evidence_files": {
+    "docs/work-logs/task-1406-restart-after-history-gc-2026-12-21.md": "c0ffe7c2a74180660981b5d2eef2c9c95aff934159ef0fd0e1995425928bec3c"
+  }
+}
+```

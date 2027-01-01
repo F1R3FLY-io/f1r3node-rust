@@ -109,6 +109,7 @@ async fn checkpoint_block_with(
         applied_from_scope: checkpoint.applied_from_scope,
         merge_base: checkpoint.merge_base.unwrap_or_default(),
         statements: Vec::new(),
+        v6: None,
     };
     tamper(&mut body);
     let header = Header {

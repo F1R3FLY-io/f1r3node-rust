@@ -170,6 +170,14 @@ async fn finalized_chain(
     top: i64,
     enable_history_pruning: bool,
 ) -> (EngineCell, KeyValueBlockStore, Vec<BlockMessage>) {
+    finalized_chain_at(1, top, enable_history_pruning).await
+}
+
+async fn finalized_chain_at(
+    version: i64,
+    top: i64,
+    enable_history_pruning: bool,
+) -> (EngineCell, KeyValueBlockStore, Vec<BlockMessage>) {
     let fixture = TestFixture::new().await;
     let mut dag = fixture.block_dag_storage.get_representation().unwrap();
     let state = fixture.genesis.body.state.post_state_hash.clone();
@@ -181,7 +189,7 @@ async fn finalized_chain(
             Some(state.clone()),
             Some(state.clone()),
             None,
-            Some(1),
+            Some(version),
             None,
             Some(vec![chain.last().unwrap().block_hash.clone()]),
             Some(vec![]),
@@ -277,6 +285,15 @@ async fn api_over_a_capped_chain(
     deploy_phlo_limit: i64,
     parentless: bool,
 ) -> CappedChain {
+    api_over_a_capped_chain_at(1, max_phlo_limit, deploy_phlo_limit, parentless).await
+}
+
+async fn api_over_a_capped_chain_at(
+    version: i64,
+    max_phlo_limit: i64,
+    deploy_phlo_limit: i64,
+    parentless: bool,
+) -> CappedChain {
     let fixture = TestFixture::new().await;
     let mut dag = fixture.block_dag_storage.get_representation().unwrap();
     let genesis = fixture.genesis.clone();
@@ -292,7 +309,7 @@ async fn api_over_a_capped_chain(
         Some(state.clone()),
         Some(state),
         None,
-        Some(1),
+        Some(version),
         None,
         Some(parents),
         Some(vec![]),
@@ -382,6 +399,33 @@ async fn a_block_above_the_phlo_cap_is_refused_without_replay() {
     assert!(matches!(
         prewarm,
         Err(BlockReportError::ExcessivePhloLimit { .. })
+    ));
+    assert_eq!(chain.replays.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_protocol_7_block_is_refused_without_replay() {
+    use casper::rust::v6::resource_policy::PROTOCOL_V7;
+    let chain = api_over_a_capped_chain_at(PROTOCOL_V7, 1_000, 1_000, false).await;
+
+    let report = chain
+        .api
+        .block_report(chain.child.block_hash.clone(), false)
+        .await;
+    assert!(matches!(
+        report,
+        Err(BlockReportError::UnavailableForProtocol {
+            version: PROTOCOL_V7,
+            ..
+        })
+    ));
+    let prewarm = chain
+        .api
+        .prewarm_block_report(chain.child.block_hash.clone())
+        .await;
+    assert!(matches!(
+        prewarm,
+        Err(BlockReportError::UnavailableForProtocol { .. })
     ));
     assert_eq!(chain.replays.load(Ordering::SeqCst), 0);
 }
@@ -514,6 +558,7 @@ async fn report_recovery_fills_missing_cache_entries_across_pages() {
             assert_eq!(chain[height as usize].block_hash, hash);
             assert!(recovered.insert(hash, height).is_none());
         },
+        |_, _| panic!("every block is reportable"),
     )
     .await
     .unwrap();
@@ -527,10 +572,73 @@ async fn report_recovery_fills_missing_cache_entries_across_pages() {
         &dag,
         |hash| !recovered.contains_key(hash),
         |_, _, _| panic!("report was already recovered"),
+        |_, _| panic!("every block is reportable"),
     )
     .await
     .unwrap();
     assert_eq!(replays.load(Ordering::SeqCst), 32);
+}
+
+#[tokio::test]
+async fn report_recovery_marks_protocol_7_blocks_unavailable_without_replay() {
+    use block_storage::rust::dag::block_dag_key_value_storage::{
+        BlockDagKeyValueStorage, InsertMode,
+    };
+    use casper::rust::v6::resource_policy::PROTOCOL_V7;
+    use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
+
+    let (engine_cell, block_store, chain) = finalized_chain_at(PROTOCOL_V7, 3, false).await;
+    let replays = Arc::new(AtomicUsize::new(0));
+    let api = BlockReportAPI::new(
+        Arc::new(CountingReportingCasper {
+            replays: replays.clone(),
+            genesis_replays: Arc::new(AtomicUsize::new(0)),
+        }),
+        report_store(),
+        engine_cell,
+        block_store,
+        CliqueOracleImpl,
+        false,
+    );
+    let storage = BlockDagKeyValueStorage::new(&mut InMemoryStoreManager::new())
+        .await
+        .unwrap();
+    storage.insert(&chain[0], InsertMode::Approved).unwrap();
+    for block in &chain[1..] {
+        storage.insert(block, InsertMode::Normal).unwrap();
+    }
+    storage
+        .record_directly_finalized(chain[3].block_hash.clone(), 1.0, |_| async { Ok(()) })
+        .await
+        .unwrap();
+    let dag = storage
+        .get_representation_after_finalization()
+        .await
+        .unwrap();
+
+    let mut unavailable = std::collections::HashMap::new();
+    api.recover_finalized_reports(
+        &dag,
+        |_| true,
+        |_, _, _| panic!("a protocol 7 block has no replay report"),
+        |hash, height| assert!(unavailable.insert(hash, height).is_none()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unavailable.len(), 3);
+    for block in &chain[1..] {
+        assert!(unavailable.contains_key(&block.block_hash));
+    }
+
+    api.recover_finalized_reports(
+        &dag,
+        |hash| !unavailable.contains_key(hash),
+        |_, _, _| panic!("a protocol 7 block has no replay report"),
+        |_, _| panic!("an unavailable block is not tried again"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(replays.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]
@@ -564,9 +672,14 @@ async fn live_prewarm_can_complete_before_the_recovery_scan_finishes() {
     let recovery_started = Notify::new();
     let recovery_finished = AtomicBool::new(false);
     let recovery = async {
-        api.recover_finalized_reports(&dag, |_| true, |_, _, _| recovery_started.notify_one())
-            .await
-            .unwrap();
+        api.recover_finalized_reports(
+            &dag,
+            |_| true,
+            |_, _, _| recovery_started.notify_one(),
+            |_, _| panic!("every block is reportable"),
+        )
+        .await
+        .unwrap();
         recovery_finished.store(true, Ordering::SeqCst);
     };
     let live = async {

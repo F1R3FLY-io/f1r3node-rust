@@ -296,6 +296,7 @@ pub async fn equivocate_block(
         applied_from_scope,
         merge_base: merge_base.unwrap_or_default(),
         statements: Vec::new(),
+        v6: None,
     };
     let header = Header {
         parents_hash_list: parents.iter().map(|p| p.block_hash.clone()).collect(),
@@ -436,6 +437,7 @@ pub async fn propose_with_explicit_justifications(
         applied_from_scope,
         merge_base: merge_base.unwrap_or_default(),
         statements: Vec::new(),
+        v6: None,
     };
     let header = Header {
         parents_hash_list: parents.iter().map(|p| p.block_hash.clone()).collect(),
@@ -582,6 +584,7 @@ pub async fn propose_with_block_mutation(
         applied_from_scope,
         merge_base: merge_base.unwrap_or_default(),
         statements: Vec::new(),
+        v6: None,
     };
     let header = Header {
         parents_hash_list: parents.iter().map(|p| p.block_hash.clone()).collect(),
@@ -710,6 +713,7 @@ pub async fn propose_neglecting_block(
         applied_from_scope,
         merge_base: merge_base.unwrap_or_default(),
         statements: Vec::new(),
+        v6: None,
     };
     let header = Header {
         parents_hash_list: parents.iter().map(|p| p.block_hash.clone()).collect(),

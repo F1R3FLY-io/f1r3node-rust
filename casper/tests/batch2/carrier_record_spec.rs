@@ -297,6 +297,7 @@ async fn fresh_carry_must_not_excuse_a_dropped_record() {
         applied_from_scope: checkpoint.applied_from_scope,
         merge_base: checkpoint.merge_base.unwrap_or_default(),
         statements: Vec::new(),
+        v6: None,
     };
     let header = Header {
         parents_hash_list: snapshot

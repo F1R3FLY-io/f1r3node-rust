@@ -265,6 +265,21 @@ impl Default for ReplayLock {
     fn default() -> Self { Self::new() }
 }
 
+#[derive(Clone, Default)]
+pub struct SystemGate {
+    pub funding: Option<Arc<rholang::rust::interpreter::accounting::membrane::MembraneMeter>>,
+    pub close_phlo: Arc<parking_lot::Mutex<Option<u64>>>,
+}
+
+impl SystemGate {
+    fn apply(&self, runtime_ops: &mut RuntimeOps) {
+        runtime_ops.runtime.set_seal_records(true);
+        runtime_ops.runtime.set_funding(self.funding.clone());
+        runtime_ops.close_phlo = Some(self.close_phlo.clone());
+        runtime_ops.trace_close_failure = true;
+    }
+}
+
 #[derive(Clone)]
 pub struct RuntimeManager {
     pub space: RSpace<Par, BindPattern, ListParWithRandom, TaggedContinuation>,
@@ -826,9 +841,32 @@ impl RuntimeManager {
         block_data: BlockData,
         invalid_blocks: Option<HashMap<BlockHash, Validator>>,
     ) -> Result<(StateHash, Vec<ProcessedDeploy>, Vec<ProcessedSystemDeploy>), CasperError> {
+        self.compute_state_gated(
+            start_hash,
+            terms,
+            system_deploys,
+            block_data,
+            invalid_blocks,
+            None,
+        )
+        .await
+    }
+
+    pub async fn compute_state_gated(
+        &self,
+        start_hash: &StateHash,
+        terms: Vec<Signed<DeployData>>,
+        system_deploys: Vec<super::system_deploy_enum::SystemDeployEnum>,
+        block_data: BlockData,
+        invalid_blocks: Option<HashMap<BlockHash, Validator>>,
+        gate: Option<SystemGate>,
+    ) -> Result<(StateHash, Vec<ProcessedDeploy>, Vec<ProcessedSystemDeploy>), CasperError> {
         let invalid_blocks = invalid_blocks.unwrap_or_default();
         let runtime = self.spawn_runtime(start_hash).await?;
         let mut runtime_ops = RuntimeOps::new(runtime);
+        if let Some(gate) = &gate {
+            gate.apply(&mut runtime_ops);
+        }
 
         // Block data used for mergeable key
         let sender = block_data.sender.clone();
@@ -1098,6 +1136,31 @@ impl RuntimeManager {
             invalid_blocks,
             is_genesis,
             None,
+            None,
+        )
+        .await
+        .map(|(state_hash, _)| state_hash)
+    }
+
+    pub async fn replay_compute_state_gated(
+        &self,
+        start_hash: &StateHash,
+        terms: Vec<ProcessedDeploy>,
+        system_deploys: Vec<ProcessedSystemDeploy>,
+        block_data: &BlockData,
+        invalid_blocks: Option<HashMap<BlockHash, Validator>>,
+        is_genesis: bool,
+        gate: Option<SystemGate>,
+    ) -> Result<StateHash, CasperError> {
+        self.replay_compute_state_inner(
+            start_hash,
+            terms,
+            system_deploys,
+            block_data,
+            invalid_blocks,
+            is_genesis,
+            gate,
+            None,
         )
         .await
         .map(|(state_hash, _)| state_hash)
@@ -1121,6 +1184,7 @@ impl RuntimeManager {
             block_data,
             invalid_blocks,
             is_genesis,
+            None,
             Some(buffer),
         )
         .await
@@ -1135,6 +1199,7 @@ impl RuntimeManager {
         block_data: &BlockData,
         invalid_blocks: Option<HashMap<BlockHash, Validator>>,
         is_genesis: bool,
+        gate: Option<SystemGate>,
         report_capture: Option<&ReportCaptureBuffer>,
     ) -> Result<(StateHash, Option<CapturedReport>), CasperError> {
         let sender = block_data.sender.clone();
@@ -1148,7 +1213,7 @@ impl RuntimeManager {
             seq_num as i64,
             replay_payload_hash,
         );
-        if let Some(ref cache) = self.replay_cache {
+        if let (Some(ref cache), None) = (&self.replay_cache, &gate) {
             if let Some(entry) = cache.get(&replay_cache_key) {
                 // A replay that returns Ok must leave the mergeable entry for its
                 // post-state persisted — `ensure_mergeable_entry` exists precisely
@@ -1213,6 +1278,9 @@ impl RuntimeManager {
             let replay_runtime = self.spawn_replay_runtime(start_hash, is_genesis).await?;
             ReplayRuntimeOps::new(RuntimeOps::new(replay_runtime))
         };
+        if let Some(gate) = &gate {
+            gate.apply(&mut replay_runtime_ops.runtime_ops);
+        }
 
         let execute_start = std::time::Instant::now();
         let replay_result = replay_runtime_ops
@@ -1647,7 +1715,7 @@ impl RuntimeManager {
         let is_genesis = block.header.parents_hash_list.is_empty();
         let computed_post_state = self
             .replay_compute_state(
-                &block.body.state.pre_state_hash,
+                &crate::rust::util::proto_util::pre_state_hash(block),
                 block.body.deploys.clone(),
                 block.body.system_deploys.clone(),
                 &block_data,

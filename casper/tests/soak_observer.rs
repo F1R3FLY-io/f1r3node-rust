@@ -45,7 +45,7 @@ use shared::rust::dag::observation_work::{
 };
 use shared::rust::store::key_value_store::KeyValueStore;
 
-const STORES: [&str; 24] = [
+const STORES: [&str; 27] = [
     "block-metadata",
     "latest-messages",
     "dag-equivocations-v1",
@@ -62,6 +62,9 @@ const STORES: [&str; 24] = [
     "recovery-intents-v1",
     "recovery-lies-v1",
     "genesis-hash",
+    "finalization-commit-marker",
+    "lfb-pointer",
+    "v6-executor-state",
     "blocks",
     "blocks-approved",
     "dag-membership-v1",

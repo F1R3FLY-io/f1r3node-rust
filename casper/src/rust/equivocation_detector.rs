@@ -417,6 +417,7 @@ mod tests {
                 applied_from_scope: Vec::new(),
                 merge_base: Bytes::new(),
                 statements: Vec::new(),
+                v6: None,
             },
             justifications,
             sender: sender.clone(),

@@ -1131,6 +1131,17 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             Ok(())
         }
 
+        let version_check = crate::rust::v6::resource_policy::check_protocol_version(
+            approved_block.candidate.block.header.version,
+        );
+        if let Err(e) = &version_check {
+            tracing::error!(
+                "Approved block has an unsupported protocol version; refusing it before \
+                state restore: {}",
+                e
+            );
+            return Ok(());
+        }
         if !self.learn_genesis(&approved_block).await? {
             return Ok(());
         }
@@ -2002,7 +2013,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         } else {
             // Multi-parent: use the block's recorded pre-state
             // This works because we're replaying in topological order
-            block.body.state.pre_state_hash.clone()
+            proto_util::pre_state_hash(block)
         };
 
         let deploys = proto_util::deploys(block);

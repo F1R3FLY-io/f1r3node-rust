@@ -40,6 +40,9 @@ for metric in \
     deploy_store_read_all_decoded \
     deploy_lifecycle_release_failures \
     deploy_lifecycle_settle_row_failures \
+    v7_envelope_time \
+    accounting_seal_attribution_time \
+    accounting_seal_attribution_spans \
     proposer_create_time \
     proposer_effect_time \
     deploy_lifecycle_settle_time \

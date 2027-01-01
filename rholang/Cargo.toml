@@ -16,6 +16,14 @@ path = "src/bin/bench_par_reducer.rs"
 name = "bench_par_propose"
 path = "src/bin/bench_par_propose.rs"
 
+[[bin]]
+name = "bench_par_scaling"
+path = "src/bin/bench_par_scaling.rs"
+
+[[bin]]
+name = "scaling_report"
+path = "src/bin/scaling_report.rs"
+
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
@@ -89,6 +97,7 @@ proptest = { workspace = true }
 rand = { workspace = true }
 
 [features]
+scaling-probes = ["shared/scaling-probes"]
 chromadb = [
 	"dep:chroma",
 	"dep:candle-core",

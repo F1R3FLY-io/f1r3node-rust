@@ -42,6 +42,7 @@ fn create_mock_block_store() -> KeyValueBlockStore {
             applied_from_scope: vec![],
             merge_base: Bytes::new(),
             statements: Vec::new(),
+            v6: None,
         },
         justifications: vec![],
         sender: Bytes::from("alice"),
@@ -76,6 +77,7 @@ fn create_mock_block_store() -> KeyValueBlockStore {
             applied_from_scope: vec![],
             merge_base: Bytes::new(),
             statements: Vec::new(),
+            v6: None,
         },
         justifications: vec![],
         sender: Bytes::from("bob"),
@@ -110,6 +112,7 @@ fn create_mock_block_store() -> KeyValueBlockStore {
             applied_from_scope: vec![],
             merge_base: Bytes::new(),
             statements: Vec::new(),
+            v6: None,
         },
         justifications: vec![Justification {
             validator: Bytes::from("validator1"),

@@ -269,6 +269,7 @@ pub fn merge_blocks(
         &HashMap::new(),
         &name_seeds,
         &[],
+        casper::rust::merging::conflict_set_merger::RejectionSearch::EXHAUSTIVE,
     )
     .expect("merge");
     let rejected: HashSet<Bytes> = records.iter().map(|r| r.sig.clone()).collect();

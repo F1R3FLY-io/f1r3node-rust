@@ -40,9 +40,8 @@ static GLOBAL: CountingAllocator = CountingAllocator;
 /// The allocator counter is process-wide, so measurements must not overlap.
 static MEASURING: Mutex<()> = Mutex::new(());
 
-const DAG_STORES: [&str; 23] = [
+const DAG_STORES: [&str; 25] = [
     "block-metadata",
-    "equivocation-tracker",
     "latest-messages",
     "dag-equivocations-v1",
     "floor-index",
@@ -57,6 +56,9 @@ const DAG_STORES: [&str; 23] = [
     "recoveries-v1",
     "recovery-intents-v1",
     "recovery-lies-v1",
+    "v6-executor-state",
+    "finalization-commit-marker",
+    "lfb-pointer",
     "genesis-hash",
     "dag-membership-v1",
     "dag-height-v1",

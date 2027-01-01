@@ -1,51 +1,49 @@
 # CbC Evidence: casper/src/rust/finality/floor.rs
 
-The named maintainer accepted CLAIM-CASPER-NODE-OBSERVATION-004 at revision `3ab092cc5` on 2026-09-30 (PR #447, comment 5918385665). This record is discharged for the Batch D bytes of the file.
+- **Status:** pending
+- **Adapter:** tlc-rocq-rust-binding
+- **Commit:** 827c848418824b6e28b94d83befb299a48eb7e7b
+- **Verified:** 2026-12-03T15:56:01Z
+
+Claim:
+
+> The current floor and observer bindings pass. Maintainer review of the changes since the accepted Batch D source remains pending.
 
 ```json
 {
   "artifact": {
     "path": "casper/src/rust/finality/floor.rs",
-    "id": "casper-src-rust-finality-floor-rs",
-    "commit": "3ab092cc58fb30f4da39e6c8b28b8d25206c661b",
+    "commit": "827c848418824b6e28b94d83befb299a48eb7e7b",
     "commit_is_base": true,
-    "working_tree": false,
-    "sha256": "7117333be2da372587e4f8327f8085281e5ea9bf4dbab16180e83e1139280f64",
-    "sha256_at_registration": "979f061eafa1dd9c8ad14d826da421af16f6cb89aa4a56b286fec579d63aa628"
+    "working_tree": true
   },
-  "claim": "docs/claims/casper-node-fork-choice-observation.md",
-  "claim_ids": [
-    "CLAIM-CASPER-NODE-OBSERVATION-004"
-  ],
-  "claim_digests": {
-    "docs/claims/casper-node-fork-choice-observation.md": "24619b06b7c3c4b3849227cea5126c237a9f45e97c628205003866ee6c3c1940"
-  },
-  "previous_record": {
-    "path": "docs/cbc-evidence/casper-src-rust-finality-floor-rs.md",
-    "sha256": "b2175a08475c730c418c28534b97288e49ffca4e4fbdb5a4c2094472e6947a4a",
-    "commit": "28606f1103343a6d4e1e425a7d9a96c93459c57a"
-  },
-  "status": "discharged",
-  "scope": "batch-d-acceptance-01",
+  "claim": "The current floor and observer bindings pass. Maintainer review of the changes since the accepted Batch D source remains pending.",
+  "adapter": "tlc-rocq-rust-binding",
+  "status": "pending",
   "evidence": {
-    "kind": "tiered-evidence-accepted",
-    "ref": "docs/cbc-evidence/runs/casper-node-fork-choice-batch-d-3ab092cc5-01/report.json",
-    "sha256": "6eb70a7bd3a4833555780e3ebd87104964a45a0c8f518af55869fde4da323297"
+    "kind": "verification-report",
+    "ref": "docs/cbc-evidence/protocol-7-pr-1118.md"
   },
   "tiers": {
     "refutation": "recorded",
     "construction": "pending",
     "binding": "recorded"
   },
-  "soak": "pending",
-  "waiver": null,
-  "verified_at": "2026-09-30T19:50:26+00:00",
-  "acceptance": {
-    "claim_id": "CLAIM-CASPER-NODE-OBSERVATION-004",
-    "accepted_by": "jltatbeach",
-    "record": "https://github.com/F1R3FLY-io/f1r3node-rust/pull/447#issuecomment-5918385665",
-    "revision": "3ab092cc58fb30f4da39e6c8b28b8d25206c661b",
-    "reviewed_at": "2026-09-30T19:41:35Z"
+  "verified_at": "2026-12-03T15:56:01Z",
+  "claim_ids": [
+    "CLAIM-CASPER-NODE-OBSERVATION-004"
+  ],
+  "verification_id": "ca29c5a0-5a4c-48b7-b22b-5c96c4960914",
+  "inputs": {
+    "artifact": "casper/src/rust/finality/floor.rs",
+    "source_sha256": "c5d0f770903707d4f6ebbf86f4992252a6c52ae3d899a816d5bf908b2119b932",
+    "claim": {
+      "path": "docs/claims/casper-node-fork-choice-observation.md",
+      "sha256": "c007214aad05afbcd100c0e37fd18b166463147b5fa2e1e797743ab814b15a49"
+    }
+  },
+  "evidence_files": {
+    "docs/cbc-evidence/protocol-7-pr-1118.md": "7ebddb6e79af66bd6e0ddcbc680d32fa43f5cf5ba241f5c6bc8ecc5bec709788"
   }
 }
 ```

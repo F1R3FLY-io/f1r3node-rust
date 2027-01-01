@@ -167,6 +167,7 @@ pub fn block(
             applied_from_scope: vec![],
             merge_base: Bytes::new(),
             statements: Vec::new(),
+            v6: None,
         },
         justifications,
         sender,

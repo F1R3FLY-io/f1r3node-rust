@@ -26,7 +26,7 @@ use crate::rust::key_value_block_store::{BlockDecodeLimits, KeyValueBlockStore};
 
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 4;
 pub const SNAPSHOT_SCOPE: &str = "batch-b1-bounded-detached-capture";
-pub const EXCLUDED_STORES: [&str; 11] = [
+pub const EXCLUDED_STORES: [&str; 13] = [
     "blocks-approved",
     "deploy-lifecycle-events",
     "deploy-lifecycle-terminal",
@@ -38,6 +38,8 @@ pub const EXCLUDED_STORES: [&str; 11] = [
     "recoveries-v1",
     "recovery-intents-v1",
     "recovery-lies-v1",
+    "finalization-commit-marker",
+    "lfb-pointer",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1110,6 +1112,9 @@ mod tests {
             "recovery-intents-v1",
             "recovery-lies-v1",
             "genesis-hash",
+            "finalization-commit-marker",
+            "lfb-pointer",
+            "v6-executor-state",
             "blocks",
             "blocks-approved",
             "dag-membership-v1",

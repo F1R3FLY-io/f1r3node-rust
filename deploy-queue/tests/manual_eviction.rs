@@ -47,6 +47,8 @@ fn deploy(seed: u8) -> Signed<DeployData> {
             shard_id: "root".into(),
             expiration_timestamp: None,
             parameters: Vec::new(),
+            cosignatures: Vec::new(),
+            required_cosigners: Vec::new(),
         },
         Box::new(Secp256k1),
         PrivateKey::from_bytes(&[seed; 32]),
