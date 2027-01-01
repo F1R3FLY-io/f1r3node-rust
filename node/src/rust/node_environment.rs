@@ -188,7 +188,9 @@ mod suite_settings_tests {
     #[test]
     fn protocol_8_without_a_suite_is_refused() {
         let conf = conf("casper.genesis-block-data.protocol-version = 8");
-        let message = apply_suite_settings(&conf).expect_err("refused").to_string();
+        let message = apply_suite_settings(&conf)
+            .expect_err("refused")
+            .to_string();
         assert_eq!(
             message,
             "casper.genesis-block-data: protocol-version 8 needs a suite"
@@ -198,7 +200,9 @@ mod suite_settings_tests {
     #[test]
     fn a_suite_on_another_protocol_version_is_refused() {
         let conf = conf("casper.genesis-block-data.suite = \"pq-1\"");
-        let message = apply_suite_settings(&conf).expect_err("refused").to_string();
+        let message = apply_suite_settings(&conf)
+            .expect_err("refused")
+            .to_string();
         assert_eq!(
             message,
             "casper.genesis-block-data: suite pq-1 needs protocol-version 8, not 1"
@@ -211,7 +215,9 @@ mod suite_settings_tests {
             "casper.genesis-block-data.protocol-version = 8\n\
              casper.genesis-block-data.suite = \"pq-9\"",
         );
-        let message = apply_suite_settings(&conf).expect_err("refused").to_string();
+        let message = apply_suite_settings(&conf)
+            .expect_err("refused")
+            .to_string();
         assert!(message.contains("unknown suite pq-9"), "{message}");
     }
 }

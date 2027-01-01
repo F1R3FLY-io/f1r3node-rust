@@ -181,10 +181,12 @@ impl ApproveBlockProtocolFactory {
             consensus_fs_snapshot_cadence: None,
         };
 
-        let policy = crate::rust::v6::resource_policy::uses_resource_policy(protocol_version)
-            .then(|| crate::rust::v6::resource_policy::ShardResourcePolicy {
-                suite,
-                ..Default::default()
+        let policy =
+            crate::rust::v6::resource_policy::uses_resource_policy(protocol_version).then(|| {
+                crate::rust::v6::resource_policy::ShardResourcePolicy {
+                    suite,
+                    ..Default::default()
+                }
             });
         let genesis_block =
             Genesis::create_genesis_block_with_policy(runtime_manager, &genesis, policy.as_ref())

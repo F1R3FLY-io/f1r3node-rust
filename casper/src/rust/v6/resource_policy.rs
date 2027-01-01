@@ -34,9 +34,7 @@ pub fn configured_suite(
     name: Option<&str>,
 ) -> Result<Option<SuiteId>, String> {
     match (is_suite_aware(protocol_version), name) {
-        (true, None) => Err(format!(
-            "protocol-version {protocol_version} needs a suite"
-        )),
+        (true, None) => Err(format!("protocol-version {protocol_version} needs a suite")),
         (false, Some(name)) => Err(format!(
             "suite {name} needs protocol-version {PROTOCOL_V8}, not {protocol_version}"
         )),
@@ -385,8 +383,7 @@ mod tests {
 
     #[test]
     fn the_suite_is_read_from_configuration_by_name() {
-        let policy: ShardResourcePolicy =
-            serde_json::from_str(r#"{"suite": "cnsa2-1"}"#).unwrap();
+        let policy: ShardResourcePolicy = serde_json::from_str(r#"{"suite": "cnsa2-1"}"#).unwrap();
         assert_eq!(policy.suite, Some(SuiteId::Cnsa2V1));
         let policy: ShardResourcePolicy = serde_json::from_str("{}").unwrap();
         assert_eq!(policy.suite, None);
@@ -427,10 +424,19 @@ mod tests {
     #[test]
     fn a_suite_with_another_digest_cannot_start_after_the_default_digest_is_in_use() {
         assert_eq!(activate_suite(None, BackendId::AwsLc), Ok(()));
-        assert_eq!(activate_suite(Some(SuiteId::Classical1), BackendId::AwsLc), Ok(()));
-        assert_eq!(activate_suite(Some(SuiteId::Pq1), BackendId::RustCrypto), Ok(()));
+        assert_eq!(
+            activate_suite(Some(SuiteId::Classical1), BackendId::AwsLc),
+            Ok(())
+        );
+        assert_eq!(
+            activate_suite(Some(SuiteId::Pq1), BackendId::RustCrypto),
+            Ok(())
+        );
         let error = activate_suite(Some(SuiteId::Cnsa2V1), BackendId::AwsLc).unwrap_err();
-        assert!(error.starts_with("suite cnsa2-1 cannot start in this process"), "{error}");
+        assert!(
+            error.starts_with("suite cnsa2-1 cannot start in this process"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -126,8 +126,9 @@ async fn the_suite_and_the_protocol_version_must_agree() {
 
     let no_policy =
         Genesis::create_genesis_block_with_policy(&rm, &parameters(PROTOCOL_V8), None).await;
-    assert!(error(no_policy.map(|_| ()))
-        .contains("a protocol 8 genesis needs a shard resource policy"));
+    assert!(
+        error(no_policy.map(|_| ())).contains("a protocol 8 genesis needs a shard resource policy")
+    );
 
     let suite_on_7 = Genesis::create_genesis_block_with_policy(
         &rm,

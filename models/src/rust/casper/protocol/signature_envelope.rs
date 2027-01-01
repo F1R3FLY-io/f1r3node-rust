@@ -95,7 +95,10 @@ impl SignatureEnvelope {
                         bytes: signature.sig.to_vec(),
                     })
                     .ok_or_else(|| {
-                        format!("signature {position} names an unknown scheme {}", signature.scheme)
+                        format!(
+                            "signature {position} names an unknown scheme {}",
+                            signature.scheme
+                        )
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -122,7 +125,14 @@ mod tests {
         SuiteId::Hybrid1,
     ];
 
-    fn signed(suite: SuiteId, message: &[u8]) -> (SuiteCrypto, Vec<crypto::rust::public_key::PublicKey>, SignatureEnvelope) {
+    fn signed(
+        suite: SuiteId,
+        message: &[u8],
+    ) -> (
+        SuiteCrypto,
+        Vec<crypto::rust::public_key::PublicKey>,
+        SignatureEnvelope,
+    ) {
         let crypto = SuiteCrypto::new(suite, BackendId::AwsLc).expect("the suite is available");
         let keys = crypto.generate().expect("keys are generated");
         let domain = Domain::new("test-shard", SignedMessageKind::Block);
@@ -141,7 +151,10 @@ mod tests {
             let wire = envelope.to_wire();
             assert_eq!(wire.sig_algorithm, suite.name());
             assert!(wire.sig.is_empty());
-            assert_eq!(wire.signatures.len(), registry::suite(suite).signatures.len());
+            assert_eq!(
+                wire.signatures.len(),
+                registry::suite(suite).signatures.len()
+            );
 
             let block = BlockMessageProto {
                 sig: wire.sig.clone(),
@@ -174,22 +187,42 @@ mod tests {
             let approval = Signature::decode(approval.encode_to_vec().as_slice()).unwrap();
 
             let read = [
-                SignatureEnvelope::from_wire(suite, &block.sig_algorithm, &block.sig, &block.signatures),
-                SignatureEnvelope::from_wire(suite, &deploy.sig_algorithm, &deploy.sig, &deploy.signatures),
+                SignatureEnvelope::from_wire(
+                    suite,
+                    &block.sig_algorithm,
+                    &block.sig,
+                    &block.signatures,
+                ),
+                SignatureEnvelope::from_wire(
+                    suite,
+                    &deploy.sig_algorithm,
+                    &deploy.sig,
+                    &deploy.signatures,
+                ),
                 SignatureEnvelope::from_wire(
                     suite,
                     &cosignature.sig_algorithm,
                     &cosignature.sig,
                     &cosignature.signatures,
                 ),
-                SignatureEnvelope::from_wire(suite, &approval.algorithm, &approval.sig, &approval.signatures),
+                SignatureEnvelope::from_wire(
+                    suite,
+                    &approval.algorithm,
+                    &approval.sig,
+                    &approval.signatures,
+                ),
             ];
             let domain = Domain::new("test-shard", SignedMessageKind::Block);
             for envelope_read in read {
                 let envelope_read = envelope_read.expect("the envelope is accepted");
                 assert_eq!(envelope_read, envelope);
                 assert!(crypto.verify(&public, &domain, message, envelope_read.signatures()));
-                assert!(!crypto.verify(&public, &domain, b"other bytes", envelope_read.signatures()));
+                assert!(!crypto.verify(
+                    &public,
+                    &domain,
+                    b"other bytes",
+                    envelope_read.signatures()
+                ));
             }
         }
     }
@@ -202,26 +235,43 @@ mod tests {
             shard_id: "root".to_string(),
             ..Default::default()
         };
-        assert_eq!(hex::encode(block.encode_to_vec()), "3a030102034209736563703235366b314a04726f6f74");
+        assert_eq!(
+            hex::encode(block.encode_to_vec()),
+            "3a030102034209736563703235366b314a04726f6f74"
+        );
         let deploy = DeployDataProto {
             sig: Bytes::from_static(&[1, 2, 3]),
             sig_algorithm: "secp256k1".to_string(),
             ..Default::default()
         };
-        assert_eq!(hex::encode(deploy.encode_to_vec()), "22030102032a09736563703235366b31");
+        assert_eq!(
+            hex::encode(deploy.encode_to_vec()),
+            "22030102032a09736563703235366b31"
+        );
     }
 
     #[test]
     fn a_message_of_another_suite_is_refused() {
         let (_, _, envelope) = signed(SuiteId::Pq1, b"message");
         let wire = envelope.to_wire();
+        let error = SignatureEnvelope::from_wire(
+            SuiteId::Hybrid1,
+            &wire.sig_algorithm,
+            &wire.sig,
+            &wire.signatures,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "the message names pq-1, and the suite of the shard is hybrid-1"
+        );
         let error =
-            SignatureEnvelope::from_wire(SuiteId::Hybrid1, &wire.sig_algorithm, &wire.sig, &wire.signatures)
+            SignatureEnvelope::from_wire(SuiteId::Pq1, "secp256k1", &wire.sig, &wire.signatures)
                 .unwrap_err();
-        assert_eq!(error, "the message names pq-1, and the suite of the shard is hybrid-1");
-        let error = SignatureEnvelope::from_wire(SuiteId::Pq1, "secp256k1", &wire.sig, &wire.signatures)
-            .unwrap_err();
-        assert_eq!(error, "the message names secp256k1, and the suite of the shard is pq-1");
+        assert_eq!(
+            error,
+            "the message names secp256k1, and the suite of the shard is pq-1"
+        );
     }
 
     #[test]
@@ -231,7 +281,10 @@ mod tests {
         let error =
             SignatureEnvelope::from_wire(SuiteId::Pq1, &wire.sig_algorithm, &[1], &wire.signatures)
                 .unwrap_err();
-        assert!(error.contains("must leave the single signature field empty"), "{error}");
+        assert!(
+            error.contains("must leave the single signature field empty"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -243,25 +296,39 @@ mod tests {
             SignatureEnvelope::from_wire(SuiteId::Hybrid1, &wire.sig_algorithm, &wire.sig, list)
         };
 
-        assert_eq!(read(&[]).unwrap_err(), "suite hybrid-1 needs 2 signatures, not 0");
+        assert_eq!(
+            read(&[]).unwrap_err(),
+            "suite hybrid-1 needs 2 signatures, not 0"
+        );
         assert_eq!(
             read(&wire.signatures[..1]).unwrap_err(),
             "suite hybrid-1 needs 2 signatures, not 1"
         );
         let mut three = wire.signatures.clone();
         three.push(wire.signatures[0].clone());
-        assert_eq!(read(&three).unwrap_err(), "suite hybrid-1 needs 2 signatures, not 3");
+        assert_eq!(
+            read(&three).unwrap_err(),
+            "suite hybrid-1 needs 2 signatures, not 3"
+        );
 
         let swapped = vec![wire.signatures[1].clone(), wire.signatures[0].clone()];
-        assert!(read(&swapped).unwrap_err().starts_with("signature 0 of suite hybrid-1 must be"));
+        assert!(read(&swapped)
+            .unwrap_err()
+            .starts_with("signature 0 of suite hybrid-1 must be"));
 
         let mut unknown = wire.signatures.clone();
         unknown[1].scheme = "ml-dsa-99".to_string();
-        assert_eq!(read(&unknown).unwrap_err(), "signature 1 names an unknown scheme ml-dsa-99");
+        assert_eq!(
+            read(&unknown).unwrap_err(),
+            "signature 1 names an unknown scheme ml-dsa-99"
+        );
 
         let mut empty = wire.signatures.clone();
         empty[0].sig = Bytes::new();
-        assert_eq!(read(&empty).unwrap_err(), "signature 0 of suite hybrid-1 is empty");
+        assert_eq!(
+            read(&empty).unwrap_err(),
+            "signature 0 of suite hybrid-1 is empty"
+        );
     }
 
     #[test]

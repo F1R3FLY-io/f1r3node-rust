@@ -139,11 +139,17 @@ fn only_a_suite_with_the_process_digest_can_start() {
     use casper::rust::v6::resource_policy::activate_suite;
     use crypto::rust::suite::ids::SuiteId;
 
-    assert_eq!(activate_suite(Some(SuiteId::Cnsa2V1), BackendId::AwsLc), Ok(()));
+    assert_eq!(
+        activate_suite(Some(SuiteId::Cnsa2V1), BackendId::AwsLc),
+        Ok(())
+    );
     for suite in [SuiteId::Classical1, SuiteId::Pq1, SuiteId::Hybrid1] {
         let error = activate_suite(Some(suite), BackendId::AwsLc).unwrap_err();
         assert!(error.contains("cannot start in this process"), "{error}");
     }
     let error = activate_suite(None, BackendId::AwsLc).unwrap_err();
-    assert!(error.starts_with("a shard without a suite cannot start"), "{error}");
+    assert!(
+        error.starts_with("a shard without a suite cannot start"),
+        "{error}"
+    );
 }
