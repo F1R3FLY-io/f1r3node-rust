@@ -22,8 +22,8 @@ const PBKDF2: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05, 0x0c];
 const HMAC_SHA_256: [u8; 8] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x09];
 const AES_256_CBC: [u8; 9] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x2a];
 
-const SALT_LEN: usize = 8;
-const ITERATIONS: u32 = 2048;
+const SALT_LEN: usize = 16;
+const ITERATIONS: u32 = 600_000;
 const MAX_ITERATIONS: u32 = 10_000_000;
 const MAX_SALT_LEN: usize = 1024;
 const KEY_LEN: usize = 32;
@@ -136,9 +136,32 @@ pub fn write_private_key_file<P: AsRef<Path>>(
     password: &str,
 ) -> Result<(), SuiteError> {
     let text = private_key_to_encrypted_pem(backend_id, scheme, key, password)?;
-    std::fs::write(path, text)
+    write_owner_only(path.as_ref(), text.as_bytes())
         .map_err(|error| KeyFileError::Io(error.to_string()))
         .map_err(refused(scheme))
+}
+
+#[cfg(unix)]
+fn write_owner_only(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    const OWNER_ONLY: u32 = 0o600;
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(OWNER_ONLY)
+        .open(path)?;
+    file.set_permissions(std::fs::Permissions::from_mode(OWNER_ONLY))?;
+    file.write_all(contents)?;
+    file.sync_all()
+}
+
+#[cfg(not(unix))]
+fn write_owner_only(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, contents)
 }
 
 pub fn read_private_key_file<P: AsRef<Path>>(
@@ -340,10 +363,10 @@ mod tests {
          0d0e0f101112131415161718191a1b1c1d1e1f20a1440342000484bf7562262bbd6940085748f3be6afa52ae31\
          7155181ece31b66351ccffa4b08cc43d63b2859d469fee15f31c9edb5324266e6fd0407e87382d60fc4511acd8";
     const FIXED_CONTAINER: &str =
-        "30819b305706092a864886f70d01050d304a302906092a864886f70d01050c301c04080101010101010101020208\
-         00300c06082a864886f70d02090500301d060960864801650304012a041002020202020202020202020202020202\
-         0440fd9c8cce4968e4f850b5167ef3b4ca34282ccae85ec3cf355784e916327d96294bcf05dbf8e99f85ae0e49c6\
-         ca00149f910ba0ede2de371547d98394e4c22fdd";
+        "3081a4306006092a864886f70d01050d3053303206092a864886f70d01050c302504100101010101010101010101\
+         010101010102030927c0300c06082a864886f70d02090500301d060960864801650304012a041002020202020202\
+         0202020202020202020440797c1fad1d2ca773b073fe37a317c57cc04bda2f1b432eb5ef8abb68b2b2b4c39dbe0e\
+         59c44204b09cc60e2f1ce04ea30484c9571e69cff3320cb6b43ce14a5e";
     const ML_DSA_65_IDENTIFIER: [u8; 9] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12];
     const EXPANDED_KEY_LEN: usize = 4896;
     const SEED_SCHEME: SchemeId = SchemeId::MlDsa87;
@@ -671,7 +694,7 @@ mod tests {
             decrypt(&another_scheme, b"password"),
             Err(KeyFileError::UnsupportedEncryption(_))
         ));
-        let no_iterations = replace("02020800", "02020000");
+        let no_iterations = replace("02030927c0", "0203000000");
         assert!(matches!(
             decrypt(&no_iterations, b"password"),
             Err(KeyFileError::Malformed(_))
@@ -732,6 +755,64 @@ mod tests {
         assert_eq!(
             decrypt(&build(&[1u8; 16], 4096), b"password"),
             Err(KeyFileError::Decryption)
+        );
+    }
+
+    fn written_parameters(text: &str) -> (usize, u32) {
+        let container = from_pem(text).unwrap();
+        let mut outer = DerReader::new(&container);
+        let mut body = DerReader::new(outer.read_tag(TAG_SEQUENCE).unwrap());
+        let mut algorithm = DerReader::new(body.read_tag(TAG_SEQUENCE).unwrap());
+        expect_identifier(&mut algorithm, &PBES2).unwrap();
+        let mut parameters = DerReader::new(algorithm.read_tag(TAG_SEQUENCE).unwrap());
+        let mut derivation = DerReader::new(parameters.read_tag(TAG_SEQUENCE).unwrap());
+        let mut cipher = DerReader::new(parameters.read_tag(TAG_SEQUENCE).unwrap());
+        expect_identifier(&mut derivation, &PBKDF2).unwrap();
+        let mut derivation_parameters = DerReader::new(derivation.read_tag(TAG_SEQUENCE).unwrap());
+        let salt = derivation_parameters.read_tag(TAG_OCTET_STRING).unwrap();
+        let iterations =
+            small_unsigned(derivation_parameters.read_tag(TAG_INTEGER).unwrap()).unwrap();
+        let mut function = DerReader::new(derivation_parameters.read_tag(TAG_SEQUENCE).unwrap());
+        expect_identifier(&mut function, &HMAC_SHA_256).unwrap();
+        expect_identifier(&mut cipher, &AES_256_CBC).unwrap();
+        assert_eq!(cipher.read_tag(TAG_OCTET_STRING).unwrap().len(), 16);
+        (salt.len(), iterations)
+    }
+
+    #[test]
+    fn a_written_file_holds_the_iteration_count_and_the_salt_length_of_the_writer() {
+        for scheme in SchemeId::ALL {
+            for id in BackendId::ALL {
+                let (key, _) = find(*id, *scheme).unwrap().generate().unwrap();
+                let text = private_key_to_encrypted_pem(*id, *scheme, &key, "password").unwrap();
+                assert_eq!(written_parameters(&text), (16, 600_000), "{scheme} {id}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_file_is_written_with_owner_only_permission() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+
+        let created = directory.path().join("created.key");
+        write_private_key_file(&created, BackendId::AwsLc, SEED_SCHEME, &rfc_seed(), "password")
+            .unwrap();
+        assert_eq!(mode(&created), 0o600);
+
+        let replaced = directory.path().join("replaced.key");
+        std::fs::write(&replaced, b"earlier content that is longer than nothing").unwrap();
+        std::fs::set_permissions(&replaced, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(mode(&replaced), 0o644);
+        write_private_key_file(&replaced, BackendId::AwsLc, SEED_SCHEME, &rfc_seed(), "password")
+            .unwrap();
+        assert_eq!(mode(&replaced), 0o600);
+        assert_eq!(
+            read_private_key_file(&replaced, BackendId::AwsLc, SEED_SCHEME, "password").unwrap(),
+            rfc_seed()
         );
     }
 
