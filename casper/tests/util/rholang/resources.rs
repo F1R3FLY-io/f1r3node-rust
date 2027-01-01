@@ -107,6 +107,22 @@ where
     F: FnOnce(RuntimeManager, GenesisContext, BlockMessage) -> Fut,
     Fut: Future<Output = R>,
 {
+    with_runtime_manager_and_services(
+        rholang::rust::interpreter::external_services::ExternalServices::noop(),
+        f,
+    )
+    .await
+}
+
+/// `with_runtime_manager` whose runtimes reach `external_services`.
+pub async fn with_runtime_manager_and_services<F, Fut, R>(
+    external_services: rholang::rust::interpreter::external_services::ExternalServices,
+    f: F,
+) -> Result<R, CasperError>
+where
+    F: FnOnce(RuntimeManager, GenesisContext, BlockMessage) -> Fut,
+    Fut: Future<Output = R>,
+{
     init_logger();
     let genesis_context = genesis_context().await?;
     let genesis_block = genesis_context.genesis_block.clone();
@@ -115,7 +131,8 @@ where
     // This ensures tests can reset to the genesis state root hash
     let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
     // Use create_with_history to ensure tests can reset to genesis state root hash
-    let (runtime_manager, _history_repo) = mk_runtime_manager_with_history_at(&mut *kvm).await;
+    let (runtime_manager, _history_repo) =
+        mk_runtime_manager_with_history_and_services(&mut *kvm, external_services).await;
 
     Ok(f(runtime_manager, genesis_context, genesis_block).await)
 }
@@ -425,15 +442,25 @@ pub async fn mk_runtime_manager_at(
 pub async fn mk_runtime_manager_with_history_at(
     kvm: &mut dyn KeyValueStoreManager,
 ) -> (RuntimeManager, RhoHistoryRepository) {
+    mk_runtime_manager_with_history_and_services(
+        kvm,
+        rholang::rust::interpreter::external_services::ExternalServices::noop(),
+    )
+    .await
+}
+
+pub async fn mk_runtime_manager_with_history_and_services(
+    kvm: &mut dyn KeyValueStoreManager,
+    external_services: rholang::rust::interpreter::external_services::ExternalServices,
+) -> (RuntimeManager, RhoHistoryRepository) {
     let r_store = kvm.r_space_stores().await.unwrap();
     let m_store = mergeable_store_from_dyn(kvm).await.unwrap();
-    let (rt_manager, history_repo) = RuntimeManager::create_with_history(
+    RuntimeManager::create_with_history(
         r_store,
         m_store,
         Genesis::default_mergeable_tags_arc(),
-        rholang::rust::interpreter::external_services::ExternalServices::noop(),
-    );
-    (rt_manager, history_repo)
+        external_services,
+    )
 }
 
 pub fn new_key_value_dag_representation() -> KeyValueDagRepresentation {

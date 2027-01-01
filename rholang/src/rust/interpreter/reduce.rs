@@ -34,6 +34,7 @@ use models::rust::utils::{
 };
 use prost::Message;
 use rspace_plus_plus::rspace::merger::merging_logic::MergeType;
+use rspace_plus_plus::rspace::rspace_interface::FiredSend;
 use rspace_plus_plus::rspace::util::unpack_option_with_peek;
 use shared::rust::stack::with_stack_headroom;
 use tokio::sync::RwLock;
@@ -729,28 +730,18 @@ impl DebruijnInterpreter {
         let is_replay = self.space.is_replay().await;
 
         match produce_result {
-            Some((c, s, produce_event)) => {
+            Some((c, s, fired)) => {
                 let dispatch_type = self
                     .continue_produce_process(
                         unpack_option_with_peek(Some((c, s))),
                         retry,
                         is_replay,
-                        produce_event.clone().output_value,
-                        produce_event.failed,
+                        fired,
                     )
                     .await?;
 
                 match dispatch_type {
-                    DispatchType::NonDeterministicCall(ref output) => {
-                        let produce1 = produce_event.mark_as_non_deterministic(output.clone());
-                        self.space.update_produce(produce1).await;
-                        Ok(dispatch_type)
-                    }
-
                     DispatchType::FailedNonDeterministicCall(error) => {
-                        // Mark the produce as failed for replay safety
-                        let failed_produce = produce_event.with_error();
-                        self.space.update_produce(failed_produce).await;
                         // Re-raise known error types as-is to preserve output_not_produced;
                         // wrap unknown errors in NonDeterministicProcessFailure.
                         match error {
@@ -853,6 +844,38 @@ impl DebruijnInterpreter {
         .await
     }
 
+    /// Records `dispatch`'s non-deterministic outcome on `fired` as soon as the
+    /// dispatch finishes, whatever the tasks joined with it return.
+    fn recorded(&self, dispatch: DispatchFuture, fired: FiredSend) -> DispatchFuture {
+        let reducer = self.clone();
+        Box::pin(async move {
+            let outcome = dispatch.await;
+            reducer.record_outcome(fired, &outcome).await;
+            outcome
+        })
+    }
+
+    /// Writes a non-deterministic call's output, or its failure, onto the
+    /// produce event and COMM play logged for `fired`. Replay logs no send: it
+    /// reads the outcome from the rigged log.
+    async fn record_outcome(
+        &self,
+        fired: FiredSend,
+        outcome: &Result<DispatchType, InterpreterError>,
+    ) {
+        let Some(logged) = fired.logged else {
+            return;
+        };
+        let recorded = match outcome {
+            Ok(DispatchType::NonDeterministicCall(output)) => {
+                fired.event.mark_as_non_deterministic(output.clone())
+            }
+            Ok(DispatchType::FailedNonDeterministicCall(_)) => fired.event.with_error(),
+            _ => return,
+        };
+        self.space.update_produce(recorded, logged).await;
+    }
+
     /// `retry` holds the channel and data of a persistent produce, which is
     /// issued again after its COMM fires; it is `None` for a linear produce.
     async fn continue_produce_process(
@@ -860,17 +883,18 @@ impl DebruijnInterpreter {
         res: Application,
         retry: Option<(Par, ListParWithRandom)>,
         is_replay: bool,
-        previous_output: Vec<Vec<u8>>,
-        trace_failed: bool,
+        fired: FiredSend,
     ) -> Result<DispatchType, InterpreterError> {
         // During replay, if the trace shows a failed non-deterministic process,
         // we cannot replay it - the external service call failed during original execution
-        if is_replay && trace_failed {
+        if is_replay && fired.event.failed {
             return Err(InterpreterError::CanNotReplayFailedNonDeterministicProcess);
         }
 
-        let previous_output_as_par = previous_output
-            .into_iter()
+        let previous_output_as_par = fired
+            .event
+            .output_value
+            .iter()
             .map(|bytes| {
                 Par::decode(&bytes[..]).map_err(|e| InterpreterError::DecodeError(e.to_string()))
             })
@@ -890,6 +914,7 @@ impl DebruijnInterpreter {
                     };
                     let mut futures: Vec<DispatchFuture> = self
                         .dispatch_task(continuation, data_list, is_replay, previous_output_as_par)
+                        .map(|dispatch| self.recorded(dispatch, fired))
                         .into_iter()
                         .collect();
                     let reducer = self.clone();
@@ -902,18 +927,22 @@ impl DebruijnInterpreter {
                     let peeks = self.produce_peeks(data_list.clone());
                     let mut futures: Vec<DispatchFuture> = self
                         .dispatch_task(continuation, data_list, is_replay, previous_output_as_par)
+                        .map(|dispatch| self.recorded(dispatch, fired))
                         .into_iter()
                         .collect();
                     futures.extend(peeks);
                     join_comm_tasks(futures).await
                 } else {
-                    self.dispatch_or_defer(
-                        continuation,
-                        data_list,
-                        is_replay,
-                        previous_output_as_par,
-                    )
-                    .await
+                    let outcome = self
+                        .dispatch_or_defer(
+                            continuation,
+                            data_list,
+                            is_replay,
+                            previous_output_as_par,
+                        )
+                        .await;
+                    self.record_outcome(fired, &outcome).await;
+                    outcome
                 }
             }
             None => Ok(DispatchType::Skip),

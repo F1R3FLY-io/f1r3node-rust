@@ -16,7 +16,7 @@ use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::metrics_constants::{PRODUCE_COMM_LABEL, RSPACE_METRICS_SOURCE};
 use rspace_plus_plus::rspace::replay_rspace::ReplayRSpace;
 use rspace_plus_plus::rspace::rspace::RSpace;
-use rspace_plus_plus::rspace::rspace_interface::{ContResult, ISpace, RSpaceResult};
+use rspace_plus_plus::rspace::rspace_interface::{ContResult, FiredSend, ISpace, RSpaceResult};
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
 use rspace_plus_plus::rspace::trace::event::{Consume, IOEvent, Produce};
@@ -582,7 +582,10 @@ async fn creating_multiple_comm_events_with_peeking_a_produce_should_replay_corr
             removed_datum: datum.clone(),
             persistent: false,
         }],
-        Produce::create(&channels[0], &datum, false),
+        FiredSend {
+            event: Produce::create(&channels[0], &datum, false),
+            logged: None,
+        },
     ));
 
     assert!(result_consume1.clone().unwrap().is_none());
@@ -730,7 +733,7 @@ async fn picking_n_datums_from_m_waiting_datums_should_replay_correctly() {
         datum_creator: A,
         persist: bool,
     ) -> Vec<
-        Option<(ContResult<String, Pattern, String>, Vec<RSpaceResult<String, String>>, Produce)>,
+        Option<(ContResult<String, Pattern, String>, Vec<RSpaceResult<String, String>>, FiredSend)>,
     >
     where
         F: Fn(i32) -> String,
@@ -790,7 +793,7 @@ async fn picking_n_datums_from_m_waiting_datums_should_replay_correctly() {
         datum_creator: A,
         persist: bool,
     ) -> Vec<
-        Option<(ContResult<String, Pattern, String>, Vec<RSpaceResult<String, String>>, Produce)>,
+        Option<(ContResult<String, Pattern, String>, Vec<RSpaceResult<String, String>>, FiredSend)>,
     >
     where
         F: Fn(i32) -> String,
@@ -894,7 +897,7 @@ async fn a_matched_continuation_defined_for_multiple_channels_some_peeked_should
         peeks: &BTreeSet<i32>,
         produces: &Vec<String>,
     ) -> Vec<
-        Option<(ContResult<String, Pattern, String>, Vec<RSpaceResult<String, String>>, Produce)>,
+        Option<(ContResult<String, Pattern, String>, Vec<RSpaceResult<String, String>>, FiredSend)>,
     > {
         let mut results = vec![];
         let _ = space

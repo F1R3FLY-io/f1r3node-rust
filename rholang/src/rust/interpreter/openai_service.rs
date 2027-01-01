@@ -5,6 +5,7 @@
 // Uses enum-based dispatch instead of trait objects for async compatibility.
 
 use std::env;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -223,6 +224,8 @@ pub struct OpenAIMockConfig {
     pub gpt4_response: Option<Result<String, String>>,
     pub dalle3_response: Option<Result<String, String>>,
     pub tts_response: Option<Result<Vec<u8>, String>>,
+    /// Counts GPT4 calls; when set, each completion ends with its call number.
+    pub gpt4_calls: Option<Arc<AtomicUsize>>,
 }
 
 impl OpenAIMockConfig {
@@ -232,6 +235,16 @@ impl OpenAIMockConfig {
             gpt4_response: Some(Ok(text.to_string())),
             dalle3_response: None,
             tts_response: None,
+            gpt4_calls: None,
+        }
+    }
+
+    /// Create mock whose GPT4 completions are `text` followed by the call
+    /// number, counted in `calls`.
+    pub fn numbered_completions(text: &str, calls: Arc<AtomicUsize>) -> Self {
+        Self {
+            gpt4_calls: Some(calls),
+            ..Self::single_completion(text)
         }
     }
 
@@ -241,6 +254,7 @@ impl OpenAIMockConfig {
             gpt4_response: None,
             dalle3_response: Some(Ok(url.to_string())),
             tts_response: None,
+            gpt4_calls: None,
         }
     }
 
@@ -250,6 +264,7 @@ impl OpenAIMockConfig {
             gpt4_response: None,
             dalle3_response: None,
             tts_response: Some(Ok(audio)),
+            gpt4_calls: None,
         }
     }
 
@@ -259,6 +274,7 @@ impl OpenAIMockConfig {
             gpt4_response: Some(Err("Mock error on first call".to_string())),
             dalle3_response: Some(Err("Mock error on first call".to_string())),
             tts_response: Some(Err("Mock error on first call".to_string())),
+            gpt4_calls: None,
         }
     }
 }
@@ -424,7 +440,10 @@ impl OpenAIService {
                 Ok(String::new())
             }
             Self::Mock(config) => match &config.gpt4_response {
-                Some(Ok(text)) => Ok(text.clone()),
+                Some(Ok(text)) => Ok(match &config.gpt4_calls {
+                    Some(calls) => format!("{text}{}", calls.fetch_add(1, Ordering::SeqCst)),
+                    None => text.clone(),
+                }),
                 Some(Err(e)) => Err(InterpreterError::OpenAIError(e.clone())),
                 None => Ok(String::new()),
             },

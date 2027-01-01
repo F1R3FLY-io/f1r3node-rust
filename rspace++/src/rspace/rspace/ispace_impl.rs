@@ -25,7 +25,7 @@ use crate::rspace::metrics_constants::{
     CHANGES_SPAN, CREATE_CHECKPOINT_SPAN, HISTORY_CHECKPOINT_SPAN, RESET_SPAN,
     REVERT_SOFT_CHECKPOINT_SPAN, RSPACE_METRICS_SOURCE,
 };
-use crate::rspace::rspace_interface::{ISpace, MaybeConsumeResult, MaybeProduceResult};
+use crate::rspace::rspace_interface::{ISpace, LoggedSend, MaybeConsumeResult, MaybeProduceResult};
 use crate::rspace::striped_locks;
 use crate::rspace::trace::Log;
 use crate::rspace::trace::event::{Consume, Event, IOEvent, Produce};
@@ -291,41 +291,41 @@ where
 
     async fn is_replay(&self) -> bool { false }
 
-    async fn update_produce(&self, produce_ref: Produce) -> () {
-        for event in self.event_log.lock().expect("event log lock").iter_mut() {
-            match event {
-                Event::IoEvent(IOEvent::Produce(produce)) => {
-                    if produce.hash == produce_ref.hash {
-                        *produce = produce_ref.clone();
-                    }
-                }
-
-                Event::Comm(comm) => {
-                    for p in comm.produces.iter_mut() {
-                        if p.hash == produce_ref.hash {
-                            *p = produce_ref.clone();
-                        }
-                    }
-                    if comm
-                        .times_repeated
-                        .keys()
-                        .any(|k| k.hash == produce_ref.hash)
-                    {
-                        comm.times_repeated = std::mem::take(&mut comm.times_repeated)
-                            .into_iter()
-                            .map(|(k, v)| {
-                                if k.hash == produce_ref.hash {
-                                    (produce_ref.clone(), v)
-                                } else {
-                                    (k, v)
-                                }
-                            })
-                            .collect();
-                    }
-                }
-
-                _ => continue,
+    async fn update_produce(&self, produce_ref: Produce, logged: LoggedSend) {
+        let mut log = self.event_log.lock().expect("event log lock");
+        match log.get_mut(logged.produce) {
+            Some(Event::IoEvent(IOEvent::Produce(produce))) if produce.hash == produce_ref.hash => {
+                *produce = produce_ref.clone();
             }
+            other => panic!(
+                "a fired send's produce event stays at the position it was logged at until the \
+                 deploy's log is taken; found {other:?} at {}",
+                logged.produce
+            ),
+        }
+        match log.get_mut(logged.comm) {
+            Some(Event::Comm(comm)) if comm.produces.contains(&produce_ref) => {
+                for p in comm.produces.iter_mut() {
+                    if p.hash == produce_ref.hash {
+                        *p = produce_ref.clone();
+                    }
+                }
+                comm.times_repeated = std::mem::take(&mut comm.times_repeated)
+                    .into_iter()
+                    .map(|(k, v)| {
+                        if k.hash == produce_ref.hash {
+                            (produce_ref.clone(), v)
+                        } else {
+                            (k, v)
+                        }
+                    })
+                    .collect();
+            }
+            other => panic!(
+                "a fired send's COMM stays at the position it was logged at until the deploy's \
+                 log is taken; found {other:?} at {}",
+                logged.comm
+            ),
         }
     }
 }

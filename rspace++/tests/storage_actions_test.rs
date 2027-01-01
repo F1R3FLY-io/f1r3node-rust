@@ -12,10 +12,10 @@ use rspace_plus_plus::rspace::hot_store_action::{
 use rspace_plus_plus::rspace::internal::{Datum, WaitingContinuation};
 use rspace_plus_plus::rspace::r#match::Match;
 use rspace_plus_plus::rspace::rspace::RSpace;
-use rspace_plus_plus::rspace::rspace_interface::{ContResult, ISpace, RSpaceResult};
+use rspace_plus_plus::rspace::rspace_interface::{ContResult, FiredSend, ISpace, RSpaceResult};
 use rspace_plus_plus::rspace::shared::in_mem_store_manager::InMemoryStoreManager;
 use rspace_plus_plus::rspace::shared::key_value_store_manager::KeyValueStoreManager;
-use rspace_plus_plus::rspace::trace::event::{Consume, Produce};
+use rspace_plus_plus::rspace::trace::event::Consume;
 use rspace_plus_plus::rspace::util::{unpack_produce_tuple, unpack_tuple};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
@@ -101,7 +101,7 @@ fn run_k<C, P>(
 
 #[allow(clippy::type_complexity)]
 fn run_produce_k<C, P>(
-    cont: Option<(ContResult<C, P, StringsCaptor>, Vec<RSpaceResult<C, String>>, Produce)>,
+    cont: Option<(ContResult<C, P, StringsCaptor>, Vec<RSpaceResult<C, String>>, FiredSend)>,
 ) -> Vec<Vec<String>> {
     let mut cont_unwrapped = cont.unwrap();
     let unpacked_tuple = unpack_produce_tuple(&cont_unwrapped);

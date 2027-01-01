@@ -331,7 +331,9 @@ new abort(`rho:execution:abort`) in {
 
 ## AI/ML Integration
 
-All AI channels are non-deterministic. During replay, cached results are returned.
+All AI channels are non-deterministic. Play records the result of each call in the deploy's trace. Replay returns the recorded result and does not call the service.
+
+A persistent send (`!!`) to a non-deterministic channel is issued again as soon as it fires, so calls can overlap until the deploy runs out of phlo. Play records each call on its own COMM, and replay returns each recorded result in the order the COMMs were recorded.
 
 ### OpenAI Channels
 

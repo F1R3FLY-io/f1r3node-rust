@@ -1,22 +1,12 @@
 // See rspace/src/main/scala/coop/rchain/rspace/util/package.scala
 
-use super::rspace_interface::{ContResult, RSpaceResult};
-use super::trace::event::Produce;
+use super::rspace_interface::{ContResult, FiredSend, RSpaceResult};
 
 pub fn unpack_option<C, P, K: Clone, R: Clone>(
     v: &Option<(ContResult<C, P, K>, Vec<RSpaceResult<C, R>>)>,
 ) -> Option<(K, Vec<R>)> {
     match v {
         Some(tuple) => Some(unpack_tuple(tuple)),
-        None => None,
-    }
-}
-
-pub fn unpack_produce_option<C, P, K: Clone, R: Clone>(
-    v: &Option<(ContResult<C, P, K>, Vec<RSpaceResult<C, R>>, Produce)>,
-) -> Option<(K, Vec<R>, Produce)> {
-    match v {
-        Some(tuple) => Some(unpack_produce_tuple(tuple)),
         None => None,
     }
 }
@@ -35,8 +25,8 @@ pub fn unpack_tuple<C, P, K: Clone, R: Clone>(
 }
 
 pub fn unpack_produce_tuple<C, P, K: Clone, R: Clone>(
-    tuple: &(ContResult<C, P, K>, Vec<RSpaceResult<C, R>>, Produce),
-) -> (K, Vec<R>, Produce) {
+    tuple: &(ContResult<C, P, K>, Vec<RSpaceResult<C, R>>, FiredSend),
+) -> (K, Vec<R>, FiredSend) {
     match tuple {
         (ContResult { continuation, .. }, data, previous) => (
             continuation.clone(),
