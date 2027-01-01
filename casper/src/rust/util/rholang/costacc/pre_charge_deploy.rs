@@ -46,7 +46,11 @@ impl SystemDeployTrait for PreChargeDeploy {
         }
     }
 
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn recorded_form(&self) -> models::rust::casper::protocol::casper_message::SystemDeployData {
+        models::rust::casper::protocol::casper_message::SystemDeployData::Empty
+    }
+
+    fn label(&self) -> &'static str { "precharge" }
 
     fn rand(&self) -> Blake2b512Random { self.rand.clone() }
 

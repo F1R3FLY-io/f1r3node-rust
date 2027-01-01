@@ -126,6 +126,7 @@ async fn play_system_deploy_timed<S: SystemDeployTrait>(
             block_number: 0,
             sender: genesis_context.validator_pks()[0].clone(),
             seq_num: 0,
+            committee: Vec::new(),
         })
         .await;
 
@@ -491,6 +492,7 @@ async fn time_replay_per_deploy(
             block_number: 0,
             sender: genesis_context.validator_pks()[0].clone(),
             seq_num: 0,
+            committee: Vec::new(),
         })
         .await;
 
@@ -615,6 +617,7 @@ async fn measure_replay_per_deploy_cost() {
                     block_number: 0,
                     sender: genesis_context.validator_pks()[0].clone(),
                     seq_num: 0,
+                    committee: Vec::new(),
                 };
                 let (post_state, mut processed_deploys, _) = runtime_manager
                     .compute_state(
@@ -888,6 +891,7 @@ async fn measure_block_replay_cost() {
                     block_number: block_idx as i64,
                     sender: validator.clone(),
                     seq_num: block_idx as i32,
+                    committee: Vec::new(),
                 };
 
                 let (post_state, processed_deploys, _) = runtime_manager

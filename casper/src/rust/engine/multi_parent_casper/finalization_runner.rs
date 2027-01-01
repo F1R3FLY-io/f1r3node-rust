@@ -203,7 +203,9 @@ pub struct FinalizationContext {
     pub divergence_monitor: Arc<DivergenceMonitor>,
     pub deploy_storage: Arc<KeyValueDeployStorage>,
     pub finalized_bond_cache: super::bond_cache::FinalizedBondCache,
+    pub bucket_view: Arc<crate::rust::economics::bucket_view::BucketView>,
     pub shard_conf: CasperShardConf,
+    pub chain: crate::rust::chain_parameters::ChainParameters,
     pub effective_anchor: Arc<AtomicI64>,
 }
 
@@ -211,14 +213,12 @@ impl FinalizationContext {
     /// The exact threshold, never the `f32` display field: it decides finality.
     fn ftt(&self) -> crate::rust::safety::clique_oracle::FtThreshold {
         crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            self.shard_conf.fault_tolerance_threshold_ppm,
+            self.chain.fault_tolerance_threshold_ppm,
         )
     }
 
-    fn citability_horizon(&self) -> Option<i64> {
-        crate::rust::finality::deploy_lifecycle::citability_horizon(
-            self.shard_conf.max_parent_depth,
-        )
+    fn citability_horizon(&self) -> i64 {
+        crate::rust::finality::deploy_lifecycle::citability_horizon(self.chain.max_parent_depth)
     }
 }
 
@@ -491,7 +491,7 @@ fn settle_blocking(
             &dag,
             &ctx.block_store,
             &basis,
-            ctx.shard_conf.deploy_lifespan,
+            ctx.chain.deploy_lifespan,
             ctx.citability_horizon(),
             memo,
         ),
@@ -525,13 +525,20 @@ fn settle_blocking(
         let lfb_height = dag.block_number_unsafe(&dag.last_finalized_block())?;
         let cutoff = carrier_prune_cutoff(
             lfb_height,
-            ctx.shard_conf.deploy_lifespan,
-            ctx.shard_conf.max_parent_depth,
+            ctx.chain.deploy_lifespan,
+            ctx.chain.max_parent_depth,
         );
         if let Err(e) = dag.prune_carriers_below(cutoff) {
             tracing::warn!("carrier-index prune failed (retention only): {}", e);
         }
-        let expired_through = lfb_height.saturating_sub(ctx.shard_conf.deploy_lifespan);
+        // A restarted node rebuilds its vote tally from the same height.
+        if let Err(e) = dag
+            .votes
+            .prune_votes_below(lfb_height - ctx.chain.leaky_bucket.retention_window_blocks)
+        {
+            tracing::warn!("vote prune failed (retention only): {}", e);
+        }
+        let expired_through = lfb_height.saturating_sub(ctx.chain.deploy_lifespan);
         if let Err(error) = ctx.deploy_storage.prune_local_evictions(expired_through) {
             tracing::warn!(%error, "Local deploy eviction marker cleanup failed");
         }
@@ -764,6 +771,45 @@ async fn adopt(
         effect_started.elapsed().as_millis()
     );
     ctx.divergence_monitor.on_advance();
+    // Each reconcile is complete against its floor's state, so one that fails
+    // is made good by the next adoption; failing here would stall finality.
+    if let Err(error) = reconcile_bucket_view(ctx, new_lfb).await {
+        tracing::error!(
+            target: "f1r3fly.casper.economics",
+            lfb = %PrettyPrinter::build_string_bytes(&new_lfb.hash),
+            %error,
+            "bucket view not reconciled at the adopted floor"
+        );
+    }
+    Ok(())
+}
+
+/// Brings the bucket view into line with the adopted floor's state: the only
+/// point at which this node learns that a bond has left the system or that a
+/// freeze or payment was recorded.
+async fn reconcile_bucket_view(
+    ctx: &FinalizationContext,
+    floor: &crate::rust::finality::floor::Floor,
+) -> Result<(), CasperError> {
+    let block = ctx.block_store.get(&floor.hash)?.ok_or_else(|| {
+        CasperError::RuntimeError(format!(
+            "the adopted floor {} has no body in the block store",
+            PrettyPrinter::build_string_bytes(&floor.hash)
+        ))
+    })?;
+    let state = ctx
+        .runtime_manager
+        .floor_state(&block.body.state.post_state_hash)
+        .await?;
+    let knowledge = crate::rust::economics::bucket_view::Knowledge::read(
+        &ctx.block_dag_storage.get_representation()?,
+        &state,
+        floor.block_number,
+        floor
+            .block_number
+            .saturating_sub(ctx.bucket_view.params().retention_window_blocks),
+    )?;
+    ctx.bucket_view.reconcile(&state, knowledge);
     Ok(())
 }
 

@@ -52,7 +52,7 @@ use models::rust::block_hash::BlockHash;
 use models::rust::block_metadata::BlockMetadata;
 use models::rust::casper::pretty_printer::PrettyPrinter;
 use models::rust::casper::protocol::casper_message::{
-    ApprovedBlock, BlockCommitment, BlockMessage, Justification, ProcessedSystemDeploy,
+    ApprovedBlock, BlockCommitment, BlockMessage, Bond, Justification, ProcessedSystemDeploy,
     SystemDeployData,
 };
 use models::rust::validator::Validator;
@@ -486,7 +486,7 @@ impl Validate {
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.shard_conf().fault_tolerance_threshold_ppm,
+                    s.chain().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -569,7 +569,7 @@ impl Validate {
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.shard_conf().fault_tolerance_threshold_ppm,
+                    s.chain().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -937,7 +937,7 @@ impl Validate {
             |block_hash| {
                 ancestor_body_reads.increment(1);
                 let found = block_store
-                    .has_any_deploy_sig_strict(block_hash, &deploy_key_set)
+                    .has_any_deploy_sig(block_hash, &deploy_key_set)
                     .map_err(CasperError::from)?;
                 if !found {
                     ancestor_metadata_visits.increment(1);
@@ -1659,14 +1659,10 @@ impl Validate {
             .deploys
             .iter()
             .any(|pd| !is_system_deploy_id(&pd.deploy.sig));
-        // Slash deploys are liveness-critical recovery actions and must not be blocked
-        // by empty-block progress checks.
-        let has_slash_system_deploys = b.body.system_deploys.iter().any(|system_deploy| {
-            matches!(system_deploy, ProcessedSystemDeploy::Succeeded {
-                system_deploy: SystemDeployData::Slash { .. },
-                ..
-            })
-        });
+        let content_shows_progress = crate::rust::system_deploy::deploy_content_shows_progress(
+            has_user_deploys,
+            &b.body.system_deploys,
+        );
 
         let maybe_parent_hashes = proto_util::parent_hashes(b);
         let parent_hashes: Vec<BlockHash> = match maybe_parent_hashes {
@@ -1698,73 +1694,66 @@ impl Validate {
         // buggy or malicious proposers that would otherwise hit `UnknownRootError` on
         // joiners that don't carry pre-horizon rspace history.
         //
-        // Sentinel: `max_parent_depth == i32::MAX` disables the check (matches the
-        // proposer-side convention in `engine::multi_parent_casper::create_block`).
-        //
         // Genesis is exempt: validators justify back to genesis as the ultimate ancestor,
         // and on a long-running chain genesis would always exceed the depth horizon.
         // We compare by hash to the passed `genesis` BlockMessage rather than to
         // `block_number == 0` so this works correctly regardless of how the chain's
         // genesis ended up indexed (test fixtures may assign genesis a non-zero
         // block_number; production assigns 0).
-        if max_parent_depth != i32::MAX {
-            // ANCHOR: the block's OWN parent frontier, never this node's tip.
-            // The proposer keeps only parents within a `max_parent_depth` span
-            // around its main parent (`snapshot.rs`), so the declared parents
-            // satisfy this pairwise rule by construction.
-            //
-            // Reading `latest_block_number()` here instead made a validity
-            // verdict depend on how far ahead the validating node happened to
-            // be: two nodes at different heights could reach different verdicts
-            // on the same block, and a node catching up (or joined by LFS)
-            // rejected history that was perfectly legal when it was produced.
-            // `depth_buffer` existed only to absorb that skew, and the skew it
-            // absorbed was unbounded, so it is gone with the anchor.
-            let mut parent_numbers: Vec<(BlockHash, i64)> = Vec::with_capacity(parent_hashes.len());
-            let mut frontier_known = true;
-            for parent_hash in &parent_hashes {
-                match s.dag().lookup(parent_hash) {
-                    Ok(Some(meta)) => parent_numbers.push((parent_hash.clone(), meta.block_number)),
-                    // A parent with no metadata leaves the frontier unknown, and
-                    // an anchor derived from a partial parent set could reject a
-                    // legal block. Skip the check and let the dependency gate
-                    // handle the missing parent.
-                    Ok(None) => {
-                        frontier_known = false;
-                        break;
-                    }
-                    Err(error) => {
-                        return Either::Left(BlockError::from_validation_error(error.into()))
-                    }
+        // ANCHOR: the block's OWN parent frontier, never this node's tip.
+        // The proposer keeps only parents within a `max_parent_depth` span
+        // around its main parent (`snapshot.rs`), so the declared parents
+        // satisfy this pairwise rule by construction.
+        //
+        // Reading `latest_block_number()` here instead made a validity
+        // verdict depend on how far ahead the validating node happened to
+        // be: two nodes at different heights could reach different verdicts
+        // on the same block, and a node catching up (or joined by LFS)
+        // rejected history that was perfectly legal when it was produced.
+        // `depth_buffer` existed only to absorb that skew, and the skew it
+        // absorbed was unbounded, so it is gone with the anchor.
+        let mut parent_numbers: Vec<(BlockHash, i64)> = Vec::with_capacity(parent_hashes.len());
+        let mut frontier_known = true;
+        for parent_hash in &parent_hashes {
+            match s.dag().lookup(parent_hash) {
+                Ok(Some(meta)) => parent_numbers.push((parent_hash.clone(), meta.block_number)),
+                // A parent with no metadata leaves the frontier unknown, and
+                // an anchor derived from a partial parent set could reject a
+                // legal block. Skip the check and let the dependency gate
+                // handle the missing parent.
+                Ok(None) => {
+                    frontier_known = false;
+                    break;
                 }
+                Err(error) => return Either::Left(BlockError::from_validation_error(error.into())),
             }
-            if frontier_known {
-                // Stated as what the rule actually is — no two of this block's
-                // parents may spread more than `max_parent_depth` apart — rather
-                // than as a comparison against a derived maximum. There is then
-                // no "highest parent" to be absent, so no default to invent: an
-                // empty parent set simply has no pair that violates it, which is
-                // the right answer. The pass is quadratic in the parent count,
-                // which `max_number_of_parents` has already bounded above.
-                for (deep_hash, deep_number) in &parent_numbers {
-                    if deep_hash == &genesis.block_hash {
-                        continue; // genesis exempt
-                    }
-                    for (_, other_number) in &parent_numbers {
-                        let spread = *other_number - *deep_number;
-                        if spread > max_parent_depth as i64 {
-                            let message = format!(
-                                "parent {} at block_number {} is {} below the block's parent \
+        }
+        if frontier_known {
+            // Stated as what the rule actually is — no two of this block's
+            // parents may spread more than `max_parent_depth` apart — rather
+            // than as a comparison against a derived maximum. There is then
+            // no "highest parent" to be absent, so no default to invent: an
+            // empty parent set simply has no pair that violates it, which is
+            // the right answer. The pass is quadratic in the parent count,
+            // which `max_number_of_parents` has already bounded above.
+            for (deep_hash, deep_number) in &parent_numbers {
+                if deep_hash == &genesis.block_hash {
+                    continue; // genesis exempt
+                }
+                for (_, other_number) in &parent_numbers {
+                    let spread = *other_number - *deep_number;
+                    if spread > max_parent_depth as i64 {
+                        let message = format!(
+                            "parent {} at block_number {} is {} below the block's parent \
                                  at block_number {} (exceeds max_parent_depth = {})",
-                                PrettyPrinter::build_string_bytes(deep_hash),
-                                deep_number,
-                                spread,
-                                other_number,
-                                max_parent_depth
-                            );
-                            tracing::warn!("{}", Self::ignore(b, &message));
-                            return Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents));
-                        }
+                            PrettyPrinter::build_string_bytes(deep_hash),
+                            deep_number,
+                            spread,
+                            other_number,
+                            max_parent_depth
+                        );
+                        tracing::warn!("{}", Self::ignore(b, &message));
+                        return Either::Left(BlockError::Invalid(InvalidBlock::InvalidParents));
                     }
                 }
             }
@@ -1856,27 +1845,11 @@ impl Validate {
 
                 // Check if at least one parent is new (not in ancestor closure)
                 let has_new_parent = parent_hashes.iter().any(|p| !ancestor_set.contains(p));
-                // Heartbeat-empty block: no user deploys and only CloseBlock system deploy.
-                // Allow these to keep liveness when cluster is stale and parent frontier does not move.
-                let is_heartbeat_empty_block = !has_user_deploys
-                    && b.body.system_deploys.len() == 1
-                    && matches!(
-                        &b.body.system_deploys[0],
-                        ProcessedSystemDeploy::Succeeded {
-                            system_deploy: SystemDeployData::CloseBlockSystemDeployData { .. },
-                            ..
-                        }
-                    );
 
-                // Validation logic:
-                // - Blocks with user deploys: always valid (users are paying for service)
-                // - Empty blocks: must have new parents (must show progress)
-                // - Slash-only blocks: always valid (network recovery action)
-                // - Heartbeat-empty blocks: valid to recover from stale/no-progress deadlocks
-                // - disable_validator_progress_check: skip progress check (for standalone mode)
-                if has_user_deploys
-                    || has_slash_system_deploys
-                    || is_heartbeat_empty_block
+                // A block whose deploys settle the rule (`deploy_content_shows_progress`)
+                // is valid; any other must have a new parent. Standalone mode skips the
+                // check.
+                if content_shows_progress
                     || is_genesis
                     || has_new_parent
                     || disable_validator_progress_check
@@ -2009,7 +1982,7 @@ impl Validate {
                 &block.header.parents_hash_list,
                 &latest_messages,
                 crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-                    s.shard_conf().fault_tolerance_threshold_ppm,
+                    s.chain().fault_tolerance_threshold_ppm,
                 ),
             )
             .await
@@ -2018,12 +1991,19 @@ impl Validate {
                 Err(ex) => return Either::Left(BlockError::from_validation_error(ex)),
             }
         }
-        let slashable = match floor_ctx_slot.as_ref() {
+        let (slashable, floor_number) = match floor_ctx_slot.as_ref() {
             Some(ctx) => match runtime_manager.slashable_stakes(&ctx.floor_state).await {
-                Ok(slashable) => slashable,
+                Ok(slashable) => (slashable, ctx.floor.block_number),
                 Err(ex) => return Either::Left(BlockError::from_validation_error(ex)),
             },
-            None => HashMap::new(),
+            None => (HashMap::new(), 0),
+        };
+        let leaky_bucket = &s.chain().leaky_bucket;
+        let judge = crate::rust::economics::dishonest_vote::Judge {
+            dag: s.dag(),
+            floor_number,
+            reach: leaky_bucket.evidence_reach_blocks,
+            reward: &leaky_bucket.reward,
         };
         Self::route_slash_validation_outcome(
             block,
@@ -2032,6 +2012,7 @@ impl Validate {
                 &slashable,
                 &s.shard_conf().shard_name,
                 s.chain_id(),
+                &judge,
             ),
         )
     }
@@ -2217,16 +2198,7 @@ impl Validate {
         match crate::rust::finality::floor::floor_committee(runtime_manager, &ctx.floor_state).await
         {
             Ok(committee) => {
-                let bonds_set: HashSet<_> = proto_util::bonds(b)
-                    .iter()
-                    .map(|bond| (bond.validator.clone(), bond.stake.clone()))
-                    .collect();
-                let committee_set: HashSet<_> = committee
-                    .iter()
-                    .map(|bond| (bond.validator.clone(), bond.stake.clone()))
-                    .collect();
-
-                if bonds_set == committee_set {
+                if Self::same_bonds(&b.body.state.bonds, &committee) {
                     Either::Right(ValidBlock::Valid)
                 } else {
                     tracing::warn!(
@@ -2246,21 +2218,11 @@ impl Validate {
         b: &BlockMessage,
         runtime_manager: &RuntimeManager,
     ) -> ValidBlockProcessing {
-        let bonds = proto_util::bonds(b);
         let tuplespace_hash = proto_util::post_state_hash(b);
 
         match runtime_manager.current_committee(&tuplespace_hash).await {
             Ok(computed_bonds) => {
-                let bonds_set: HashSet<_> = bonds
-                    .iter()
-                    .map(|bond| (&bond.validator, bond.stake.clone()))
-                    .collect();
-                let computed_bonds_set: HashSet<_> = computed_bonds
-                    .iter()
-                    .map(|bond| (&bond.validator, bond.stake.clone()))
-                    .collect();
-
-                if bonds_set == computed_bonds_set {
+                if Self::same_bonds(&b.body.state.bonds, &computed_bonds) {
                     Either::Right(ValidBlock::Valid)
                 } else {
                     tracing::warn!(
@@ -2274,6 +2236,17 @@ impl Validate {
                 Either::Left(BlockError::from_validation_error(ex))
             }
         }
+    }
+
+    /// The same bonds in any order, each as often: a bond listed twice is not
+    /// the committee, since a stake summed over the list counts it twice.
+    fn same_bonds(block_bonds: &[Bond], committee: &[Bond]) -> bool {
+        fn sorted(bonds: &[Bond]) -> Vec<&Bond> {
+            let mut sorted: Vec<&Bond> = bonds.iter().collect();
+            sorted.sort_by(|a, b| (&a.validator, &a.stake).cmp(&(&b.validator, &b.stake)));
+            sorted
+        }
+        sorted(block_bonds) == sorted(committee)
     }
 
     /// All of deploys must have greater or equal phloPrice than minPhloPrice

@@ -212,9 +212,16 @@ fuzz_target!(|input: Input| {
             )),
         })
         .collect::<Vec<_>>();
+    let judge = support::judge(&snapshot);
     assert_eq!(
-        authorized_slash_candidates(&snapshot, &store, &slashable)
-            .expect("every held block is stored"),
+        authorized_slash_candidates(
+            &snapshot,
+            &store,
+            &slashable,
+            &casper::rust::economics::dishonest_vote::Accusations::new(),
+            &judge,
+        )
+        .expect("every held block is stored"),
         expected_candidates
     );
 
@@ -236,8 +243,14 @@ fuzz_target!(|input: Input| {
     }
     let block = support::block_with_system_deploys(input.proposer, proposer, 5, deploys);
     assert_eq!(
-        validate_received_slash_deploys(&block, &slashable, support::SHARD, &support::CHAIN)
-            .is_ok(),
+        validate_received_slash_deploys(
+            &block,
+            &slashable,
+            support::SHARD,
+            &support::CHAIN,
+            &judge
+        )
+        .is_ok(),
         expected_ok
     );
 });

@@ -216,7 +216,7 @@ async fn a_silent_newcomer_does_not_block_the_synchrony_constraint() {
     );
 
     let identity = nodes[0].validator_id_opt.clone().unwrap();
-    let result = synchrony_constraint_checker::check(&snapshot, &identity)
+    let result = synchrony_constraint_checker::check(&snapshot, &identity, &Default::default())
         .await
         .unwrap();
     assert!(

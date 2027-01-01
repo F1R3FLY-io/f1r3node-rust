@@ -587,7 +587,9 @@ fn commitments(block: &BlockMessage) -> Vec<(Bytes, Bytes, i32)> {
                 latest_seq,
                 ..
             } => Some((target.clone(), latest_hash.clone(), *latest_seq)),
-            Statement::CommitteeHandoff { .. } | Statement::Recovery { .. } => None,
+            Statement::CommitteeHandoff { .. }
+            | Statement::Recovery { .. }
+            | Statement::Vote { .. } => None,
         })
         .collect()
 }
@@ -917,7 +919,7 @@ async fn a_slash_cites_the_blocks_where_the_validator_s_chains_part() {
                 commitment_hash(&evidence.first),
                 commitment_hash(&evidence.second),
             ]),
-            SlashEvidence::LyingCommitment(_) => None,
+            SlashEvidence::LyingCommitment(_) | SlashEvidence::DishonestVote(_) => None,
         })
         .collect();
     let mut parting = [a1.block_hash.clone(), b1.block_hash.clone()];
@@ -1149,7 +1151,7 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
         latest_block_hash: second.clone(),
     });
     let validator = nodes[4].casper.get_validator().expect("validator");
-    let epoch_length = snapshot.on_chain_state.shard_conf.epoch_length;
+    let epoch_length = snapshot.on_chain_state.chain.epoch_length;
     let block = match block_creator::create(
         &snapshot,
         &validator,
@@ -1159,6 +1161,7 @@ async fn a_new_commitment_below_a_block_its_floor_finalizes_is_invalid() {
         &nodes[4].runtime_manager.clone(),
         &mut nodes[4].block_store.clone(),
         DeploySelection::StandardAllowEmpty,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .expect("create")
@@ -2054,7 +2057,7 @@ async fn with_commitment(
         .await
         .expect("snapshot")
         .on_chain_state
-        .shard_conf
+        .chain
         .epoch_length;
     let mut forged = block.clone();
     forged.body.statements.push(Statement::RecoveryCommitment {
@@ -2864,7 +2867,7 @@ async fn a_node_without_the_recovery_asks_for_it_before_judging_a_kept_promise()
         .await
         .expect("snapshot")
         .on_chain_state
-        .shard_conf
+        .chain
         .epoch_length;
     let full_dag = nodes[2]
         .block_dag_storage
@@ -3115,7 +3118,7 @@ async fn an_anchor_proof_stops_at_the_witnesses_that_first_hold_a_quorum() {
             .await
             .expect("snapshot")
             .on_chain_state
-            .shard_conf
+            .chain
             .fault_tolerance_threshold_ppm,
     );
     let dag = nodes[1]
@@ -3391,7 +3394,7 @@ async fn a_node_refuses_its_own_block_whose_recovery_commitment_its_peers_would_
     let mut snapshot = node.casper.get_snapshot().await.expect("snapshot");
     let epoch = FloorCommittees::epoch_of(
         block.body.state.block_number,
-        snapshot.on_chain_state.shard_conf.epoch_length,
+        snapshot.on_chain_state.chain.epoch_length,
     )
     .expect("epoch");
     let mut unbonded = block.clone();
@@ -3460,7 +3463,7 @@ async fn a_promise_to_a_target_its_block_builds_on_uncited_is_kept_by_that_block
         .await
         .expect("snapshot")
         .on_chain_state
-        .shard_conf
+        .chain
         .epoch_length;
     let dag = nodes[1]
         .block_dag_storage
@@ -3518,5 +3521,282 @@ async fn a_promise_to_a_target_its_block_builds_on_uncited_is_kept_by_that_block
         commitments_fault(&block, &block.header.chain_id, &dag, epoch_length).expect("judged"),
         None,
         "the block that no longer restates it is valid"
+    );
+}
+
+/// The validator casts a nay its own blocks prove dishonest, which only one
+/// peer receives, then loses its volume and signing record and recovers
+/// through the others, which never held that nay. The recovery reuses the
+/// nay's sequence number, so the nay stands on the line the recovery left
+/// behind, and the peer holding it still slashes it: a recovery is no shelter
+/// for a dishonest vote. A peer judging that slash waits for the nay's block
+/// first, and once it holds it, accepts the slash.
+#[tokio::test]
+async fn a_dishonest_nay_its_validators_recovery_left_behind_is_still_slashed() {
+    use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
+    use casper::rust::util::proto_util::block_commitment;
+    use models::rust::casper::protocol::casper_message::{
+        ClaimFamily, ClaimId, DishonestVoteEvidence, Statement,
+    };
+
+    use crate::economics::support::{
+        call_pos, casting_nay, create, create_by_own_view, dishonest_votes, finding_no_overflow,
+        fund_validators, state_of, SPILLING_RATE_PPM,
+    };
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let mut parameters = equal(4);
+    fund_validators(&mut parameters.2);
+    parameters.2.proof_of_stake.leaky_bucket.reward_rate_ppm = SPILLING_RATE_PPM;
+    let (_, mut nodes, mut restored, lost) = restored_with(&record, parameters, 4, 1).await;
+    let mut restored = restored.remove(0);
+    admit(&mut restored, &lost).await;
+    let (claimant, accuser) = (1, 2);
+    let voter_key = lost.sender.clone();
+    let claimant_key = identity(&nodes[claimant]).public_key.bytes.clone();
+
+    for _ in 0..3 {
+        for proposer in [1, 2, 3, VALIDATOR] {
+            let block = if proposer == VALIDATOR {
+                signed_by_validator(&nodes[VALIDATOR], &record).await
+            } else {
+                nodes[proposer]
+                    .create_block_unsafe(&[])
+                    .await
+                    .expect("block creation")
+            };
+            for (index, node) in nodes.iter_mut().enumerate() {
+                if !(index == VALIDATOR && proposer == VALIDATOR) {
+                    admit(node, &block).await;
+                }
+            }
+            admit(&mut restored, &block).await;
+        }
+    }
+    let claiming = call_pos(&mut nodes, claimant, "claimOverflow", &["10n"]).await;
+    admit(&mut restored, &claiming).await;
+    let claim = ClaimId {
+        family: ClaimFamily::Overflow,
+        target: claimant_key.clone(),
+        opened_at: claiming.body.state.block_number,
+        proposer: claimant_key.clone(),
+    };
+    assert!(
+        state_of(&nodes[claimant], &claiming)
+            .await
+            .claims
+            .iter()
+            .any(|record| record.claim == claim),
+        "the claim opens"
+    );
+
+    let mut voting = None;
+    for _ in 0..20 {
+        let decision = finding_no_overflow(&nodes[VALIDATOR]);
+        let block = create(&mut nodes[VALIDATOR], decision).await;
+        if block.body.statements.iter().any(
+            |statement| matches!(statement, Statement::Vote { claim: voted, .. } if *voted == claim),
+        ) {
+            voting = Some(block);
+            break;
+        }
+        for proposer in [1, 2, 3] {
+            let block = nodes[proposer]
+                .create_block_unsafe(&[])
+                .await
+                .expect("block creation");
+            for node in nodes.iter_mut() {
+                admit(node, &block).await;
+            }
+            admit(&mut restored, &block).await;
+        }
+    }
+    let voting = voting.expect("the validator comes to owe a vote on the claim");
+    let nay = casting_nay(&mut nodes[VALIDATOR], &voting, &claim).await;
+    admit(&mut nodes[accuser], &nay).await;
+
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    for committer in [1, 3] {
+        commit(&mut nodes, committer, &intent, &mut [&mut restored]).await;
+    }
+    let recovery = propose(&restored, &directory.path().join("record-of-a-new-volume"))
+        .await
+        .block_message_opt
+        .expect("the committers hold a quorum");
+    assert_eq!(
+        recovery.seq_num, nay.seq_num,
+        "the recovery reuses the nay's sequence number"
+    );
+    for node in nodes.iter_mut().skip(1) {
+        admit(node, &recovery).await;
+    }
+    let dag = nodes[accuser]
+        .block_dag_storage
+        .get_representation()
+        .expect("dag");
+    assert_eq!(
+        dag.recovered_side(
+            ChainEnd::held(&dag.lookup_unsafe(&nay.block_hash).expect("held")),
+            ChainEnd::held(&dag.lookup_unsafe(&recovery.block_hash).expect("held")),
+        )
+        .expect("lines"),
+        Some(Side::Second),
+        "the nay stands on the line the recovery left behind"
+    );
+
+    let accusing = create_by_own_view(&mut nodes[accuser]).await;
+    assert_eq!(
+        dishonest_votes(&accusing),
+        vec![DishonestVoteEvidence {
+            vote_block: block_commitment(&nay),
+            claim,
+        }],
+        "the peer holding the nay slashes it"
+    );
+    assert_eq!(
+        nodes[3].add_block(accusing.clone()).await.expect("process"),
+        Either::Left(casper::rust::block_status::BlockError::MissingBlocks),
+        "a peer that never received the nay waits for it before judging the slash"
+    );
+    admit(&mut nodes[1], &nay).await;
+    admit(&mut nodes[1], &accusing).await;
+    admit(&mut nodes[accuser], &accusing).await;
+    assert!(
+        state_of(&nodes[1], &accusing)
+            .await
+            .bonds
+            .iter()
+            .any(|bond| bond.validator == voter_key && bond.stake.is_zero()),
+        "the validator's bond is slashed"
+    );
+}
+
+/// A freeze covers a frozen validator's blocks numbered from the floor its
+/// ejection passed at, and its own blocks off its chain below its last block
+/// there. A recovery whose commitments predate that last block reuses its
+/// sequence number, and one built on an old parent is numbered below that
+/// floor, so only the chain tells it apart: it is refused, or frozen.
+#[tokio::test]
+async fn a_recovery_on_an_old_parent_after_an_ejection_is_frozen_or_refused() {
+    use casper::rust::block_status::ValidBlock;
+    use casper::rust::blocks::proposer::block_creator;
+    use casper::rust::blocks::proposer::propose_result::BlockCreatorResult;
+    use casper::rust::blocks::proposer::proposer::DeploySelection;
+    use casper::rust::casper::Casper;
+    use casper::rust::economics::bucket_view::LeakyBucketProposal;
+    use models::rust::casper::protocol::casper_message::{FreezeInterval, Statement};
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let record = directory.path().join("signing-record");
+    let (_, mut nodes, mut restored, lost) = restored_with(&record, equal(4), 4, 1).await;
+    let mut restored = restored.remove(0);
+    let (state, intent) = intent_for(&nodes, 7);
+    restored
+        .block_store
+        .put_recovery_state(&state)
+        .expect("recovery state");
+    admit(&mut restored, &lost).await;
+    for peer in [1, 2] {
+        commit(&mut nodes, peer, &intent, &mut [&mut restored]).await;
+    }
+
+    let above = signed_by_validator(&nodes[VALIDATOR], &record).await;
+    assert_eq!(above.seq_num, lost.seq_num + 1);
+    for node in [1, 2, 3] {
+        admit(&mut nodes[node], &above).await;
+    }
+    let mut floor = None;
+    for round in 0..30 {
+        let block = nodes[1 + round % 3]
+            .create_block_unsafe(&[])
+            .await
+            .expect("block");
+        for node in nodes[1..].iter_mut() {
+            admit(node, &block).await;
+        }
+        let lfb = nodes[2].casper.finalize().await.expect("finalization");
+        let finalized = nodes[2]
+            .block_dag_storage
+            .get_representation()
+            .expect("dag")
+            .is_dag_ancestor(&above.block_hash, &lfb.block_hash)
+            .expect("ancestry");
+        if finalized && lfb.body.state.block_number > above.body.state.block_number {
+            floor = Some(lfb.body.state.block_number);
+            break;
+        }
+    }
+    let floor = floor.expect("peer 2 finalizes a block above the one the crash lost");
+
+    let mut snapshot = restored.casper.get_snapshot().await.expect("snapshot");
+    snapshot.parents = vec![lost.clone()];
+    snapshot.max_block_num = lost.body.state.block_number;
+    let validator = restored.casper.get_validator().expect("validator");
+    let recovery = match block_creator::create(
+        &snapshot,
+        &validator,
+        None,
+        restored.deploy_storage.clone(),
+        restored.rejected_deploy_buffer.clone(),
+        &restored.runtime_manager,
+        &mut restored.block_store,
+        DeploySelection::StandardAllowEmpty,
+        LeakyBucketProposal::abstaining().fixed(),
+    )
+    .await
+    .expect("block creation")
+    {
+        BlockCreatorResult::Created(block, ..) => block,
+        other => panic!("no recovery is built on the old parent: {other:?}"),
+    };
+    assert!(
+        recovery
+            .body
+            .statements
+            .iter()
+            .any(|statement| matches!(statement, Statement::Recovery { .. })),
+        "the block is the validator's recovery"
+    );
+    assert_eq!(
+        recovery.seq_num, above.seq_num,
+        "it reuses the sequence number"
+    );
+    assert!(recovery.body.state.block_number < floor);
+
+    let freeze = FreezeInterval {
+        from: floor,
+        from_hash: above.block_hash.clone(),
+        rejoin: None,
+    };
+    let chain = casper::rust::economics::bucket_view::recorded_chain(
+        &nodes[2]
+            .block_dag_storage
+            .get_representation()
+            .expect("dag"),
+        &freeze.from_hash,
+        0,
+    )
+    .expect("the recorded chain");
+    assert!(
+        chain.contains(&lost.block_hash),
+        "the block the recovery continues from is on the chain"
+    );
+    let covered = freeze.covers(
+        recovery.body.state.block_number,
+        Some(chain.contains(&recovery.block_hash)),
+    );
+    let verdict = nodes[2].add_block(recovery.clone()).await.expect("process");
+    let accepted = matches!(verdict, Either::Right(ValidBlock::Valid));
+    assert!(
+        !accepted || covered,
+        "a recovery numbered {} below the freeze from {} at sequence {} is accepted and not frozen",
+        recovery.body.state.block_number,
+        floor,
+        recovery.seq_num
     );
 }

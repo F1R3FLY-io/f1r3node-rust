@@ -11,7 +11,6 @@ use casper::rust::heartbeat_signal::{
 };
 use casper::rust::util::construct_deploy::basic_deploy_data;
 use casper::rust::util::rspace_history_gc::prune_history_once;
-use casper::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm;
 use comm::rust::errors::CommError;
 use comm::rust::peer_node::{Endpoint, NodeIdentifier, PeerNode};
 use models::casper::ApprovedBlockRequestProto;
@@ -253,28 +252,23 @@ async fn a_node_resumes_from_its_stored_approved_block_after_history_pruning_pas
     );
 
     let runtime_manager = Arc::new(node.runtime_manager.clone());
-    read_on_chain_fault_tolerance_threshold_ppm(
-        &runtime_manager,
-        &approved_block.body.state.post_state_hash,
-    )
-    .await
-    .expect("the approved block's state answers before the pruner runs");
+    runtime_manager
+        .chain_parameters(&approved_block.body.state.post_state_hash)
+        .await
+        .expect("the approved block's state answers before the pruner runs");
     let shard_conf = node.casper.casper_shard_conf().clone();
     let mut prune_conf = shard_conf.clone();
     prune_conf.enable_history_pruning = true;
-    prune_conf.max_parent_depth = 0;
     prune_conf.mergeable_channels_gc_depth_buffer = 0;
     for _ in 0..3 {
-        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf)
+        prune_history_once(&dag, &node.block_store, &runtime_manager, &prune_conf, 0)
             .expect("history pruning pass");
     }
     assert!(
-        read_on_chain_fault_tolerance_threshold_ppm(
-            &runtime_manager,
-            &approved_block.body.state.post_state_hash,
-        )
-        .await
-        .is_err(),
+        runtime_manager
+            .chain_parameters(&approved_block.body.state.post_state_hash)
+            .await
+            .is_err(),
         "the pruner swept the approved block's state"
     );
 
@@ -329,6 +323,7 @@ async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
     let mut conf = minimal_casper_conf();
     conf.enable_block_store_gc = true;
     conf.max_parent_depth = 100;
+    let depth_buffer = conf.mergeable_channels_gc_depth_buffer;
     let engine_cell = Arc::new(EngineCell::init());
     let launch = launcher_with_conf(&fixture, rp_conf, engine_cell.clone(), conf);
     tokio::time::timeout(Duration::from_secs(60), launch.launch())
@@ -337,17 +332,26 @@ async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
         .expect("launch succeeds");
 
     let genesis = &fixture.genesis;
+    let chain = fixture
+        .runtime_manager
+        .chain_parameters(&genesis.body.state.post_state_hash)
+        .await
+        .expect("the chain's parameters");
+    // One past the window peers keep with body GC on: the chain's retention
+    // window and the buffer, below which a stored latest block at genesis
+    // falls.
+    let peer_floor = chain.leaky_bucket.retention_window_blocks + i64::from(depth_buffer) + 1;
     let mut anchor = models::rust::block_implicits::get_random_block_default();
     anchor.header.parents_hash_list = vec![Bytes::from(vec![0xcd; 32])];
     anchor.header.chain_id = genesis.block_hash.clone();
     anchor.shard_id = genesis.shard_id.clone();
-    anchor.body.state.block_number = 101;
+    anchor.body.state.block_number = peer_floor + 1;
     anchor.body.state.bonds = genesis.body.state.bonds.clone();
     anchor.body.state.floor = Some(FinalizedFloor {
         floor_hash: Bytes::from(vec![0xcd; 32]),
-        floor_number: 100,
+        floor_number: peer_floor,
         frontier_hash: Bytes::from(vec![0xcd; 32]),
-        frontier_number: 100,
+        frontier_number: peer_floor,
     });
     let anchor = fixture.validator_id.sign_block(&anchor);
     let approved = CasperMessage::ApprovedBlock(ApprovedBlock {
@@ -374,8 +378,8 @@ async fn the_horizon_probe_measures_the_window_with_the_chains_parameters() {
     assert!(decided.is_ok(), "the horizon probe made no decision");
     assert!(
         capture.with_message(WITHIN).is_empty() && !capture.with_message(BELOW).is_empty(),
-        "with the chain's max-parent-depth of 15 the peer floor at 100 leaves this node's latest \
-         block below the window; a local max-parent-depth of 100 must not decide it"
+        "with the chain's retention window the peer floor leaves this node's latest block below \
+         the window; a local max-parent-depth of 100 must not decide it"
     );
 }
 

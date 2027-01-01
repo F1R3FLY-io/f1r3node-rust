@@ -181,10 +181,7 @@ async fn committed_floor(
         &parent_hashes,
         &latest_messages,
         casper::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            snapshot
-                .on_chain_state
-                .shard_conf
-                .fault_tolerance_threshold_ppm,
+            snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm,
         ),
     )
     .await?;
@@ -228,6 +225,7 @@ pub async fn equivocate_block(
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
+        committee: Vec::new(),
     };
 
     // System deploys: just CloseBlock. No SlashDeploys (this is the
@@ -377,6 +375,7 @@ pub async fn propose_with_explicit_justifications(
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
+        committee: Vec::new(),
     };
 
     let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
@@ -523,6 +522,7 @@ pub async fn propose_with_block_mutation(
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
+        committee: Vec::new(),
     };
 
     let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
@@ -651,6 +651,7 @@ pub async fn propose_neglecting_block(
         block_number: next_block_num,
         sender: validator_identity.public_key.clone(),
         seq_num: next_seq_num,
+        committee: Vec::new(),
     };
 
     let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {

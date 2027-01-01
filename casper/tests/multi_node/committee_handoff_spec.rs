@@ -31,7 +31,9 @@ fn handoffs(block: &BlockMessage) -> Vec<(i64, Bytes)> {
                 epoch,
                 committee_root,
             } => Some((*epoch, committee_root.clone())),
-            Statement::RecoveryCommitment { .. } | Statement::Recovery { .. } => None,
+            Statement::RecoveryCommitment { .. }
+            | Statement::Recovery { .. }
+            | Statement::Vote { .. } => None,
         })
         .collect()
 }
@@ -91,11 +93,8 @@ async fn admit_everywhere(nodes: &mut [TestNode], block: &BlockMessage) {
 fn threshold_and_genesis(node: &TestNode) -> (FtThreshold, BlockMessage) {
     use casper::rust::casper::MultiParentCasper;
 
-    let threshold = FtThreshold::from_ppm(
-        node.casper
-            .casper_shard_conf()
-            .fault_tolerance_threshold_ppm,
-    );
+    let threshold =
+        FtThreshold::from_ppm(node.casper.chain_parameters().fault_tolerance_threshold_ppm);
     let genesis = node
         .block_store
         .get(&node.genesis.block_hash)

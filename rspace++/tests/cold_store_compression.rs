@@ -147,7 +147,6 @@ fn repository_with_guard(stores: RSpaceStore, guard: Arc<PruneGuard>) -> Reposit
         leaf_store: stores.cold,
         history_kv_store: stores.history,
         prune_guard: guard,
-        strict_missing_leaf: true,
         _marker: PhantomData,
     })
 }
@@ -162,13 +161,8 @@ fn a_strict_repository_preserves_compression_and_installs_decoder_after_reopen()
         let physical = lmdb_stores(dir.path());
         let stores = physical.clone().with_cold_compression(true);
         let repo: Repository =
-            HistoryRepositoryInstances::lmdb_repository_with_strict_missing_leaf(
-                stores.history,
-                stores.roots,
-                stores.cold,
-                true,
-            )
-            .unwrap();
+            HistoryRepositoryInstances::lmdb_repository(stores.history, stores.roots, stores.cold)
+                .unwrap();
         let next = repo.checkpoint(actions());
         assert_eq!(next.root(), root);
         assert_readable(next.as_ref());
@@ -188,11 +182,10 @@ fn a_strict_repository_preserves_compression_and_installs_decoder_after_reopen()
         assert_readable(next.as_ref());
     }
     let stores = lmdb_stores(dir.path());
-    let repo: Repository = HistoryRepositoryInstances::lmdb_repository_with_strict_missing_leaf(
+    let repo: Repository = HistoryRepositoryInstances::lmdb_repository(
         stores.history,
         stores.roots,
         stores.cold.clone(),
-        true,
     )
     .unwrap();
     let repo = repo.reset(&root).unwrap();

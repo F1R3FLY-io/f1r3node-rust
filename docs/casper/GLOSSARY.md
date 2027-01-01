@@ -798,9 +798,9 @@ which are NIST signature standards and not this process.
 
 The fault-tolerance threshold `t` is the minimum fault tolerance at which
 the clique oracle finalizes a block. The proof-of-stake contract holds it as
-an integer in parts per million, and `getFaultToleranceThresholdPpm` returns
-it. The finality decision uses the exact ppm value. The `f32` value in
-`CasperShardConf` is for display only.
+an integer in parts per million, and `getChainParameters` returns it. The
+finality decision uses the exact ppm value. The `f32` value that
+`ChainParameters::fault_tolerance_threshold` gives is for display only.
 
 **Preferred usage.** Use `t` in formulas and "fault-tolerance threshold" in
 prose. It is a governed [shard parameter](../Glossary.md#shard-parameter).
@@ -813,7 +813,7 @@ computes and compares with `t`.
 The maximum parent depth is the largest height distance that a secondary
 parent can have from the main parent of a block. A larger distance makes
 the block `InvalidParents`. The same value bounds the citability horizon of
-the deploy lifecycle. `getConsensusParameters` returns it.
+the deploy lifecycle. `getChainParameters` returns it.
 
 **Preferred usage.** Use for the validity bound. It is a governed shard
 parameter.
@@ -822,13 +822,15 @@ count and is a node-local setting today.
 
 ### Consensus parameter adoption
 
-In consensus parameter adoption, a node replaces its local values of the
-governed Casper parameters with the proof-of-stake contract values. `hash_set_casper` in `casper/src/rust/casper.rs`
-does it once, on the post-state of the approved block. It covers the
-[fault-tolerance threshold](#fault-tolerance-threshold), the
-[maximum parent depth](#maximum-parent-depth), the
+In consensus parameter adoption, a node reads the governed Casper parameters
+from the proof-of-stake contract into `ChainParameters`. The node
+configuration does not hold them. `hash_set_casper` in
+`casper/src/rust/casper.rs` does it once, on the post-state of the approved
+block. It covers the [fault-tolerance threshold](#fault-tolerance-threshold),
+the [maximum parent depth](#maximum-parent-depth), the
 [deploy lifespan](#deploy-lifespan), the minimum phlo price, the epoch
-length, and the quarantine length. A missing or out-of-range value stops the node.
+length, the maximum phlo limit, and the quarantine length. A missing or
+out-of-range value stops the node.
 
 **Preferred usage.** Use "adoption point" for `hash_set_casper`.
 *Distinguish from* a [parameter change](../Glossary.md#parameter-change).

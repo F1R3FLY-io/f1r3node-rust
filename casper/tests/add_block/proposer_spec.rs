@@ -85,6 +85,7 @@ impl StakeChecker for AlwaysNotEnoughBlocksStakeChecker {
     async fn check_enough_base_stake(
         &self,
         _: &CasperSnapshot,
+        _: &std::collections::HashSet<models::rust::validator::Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
         Ok(CheckProposeConstraintsResult::not_enough_new_block())
     }
@@ -105,6 +106,7 @@ impl StakeChecker for OkProposeConstraintStakeChecker {
     async fn check_enough_base_stake(
         &self,
         _: &CasperSnapshot,
+        _: &std::collections::HashSet<models::rust::validator::Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
         Ok(CheckProposeConstraintsResult::success())
     }
@@ -132,6 +134,7 @@ impl BlockCreator for SelectionRecordingBlockCreator {
         _: &ValidatorIdentity,
         _: Option<(PrivateKey, String)>,
         selection: casper::rust::blocks::proposer::proposer::DeploySelection,
+        _: casper::rust::economics::bucket_view::LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError> {
         *self.0.lock().unwrap() = Some(selection);
         use models::rust::block_implicits::get_random_block_default;
@@ -152,6 +155,7 @@ impl BlockCreator for TestBlockCreator {
         _: &ValidatorIdentity,
         _: Option<(PrivateKey, String)>,
         _: casper::rust::blocks::proposer::proposer::DeploySelection,
+        _: casper::rust::economics::bucket_view::LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError> {
         use models::rust::block_implicits::get_random_block_default;
         Ok(BlockCreatorResult::Created(
@@ -470,6 +474,7 @@ async fn lag_past_the_height_threshold_still_mints_recovery() {
                 block_number: number,
                 sequence_number: number as i32,
                 equivocates: None,
+                settled_history: false,
                 directly_finalized: finalized,
                 finalized,
                 fault_tolerance_value: 1.0,

@@ -1,5 +1,6 @@
 // See casper/src/main/scala/coop/rchain/casper/blocks/proposer/Proposer.scala
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use block_storage::rust::dag::recovery_lines::{ChainEnd, Side};
@@ -28,6 +29,7 @@ use crate::rust::blocks::proposer::propose_result::{
     NotReadyReason, ProposeFailure, ProposeResult,
 };
 use crate::rust::casper::{Casper, CasperSnapshot};
+use crate::rust::economics::bucket_view::LeakyBucketDecision;
 use crate::rust::engine::multi_parent_casper::created_event;
 use crate::rust::errors::CasperError;
 use crate::rust::safety::clique_oracle::{ft_decides_exact, FtThreshold};
@@ -49,16 +51,9 @@ fn behind_network(
     signed_heights: &[(Validator, i64)],
     own: &Validator,
 ) -> Option<NotReadyReason> {
-    let max_parent_depth = snapshot.on_chain_state.shard_conf.max_parent_depth;
-    if max_parent_depth == i32::MAX {
-        return None;
-    }
-    let tolerated = FtThreshold::from_ppm(
-        snapshot
-            .on_chain_state
-            .shard_conf
-            .fault_tolerance_threshold_ppm,
-    );
+    let max_parent_depth = snapshot.on_chain_state.chain.max_parent_depth;
+    let tolerated =
+        FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm);
     let bonds = &snapshot.on_chain_state.bonds_map;
     let total_stake: BigInt = bonds.values().sum();
     let mut signers: Vec<(i64, &BigInt)> = signed_heights
@@ -123,6 +118,7 @@ pub trait StakeChecker {
     async fn check_enough_base_stake(
         &self,
         casper_snapshot: &CasperSnapshot,
+        ejected: &HashSet<Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError>;
 }
 
@@ -166,6 +162,7 @@ pub trait BlockCreator {
         validator_identity: &ValidatorIdentity,
         dummy_deploy_opt: Option<(PrivateKey, String)>,
         selection: DeploySelection,
+        decision: LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError>;
 }
 
@@ -471,7 +468,19 @@ where
             CheckProposeConstraintsResult::Success => DeploySelection::StandardAllowEmpty,
         };
 
+        if let Err(error) = casper.request_ejections(casper_snapshot).await {
+            tracing::warn!(
+                target: "f1r3fly.casper.economics",
+                %error,
+                "ejections not requested this proposal"
+            );
+        }
         let step_start = std::time::Instant::now();
+        let decision = casper
+            .bucket_view()
+            .decision(prost::bytes::Bytes::copy_from_slice(
+                &self.validator.public_key.bytes,
+            ));
         let block_result = self
             .block_creator
             .create_block(
@@ -479,6 +488,7 @@ where
                 &self.validator,
                 self.dummy_deploy_opt.clone(),
                 selection,
+                decision,
             )
             .await?;
         let create_ms = step_start.elapsed().as_millis();
@@ -613,9 +623,11 @@ where
                         CheckProposeConstraintsFailure::NotReady(reason),
                     ));
                 }
+                let ejected = casper.bucket_view().ejected();
                 // Run both async checks in parallel
                 let (stake_result, height_result) = tokio::join!(
-                    self.stake_checker.check_enough_base_stake(casper_snapshot),
+                    self.stake_checker
+                        .check_enough_base_stake(casper_snapshot, &ejected),
                     self.height_checker.check_finalized_height(casper_snapshot)
                 );
 
@@ -957,8 +969,9 @@ impl StakeChecker for ProductionStakeChecker {
     async fn check_enough_base_stake(
         &self,
         casper_snapshot: &CasperSnapshot,
+        ejected: &HashSet<Validator>,
     ) -> Result<CheckProposeConstraintsResult, CasperError> {
-        synchrony_constraint_checker::check(casper_snapshot, &self.validator).await
+        synchrony_constraint_checker::check(casper_snapshot, &self.validator, ejected).await
     }
 }
 
@@ -1009,7 +1022,7 @@ impl ProductionBlockCreator {
 impl BlockCreator for ProductionBlockCreator {
     #[tracing::instrument(
         level = "info",
-        skip(self, casper_snapshot, validator_identity, dummy_deploy_opt)
+        skip(self, casper_snapshot, validator_identity, dummy_deploy_opt, decision)
     )]
     async fn create_block(
         &mut self,
@@ -1017,6 +1030,7 @@ impl BlockCreator for ProductionBlockCreator {
         validator_identity: &ValidatorIdentity,
         dummy_deploy_opt: Option<(PrivateKey, String)>,
         selection: DeploySelection,
+        decision: LeakyBucketDecision,
     ) -> Result<BlockCreatorResult, CasperError> {
         block_creator::create_with_progress(
             casper_snapshot,
@@ -1027,6 +1041,7 @@ impl BlockCreator for ProductionBlockCreator {
             &self.runtime_manager,
             &mut self.block_store,
             selection,
+            decision,
             &mut self.finality_progress,
             &mut self.handoff_memory,
         )

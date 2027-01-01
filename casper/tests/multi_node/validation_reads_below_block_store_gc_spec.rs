@@ -5,7 +5,7 @@ use casper::rust::casper::MultiParentCasper;
 use casper::rust::finality::floor::{finalized_floor_with_candidates, floor_of_block};
 use casper::rust::safety::clique_oracle::FtThreshold;
 use casper::rust::util::construct_deploy;
-use casper::rust::util::mergeable_channels_gc::{collect_garbage, GcSweep};
+use casper::rust::util::mergeable_channels_gc::{collect_garbage, GcHorizon, GcSweep};
 use crypto::rust::public_key::PublicKey;
 use crypto::rust::signatures::signed::Signed;
 use models::rust::block_hash::BlockHash;
@@ -71,11 +71,7 @@ async fn floor_number(node: &TestNode, block_hash: &BlockHash) -> i64 {
         &dag,
         &node.block_store,
         block_hash,
-        FtThreshold::from_ppm(
-            node.casper
-                .casper_shard_conf()
-                .fault_tolerance_threshold_ppm,
-        ),
+        FtThreshold::from_ppm(node.casper.chain_parameters().fault_tolerance_threshold_ppm),
     )
     .await
     .expect("floor")
@@ -103,11 +99,7 @@ async fn settled_probe_reads(node: &TestNode, block: &BlockMessage) -> Vec<(i64,
         &node.block_store,
         &block.header.parents_hash_list,
         &latest,
-        FtThreshold::from_ppm(
-            node.casper
-                .casper_shard_conf()
-                .fault_tolerance_threshold_ppm,
-        ),
+        FtThreshold::from_ppm(node.casper.chain_parameters().fault_tolerance_threshold_ppm),
     )
     .await
     .expect("settled floors");
@@ -134,8 +126,13 @@ async fn settled_probe_reads(node: &TestNode, block: &BlockMessage) -> Vec<(i64,
 }
 
 async fn run_block_store_gc(node: &TestNode) {
-    let mut conf = node.casper.casper_shard_conf().clone();
-    conf.enable_block_store_gc = true;
+    let conf = GcHorizon {
+        enable_block_store_gc: true,
+        ..GcHorizon::of(
+            node.casper.casper_shard_conf(),
+            node.casper.chain_parameters(),
+        )
+    };
     let mut sweep = GcSweep::default();
     for _ in 0..200 {
         collect_garbage(
@@ -153,10 +150,22 @@ async fn run_block_store_gc(node: &TestNode) {
 
 #[tokio::test]
 async fn a_block_citing_a_lagging_floor_parent_is_judged_after_block_store_gc() {
+    let mut parameters =
+        GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4));
+    let pos = &mut parameters.2.proof_of_stake;
+    pos.max_parent_depth = MAX_PARENT_DEPTH;
+    pos.deploy_lifespan = DEPLOY_LIFESPAN;
+    // An epoch no longer than the lifespan keeps the retention window at
+    // max-parent-depth plus the lifespan, the depth the GC line below uses.
+    pos.epoch_length = DEPLOY_LIFESPAN as i32;
+    pos.quarantine_length = casper::rust::chain_parameters::WindowBasis {
+        max_parent_depth: pos.max_parent_depth,
+        deploy_lifespan: pos.deploy_lifespan,
+        epoch_length: pos.epoch_length,
+    }
+    .minimum_quarantine() as i32;
     let genesis = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(
-            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
-        ))
+        .build_genesis_with_parameters(Some(parameters))
         .await
         .expect("genesis");
     let shard_id = genesis.genesis_block.shard_id.clone();

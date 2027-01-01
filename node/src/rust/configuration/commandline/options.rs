@@ -468,6 +468,42 @@ pub struct RunOptions {
     #[arg(long = "quarantine-length")]
     pub quarantine_length: Option<i32>,
 
+    /// Leaky-bucket reward rate per block, in ppm of the proposer's stake
+    #[arg(long = "leaky-bucket-reward-rate-ppm")]
+    pub leaky_bucket_reward_rate_ppm: Option<i64>,
+
+    /// Fraction of its capacity a validator's bucket loses per block, in ppm
+    #[arg(long = "leaky-bucket-lambda-base-ppm")]
+    pub leaky_bucket_lambda_base_ppm: Option<i64>,
+
+    /// Level below which a validator is a candidate for ejection, in ppm of its capacity
+    #[arg(long = "leaky-bucket-theta-eject-ppm")]
+    pub leaky_bucket_theta_eject_ppm: Option<i64>,
+
+    /// Blocks a level must stay below the threshold before ejection is open
+    #[arg(long = "leaky-bucket-eject-observation-blocks")]
+    pub leaky_bucket_eject_observation_blocks: Option<i64>,
+
+    /// Exponent of the block reward's breadth factor
+    #[arg(long = "leaky-bucket-breadth-exponent")]
+    pub leaky_bucket_breadth_exponent: Option<i64>,
+
+    /// Recency reference the block reward's recency factor is capped against, in ppm
+    #[arg(long = "leaky-bucket-recency-reference-ppm")]
+    pub leaky_bucket_recency_reference_ppm: Option<i64>,
+
+    /// Most votes on open claims one block may carry
+    #[arg(long = "leaky-bucket-vote-list-bound")]
+    pub leaky_bucket_vote_list_bound: Option<i64>,
+
+    /// The largest overflow one claim may ask for, in minimum bonds
+    #[arg(long = "leaky-bucket-max-overflow-claim-minimum-bonds")]
+    pub leaky_bucket_max_overflow_claim_minimum_bonds: Option<i64>,
+
+    /// What a failed overflow claim costs its claimant, in ppm of its bond
+    #[arg(long = "leaky-bucket-failed-claim-fee-ppm")]
+    pub leaky_bucket_failed_claim_fee_ppm: Option<i64>,
+
     /// The number of the active validators
     #[arg(long = "number-of-active-validators")]
     pub number_of_active_validators: Option<u32>,

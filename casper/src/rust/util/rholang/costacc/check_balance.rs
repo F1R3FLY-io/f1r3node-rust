@@ -44,7 +44,11 @@ impl SystemDeployTrait for CheckBalance {
       "#
     }
 
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn recorded_form(&self) -> models::rust::casper::protocol::casper_message::SystemDeployData {
+        models::rust::casper::protocol::casper_message::SystemDeployData::Empty
+    }
+
+    fn label(&self) -> &'static str { "checkBalance" }
 
     fn process_result(
         value: <Self::Output as Extractor>::RustType,

@@ -26,7 +26,7 @@ use crate::rust::key_value_block_store::{BlockDecodeLimits, KeyValueBlockStore};
 
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 4;
 pub const SNAPSHOT_SCOPE: &str = "batch-b1-bounded-detached-capture";
-pub const EXCLUDED_STORES: [&str; 11] = [
+pub const EXCLUDED_STORES: [&str; 12] = [
     "blocks-approved",
     "deploy-lifecycle-events",
     "deploy-lifecycle-terminal",
@@ -38,6 +38,7 @@ pub const EXCLUDED_STORES: [&str; 11] = [
     "recoveries-v1",
     "recovery-intents-v1",
     "recovery-lies-v1",
+    "votes-v1",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,7 +259,7 @@ fn preflight_metadata(
         1 => wire.bytes()?,
         _ => return Err(malformed("The metadata pair tag is invalid.")),
     }
-    wire.take(6)?;
+    wire.take(7)?;
     wire.bytes()?;
     if !wire.0.is_empty() {
         return Err(malformed("The metadata record has trailing bytes."));
@@ -1052,6 +1053,7 @@ impl DetachedDagSnapshot {
             recovery_commitments:
                 super::recovery_commitment_index::RecoveryCommitmentIndex::in_memory(),
             recovery_records: super::recovery_records::RecoveryRecords::in_memory(),
+            votes: super::vote_index::VoteIndex::in_memory(),
         };
 
         let block_rows: Arc<dyn KeyValueStore> = Arc::new(InMemoryKeyValueStore::new());
@@ -1109,6 +1111,7 @@ mod tests {
             "recoveries-v1",
             "recovery-intents-v1",
             "recovery-lies-v1",
+            "votes-v1",
             "genesis-hash",
             "blocks",
             "blocks-approved",

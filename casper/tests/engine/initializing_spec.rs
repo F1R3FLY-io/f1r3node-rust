@@ -1358,10 +1358,12 @@ async fn a_stored_body_deleted_during_the_restore_does_not_end_it() {
     let own = fixture.validator_id.public_key.bytes.clone();
     let other = Bytes::from(vec![0x77; 65]);
     let template = |number: i64, parents: Vec<Bytes>, justifications: Vec<Justification>| {
+        // Every block carries genesis's state, so the forward-horizon sync
+        // finds each root it needs already held.
         let mut block = get_random_block(
             Some(number),
             None,
-            None,
+            Some(genesis.body.state.post_state_hash.clone()),
             Some(genesis.body.state.post_state_hash.clone()),
             None,
             None,
@@ -1882,7 +1884,7 @@ async fn a_joiner_follows_its_anchors_handoff_records_page_by_page() {
     let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
     let genesis = fixture.genesis.clone();
-    let epoch_length = fixture.casper_shard_conf.epoch_length;
+    let epoch_length = genesis_epoch_length(&fixture).await;
     let (asked, restored) = join_with_record_pages(&fixture, epoch_length, 3, vec![
         vec![handoff_record(&genesis, 2, 4)],
         vec![handoff_record(&genesis, 3, 4)],
@@ -1896,24 +1898,183 @@ async fn a_joiner_follows_its_anchors_handoff_records_page_by_page() {
     InitializingSpec::after_each(&fixture);
 }
 
-/// A joiner configured with another epoch length than its shard's still
-/// restores the shard's anchor: it judges the anchor by the epoch length its
-/// pinned genesis holds, which its own configuration does not override.
+/// The epoch length the fixture's genesis holds.
+async fn genesis_epoch_length(fixture: &TestFixture) -> i32 {
+    fixture
+        .runtime_manager
+        .chain_parameters(&fixture.genesis.body.state.post_state_hash)
+        .await
+        .expect("genesis holds the chain parameters")
+        .epoch_length
+}
+
+/// A joiner fetches the history its shard's rules read: a block the retention
+/// window its pinned genesis's parameters give still covers, deeper than the
+/// parent depth, gc buffer and deploy lifespan reach, has its parent
+/// requested.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_joiner_judges_an_anchor_by_its_shards_epoch_length_not_its_own() {
-    let mut fixture = TestFixture::new().await;
+async fn a_joiner_sizes_its_restore_window_by_its_shards_parameters() {
+    use casper::rust::engine::engine::Engine;
+    use models::rust::block_implicits::get_random_block;
+    use models::rust::casper::protocol::casper_message::{ApprovedBlockCandidate, FinalizedFloor};
+
+    let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
     let genesis = fixture.genesis.clone();
-    let shard_epoch_length = fixture.casper_shard_conf.epoch_length;
-    fixture.casper_shard_conf.epoch_length = shard_epoch_length * 1000;
-    let (asked, restored) = join_with_record_pages(&fixture, shard_epoch_length, 3, vec![
-        vec![handoff_record(&genesis, 2, 4)],
-        vec![handoff_record(&genesis, 3, 4)],
-    ])
-    .await;
-    assert_eq!(asked, vec![(0, 3), (2, 3)]);
-    assert!(restored);
+    fixture
+        .rp_conf_ask
+        .chain_id
+        .set_once(genesis.block_hash.clone())
+        .expect("pin the genesis");
+
+    let block_at = |number: i64, parents: Vec<Bytes>| {
+        let mut block = get_random_block(
+            Some(number),
+            None,
+            None,
+            Some(genesis.body.state.post_state_hash.clone()),
+            None,
+            None,
+            None,
+            Some(parents),
+            Some(vec![]),
+            Some(vec![]),
+            Some(vec![]),
+            Some(vec![]),
+            Some(fixture.casper_shard_conf.shard_name.clone()),
+            None,
+        );
+        block.header.chain_id = genesis.block_hash.clone();
+        block.body.state.bonds = genesis.body.state.bonds.clone();
+        block
+    };
+    let chain = fixture
+        .runtime_manager
+        .chain_parameters(&genesis.body.state.post_state_hash)
+        .await
+        .expect("genesis holds the chain parameters");
+    let buffer = i64::from(fixture.casper_shard_conf.mergeable_channels_gc_depth_buffer);
+    let lifespan_reach = i64::from(chain.max_parent_depth) + buffer + chain.deploy_lifespan;
+    let window = chain.leaky_bucket.retention_window_blocks + buffer;
+    assert!(
+        lifespan_reach + 1 < window,
+        "the shard's epoch makes its retention window deeper than its deploy lifespan"
+    );
+    let depth = lifespan_reach + 1;
+    let anchor_number = window + 10;
+    let below_parent = Bytes::from(vec![0xab; 32]);
+    let parent = fixture
+        .validator_id
+        .sign_block(&block_at(anchor_number - depth, vec![below_parent.clone()]));
+    let mut anchor = block_at(anchor_number, vec![parent.block_hash.clone()]);
+    anchor.body.state.floor = Some(FinalizedFloor {
+        floor_hash: Bytes::from(vec![0xcd; 32]),
+        floor_number: anchor_number - 1,
+        frontier_hash: Bytes::from(vec![0xcd; 32]),
+        frontier_number: anchor_number - 1,
+    });
+    let anchor = fixture.validator_id.sign_block(&anchor);
+    let approved_block = ApprovedBlock {
+        candidate: ApprovedBlockCandidate {
+            block: anchor.clone(),
+            required_sigs: 0,
+        },
+        sigs: vec![],
+        anchor_proof: Some(super::setup::witnessed(&genesis, &anchor)),
+    };
+
+    let requested = |hash: &Bytes| {
+        sent(&fixture, "BlockRequest").iter().any(|content| {
+            models::casper::BlockRequestProto::decode(content.as_ref())
+                .expect("BlockRequest")
+                .hash
+                == *hash
+        })
+    };
+    let wait_for_request = |hash: Bytes| {
+        let requested = &requested;
+        async move {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while !requested(&hash) {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .is_ok()
+        }
+    };
+
+    let engine = engine_on_an_empty_dag(&fixture, None).await;
+    let joining = tokio::spawn({
+        let (engine, sender) = (engine.clone(), fixture.local.clone());
+        async move {
+            engine
+                .handle(sender, CasperMessage::ApprovedBlock(approved_block))
+                .await
+        }
+    });
+    assert!(
+        wait_for_request(genesis.block_hash.clone()).await,
+        "the joiner asks for its genesis"
+    );
+    engine
+        .handle(
+            fixture.local.clone(),
+            CasperMessage::BlockMessage(genesis.clone()),
+        )
+        .await
+        .expect("genesis handling");
+    assert!(
+        wait_for_request(anchor.block_hash.clone()).await,
+        "the restore asks for the anchor"
+    );
+    engine
+        .handle(
+            fixture.local.clone(),
+            CasperMessage::BlockMessage(anchor.clone()),
+        )
+        .await
+        .expect("anchor handling");
+    let sent_so_far = || {
+        fixture
+            .transport_layer
+            .get_all_requests()
+            .iter()
+            .filter_map(|request| match &request.msg.message {
+                Some(ProtocolMessage::Packet(packet)) if packet.type_id == "BlockRequest" => {
+                    Some(hex::encode(
+                        models::casper::BlockRequestProto::decode(packet.content.as_ref())
+                            .expect("BlockRequest")
+                            .hash,
+                    ))
+                }
+                Some(ProtocolMessage::Packet(packet)) => Some(packet.type_id.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        wait_for_request(parent.block_hash.clone()).await,
+        "the restore asks for the anchor's parent {}; sent {:?}, joining finished {}",
+        hex::encode(&parent.block_hash),
+        sent_so_far(),
+        joining.is_finished()
+    );
+    engine
+        .handle(
+            fixture.local.clone(),
+            CasperMessage::BlockMessage(parent.clone()),
+        )
+        .await
+        .expect("parent handling");
+    let fetched_below = wait_for_request(below_parent).await;
+    joining.abort();
     InitializingSpec::after_each(&fixture);
+    assert!(
+        fetched_below,
+        "a block {depth} below the anchor is inside the shard's retention window, so its \
+         parent is fetched"
+    );
 }
 
 /// A page whose record is signed by too little of the committee before it
@@ -1923,7 +2084,7 @@ async fn a_joiner_refuses_an_anchor_whose_handoff_records_do_not_verify() {
     let fixture = TestFixture::new().await;
     InitializingSpec::before_each(&fixture);
     let genesis = fixture.genesis.clone();
-    let epoch_length = fixture.casper_shard_conf.epoch_length;
+    let epoch_length = genesis_epoch_length(&fixture).await;
     let (asked, restored) =
         join_with_record_pages(&fixture, epoch_length, 2, vec![vec![handoff_record(
             &genesis, 2, 1,

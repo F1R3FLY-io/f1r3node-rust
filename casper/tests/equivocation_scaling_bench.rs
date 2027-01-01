@@ -9,6 +9,7 @@ use std::time::Instant;
 use block_storage::rust::dag::block_dag_key_value_storage::{BlockDagKeyValueStorage, InsertMode};
 use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::casper::CasperSnapshot;
+use casper::rust::economics::dishonest_vote::{Accusations, Judge};
 use casper::rust::equivocation_detector::EquivocationDetector;
 use casper::rust::slashing_authorization::authorized_slash_candidates;
 use models::rust::block_hash::BlockHash;
@@ -149,10 +150,27 @@ async fn measure(invalid_blocks: usize) {
     report("neglect_check", invalid_blocks, neglect);
 
     let casper_snapshot = CasperSnapshot::new(dag, Bytes::new());
+    let reward = casper_snapshot.on_chain_state.chain.leaky_bucket.reward;
+    let judge = Judge {
+        dag: &casper_snapshot.dag,
+        floor_number: 0,
+        reach: 0,
+        reward: &reward,
+    };
+    let accusations = Accusations::new();
     let mut candidates = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let started = Instant::now();
-        black_box(authorized_slash_candidates(&casper_snapshot, &block_store, &slashable).unwrap());
+        black_box(
+            authorized_slash_candidates(
+                &casper_snapshot,
+                &block_store,
+                &slashable,
+                &accusations,
+                &judge,
+            )
+            .unwrap(),
+        );
         candidates.push(started.elapsed().as_nanos());
     }
     report("slash_candidates", invalid_blocks, candidates);

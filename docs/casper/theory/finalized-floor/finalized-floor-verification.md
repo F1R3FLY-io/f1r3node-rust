@@ -168,6 +168,29 @@ premise from L-ANC, so the guard is exactly the condition under which warm == co
 (the "Rocq assumes what Rust enforces" seam is closed; tested by
 `guard_trip_committee_change_falls_back_to_cold`).
 
+**The committed frontier bounds the walk.** L-SNAP's premise `just(B) ⊇ just(P)`
+fails when a validator leaves the committee: the child's justifications name only
+bonded validators. `participating_weight_map` still counts the departed
+validator's stake in every target whose bonds hold it, so once more than
+`(1 − θ)/2` of an era's stake has left, no block of that era is witnessed over
+`just(B)` again, and the cold walk would descend to before the era (to genesis for
+genesis validators) — history a restored node does not hold. The walk therefore
+stops at `F(parent)`: `parent_frontier(parent, J)` is the highest block above
+`F(parent)` witnessed over `J`, or `F(parent)`.
+
+- Where L-SNAP's premise holds, `F(parent)` is witnessed over `J`, so the walk
+  stops at or above it: the result is unchanged.
+- `F(parent)` is committed in the parent's body and checked by every validator, so
+  the bound is the same on every node.
+- `F(parent)` was witnessed over the parent's own snapshot; the child's snapshot
+  losing the departed validators' testimony means the child cannot re-witness it,
+  not that it was not finalized.
+- The walk depth is at most the parent's finality lag.
+
+Tested by `a_departed_committee_does_not_send_a_frontier_below_the_parents_committed_one`
+(fails with `BlockNotHeld` without the bound) and the proptest
+`a_frontier_is_never_below_the_committed_one_and_otherwise_unchanged`.
+
 ### 3.2 H1 — deterministic backstop, never a silent lossy substitution
 
 The over-cap path now returns `Err(CasperError…)` keyed on the **deterministic**

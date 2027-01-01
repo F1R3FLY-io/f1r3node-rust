@@ -332,39 +332,8 @@ mod tests {
     #[test]
     fn default_blessed_terms_includes_fs_generator_deploy() {
         use super::super::contracts::standard_deploys;
-        use super::super::contracts::validator::Validator;
 
-        let pos_params = ProofOfStake {
-            minimum_bond: 1.into(),
-            maximum_bond: TokenAmount::max(),
-            validators: vec![Validator {
-                pk: standard_deploys::POS_GENERATOR_PUB_KEY.clone(),
-                stake: 100.into(),
-            }],
-            epoch_length: 10,
-            quarantine_length: 20,
-            number_of_active_validators: 1,
-            fault_tolerance_threshold_ppm: 100_000,
-            max_parent_depth: 1,
-            deploy_lifespan: 1,
-            min_phlo_price: (1).into(),
-            max_phlo_limit: 20_000_000,
-            pos_multi_sig_public_keys: vec![hex::encode(
-                &*standard_deploys::POS_GENERATOR_PUB_KEY.bytes,
-            )],
-            pos_multi_sig_quorum: 1,
-        };
-        let deploys = Genesis::default_blessed_terms(
-            &pos_params,
-            &vec![],
-            0.into(),
-            "root",
-            "F1R3CAP",
-            "F1R3",
-            18,
-            &[],
-            None,
-        );
+        let deploys = blessed_terms(|_| {});
         let fs_pk = &*standard_deploys::FS_GENERATOR_PUB_KEY;
         let found = deploys.iter().any(|d| d.pk.bytes == fs_pk.bytes);
         assert!(
@@ -379,5 +348,75 @@ mod tests {
                 .map(|d| hex::encode(&d.pk.bytes))
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// Genesis refuses a chain parameter a node would refuse to start on, so
+    /// no genesis can make a chain no node can run.
+    #[test]
+    #[should_panic(expected = "maxParentDepth out of range")]
+    fn genesis_refuses_a_parameter_no_node_can_run_with() {
+        blessed_terms(|pos| pos.max_parent_depth = 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "breadthExponent out of range")]
+    fn genesis_refuses_a_leaky_bucket_parameter_no_node_can_run_with() {
+        blessed_terms(|pos| pos.leaky_bucket.breadth_exponent = 0);
+    }
+
+    /// At epoch 10, depth 1 and lifespan 1: two epochs of grace, a retention
+    /// window of 1 + 10 and an epoch of margin make 41.
+    #[test]
+    #[should_panic(expected = "quarantineLength out of range [41, 2147483647]: 40")]
+    fn genesis_refuses_a_quarantine_below_the_minimum() {
+        blessed_terms(|pos| pos.quarantine_length = 41);
+        blessed_terms(|pos| pos.quarantine_length = 40);
+    }
+
+    /// The terms of a small genesis, with `adjust` applied to its
+    /// proof-of-stake parameters.
+    fn blessed_terms(
+        adjust: impl FnOnce(&mut ProofOfStake),
+    ) -> Vec<
+        crypto::rust::signatures::signed::Signed<
+            models::rust::casper::protocol::casper_message::DeployData,
+        >,
+    > {
+        use super::super::contracts::standard_deploys;
+        use super::super::contracts::validator::Validator;
+
+        let mut pos_params = ProofOfStake {
+            minimum_bond: 1.into(),
+            maximum_bond: TokenAmount::max(),
+            validators: vec![Validator {
+                pk: standard_deploys::POS_GENERATOR_PUB_KEY.clone(),
+                stake: 100.into(),
+            }],
+            epoch_length: 10,
+            quarantine_length: 41,
+            number_of_active_validators: 1,
+            fault_tolerance_threshold_ppm: 100_000,
+            max_parent_depth: 1,
+            deploy_lifespan: 1,
+            min_phlo_price: (1).into(),
+            max_phlo_limit: 20_000_000,
+            leaky_bucket: super::super::contracts::proof_of_stake::LeakyBucketGenesis::SHIPPED,
+            pos_multi_sig_public_keys: vec![hex::encode(
+                &*standard_deploys::POS_GENERATOR_PUB_KEY.bytes,
+            )],
+            pos_multi_sig_quorum: 1,
+        };
+        adjust(&mut pos_params);
+        Genesis::default_blessed_terms(
+            &pos_params,
+            &vec![],
+            0.into(),
+            "root",
+            "F1R3CAP",
+            "F1R3",
+            18,
+            &[],
+            None,
+        )
     }
 }

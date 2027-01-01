@@ -115,6 +115,19 @@ impl Casper for MultiParentCasperImpl {
         })
     }
 
+    fn bucket_view(&self) -> Arc<crate::rust::economics::bucket_view::BucketView> {
+        self.bucket_view.clone()
+    }
+
+    async fn request_ejections(&self, snapshot: &CasperSnapshot) -> Result<(), CasperError> {
+        let Some(identity) = self.validator_id.as_ref() else {
+            return Ok(());
+        };
+        let own = Bytes::copy_from_slice(&identity.public_key.bytes);
+        let offers = self.bucket_view.proposal(&own).ejection_offers;
+        self.request_ejections_of(snapshot, &offers).await
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         super::block_admission::admit_dag_contains(self, hash)
     }
@@ -327,6 +340,7 @@ impl MultiParentCasper for MultiParentCasperImpl {
             self.block_dag_storage.clone(),
             self.block_store.clone(),
             &self.casper_shard_conf,
+            &self.chain_parameters,
             &self.approved_block,
         ))
     }
@@ -383,6 +397,10 @@ impl MultiParentCasper for MultiParentCasperImpl {
     fn runtime_manager(&self) -> Arc<RuntimeManager> { self.runtime_manager.clone() }
 
     fn casper_shard_conf(&self) -> &CasperShardConf { &self.casper_shard_conf }
+
+    fn chain_parameters(&self) -> &crate::rust::chain_parameters::ChainParameters {
+        &self.chain_parameters
+    }
 
     fn rejected_deploy_buffer_contains_sig(&self, sig: &[u8]) -> Result<bool, CasperError> {
         self.rejected_deploy_buffer

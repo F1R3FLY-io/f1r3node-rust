@@ -1,6 +1,7 @@
 # Casper Theory Dossiers
 
-Four dossier areas hold the formal treatment of the Casper consensus.
+Four dossier areas and one specification hold the formal treatment of the
+Casper consensus.
 Each of the first three areas follows one triad shape: a normative
 specification, a literate glossary, and a verification dossier that maps
 the mechanized proofs.
@@ -21,6 +22,14 @@ The slashing subsystem carries the largest dossier:
   verification methodology library (attack modeling, case studies,
   differential and metamorphic testing, formal methods, randomized
   search, Sage models, tutorials)
+
+The leaky bucket has a specification without a dossier: its formal
+artifacts are replaced by integration tests.
+
+- [leaky-bucket/](./leaky-bucket/leaky-bucket-specification.md) — the
+  specification, with the
+  [amendments and corrections](./leaky-bucket/leaky-bucket-spec-amendments.md)
+  the build records against it
 
 The formal artifacts these dossiers cite live under `formal/**` and stay
 platform-owned. [docs/formal-verification.md](../../formal-verification.md)

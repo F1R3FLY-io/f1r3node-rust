@@ -172,6 +172,12 @@ pub fn rnode_db_mapping(
             dag_storage_env_config(),
         ),
         (
+            // The votes each held block carries, pruned below the retention
+            // window.
+            Db::new("votes-v1".to_string(), None),
+            dag_storage_env_config(),
+        ),
+        (
             // Each held recovery, by its validator and recovery id.
             Db::new("recoveries-v1".to_string(), None),
             dag_storage_env_config(),

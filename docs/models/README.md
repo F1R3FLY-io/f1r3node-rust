@@ -39,7 +39,9 @@ finalized floor the block commits. A slash's evidence is one of:
 - `EquivocationEvidence` -- two of them, ordered by block hash, each with an
   `EvidenceLink`: the proof, against the commitment's justifications root and
   statements root, of the previous block its sender names and of its
-  statements.
+  recovery statements. The statements root commits a root per statement
+  kind, so the link carries the recovery statements and only the root of
+  every other kind.
 - `LyingCommitmentEvidence` -- a block whose new recovery commitment its
   signer's own blocks prove false: the block and its previous block with their
   links, the entry or floor path that shows a later block of the target, and

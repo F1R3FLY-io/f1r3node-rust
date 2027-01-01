@@ -37,6 +37,7 @@ use tokio::time::sleep;
 
 use crate::rust::blocks::ingest::block_ingest::IngestHandle;
 use crate::rust::casper::{CasperShardConf, MultiParentCasper};
+use crate::rust::chain_parameters::ChainParameters;
 use crate::rust::committee_handoff::CommitteeChain;
 use crate::rust::engine::block_approver_protocol::GenesisInputs;
 use crate::rust::engine::deferred_values::{page_request, value_part_request};
@@ -72,41 +73,35 @@ const APPROVED_BLOCK_RETRY_INTERVAL: Duration = Duration::from_secs(10);
 /// within peers' retained window. The probe resumes from stored state only
 /// when the node's latest block clears every window a peer enforces.
 ///
-/// Body window: `floor - (max_parent_depth + depth_buffer + deploy_lifespan)`
-/// when block-body GC is on, `floor - (max_parent_depth + depth_buffer)`
-/// otherwise. Matches `mergeable_channels_gc::job::start_pass`.
+/// Body window: `floor - (retention_window + depth_buffer)` when block-body
+/// GC is on, `floor - (max_parent_depth + depth_buffer)` otherwise. Matches
+/// `GcHorizon::collection_depth`.
 ///
 /// State window (issue #1304): `floor - (max_parent_depth + depth_buffer)`
 /// when history pruning is on. History pruning does not hold back for a
 /// stopped validator the way #1057 made block-store GC do, so with pruning
-/// on this window is the binding one — citation depth, never deepened by
-/// `deploy_lifespan`. Resuming from state below this height produces blocks
+/// on this window is the binding one — citation depth, never deepened to the
+/// retention window. Resuming from state below this height produces blocks
 /// whose pre-state the peers have swept, which panicked their replay (see
 /// `create_event_log_index` fix in the same issue).
 ///
 /// Citation depth is `<=` body depth, so picking citation depth when
 /// pruning is on gives the larger required height — the stricter of the
 /// two windows.
-///
-/// Saturating math: when `max_parent_depth` is `i32::MAX` (unlimited), the
-/// result goes very negative and the probe becomes inert, as every real
-/// local height satisfies it. Verified in TLA+ (BelowHorizonRecovery) and
-/// in unit tests below (#1059, #1304).
 pub(crate) fn horizon_required_height(
     peer_floor: i64,
     max_parent_depth: i32,
     depth_buffer: i32,
-    deploy_lifespan: i64,
+    retention_window: i64,
     enable_block_store_gc: bool,
     enable_history_pruning: bool,
 ) -> i64 {
-    let citation_depth: i64 = i64::from(max_parent_depth).saturating_add(i64::from(depth_buffer));
-    let depth = if enable_history_pruning {
+    let buffer = i64::from(depth_buffer);
+    let citation_depth: i64 = i64::from(max_parent_depth).saturating_add(buffer);
+    let depth = if enable_history_pruning || !enable_block_store_gc {
         citation_depth
-    } else if enable_block_store_gc {
-        citation_depth.saturating_add(deploy_lifespan)
     } else {
-        citation_depth
+        retention_window.saturating_add(buffer)
     };
     peer_floor.saturating_sub(depth)
 }
@@ -134,9 +129,11 @@ pub fn latest_message_height(dag: &KeyValueDagRepresentation) -> Result<i64, Cas
 }
 
 /// Judges a peer's finalized floor: the window below it is what the peer's
-/// block-store GC and history pruning retain.
+/// block-store GC and history pruning retain, measured by the chain's
+/// parameters and this node's GC settings.
 pub fn horizon_verdict(
     dag: &KeyValueDagRepresentation,
+    chain: &ChainParameters,
     shard: &CasperShardConf,
     peer_floor: i64,
 ) -> Result<HorizonVerdict, CasperError> {
@@ -145,9 +142,9 @@ pub fn horizon_verdict(
         our_latest: latest_message_height(dag)?,
         required: horizon_required_height(
             peer_floor,
-            shard.max_parent_depth,
+            chain.max_parent_depth,
             shard.mergeable_channels_gc_depth_buffer,
-            shard.deploy_lifespan,
+            chain.leaky_bucket.retention_window_blocks,
             shard.enable_block_store_gc,
             shard.enable_history_pruning,
         ),
@@ -235,9 +232,9 @@ pub struct Initializing<T: TransportLayer + Send + Sync + Clone + 'static> {
     genesis_asked_at: Mutex<Option<Instant>>,
     /// The genesis block this node awaits, with where to hand it over.
     awaited_genesis: Mutex<Option<(BlockHash, tokio::sync::oneshot::Sender<BlockMessage>)>>,
-    /// The shard's fault-tolerance threshold and epoch length, read from its
-    /// genesis once.
-    shard_rules: tokio::sync::Mutex<Option<(crate::rust::safety::clique_oracle::FtThreshold, i32)>>,
+    /// The shard's parameters, read from its genesis once: they check an
+    /// anchor and size the history a restore fetches below it.
+    shard_rules: tokio::sync::Mutex<Option<ChainParameters>>,
 }
 
 /// Cache each restored block's own committed floor and frontier, so the first
@@ -941,19 +938,19 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         Ok(false)
     }
 
-    /// The shard's fault-tolerance threshold and epoch length, read from the
-    /// state of the genesis this node pins. They are fixed in the PoS contract
-    /// at genesis, so a joiner checks anchors and handoff records with the
-    /// shard's own values, whatever its configuration says. The genesis block
-    /// comes from the block store or, asked by its hash, from `sender`.
+    /// The shard's rules, read from the state of the genesis this node pins.
+    /// They are fixed in the PoS contract at genesis, so a joiner checks
+    /// anchors and handoff records, and sizes its restore, with the shard's
+    /// own values, whatever its configuration says. The genesis block comes
+    /// from the block store or, asked by its hash, from `sender`.
     async fn shard_rules(
         &self,
         sender: &PeerNode,
         genesis: &BlockHash,
-    ) -> Result<(crate::rust::safety::clique_oracle::FtThreshold, i32), String> {
+    ) -> Result<ChainParameters, String> {
         let mut rules = self.shard_rules.lock().await;
-        if let Some(known) = *rules {
-            return Ok(known);
+        if let Some(known) = rules.as_ref() {
+            return Ok(known.clone());
         }
         let held = self
             .block_store
@@ -997,27 +994,26 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         self.block_store
             .put_block_message(&block)
             .map_err(|e| format!("storing the genesis block failed: {e}"))?;
-        let state = &block.body.state.post_state_hash;
-        let ppm =
-            crate::rust::util::token_metadata_check::read_on_chain_fault_tolerance_threshold_ppm(
-                &self.runtime_manager,
-                state,
-            )
+        let known = self
+            .runtime_manager
+            .chain_parameters(&block.body.state.post_state_hash)
             .await
-            .map_err(|e| format!("reading genesis's fault-tolerance threshold failed: {e}"))?;
-        let parameters =
-            crate::rust::util::token_metadata_check::read_on_chain_consensus_parameters(
-                &self.runtime_manager,
-                state,
-            )
-            .await
-            .map_err(|e| format!("reading genesis's consensus parameters failed: {e}"))?;
-        let known = (
-            crate::rust::safety::clique_oracle::FtThreshold::from_ppm(ppm),
-            parameters.epoch_length,
-        );
-        *rules = Some(known);
+            .map_err(|e| format!("reading genesis's chain parameters failed: {e}"))?;
+        *rules = Some(known.clone());
         Ok(known)
+    }
+
+    /// The parameters read from genesis when this node checked the proof of
+    /// the anchor it restores. Every anchor above genesis that starts a
+    /// restore passed that check.
+    async fn read_shard_rules(&self) -> Result<ChainParameters, CasperError> {
+        self.shard_rules.lock().await.clone().ok_or_else(|| {
+            CasperError::RuntimeError(
+                "an anchor above genesis is restored only after its proof check read the \
+                 shard's rules from genesis"
+                    .to_string(),
+            )
+        })
     }
 
     /// The committee `approved_block`'s proof is checked against, followed from
@@ -1161,16 +1157,23 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             }
             Ok(Some(genesis)) if shard_name_is_valid && on_this_chain => {
                 match self.shard_rules(&sender, genesis).await {
-                    Ok((threshold, epoch_length)) => match self
-                        .follow_handoff_records(&sender, &approved_block, genesis, threshold)
-                        .await
-                    {
-                        Ok(chain) => Validate::approved_block(
-                            &approved_block,
-                            chain.as_ref().map(|chain| (chain, epoch_length, threshold)),
-                        ),
-                        Err(reason) => Err(reason),
-                    },
+                    Ok(rules) => {
+                        let threshold = crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
+                            rules.fault_tolerance_threshold_ppm,
+                        );
+                        match self
+                            .follow_handoff_records(&sender, &approved_block, genesis, threshold)
+                            .await
+                        {
+                            Ok(chain) => Validate::approved_block(
+                                &approved_block,
+                                chain
+                                    .as_ref()
+                                    .map(|chain| (chain, rules.epoch_length, threshold)),
+                            ),
+                            Err(reason) => Err(reason),
+                        }
+                    }
                     Err(reason) => Err(reason),
                 }
             }
@@ -1284,14 +1287,15 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                     if peer_floor > 0 {
                         let dag = self.block_dag_storage.get_representation()?;
                         let shard = &self.casper_shard_conf;
-                        let verdict = horizon_verdict(&dag, shard, peer_floor)?;
+                        let rules = self.read_shard_rules().await?;
+                        let verdict = horizon_verdict(&dag, &rules, shard, peer_floor)?;
                         if verdict.is_within() {
                             tracing::info!(
                                 peer_floor,
                                 our_latest_height = verdict.our_latest,
                                 required_height = verdict.required,
-                                max_parent_depth = shard.max_parent_depth,
-                                deploy_lifespan = shard.deploy_lifespan,
+                                max_parent_depth = rules.max_parent_depth,
+                                retention_window = rules.leaky_bucket.retention_window_blocks,
                                 enable_block_store_gc = shard.enable_block_store_gc,
                                 enable_history_pruning = shard.enable_history_pruning,
                                 "Startup horizon probe: stored state is within window. \
@@ -1324,8 +1328,8 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                             peer_floor,
                             our_latest_height = verdict.our_latest,
                             required_height = verdict.required,
-                            max_parent_depth = shard.max_parent_depth,
-                            deploy_lifespan = shard.deploy_lifespan,
+                            max_parent_depth = rules.max_parent_depth,
+                            retention_window = rules.leaky_bucket.retention_window_blocks,
                             enable_block_store_gc = shard.enable_block_store_gc,
                             enable_history_pruning = shard.enable_history_pruning,
                             "Startup horizon probe: stored state is below peers' GC horizon. \
@@ -1488,25 +1492,40 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // Starting minimum block height. When latest blocks are downloaded new minimum will be calculated.
         let block = &approved_block.candidate.block;
         let start_block_number = proto_util::block_number(block);
-        // Compute the LFS lower bound: take the lower (= older floor) of
-        // (a) deploy_lifespan window and (b) forward-horizon parent reach.
-        // See `rspace_history_horizon::lfs_min_block_number` for the rule
-        // and `casper/tests/util/rspace_history_horizon_test.rs` plus the
-        // module's `#[cfg(test)] mod tests` for the spec.
-        let unseeded_min_block_number =
-            crate::rust::util::rspace_history_horizon::lfs_min_block_number(
-                start_block_number,
-                self.casper_shard_conf.deploy_lifespan,
-                self.casper_shard_conf.max_parent_depth,
-                self.casper_shard_conf.mergeable_channels_gc_depth_buffer,
-            );
+        let depth_buffer = self.casper_shard_conf.mergeable_channels_gc_depth_buffer;
+        // The windows are sized by the shard's rules, not this node's
+        // configuration: they must hold what every block it judges reads.
+        // Genesis has nothing below it.
+        let rules = if block.header.parents_hash_list.is_empty() {
+            None
+        } else {
+            Some(self.read_shard_rules().await?)
+        };
+        let (unseeded_min_block_number, min_state_block_number) = match &rules {
+            None => (0, 0),
+            Some(rules) => (
+                crate::rust::util::rspace_history_horizon::lfs_min_block_number(
+                    start_block_number,
+                    rules.leaky_bucket.retention_window_blocks,
+                    depth_buffer,
+                ),
+                // How deep rspace state and the mergeable replay reach.
+                // Shallower than the block floor by design — see
+                // `lfs_min_state_block_number`.
+                crate::rust::util::rspace_history_horizon::lfs_min_state_block_number(
+                    start_block_number,
+                    rules.max_parent_depth,
+                    depth_buffer,
+                ),
+            ),
+        };
 
         // The anchor commits its floor and frontier, and a restored node needs
         // to hold both blocks to derive finality from the anchor up. Widening
         // the window here — before a single block is requested — is the only
         // chance to do it: the requester accepts a block only if its height
         // clears this bound. Genesis commits none and is its own floor.
-        let min_block_number_for_deploy_lifespan = match &block.body.state.floor {
+        let min_block_number = match &block.body.state.floor {
             Some(floor) => crate::rust::util::rspace_history_horizon::lfs_seeded_min_block_number(
                 unseeded_min_block_number,
                 floor.floor_number,
@@ -1515,19 +1534,10 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
             None => unseeded_min_block_number,
         };
 
-        // How deep rspace state and the mergeable replay reach. Shallower than
-        // the block floor by design — see `lfs_min_state_block_number`.
-        let min_state_block_number =
-            crate::rust::util::rspace_history_horizon::lfs_min_state_block_number(
-                start_block_number,
-                self.casper_shard_conf.max_parent_depth,
-                self.casper_shard_conf.mergeable_channels_gc_depth_buffer,
-            );
-
         tracing::info!(
             "request_approved_state: start (block {}, min_height {}, state_min_height {}, unseeded_min_height {}, floor committed {})",
             PrettyPrinter::build_string(CasperMessage::BlockMessage(block.clone()), true),
-            min_block_number_for_deploy_lifespan,
+            min_block_number,
             min_state_block_number,
             unseeded_min_block_number,
             block.body.state.floor.is_some()
@@ -1581,7 +1591,7 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
                 response_message_rx,
                 block_pruned_rx,
                 self.block_message_queue_pending.clone(),
-                min_block_number_for_deploy_lifespan,
+                min_block_number,
                 lfs_request_timeout,
                 &mut block_requester,
             ),
@@ -1702,15 +1712,19 @@ impl<T: TransportLayer + Send + Sync + Clone> Initializing<T> {
         // check in `validate::parents`.
         {
             let dag = self.block_dag_storage.get_representation()?;
-            let horizon_roots =
-                crate::rust::util::rspace_history_horizon::compute_forward_horizon_roots(
-                    &dag,
-                    &self.block_store,
-                    &approved_block.candidate.block,
-                    &self.casper_shard_conf,
-                    min_state_block_number,
-                )
-                .map_err(CasperError::from)?;
+            let horizon_roots = match &rules {
+                Some(_) => {
+                    crate::rust::util::rspace_history_horizon::compute_forward_horizon_roots(
+                        &dag,
+                        &self.block_store,
+                        &approved_block.candidate.block,
+                        min_state_block_number,
+                    )
+                    .map_err(CasperError::from)?
+                }
+                // Genesis has no state below it to sync.
+                None => Vec::new(),
+            };
 
             if !horizon_roots.is_empty() {
                 // Phase 1's tuple_space_message_receiver was consumed by
@@ -2492,16 +2506,16 @@ mod horizon_required_height_tests {
     use super::horizon_required_height;
 
     #[test]
-    fn with_body_gc_subtracts_full_citation_plus_lifespan() {
-        // floor=1000, max_parent_depth=10, buffer=25, lifespan=300 → 1000 - 335 = 665
-        assert_eq!(horizon_required_height(1000, 10, 25, 300, true, false), 665);
+    fn with_body_gc_subtracts_the_retention_window_and_buffer() {
+        // floor=1000, retention window=310, buffer=25 → 1000 - 335 = 665
+        assert_eq!(horizon_required_height(1000, 10, 25, 310, true, false), 665);
     }
 
     #[test]
     fn without_body_gc_uses_only_citation_depth() {
-        // Same peer_floor, body GC off: lifespan drops out.
+        // Same peer_floor, body GC off: the retention window drops out.
         assert_eq!(
-            horizon_required_height(1000, 10, 25, 300, false, false),
+            horizon_required_height(1000, 10, 25, 310, false, false),
             965
         );
     }
@@ -2510,29 +2524,14 @@ mod horizon_required_height_tests {
     fn small_floor_is_handled_without_underflow() {
         // Peer at a very early floor: the probe is permissive (required
         // height may be negative, which any real latest-message satisfies).
-        assert_eq!(horizon_required_height(50, 10, 25, 300, true, false), -285);
-    }
-
-    #[test]
-    fn unlimited_max_parent_depth_makes_the_probe_inert() {
-        // When max_parent_depth is the "unlimited" sentinel, required_height
-        // becomes a very large negative number (peer_floor - i32::MAX - …),
-        // which any real latest-message satisfies. The probe does not fire.
-        let required = horizon_required_height(1000, i32::MAX, 25, 300, true, false);
-        assert!(
-            required < -i64::from(i32::MAX / 2),
-            "unlimited parent depth should push required_height very negative, got {}",
-            required
-        );
-        // And any real height satisfies it:
-        assert!(0i64 >= required);
+        assert_eq!(horizon_required_height(50, 10, 25, 310, true, false), -285);
     }
 
     #[test]
     fn negative_peer_floor_is_handled_gracefully() {
         // Caller filters peer_floor <= 0 before reaching here, but the
         // function must not panic for a nonsensical input.
-        assert_eq!(horizon_required_height(-1, 10, 25, 300, true, false), -336);
+        assert_eq!(horizon_required_height(-1, 10, 25, 310, true, false), -336);
     }
 
     /// Issue #1304: when history pruning is on, the state-prune window is
@@ -2545,13 +2544,13 @@ mod horizon_required_height_tests {
     fn history_pruning_binds_required_height_to_citation_depth() {
         // Body GC on + pruning on: without pruning the required height
         // would be 665 (body window). Pruning tightens it to 965.
-        assert_eq!(horizon_required_height(1000, 10, 25, 300, true, true), 965);
+        assert_eq!(horizon_required_height(1000, 10, 25, 310, true, true), 965);
     }
 
     #[test]
     fn history_pruning_on_without_body_gc_is_citation_depth() {
         // With body GC off the two windows coincide at citation depth.
-        assert_eq!(horizon_required_height(1000, 10, 25, 300, false, true), 965);
+        assert_eq!(horizon_required_height(1000, 10, 25, 310, false, true), 965);
     }
 }
 

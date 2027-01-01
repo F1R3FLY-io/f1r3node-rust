@@ -517,6 +517,7 @@ async fn reinstated_effect_must_not_be_executed_again() {
         &runtime_manager,
         &mut nodes[2].block_store,
         casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty,
+        casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .expect("create proposal B on the full frontier");
@@ -626,6 +627,7 @@ async fn floor_covered_effect_survives_a_late_record() {
             &runtime_manager,
             &mut nodes[2].block_store,
             casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty,
+            casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
         )
         .await
         .expect("create the joining merge J");
@@ -751,6 +753,7 @@ async fn the_floor_never_designates_a_state_missing_the_settled_effect() {
             &runtime_manager,
             &mut nodes[2].block_store,
             casper::rust::blocks::proposer::proposer::DeploySelection::StandardAllowEmpty,
+            casper::rust::economics::bucket_view::LeakyBucketProposal::abstaining().fixed(),
         )
         .await
         .expect("create the joining merge");

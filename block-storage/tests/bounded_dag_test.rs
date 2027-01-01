@@ -64,6 +64,7 @@ fn lmdb_manager(directory: &std::path::Path) -> Box<dyn KeyValueStoreManager> {
         "recoveries-v1",
         "recovery-intents-v1",
         "recovery-lies-v1",
+        "votes-v1",
         "genesis-hash",
         "dag-membership-v1",
         "dag-height-v1",

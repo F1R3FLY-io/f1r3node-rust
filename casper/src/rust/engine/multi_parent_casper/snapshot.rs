@@ -60,7 +60,7 @@ fn prefilter_candidates_by_depth(
     max_parent_depth: i32,
     own_latest_message: Option<&BlockHash>,
 ) -> Result<Vec<BlockMessage>, CasperError> {
-    if max_parent_depth == i32::MAX || parents.len() <= 1 {
+    if parents.len() <= 1 {
         return Ok(parents);
     }
     let depth = max_parent_depth as i64;
@@ -450,7 +450,7 @@ pub(crate) async fn compute_snapshot(
     let unfiltered_parents = prefilter_candidates_by_depth(
         &dag,
         unfiltered_parents,
-        this.casper_shard_conf.max_parent_depth,
+        this.chain_parameters.max_parent_depth,
         own_latest_message.as_ref(),
     )?;
     let compacted_parents = prune_dag_covered_parents(&dag, unfiltered_parents)?;
@@ -482,9 +482,7 @@ pub(crate) async fn compute_snapshot(
         parents_after_count_limit.truncate(cap);
     }
 
-    let parents = if this.casper_shard_conf.max_parent_depth != i32::MAX
-        && parents_after_count_limit.len() > 1
-    {
+    let parents = if parents_after_count_limit.len() > 1 {
         let mut parents_with_meta: Vec<(BlockMessage, BlockMetadata)> =
             Vec::with_capacity(parents_after_count_limit.len());
         for b in parents_after_count_limit {
@@ -492,7 +490,7 @@ pub(crate) async fn compute_snapshot(
             parents_with_meta.push((b, meta));
         }
 
-        let depth = this.casper_shard_conf.max_parent_depth as i64;
+        let depth = this.chain_parameters.max_parent_depth as i64;
         // DEPTH CAP. The kept parents may span at most `max_parent_depth`
         // heights; wider is InvalidParents. The window is anchored on fork
         // choice's head, never on the highest parent: a proposer whose own tip
@@ -679,8 +677,7 @@ pub(crate) async fn compute_snapshot(
                     max_block_num
                 ))
             })?;
-            let earliest_block_number =
-                current_block_number - on_chain_state.shard_conf.deploy_lifespan;
+            let earliest_block_number = current_block_number - on_chain_state.chain.deploy_lifespan;
 
             // Propagate storage errors out of the walk. Silent
             // `.unwrap_or_default()` here is a correctness bug: a
@@ -848,7 +845,7 @@ async fn fork_choice_floor(
         latest.values(),
         BlockMetadata::from_block(&this.approved_block, None, None, None),
         crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            this.casper_shard_conf.fault_tolerance_threshold_ppm,
+            this.chain_parameters.fault_tolerance_threshold_ppm,
         ),
     )
     .await
@@ -869,7 +866,7 @@ async fn order_by_fork_choice<T>(
             floor,
             latest,
             this.casper_shard_conf.max_number_of_parents,
-            Some(this.casper_shard_conf.max_parent_depth),
+            Some(this.chain_parameters.max_parent_depth),
         )
         .await?;
     // Fork choice's head is where its descent stops, which need not be anyone's
@@ -976,6 +973,7 @@ pub(crate) async fn get_on_chain_state(
         let bm = &block.body.state.bonds;
         return Ok(OnChainCasperState {
             shard_conf: this.casper_shard_conf.clone(),
+            chain: this.chain_parameters.clone(),
             bonds_map: bm
                 .iter()
                 .map(|v| (v.validator.clone(), v.stake.to_bigint()))
@@ -1010,6 +1008,7 @@ pub(crate) async fn get_on_chain_state(
 
     Ok(OnChainCasperState {
         shard_conf: this.casper_shard_conf.clone(),
+        chain: this.chain_parameters.clone(),
         bonds_map: bm
             .iter()
             .map(|v| (v.validator.clone(), v.stake.to_bigint()))
@@ -1402,13 +1401,6 @@ mod tests {
             .expect("prefilter");
         assert_eq!(kept.len(), 1, "stale candidate must be pre-filtered");
         assert_eq!(kept[0].block_hash, head.block_hash, "head is kept");
-
-        // max_parent_depth = i32::MAX is the "no cap" sentinel; nothing is
-        // filtered, matching the depth cap's own passthrough.
-        let uncapped =
-            prefilter_candidates_by_depth(&dag, vec![head.clone(), stale.clone()], i32::MAX, None)
-                .expect("prefilter uncapped");
-        assert_eq!(uncapped.len(), 2, "uncapped depth preserves all candidates");
 
         // A candidate inside the window stays. head at 20, mid at 18, depth 5
         // → |20 - 18| = 2 <= 5.

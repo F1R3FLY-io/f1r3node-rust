@@ -462,6 +462,10 @@ impl Casper for StubCasper {
         self.ingest.need(hash).await
     }
 
+    fn bucket_view(&self) -> std::sync::Arc<casper::rust::economics::bucket_view::BucketView> {
+        unimplemented!("block ingest does not propose")
+    }
+
     fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {
         Ok(self.dag.contains(hash)?)
     }
@@ -587,6 +591,10 @@ impl MultiParentCasper for StubCasper {
     }
 
     fn casper_shard_conf(&self) -> &CasperShardConf { &self.snapshot.on_chain_state.shard_conf }
+
+    fn chain_parameters(&self) -> &casper::rust::chain_parameters::ChainParameters {
+        &self.snapshot.on_chain_state.chain
+    }
 
     fn runtime_manager(&self) -> Arc<RuntimeManager> { self.runtime_manager.clone() }
 

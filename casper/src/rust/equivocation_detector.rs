@@ -438,6 +438,7 @@ mod tests {
             block_number,
             sequence_number: block.seq_num,
             equivocates: None,
+            settled_history: false,
             directly_finalized: false,
             finalized: false,
             fault_tolerance_value: 0.0,

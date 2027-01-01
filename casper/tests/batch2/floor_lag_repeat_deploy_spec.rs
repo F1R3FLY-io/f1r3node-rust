@@ -184,12 +184,7 @@ async fn block_carrying_again(
         &node.block_store,
         &parent_hashes,
         &latest_messages,
-        FtThreshold::from_ppm(
-            snapshot
-                .on_chain_state
-                .shard_conf
-                .fault_tolerance_threshold_ppm,
-        ),
+        FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm),
     )
     .await
     .expect("floor context");
@@ -214,6 +209,7 @@ async fn block_carrying_again(
         block_number,
         sender: validator_identity.public_key.clone(),
         seq_num,
+        committee: Vec::new(),
     };
     let system_deploys = vec![SystemDeployEnum::Close(CloseBlockDeploy {
         initial_rand: system_deploy_util::generate_close_deploy_random_seed_from_pk(
@@ -313,7 +309,7 @@ async fn derived_floor(node: &TestNode, block: &BlockMessage) -> i64 {
         .await
         .expect("snapshot")
         .on_chain_state
-        .shard_conf
+        .chain
         .fault_tolerance_threshold_ppm;
     let latest_messages: BTreeMap<Validator, BlockHash> = block
         .justifications

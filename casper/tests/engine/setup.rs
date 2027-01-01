@@ -336,22 +336,13 @@ impl TestFixture {
 
         // Scala: implicit val casperShardConf = CasperShardConf(-1, shardId, "", finalizationRate, ...)
         let mut casper_shard_conf = CasperShardConf::new();
-        casper_shard_conf.fault_tolerance_threshold = -1.0;
         casper_shard_conf.shard_name = shard_id;
         casper_shard_conf.parent_shard_id = "".to_string();
         casper_shard_conf.finalization_rate = finalization_rate;
         casper_shard_conf.max_number_of_parents = i32::MAX;
-        casper_shard_conf.max_parent_depth = i32::MAX;
         casper_shard_conf.synchrony_constraint_threshold = 0.0;
         casper_shard_conf.height_constraint_threshold = i64::MAX;
-        casper_shard_conf.deploy_lifespan = 50;
         casper_shard_conf.casper_version = 1;
-        casper_shard_conf.bond_minimum = genesis_params.proof_of_stake.minimum_bond.clone();
-        casper_shard_conf.bond_maximum = genesis_params.proof_of_stake.maximum_bond.clone();
-        casper_shard_conf.epoch_length = genesis_params.proof_of_stake.epoch_length;
-        casper_shard_conf.quarantine_length = genesis_params.proof_of_stake.quarantine_length;
-        casper_shard_conf.min_phlo_price = (1).into();
-        casper_shard_conf.max_phlo_limit = genesis_params.proof_of_stake.max_phlo_limit;
 
         // **Scala equivalent**: exporter params with skip and take
         let exporter_params = ExporterParams {
@@ -399,6 +390,7 @@ impl TestFixture {
             genesis_params.proof_of_stake.deploy_lifespan,
             genesis_params.proof_of_stake.min_phlo_price,
             genesis_params.proof_of_stake.max_phlo_limit,
+            genesis_params.proof_of_stake.leaky_bucket,
             required_sigs,
             genesis_params
                 .proof_of_stake
@@ -625,6 +617,15 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
             epoch_length: 10000,
             quarantine_length: 50000,
             number_of_active_validators: 100,
+            leaky_bucket_reward_rate_ppm: 630,
+            leaky_bucket_lambda_base_ppm: 140,
+            leaky_bucket_theta_eject_ppm: 900_000,
+            leaky_bucket_eject_observation_blocks: 60,
+            leaky_bucket_breadth_exponent: 2,
+            leaky_bucket_recency_reference_ppm: 1_000_000,
+            leaky_bucket_vote_list_bound: 32,
+            leaky_bucket_max_overflow_claim_minimum_bonds: 10,
+            leaky_bucket_failed_claim_fee_ppm: 1_000,
             deploy_timestamp: None,
             genesis_block_number: 0,
             pos_multi_sig_public_keys: vec![],
@@ -656,7 +657,6 @@ pub fn minimal_casper_conf() -> casper::rust::casper_conf::CasperConf {
         enable_block_store_gc: false,
         enable_history_pruning: false,
         enable_cold_gc_sweep: false,
-        enable_strict_missing_leaf: false,
         synchrony_recovery_stall_window: Duration::from_secs(60),
         synchrony_recovery_cooldown: Duration::from_secs(20),
         synchrony_recovery_max_bypasses: 2,

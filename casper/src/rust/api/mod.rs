@@ -5,3 +5,4 @@ pub mod deploy_reconciliation;
 pub mod graph_generator;
 pub mod machine_verifiable_dag;
 pub mod pending_deploys;
+pub mod validator_liveness;

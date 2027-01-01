@@ -222,9 +222,9 @@ async fn finalized_chain(
     casper.genesis_hash = Some(chain[0].block_hash.clone());
     casper.last_finalized_block = chain.last().cloned();
     casper.shard_conf.enable_history_pruning = enable_history_pruning;
-    casper.shard_conf.max_parent_depth = 2;
+    casper.chain.max_parent_depth = 2;
     casper.shard_conf.mergeable_channels_gc_depth_buffer = 1;
-    assert_eq!(casper.shard_conf.state_retention_floor(5), 2);
+    assert_eq!(casper.shard_conf.state_retention_floor(5, 2), 2);
     for block in &chain {
         casper.add_block_to_store(block.clone());
     }
@@ -330,7 +330,7 @@ async fn api_over_a_capped_chain(
         fixture.block_store.clone(),
         dag,
     );
-    casper.shard_conf.max_phlo_limit = max_phlo_limit;
+    casper.chain.max_phlo_limit = max_phlo_limit;
     casper.genesis_hash = Some(genesis.block_hash.clone());
     casper.add_block_to_store(genesis.clone());
     casper.add_block_to_store(child.clone());

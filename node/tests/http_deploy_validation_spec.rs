@@ -67,7 +67,6 @@ fn app_state(engine_cell: EngineCell) -> AppState {
         false,
         "testnet".to_string(),
         "root".to_string(),
-        1.into(),
         "F1R3".to_string(),
         "F1R3".to_string(),
         8,
@@ -80,8 +79,6 @@ fn app_state(engine_cell: EngineCell) -> AppState {
         connections_cell.clone(),
         node_discovery.clone(),
         None,
-        100,
-        10,
         is_ready,
         None,
     );

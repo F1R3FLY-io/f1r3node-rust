@@ -1232,9 +1232,53 @@ pub enum Statement {
         recovered_to: ByteString,
         unheard: Vec<Unheard>,
     },
+    /// The sender's vote on a claim open at the block's floor.
+    Vote {
+        claim: ClaimId,
+        yea: bool,
+        /// Carried by a nay on an overflow claim, and by no other vote.
+        testimony: Option<OverflowTestimony>,
+    },
+}
+
+/// The kinds of statement, in the order a block's statements root commits
+/// the root of each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatementKind {
+    CommitteeHandoff,
+    RecoveryCommitment,
+    Recovery,
+    Vote,
+}
+
+impl StatementKind {
+    pub const ALL: [StatementKind; 4] = [
+        StatementKind::CommitteeHandoff,
+        StatementKind::RecoveryCommitment,
+        StatementKind::Recovery,
+        StatementKind::Vote,
+    ];
+
+    /// Whether slash evidence reads statements of this kind, so that an
+    /// evidence link carries them rather than only their root.
+    pub fn read_by_evidence(self) -> bool {
+        match self {
+            StatementKind::RecoveryCommitment | StatementKind::Recovery => true,
+            StatementKind::CommitteeHandoff | StatementKind::Vote => false,
+        }
+    }
 }
 
 impl Statement {
+    pub fn kind(&self) -> StatementKind {
+        match self {
+            Statement::CommitteeHandoff { .. } => StatementKind::CommitteeHandoff,
+            Statement::RecoveryCommitment { .. } => StatementKind::RecoveryCommitment,
+            Statement::Recovery { .. } => StatementKind::Recovery,
+            Statement::Vote { .. } => StatementKind::Vote,
+        }
+    }
+
     pub fn from_proto(proto: StatementProto) -> Result<Self, String> {
         match proto.statement {
             Some(statement_proto::Statement::CommitteeHandoff(handoff)) => {
@@ -1260,6 +1304,17 @@ impl Statement {
                     .into_iter()
                     .map(Unheard::from_proto)
                     .collect::<Result<Vec<_>, String>>()?,
+            }),
+            Some(statement_proto::Statement::Vote(vote)) => Ok(Statement::Vote {
+                claim: ClaimId::from_proto(
+                    vote.claim
+                        .ok_or_else(|| "Vote without a claim".to_string())?,
+                )?,
+                yea: vote.yea,
+                testimony: vote
+                    .testimony
+                    .map(OverflowTestimony::from_proto)
+                    .transpose()?,
             }),
             None => Err("Statement without a kind".to_string()),
         }
@@ -1304,6 +1359,17 @@ impl Statement {
                     recovery_id: recovery_id.clone(),
                     recovered_to: recovered_to.clone(),
                     unheard: unheard.iter().map(Unheard::to_proto).collect(),
+                })),
+            },
+            Statement::Vote {
+                claim,
+                yea,
+                testimony,
+            } => StatementProto {
+                statement: Some(statement_proto::Statement::Vote(VoteProto {
+                    claim: Some(claim.to_proto()),
+                    yea: *yea,
+                    testimony: testimony.as_ref().map(OverflowTestimony::to_proto),
                 })),
             },
         }
@@ -1550,7 +1616,7 @@ impl ProcessedDeploy {
 }
 
 /// Two blocks one sender signed at one sequence number, each with the
-/// previous block it names and the statements it carries: proof of an
+/// previous block it names and its recovery statements: proof of an
 /// equivocation that needs nothing else to check.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EquivocationEvidence {
@@ -1565,6 +1631,7 @@ pub struct EquivocationEvidence {
 pub enum SlashEvidence {
     Equivocation(EquivocationEvidence),
     LyingCommitment(Box<LyingCommitmentEvidence>),
+    DishonestVote(Box<DishonestVoteEvidence>),
 }
 
 impl SlashEvidence {
@@ -1573,12 +1640,42 @@ impl SlashEvidence {
         match self {
             Self::Equivocation(evidence) => &evidence.first,
             Self::LyingCommitment(evidence) => &evidence.block.block,
+            Self::DishonestVote(evidence) => &evidence.vote_block,
         }
     }
 }
 
-/// A block with its link: the entry naming its sender's previous block and the
-/// statements it carries.
+/// A nay on an overflow claim that the voter's own validated history
+/// contradicts: the block carrying it, and the claim. A judge reads the rest
+/// from the blocks it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DishonestVoteEvidence {
+    pub vote_block: BlockCommitment,
+    pub claim: ClaimId,
+}
+
+impl DishonestVoteEvidence {
+    pub fn from_proto(proto: DishonestVoteEvidenceProto) -> Result<Self, String> {
+        Ok(Self {
+            vote_block: BlockCommitment::from_proto(
+                proto
+                    .vote_block
+                    .ok_or("dishonest-vote evidence has no vote block")?,
+            )?,
+            claim: ClaimId::from_proto(proto.claim.ok_or("dishonest-vote evidence has no claim")?)?,
+        })
+    }
+
+    pub fn to_proto(&self) -> DishonestVoteEvidenceProto {
+        DishonestVoteEvidenceProto {
+            vote_block: Some(self.vote_block.to_proto()),
+            claim: Some(self.claim.to_proto()),
+        }
+    }
+}
+
+/// A block with its link: the entry naming its sender's previous block and its
+/// recovery statements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkedBlock {
     pub block: BlockCommitment,
@@ -1669,13 +1766,15 @@ impl LyingCommitmentEvidence {
 
 /// The entry of a block's justifications that names its sender's previous
 /// block, proven under the `justification_count` entries of
-/// `justifications_tree`, and every statement the block carries.
+/// `justifications_tree`; every statement the block carries of the kinds
+/// slash evidence reads; and the root of each other kind, in kind order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvidenceLink {
     pub justification_count: u32,
     pub justifications_tree: [u8; 32],
     pub previous: JustificationEntry,
     pub statements: Vec<Statement>,
+    pub withheld_roots: Vec<[u8; 32]>,
 }
 
 impl EvidenceLink {
@@ -1693,6 +1792,7 @@ impl EvidenceLink {
                 .into_iter()
                 .map(Statement::from_proto)
                 .collect::<Result<Vec<_>, String>>()?,
+            withheld_roots: roots_from_proto("withheldRoots", &proto.withheld_roots)?,
         })
     }
 
@@ -1702,6 +1802,44 @@ impl EvidenceLink {
             justifications_tree: self.justifications_tree.to_vec().into(),
             previous: Some(self.previous.to_proto()),
             statements: self.statements.iter().map(Statement::to_proto).collect(),
+            withheld_roots: roots_to_proto(&self.withheld_roots),
+        }
+    }
+}
+
+fn roots_from_proto(name: &str, roots: &[ByteString]) -> Result<Vec<[u8; 32]>, String> {
+    roots
+        .iter()
+        .map(|root| commitment_root(name, root))
+        .collect()
+}
+
+fn roots_to_proto(roots: &[[u8; 32]]) -> Vec<ByteString> {
+    roots.iter().map(|root| root.to_vec().into()).collect()
+}
+
+/// The proof that a block's statements root commits one statement: its place
+/// among the statements of its kind, and the root of every kind, in kind
+/// order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatementProof {
+    pub within: crypto::rust::hash::merkle::MerkleProof,
+    pub kind_roots: Vec<[u8; 32]>,
+}
+
+impl StatementProof {
+    fn from_proto(proto: &StatementProofProto) -> Result<Self, String> {
+        Ok(Self {
+            within: merkle_proof_from_proto(proto.index, &proto.path)?,
+            kind_roots: roots_from_proto("kindRoots", &proto.kind_roots)?,
+        })
+    }
+
+    fn to_proto(&self) -> StatementProofProto {
+        StatementProofProto {
+            index: self.within.index,
+            path: merkle_path_to_proto(&self.within),
+            kind_roots: roots_to_proto(&self.kind_roots),
         }
     }
 }
@@ -1715,7 +1853,7 @@ pub struct HandoffRecord {
     pub committee: Vec<Bond>,
     pub commitments: Vec<BlockCommitment>,
     pub unheard: Vec<Unheard>,
-    pub handoff_proofs: Vec<crypto::rust::hash::merkle::MerkleProof>,
+    pub handoff_proofs: Vec<StatementProof>,
 }
 
 fn merkle_proof_from_proto(
@@ -1769,7 +1907,7 @@ impl HandoffRecord {
             handoff_proofs: proto
                 .handoff_proofs
                 .iter()
-                .map(|proof| merkle_proof_from_proto(proof.index, &proof.path))
+                .map(StatementProof::from_proto)
                 .collect::<Result<Vec<_>, String>>()?,
         })
     }
@@ -1787,10 +1925,7 @@ impl HandoffRecord {
             handoff_proofs: self
                 .handoff_proofs
                 .iter()
-                .map(|proof| StatementProofProto {
-                    index: proof.index,
-                    path: merkle_path_to_proto(proof),
-                })
+                .map(StatementProof::to_proto)
                 .collect(),
         }
     }
@@ -1901,7 +2036,82 @@ pub enum SystemDeployData {
     CloseBlockSystemDeployData {
         handoff_record: Option<HandoffRecord>,
     },
+    /// The claims whose tally crossed at the block's floor, the ejected
+    /// validators whose grace that floor has passed, and the claims whose
+    /// deadline that floor has reached undecided.
+    ResolveClaims {
+        resolutions: Vec<ClaimResolution>,
+        grace_expiries: Vec<ByteString>,
+        expiries: Vec<ClaimId>,
+        floor_hash: ByteString,
+        floor_number: i64,
+    },
+    /// The votes the block carries, each a claim and whether it backs it.
+    RecordVotes {
+        votes: Vec<(ClaimId, bool)>,
+    },
     Empty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClaimOutcome {
+    Pass,
+    Fail,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimResolution {
+    pub claim: ClaimId,
+    pub outcome: ClaimOutcome,
+    /// For a passed ejection, and only for one: the target's last block at
+    /// the floor the ejection passed at, empty when the floor holds none.
+    /// Its freeze covers the target's own blocks off the chain below it.
+    pub from_hash: Option<ByteString>,
+}
+
+impl ClaimResolution {
+    /// Whether this resolution must carry `from_hash`.
+    pub fn freezes_target(&self) -> bool {
+        self.claim.family == ClaimFamily::Eject && self.outcome == ClaimOutcome::Pass
+    }
+
+    fn from_proto(proto: ClaimResolutionProto) -> Result<Self, String> {
+        let outcome = match ClaimOutcomeProto::try_from(proto.outcome) {
+            Ok(ClaimOutcomeProto::ClaimOutcomePass) => ClaimOutcome::Pass,
+            Ok(ClaimOutcomeProto::ClaimOutcomeFail) => ClaimOutcome::Fail,
+            Ok(ClaimOutcomeProto::ClaimOutcomeUnspecified) | Err(_) => {
+                return Err(format!("Unknown claim outcome {}", proto.outcome))
+            }
+        };
+        let resolution = Self {
+            claim: ClaimId::from_proto(
+                proto
+                    .claim
+                    .ok_or_else(|| "A claim resolution names no claim".to_string())?,
+            )?,
+            outcome,
+            from_hash: proto.from_hash.map(|start| start.hash),
+        };
+        if resolution.freezes_target() != resolution.from_hash.is_some() {
+            return Err(format!(
+                "a claim resolution carries a freeze start exactly when it passes an \
+                 ejection: {resolution:?}"
+            ));
+        }
+        Ok(resolution)
+    }
+
+    fn to_proto(&self) -> ClaimResolutionProto {
+        let outcome = match self.outcome {
+            ClaimOutcome::Pass => ClaimOutcomeProto::ClaimOutcomePass,
+            ClaimOutcome::Fail => ClaimOutcomeProto::ClaimOutcomeFail,
+        };
+        ClaimResolutionProto {
+            claim: Some(self.claim.to_proto()),
+            outcome: outcome as i32,
+            from_hash: self.from_hash.clone().map(|hash| FreezeStartProto { hash }),
+        }
+    }
 }
 
 impl SystemDeployData {
@@ -1937,22 +2147,22 @@ impl SystemDeployData {
                     slash.second.is_some(),
                     slash.first_link.is_some(),
                     slash.second_link.is_some(),
-                ];
-                let evidence = match slash.lie {
-                    Some(lie) if pair.iter().all(|present| !present) => {
-                        SlashEvidence::LyingCommitment(Box::new(
-                            LyingCommitmentEvidence::from_proto(lie)?,
-                        ))
-                    }
-                    Some(_) => {
-                        return Err("A slash carries both an equivocation and a lie".to_string())
-                    }
-                    None => SlashEvidence::Equivocation(EquivocationEvidence {
+                ]
+                .contains(&true);
+                let evidence = match (slash.lie, slash.dishonest_vote) {
+                    (None, None) => SlashEvidence::Equivocation(EquivocationEvidence {
                         first: commitment(slash.first)?,
                         second: commitment(slash.second)?,
                         first_link: link(slash.first_link)?,
                         second_link: link(slash.second_link)?,
                     }),
+                    (Some(lie), None) if !pair => SlashEvidence::LyingCommitment(Box::new(
+                        LyingCommitmentEvidence::from_proto(lie)?,
+                    )),
+                    (None, Some(vote)) if !pair => SlashEvidence::DishonestVote(Box::new(
+                        DishonestVoteEvidence::from_proto(vote)?,
+                    )),
+                    _ => return Err("A slash carries more than one kind of evidence".to_string()),
                 };
                 Ok(Self::Slash {
                     evidence: Box::new(evidence),
@@ -1965,6 +2175,39 @@ impl SystemDeployData {
                         .handoff_record
                         .map(HandoffRecord::from_proto)
                         .transpose()?,
+                })
+            }
+            system_deploy_data_proto::SystemDeploy::ResolveClaimsSystemDeploy(resolve) => {
+                Ok(Self::ResolveClaims {
+                    resolutions: resolve
+                        .resolutions
+                        .into_iter()
+                        .map(ClaimResolution::from_proto)
+                        .collect::<Result<Vec<_>, String>>()?,
+                    grace_expiries: resolve.grace_expiries,
+                    expiries: resolve
+                        .expiries
+                        .into_iter()
+                        .map(ClaimId::from_proto)
+                        .collect::<Result<Vec<_>, String>>()?,
+                    floor_hash: resolve.floor_hash,
+                    floor_number: resolve.floor_number,
+                })
+            }
+            system_deploy_data_proto::SystemDeploy::RecordVotesSystemDeploy(record) => {
+                Ok(Self::RecordVotes {
+                    votes: record
+                        .votes
+                        .into_iter()
+                        .map(|vote| {
+                            Ok((
+                                ClaimId::from_proto(vote.claim.ok_or_else(|| {
+                                    "A recorded vote names no claim".to_string()
+                                })?)?,
+                                vote.yea,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, String>>()?,
                 })
             }
         }
@@ -1984,6 +2227,7 @@ impl SystemDeployData {
                         first_link: Some(evidence.first_link.to_proto()),
                         second_link: Some(evidence.second_link.to_proto()),
                         lie: None,
+                        dishonest_vote: None,
                     },
                     SlashEvidence::LyingCommitment(lie) => SlashSystemDeployDataProto {
                         issuer_public_key: issuer_public_key.bytes.into(),
@@ -1992,6 +2236,16 @@ impl SystemDeployData {
                         first_link: None,
                         second_link: None,
                         lie: Some(lie.to_proto()),
+                        dishonest_vote: None,
+                    },
+                    SlashEvidence::DishonestVote(vote) => SlashSystemDeployDataProto {
+                        issuer_public_key: issuer_public_key.bytes.into(),
+                        first: None,
+                        second: None,
+                        first_link: None,
+                        second_link: None,
+                        lie: None,
+                        dishonest_vote: Some(vote.to_proto()),
                     },
                 })),
             },
@@ -1999,6 +2253,36 @@ impl SystemDeployData {
                 system_deploy: Some(SystemDeploy::CloseBlockSystemDeploy(
                     CloseBlockSystemDeployDataProto {
                         handoff_record: handoff_record.as_ref().map(HandoffRecord::to_proto),
+                    },
+                )),
+            },
+            Self::ResolveClaims {
+                resolutions,
+                grace_expiries,
+                expiries,
+                floor_hash,
+                floor_number,
+            } => SystemDeployDataProto {
+                system_deploy: Some(SystemDeploy::ResolveClaimsSystemDeploy(
+                    ResolveClaimsSystemDeployDataProto {
+                        resolutions: resolutions.iter().map(ClaimResolution::to_proto).collect(),
+                        grace_expiries,
+                        expiries: expiries.iter().map(ClaimId::to_proto).collect(),
+                        floor_hash,
+                        floor_number,
+                    },
+                )),
+            },
+            Self::RecordVotes { votes } => SystemDeployDataProto {
+                system_deploy: Some(SystemDeploy::RecordVotesSystemDeploy(
+                    RecordVotesSystemDeployDataProto {
+                        votes: votes
+                            .iter()
+                            .map(|(claim, yea)| RecordedVoteProto {
+                                claim: Some(claim.to_proto()),
+                                yea: *yea,
+                            })
+                            .collect(),
                     },
                 )),
             },
@@ -2436,6 +2720,170 @@ impl Bond {
         BondProto {
             validator: self.validator,
             stake: self.stake.to_wire().to_vec().into(),
+        }
+    }
+}
+
+/// One ejection's freeze: over block numbers from the floor the ejection
+/// passed at through the block that paid its rejoin, or open while the
+/// validator is still ejected; and over the frozen validator's own blocks
+/// off its chain below `from_hash`, its last block at that floor (empty when
+/// the floor holds none), however low their numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FreezeInterval {
+    pub from: i64,
+    pub from_hash: ByteString,
+    pub rejoin: Option<Rejoin>,
+}
+
+/// A paid rejoin: the block that paid it and the topup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rejoin {
+    pub at: i64,
+    pub topup: TokenAmount,
+}
+
+impl FreezeInterval {
+    /// Whether the freeze covers a block numbered `number`, for the frozen
+    /// validator's bucket. `own_on_chain` is set when the frozen validator
+    /// sent the block, and says whether the block is on its chain below
+    /// `from_hash`. A block it signs after the freeze began is not, whatever
+    /// its number: one built on old parents carries a low number, and a
+    /// recovery may reuse a sequence number.
+    pub fn covers(&self, number: i64, own_on_chain: Option<bool>) -> bool {
+        let before_rejoin = self
+            .rejoin
+            .as_ref()
+            .is_none_or(|rejoin| number <= rejoin.at);
+        before_rejoin && (self.from <= number || own_on_chain == Some(false))
+    }
+
+    fn from_proto(proto: FreezeIntervalProto) -> Result<Self, String> {
+        Ok(Self {
+            from: proto.from,
+            from_hash: proto.from_hash,
+            rejoin: proto
+                .rejoin
+                .map(|rejoin| {
+                    Ok::<_, String>(Rejoin {
+                        at: rejoin.at,
+                        topup: TokenAmount::from_wire(&rejoin.topup)?,
+                    })
+                })
+                .transpose()?,
+        })
+    }
+
+    fn to_proto(&self) -> FreezeIntervalProto {
+        FreezeIntervalProto {
+            from: self.from,
+            from_hash: self.from_hash.clone(),
+            rejoin: self.rejoin.as_ref().map(|rejoin| RejoinProto {
+                at: rejoin.at,
+                topup: rejoin.topup.to_wire().to_vec().into(),
+            }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ClaimFamily {
+    Eject,
+    Rejoin,
+    Overflow,
+}
+
+impl ClaimFamily {
+    /// The family's name in the proof-of-stake contract.
+    pub fn contract_name(self) -> &'static str {
+        match self {
+            Self::Eject => "eject",
+            Self::Rejoin => "rejoin",
+            Self::Overflow => "overflow",
+        }
+    }
+
+    fn from_proto(family: i32) -> Result<Self, String> {
+        match ClaimFamilyProto::try_from(family) {
+            Ok(ClaimFamilyProto::ClaimFamilyEject) => Ok(ClaimFamily::Eject),
+            Ok(ClaimFamilyProto::ClaimFamilyRejoin) => Ok(ClaimFamily::Rejoin),
+            Ok(ClaimFamilyProto::ClaimFamilyOverflow) => Ok(ClaimFamily::Overflow),
+            Ok(ClaimFamilyProto::ClaimFamilyUnspecified) | Err(_) => {
+                Err(format!("Unknown claim family {family}"))
+            }
+        }
+    }
+
+    fn to_proto(self) -> i32 {
+        match self {
+            ClaimFamily::Eject => ClaimFamilyProto::ClaimFamilyEject as i32,
+            ClaimFamily::Rejoin => ClaimFamilyProto::ClaimFamilyRejoin as i32,
+            ClaimFamily::Overflow => ClaimFamilyProto::ClaimFamilyOverflow as i32,
+        }
+    }
+}
+
+/// A claim recorded in PoS state, named by its family, its target, the block
+/// number it was opened at and the validator that opened it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClaimId {
+    pub family: ClaimFamily,
+    pub target: ByteString,
+    pub opened_at: i64,
+    pub proposer: ByteString,
+}
+
+impl ClaimId {
+    pub fn from_proto(proto: ClaimIdProto) -> Result<Self, String> {
+        Ok(Self {
+            family: ClaimFamily::from_proto(proto.family)?,
+            target: proto.target,
+            opened_at: proto.opened_at,
+            proposer: proto.proposer,
+        })
+    }
+
+    pub fn to_proto(&self) -> ClaimIdProto {
+        ClaimIdProto {
+            family: self.family.to_proto(),
+            target: self.target.clone(),
+            opened_at: self.opened_at,
+            proposer: self.proposer.clone(),
+        }
+    }
+}
+
+/// What a nay on an overflow claim was decided under: the claim's amount, and
+/// what the voting block's floor records of the claimant — its total paid and
+/// its freezes, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverflowTestimony {
+    pub amount: TokenAmount,
+    pub floor_number: i64,
+    pub claimed_total: TokenAmount,
+    pub freezes: Vec<FreezeInterval>,
+}
+
+impl OverflowTestimony {
+    fn from_proto(proto: OverflowTestimonyProto) -> Result<Self, String> {
+        Ok(Self {
+            amount: TokenAmount::from_wire(&proto.amount)?,
+            floor_number: proto.floor_number,
+            claimed_total: TokenAmount::from_wire(&proto.claimed_total)?,
+            freezes: proto
+                .freezes
+                .into_iter()
+                .map(FreezeInterval::from_proto)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    fn to_proto(&self) -> OverflowTestimonyProto {
+        OverflowTestimonyProto {
+            amount: self.amount.to_wire().to_vec().into(),
+            floor_number: self.floor_number,
+            claimed_total: self.claimed_total.to_wire().to_vec().into(),
+            freezes: self.freezes.iter().map(FreezeInterval::to_proto).collect(),
         }
     }
 }
@@ -3079,6 +3527,7 @@ mod tests {
                 recovered_to: Bytes::from(vec![seed + 2; 32]),
                 unheard: Vec::new(),
             }],
+            withheld_roots: vec![[seed + 3; 32]],
         }
     }
 
@@ -3152,6 +3601,15 @@ mod tests {
             }),
             lie(Contradiction::Cited(link(6).previous)),
             lie(Contradiction::Finalized(vec![commitment(7), commitment(8)])),
+            SlashEvidence::DishonestVote(Box::new(DishonestVoteEvidence {
+                vote_block: commitment(10),
+                claim: ClaimId {
+                    family: ClaimFamily::Overflow,
+                    target: Bytes::from(vec![0x06; 65]),
+                    opened_at: 4,
+                    proposer: Bytes::from(vec![0x07; 65]),
+                },
+            })),
         ] {
             let slash = SystemDeployData::create_slash(evidence, PublicKey::from_bytes(b"issuer"));
             assert_eq!(
@@ -3163,10 +3621,29 @@ mod tests {
             lie(Contradiction::Finalized(Vec::new())),
             PublicKey::from_bytes(b"issuer"),
         ));
+        let mut lie_and_vote = both.clone();
         if let Some(SystemDeploy::SlashSystemDeploy(slash)) = both.system_deploy.as_mut() {
             slash.first = Some(commitment(1).to_proto());
         }
         assert!(SystemDeployData::from_proto(both).is_err());
+        if let Some(SystemDeploy::SlashSystemDeploy(slash)) = lie_and_vote.system_deploy.as_mut() {
+            slash.dishonest_vote = Some(DishonestVoteEvidenceProto {
+                vote_block: Some(commitment(10).to_proto()),
+                claim: Some(
+                    ClaimId {
+                        family: ClaimFamily::Overflow,
+                        target: Bytes::from(vec![0x06; 65]),
+                        opened_at: 4,
+                        proposer: Bytes::from(vec![0x07; 65]),
+                    }
+                    .to_proto(),
+                ),
+            });
+        }
+        assert!(
+            SystemDeployData::from_proto(lie_and_vote).is_err(),
+            "a slash carries one kind of evidence"
+        );
 
         let recorded = HandoffRecord {
             epoch: 3,
@@ -3193,9 +3670,12 @@ mod tests {
                     above: None,
                 }],
             }],
-            handoff_proofs: vec![crypto::rust::hash::merkle::MerkleProof {
-                index: 2,
-                siblings: vec![([6; 32], true)],
+            handoff_proofs: vec![StatementProof {
+                within: crypto::rust::hash::merkle::MerkleProof {
+                    index: 2,
+                    siblings: vec![([6; 32], true)],
+                },
+                kind_roots: vec![[7; 32], [8; 32], [9; 32]],
             }],
         };
         for close in [
@@ -3205,6 +3685,66 @@ mod tests {
             assert_eq!(
                 SystemDeployData::from_proto(SystemDeployData::to_proto(close.clone())).unwrap(),
                 close
+            );
+        }
+
+        let claim = |family| ClaimId {
+            family,
+            target: Bytes::from(vec![0x06; 65]),
+            opened_at: 4,
+            proposer: Bytes::from(vec![0x07; 65]),
+        };
+        let resolve = |resolutions| SystemDeployData::ResolveClaims {
+            resolutions,
+            grace_expiries: vec![Bytes::from(vec![0x08; 65])],
+            expiries: vec![claim(ClaimFamily::Overflow)],
+            floor_hash: Bytes::from(vec![0x09; 32]),
+            floor_number: 12,
+        };
+        let recorded = SystemDeployData::RecordVotes {
+            votes: vec![
+                (claim(ClaimFamily::Eject), false),
+                (claim(ClaimFamily::Overflow), true),
+            ],
+        };
+        assert_eq!(
+            SystemDeployData::from_proto(SystemDeployData::to_proto(recorded.clone())).unwrap(),
+            recorded
+        );
+        let resolved = resolve(vec![
+            ClaimResolution {
+                claim: claim(ClaimFamily::Eject),
+                outcome: ClaimOutcome::Pass,
+                from_hash: Some(ByteString::new()),
+            },
+            ClaimResolution {
+                claim: claim(ClaimFamily::Rejoin),
+                outcome: ClaimOutcome::Fail,
+                from_hash: None,
+            },
+        ]);
+        assert_eq!(
+            SystemDeployData::from_proto(SystemDeployData::to_proto(resolved.clone())).unwrap(),
+            resolved
+        );
+        for unfrozen in [
+            ClaimResolution {
+                claim: claim(ClaimFamily::Eject),
+                outcome: ClaimOutcome::Pass,
+                from_hash: None,
+            },
+            ClaimResolution {
+                claim: claim(ClaimFamily::Eject),
+                outcome: ClaimOutcome::Fail,
+                from_hash: Some(ByteString::from(vec![3u8; 32])),
+            },
+        ] {
+            assert!(
+                SystemDeployData::from_proto(SystemDeployData::to_proto(resolve(vec![
+                    unfrozen.clone()
+                ])))
+                .is_err(),
+                "{unfrozen:?}"
             );
         }
 

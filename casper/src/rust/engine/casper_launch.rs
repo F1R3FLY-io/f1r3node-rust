@@ -280,45 +280,19 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
     ) -> Self {
         // Scala equivalent: val casperShardConf = CasperShardConf(...)
         let casper_shard_conf = CasperShardConf {
-            fault_tolerance_threshold: conf.fault_tolerance_threshold,
-            // Locally-derived exact ppm from the configured f32. On a joining/
-            // existing chain, `initializing` overwrites it with the on-chain ppm
-            // (the single exact conversion point).
-            fault_tolerance_threshold_ppm: ProofOfStake::fault_tolerance_threshold_to_ppm(
-                conf.fault_tolerance_threshold,
-            ),
             shard_name: conf.shard_name.clone(),
             parent_shard_id: conf.parent_shard_id.clone(),
             finalization_rate: conf.finalization_rate,
             max_number_of_parents: conf.max_number_of_parents,
-            max_parent_depth: conf.max_parent_depth,
             synchrony_constraint_threshold: conf.synchrony_constraint_threshold,
             height_constraint_threshold: conf.height_constraint_threshold,
-            deploy_lifespan: conf.deploy_lifespan,
-            // Zero derives the budget from the citability window
-            // (max-parent-depth heights of cadence) with a 5x margin. The
-            // launch always produces a bound: `None` (unbounded) is
-            // reserved for constructions that bypass operator conf.
-            deploy_play_budget: Some(if conf.deploy_play_budget.is_zero() {
-                std::time::Duration::from_millis(
-                    ((conf.max_parent_depth as i64).max(1)
-                        * (conf.heartbeat_conf.check_interval.as_millis() as i64)
-                        / 5) as u64,
-                )
-            } else {
-                conf.deploy_play_budget
-            }),
-            // A derived budget is provisional: hash_set_casper recomputes it
-            // from the ADOPTED max-parent-depth.
+            // Zero derives the budget from the chain's citability window,
+            // which `hash_set_casper` knows and launch does not.
+            deploy_play_budget: (!conf.deploy_play_budget.is_zero())
+                .then_some(conf.deploy_play_budget),
             deploy_play_budget_is_derived: conf.deploy_play_budget.is_zero(),
             heartbeat_check_interval: conf.heartbeat_conf.check_interval,
             casper_version: crate::rust::casper::CASPER_PROTOCOL_VERSION,
-            bond_minimum: conf.genesis_block_data.bond_minimum.clone(),
-            bond_maximum: conf.genesis_block_data.bond_maximum.clone(),
-            epoch_length: conf.genesis_block_data.epoch_length,
-            quarantine_length: conf.genesis_block_data.quarantine_length,
-            min_phlo_price: conf.min_phlo_price.clone(),
-            max_phlo_limit: conf.max_phlo_limit,
             deploy_heartbeat_wake_enabled: deploy_heartbeat_wake,
             disable_validator_progress_check: standalone,
             enable_mergeable_channel_gc: conf.enable_mergeable_channel_gc,
@@ -383,11 +357,12 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.conf.genesis_block_data.epoch_length,
             self.conf.genesis_block_data.quarantine_length,
             self.conf.genesis_block_data.number_of_active_validators,
-            self.casper_shard_conf.fault_tolerance_threshold_ppm,
-            self.casper_shard_conf.max_parent_depth,
-            self.casper_shard_conf.deploy_lifespan,
-            self.casper_shard_conf.min_phlo_price.clone(),
-            self.casper_shard_conf.max_phlo_limit,
+            ProofOfStake::fault_tolerance_threshold_to_ppm(self.conf.fault_tolerance_threshold),
+            self.conf.max_parent_depth,
+            self.conf.deploy_lifespan,
+            self.conf.min_phlo_price.clone(),
+            self.conf.max_phlo_limit,
+            self.conf.genesis_block_data.leaky_bucket(),
             self.conf.genesis_ceremony.required_signatures,
             self.conf
                 .genesis_block_data
@@ -550,11 +525,12 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             self.conf.genesis_block_data.epoch_length,
             self.conf.genesis_block_data.quarantine_length,
             self.conf.genesis_block_data.number_of_active_validators,
-            self.casper_shard_conf.fault_tolerance_threshold_ppm,
-            self.casper_shard_conf.max_parent_depth,
-            self.casper_shard_conf.deploy_lifespan,
-            self.casper_shard_conf.min_phlo_price.clone(),
-            self.casper_shard_conf.max_phlo_limit,
+            ProofOfStake::fault_tolerance_threshold_to_ppm(self.conf.fault_tolerance_threshold),
+            self.conf.max_parent_depth,
+            self.conf.deploy_lifespan,
+            self.conf.min_phlo_price.clone(),
+            self.conf.max_phlo_limit,
+            self.conf.genesis_block_data.leaky_bucket(),
             self.casper_shard_conf.shard_name.clone(),
             self.conf.genesis_block_data.deploy_timestamp,
             self.conf.genesis_ceremony.required_signatures,
@@ -635,20 +611,6 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
         Ok(())
     }
 
-    async fn adopt_chain_parameters(
-        &self,
-        casper_shard_conf: &mut CasperShardConf,
-    ) -> Result<(), CasperError> {
-        let consensus_state =
-            crate::rust::casper::consensus_state_hash(&self.block_dag_storage, &self.block_store)?;
-        crate::rust::casper::adopt_on_chain_consensus_parameters(
-            &self.runtime_manager,
-            &consensus_state,
-            casper_shard_conf,
-        )
-        .await
-    }
-
     /// The unified has-data / no-data launch path. `stored_approved_block`
     /// carries the on-disk approved block (if any) into Initializing's
     /// startup horizon probe: within window, Initializing short-circuits
@@ -680,31 +642,10 @@ impl<T: TransportLayer + Send + Sync + Clone + 'static> CasperLaunchImpl<T> {
             }) as Pin<Box<dyn Future<Output = Result<(), CasperError>> + Send>>
         });
 
-        // A node that holds state measures every window with the chain's
-        // consensus parameters, as casper does once it runs. One that cannot
-        // read them cannot show it is within peers' window, so it syncs the
-        // finalized state instead of resuming.
-        let mut casper_shard_conf = self.casper_shard_conf.clone();
-        let stored_approved_block = match stored_approved_block {
-            Some(stored) => match self.adopt_chain_parameters(&mut casper_shard_conf).await {
-                Ok(()) => Some(stored),
-                Err(err) => {
-                    tracing::warn!(
-                        error = %err,
-                        "The chain's consensus parameters cannot be read from this node's \
-                         state; syncing the finalized state instead of resuming"
-                    );
-                    casper_shard_conf = self.casper_shard_conf.clone();
-                    None
-                }
-            },
-            None => None,
-        };
-
         // Scala equivalent: Engine.transitionToInitializing(...)
         transition_to_initializing(
             &self.ingest,
-            &casper_shard_conf,
+            &self.casper_shard_conf,
             &validator_id,
             &self.signing_record,
             init,

@@ -115,6 +115,10 @@ mod tests {
 
         fn casper_shard_conf(&self) -> &CasperShardConf { self.inner.casper_shard_conf() }
 
+        fn chain_parameters(&self) -> &casper::rust::chain_parameters::ChainParameters {
+            self.inner.chain_parameters()
+        }
+
         fn genesis_block_hash(&self) -> Result<Option<BlockHash>, CasperError> {
             self.inner.genesis_block_hash()
         }
@@ -153,6 +157,10 @@ mod tests {
     impl Casper for ValidatorAwareNoOpsCasper {
         async fn get_snapshot(&self) -> Result<CasperSnapshot, CasperError> {
             self.inner.get_snapshot().await
+        }
+
+        fn bucket_view(&self) -> std::sync::Arc<casper::rust::economics::bucket_view::BucketView> {
+            self.inner.bucket_view()
         }
 
         fn dag_contains(&self, hash: &BlockHash) -> Result<bool, CasperError> {

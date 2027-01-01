@@ -72,6 +72,7 @@ async fn compute_state(
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             },
             None,
         )
@@ -99,6 +100,7 @@ async fn replay_compute_state(
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             },
             None,
             false,
@@ -800,6 +802,7 @@ async fn an_exhausted_play_budget_still_carries_exactly_one_deploy() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                     Some(std::time::Duration::ZERO),
@@ -838,6 +841,7 @@ async fn an_ample_play_budget_carries_the_whole_pool() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                     Some(std::time::Duration::from_secs(120)),
@@ -876,6 +880,7 @@ where
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             })
             .await;
     }
@@ -905,6 +910,7 @@ where
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     })
                     .await;
             }
@@ -1273,6 +1279,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                 )
@@ -1294,6 +1301,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                     false,
@@ -1331,6 +1339,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                 )
@@ -1352,6 +1361,7 @@ async fn compute_state_then_compute_bonds_should_be_replayable_after_all() {
                         block_number: 0,
                         sender: genesis_context.validator_pks()[0].clone(),
                         seq_num: 0,
+                        committee: Vec::new(),
                     },
                     None,
                     false,
@@ -1641,6 +1651,7 @@ async fn compute_state_should_be_replayed_by_replay_compute_state() {
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let invalid_blocks = HashMap::new();
@@ -1799,6 +1810,7 @@ async fn compute_state_should_charge_deploys_separately() {
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let invalid_blocks = HashMap::new();
@@ -2034,6 +2046,7 @@ async fn invalid_replay(source: String) -> Result<StateHash, CasperError> {
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             let invalid_blocks = HashMap::new();
@@ -2153,6 +2166,7 @@ async fn joins_should_be_replayed_correctly() {
                 block_number: 1,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 1,
+                committee: Vec::new(),
             };
 
             let invalid_blocks = HashMap::new();
@@ -2268,6 +2282,7 @@ async fn replay_on_independent_runtime_should_match_play_cost_for_duplicate_send
             block_number: 1,
             sender: genesis_context.validator_pks()[0].clone(),
             seq_num: 1,
+            committee: Vec::new(),
         };
 
         let (_play_post, play_deploys, play_sys_deploys) = rm_play
@@ -2386,6 +2401,7 @@ async fn cross_deploy_bridge_full_admin_flow() {
                 block_number: block_number as i64,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: block_number as i32,
+                committee: Vec::new(),
             },
             None,
         )
@@ -2576,6 +2592,7 @@ in {{
                     block_number: block_number as i64,
                     sender: genesis_context.validator_pks()[0].clone(),
                     seq_num: block_number as i32,
+                    committee: Vec::new(),
                 },
                 None,
             )
@@ -2716,12 +2733,14 @@ async fn bridge_query_survives_multi_parent_merge() {
         snapshot.max_seq_nums = max_seq_nums;
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
-        shard_conf.max_parent_depth = 0;
-        shard_conf.deploy_lifespan = 50;
+        let mut chain = casper::rust::chain_parameters::ChainParameters::unset();
+        chain.max_parent_depth = 0;
+        chain.deploy_lifespan = 50;
         let mut bonds_map = HashMap::new();
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
+            chain,
             bonds_map,
             active_validators: vec![validator.clone()],
         };
@@ -3095,12 +3114,14 @@ async fn concurrent_registry_inserts_should_not_conflict() {
         snapshot.max_seq_nums = max_seq_nums;
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
-        shard_conf.max_parent_depth = 0;
-        shard_conf.deploy_lifespan = 50;
+        let mut chain = casper::rust::chain_parameters::ChainParameters::unset();
+        chain.max_parent_depth = 0;
+        chain.deploy_lifespan = 50;
         let mut bonds_map = HashMap::new();
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
+            chain,
             bonds_map,
             active_validators: vec![validator.clone()],
         };
@@ -3689,6 +3710,7 @@ async fn parallel_replay_determinism() {
                 block_number: 0,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 0,
+                committee: Vec::new(),
             };
 
             // Play the deploy with CloseBlockDeploy system deploy
@@ -3868,12 +3890,14 @@ async fn stale_diff_application_corrupts_merged_state() {
         snapshot.max_seq_nums = max_seq_nums;
         let mut shard_conf = CasperShardConf::new();
         shard_conf.shard_name = shard_name.clone();
-        shard_conf.max_parent_depth = 0;
-        shard_conf.deploy_lifespan = 50;
+        let mut chain = casper::rust::chain_parameters::ChainParameters::unset();
+        chain.max_parent_depth = 0;
+        chain.deploy_lifespan = 50;
         let mut bonds_map = HashMap::new();
         bonds_map.insert(validator.clone(), 100.into());
         snapshot.on_chain_state = OnChainCasperState {
             shard_conf,
+            chain,
             bonds_map,
             active_validators: vec![validator.clone()],
         };
@@ -4284,50 +4308,53 @@ async fn fault_tolerance_threshold_ppm_round_trips_through_genesis() {
     let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
     let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
 
-    // Two independent reads model two nodes with DIFFERENT local configs: the
-    // local threshold is not an input to the read, so both adopt 330_000.
-    let first = runtime_manager
-        .get_fault_tolerance_threshold_ppm(&post_state)
+    let read = runtime_manager
+        .chain_parameters(&post_state)
         .await
-        .expect("on-chain FTT query");
-    let second = runtime_manager
-        .get_fault_tolerance_threshold_ppm(&post_state)
-        .await
-        .expect("on-chain FTT query (second node)");
-
+        .expect("on-chain parameters");
     assert_eq!(
-        first,
-        Some(330_000),
-        "genesis must bake the protocol fault-tolerance threshold into the PoS \
-         contract and expose it via getFaultToleranceThresholdPpm"
-    );
-    assert_eq!(
-        first, second,
-        "every node must read the identical protocol threshold from chain state"
+        read.fault_tolerance_threshold_ppm, 330_000,
+        "genesis must bake the protocol fault-tolerance threshold into the PoS contract"
     );
 }
 
-/// Consensus-parameters round-trip: genesis bakes (max-parent-depth,
-/// deploy-lifespan, min-phlo-price, epoch-length, max-phlo-limit) into the PoS
-/// contract and any node can read them back from any post-state — the same
-/// shard-uniformity mechanism as the protocol FTT, extended to the parameters
-/// the validity rules (parent spread, expiry, repeat-deploy, phlo floor, phlo
-/// cap) fork on.
+/// Genesis bakes every chain parameter into the PoS contract and any node
+/// reads them back by name from any post-state: the parameters the validity
+/// rules (parent spread, expiry, repeat-deploy, phlo floor, phlo cap) fork on,
+/// and the leaky-bucket parameters with the windows derived from them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_round_trip_through_genesis() {
+async fn chain_parameters_round_trip_through_genesis() {
+    use std::num::NonZeroU32;
+
+    use casper::rust::economics::bucket_view::LeakyBucketParams;
+    use casper::rust::economics::reward::RewardParams;
+    use casper::rust::genesis::contracts::proof_of_stake::LeakyBucketGenesis;
+
     use crate::util::genesis_builder::GenesisBuilder;
     use crate::util::rholang::resources::{
         mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
     };
 
-    // Values the test-genesis defaults (15, 50, 0, 1000) can never produce by accident.
+    // Values the test-genesis defaults can never produce by accident, each
+    // distinct from every other, so a value read under the wrong name fails.
     let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
+    parameters.2.proof_of_stake.fault_tolerance_threshold_ppm = 330_000;
     parameters.2.proof_of_stake.max_parent_depth = 21;
     parameters.2.proof_of_stake.deploy_lifespan = 70;
     parameters.2.proof_of_stake.min_phlo_price = (3).into();
     parameters.2.proof_of_stake.epoch_length = 9;
-    parameters.2.proof_of_stake.quarantine_length = 23;
+    parameters.2.proof_of_stake.quarantine_length = 123;
     parameters.2.proof_of_stake.max_phlo_limit = 7_000_000;
+    parameters.2.proof_of_stake.leaky_bucket = LeakyBucketGenesis {
+        reward_rate_ppm: 1_234_567,
+        lambda_base_ppm: 11_111,
+        theta_eject_ppm: 888_888,
+        eject_observation_blocks: 47,
+        breadth_exponent: 3,
+        recency_reference_ppm: 900_001,
+        vote_list_bound: 5,
+        ..LeakyBucketGenesis::SHIPPED
+    };
 
     let genesis_context = GenesisBuilder::new()
         .build_genesis_with_parameters(Some(parameters))
@@ -4344,104 +4371,49 @@ async fn consensus_parameters_round_trip_through_genesis() {
     let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
 
     let read = runtime_manager
-        .get_consensus_parameters(&post_state)
+        .chain_parameters(&post_state)
         .await
-        .expect("on-chain consensus-parameters query");
+        .expect("on-chain parameters");
 
     assert_eq!(
         read,
-        Some(casper::rust::rholang::runtime::ConsensusParameters {
+        casper::rust::chain_parameters::ChainParameters {
+            fault_tolerance_threshold_ppm: 330_000,
             max_parent_depth: 21,
             deploy_lifespan: 70,
             min_phlo_price: 3.into(),
             epoch_length: 9,
-            quarantine_length: 23,
+            quarantine_length: 123,
             max_phlo_limit: 7_000_000,
-        }),
-        "genesis must bake the consensus parameters into the PoS contract and \
-         expose them via getConsensusParameters"
+            leaky_bucket: LeakyBucketParams {
+                lambda_ppm: 11_111,
+                theta_eject_ppm: 888_888,
+                eject_observation_blocks: 47,
+                // One epoch.
+                claim_deadline_blocks: 9,
+                // The parent depth plus the longest look-back, the lifespan here.
+                retention_window_blocks: 21 + 70,
+                // The window less two parent depths and one.
+                evidence_reach_blocks: 21 + 70 - 2 * 21 - 1,
+                vote_list_bound: NonZeroU32::new(5).expect("positive"),
+                reward: RewardParams {
+                    reward_rate_ppm: 1_234_567,
+                    p_breadth: 3,
+                    y_ref_ppm: 900_001,
+                    // The parent depth and one further.
+                    previous_reach: 21 + 1,
+                },
+            },
+        },
+        "genesis must bake every chain parameter into the PoS contract and expose it by name"
     );
 }
 
-/// The read choke point's range gates: a chain carrying values the validity
-/// rules are undefined under must fail the read (and with it, startup) —
-/// never be adopted, never fall back to local configuration.
+/// A running casper judges blocks by the parameters its chain holds: they come
+/// from `hash_set_casper`'s read of the chain, and local configuration has no
+/// field for them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_read_rejects_out_of_range_values() {
-    use crate::util::genesis_builder::GenesisBuilder;
-    use crate::util::rholang::resources::{
-        mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
-    };
-
-    // Casper tests bypass node-side startup validation, so genesis can bake
-    // a zero parent depth — exactly the hostile-chain shape the gate guards.
-    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
-    parameters.2.proof_of_stake.max_parent_depth = 0;
-
-    let genesis_context = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(parameters))
-        .await
-        .expect("genesis with out-of-range parameters");
-    let post_state = genesis_context
-        .genesis_block
-        .body
-        .state
-        .post_state_hash
-        .clone();
-
-    let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
-    let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
-
-    let read = runtime_manager.get_consensus_parameters(&post_state).await;
-    let err = read.expect_err("a zero maxParentDepth must fail the strict read");
-    assert!(
-        err.to_string().contains("maxParentDepth out of range"),
-        "the error must name the offending parameter, got: {err}"
-    );
-}
-
-/// A chain whose phlo cap admits no deploy fails the strict read.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_read_rejects_a_non_positive_phlo_cap() {
-    use crate::util::genesis_builder::GenesisBuilder;
-    use crate::util::rholang::resources::{
-        mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
-    };
-
-    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
-    parameters.2.proof_of_stake.max_phlo_limit = 0;
-
-    let genesis_context = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(parameters))
-        .await
-        .expect("genesis with a zero phlo cap");
-    let post_state = genesis_context
-        .genesis_block
-        .body
-        .state
-        .post_state_hash
-        .clone();
-
-    let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
-    let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
-
-    let err = runtime_manager
-        .get_consensus_parameters(&post_state)
-        .await
-        .expect_err("a zero maxPhloLimit must fail the strict read");
-    assert!(
-        err.to_string().contains("maxPhloLimit out of range"),
-        "the error must name the offending parameter, got: {err}"
-    );
-}
-
-/// The adoption gap this pins: a node whose LOCAL configuration diverges from
-/// the chain must still RUN the on-chain consensus parameters — local config
-/// is not a fork input. `hash_set_casper` is the single adoption point (the
-/// protocol-FTT precedent); before adoption, a divergent node would accept
-/// blocks its peers reject (parent spread, expiry, repeat window, phlo floor).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
+async fn casper_runs_the_chain_parameters_its_genesis_holds() {
     use std::sync::{Arc, Mutex};
 
     use block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer;
@@ -4463,7 +4435,7 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
     parameters.2.proof_of_stake.deploy_lifespan = 70;
     parameters.2.proof_of_stake.min_phlo_price = (3).into();
     parameters.2.proof_of_stake.epoch_length = 9;
-    parameters.2.proof_of_stake.quarantine_length = 23;
+    parameters.2.proof_of_stake.quarantine_length = 123;
     parameters.2.proof_of_stake.max_phlo_limit = 7_000_000;
 
     let genesis_context = GenesisBuilder::new()
@@ -4492,14 +4464,12 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
     let (ingest, _ports) = IngestHandle::open(block_store.clone(), block_dag_storage.clone())
         .expect("block ingest opens on a fresh DAG storage");
 
-    // Local conf diverges from the chain on every value.
-    let mut local_conf = CasperShardConf::new();
-    local_conf.max_parent_depth = 15;
-    local_conf.deploy_lifespan = 50;
-    local_conf.min_phlo_price = (1).into();
-    local_conf.epoch_length = 10000;
-    local_conf.quarantine_length = 10000;
-    local_conf.max_phlo_limit = 20_000_000;
+    let local_conf = CasperShardConf {
+        deploy_play_budget: None,
+        deploy_play_budget_is_derived: true,
+        heartbeat_check_interval: std::time::Duration::from_secs(5),
+        ..CasperShardConf::new()
+    };
 
     let casper = hash_set_casper(
         ingest,
@@ -4519,89 +4489,48 @@ async fn consensus_parameters_are_adopted_from_chain_over_local_config() {
     .await
     .expect("hash_set_casper");
 
-    let adopted = casper.casper_shard_conf();
+    let chain = casper.chain_parameters();
     assert_eq!(
         (
-            adopted.max_parent_depth,
-            adopted.deploy_lifespan,
-            adopted.min_phlo_price.clone(),
-            adopted.epoch_length,
-            adopted.quarantine_length,
-            adopted.max_phlo_limit
+            chain.max_parent_depth,
+            chain.deploy_lifespan,
+            chain.min_phlo_price.clone(),
+            chain.epoch_length,
+            chain.quarantine_length,
+            chain.max_phlo_limit
         ),
-        (21, 70, 3.into(), 9, 23, 7_000_000),
-        "the on-chain consensus parameters must be adopted over local configuration"
+        (21, 70, 3.into(), 9, 123, 7_000_000),
+        "casper must run the chain's parameters"
+    );
+    assert_eq!(
+        casper.casper_shard_conf().deploy_play_budget,
+        Some(std::time::Duration::from_secs(21 * 5 / 5)),
+        "a derived play budget is sized by the chain's max-parent-depth"
     );
 }
 
+/// An exploratory query that fails, or that a state without PoS never
+/// answers, is an error: an empty answer would read as no bonds or no active
+/// validators, and be cached as such.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn consensus_parameters_preserve_a_zero_quarantine_length() {
-    use crate::util::genesis_builder::GenesisBuilder;
-    use crate::util::rholang::resources::{
-        mk_runtime_manager_with_history_at, mk_test_rnode_store_manager_from_genesis,
-    };
-
-    let mut parameters = GenesisBuilder::build_genesis_parameters_with_defaults(None, Some(4));
-    parameters.2.proof_of_stake.quarantine_length = 0;
-    let genesis_context = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(parameters))
-        .await
-        .expect("genesis with a zero quarantine length");
-    let mut kvm = mk_test_rnode_store_manager_from_genesis(&genesis_context);
-    let (runtime_manager, _history) = mk_runtime_manager_with_history_at(&mut *kvm).await;
-
-    let parameters = runtime_manager
-        .get_consensus_parameters(&genesis_context.genesis_block.body.state.post_state_hash)
-        .await
-        .expect("on-chain consensus parameters")
-        .expect("genesis exposes consensus parameters");
-    assert_eq!(parameters.quarantine_length, 0);
-}
-
-/// Strict exploratory-query regression (PR #122 review r3588246166): the
-/// lenient exploratory path degrades a runtime EXECUTION FAILURE into an
-/// empty result — indistinguishable from "the queried contract method does
-/// not exist". For a consensus parameter (the protocol fault-tolerance
-/// threshold) that conflation silently routes a transient failure into the
-/// local-config fallback and re-opens node-local finalized-floor divergence.
-/// The strict variant used by `get_fault_tolerance_threshold_ppm` must
-/// PROPAGATE the failure instead, so node startup fails loudly rather than
-/// running divergent. This pins the contrast on the same failing term.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn strict_exploratory_query_propagates_execution_failure() {
+async fn an_exploratory_query_fails_rather_than_answering_empty() {
     with_runtime_manager(
         |runtime_manager, _genesis_context, genesis_block| async move {
             let post_state = genesis_block.body.state.post_state_hash;
-            // Fails at reduce time (division by zero evaluated for the send).
-            let failing_source = r#"new x in { x!(1 / 0) }"#;
             let failing_par =
-                Compiler::source_to_adt(failing_source).expect("compile failing term");
+                Compiler::source_to_adt(r#"new x in { x!(1 / 0) }"#).expect("compile failing term");
 
             let runtime = runtime_manager.spawn_runtime(&post_state).await.unwrap();
             let mut ops = RuntimeOps::new(runtime);
 
-            // Lenient path (display/API callers): degrades to an empty result.
-            let lenient = ops
-                .play_exploratory_par(failing_par.clone(), &post_state)
-                .await;
-            assert!(
-                matches!(&lenient, Ok(pars) if pars.is_empty()),
-                "lenient exploratory path degrades execution failure to an empty \
-             result (the hazard the strict variant exists to avoid); got {:?}",
-                lenient
-            );
+            let failed = ops.play_exploratory_par(failing_par, &post_state).await;
+            assert!(failed.is_err(), "got {failed:?}");
 
-            // Strict path (consensus reads): the same failure must propagate.
-            let strict = ops
-                .play_exploratory_par_strict(failing_par, &post_state)
-                .await;
-            assert!(
-                strict.is_err(),
-                "strict exploratory path must propagate an execution failure — \
-             degrading it to an empty result would be indistinguishable from \
-             'getter absent' and re-open node-local divergence; got {:?}",
-                strict
-            );
+            let no_pos = RuntimeManager::empty_state_hash_fixed();
+            let bonds = ops.compute_bonds(&no_pos).await;
+            assert!(bonds.is_err(), "got {bonds:?}");
+            let active = ops.get_active_validators(&no_pos).await;
+            assert!(active.is_err(), "got {active:?}");
         },
     )
     .await
@@ -4665,6 +4594,7 @@ async fn recompute_materializes_mergeable_entry_for_own_block() {
                 block_number: 1,
                 sender: sender.clone(),
                 seq_num,
+                committee: Vec::new(),
             },
             None,
         )
@@ -4753,7 +4683,6 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
         BlockDagKeyValueStorage, InsertMode,
     };
     use block_storage::rust::key_value_block_store::KeyValueBlockStore;
-    use casper::rust::casper::CasperShardConf;
     use casper::rust::util::mergeable_channels_gc;
     use models::rust::casper::protocol::casper_message::{
         BlockMessage, Body, F1r3flyState, Header,
@@ -4818,6 +4747,7 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
                 block_number: LAGGING_HEIGHT as i64,
                 sender: sender.clone(),
                 seq_num,
+                committee: Vec::new(),
             },
             None,
         )
@@ -4910,9 +4840,12 @@ async fn gc_collects_mergeable_data_that_the_recompute_cannot_rebuild() {
         .contains(&chain_hash(LAGGING_HEIGHT))
         .expect("cold membership"));
 
-    let mut conf = CasperShardConf::new();
-    conf.max_parent_depth = 3;
-    conf.mergeable_channels_gc_depth_buffer = 1;
+    let conf = mergeable_channels_gc::GcHorizon {
+        max_parent_depth: 3,
+        retention_window: 3,
+        mergeable_channels_gc_depth_buffer: 1,
+        enable_block_store_gc: false,
+    };
     let mut gc_sweep = mergeable_channels_gc::GcSweep::new();
     let effective_anchor = std::sync::atomic::AtomicI64::new(0);
     assert_eq!(
@@ -5038,6 +4971,7 @@ async fn a_handoff_recorded_twice_keeps_the_first_record() {
                 block_number: 1,
                 sender: genesis_context.validator_pks()[0].clone(),
                 seq_num: 1,
+                committee: Vec::new(),
             };
             let first = HandoffRecord {
                 epoch: 0,
@@ -5097,7 +5031,10 @@ impl SystemDeployTrait for NoReply {
         CloseBlockDeploy::process_result(value)
     }
 
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn recorded_form(&self) -> models::rust::casper::protocol::casper_message::SystemDeployData {
+        self.0.recorded_form()
+    }
+    fn label(&self) -> &'static str { self.0.label() }
     fn rand(&self) -> Blake2b512Random { self.0.rand() }
     fn env(&mut self) -> HashMap<String, Par> { self.0.env() }
     fn return_channel(&mut self) -> Result<Par, CasperError> { self.0.return_channel() }
@@ -5115,6 +5052,7 @@ async fn missing_system_deploy_reply_returns_error_and_runtime_can_run_again() {
                 block_number: 1,
                 sender: sender.clone(),
                 seq_num: 1,
+                committee: Vec::new(),
             })
             .await;
         let mut no_reply = NoReply(CloseBlockDeploy {

@@ -168,7 +168,7 @@ curl http://localhost:40403/api/status
 | `chainId` | string/null | Genesis block hash (hex) of the chain the node follows, the value `genesis-block-hash` pins. `null` until the node knows it |
 | `peers` | int | Connected peer count |
 | `nodes` | int | Discovered node count |
-| `minPhloPrice` | decimal string | Minimum phlogiston price in dust for deploys — the chain-adopted floor once casper is up; until then the local genesis-seed value. `isReady: false` marks every value in this payload provisional |
+| `minPhloPrice` | decimal string/null | Minimum phlogiston price in dust for deploys, from the chain. `null` until casper is up. A genesis validator reports `null` through the ceremony too: its configured values are its genesis inputs, not chain values, until the ceremony approves genesis |
 | `peerList` | array | Detailed peer info with connection status |
 | `nativeTokenName` | string | Full token name from genesis |
 | `nativeTokenSymbol` | string | Token ticker symbol |
@@ -177,8 +177,8 @@ curl http://localhost:40403/api/status
 | `isValidator` | bool | `true` if the node has a configured validator key; this does not confirm current bond status |
 | `isReadOnly` | bool | `true` if running in read-only mode |
 | `isReady` | bool | `true` after engine enters Running state |
-| `currentEpoch` | int | `lastFinalizedBlockNumber / epochLength` |
-| `epochLength` | int | Blocks per epoch, from genesis configuration |
+| `currentEpoch` | int/null | `lastFinalizedBlockNumber / epochLength`. `null` until casper is up |
+| `epochLength` | int/null | Blocks per epoch, from the chain. `null` until casper is up |
 | `latestBlockNumber` | int/null | Number of the next block: the highest block number in this node's DAG plus one. `null` until casper is up |
 | `deployLifespan` | int/null | Blocks a deploy stays includable after its `validAfterBlockNumber`. `null` until casper is up |
 | `maxUserDeploysPerBlock` | int/null | Most user deploys one block carries. `null` until casper is up |
@@ -1131,6 +1131,32 @@ curl -X POST http://localhost:40405/api/propose
 | `500` | Node-side propose failure (`unknown_error`, `replay_failure`) |
 | `503` | Propose refused until the node catches up (`missing_block`, `floor_distance_hold`) |
 | `503` | The node may not sign a block yet (`not_ready`, reason `history_incomplete`, `behind_network`, `own_block_pending` or `recovering`) |
+
+#### `GET /api/validator-liveness`
+
+Report how this node sees the liveness of every validator. The response has four parts:
+
+| Field | Content |
+|-------|---------|
+| `params` | The leaky-bucket parameters of the chain, including the retention window and the evidence reach of a dishonest-vote slash |
+| `localView` | This node's bucket for each validator: capacity, level, threshold, drained state, consecutive blocks below the threshold, overflow and amount paid. It also gives the committee at the highest block, the ejection claims open at the last floor this node reconciled, and the slashed validators. |
+| `decision` | What this node would offer and vote in its next block. A node without a validator identity omits it. |
+| `finalizedState` | What this node's last finalized block records: bonds, active validators, stake in withdrawal quarantine, open claims with their electorate and terms, ejected validators with the end of their grace, freezes and overflow paid |
+
+The local view depends on which blocks this node accepted, and in what order, so two nodes can report different levels for the same validator. The finalized state is the same on every node that holds the same last finalized block.
+
+Validators are hex public keys. Bucket levels, thresholds, overflow and shortfall are in millionths of a bond unit, as decimal strings, because they can exceed 64 bits.
+
+**Parameters:** None
+
+```bash
+curl http://localhost:40405/api/validator-liveness
+```
+
+| Status | Condition |
+|--------|-----------|
+| `200` | The liveness report |
+| `500` | Casper is not available yet, or the finalized state could not be read |
 
 ### Local mempool operator API
 

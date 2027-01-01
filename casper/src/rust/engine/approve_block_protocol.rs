@@ -20,7 +20,7 @@ use shared::rust::token_amount::TokenAmount;
 use tokio::time::sleep;
 
 use crate::rust::errors::CasperError;
-use crate::rust::genesis::contracts::proof_of_stake::ProofOfStake;
+use crate::rust::genesis::contracts::proof_of_stake::{LeakyBucketGenesis, ProofOfStake};
 use crate::rust::genesis::contracts::validator::Validator;
 use crate::rust::genesis::genesis::Genesis;
 use crate::rust::metrics_constants::APPROVE_BLOCK_METRICS_SOURCE;
@@ -100,6 +100,7 @@ impl ApproveBlockProtocolFactory {
         deploy_lifespan: i64,
         min_phlo_price: TokenAmount,
         max_phlo_limit: i64,
+        leaky_bucket: LeakyBucketGenesis,
         shard_id: String,
         deploy_timestamp: Option<i64>,
         required_sigs: i32,
@@ -166,6 +167,7 @@ impl ApproveBlockProtocolFactory {
                 deploy_lifespan,
                 min_phlo_price,
                 max_phlo_limit,
+                leaky_bucket,
                 pos_multi_sig_public_keys,
                 pos_multi_sig_quorum,
             },

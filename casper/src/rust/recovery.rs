@@ -305,12 +305,8 @@ impl StartCheck {
             .map(|(_, stake)| stake)
             .sum();
         let total: num_bigint::BigInt = weights.values().sum();
-        let threshold = FtThreshold::from_ppm(
-            snapshot
-                .on_chain_state
-                .shard_conf
-                .fault_tolerance_threshold_ppm,
-        );
+        let threshold =
+            FtThreshold::from_ppm(snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm);
         let quorum = ft_decides_exact(
             answered.clone(),
             answered.clone(),
@@ -922,10 +918,7 @@ pub async fn snapshot_progress(
         block_store,
         &crate::rust::committee_handoff::Genesis::of(&genesis),
         crate::rust::safety::clique_oracle::FtThreshold::from_ppm(
-            snapshot
-                .on_chain_state
-                .shard_conf
-                .fault_tolerance_threshold_ppm,
+            snapshot.on_chain_state.chain.fault_tolerance_threshold_ppm,
         ),
     )
 }
@@ -942,7 +935,7 @@ pub fn next_block_epoch(
     })?;
     crate::rust::committee_handoff::FloorCommittees::epoch_of(
         next_block_num,
-        snapshot.on_chain_state.shard_conf.epoch_length,
+        snapshot.on_chain_state.chain.epoch_length,
     )
 }
 

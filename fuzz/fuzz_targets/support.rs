@@ -158,7 +158,7 @@ fn empty_dag() -> KeyValueDagRepresentation {
     block_storage::rust::dag::block_dag_key_value_storage::DagFixture {
         history: None,
         view_sequence: u64::MAX,
-            pruning_cutoff: 0,
+        pruning_cutoff: 0,
         view_max_height: None,
         dag_set: imbl::HashSet::new(),
         latest_messages_map: imbl::HashMap::new(),
@@ -184,6 +184,17 @@ fn empty_dag() -> KeyValueDagRepresentation {
 
 fn metadata(held: &Held) -> BlockMetadata {
     BlockMetadata::from_block(&held.block, held.equivocates.clone(), None, None)
+}
+
+/// The judge of a node holding `snapshot`'s DAG, at a floor that reaches no
+/// nay.
+pub fn judge(snapshot: &CasperSnapshot) -> casper::rust::economics::dishonest_vote::Judge<'_> {
+    casper::rust::economics::dishonest_vote::Judge {
+        dag: &snapshot.dag,
+        floor_number: 0,
+        reach: 0,
+        reward: &snapshot.on_chain_state.chain.leaky_bucket.reward,
+    }
 }
 
 /// A snapshot holding `held` and bonding `bonds`. A repeated block hash is
@@ -234,6 +245,7 @@ pub fn snapshot(held: &[Held], max_block_num: i64, bonds: Vec<(Validator, i64)>)
                 shard_name: SHARD.to_string(),
                 ..CasperShardConf::new()
             },
+            chain: casper::rust::chain_parameters::ChainParameters::unset(),
             bonds_map,
             active_validators,
         },

@@ -28,7 +28,9 @@ use super::recovery_commitment_index::RecoveryCommitmentIndex;
 pub fn recovery_id_of(statements: &[Statement]) -> Option<&Bytes> {
     statements.iter().find_map(|statement| match statement {
         Statement::Recovery { recovery_id, .. } => Some(recovery_id),
-        Statement::CommitteeHandoff { .. } | Statement::RecoveryCommitment { .. } => None,
+        Statement::CommitteeHandoff { .. }
+        | Statement::RecoveryCommitment { .. }
+        | Statement::Vote { .. } => None,
     })
 }
 

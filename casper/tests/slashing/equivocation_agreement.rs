@@ -54,7 +54,7 @@ fn slash_evidence(block: &BlockMessage) -> Vec<EquivocationEvidence> {
                 ..
             } => match evidence.as_ref() {
                 SlashEvidence::Equivocation(evidence) => Some(evidence.clone()),
-                SlashEvidence::LyingCommitment(_) => None,
+                SlashEvidence::LyingCommitment(_) | SlashEvidence::DishonestVote(_) => None,
             },
             _ => None,
         })

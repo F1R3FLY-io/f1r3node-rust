@@ -185,27 +185,6 @@ where
         Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>,
         HistoryRepositoryError,
     > {
-        Self::lmdb_repository_with_strict_missing_leaf(
-            history_key_value_store,
-            roots_key_value_store,
-            cold_key_value_store,
-            false,
-        )
-    }
-
-    /// `strict_missing_leaf` (issue #1225): when true, readers
-    /// constructed from this repository error on a missing cold-store
-    /// leaf instead of silently returning empty data. Wired from
-    /// `casper.enable-strict-missing-leaf`.
-    pub fn lmdb_repository_with_strict_missing_leaf(
-        history_key_value_store: Arc<dyn KeyValueStore>,
-        roots_key_value_store: Arc<dyn KeyValueStore>,
-        cold_key_value_store: Arc<dyn KeyValueStore>,
-        strict_missing_leaf: bool,
-    ) -> Result<
-        Box<dyn HistoryRepository<C, P, A, K> + Send + Sync + 'static>,
-        HistoryRepositoryError,
-    > {
         let cold_key_value_store = ColdStoreCodec::ensure(cold_key_value_store);
 
         // Roots store
@@ -247,7 +226,6 @@ where
             rspace_exporter: Arc::new(exporter),
             rspace_importer: Arc::new(importer),
             prune_guard: Arc::new(PruneGuard::new()),
-            strict_missing_leaf,
             _marker: PhantomData,
         }))
     }

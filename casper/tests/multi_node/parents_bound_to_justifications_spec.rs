@@ -5,14 +5,16 @@ use casper::rust::blocks::proposer::block_creator;
 use casper::rust::blocks::proposer::propose_result::BlockCreatorResult;
 use casper::rust::blocks::proposer::proposer::DeploySelection;
 use casper::rust::casper::{Casper, MultiParentCasper};
-use casper::rust::util::mergeable_channels_gc::{collect_garbage, GcSweep};
+use casper::rust::chain_parameters::WindowBasis;
+use casper::rust::economics::bucket_view::LeakyBucketProposal;
+use casper::rust::util::mergeable_channels_gc::{collect_garbage, GcHorizon, GcSweep};
 use crypto::rust::public_key::PublicKey;
 use models::rust::casper::protocol::casper_message::BlockMessage;
 use rspace_plus_plus::rspace::history::Either;
 use shared::rust::token_amount::TokenAmount;
 
 use crate::helper::test_node::{ShardOverrides, TestNode};
-use crate::util::genesis_builder::GenesisBuilder;
+use crate::util::genesis_builder::{GenesisBuilder, GenesisContext};
 
 const DEPLOY_LIFESPAN: i64 = 4;
 const MAX_PARENT_DEPTH: i32 = 8;
@@ -27,6 +29,28 @@ fn equal_stakes(validators: Vec<PublicKey>) -> HashMap<PublicKey, TokenAmount> {
         .into_iter()
         .map(|validator| (validator, 10u64.into()))
         .collect()
+}
+
+/// A genesis whose retention window is the parent depth plus the lifespan:
+/// an epoch no longer than the lifespan keeps the window at that depth, so
+/// block-store GC reaches the old blocks the tests build on.
+async fn windowed_genesis() -> GenesisContext {
+    let mut parameters =
+        GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4));
+    let pos = &mut parameters.2.proof_of_stake;
+    pos.max_parent_depth = MAX_PARENT_DEPTH;
+    pos.deploy_lifespan = DEPLOY_LIFESPAN;
+    pos.epoch_length = DEPLOY_LIFESPAN as i32;
+    pos.quarantine_length = WindowBasis {
+        max_parent_depth: pos.max_parent_depth,
+        deploy_lifespan: pos.deploy_lifespan,
+        epoch_length: pos.epoch_length,
+    }
+    .minimum_quarantine() as i32;
+    GenesisBuilder::new()
+        .build_genesis_with_parameters(Some(parameters))
+        .await
+        .expect("genesis")
 }
 
 async fn propose_to_all(nodes: &mut [TestNode], proposer: usize) {
@@ -47,12 +71,7 @@ async fn propose_to_all(nodes: &mut [TestNode], proposer: usize) {
 
 #[tokio::test]
 async fn a_block_whose_parent_is_older_than_what_it_cites_is_invalid_on_every_node() {
-    let genesis = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(
-            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
-        ))
-        .await
-        .expect("genesis");
+    let genesis = windowed_genesis().await;
     let mut nodes = TestNode::create_network_with_overrides(genesis, 4, ShardOverrides {
         synchrony_constraint_threshold: Some(0.0),
         finalization_rate: Some(0),
@@ -102,6 +121,7 @@ async fn a_block_whose_parent_is_older_than_what_it_cites_is_invalid_on_every_no
         &nodes[ATTACKER].runtime_manager.clone(),
         &mut nodes[ATTACKER].block_store.clone(),
         DeploySelection::StandardAllowEmpty,
+        LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .expect("block creation");
@@ -112,8 +132,13 @@ async fn a_block_whose_parent_is_older_than_what_it_cites_is_invalid_on_every_no
         .block_hash
         .clone()]);
 
-    let mut conf = nodes[PRUNING].casper.casper_shard_conf().clone();
-    conf.enable_block_store_gc = true;
+    let conf = GcHorizon {
+        enable_block_store_gc: true,
+        ..GcHorizon::of(
+            nodes[PRUNING].casper.casper_shard_conf(),
+            nodes[PRUNING].casper.chain_parameters(),
+        )
+    };
     let mut sweep = GcSweep::default();
     for _ in 0..200 {
         collect_garbage(
@@ -173,12 +198,7 @@ async fn a_block_on_a_twin_of_the_block_it_justifies_is_invalid_on_every_node() 
     use models::rust::casper::protocol::casper_message::Justification;
 
     const TWINNER: usize = 2;
-    let genesis = GenesisBuilder::new()
-        .build_genesis_with_parameters(Some(
-            GenesisBuilder::build_genesis_parameters_with_defaults(Some(equal_stakes), Some(4)),
-        ))
-        .await
-        .expect("genesis");
+    let genesis = windowed_genesis().await;
     let mut nodes = TestNode::create_network_with_overrides(genesis, 4, ShardOverrides {
         synchrony_constraint_threshold: Some(0.0),
         finalization_rate: Some(0),
@@ -218,6 +238,7 @@ async fn a_block_on_a_twin_of_the_block_it_justifies_is_invalid_on_every_node() 
         &nodes[TWINNER].runtime_manager.clone(),
         &mut nodes[TWINNER].block_store.clone(),
         DeploySelection::StandardAllowEmpty,
+        LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .expect("twin creation");
@@ -271,6 +292,7 @@ async fn a_block_on_a_twin_of_the_block_it_justifies_is_invalid_on_every_node() 
         &nodes[ATTACKER].runtime_manager.clone(),
         &mut nodes[ATTACKER].block_store.clone(),
         DeploySelection::StandardAllowEmpty,
+        LeakyBucketProposal::abstaining().fixed(),
     )
     .await
     .expect("block creation");
@@ -278,8 +300,13 @@ async fn a_block_on_a_twin_of_the_block_it_justifies_is_invalid_on_every_node() 
         panic!("the attacker's block was not created: {created:?}");
     };
 
-    let mut conf = nodes[PRUNING].casper.casper_shard_conf().clone();
-    conf.enable_block_store_gc = true;
+    let conf = GcHorizon {
+        enable_block_store_gc: true,
+        ..GcHorizon::of(
+            nodes[PRUNING].casper.casper_shard_conf(),
+            nodes[PRUNING].casper.chain_parameters(),
+        )
+    };
     let mut sweep = GcSweep::default();
     for _ in 0..200 {
         collect_garbage(

@@ -286,6 +286,43 @@ impl ConfigMapper<Options> for NodeConf {
                 &mut self.casper.genesis_block_data.quarantine_length,
                 run.quarantine_length,
             );
+            let genesis = &mut self.casper.genesis_block_data;
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_reward_rate_ppm,
+                run.leaky_bucket_reward_rate_ppm,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_lambda_base_ppm,
+                run.leaky_bucket_lambda_base_ppm,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_theta_eject_ppm,
+                run.leaky_bucket_theta_eject_ppm,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_eject_observation_blocks,
+                run.leaky_bucket_eject_observation_blocks,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_breadth_exponent,
+                run.leaky_bucket_breadth_exponent,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_recency_reference_ppm,
+                run.leaky_bucket_recency_reference_ppm,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_vote_list_bound,
+                run.leaky_bucket_vote_list_bound,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_max_overflow_claim_minimum_bonds,
+                run.leaky_bucket_max_overflow_claim_minimum_bonds,
+            );
+            Self::try_override_value(
+                &mut genesis.leaky_bucket_failed_claim_fee_ppm,
+                run.leaky_bucket_failed_claim_fee_ppm,
+            );
             Self::try_override_value(
                 &mut self.casper.genesis_block_data.number_of_active_validators,
                 run.number_of_active_validators,
@@ -537,6 +574,15 @@ mod tests {
         "--bond-maximum=111111",
         "--epoch-length=111111",
         "--quarantine-length=111111",
+        "--leaky-bucket-reward-rate-ppm=50000",
+        "--leaky-bucket-lambda-base-ppm=5000",
+        "--leaky-bucket-theta-eject-ppm=800000",
+        "--leaky-bucket-eject-observation-blocks=10",
+        "--leaky-bucket-breadth-exponent=3",
+        "--leaky-bucket-recency-reference-ppm=900000",
+        "--leaky-bucket-vote-list-bound=7",
+        "--leaky-bucket-max-overflow-claim-minimum-bonds=4",
+        "--leaky-bucket-failed-claim-fee-ppm=2500",
         "--genesis-block-number=222",
         "--number-of-active-validators=111111",
         "--deploy-timestamp=111111",
@@ -817,6 +863,15 @@ mod tests {
                 bond_maximum: Some(111111.into()),
                 epoch_length: Some(111111),
                 quarantine_length: Some(111111),
+                leaky_bucket_reward_rate_ppm: Some(50_000),
+                leaky_bucket_lambda_base_ppm: Some(5_000),
+                leaky_bucket_theta_eject_ppm: Some(800_000),
+                leaky_bucket_eject_observation_blocks: Some(10),
+                leaky_bucket_breadth_exponent: Some(3),
+                leaky_bucket_recency_reference_ppm: Some(900_000),
+                leaky_bucket_vote_list_bound: Some(7),
+                leaky_bucket_max_overflow_claim_minimum_bonds: Some(4),
+                leaky_bucket_failed_claim_fee_ppm: Some(2_500),
                 number_of_active_validators: Some(111111),
                 native_token_name: Some("F1R3CAP".to_string()),
                 native_token_symbol: Some("F1R3".to_string()),
@@ -973,6 +1028,15 @@ mod tests {
                     epoch_length: 10000,
                     quarantine_length: 10000,
                     number_of_active_validators: 5,
+                    leaky_bucket_reward_rate_ppm: 630,
+                    leaky_bucket_lambda_base_ppm: 140,
+                    leaky_bucket_theta_eject_ppm: 900_000,
+                    leaky_bucket_eject_observation_blocks: 60,
+                    leaky_bucket_breadth_exponent: 2,
+                    leaky_bucket_recency_reference_ppm: 1_000_000,
+                    leaky_bucket_vote_list_bound: 32,
+                    leaky_bucket_max_overflow_claim_minimum_bonds: 10,
+                    leaky_bucket_failed_claim_fee_ppm: 1_000,
                     genesis_block_number: 0,
                     pos_multi_sig_public_keys: vec![],
                     pos_multi_sig_quorum: 0,
@@ -1004,7 +1068,6 @@ mod tests {
                 enable_block_store_gc: false,
                 enable_history_pruning: false,
                 enable_cold_gc_sweep: false,
-                enable_strict_missing_leaf: false,
                 synchrony_recovery_stall_window: Duration::from_secs(60),
                 synchrony_recovery_cooldown: Duration::from_secs(20),
                 synchrony_recovery_max_bypasses: 2,
@@ -1343,6 +1406,20 @@ mod tests {
         assert_eq!(
             default_config.casper.genesis_block_data.quarantine_length,
             111111
+        );
+        assert_eq!(
+            default_config.casper.genesis_block_data.leaky_bucket(),
+            casper::rust::genesis::contracts::proof_of_stake::LeakyBucketGenesis {
+                reward_rate_ppm: 50_000,
+                lambda_base_ppm: 5_000,
+                theta_eject_ppm: 800_000,
+                eject_observation_blocks: 10,
+                breadth_exponent: 3,
+                recency_reference_ppm: 900_000,
+                vote_list_bound: 7,
+                max_overflow_claim_minimum_bonds: 4,
+                failed_claim_fee_ppm: 2_500,
+            }
         );
         assert_eq!(
             default_config

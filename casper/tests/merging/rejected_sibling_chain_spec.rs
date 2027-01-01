@@ -219,6 +219,7 @@ async fn conflicting_branches_only_credit_the_surviving_transfer_and_replay_unca
             block_number: 3,
             sender: validators[2].clone(),
             seq_num: 1,
+            committee: Vec::new(),
         };
         let (post, processed, system) = runtime
             .compute_state(&merged.state, vec![next], vec![], data.clone(), None)

@@ -13,7 +13,8 @@ use block_storage::rust::key_value_block_store::KeyValueBlockStore;
 use casper::rust::api::block_api::{BlockAPI, DeployValidationError};
 use casper::rust::api::deploy_finalization_status::DeployFinalizationState;
 use casper::rust::api::deploy_reconciliation;
-use casper::rust::casper::{CasperShardConf, MultiParentCasper};
+use casper::rust::casper::MultiParentCasper;
+use casper::rust::chain_parameters::ChainParameters;
 use casper::rust::engine::engine_cell::EngineCell;
 use casper::rust::engine::engine_with_casper::EngineWithCasper;
 use casper::rust::finality::floor::floor_of_block;
@@ -64,15 +65,15 @@ async fn create_engine_cell(node: &TestNode) -> EngineCell {
     engine_cell
 }
 
-/// A shard conf judged by the reconciliation rule: only the lifespan, the
-/// citability horizon source, and the ftt provenance matter here, since the
-/// floors of the synthetic chain are seeded directly.
-fn conf(deploy_lifespan: i64, max_parent_depth: i32) -> CasperShardConf {
-    let mut conf = CasperShardConf::new();
-    conf.fault_tolerance_threshold_ppm = 100_000;
-    conf.deploy_lifespan = deploy_lifespan;
-    conf.max_parent_depth = max_parent_depth;
-    conf
+/// The chain parameters the reconciliation rule reads: only the lifespan, the
+/// citability horizon source, and the ftt matter here, since the floors of the
+/// synthetic chain are seeded directly.
+fn conf(deploy_lifespan: i64, max_parent_depth: i32) -> ChainParameters {
+    let mut chain = ChainParameters::unset();
+    chain.fault_tolerance_threshold_ppm = 100_000;
+    chain.deploy_lifespan = deploy_lifespan;
+    chain.max_parent_depth = max_parent_depth;
+    chain
 }
 
 fn never_observed_deploy(
@@ -533,8 +534,12 @@ async fn a_real_node_reconciles_a_never_observed_deploy_with_the_lfbs_floor() {
     assert_eq!(reconciled.status.state, DeployFinalizationState::Pending);
 
     let dag = nodes[0].casper.block_dag().await.expect("dag");
-    let shard_conf = nodes[0].casper.casper_shard_conf();
-    let ftt = FtThreshold::from_ppm(shard_conf.fault_tolerance_threshold_ppm);
+    let ftt = FtThreshold::from_ppm(
+        nodes[0]
+            .casper
+            .chain_parameters()
+            .fault_tolerance_threshold_ppm,
+    );
     let lfb = dag.last_finalized_block();
     let floor = floor_of_block(&dag, nodes[0].casper.block_store(), &lfb, ftt)
         .await
