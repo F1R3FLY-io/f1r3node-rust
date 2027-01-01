@@ -52,6 +52,7 @@ use shared::rust::store::key_value_typed_store_impl::KeyValueTypedStoreImpl;
 use shared::rust::store::soak_snapshot::SnapshotError;
 use tokio::sync::{mpsc, RwLock as AsyncRwLock};
 
+use super::ancestry::{DagAncestry, DagAncestryStore};
 use super::block_metadata_store::BlockMetadataStore;
 use super::carrier_index::CarrierIndex;
 use super::committee_handoff_index::CommitteeHandoffIndex;
@@ -231,6 +232,20 @@ pub struct DagFixtureMut<'a> {
     pub main_parent_map: &'a mut imbl::HashMap<BlockHash, BlockHash>,
     pub self_justification_map: &'a mut imbl::HashMap<BlockHash, BlockHash>,
     pub finalized_blocks_set: &'a mut imbl::HashSet<BlockHash>,
+}
+
+impl DagAncestryStore for KeyValueDagRepresentation {
+    fn block_number_unsafe(&self, hash: &BlockHash) -> Result<i64, KvStoreError> {
+        KeyValueDagRepresentation::block_number_unsafe(self, hash)
+    }
+
+    fn parents_metered<W: WorkMeter>(
+        &self,
+        meter: &W,
+        hash: &BlockHash,
+    ) -> Result<Vec<BlockHash>, KvStoreError> {
+        Ok(self.lookup_unsafe_metered(meter, hash)?.parents)
+    }
 }
 
 #[cfg(any(test, feature = "test-internals"))]
@@ -1208,35 +1223,7 @@ impl KeyValueDagRepresentation {
         ancestor: &BlockHash,
         descendant: &BlockHash,
     ) -> Result<bool, KvStoreError> {
-        if ancestor == descendant {
-            return Ok(true);
-        }
-
-        let stop_height = self.block_number_unsafe(ancestor)?;
-        let mut visited: HashSet<BlockHash> = HashSet::new();
-        let mut queue: VecDeque<BlockHash> = VecDeque::new();
-        meter.allocate(2, 128)?;
-        visited.insert(descendant.clone());
-        queue.push_back(descendant.clone());
-
-        while let Some(current) = queue.pop_front() {
-            meter.step(WorkKind::Traversal)?;
-            if current == *ancestor {
-                return Ok(true);
-            }
-            if self.block_number_unsafe(&current)? <= stop_height {
-                continue;
-            }
-            for parent in self.lookup_unsafe_metered(meter, &current)?.parents {
-                meter.step(WorkKind::Traversal)?;
-                meter.allocate(2, 128)?;
-                if visited.insert(parent.clone()) {
-                    queue.push_back(parent);
-                }
-            }
-        }
-
-        Ok(false)
+        DagAncestry::uncached(self).is_ancestor_metered(meter, ancestor, descendant)
     }
 
     pub fn parents_unsafe(&self, block_hash: &BlockHash) -> Result<Vec<BlockHash>, KvStoreError> {

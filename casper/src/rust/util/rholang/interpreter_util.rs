@@ -3,6 +3,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+#[cfg(test)]
+use block_storage::rust::dag::ancestry::DagAncestryStats;
+use block_storage::rust::dag::ancestry::{DagAncestry, DagAncestryStore};
 use block_storage::rust::dag::block_dag_key_value_storage::KeyValueDagRepresentation;
 use block_storage::rust::deploy::key_value_deploy_storage::KeyValueRejectedDeployBuffer;
 use block_storage::rust::key_value_block_store::{DeployIdentity, KeyValueBlockStore};
@@ -106,6 +109,79 @@ fn block_in_base_merge_scope(
         return Ok(true);
     }
     Ok(!dag.is_dag_ancestor(hash, base_hash)?)
+}
+
+trait BaseLineageDag: DagAncestryStore {
+    fn main_parent(&self, hash: &BlockHash) -> Result<Option<BlockHash>, CasperError>;
+}
+
+impl BaseLineageDag for KeyValueDagRepresentation {
+    fn main_parent(&self, hash: &BlockHash) -> Result<Option<BlockHash>, CasperError> {
+        KeyValueDagRepresentation::main_parent(self, hash).map_err(CasperError::from)
+    }
+}
+
+const BASE_LINEAGE_PARENT_CACHE_SLOTS: usize = 16_384;
+
+fn base_lineage_walk_inner<'a, D: BaseLineageDag, const MEASURE: bool>(
+    dag: &'a D,
+    scope_anchor_hash: &BlockHash,
+    floor_block_number: i64,
+    parent_hashes: &[BlockHash],
+) -> Result<(HashSet<BlockHash>, DagAncestry<'a, D, MEASURE>), CasperError> {
+    let mut ancestry = DagAncestry::cached(dag, BASE_LINEAGE_PARENT_CACHE_SLOTS);
+    let mut base_lineage_blocks: HashSet<BlockHash> = HashSet::new();
+    let mut cursor = Some(scope_anchor_hash.clone());
+    while let Some(hash) = cursor {
+        let number = ancestry.block_number(&hash)?;
+        if number <= floor_block_number {
+            break;
+        }
+        let mut seen_by_every_other_parent = true;
+        for other in parent_hashes.iter().skip(1) {
+            if !ancestry.is_ancestor(&hash, other)? {
+                seen_by_every_other_parent = false;
+                break;
+            }
+        }
+        if seen_by_every_other_parent {
+            break;
+        }
+        base_lineage_blocks.insert(hash.clone());
+        cursor = dag.main_parent(&hash)?;
+    }
+    Ok((base_lineage_blocks, ancestry))
+}
+
+fn base_lineage_walk<D: BaseLineageDag>(
+    dag: &D,
+    scope_anchor_hash: &BlockHash,
+    floor_block_number: i64,
+    parent_hashes: &[BlockHash],
+) -> Result<HashSet<BlockHash>, CasperError> {
+    Ok(base_lineage_walk_inner::<_, false>(
+        dag,
+        scope_anchor_hash,
+        floor_block_number,
+        parent_hashes,
+    )?
+    .0)
+}
+
+#[cfg(test)]
+fn base_lineage_walk_measured<D: BaseLineageDag>(
+    dag: &D,
+    scope_anchor_hash: &BlockHash,
+    floor_block_number: i64,
+    parent_hashes: &[BlockHash],
+) -> Result<(HashSet<BlockHash>, DagAncestryStats), CasperError> {
+    let (blocks, ancestry) = base_lineage_walk_inner::<_, true>(
+        dag,
+        scope_anchor_hash,
+        floor_block_number,
+        parent_hashes,
+    )?;
+    Ok((blocks, ancestry.stats()))
 }
 
 /// Per-sig canonical disposition facts over one operation's parent cone.
@@ -1097,6 +1173,22 @@ pub(crate) fn merge_scope_backstop_exceeded(floor_distance: i64) -> bool {
     floor_distance > MAX_FLOOR_DISTANCE_BLOCKS
 }
 
+fn check_merge_floor_distance(
+    floor_distance: i64,
+    floor_block_number: i64,
+    parents: usize,
+) -> Result<(), CasperError> {
+    if merge_scope_backstop_exceeded(floor_distance) {
+        return Err(CasperError::FloorDistanceExceeded {
+            distance: floor_distance,
+            cap: MAX_FLOOR_DISTANCE_BLOCKS,
+            floor_block: floor_block_number,
+            parents,
+        });
+    }
+    Ok(())
+}
+
 /// Resolve the floor for a merge derivation: from the caller's
 /// `FloorContext` when present, else derived from the frozen justification
 /// snapshot (same inputs, same result), plus the floor block's committed
@@ -1507,7 +1599,9 @@ pub async fn compute_parents_post_state(
                 "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
             )
             .record(floor_distance as f64);
-            if merge_scope_backstop_exceeded(floor_distance) {
+            if let Err(error) =
+                check_merge_floor_distance(floor_distance, floor_block_number, parents.len())
+            {
                 metrics::counter!(
                     crate::rust::metrics_constants::MERGE_SCOPE_BACKSTOP_ERROR_METRIC,
                     "source" => crate::rust::metrics_constants::CASPER_METRICS_SOURCE
@@ -1522,12 +1616,7 @@ pub async fn compute_parents_post_state(
                     n_parents = parents.len(),
                     "compute_parents_post_state backstop: floor distance exceeds cap; refusing the merge"
                 );
-                return Err(CasperError::FloorDistanceExceeded {
-                    distance: floor_distance,
-                    cap: MAX_FLOOR_DISTANCE_BLOCKS,
-                    floor_block: floor_block_number,
-                    parents: parents.len(),
-                });
+                return Err(error);
             }
 
             // The merge base is the MAIN PARENT, not the floor. A block extends
@@ -1607,33 +1696,14 @@ pub async fn compute_parents_post_state(
             // validator that has not spoken) makes "seen by every other parent"
             // unsatisfiable and the walk runs to genesis.
             let base_lineage_walk_started = std::time::Instant::now();
-            let base_lineage_blocks =
-                in_blocking(|| -> Result<HashSet<BlockHash>, CasperError> {
-                    let mut base_lineage_blocks: HashSet<BlockHash> = HashSet::new();
-                    let mut cursor = Some(scope_anchor_hash.clone());
-                    while let Some(hash) = cursor {
-                        let number = s
-                            .dag()
-                            .block_number_unsafe(&hash)
-                            .map_err(CasperError::from)?;
-                        if number <= floor_block_number {
-                            break;
-                        }
-                        let mut seen_by_every_other_parent = true;
-                        for other in parent_hashes.iter().skip(1) {
-                            if !s.dag().is_dag_ancestor(&hash, other)? {
-                                seen_by_every_other_parent = false;
-                                break;
-                            }
-                        }
-                        if seen_by_every_other_parent {
-                            break;
-                        }
-                        base_lineage_blocks.insert(hash.clone());
-                        cursor = s.dag().main_parent(&hash)?;
-                    }
-                    Ok(base_lineage_blocks)
-                })?;
+            let base_lineage_blocks = in_blocking(|| {
+                base_lineage_walk(
+                    s.dag(),
+                    &scope_anchor_hash,
+                    floor_block_number,
+                    &parent_hashes,
+                )
+            })?;
             metrics::histogram!(PARENTS_POST_STATE_BASE_LINEAGE_WALK_TIME_METRIC, "source" => CASPER_METRICS_SOURCE)
                 .record(base_lineage_walk_started.elapsed().as_secs_f64());
 
@@ -3521,3 +3591,7 @@ mod backstop_tests {
         assert!(boundary.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "base_lineage_tests.rs"]
+mod base_lineage_tests;
