@@ -20,6 +20,7 @@ use crate::rust::genesis::contracts::proof_of_stake::ProofOfStake;
 use crate::rust::genesis::contracts::validator::Validator;
 use crate::rust::genesis::contracts::vault::Vault;
 use crate::rust::util::rholang::runtime_manager::RuntimeManager;
+use crate::rust::v6::resource_policy::ShardResourcePolicy;
 use crate::rust::validator_identity::ValidatorIdentity;
 
 /// Rust port of `coop.rchain.casper.engine.BlockApproverProtocol` from Scala.
@@ -64,6 +65,7 @@ pub struct BlockApproverProtocol<T: TransportLayer + Send + Sync + 'static> {
     /// (`approve_block_protocol.rs:206`); threaded here so the two
     /// sides stay in sync when either lifts cadence from `None`.
     pub consensus_fs_snapshot_cadence: Option<u64>,
+    pub resource_policy: Option<ShardResourcePolicy>,
 
     // Infrastructure
     transport: Arc<T>,
@@ -96,6 +98,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         native_token_decimals: u32,
         fs_bundle: Vec<crate::rust::genesis::contracts::fs_genesis::BundleEntry>,
         consensus_fs_snapshot_cadence: Option<u64>,
+        resource_policy: Option<ShardResourcePolicy>,
         transport: Arc<T>,
         conf: Arc<RPConf>,
     ) -> Result<Self, CasperError> {
@@ -140,6 +143,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             native_token_decimals,
             fs_bundle,
             consensus_fs_snapshot_cadence,
+            resource_policy,
             transport,
             conf,
         })
@@ -202,6 +206,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         native_token_decimals: u32,
         fs_bundle: &[crate::rust::genesis::contracts::fs_genesis::BundleEntry],
         consensus_fs_snapshot_cadence: Option<u64>,
+        resource_policy: Option<&ShardResourcePolicy>,
     ) -> Result<(), String> {
         // Basic checks – required sigs, absence of system deploys, bonds equality
         if candidate.required_sigs < required_sigs {
@@ -287,7 +292,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
         // the same `storage.{oracle,consensus}-static-*` entries to
         // every participant.
         let genesis_blessed_contracts =
-            crate::rust::genesis::genesis::Genesis::default_blessed_terms(
+            crate::rust::genesis::genesis::Genesis::default_blessed_terms_with_policy(
                 &pos_params,
                 vaults,
                 (i64::MAX as u64).into(),
@@ -297,6 +302,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
                 native_token_decimals,
                 fs_bundle,
                 consensus_fs_snapshot_cadence,
+                resource_policy,
             );
 
         let block_deploys: &Vec<ProcessedDeploy> = &block.body.deploys;
@@ -400,6 +406,7 @@ impl<T: TransportLayer + Send + Sync + 'static> BlockApproverProtocol<T> {
             self.native_token_decimals,
             &self.fs_bundle,
             self.consensus_fs_snapshot_cadence,
+            self.resource_policy.as_ref(),
         )
         .await
     }
