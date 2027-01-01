@@ -374,6 +374,38 @@ The `Test (casper N/2)` jobs keep the core file of a crashed test process. After
 2. Verify soak fail-closed driver (`scripts/bench/test-run-merge-recovery-soak.sh`)
 3. Verify isolated disk admission and emergency scenarios (`scripts/bench/test-soak-disk-admission.sh`)
 4. Verify the disk admission failure report and bounded-command liveness (`scripts/bench/test-soak-disk-admission-timing.sh`, with `SOAK_DISK_TEST_SKIP_TIMING=1`)
+5. Test the PR discharge check and run it on pull requests, including fork contributions.
+
+#### CbC discharge on pull requests
+
+Soak Harness Tests checks the PR head in a clean local clone. It uses the merge base of the event's base and head commits.
+Changes on the target branch after that merge base do not add work to the PR.
+The check uses the same trusted public signers as the cleanup check, including the pinned fallback for forks.
+
+The check selects added and modified `cbc=mandatory` paths, including rename destinations.
+If Git attributes change, it also checks existing mandatory paths whose effective scope, evidence directory or acceptance policy changed.
+Deleted paths have no candidate bytes to verify. Unchanged historical gaps are outside the PR check.
+
+The pinned runtime resolves each [ledger record](Glossary.md#ledger-record) and checks every declared claim.
+The check requires current [discharge](Glossary.md#discharge) or an applicable waiver.
+It generates an unsigned payload to check source, claim and referenced evidence digests.
+It verifies signed [binding acceptance](Glossary.md#binding-acceptance) for both statuses when `cbc-acceptance=required`.
+For paths without that requirement, a waiver must already exist in an unchanged ledger at the merge base.
+The `ci-heavy` waiver does not exempt a PR from this check.
+
+To reproduce the result, use a clean checkout of the PR head with Bash 5 and Git 2.43 or later.
+Fetch the target history and replace `origin/dev` with the event's base SHA for an exact rerun.
+For signed records, set the local Git key `cbc.acceptanceAllowedSigners` to the absolute path of the approved public signers file outside the checkout.
+
+```bash
+bash scripts/ci/install-cbc-runtime.sh
+bash scripts/ci/check-cbc-pr.sh origin/dev
+bash scripts/ci/test-cbc-pr.sh
+```
+
+Use the reported artifact path and claim ID to locate the affected evidence.
+Rerun the relevant verification and obtain fresh acceptance when required.
+Preserve the historical record. A digest update alone cannot renew acceptance.
 
 ### Heartbeat timing benchmark
 
