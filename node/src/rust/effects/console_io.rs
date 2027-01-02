@@ -205,10 +205,89 @@ pub fn get_validator_password(console: &mut impl ConsoleIO) -> eyre::Result<Stri
     }
 }
 
+pub fn get_key_set_password(console: &mut impl ConsoleIO) -> Result<String, String> {
+    key_set_password(
+        std::env::var(F1R3NODE_VALIDATOR_PASSWORD_ENV_VAR).ok(),
+        std::io::stdin().is_terminal(),
+        || request_for_password(console).map_err(|error| error.to_string()),
+    )
+}
+
+pub fn key_set_password(
+    from_environment: Option<String>,
+    terminal: bool,
+    prompt: impl FnOnce() -> Result<String, String>,
+) -> Result<String, String> {
+    let password = match from_environment {
+        Some(password) => password,
+        None if terminal => prompt()?,
+        None => {
+            return Err(format!(
+                "{F1R3NODE_VALIDATOR_PASSWORD_ENV_VAR} is not set and no terminal is attached"
+            ))
+        }
+    };
+    if password.is_empty() {
+        return Err("the password of the key files is empty".to_string());
+    }
+    Ok(password)
+}
+
 pub fn request_for_password(console: &mut impl ConsoleIO) -> eyre::Result<String> {
     let prompt = format!(
         "Environment variable {F1R3NODE_VALIDATOR_PASSWORD_ENV_VAR} is not set, please enter password for keyfile.\n
         Password for keyfile: "
     );
     console.read_password(&prompt)
+}
+
+#[cfg(test)]
+mod key_set_password_tests {
+    use super::key_set_password;
+
+    fn not_asked() -> Result<String, String> { panic!("the prompt is used") }
+
+    #[test]
+    fn the_password_of_the_environment_is_used_and_the_prompt_is_not() {
+        for terminal in [true, false] {
+            assert_eq!(
+                key_set_password(Some("from-the-environment".to_string()), terminal, not_asked),
+                Ok("from-the-environment".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_password_of_the_environment_is_refused_and_the_prompt_is_not_used() {
+        for terminal in [true, false] {
+            assert_eq!(
+                key_set_password(Some(String::new()), terminal, not_asked),
+                Err("the password of the key files is empty".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn without_the_environment_a_terminal_gives_the_password() {
+        assert_eq!(
+            key_set_password(None, true, || Ok("from-the-prompt".to_string())),
+            Ok("from-the-prompt".to_string())
+        );
+        assert_eq!(
+            key_set_password(None, true, || Ok(String::new())),
+            Err("the password of the key files is empty".to_string())
+        );
+        assert_eq!(
+            key_set_password(None, true, || Err("the prompt failed".to_string())),
+            Err("the prompt failed".to_string())
+        );
+    }
+
+    #[test]
+    fn without_the_environment_and_without_a_terminal_the_password_is_missing() {
+        assert_eq!(
+            key_set_password(None, false, not_asked),
+            Err("F1R3NODE_VALIDATOR_PASSWORD is not set and no terminal is attached".to_string())
+        );
+    }
 }

@@ -369,6 +369,11 @@ pub struct RunOptions {
     #[arg(long = "validator-private-key-path")]
     pub validator_private_key_path: Option<PathBuf>,
 
+    /// Path to the encrypted key file of one signature scheme of the suite.
+    /// Give it one time for each scheme, in suite order
+    #[arg(long = "validator-key-path")]
+    pub validator_key_path: Vec<PathBuf>,
+
     /// Interval of the engine tick that runs until casper is initialized
     #[arg(long = "casper-loop-interval", value_parser = ValueParser::new(parse_duration))]
     pub casper_loop_interval: Option<Duration>,
@@ -1002,6 +1007,21 @@ mod static_provisioning_clap_tests {
             Some(OptionsSubCommand::Run(r)) => r,
             _ => panic!("expected Run subcommand"),
         }
+    }
+
+    #[test]
+    fn the_validator_key_path_option_is_given_one_time_for_each_scheme_and_keeps_its_order() {
+        assert!(run_opts(&[]).validator_key_path.is_empty());
+        let one = run_opts(&["--validator-key-path", "/keys/first.key"]);
+        assert_eq!(one.validator_key_path, vec![PathBuf::from("/keys/first.key")]);
+        let two = run_opts(&[
+            "--validator-key-path=/keys/second.key",
+            "--validator-key-path=/keys/first.key",
+        ]);
+        assert_eq!(two.validator_key_path, vec![
+            PathBuf::from("/keys/second.key"),
+            PathBuf::from("/keys/first.key"),
+        ]);
     }
 
     #[test]

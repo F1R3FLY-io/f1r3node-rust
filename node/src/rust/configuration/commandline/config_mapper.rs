@@ -229,6 +229,9 @@ impl ConfigMapper<Options> for NodeConf {
                 &mut self.casper.validator_private_key_path,
                 run.validator_private_key_path,
             );
+            if !run.validator_key_path.is_empty() {
+                self.casper.validator_key_paths = run.validator_key_path;
+            }
             Self::try_override_value(
                 &mut self.casper.casper_loop_interval,
                 run.casper_loop_interval,
@@ -501,6 +504,8 @@ mod tests {
         "--validator-public-key=111111",
         "--validator-private-key=111111",
         "--validator-private-key-path=/var/lib/rnode/pem.key",
+        "--validator-key-path=/var/lib/rnode/first.key",
+        "--validator-key-path=/var/lib/rnode/second.key",
         "--casper-loop-interval=111111seconds",
         "--finalization-rate=111111",
         "--max-number-of-parents=111111",
@@ -690,6 +695,10 @@ mod tests {
                 validator_public_key: Some("111111".to_string()),
                 validator_private_key: Some("111111".to_string()),
                 validator_private_key_path: Some(PathBuf::from("/var/lib/rnode/pem.key")),
+                validator_key_path: vec![
+                    PathBuf::from("/var/lib/rnode/first.key"),
+                    PathBuf::from("/var/lib/rnode/second.key"),
+                ],
                 casper_loop_interval: Some(Duration::from_secs(111111)),
                 finalization_rate: Some(111111),
                 max_number_of_parents: Some(111111),
@@ -831,6 +840,7 @@ mod tests {
                 validator_public_key: None,
                 validator_private_key: None,
                 validator_private_key_path: None,
+                validator_key_paths: vec![PathBuf::from("/from/the/file.key")],
                 shard_name: "".to_string(),
                 parent_shard_id: "/".to_string(),
                 casper_loop_interval: Duration::from_secs(1),
@@ -1108,6 +1118,10 @@ mod tests {
             default_config.casper.validator_private_key_path,
             Some(PathBuf::from("/var/lib/rnode/pem.key"))
         );
+        assert_eq!(default_config.casper.validator_key_paths, vec![
+            PathBuf::from("/var/lib/rnode/first.key"),
+            PathBuf::from("/var/lib/rnode/second.key"),
+        ]);
         assert_eq!(
             default_config.casper.casper_loop_interval,
             Duration::from_secs(111111)

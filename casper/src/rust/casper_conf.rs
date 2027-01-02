@@ -16,6 +16,8 @@ pub struct CasperConf {
     pub validator_private_key: Option<String>,
     #[serde(rename = "validator-private-key-path")]
     pub validator_private_key_path: Option<PathBuf>,
+    #[serde(rename = "validator-key-paths", default)]
+    pub validator_key_paths: Vec<PathBuf>,
 
     #[serde(rename = "shard-name")]
     pub shard_name: String,
